@@ -263,16 +263,32 @@ async function composerWire(d: Director, name: "text" | "prompt"): Promise<strin
   return d.stage<string>(`document.getElementById("app").contentDocument?.querySelector('input[data-testid="composer-markdown"][name="${name}"]')?.value ?? ""`);
 }
 
+/** Reads from HUI's document with the selector as an argument, never as text spliced into an expression: a selector is
+ * data, and code built from data is code injection wherever the value comes from. The declaration is a constant, so only
+ * the page's own elements decide what the read returns. */
+async function readDocument<T>(d: Director, declaration: string, selector: string): Promise<T> {
+  const page = await d.send<{ result: { objectId?: string }; exceptionDetails?: { text: string } }>("Runtime.evaluate", {
+    expression: "document.getElementById('app').contentDocument", returnByValue: false,
+  });
+  if (page.exceptionDetails) throw new Error(`Stage: ${page.exceptionDetails.text} while opening HUI's page`);
+  const objectId = page.result.objectId;
+  if (!objectId) throw new Error("HUI's page is not in the stage.");
+  const result = await d.send<{ result: { value?: T }; exceptionDetails?: { text: string } }>("Runtime.callFunctionOn", {
+    objectId, functionDeclaration: declaration, arguments: [{ value: selector }], returnByValue: true,
+  });
+  if (result.exceptionDetails) throw new Error(`Stage: ${result.exceptionDetails.text} in ${declaration}`);
+  return result.result.value as T;
+}
+
 /** One element's words, flattened: a count, a lane's name or a badge's number, which no box makes a target that reads
  * its text rather than its place on screen. */
 async function textOf(d: Director, selector: string): Promise<string> {
-  return d.stage<string>(`(document.getElementById("app").contentDocument?.querySelector(${JSON.stringify(selector)})?.textContent ?? "").replace(/\\s+/g, " ").trim()`);
+  return readDocument<string>(d, "function (selector) { return (this.querySelector(selector)?.textContent ?? '').replace(/\\s+/g, ' ').trim(); }", selector);
 }
 
 /** Every matching element's words, in the page's own order. */
 async function textsOf(d: Director, selector: string): Promise<string[]> {
-  return d.stage<string[]>(`(() => [...document.getElementById("app").contentDocument?.querySelectorAll(${JSON.stringify(selector)}) ?? []]
-    .map((element) => (element.textContent ?? "").replace(/\\s+/g, " ").trim()))()`);
+  return readDocument<string[]>(d, "function (selector) { return [...this.querySelectorAll(selector)].map((element) => (element.textContent ?? '').replace(/\\s+/g, ' ').trim()); }", selector);
 }
 
 /** Waits until every image a selector matches has decoded and none of their figures is marked failed: a failed load keeps
@@ -281,9 +297,8 @@ async function textsOf(d: Director, selector: string): Promise<string[]> {
 async function decodedImage(d: Director, selector: string, timeout = 15_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
-    const images = await d.stage<{ failed: boolean; complete: boolean; width: number }[]>(`(() =>
-      [...document.getElementById("app").contentDocument.querySelectorAll(${JSON.stringify(selector)})].map((img) => ({
-        failed: Boolean(img.closest("[data-failed]")), complete: img.complete === true, width: img.naturalWidth })))()`);
+    const images = await readDocument<{ failed: boolean; complete: boolean; width: number }[]>(d,
+      "function (selector) { return [...this.querySelectorAll(selector)].map((img) => ({ failed: Boolean(img.closest('[data-failed]')), complete: img.complete === true, width: img.naturalWidth })); }", selector);
     if (images.some((image) => image.failed)) throw new Error(`${selector} failed to load: its figure is marked data-failed.`);
     if (images.length && images.every((image) => image.complete && image.width > 0)) return;
     if (Date.now() > deadline) throw new Error(`${selector} never drew a decoded image: ${JSON.stringify(images)}`);
