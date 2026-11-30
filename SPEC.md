@@ -2847,8 +2847,9 @@ unfinished session.
 ## Remote workers
 
 A session can run on another machine. A **worker** is a name and a connect
-command: any argv prefix that opens a stdio pipe to a POSIX shell there, such as
-`ssh devbox`, `docker exec -i box` or `kubectl exec -i pod --`. HUI never asks
+command: any argv prefix that opens a stdio pipe to a shell there — a POSIX
+shell, or PowerShell on a Windows machine — such as `ssh devbox`,
+`docker exec -i box` or `kubectl exec -i pod --`. HUI never asks
 for passwords or keys; the command must work non-interactively. Settings →
 Workers adds, connects, re-syncs, disconnects and removes workers and shows
 the remote host, sync summary and errors. A worker that sessions still use
@@ -2857,8 +2858,9 @@ would (Pi Durable by default, PI with `HUI_SESSION_RUNTIME=pi`), inside the
 worker's host; its conversation lives in that worker's own store. `hui doctor`
 leaves worker records unchanged.
 
-- **Setup through the command only.** Each step runs `<command> sh -s` with a
-  script on stdin. HUI looks for Node.js 24+ with npm on the remote and, if
+- **Setup through the command only.** Each step on a POSIX remote runs
+  `<command> sh -s` with a script on stdin; a Windows remote runs PowerShell
+  instead (below). HUI looks for Node.js 24+ with npm on the remote and, if
   missing, downloads the gateway's own Node version from nodejs.org (curl or wget
   required). Those
   builds need glibc: on Alpine or another musl system HUI stops with a message
@@ -2866,6 +2868,54 @@ leaves worker records unchanged.
   worker code (the same HUI version) and installs the PI SDK, Pi Durable and
   their peers with `npm install`, at the versions HUI's lockfile pins. Everything lives under `~/.local/share/hui-worker` (or
   `$XDG_DATA_HOME/hui-worker`); the remote user's own files are not touched.
+- **A Windows machine.** HUI asks each connection which shell the remote answers
+  with — the POSIX probe first, PowerShell when that probe is refused at all (a
+  Windows machine has no `sh -s`, and which shell sshd's `DefaultShell` names
+  changes nothing) or when the shell that answered is a POSIX one on a Windows
+  kernel (Git Bash, MSYS, Cygwin) — and keeps the answer for that connection,
+  never on disk, so `workers.json`, the API schema and `hui doctor` are
+  unchanged. Any refusal is retried once, whatever status it carried: a Windows
+  sshd whose `DefaultShell` is `powershell.exe` reports `1` for a missing `sh`,
+  not the `127` or `9009` a POSIX shell or `cmd.exe` reports, and a status set
+  would leave that machine unconnectable. A timeout or a connect command that
+  cannot be spawned fails once instead. When both shells fail, the row shows the
+  POSIX error alone — the attempt that says what the connect command did — and
+  the PowerShell attempt, its message and the last lines of its stderr, is
+  recorded in Logs as `worker_shell_failed` rather than lost. A Windows remote
+  runs PowerShell 5.1 as
+  `powershell.exe -NoLogo -NoProfile -NonInteractive`; every script sets
+  `[Console]::OutputEncoding` to UTF-8 so its markers survive the user's code
+  page, then `$ErrorActionPreference='Stop'`, exits explicitly and prints the
+  same `HUI_*` markers. A script travels in argv as `-EncodedCommand` (base64 of
+  its UTF-16LE bytes) while its whole command line fits Windows'
+  32,767-character limit; a path inside it travels base64-encoded so the script
+  stays ASCII. The release install, whose bundle is megabytes, travels on stdin as
+  `-Command -`; the connect step never does, because that stdin is the session
+  bridge, and it is an error rather than a fallback when it does not fit. Its
+  data lives under `%LOCALAPPDATA%\hui-worker`
+  (`%USERPROFILE%\AppData\Local\hui-worker` when that is unset) with the same
+  layout below it, and `XDG_DATA_HOME` means nothing there. The host is reached
+  through the named pipe `\\.\pipe\hui-worker-<16 hex of the data directory's
+  sha256>`, not a socket file: no directory to make private, nothing to `chmod`,
+  no stale file to unlink. That pipe is machine-global and carries no ACL of its
+  own (unlike the stream identity a Unix socket's `0600` file has), so a Windows
+  worker is a single-trusted-user machine, the same assumption a POSIX worker
+  makes of its `0700` data directory: two Windows users of one machine must not
+  both be workers for this gateway. A running host there is `state\host.pid`
+  plus `kill(pid, 0)`, with no `/proc`, no `ps` and no forwarded SSH agent, and
+  npm runs as `node <node>\node_modules\npm\bin\npm-cli.js` — a Node there with
+  no npm beside it is reported as an error by the sync, never run through
+  `npm.cmd`, which needs a shell. Its host reports CPU, memory and disk;
+  network, GPU and swap are absent and the load average is zero. Whether a host
+  started by the connect command outlives the session on Windows is **not yet
+  verified**: POSIX detaches it, and `daemon --serve` remains the documented
+  fallback that keeps a worker up on its own. HUI itself does not run on Windows
+  (the gateway stays on macOS or Linux), nothing is installed as a service or
+  scheduled task, and WSL is its own POSIX machine, reached through a command
+  that opens a shell inside it. An agent's `bash` tool and a session's Git
+  worktrees need Git for Windows there, whose `bash.exe` Pi Durable looks for in
+  `%ProgramFiles%\Git\bin`, `%ProgramFiles(x86)%\Git\bin` and then on `PATH`;
+  HUI's own steps need only the connect command.
 - **A durable host.** One per-user host daemon runs HUI's runtime adapters on
   the remote (Pi Durable in-process, PI SDK workers as children); the gateway
   reaches it through the command's stdio and drives each session through the
@@ -2970,7 +3020,7 @@ leaves worker records unchanged.
   machine's browser holds, and what it captures comes back here (see *Managed
   browser*). A host from before this says so in `hello`, and the
   gateway keeps refusing browser calls from it. Not yet available remotely:
-  terminals, watchers, a worker's worktrees in Settings → Worktrees, and
+  watchers, a worker's worktrees in Settings → Worktrees, and
   multi-account quota rotation (the default account is used). Usage totals skip
   remote transcripts.
 
