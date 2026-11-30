@@ -1,13 +1,15 @@
 /**
  * Enforces the Settings design contract: every Settings page draws its anatomy through `src/views/settings-layout.ts`,
  * a choice is `hui-select-picker` and never a native `<select>`, a boolean is the shared switch, a detail is HUI's
- * tooltip and never a native `title=`, and a state is the one state slot. `src/styles/openclaw-reference/settings.css`
+ * tooltip and never a native `title`, and a state is the one state slot. `src/styles/openclaw-reference/settings.css`
  * states the same anatomy in its own comment and points at a helper module for exactly this reason.
  *
- * The file set is derived, not listed: a new module dropped into `src/components/settings/` is scanned without anyone
- * remembering to add it. An exclusion is a file that renders Settings markup but is not a Settings page, and it carries
- * its reason here; a stale exclusion (a path that no longer exists) fails, so the list cannot rot. There are no silent
- * skips.
+ * The file set is derived, not listed: every `src/views/settings*.ts` module, every module under
+ * `src/components/settings/` (recursively) and the list filter those pages render are scanned, so a new module is
+ * covered without anyone remembering to add it. An exclusion is a file that renders Settings markup but is not a
+ * Settings page, and it carries its reason here; a stale exclusion (a path that no longer exists) fails, so the list
+ * cannot rot. The two native `<select>`s the control-layer migration owns are exempted per line, for the native-select
+ * rule only, and an exemption that no longer finds its control fails. There are no silent skips.
  */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -18,64 +20,85 @@ import { test } from "vitest";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const LAYOUT = "src/views/settings-layout.ts";
+const VIEWS = "src/views";
 const COMPONENTS = "src/components/settings";
-const PAGES = ["src/views/settings.ts", "src/views/settings-automation.ts", "src/views/worktrees.ts"];
+/** A component every Settings list renders, so it is part of the surface even though it does not live there. */
+const SHARED = ["src/components/list-filter.ts"];
+/** Settings pages whose module name does not start with settings: the Worktrees page owns its own render. */
+const OTHER_PAGES = ["src/views/worktrees.ts"];
 
 /**
  * Surfaces that render `.settings-*` markup but are not Settings pages, with the reason each is out of the contract.
- * Empty today: every file the Settings pages render through is in the contract. Add a path here only with a reason,
- * and only for a file that is not reachable from `renderSettingsPage`.
+ * Empty today. Add a path here only with a reason, and only for a file that is not reachable from `renderSettingsPage`.
  */
 const EXCLUDED = new Map([]);
 
 /** The layout classes the module owns. A page that writes one is hand-rolling the anatomy. */
-const LAYOUT_CLASS = /\bclass="[^"]*\bsettings-(?:section|group|row|status|page__intro|page__note|input)/u;
+const LAYOUT_CLASS = /\bclass=(["'`])(?:(?!\1).)*?\bsettings-(?:section|group|row|status|page__intro|page__note|input)/u;
+/** The same classes handed to a class helper or a template as a whole quoted token (`classes("settings-row")`). */
+const LAYOUT_LITERAL = /(["'`])settings-(?:section|group|row|status|page__intro|page__note|input)(?:__[a-z0-9-]+)?\1/u;
 /** A page that queries one of them is reaching into the anatomy instead of its own content. */
 const LAYOUT_SELECTOR = /["'`]\.settings-(?:section|group|row|status|page__intro|page__note|input)/u;
 /** A choice is `hui-select-picker`; the native element is the divergence this contract exists to stop. */
 const NATIVE_SELECT = /<select\b/u;
 /** A detail is `data-hui-tooltip`; `title=` is the native one. The lookbehind keeps `data-page-title=` out. */
 const NATIVE_TITLE = /(?<![\w-])title=/u;
+/** The attribute slot must not become a way back to the native tooltip. */
+const SLOT_TITLE = /\bdata:\s*\{[^}]*\btitle:/u;
 /** The two controls Settings owns are reached through the module, never imported beside it. */
 const CONTROL_IMPORT = /from\s+"[^"]*settings-(?:toggle|picker)\.ts"/u;
+/** A section that declines its card must say why. */
+const CARD_REASON = /\bcard:\s*"none",?\s*\n?\s*reason:\s*("[^"]*"|`[^`]*`)/u;
 
 /**
  * Native controls the control-layer migration (`@ui-sdk/web` behaviors, its own PR) replaces after this one. An entry
- * names the file and the exact line shape it exempts, so the anatomy around that control is still enforced, and a
- * stale entry (no matching line left) fails.
+ * names the file and the one rule it exempts on that line, so every other rule still applies to it, and an entry that
+ * no longer finds its control fails.
  */
 const CONTROL_LAYER = new Map([
-  ["src/components/settings/datadog.ts", { pattern: /<select\b/u, reason: "the Datadog site select moves to the control layer (@ui-sdk/web) in its own PR" }],
-  ["src/components/settings/tools.ts", { pattern: /<select\b/u, reason: "the Tools session select moves to the control layer (@ui-sdk/web) in its own PR" }],
+  ["src/components/settings/datadog.ts", { line: /<select\b/u, rules: [NATIVE_SELECT, LAYOUT_CLASS, LAYOUT_LITERAL], reason: "the Datadog site select keeps its own class until the control-layer migration (@ui-sdk/web) replaces it in its own PR" }],
+  ["src/components/settings/tools.ts", { line: /<select\b/u, rules: [NATIVE_SELECT], reason: "the Tools session select moves to the control layer (@ui-sdk/web) in its own PR" }],
 ]);
 
-const under = (path) => path === LAYOUT;
-
-async function componentFiles() {
+async function sources(directory) {
   const found = [];
-  for (const entry of await readdir(join(root, COMPONENTS), { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) {
-      found.push(posix.join(COMPONENTS, entry.name));
-    }
+  for (const entry of await readdir(join(root, directory), { withFileTypes: true })) {
+    const path = posix.join(directory, entry.name);
+    if (entry.isDirectory()) found.push(...(await sources(path)));
+    else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) found.push(path);
   }
   return found;
 }
 
-const pages = [...PAGES, ...(await componentFiles())].sort();
-const scanned = pages.filter((path) => !EXCLUDED.has(path) && !under(path));
+const views = (await sources(VIEWS)).filter((path) => posix.basename(path).startsWith("settings") && path !== LAYOUT);
+const pages = [...views, ...OTHER_PAGES, ...(await sources(COMPONENTS)), ...SHARED].sort();
+const included = pages.filter((path) => !EXCLUDED.has(path));
 
 const source = async (path) => (await readFile(join(root, path), "utf8"));
 const lines = (text) => text.split("\n");
-const near = (file, line) => `${file}:${line}`;
 
-/** Every line of every scanned file that matches one pattern, as `file:line: code`. */
+/** Every line of every scanned file that matches one pattern, as `file:line: code`, minus the rule's exemptions. */
 async function offenders(pattern) {
   const found = [];
-  for (const path of scanned) {
-    const allowance = CONTROL_LAYER.get(path)?.pattern;
+  for (const path of included) {
+    const allowance = CONTROL_LAYER.get(path);
     lines(await source(path)).forEach((code, index) => {
-      if (allowance?.test(code)) return;
-      if (pattern.test(code)) found.push(`${near(path, index + 1)}: ${code.trim()}`);
+      if (allowance?.rules.includes(pattern) && allowance.line.test(code)) return;
+      if (pattern.test(code)) found.push(`${path}:${index + 1}: ${code.trim()}`);
+      pattern.lastIndex = 0;
+    });
+  }
+  return found;
+}
+
+/** Every quoted token a scanned file hands anywhere, for the literal rule. */
+async function literalOffenders(pattern) {
+  const found = [];
+  for (const path of included) {
+    const allowance = CONTROL_LAYER.get(path);
+    lines(await source(path)).forEach((code, index) => {
+      if (allowance?.rules.includes(pattern) && allowance.line.test(code)) return;
+      if (pattern.test(code)) found.push(`${path}:${index + 1}: ${code.trim()}`);
       pattern.lastIndex = 0;
     });
   }
@@ -89,25 +112,27 @@ function report(found, hint) {
   assert.equal(found.length, 0, `${found.length} violation(s). ${hint}\n${shown}${more}`);
 }
 
-test("the Settings surfaces are the pages and the elements they render, derived rather than listed", async () => {
-  assert.ok(scanned.includes("src/views/settings.ts"));
-  assert.ok(scanned.includes("src/views/settings-automation.ts"));
-  assert.ok(scanned.includes("src/views/worktrees.ts"));
-  for (const name of await componentFiles()) assert.ok(scanned.includes(name), `${name} must be scanned`);
+test("the Settings surfaces are derived: every settings view, every element, and the list they share", async () => {
+  assert.ok(included.includes("src/views/settings.ts"));
+  assert.ok(included.includes("src/views/settings-automation.ts"));
+  assert.ok(included.includes("src/views/worktrees.ts"));
+  for (const path of pages.filter((path) => !EXCLUDED.has(path))) assert.ok(included.includes(path), `${path} must be scanned`);
+  assert.ok(!included.includes(LAYOUT), "the layout module owns the anatomy; it is the one file the rule does not scan");
   for (const [path, reason] of EXCLUDED) {
     assert.ok(existsSync(join(root, path)), `stale exclusion: ${path} no longer exists`);
     assert.ok(reason.trim().length > 20, `exclusion ${path} needs a written reason`);
   }
-  for (const [path, { pattern, reason }] of CONTROL_LAYER) {
+  for (const [path, { line, reason }] of CONTROL_LAYER) {
     assert.ok(existsSync(join(root, path)), `stale control-layer allowance: ${path} no longer exists`);
     assert.ok(reason.trim().length > 20, `control-layer allowance ${path} needs a written reason`);
-    assert.ok(pattern.test(await source(path)), `stale control-layer allowance: ${path} no longer holds that control; delete the entry`);
+    assert.ok(line.test(await source(path)), `stale control-layer allowance: ${path} no longer holds that control; delete the entry`);
   }
 });
 
 test("a page draws its section, group, row, status, input and state through the layout module", async () => {
+  const found = [...await offenders(LAYOUT_CLASS), ...await literalOffenders(LAYOUT_LITERAL)];
   report(
-    await offenders(LAYOUT_CLASS),
+    found,
     "use renderSettingsSection / renderSettingsGroup / renderSettingsRow / renderSettingsStatus / renderSettingsInput / renderSettingsState from src/views/settings-layout.ts",
   );
 });
@@ -121,11 +146,28 @@ test("a choice is hui-select-picker, never a native select", async () => {
 });
 
 test("a detail is HUI's tooltip, never a native title", async () => {
-  report(await offenders(NATIVE_TITLE), "use the helper's tooltip option or data-hui-tooltip, never title=");
+  const found = [...await offenders(NATIVE_TITLE), ...await offenders(SLOT_TITLE)];
+  report(found, "use the helper's tooltip option or data-hui-tooltip, never title= or a title in an attribute slot");
 });
 
 test("the switch and the picker are reached through the layout module", async () => {
   report(await offenders(CONTROL_IMPORT), "use renderSettingsSwitch and renderSettingsChoice from src/views/settings-layout.ts");
+});
+
+test("a section that declines its card says why, and the reason is a sentence", async () => {
+  const shallow = [];
+  for (const path of included) {
+    const text = await source(path);
+    for (const match of text.matchAll(new RegExp(CARD_REASON.source, "gu"))) {
+      const line = text.slice(0, match.index).split("\n").length;
+      const reason = match[1].slice(1, -1).trim();
+      if (reason.length < 20) shallow.push(`${path}:${line}: card declined with "${reason}"`);
+    }
+    const declined = (text.match(/\bcard:\s*"none"/gu) ?? []).length;
+    const explained = (text.match(new RegExp(CARD_REASON.source, "gu")) ?? []).length;
+    if (declined > explained) shallow.push(`${path}: ${declined} declined card(s) but ${explained} reason(s)`);
+  }
+  report(shallow, 'a section that declines its card carries `reason: "<why>"`, at least a sentence long');
 });
 
 test("every class the layout module writes has a rule in a stylesheet", async () => {
@@ -140,7 +182,7 @@ test("every class the layout module writes has a rule in a stylesheet", async ()
     .replaceAll(/^import[\s\S]*?;$/gmu, "");
   const classes = [...new Set(layout.match(/(?<!data-)\bsettings-[a-z0-9_-]*[a-z0-9]/gu) ?? [])].sort();
   assert.ok(classes.length > 10, "the layout module must write the anatomy classes");
-  const unstyled = classes.filter((name) => !css.includes(name));
+  const unstyled = classes.filter((name) => !new RegExp(`\\.${name}(?![\\w-])`, "u").test(css));
   assert.deepEqual(unstyled, [], "a layout class with no rule is dead markup: delete it or give it a rule in a HUI-owned sheet");
 });
 

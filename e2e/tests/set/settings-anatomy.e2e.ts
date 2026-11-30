@@ -58,8 +58,8 @@ async function anatomyProblems(screen: Screen, hui: Hui, page: (typeof PAGES)[nu
 
   await expect(screen.getByTestId("settings-page-title")).toHaveText(page.label);
 
-  // The page opens with its own introduction.
-  const intros = await drawing(".settings-page__intro");
+  // The page opens with its own introduction: the state slot shares the class, so a state block is not an introduction.
+  const intros = await drawing("[data-testid='settings-page'] .settings-page__intro:not([data-settings-state])");
   if (intros.length === 0) problems.push(`${page.label}: no .settings-page__intro draws`);
   else if (intros[0]!.text === "") problems.push(`${page.label}: the introduction draws no text`);
 

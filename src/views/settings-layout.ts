@@ -98,7 +98,7 @@ export function renderSettingsDescription(content: unknown): TemplateResult {
 }
 
 export type SettingsSectionArgs = SettingsHeaderArgs & {
-  /** The `data-settings-section` slug a test or a page script addresses. */
+  /** The `data-settings-section` slug a test or a page script addresses; empty when the page names none, because every section is addressable. */
   section?: string;
   /** A page's own class on the section, when a stylesheet keys off the page rather than the anatomy. */
   className?: string;
@@ -111,7 +111,7 @@ export function renderSettingsSection(args: SettingsSectionArgs): TemplateResult
     args.heading !== undefined || args.description !== undefined || args.actions !== undefined
       ? renderSettingsHeader({ heading: args.heading, description: args.description, actions: args.actions })
       : nothing;
-  return html`<section class="${classes("settings-section", args.className)}" data-settings-section="${args.section ?? nothing}" ${spread(args.data ?? {})}>
+  return html`<section class="${classes("settings-section", args.className)}" data-settings-section="${args.section ?? ""}" ${spread(args.data ?? {})}>
     ${header}
     ${args.card === "none" ? args.body : html`<div class="settings-group">${args.body}</div>`}
   </section>`;
