@@ -29,6 +29,10 @@
  * could take in its own queue until one attaches, offering that queue again by
  * itself after a link that failed or timed out. A host started with `--serve`
  * stays up for that queue even with nobody connected.
+ *
+ * The endpoint gateways reach is `paths.socket`, and its shape is the remote's own: a socket file in the data
+ * directory, whose own directory `listen` creates private to this user and which `close` removes, or a Windows named
+ * pipe, which has no file to make private, to `chmod` or to unlink (`prepareEndpoint`, `endpointFile`).
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -61,7 +65,7 @@ import { BOT_FACTS_FEATURE, BOT_ACCESS_FEATURE, BOT_ACCESS_FRAME, BOT_SKILL_FILE
 import { GATEWAY_ONLY_TOOLS, HOST_BROWSER_FEATURE } from "./gateway-tools.ts";
 import { PACKAGE_ROOT } from "./release.ts";
 import { applySync, planSync, putSyncFiles, writeAtomic, type SyncCommit } from "./sync-apply.ts";
-import { mirroredUserSkillPaths, type WorkerPaths } from "./paths.ts";
+import { endpointFile, mirroredUserSkillPaths, type WorkerPaths } from "./paths.ts";
 import { createHostMetrics, sampleInBackground } from "../host-metrics.ts";
 
 /** This machine's resources, sampled when a gateway asks (the Dashboard's poll) and kept for its chart meanwhile. */
@@ -156,6 +160,27 @@ export function hostIdles(state: {
 function expiry(value: unknown): number {
   const expires = isRecord(value) ? value["expires"] : undefined;
   return typeof expires === "number" ? expires : Infinity;
+}
+
+/** The filesystem steps an endpoint needs before it can be listened on. A socket file gets its own directory, made
+ * private to this user; a named pipe has neither. The operations are handed in so the split is testable on a machine
+ * that has no pipes. */
+export type EndpointOps = {
+  mkdir(path: string, options: { recursive: true; mode: number }): Promise<unknown>;
+  chmod(path: string, mode: number): Promise<void>;
+  lstat(path: string): Promise<{ uid: number; mode: number }>;
+};
+
+export async function prepareEndpoint(paths: WorkerPaths, ops: EndpointOps = { mkdir, chmod, lstat }): Promise<void> {
+  await ops.mkdir(paths.stateDir, { recursive: true, mode: 0o700 });
+  if (paths.socketIsPipe) return;
+  await ops.chmod(paths.stateDir, 0o700);
+  const socketDir = dirname(paths.socket);
+  if (socketDir === paths.stateDir) return;
+  await ops.mkdir(socketDir, { recursive: true, mode: 0o700 });
+  const info = await ops.lstat(socketDir);
+  // A shared /tmp directory must be ours alone.
+  if (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) throw new Error(`Refusing to use ${socketDir}: it is not private to this user.`);
 }
 
 export class WorkerHost {
@@ -264,15 +289,7 @@ export class WorkerHost {
   }
 
   async listen(): Promise<void> {
-    await mkdir(this.paths.stateDir, { recursive: true, mode: 0o700 });
-    await chmod(this.paths.stateDir, 0o700);
-    const socketDir = dirname(this.paths.socket);
-    if (socketDir !== this.paths.stateDir) {
-      await mkdir(socketDir, { recursive: true, mode: 0o700 });
-      const info = await lstat(socketDir);
-      // A shared /tmp directory must be ours alone.
-      if (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) throw new Error(`Refusing to use ${socketDir}: it is not private to this user.`);
-    }
+    await prepareEndpoint(this.paths);
     // HUI agent tools of a PI worker started here reach a connected gateway.
     registerAgentToolHandler(({ callerSessionId, action, params, signal }) => this.#gatewayTool(callerSessionId, action, params, signal));
     void this.#secretFiles.sweep();
@@ -328,9 +345,9 @@ export class WorkerHost {
       this.#hook = undefined;
       throw error;
     }
-    // From here the socket at this path is this host's, and `close()` is what removes it.
+    // From here the endpoint at this path is this host's, and `close()` is what removes it.
     this.#socketBound = true;
-    await chmod(this.paths.socket, 0o600);
+    if (!this.paths.socketIsPipe) await chmod(this.paths.socket, 0o600);
     await writeFile(join(this.paths.stateDir, "release"), this.#release);
     this.#timer = setInterval(() => this.#sweep(), 30_000);
     this.#timer.unref();
@@ -352,10 +369,12 @@ export class WorkerHost {
     // Running Durable work is recorded, not lost: it resumes on the next start.
     await this.#durable.close().catch(() => undefined);
     await new Promise<void>((done) => this.#server ? this.#server.close(() => done()) : done());
-    // Only a socket this host bound: a bind that failed because another one holds this path leaves that one's alone.
+    // Only a socket this host bound: a bind that failed because another one holds this path leaves that one's alone,
+    // and a named pipe is not a file to remove.
     if (this.#socketBound) {
       this.#socketBound = false;
-      await unlink(this.paths.socket).catch(() => undefined);
+      const file = endpointFile(this.paths);
+      if (file) await unlink(file).catch(() => undefined);
     }
   }
 

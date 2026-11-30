@@ -3,12 +3,15 @@
  * side only writes inside the mirror directory, removes files it wrote before
  * and no longer receives, and installs what PI would otherwise install lazily
  * during the first session start.
+ *
+ * npm is run the way this remote can run it: beside `node` on POSIX, and on Windows as `node npm-cli.js`, since a bare
+ * `npm` there is a `.cmd` shim that only a shell can start.
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep, win32 } from "node:path";
 import { promisify } from "node:util";
 import type { WorkerPaths } from "./paths.ts";
 
@@ -80,9 +83,16 @@ export async function putSyncFiles(paths: WorkerPaths, files: unknown): Promise<
   return { written: files.length };
 }
 
-function npmCommand(): string {
-  const local = join(dirname(process.execPath), "npm");
-  return existsSync(local) ? local : "npm";
+/** How to run npm on this remote, as the argv prefix its arguments follow. POSIX uses the npm beside the Node HUI runs
+ * on, else `npm` from the PATH. Windows has no `npm` beside `node.exe` but `node_modules\npm\bin\npm-cli.js`, which
+ * Node runs itself; `npm.cmd` is the fallback for a Node that ships without it, and is the one form that needs a shell. */
+export function npmCommand(platform: NodeJS.Platform = process.platform, execPath: string = process.execPath, exists: (path: string) => boolean = existsSync): string[] {
+  if (platform === "win32") {
+    const cli = win32.join(win32.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
+    return exists(cli) ? [execPath, cli] : ["npm.cmd"];
+  }
+  const local = join(dirname(execPath), "npm");
+  return [exists(local) ? local : "npm"];
 }
 
 async function run(command: string, args: string[], cwd: string): Promise<void> {
@@ -117,7 +127,8 @@ export async function applySync(paths: WorkerPaths, commit: SyncCommit): Promise
     try {
       const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as { dependencies?: Record<string, string> };
       if (pkg.dependencies && Object.keys(pkg.dependencies).length) {
-        await run(npmCommand(), ["install", "--omit=dev", "--no-audit", "--no-fund"], dir);
+        const [command, ...prefix] = npmCommand();
+        await run(command!, [...prefix, "install", "--omit=dev", "--no-audit", "--no-fund"], dir);
         result.installed.push(root);
       }
       manifest.installed[root] = hash;

@@ -6,27 +6,37 @@
  *                  command (ssh, docker exec, …); when that command dies the
  *                  daemon and its sessions keep running.
  *   main daemon    the long-lived host itself (see host.ts).
+ *
+ * This process runs on the remote, so `process.platform` here is that machine's: the endpoint it bridges is a socket
+ * file on a POSIX remote and a named pipe on a Windows one (`paths.ts`), a live host is found through `/proc` there and
+ * through `kill(pid, 0)` alone on Windows, the forwarded SSH agent only exists on POSIX, and the login environment
+ * comes from `$SHELL -lc` there and from the inherited `PATH` on Windows.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { workerPaths } from "./paths.ts";
+import { endpointFile, workerPaths } from "./paths.ts";
 
 const paths = workerPaths();
+const WINDOWS = process.platform === "win32";
 const LOG_LIMIT = 5 * 1024 * 1024;
 const PID_FILE = join(paths.stateDir, "host.pid");
 /** Stable path to the agent of the newest connection, so git in a long-lived
  * host uses the operator's forwarded SSH agent (`ssh -A`) while connected. */
 const AGENT_LINK = join(dirname(paths.socket), "agent.sock");
 
-/** A live host, not a recycled pid (a restarted container or VM). */
+/** A live host, not a recycled pid (a restarted container or VM). Only POSIX keeps a command line to read back; on
+ * Windows a pid that answers `kill(pid, 0)` is as much as there is to check. */
 function hostRunning(pid: number): boolean {
   try { process.kill(pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EPERM") return false; }
+  if (WINDOWS) return true;
   let command: string | undefined;
-  try { command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " "); } catch {
+  try {
+    command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+  } catch {
     const ps = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
     if (ps.status === 0) command = ps.stdout;
   }
@@ -52,7 +62,10 @@ function lock(): boolean {
   return false;
 }
 
+/** The forwarded SSH agent is a POSIX arrangement: Windows has none to share, and a socket-shaped link there would name
+ * a file nothing reads. */
 function shareAgent(): void {
+  if (WINDOWS) return;
   const agent = process.env["SSH_AUTH_SOCK"];
   if (!agent) return;
   try {
@@ -92,7 +105,7 @@ async function runConnect(): Promise<void> {
       socket = await tryConnect();
     }
   }
-  if (!socket) throw new Error("The HUI worker host did not start. See ~/.local/share/hui-worker/state/host.log.");
+  if (!socket) throw new Error(`The HUI worker host did not start. See ${join(paths.stateDir, "host.log")}.`);
   // Everything before this line may be shell noise; the gateway waits for it.
   process.stdout.write(`${JSON.stringify({ t: "ready" })}\n`);
   socket.pipe(process.stdout);
@@ -102,21 +115,25 @@ async function runConnect(): Promise<void> {
 }
 
 /** The login shell's environment, so tools see the PATH the user sees over an
- * interactive SSH login rather than the minimal one of a non-login command. */
+ * interactive SSH login rather than the minimal one of a non-login command.
+ * Windows has no login shell to ask: the environment the connect command handed
+ * this process is the user's own, and only HUI's own Node goes in front of it. */
 function loginEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const shell = base["SHELL"] || "/bin/sh";
-  const result = spawnSync(shell, ["-lc", "env -0"], { env: base, timeout: 10_000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   const env: NodeJS.ProcessEnv = { ...base };
-  if (result.status === 0 && result.stdout) {
-    for (const entry of result.stdout.split("\0")) {
-      const index = entry.indexOf("=");
-      if (index > 0) env[entry.slice(0, index)] = entry.slice(index + 1);
+  if (!WINDOWS) {
+    const shell = base["SHELL"] || "/bin/sh";
+    const result = spawnSync(shell, ["-lc", "env -0"], { env: base, timeout: 10_000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    if (result.status === 0 && result.stdout) {
+      for (const entry of result.stdout.split("\0")) {
+        const index = entry.indexOf("=");
+        if (index > 0) env[entry.slice(0, index)] = entry.slice(index + 1);
+      }
     }
   }
   // PI installs packages with npm; the Node HUI runs on (possibly the one it
   // installed) must be found first.
   const bin = dirname(process.execPath);
-  if (!(env["PATH"] ?? "").split(":").includes(bin)) env["PATH"] = `${bin}:${env["PATH"] ?? "/usr/bin:/bin"}`;
+  if (!(env["PATH"] ?? "").split(delimiter).includes(bin)) env["PATH"] = `${bin}${delimiter}${env["PATH"] ?? (WINDOWS ? "" : "/usr/bin:/bin")}`;
   return env;
 }
 
@@ -127,8 +144,8 @@ async function runDaemon(): Promise<void> {
   for (const name of ["SSH_AUTH_SOCK", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]) delete process.env[name];
   // The host and everything it starts (PI, npm, agent tools) see the login PATH.
   const env = loginEnvironment();
-  // A profile that starts its own agent wins over the forwarded one.
-  Object.assign(process.env, env, { SSH_AUTH_SOCK: env["SSH_AUTH_SOCK"] ?? AGENT_LINK });
+  // A profile that starts its own agent wins over the forwarded one; a named pipe is not a socket path to share.
+  Object.assign(process.env, env, WINDOWS ? {} : { SSH_AUTH_SOCK: env["SSH_AUTH_SOCK"] ?? AGENT_LINK });
   // HUI's and PI's configuration on this machine is the mirror of the
   // gateway's, read by the host's modules at import. Agent shells must not
   // inherit it: a `hui` or `pi` started there would open the mirror and the
@@ -147,8 +164,9 @@ async function runDaemon(): Promise<void> {
   // `main connect` starts a plain `daemon`, which still stops when it has nothing to do; `daemon --serve` (or
   // `HUI_WORKER_SERVE`) keeps a worker up with no gateway attached, so its trigger listeners always have an endpoint.
   const host = new WorkerHost(paths, { persistent: serveRequested(process.argv, process.env) });
-  // Holding the lock, any socket left behind is stale.
-  await unlink(paths.socket).catch(() => undefined);
+  // Holding the lock, any socket left behind is stale; a named pipe leaves nothing behind.
+  const stale = endpointFile(paths);
+  if (stale) await unlink(stale).catch(() => undefined);
   await host.listen();
   const stop = () => { void host.close().finally(() => process.exit(0)); };
   process.on("SIGTERM", stop);
