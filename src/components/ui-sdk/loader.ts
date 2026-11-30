@@ -14,6 +14,7 @@ import { supportsUiSdkControls } from "./support.ts";
 /** Every entry HUI may register, keyed by the name its loader is named after. */
 const ENTRIES = {
   "date-picker": () => import("@ui-sdk/web/date-picker"),
+  slider: () => import("@ui-sdk/web/slider"),
 } as const;
 
 type UiSdkEntry = keyof typeof ENTRIES;
@@ -38,4 +39,9 @@ function load(entry: UiSdkEntry): Promise<unknown> {
 /** Registers `<ui-date-picker>` and the calendar parts it needs. */
 export function loadDatePicker(): Promise<unknown> {
   return load("date-picker");
+}
+
+/** Registers `<ui-slider>` and the parts it needs: the control, the track, the indicator and the thumb. */
+export function loadSlider(): Promise<unknown> {
+  return load("slider");
 }

@@ -7,6 +7,9 @@
 import { html, nothing } from "lit";
 import { icons } from "../lib/icons.ts";
 import { THINKING_LABELS, isThinkingLevel, PI_THINKING_LEVELS, THINKING_LEVELS, type ThinkingLevel } from "../lib/thinking.ts";
+import type { SliderChange } from "../components/ui-sdk/slider.ts";
+// Registers `<hui-slider>`, HUI's slider: the SDK's where the browser supports it, HUI's own native range below it.
+import "../components/ui-sdk/slider.ts";
 
 /** The trigger's gauge arc: a 240° dial from the lower left to the lower right. */
 const GAUGE_ARC = "M3.34 17a10 10 0 1 1 17.32 0";
@@ -131,6 +134,21 @@ function closePanel(element: Element): void {
   }
 }
 
+/**
+ * What the slider announces at each step: the effort word, so a screen reader reads "Ultra" and never the index 5. It is
+ * kept per list of levels, because the library would otherwise be handed a new format on every render of the panel.
+ */
+const effortTexts = new Map<string, (at: number) => string>();
+
+function effortText(levels: readonly ThinkingLevel[]): (at: number) => string {
+  const key = levels.join("/");
+  const known = effortTexts.get(key);
+  if (known) return known;
+  const text = (at: number) => THINKING_LABELS[levels[Math.round(at)] ?? levels.at(-1) ?? "off"];
+  effortTexts.set(key, text);
+  return text;
+}
+
 export function renderEffortSelector(options: EffortSelectorOptions) {
   const state = effortState(options.level, options.levels);
   const unset = state.unset && Boolean(options.unset);
@@ -177,36 +195,36 @@ export function renderEffortSelector(options: EffortSelectorOptions) {
           <div class="chat-controls__reasoning-dots" aria-hidden="true">
             ${levels.map((_, at) => html`<span class="chat-controls__reasoning-dot" data-state=${at < state.index ? "passed" : at === state.index ? "current" : "ahead"}></span>`)}
           </div>
-          <input
-            class="chat-controls__reasoning-range ${unset ? "chat-controls__reasoning-range--unset" : ""}"
-            type="range"
+          <hui-slider
+            class=${`chat-controls__reasoning-range ${unset ? "chat-controls__reasoning-range--unset" : ""}`}
             min="0"
-            max=${String(levels.length - 1)}
+            max=${levels.length - 1}
             step="1"
-            .value=${String(state.index)}
-            style=${`--effort-fill: ${state.fraction}`}
+            .value=${state.index}
+            .fill=${state.fraction}
             data-effort-boost=${state.boost || nothing}
-            aria-label="Thinking effort"
-            aria-valuetext=${shown}
+            label="Thinking effort"
+            .valueText=${effortText(levels)}
             ?disabled=${options.disabled}
-            @input=${(event: Event) => {
-              const input = event.currentTarget as HTMLInputElement;
-              const at = Number(input.value);
+            @hui-input=${(event: CustomEvent<SliderChange>) => {
+              // A drag paints itself: the fill, the header's word, the dots and the glow follow the thumb without waiting
+              // for the re-render the commit's selection causes.
+              const slider = event.currentTarget as HTMLElement;
+              const at = Math.round(event.detail.value);
               const next = levels[at] ?? state.level;
               const fraction = levels.length > 1 ? at / (levels.length - 1) : 0;
-              input.style.setProperty("--effort-fill", String(fraction));
-              input.setAttribute("aria-valuetext", THINKING_LABELS[next]);
-              input.dataset["effortBoost"] = next === "ultra" ? "ultra" : at === levels.length - 1 && next !== "off" ? "max" : "";
-              const panel = input.closest(".chat-controls__reasoning-panel");
-              const slider = input.closest<HTMLElement>(".chat-controls__reasoning-slider");
-              if (slider) slider.style.setProperty("--effort-fill", String(fraction));
+              slider.style.setProperty("--effort-fill", String(fraction));
+              slider.dataset["effortBoost"] = next === "ultra" ? "ultra" : at === levels.length - 1 && next !== "off" ? "max" : "";
+              const panel = slider.closest(".chat-controls__reasoning-panel");
+              const rail = slider.closest<HTMLElement>(".chat-controls__reasoning-slider");
+              if (rail) rail.style.setProperty("--effort-fill", String(fraction));
               const value = panel?.querySelector(".chat-controls__effort-value");
               if (value) value.textContent = THINKING_LABELS[next];
               const dots = panel?.querySelectorAll(".chat-controls__reasoning-dot");
               dots?.forEach((dot, index) => dot.setAttribute("data-state", index < at ? "passed" : index === at ? "current" : "ahead"));
             }}
-            @change=${(event: Event) => setValue(Number((event.currentTarget as HTMLInputElement).value), event.currentTarget as HTMLInputElement)}
-          />
+            @hui-change=${(event: CustomEvent<SliderChange>) => setValue(Math.round(event.detail.value), event.currentTarget as Element)}
+          ></hui-slider>
         </div>
         <div class="chat-controls__effort-scale" aria-hidden="true"><span>Faster</span><span>Smarter</span></div>
         ${options.unset ? html`<div class="chat-controls__effort-default">

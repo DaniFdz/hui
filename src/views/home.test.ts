@@ -769,13 +769,13 @@ test("model and thinking reuse one exclusive composer picker pattern", () => {
   assert.match(source, /onOpen: prepareComposerPicker/);
   assert.match(source, /onKeydown: closeComposerPicker/);
   const effort = readFileSync(new URL("./effort-selector.ts", import.meta.url), "utf8");
-  assert.match(effort, /class="chat-controls__reasoning-range/);
+  assert.match(effort, /class=\$\{`chat-controls__reasoning-range /);
   assert.match(effort, /class="chat-controls__reasoning-dots"/);
   assert.match(effort, /class="chat-controls__reasoning-spectrum"/);
-  assert.match(effort, /@input=\$\{/);
+  assert.match(effort, /@hui-input=\$\{/);
   assert.match(styles, /\.chat-controls__effort-menu\s*\{[^}]*width: min\(330px,/s);
   assert.match(styles, /\.chat-controls__reasoning-spectrum::before\s*\{[^}]*clip-path: inset\(0 calc\(\(1 - var\(--effort-fill, 0\)\) \* 100%\) 0 0\);/s);
-  assert.match(styles, /\.chat-controls__reasoning-range::-webkit-slider-thumb\s*\{[^}]*width: calc\(24px \+ 10px \* var\(--effort-fill, 0\)\);/s);
+  assert.match(styles, /\.chat-controls__reasoning-range ui-slider-thumb\s*\{[^}]*width: calc\(24px \+ 10px \* var\(--effort-fill, 0\)\);/s);
   assert.doesNotMatch(styles, /\.chat-controls__effort-picker\s*\{\s*display:\s*none;\s*\}/);
   assert.match(styles, /--chat-composer-chip-height:/);
   assert.match(source, /onToggle: positionComposerPicker/);

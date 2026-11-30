@@ -7,7 +7,8 @@
  * `hui-change` events, and the same accessible names either way. A caller reads one contract whichever side it gets.
  *
  * It owns no page layout: the host keeps its caller's class, and `styles/ui-sdk-controls.css` sizes the parts.
- */import { LitElement, html, nothing } from "lit";
+ */
+import { LitElement, html, nothing } from "lit";
 import { live } from "lit/directives/live.js";
 import { loadDatePicker } from "./loader.ts";
 import { supportsUiSdkControls } from "./support.ts";

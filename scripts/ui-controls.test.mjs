@@ -33,8 +33,6 @@ const SOURCES = readdirSync(new URL("src/", root), { recursive: true, encoding: 
  */
 const NATIVE_BY_DECISION = [
   { file: "src/views/bots.ts", types: ["time", "datetime-local"], why: "P1: a phone's OS wheel schedules a bot routine, and the beta segmented field needs a real-device check" },
-  { file: "src/components/questionnaire-card.ts", types: ["range"], why: "P1: a slider question keeps the native range until the slider's thumb and phone drag are checked on a real device" },
-  { file: "src/views/effort-selector.ts", types: ["range"], why: "P1: the effort slider keeps the native range until the slider's thumb and phone drag are checked on a real device" },
   { file: "src/views/settings-automation.ts", types: ["datetime-local"], why: "P1: the automation schedule keeps the browser's date-time picker until a date-time field is checked on a phone" },
 ];
 
@@ -42,6 +40,27 @@ const nativeAllowed = (file, type) => NATIVE_BY_DECISION.some((decision) => deci
 
 test("the page this change converts draws no native date input", () => {
   assert.equal(typeAttribute("date").test(read("src/components/usage.ts")), false, "the Usage range is HUI's control (src/components/ui-sdk/date-range.ts)");
+});
+
+test("one module draws a native range: the slider's own fallback for a browser below the SDK's floor", () => {
+  const drawing = SOURCES
+    .filter(({ name, source }) => !name.endsWith(".test.ts") && typeAttribute("range").test(source))
+    .map(({ name }) => name);
+  assert.deepEqual(drawing, [`${CONTROL_LAYER}slider.ts`], "every slider on a page is HUI's <hui-slider> (src/components/ui-sdk/slider.ts)");
+});
+
+test("a slider question and the effort panel draw HUI's slider, in both of its phases", () => {
+  for (const file of ["src/components/questionnaire-card.ts", "src/views/effort-selector.ts"]) {
+    const source = read(file);
+    assert.match(source, /<hui-slider\b/u, `${file} draws HUI's slider`);
+    // The live value paints itself and every commit is the caller's own: neither one waits for a re-render.
+    assert.match(source, /@hui-input=\$\{/u, `${file} hears the slider's live value`);
+  }
+  const effort = read("src/views/effort-selector.ts");
+  assert.match(effort, /@hui-change=\$\{/u, "the effort panel commits the level the drag ends on");
+  assert.match(effort, /label="Thinking effort"/u, "the thumb keeps the name its panel had");
+  assert.match(effort, /\.valueText=\$\{/u, "a screen reader hears the level, never its index");
+  assert.match(read("src/components/questionnaire-card.ts"), /labelledby=\$\{`\$\{this\.idPrefix\}-title`\}/u, "a question's own title names the thumb");
 });
 
 test("a native control a HUI control owns is never drawn without a stated decision", () => {
