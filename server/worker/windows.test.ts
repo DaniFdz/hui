@@ -101,8 +101,8 @@ test("every Windows script stops on the first error, exits explicitly and prints
   assert.ok(scripts.probe.includes("HUI_NODE=") && scripts.probe.includes("HUI_OS=Windows ") && scripts.probe.includes("HUI_RELEASE=")
     && scripts.probe.includes("HUI_DIR=") && scripts.probe.includes("HUI_RELEASE=missing") && scripts.probe.includes("HUI_RELEASE=ready"));
   for (const [name, script] of Object.entries(scripts)) {
-    assert.ok(script.startsWith("[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false\n$ErrorActionPreference='Stop'\n"),
-      `${name} decodes its output as UTF-8 first, then stops at the first error`);
+    assert.ok(script.startsWith("try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }\n$ErrorActionPreference='Stop'\n"),
+      `${name} decodes its output as UTF-8 first, without failing a console-less session, then stops at the first error`);
     assert.match(script, /\nexit [\d$][^\n]*\n?$/u, `${name} ends with an explicit exit`);
     assert.ok(script.includes("$D = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'hui-worker' }"), `${name} finds its data directory the same way`);
     assert.ok(script.includes("$env:USERPROFILE"), `${name} falls back to the user's profile`);
@@ -292,8 +292,12 @@ test("HUI's Node goes in front of the PATH a Windows host already has, under the
   assert.equal(env["Path"], "C:\\Program Files\\nodejs;C:\\Windows\\system32;C:\\Program Files\\Git\\cmd", "a Node already first is not added twice");
   const none: NodeJS.ProcessEnv = { USERPROFILE: "C:\\Users\\dani" };
   nodeFirst(none, "C:\\node", "win32");
-  // What the old formula produced too: the Node directory and an empty tail, which Windows ignores.
-  assert.equal(none["PATH"], "C:\\node;", "a Windows environment with no PATH gets only the Node directory, no POSIX default");
+  assert.equal(none["PATH"], "C:\\node", "a Windows environment with no PATH gets only the Node directory, no POSIX default");
+  assert.equal(none["PATH"].endsWith(";"), false, "and no trailing separator, which Windows reads as the current directory");
+  assert.equal(none["PATH"].split(";").includes(""), false, "no empty entry either, for the same reason");
+  const empty: NodeJS.ProcessEnv = { Path: "", USERPROFILE: "C:\\Users\\dani" };
+  nodeFirst(empty, "C:\\node", "win32");
+  assert.equal(empty["Path"], "C:\\node", "an empty PATH is no PATH: the entry Windows spelled is the one written, and nothing follows it");
 });
 
 test("the POSIX login PATH is exactly what it has always been", () => {
@@ -379,6 +383,7 @@ test("with both shells refused, the error carries both attempts' texts", async (
       assert.ok(error.message.includes("Unsupported CPU x86"), "and PowerShell's own cause, which would otherwise be lost");
       assert.ok(error.message.indexOf("sh exited") < error.message.indexOf("Unsupported CPU"), "POSIX first");
       assert.ok(error.output.includes("posix stderr") && error.output.includes("windows stderr"), "both stderrs are kept too");
+      assert.equal(error.reason, "shell", "two refusals are still a refusal, never a timeout or a spawn failure a caller would treat differently");
       return true;
     },
   );

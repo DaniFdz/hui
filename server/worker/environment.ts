@@ -17,12 +17,14 @@ export function pathEntry(env: NodeJS.ProcessEnv): string | undefined {
 
 /** The same environment with `bin` first on its `PATH`, so the Node HUI runs on (possibly the one it installed) is the
  * one PI's `npm` runs use. POSIX keeps the `/usr/bin:/bin` fallback for an environment with no `PATH` at all; Windows
- * has no such default, and adds nothing when `bin` is already there. */
+ * has no such default, and adds nothing when `bin` is already there. Neither platform ever gets an empty entry, which
+ * both read as the current directory. */
 export function nodeFirst(env: NodeJS.ProcessEnv, bin: string, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   const windows = platform === "win32";
   const name = pathEntry(env) ?? "PATH";
-  const current = env[name] ?? (windows ? "" : "/usr/bin:/bin");
+  // `||`, not `??`: an empty `PATH` is no `PATH`, and writing `bin` in front of it would leave the empty entry behind.
+  const current = env[name] || (windows ? "" : "/usr/bin:/bin");
   const separator = (windows ? win32 : posix).delimiter;
-  if (!current.split(separator).includes(bin)) env[name] = `${bin}${separator}${current}`;
+  if (!current.split(separator).includes(bin)) env[name] = current ? `${bin}${separator}${current}` : bin;
   return env;
 }

@@ -139,8 +139,10 @@ const POWERSHELL_FLAGS = ["-NoLogo", "-NoProfile", "-NonInteractive"];
 export const CREATE_PROCESS_LIMIT = 32_767;
 
 /** The first statement of every Windows script: PowerShell writes a pipe as UTF-16 by default and this process decodes
- * stdout as UTF-8, so a non-ASCII character — in a path, above all — would corrupt the `HUI_*` lines it is read by. */
-const WINDOWS_UTF8 = "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false\n";
+ * stdout as UTF-8, so a non-ASCII character — in a path, above all — would corrupt the `HUI_*` lines it is read by.
+ * Setting it is best effort: with no console attached, as under sshd, PowerShell raises a non-terminating
+ * `IOException` ("The handle is invalid"), which `$ErrorActionPreference='Stop'` would then turn into a failed script. */
+const WINDOWS_UTF8 = "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }\n";
 
 /** Where a Windows remote keeps HUI's data, as the first lines of every Windows script: `%LOCALAPPDATA%\hui-worker`,
  * this user's profile as the fallback. The XDG variables a POSIX remote honours mean nothing there. */
