@@ -429,12 +429,11 @@ hui workers add --name winbox --command "ssh -o BatchMode=yes winbox"
 ```
 
 HUI asks each connection which shell the machine answers with, a POSIX one first
-and PowerShell second — either because the machine cannot find `sh` (`sh`
-missing: exit 127, or the Windows `9009`), or because the shell that answered is
-Git Bash, MSYS or Cygwin on a Windows kernel — so a Windows machine needs
-nothing declared and nothing is written down: the answer is asked again on the
-next connect. [Bots on a worker](#bots-on-a-worker) covers running a bot there.
-The rest of this section is the Windows runbook.
+and PowerShell second — either because the POSIX probe was refused at all, or
+because the shell that answered is Git Bash, MSYS or Cygwin on a Windows kernel
+— so a Windows machine needs nothing declared and nothing is written down: the
+answer is asked again on the next connect. [Bots on a worker](#bots-on-a-worker)
+covers running a bot there. The rest of this section is the Windows runbook.
 
 ### A Windows worker
 
@@ -542,8 +541,10 @@ once it has been idle for thirty minutes with nothing to run.
      New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -PropertyType String -Force
      ```
 
-     Nothing else in the setup depends on that setting: HUI runs
-     `powershell.exe` itself, whichever shell answers an interactive login.
+     Nothing else in the setup depends on that setting, detection included: it
+     does not change which shell HUI finds there, because HUI runs
+     `powershell.exe` itself and reads the answer of the command it runs, not of
+     a login shell.
    - **The browser tool loads a page there.** Ask that session to open a local
      page: the worker host runs its own browser from that machine's Edge, Chrome,
      Brave or Chromium, with its profile under `%LOCALAPPDATA%\hui-worker`.
@@ -582,19 +583,22 @@ once it has been idle for thirty minutes with nothing to run.
      what a trigger listener on that machine needs.
 
 **Three things change how the machine is detected.** HUI asks POSIX first and
-retries with PowerShell only when the remote cannot find `sh` (exit 127, or the
-Windows `9009`), so any other failure surfaces at once: a timeout, a connect
-command that cannot be started, and a password or key problem are asked once,
-not twice. A POSIX `sh` that does answer on a Windows kernel — Git's own `bin`,
+retries with PowerShell whenever that probe is refused at all — a Windows sshd
+answers HUI with PowerShell whether its `DefaultShell` is `cmd.exe` or
+`powershell.exe`, which reports `1` for a missing `sh` rather than the `127` or
+`9009` the other shells report — while a timeout and a connect command that
+cannot be started fail once instead of making you wait twice. A POSIX `sh` that
+does answer on a Windows kernel — Git's own `bin`,
 Cygwin or MSYS2 on that SSH session's `PATH` — is taken as the Windows machine
 it is, so its setup stays the Windows one; the default Git for Windows install
 adds only `Git\cmd` to `PATH`, so this does not happen by itself. And WSL is a
 POSIX machine only through a command that opens the shell inside it (one ending
 in `wsl`, say): `sh -s` runs through your command, so it has to land in Linux to
 be detected as POSIX. To run sessions on Linux under WSL, add it as a second
-worker with such a command. When both shells are refused, the row shows both
-messages, the POSIX one first because that attempt is the one that says what the
-connect command did, and PowerShell's own cause after it.
+worker with such a command. When both shells fail, the row shows the POSIX
+error alone — that attempt is the one that says what the connect command did —
+and PowerShell's own cause goes to **Logs** instead, as `worker_shell_failed`,
+with its message and the last lines of its stderr.
 
 ## Offline reading
 

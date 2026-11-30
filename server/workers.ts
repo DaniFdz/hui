@@ -46,6 +46,7 @@ import { GATEWAY_ONLY_TOOLS, HOST_BROWSER_FEATURE } from "./worker/gateway-tools
 import { BrowserMirrorStore } from "./browser/mirror.ts";
 import { normalizeBrowserState, sizeOf } from "./browser/state.ts";
 import { readRegistry } from "./sessions/sessions.ts";
+import { recordDiagnosticEvent } from "./observability.ts";
 import type { TranscriptHit } from "./runtimes/transcript-search.ts";
 import type { GitCheckoutInfo } from "./api/local-paths.ts";
 import type { WorktreeProgress } from "./api/sessions.ts";
@@ -835,6 +836,15 @@ export class WorkerService {
         const output = error instanceof BootstrapError && error.output.trim() ? ` ${error.output.trim().split("\n").slice(-3).join(" ")}` : "";
         this.#status.set(id, { state: "error", error: `${error instanceof Error ? error.message : String(error)}${output}`.slice(0, 2000) });
         this.#changed();
+        // A remote that refused both shells keeps the POSIX error in its row, which is the attempt that says what the
+        // connect command did; the PowerShell attempt's own cause would be lost there, so Logs keeps it.
+        if (error instanceof BootstrapError && error.attempts) {
+          recordDiagnosticEvent({
+            area: "runtime", level: "warning", action: "worker_shell_failed",
+            summary: `${worker.name} refused the POSIX shell and PowerShell too, so HUI could not detect a shell there`,
+            detail: error.attempts,
+          });
+        }
         throw error;
       }
       if ((this.#generation.get(id) ?? 0) !== generation) {

@@ -36,18 +36,24 @@ export class BootstrapError extends Error {
   override name = "BootstrapError";
   readonly output: string;
   /** Why the script failed: the remote answered and refused it (`shell`), never answered it (`timeout`), or could not be
-   * spawned at all (`spawn`). Shell detection retries PowerShell only when the remote could not find `sh` at all, never
-   * after a refusal: a machine that will not answer in 90 seconds will not answer PowerShell either, and a connect
-   * command that asks for a password would ask twice. */
+   * spawned at all (`spawn`). Shell detection retries PowerShell after any refusal, and never after a timeout or a spawn
+   * failure: a machine that will not answer in 90 seconds will not answer PowerShell either, and a command that cannot
+   * be started cannot be started twice. */
   readonly reason: BootstrapFailure;
   /** The exit status of the command that refused the script, when there was one: `undefined` for a `HUI_ERROR` marker,
-   * a timeout or a spawn failure. `detectShellKind` reads it to tell a missing `sh` from a shell that ran and failed. */
+   * a timeout or a spawn failure. Shell detection no longer reads it — any refusal is retried — but it reaches the row's
+   * error text and it documents which case a failure was, so it stays. */
   readonly code?: number;
-  constructor(message: string, output = "", reason: BootstrapFailure = "shell", code?: number) {
+  /** The PowerShell attempt's own failure, when shell detection already failed once on this remote: its message plus
+   * the last lines of its stderr. The error a caller gets is the POSIX one, so this is what `workers.ts` sends to Logs
+   * and what a test asserts on. */
+  readonly attempts?: string;
+  constructor(message: string, output = "", reason: BootstrapFailure = "shell", code?: number, attempts?: string) {
     super(message);
     this.output = output;
     this.reason = reason;
     if (code !== undefined) this.code = code;
+    if (attempts !== undefined) this.attempts = attempts;
   }
 }
 
@@ -340,38 +346,38 @@ const WINDOWS_KERNEL = /^(?:MINGW|MSYS|CYGWIN)/u;
 
 export type ShellDetection = { kind: ShellKind; probe: Record<string, string> };
 
-/** The exit statuses that mean the remote could not find `sh` at all, which is the one failure PowerShell answers for:
- * `127` is POSIX's "command not found"; `9009` is cmd.exe's "is not recognized as an internal or external command",
- * which is what a Windows sshd's default shell reports; and `49` is `9009 & 0xFF`, which is what a POSIX `ssh` client
- * reports after it truncates that status to the 8 bits an exit status has. UNCONFIRMED: which of the three a real
- * Windows sshd actually returns — none of this has been run against Windows hardware, and the codes are read from
- * Windows' and OpenSSH's documentation. A status outside this set is never retried, whatever it is; that includes a
- * Windows sshd whose `DefaultShell` is PowerShell rather than the default `cmd.exe`, which may report `1` for a missing
- * `sh` and would then be taken for a POSIX refusal. */
-const SHELL_NOT_FOUND: readonly number[] = [127, 9009, 49];
-
-/** Which shell a remote answers with: the POSIX probe first, as every worker was one before Windows, and PowerShell only
- * when that shell could not be found there, since a Windows machine has no `sh -s`.
+/** Which shell a remote answers with: the POSIX probe first, as every worker was one before Windows, and PowerShell
+ * whenever that probe is refused, since a Windows machine has no `sh -s` and the status a refusal carries does not say
+ * otherwise. A Windows sshd whose `DefaultShell` is PowerShell — the setting the guide's runbook uses — reports `1` for
+ * a missing `sh`, not the `127` or `9009` a POSIX shell or cmd.exe reports, and a status set is no way to tell those
+ * apart from a connect command that ran and failed. Retrying every refusal once is what keeps such a machine
+ * connectable; the cost is one extra attempt for a connect command that fails, such as a password prompt or a `false`
+ * command, which the row's error copy does not show because the POSIX attempt's text is the one thrown.
  *
- * Every other failure reaches no second attempt. A machine that timed out or could not be spawned at all would fail the
- * same way there and the user would wait twice; a connect command that ran and refused, such as one whose SSH auth
- * fails with 255 or a `false` command with 1, says what is wrong with the connection, and asking PowerShell would put a
- * second auth prompt in front of a POSIX user and hide that message behind a PowerShell clause. When the shell is
- * missing and PowerShell fails too, the error carries both texts — a Windows box whose install step is broken shows its
- * own cause instead of a POSIX message about a shell it does not have.
+ * A timeout or a spawn failure reaches no second attempt: a machine that never answered will not answer PowerShell
+ * either, and the user would wait twice for the same nothing.
+ *
+ * When PowerShell fails too, the POSIX error is thrown unchanged — the row's copy stays what it was — and the PowerShell
+ * attempt rides on it as `attempts` and is handed to `report`, so a caller can record it where the POSIX row cannot
+ * carry it.
  *
  * `ask` is handed in so this is testable without a remote: `workers.ts` runs the probe script, and a test answers. */
-export async function detectShellKind(ask: (kind: ShellKind) => Promise<Record<string, string>>): Promise<ShellDetection> {
+export async function detectShellKind(
+  ask: (kind: ShellKind) => Promise<Record<string, string>>,
+  report?: (attempts: string) => void,
+): Promise<ShellDetection> {
   let posix: Record<string, string>;
   try {
     posix = await ask("posix");
   } catch (error) {
-    if (!(error instanceof BootstrapError) || error.reason !== "shell" || !SHELL_NOT_FOUND.includes(error.code ?? -1)) throw error;
+    if (!(error instanceof BootstrapError) || error.reason !== "shell") throw error;
     try {
       return { kind: "windows", probe: await ask("windows") };
     } catch (windowsError) {
-      if (windowsError instanceof BootstrapError) throw refusedBoth(error, windowsError);
-      throw windowsError;
+      if (!(windowsError instanceof BootstrapError)) throw windowsError;
+      const attempts = windowsAttempt(windowsError);
+      report?.(attempts);
+      throw new BootstrapError(error.message, error.output, error.reason, error.code, attempts);
     }
   }
   // A POSIX shell on a Windows kernel is a Windows machine, and its install steps need PowerShell: asking again here is
@@ -380,11 +386,11 @@ export async function detectShellKind(ask: (kind: ShellKind) => Promise<Record<s
   return { kind: "windows", probe: await ask("windows") };
 }
 
-/** One error for a shell that was not found and a PowerShell attempt that failed too, POSIX first because it is the
- * attempt that says what the connect command did. */
-function refusedBoth(posix: BootstrapError, windows: BootstrapError): BootstrapError {
-  const output = [posix.output.trim(), windows.output.trim()].filter(Boolean).join("\n");
-  return new BootstrapError(`${posix.message} PowerShell, the other shell this machine could answer with, failed too: ${windows.message}`, output);
+/** What a failed PowerShell attempt contributed, on one line: its message and the last of its stderr, as the row would
+ * have shown them. It is the one part of a both-shells failure the thrown POSIX error does not carry. */
+function windowsAttempt(error: BootstrapError): string {
+  const stderr = error.output.trim().split("\n").map((line) => line.trim()).filter(Boolean).slice(-3).join(" ");
+  return stderr ? `${error.message} ${stderr}` : error.message;
 }
 
 /** Runs one script to completion through the connect command. A script that travelled in argv leaves stdin alone; one

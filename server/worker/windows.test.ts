@@ -347,19 +347,25 @@ test("a POSIX shell on a Windows kernel is a Windows machine: Git Bash, MSYS or 
   );
 });
 
-test("a POSIX shell that is not on the remote is retried with PowerShell, a timeout or spawn failure is not", async () => {
-  // `sh` missing: POSIX's 127, cmd.exe's 9009, and 9009 truncated to the 8 bits an exit status has.
-  for (const code of [127, 9009, 49]) {
+test("every POSIX refusal is retried with PowerShell, because a Windows sshd whose DefaultShell is PowerShell reports 1 for a missing sh", async () => {
+  // A missing `sh` reaches a POSIX client as 127, as cmd.exe's 9009, and as 9009 truncated to the 8 bits an exit status
+  // has — and as a plain 1 when sshd's DefaultShell is `powershell.exe`, which the guide's runbook sets. 255 and a
+  // refusal with no status at all (a `HUI_ERROR` marker) are refusals too: no status says whether the remote has a
+  // POSIX shell, so each is answered once with the other one. A machine read as POSIX because of its status could never
+  // connect, which is worse than one extra attempt for a connect command that fails.
+  for (const code of [127, 9009, 49, 1, 255, undefined]) {
     const asked: ShellKind[] = [];
     const detected = await detectShellKind(async (kind) => {
       asked.push(kind);
-      if (kind === "posix") throw refusal("sh exited with code 127.", "", code);
+      if (kind === "posix") throw refusal(`sh exited with code ${code ?? "unknown"}.`, "", code);
       return { NODE: "C:\\Users\\dani\\AppData\\Local\\hui-worker\\node\\node.exe" };
     });
-    assert.equal(detected.kind, "windows", `${code} is a shell that was not found, so PowerShell is asked`);
+    assert.equal(detected.kind, "windows", `${code ?? "no status"} is a refusal, so PowerShell is asked`);
     assert.deepEqual(asked, ["posix", "windows"]);
   }
+});
 
+test("a timeout or a spawn failure is asked once, never twice", async () => {
   // A machine that will not answer in 90 seconds will not answer PowerShell either, and the user must not wait twice.
   for (const reason of ["timeout", "spawn"] as const) {
     const only: ShellKind[] = [];
@@ -374,53 +380,26 @@ test("a POSIX shell that is not on the remote is retried with PowerShell, a time
   }
 });
 
-test("a POSIX shell that runs and fails is not retried, so its own message reaches the user alone", async () => {
-  // 1 is a connect command that ran and failed (`false`), 255 is ssh's own auth or connection failure: neither says the
-  // remote has no `sh`, so PowerShell would only add a clause and a second prompt in front of the POSIX answer.
-  for (const code of [1, 255]) {
-    const asked: ShellKind[] = [];
-    await assert.rejects(
-      detectShellKind(async (kind) => {
-        asked.push(kind);
-        throw refusal(`false exited with code ${code}.`, "Host key verification failed.", code);
-      }),
-      (error: unknown) => {
-        assert.ok(error instanceof BootstrapError, "the POSIX failure itself, not a second attempt's summary");
-        assert.equal(error.message, `false exited with code ${code}.`, "its message is exactly what the connect command said");
-        assert.equal(error.output, "Host key verification failed.", "and its output is passed on unchanged");
-        assert.equal(error.code, code, "with the status it failed with");
-        assert.equal(error.reason, "shell");
-        return true;
-      },
-    );
-    assert.deepEqual(asked, ["posix"], `${code} is asked once, never twice`);
-  }
-  // A refusal that carries no status at all — a `HUI_ERROR` marker, say — is not a missing shell either.
+test("with PowerShell failing too, the row keeps the POSIX error unchanged and the PowerShell attempt is reported for Logs", async () => {
+  const reported: string[] = [];
   const asked: ShellKind[] = [];
+  const attempts = "powershell.exe exited with code 1. three four The term 'sh' is not recognized as the name of a cmdlet";
   await assert.rejects(
     detectShellKind(async (kind) => {
       asked.push(kind);
-      throw refusal("HUI_ERROR=Unsupported operating system FreeBSD");
-    }),
-    /Unsupported operating system FreeBSD/u,
-  );
-  assert.deepEqual(asked, ["posix"], "no status is no evidence of a missing sh");
-});
-
-test("with the POSIX shell missing and PowerShell failing too, the error carries both attempts' texts", async () => {
-  await assert.rejects(
-    detectShellKind(async (kind) => {
-      if (kind === "posix") throw refusal("sh exited with code 127.", "posix stderr", 127);
-      throw refusal("HUI_ERROR=Unsupported CPU x86", "windows stderr");
-    }),
+      if (kind === "posix") throw refusal("false exited with code 1.", "Host key verification failed.", 1);
+      throw refusal("powershell.exe exited with code 1.", "one\ntwo\nthree\nfour\nThe term 'sh' is not recognized as the name of a cmdlet\n", 1);
+    }, (text) => reported.push(text)),
     (error: unknown) => {
       assert.ok(error instanceof BootstrapError, "a BootstrapError, so the row shows it as a setup failure");
-      assert.ok(error.message.includes("sh exited with code 127."), "the POSIX attempt, whose text says what the connect command did");
-      assert.ok(error.message.includes("Unsupported CPU x86"), "and PowerShell's own cause, which would otherwise be lost");
-      assert.ok(error.message.indexOf("sh exited") < error.message.indexOf("Unsupported CPU"), "POSIX first");
-      assert.ok(error.output.includes("posix stderr") && error.output.includes("windows stderr"), "both stderrs are kept too");
-      assert.equal(error.reason, "shell", "two refusals are still a refusal, never a timeout or a spawn failure a caller would treat differently");
+      assert.equal(error.message, "false exited with code 1.", "the POSIX message, exactly, so the row's copy is what it was");
+      assert.equal(error.output, "Host key verification failed.", "and the POSIX output alone, unchanged");
+      assert.equal(error.code, 1, "with the status it failed with");
+      assert.equal(error.reason, "shell");
+      assert.equal(error.attempts, attempts, "while the PowerShell attempt rides on it, for whoever records it");
       return true;
     },
   );
+  assert.deepEqual(asked, ["posix", "windows"]);
+  assert.deepEqual(reported, [attempts], "and it is handed to `report` before the throw, once");
 });
