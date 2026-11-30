@@ -32,7 +32,7 @@ import {
 } from "../../lib/provider-choices.ts";
 import { quotaMetaLine, reorderAccountIds } from "../../lib/provider-quota.ts";
 import { loadViewAssets } from "../../lib/view-assets.ts";
-import { renderPicker } from "../../views/settings-picker.ts";
+import { renderSettingsAction, renderSettingsChoice, renderSettingsDescription, renderSettingsHeader } from "../../views/settings-layout.ts";
 
 loadViewAssets(() => import("../../styles/providers.css"));
 type AccountDrag = { provider: string; id: string; name: string; order: string[]; from: number; to: number; handle: HTMLElement; pointer?: number; y: number; startY: number; moved: boolean };
@@ -225,7 +225,7 @@ export class HuiProviderSettings extends LitElement {
   #focusOpener() {
     if (!this.isConnected || this.#dialog()?.open) return;
     const opener = this.querySelector<HTMLElement>(".hui-provider-empty .btn")
-      ?? this.querySelector<HTMLElement>(".settings-section__header .btn");
+      ?? this.querySelector<HTMLElement>("[data-provider-actions]");
     opener?.focus();
   }
   async #close() {
@@ -473,7 +473,7 @@ export class HuiProviderSettings extends LitElement {
   #selectPrompt(login: ProviderLogin, prompt: NonNullable<ProviderLogin["prompt"]>) {
     return html`<div class="hui-provider-field hui-provider-select-field">
       <span class="hui-provider-field-label">${prompt.message}</span>
-      ${renderPicker({
+      ${renderSettingsChoice({
         label: prompt.message,
         value: "",
         options: (prompt.options ?? []).map((option) => ({ value: option.id, label: option.label })),
@@ -670,7 +670,7 @@ export class HuiProviderSettings extends LitElement {
       @cancel=${(event: Event) => this.#escape(event)}
       @keydown=${(event: KeyboardEvent) => { if (event.key === "Escape") event.stopPropagation(); }}>
       <div class="hui-provider-heading"><div class="hui-provider-dialog-title">${icon}<h3 id="hui-provider-dialog-title">${this.#title()}</h3></div><button class="btn" aria-label="Close provider dialog" ?disabled=${this.#busy} @click=${() => void this.#close()}>✕</button></div>
-      ${subtitle ? html`<p class="settings-section__desc">${subtitle}</p>` : nothing}
+      ${subtitle ? renderSettingsDescription(subtitle) : nothing}
       ${this.#error ? html`<p role="alert" class="hui-provider-error">${this.#error}</p>` : nothing}
       ${this.#body()}
     </dialog>`;
@@ -798,7 +798,7 @@ export class HuiProviderSettings extends LitElement {
     const firstReady = accounts.find((a) => a.authenticated && (a.cooldownUntil ?? 0) <= Date.now())?.id;
     return html`<section class="hui-provider-accounts" aria-label=${`${connectionName(provider)} accounts`}>
       <div class="hui-provider-heading"><h4>Account priority</h4><button class="btn" ?disabled=${this.#busy} @click=${() => this.#open(providerBrand(provider.id)?.id ?? provider.id, provider.id)}>Add account</button></div>
-      <p class="settings-section__desc">Use the first available account. When it reaches a limit, try the next; return to the preferred account after its cooldown.</p>
+      ${renderSettingsDescription("Use the first available account. When it reaches a limit, try the next; return to the preferred account after its cooldown.")}
       <p class="hui-account-drag-help" id=${`account-drag-help-${provider.id}`}>Drag the grip to set priority. With a keyboard, press Space, use ↑ / ↓, then Space to drop. Escape cancels.</p>
       ${repeat(accounts, (account) => account.id, (account, index) => {
         const key = `${provider.id}/accounts/${account.id}`;
@@ -848,7 +848,17 @@ export class HuiProviderSettings extends LitElement {
   }
   override render() {
     const providers = this.#snapshot?.providers.filter((provider) => provider.configured) ?? [];
-    return html`<div class="settings-section__header"><div class="settings-section__copy"><h2 class="settings-section__heading">Model providers</h2><p class="settings-section__desc">Connect an account and choose models, or start a custom local server when you need its models.</p></div><div class="settings-section__actions">${providers.length ? html`<button class="btn primary" ?disabled=${this.#busy || !this.#snapshot} @click=${() => this.#open()}>Connect a provider</button>` : nothing}</div></div>
+    return html`${renderSettingsHeader({
+      heading: "Model providers",
+      description: "Connect an account and choose models, or start a custom local server when you need its models.",
+      actions: providers.length ? renderSettingsAction({
+        label: "Connect a provider",
+        variant: "primary",
+        disabled: this.#busy || !this.#snapshot,
+        data: { "data-provider-actions": true },
+        onClick: () => this.#open(),
+      }) : nothing,
+    })}
       ${this.#error && !this.#dialog()?.open ? html`<p role="alert" class="hui-provider-error">${this.#error}</p><button class="btn" @click=${() => this.#refresh()}>Retry loading providers</button>` : nothing}
       ${this.#notice ? html`<p role="status" class="hui-provider-notice">${this.#notice}</p>` : nothing}
       <span class="hui-account-drag-status" role="status">${this.#dragNotice}</span>

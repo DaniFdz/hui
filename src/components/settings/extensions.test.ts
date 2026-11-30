@@ -21,12 +21,27 @@ test("the page renders the extensions element and the element uses the gateway s
   const element = read("./extensions.ts");
   assert.match(element, /loadExtensions/u);
   assert.match(element, /setExtensionEnabled/u);
-  assert.match(element, /renderSettingsToggle\(extensionToggleLabel/u);
+  assert.match(element, /renderSettingsSwitch\(\{ label: extensionToggleLabel\(extension\)/u);
+  // Its rows sit outside a card, and the layout module only lets a section decline one by saying why: the disclosures
+  // each extension contributes would be boxed with the next extension's row.
+  assert.match(element, /card: "none",\s*reason: "[^"]{20,}"/u, "the extension rows decline the card with a written reason");
+  assert.match(element, /renderSettingsSection\(\{/u, "the page draws its section through the vocabulary");
+  assert.match(element, /tooltip: this\.panelAvailable \? `Open \$\{extension\.panel\.title\}` : "Open a conversation first"/u, "the panel button's detail is HUI's tooltip");
+  assert.doesNotMatch(element, /(?<![\w-])title=/u, "no native title is left in the element");
   assert.match(element, /data-extension-state/u);
   assert.match(element, /data-extensions-empty/u);
   assert.match(element, /Prompt and tools/u);
   assert.match(element, /data-testid="extension-prompt"/u);
   assert.match(element, /data-testid="extension-tool"/u);
+  // The disclosures sit in a row's description, which is small muted body text, so they carry their own classes and
+  // the sheet states the typography they had before (src/styles/tools.css).
+  assert.match(element, /<details class="extension-contributions">\s*<summary class="extension-contributions__summary">Prompt and tools<\/summary>/u, "the disclosure and its summary are page-owned");
+  assert.match(element, /<summary class="extension-contributions__subsection">\$\{section\.title\}/u, "a prompt subsection is a page-owned summary");
+  assert.match(element, /<span class="extension-contributions__tool" data-testid="extension-tool">/u, "a contributed tool line is page-owned");
+  const tools = read("../../styles/tools.css");
+  assert.match(tools, /\.extension-contributions__summary \{ font-size: var\(--control-ui-text-md\); font-weight: 500; color: var\(--text-strong\); \}/u, "the summary keeps the row label's type");
+  assert.match(tools, /\.extension-contributions__subsection, \.extension-contributions__tool \{ font-size: var\(--control-ui-text-sm\); color: var\(--muted\); \}/u, "the subsections and tools keep the description's type");
+  assert.match(tools, /\.extension-contributions__text \{/u, "the prompt text keeps its own rule");
   assert.match(element, /data-extension-reload/u);
   assert.match(element, /reloadExtension/u);
   assert.match(element, /extension\.version/u);

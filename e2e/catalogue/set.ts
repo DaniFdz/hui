@@ -977,6 +977,17 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "SET-102",
+    title: "Read every Settings page through one anatomy",
+    behaviour:
+      "Every Settings page opens with its own title and a written introduction, and every section names itself with a heading — at least one of them saying what the settings in it are for. A row says what it is on the left and owns at most one control on the right: never a second control, and never a row inside a row. The buttons, single-line fields and choices a row puts beside its label are all one height, so the page reads as one column (a textarea keeps its own height, and a switch keeps the track Web Awesome draws). Nothing scrolls sideways at a desktop width (1440 × 900) or at a phone's (390 × 844), where the page list is a drawer that opens, opens the page chosen in it and closes behind it.",
+    spec: ["SPEC.md#behaviour"],
+    surfaces: ["nav:settings"],
+    journeys: ["shell-navigation", "visual-parity-2026-09-24"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

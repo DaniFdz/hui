@@ -5,6 +5,8 @@
  */
 import { LitElement, html } from "lit";
 
+import { renderSettingsInput } from "../views/settings-layout.ts";
+
 export function renderListFilter(label: string) {
   return html`<hui-list-filter class="settings-list-filter" role="search" .label=${label}></hui-list-filter>`;
 }
@@ -42,7 +44,7 @@ export class HuiListFilter extends LitElement {
       item.hidden = !item.dataset.filter?.toLocaleLowerCase().includes(this.#query);
       if (!item.hidden) visible += 1;
     }
-    for (const section of page?.querySelectorAll<HTMLElement>(".settings-section:has([data-filter])") ?? []) {
+    for (const section of page?.querySelectorAll<HTMLElement>("[data-settings-section]:has([data-filter])") ?? []) {
       section.hidden = !section.querySelector("[data-filter]:not([hidden])");
     }
     const empty = this.#query !== "" && visible === 0;
@@ -50,10 +52,15 @@ export class HuiListFilter extends LitElement {
   }
 
   override render() {
-    return html`<input class="settings-input settings-list-filter__input" type="search" autocomplete="off" spellcheck="false"
-        aria-label=${this.label} placeholder=${`${this.label}…`}
-        @input=${(event: Event) => { this.#query = (event.target as HTMLInputElement).value.trim().toLocaleLowerCase(); this.#apply(); }} />
-      <p class="settings-row__muted settings-list-filter__empty" role="status">${this.#empty ? "No matches." : ""}</p>`;
+    return html`${renderSettingsInput({
+        label: this.label,
+        type: "search",
+        placeholder: `${this.label}…`,
+        className: "settings-list-filter__input",
+        autocomplete: "off",
+        onInput: (value) => { this.#query = value.trim().toLocaleLowerCase(); this.#apply(); },
+      })}
+      <p class="settings-list-filter__empty" role="status">${this.#empty ? "No matches." : ""}</p>`;
   }
 }
 

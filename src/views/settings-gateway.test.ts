@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import type { PowerStatus } from "../api/schema/power.ts";
 import { lidAwakeNoticeShown } from "./power-notice.ts";
 import { renderConnectionPage, type SettingsProps } from "./settings.ts";
+
+const settingsSource = readFileSync(new URL("./settings.ts", import.meta.url), "utf8");
 
 function text(value: unknown): string {
   if (Array.isArray(value)) return value.map(text).join("");
@@ -66,10 +69,13 @@ test("the Gateways list is the only place this gateway is named", () => {
 
 test("the Gateways list marks the current gateway and shows when the others were last seen", () => {
   const result = render({ health });
+  // Each row's state, address and tooltip ride on the row's attribute slot, which a recorded template does not spell
+  // out (settings-layout.test.ts proves the slot); the page's own proof is the state it draws on each row.
+  assert.match(settingsSource, /"data-state": gateway\.state, "data-url": gateway\.url/u, "a row carries its state and address");
   // The gateway serving this page leads, and is never offered a Switch or a Remove.
-  assert.match(result, /data-state=current[\s\S]{0,900}?>\s*Current\s*</u);
-  assert.match(result, /data-state=known[\s\S]{0,900}?>\s*last seen 3 min ago\s*</u);
-  assert.match(result, /data-state=offline[\s\S]{0,900}?>\s*Offline\s*</u);
+  assert.match(result, /settings-gateway__state--current[\s\S]{0,160}?>\s*Current\s*</u);
+  assert.match(result, /settings-gateway__state--known[\s\S]{0,160}?>\s*last seen 3 min ago\s*</u);
+  assert.match(result, /settings-gateway__state--offline[\s\S]{0,160}?>\s*Offline\s*</u);
   assert.match(result, /aria-label=Switch to Loft/u);
   assert.match(result, /aria-label=Retry Attic/u);
   assert.match(result, /aria-label=Remove Attic/u);

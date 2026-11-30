@@ -178,6 +178,12 @@ test("shared tests find controls by a role or a test id the app renders", () => 
     `setAttribute('data-testid', '${id}')`,
     `dataset.testid = "${id}"`,
     `dataset.testid = '${id}'`,
+    // A page that draws through the Settings layout vocabulary hands its id to a helper's `testId` or to the helper's
+    // attribute slot, which is how the element it builds carries `data-testid` (src/views/settings-layout.ts).
+    `testId: "${id}"`,
+    `testId: '${id}'`,
+    `"data-testid": "${id}"`,
+    `"data-testid": '${id}'`,
   ].some((declaration) => appSources.includes(declaration));
   const problems = [...testSources].flatMap(([file, source]) => {
     const declared = new Set(pairs.filter((pair) => pair.file === file && pair.source).map((pair) => pair.source!.line));
@@ -190,7 +196,7 @@ test("shared tests find controls by a role or a test id the app renders", () => 
 
 test("every static accessible name in src/ appears in a shared test or in the baseline's unexercised labels", () => {
   const tests = [...testSources.values()].join("\n");
-  const labels = new Set([...appSources.matchAll(/aria-label="([^"$]+)"/gu)].map(([, label]) => label!));
+  const labels = new Set([...appSources.matchAll(/(?:aria-label="|"aria-label": ")([^"$]+)"/gu)].map(([, label]) => label!));
   const unexercised = [...labels].filter((label) => !tests.includes(`"${label}"`) && !tests.includes(`'${label}'`));
   const missing = unexercised.filter((label) => !baseline.unexercisedLabels.includes(label));
   const stale = baseline.unexercisedLabels.filter((label) => !unexercised.includes(label));
