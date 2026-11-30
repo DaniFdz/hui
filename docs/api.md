@@ -1335,7 +1335,26 @@ type SessionGoal = {
   updatedAt: string;
   note?: string;         // why it is paused or blocked, when one was given
   continuations: number; // automatic turns spent pursuing it
+  metric?: SessionGoalMetric;      // what its attempts measure; absent until the baseline records it
+  attempts?: SessionGoalAttempt[]; // the baseline plus the newest 49, in recorded order
 };
+
+type SessionGoalMetric = {
+  label: string;                 // what is measured, at most 80 characters
+  unit?: string;                 // printed right against the value, at most 16 characters: "s", "MB"
+  direction: "lower" | "higher"; // which way a value improves: "lower" when less is better
+};
+
+type SessionGoalAttempt = {
+  n: number;          // stable 1-based run number: 1 is the baseline, and it stays 1 when older rows are dropped
+  hypothesis: string; // what the run tried, at most 200 characters
+  value?: number;     // what it measured; absent only while the run is still running
+  decision: "baseline" | "kept" | "reverted" | "discarded" | "running";
+  at: string;
+  note?: string;      // at most 200 characters
+  commit?: string;    // at most 40 characters
+};
+// Attempts are append only: no route or tool edits, deletes or reorders one.
 
 type SubagentStatus =
   | "starting" | "running" | "completed" | "failed"
@@ -1539,7 +1558,7 @@ Only a changed stage writes; polling an unchanged board stays read-only.
 | `bot` | HUI | Optional id of the bot whose forever chat this record is (see [Bots](#bots)); set at creation, never changed. No registry version bump. The bot registry decides: a record whose bot is gone is an ordinary session |
 | `createdByBot` | HUI | Optional id of the bot (bots.json) that started this session with `create_session`, shown as `createdBy` in views. Written only there, additive with no registry version bump; a session created before the field existed, and a bot's own chat, have none, and one whose bot is gone is an ordinary session. A `lead` session with no `createdByBot` (one that predates the field) is credited by reading its first prompt's `[from @handle] ` bot tag instead, derived at read time from the transcript it already keeps, never written back. |
 | `stage`, `stageSource`, `stagePullRequests` | HUI | Optional Kanban stage and who placed it (`operator`, `agent`, `pullRequest`); absent means Investigation. A session started from a backlog item is created with an operator placement in the target column. See [Session stages](#session-stages). `stagePullRequests` is server-only and never returned in views. |
-| `goal` | HUI | Optional objective the conversation pursues: objective, status, timestamps, a note and how many automatic turns it spent. Only the operator starts, pauses, resumes and clears it (`POST …/goal`, `/goal`); the agent may only report `complete` or `blocked` through `update_goal`. |
+| `goal` | HUI | Optional objective the conversation pursues: objective, status, timestamps, a note and how many automatic turns it spent. Only the operator starts, pauses, resumes and clears it (`POST …/goal`, `/goal`); the agent may only report `complete` or `blocked` through `update_goal`. The goal also carries the metric its runs measure and an append-only log of measured attempts, written only by the agent's `record_goal_attempt` and never by a browser route, bounded to the baseline plus the newest 49. Both are dropped with the goal and replaced when a new goal starts, so no registry version bump is needed. |
 | `progress` | HUI | Optional Task progress card `{ markdown, steps }` that HUI's utility model last wrote. Additive, so existing registries need no migration; absent means no card yet. See [Task progress](#task-progress). |
 | `piSessionFile` | Runtime identity, HUI pointer | PI: learned from `get_state`, then stored by HUI for `--session` resume. Durable: `durable:<conversationId>`, replaced by a rewind's fork; a fork's session starts on its copy |
 | messages and tool results | PI | PI's JSONL only; never copied into `sessions.json` |
@@ -1571,6 +1590,7 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 | `sessions_send` | Prompt or queue a message to a visible session; `timeoutSeconds: 0` is fire-and-forget, otherwise waits up to 120 seconds for the correlated reply |
 | `subagents` | List visible spawned tasks, steer a running child, or cancel an active child |
 | `set_stage` `{ stage }` | Set the caller's own Kanban stage: `investigation`, `implementation`, `testing` or `done` (Backlog holds backlog items, never conversations, and is rejected). Refused (reported, not thrown) while an operator placement stands. See [Session stages](#session-stages) |
+| `record_goal_attempt` `{ hypothesis, value?, decision, metric?, note?, commit? }` | Append one measured attempt to the caller's own goal, and return it with the run number the log gave it. The first call is the baseline and must carry `metric` `{ label, unit?, direction: "lower" \| "higher" }`; that metric is fixed from then on. Every later call records one hypothesis with the value it measured — required on every decision except `running` — and a `decision` of `baseline`, `kept`, `reverted`, `discarded` or `running`. Refused with text naming what to correct, never thrown: no goal, a complete goal, an empty hypothesis, an unknown decision, a non-finite value, a settled attempt without a value, a second baseline, a settled attempt before the baseline, a metric on a later call, and text over its bound (hypothesis 200 characters, note 200, commit 40, metric label 80, unit 16). A paused or blocked goal still accepts attempts, and each recorded one advances the goal's `updatedAt`. Append only: nothing edits, deletes or reorders an attempt, and the log keeps the baseline plus the newest 49, numbering each run in sequence so the baseline stays run 1 |
 
 The tools do not use `/__hui/` browser routes. Each PI child inherits an
 immutable HUI session id plus a process-local random bearer token for a private
@@ -4041,6 +4061,12 @@ running). `resume` flips the status back to `active` and, when the session is
 idle, queues HUI's continuation turn. `pause` and `clear` never start work.
 Pausing a goal that is not active, resuming one that is neither paused nor
 blocked, and changing a goal on a worker's session are `400`.
+
+The returned `SessionView.goal` carries the goal's `metric` and its `attempts`.
+`start` replaces the goal and its log with the new goal; `clear` removes both.
+This route never records an attempt: only the agent's `record_goal_attempt` tool
+appends one. A paused or blocked goal still accepts attempts, while a complete
+one refuses them and keeps its log as it was.
 
 While a goal is `active`, each request's system prompt carries a `hui_goal`
 section with the objective. When such a turn settles cleanly, HUI queues
