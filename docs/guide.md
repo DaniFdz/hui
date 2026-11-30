@@ -429,11 +429,12 @@ hui workers add --name winbox --command "ssh -o BatchMode=yes winbox"
 ```
 
 HUI asks each connection which shell the machine answers with, a POSIX one first
-and PowerShell second — either because the POSIX one refused, or because the
-shell that answered is Git Bash, MSYS or Cygwin on a Windows kernel — so a
-Windows machine needs nothing declared and nothing is written down: the answer
-is asked again on the next connect. [Bots on a worker](#bots-on-a-worker) covers
-running a bot there. The rest of this section is the Windows runbook.
+and PowerShell second — either because the machine cannot find `sh` (`sh`
+missing: exit 127, or the Windows `9009`), or because the shell that answered is
+Git Bash, MSYS or Cygwin on a Windows kernel — so a Windows machine needs
+nothing declared and nothing is written down: the answer is asked again on the
+next connect. [Bots on a worker](#bots-on-a-worker) covers running a bot there.
+The rest of this section is the Windows runbook.
 
 ### A Windows worker
 
@@ -581,9 +582,10 @@ once it has been idle for thirty minutes with nothing to run.
      what a trigger listener on that machine needs.
 
 **Three things change how the machine is detected.** HUI asks POSIX first and
-retries with PowerShell only when that shell *answers* and refuses, so a timeout
-or a connect command that cannot be started fails once instead of making you
-wait twice. A POSIX `sh` that does answer on a Windows kernel — Git's own `bin`,
+retries with PowerShell only when the remote cannot find `sh` (exit 127, or the
+Windows `9009`), so any other failure surfaces at once: a timeout, a connect
+command that cannot be started, and a password or key problem are asked once,
+not twice. A POSIX `sh` that does answer on a Windows kernel — Git's own `bin`,
 Cygwin or MSYS2 on that SSH session's `PATH` — is taken as the Windows machine
 it is, so its setup stays the Windows one; the default Git for Windows install
 adds only `Git\cmd` to `PATH`, so this does not happen by itself. And WSL is a

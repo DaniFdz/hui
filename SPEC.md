@@ -2869,11 +2869,13 @@ leaves worker records unchanged.
   their peers with `npm install`, at the versions HUI's lockfile pins. Everything lives under `~/.local/share/hui-worker` (or
   `$XDG_DATA_HOME/hui-worker`); the remote user's own files are not touched.
 - **A Windows machine.** HUI asks each connection which shell the remote answers
-  with — the POSIX probe first, PowerShell when that is refused or when the shell
-  that answered is a POSIX one on a Windows kernel (Git Bash, MSYS, Cygwin) — and
+  with — the POSIX probe first, PowerShell when the remote cannot find `sh`
+  (`sh` missing: exit 127, or the Windows `9009`) or when the shell that answered
+  is a POSIX one on a Windows kernel (Git Bash, MSYS, Cygwin) — and
   keeps the answer for that connection, never on disk, so `workers.json`, the API
-  schema and `hui doctor` are unchanged. A timeout or a connect command that
-  cannot be spawned is never asked twice. A Windows remote runs PowerShell 5.1 as
+  schema and `hui doctor` are unchanged. Any other failure surfaces at once, so a
+  timeout, a connect command that cannot be spawned and a password or key problem
+  are never asked twice. A Windows remote runs PowerShell 5.1 as
   `powershell.exe -NoLogo -NoProfile -NonInteractive`; every script sets
   `[Console]::OutputEncoding` to UTF-8 so its markers survive the user's code
   page, then `$ErrorActionPreference='Stop'`, exits explicitly and prints the

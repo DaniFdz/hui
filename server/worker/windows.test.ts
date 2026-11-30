@@ -313,7 +313,7 @@ test("the POSIX login PATH is exactly what it has always been", () => {
   assert.equal(first["PATH"], `${host}:/usr/bin`, "a Node already first is left alone");
 });
 
-const refusal = (message: string, output = ""): BootstrapError => new BootstrapError(message, output, "shell");
+const refusal = (message: string, output = "", code?: number): BootstrapError => new BootstrapError(message, output, "shell", code);
 
 test("a POSIX shell answers for a POSIX machine, and nothing else is asked", async () => {
   const asked: ShellKind[] = [];
@@ -347,15 +347,18 @@ test("a POSIX shell on a Windows kernel is a Windows machine: Git Bash, MSYS or 
   );
 });
 
-test("a refused POSIX shell is retried with PowerShell, a timeout or spawn failure is not", async () => {
-  const asked: ShellKind[] = [];
-  const detected = await detectShellKind(async (kind) => {
-    asked.push(kind);
-    if (kind === "posix") throw refusal("sh exited with code 1.");
-    return { NODE: "C:\\Users\\dani\\AppData\\Local\\hui-worker\\node\\node.exe" };
-  });
-  assert.equal(detected.kind, "windows");
-  assert.deepEqual(asked, ["posix", "windows"]);
+test("a POSIX shell that is not on the remote is retried with PowerShell, a timeout or spawn failure is not", async () => {
+  // `sh` missing: POSIX's 127, cmd.exe's 9009, and 9009 truncated to the 8 bits an exit status has.
+  for (const code of [127, 9009, 49]) {
+    const asked: ShellKind[] = [];
+    const detected = await detectShellKind(async (kind) => {
+      asked.push(kind);
+      if (kind === "posix") throw refusal("sh exited with code 127.", "", code);
+      return { NODE: "C:\\Users\\dani\\AppData\\Local\\hui-worker\\node\\node.exe" };
+    });
+    assert.equal(detected.kind, "windows", `${code} is a shell that was not found, so PowerShell is asked`);
+    assert.deepEqual(asked, ["posix", "windows"]);
+  }
 
   // A machine that will not answer in 90 seconds will not answer PowerShell either, and the user must not wait twice.
   for (const reason of ["timeout", "spawn"] as const) {
@@ -371,15 +374,48 @@ test("a refused POSIX shell is retried with PowerShell, a timeout or spawn failu
   }
 });
 
-test("with both shells refused, the error carries both attempts' texts", async () => {
+test("a POSIX shell that runs and fails is not retried, so its own message reaches the user alone", async () => {
+  // 1 is a connect command that ran and failed (`false`), 255 is ssh's own auth or connection failure: neither says the
+  // remote has no `sh`, so PowerShell would only add a clause and a second prompt in front of the POSIX answer.
+  for (const code of [1, 255]) {
+    const asked: ShellKind[] = [];
+    await assert.rejects(
+      detectShellKind(async (kind) => {
+        asked.push(kind);
+        throw refusal(`false exited with code ${code}.`, "Host key verification failed.", code);
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof BootstrapError, "the POSIX failure itself, not a second attempt's summary");
+        assert.equal(error.message, `false exited with code ${code}.`, "its message is exactly what the connect command said");
+        assert.equal(error.output, "Host key verification failed.", "and its output is passed on unchanged");
+        assert.equal(error.code, code, "with the status it failed with");
+        assert.equal(error.reason, "shell");
+        return true;
+      },
+    );
+    assert.deepEqual(asked, ["posix"], `${code} is asked once, never twice`);
+  }
+  // A refusal that carries no status at all — a `HUI_ERROR` marker, say — is not a missing shell either.
+  const asked: ShellKind[] = [];
   await assert.rejects(
     detectShellKind(async (kind) => {
-      if (kind === "posix") throw refusal("sh exited with code 1.", "posix stderr");
+      asked.push(kind);
+      throw refusal("HUI_ERROR=Unsupported operating system FreeBSD");
+    }),
+    /Unsupported operating system FreeBSD/u,
+  );
+  assert.deepEqual(asked, ["posix"], "no status is no evidence of a missing sh");
+});
+
+test("with the POSIX shell missing and PowerShell failing too, the error carries both attempts' texts", async () => {
+  await assert.rejects(
+    detectShellKind(async (kind) => {
+      if (kind === "posix") throw refusal("sh exited with code 127.", "posix stderr", 127);
       throw refusal("HUI_ERROR=Unsupported CPU x86", "windows stderr");
     }),
     (error: unknown) => {
       assert.ok(error instanceof BootstrapError, "a BootstrapError, so the row shows it as a setup failure");
-      assert.ok(error.message.includes("sh exited with code 1."), "the POSIX attempt, whose text says what the connect command did");
+      assert.ok(error.message.includes("sh exited with code 127."), "the POSIX attempt, whose text says what the connect command did");
       assert.ok(error.message.includes("Unsupported CPU x86"), "and PowerShell's own cause, which would otherwise be lost");
       assert.ok(error.message.indexOf("sh exited") < error.message.indexOf("Unsupported CPU"), "POSIX first");
       assert.ok(error.output.includes("posix stderr") && error.output.includes("windows stderr"), "both stderrs are kept too");
