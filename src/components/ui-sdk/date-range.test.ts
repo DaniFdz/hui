@@ -4,6 +4,7 @@
  * below asserts the calendar's internals; the shape HUI hands the library, its value and its events are what is proven.
  */
 import assert from "node:assert/strict";
+import { ReactiveElement } from "lit";
 import { test } from "vitest";
 
 import { HuiDateRange } from "./date-range.ts";
@@ -65,6 +66,29 @@ function dispatched(element: HuiDateRange, act: () => void): { type: string; det
   return events;
 }
 
+/**
+ * Lit's own reflection step, run on its own: it copies the properties declared `reflect` onto the host's attributes, and
+ * Lit does it at the head of an update, before it draws. That render needs a DOM this shim has none of, so the step is
+ * called where it happens rather than through a full update.
+ */
+function reflect(element: HuiDateRange): void {
+  const { update } = ReactiveElement.prototype as unknown as { update(this: HuiDateRange, changed: Map<PropertyKey, unknown>): void };
+  update.call(element, new Map());
+}
+
+test("the host carries the range it reports as ISO attributes, so a page reads it without the fields' locale text", () => {
+  const element = range({ from: "2024-01-01", to: "2024-01-31" });
+  reflect(element);
+  assert.equal(element.getAttribute("from"), "2024-01-01", "the host's attribute is the ISO value, never the field's formatted text");
+  assert.equal(element.getAttribute("to"), "2024-01-31");
+
+  element.from = "2024-02-01";
+  element.to = "";
+  reflect(element);
+  assert.equal(element.getAttribute("from"), "2024-02-01", "a new range moves both attributes");
+  assert.equal(element.getAttribute("to"), "", "an empty end is an empty attribute, not a stale date");
+});
+
 test("Node has no form-associated custom elements, so it always draws HUI's native range", () => {
   assert.equal(supportsUiSdkControls(), false, "the library must never load in a Node test");
   const native = markup(range({ from: "2024-01-01", to: "2024-01-31" }).render());
@@ -102,10 +126,15 @@ test("a native field re-reports itself as hui-input and hui-change, so a caller 
     { type: "hui-input", detail: { from: "2024-01-05", to: "2024-01-31" } },
     { type: "hui-change", detail: { from: "2024-01-05", to: "2024-01-31" } },
   ]);
+  // The control holds what it reported, so the next change reports both ends as they now stand.
+  assert.equal(element.from, "2024-01-05");
   assert.deepEqual(dispatched(element, () => to?.({ currentTarget: { value: "2024-01-20" } })), [
-    { type: "hui-input", detail: { from: "2024-01-01", to: "2024-01-20" } },
-    { type: "hui-change", detail: { from: "2024-01-01", to: "2024-01-20" } },
+    { type: "hui-input", detail: { from: "2024-01-05", to: "2024-01-20" } },
+    { type: "hui-change", detail: { from: "2024-01-05", to: "2024-01-20" } },
   ]);
+  assert.equal(element.to, "2024-01-20");
+  reflect(element);
+  assert.deepEqual([element.getAttribute("from"), element.getAttribute("to")], ["2024-01-05", "2024-01-20"], "and its attributes say the same range");
 });
 
 test("the events bubble and compose, so a page's own listener above the host hears them", () => {
@@ -146,9 +175,16 @@ test("the picker's own valuechange is heard on the picker and re-reported as hui
     { type: "hui-input", detail: { from: "2024-02-01", to: "2024-02-10" } },
     { type: "hui-change", detail: { from: "2024-02-01", to: "2024-02-10" } },
   ]);
+  // A picked range is the control's own range from then on: the fields, the value handed back to the picker and the
+  // host's attributes all say what the operator chose.
+  assert.deepEqual([element.from, element.to], ["2024-02-01", "2024-02-10"]);
+  assert.deepEqual(bound(upgraded(element).render(), ".value="), [["2024-02-01", "2024-02-10"]], "the picker is handed the picked range, not the one it replaced");
+  reflect(element);
+  assert.deepEqual([element.getAttribute("from"), element.getAttribute("to")], ["2024-02-01", "2024-02-10"]);
   // A range is null until both ends are set, and clearing one empties the complete value.
   assert.deepEqual(dispatched(element, () => valuechange?.({ detail: { value: null } })), [
     { type: "hui-input", detail: { from: "", to: "" } },
     { type: "hui-change", detail: { from: "", to: "" } },
   ]);
+  assert.deepEqual([element.from, element.to], ["", ""]);
 });

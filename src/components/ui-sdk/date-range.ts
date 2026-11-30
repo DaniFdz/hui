@@ -6,6 +6,9 @@
  * never in Node or jsdom, so HUI's native control stays the fallback: the same ISO `from`/`to`, the same `hui-input` and
  * `hui-change` events, and the same accessible names either way. A caller reads one contract whichever side it gets.
  *
+ * The host carries the value it reports as ISO `from`/`to` attributes, so a page — or a test — reads the range from the
+ * control itself instead of parsing the field, whose text the SDK renders in the page's locale format.
+ *
  * It owns no page layout: the host keeps its caller's class, and `styles/ui-sdk-controls.css` sizes the parts.
  */
 import { LitElement, html, nothing } from "lit";
@@ -25,8 +28,9 @@ const DEFAULT_LABELS: DateRangeLabels = { from: "From", to: "To" };
 export class HuiDateRange extends LitElement {
   /** No decorators: this module also loads in Node tests (see `src/components/questionnaire-card.ts`). */
   static override properties = {
-    from: {},
-    to: {},
+    // Reflected: the host's attributes are the range this control reports, in ISO, whichever side drew the fields.
+    from: { reflect: true },
+    to: { reflect: true },
     labels: { attribute: false },
     min: {},
     max: {},
@@ -117,7 +121,14 @@ export class HuiDateRange extends LitElement {
     (field === "to" ? inputs[1] : inputs[0])?.focus({ preventScroll: true });
   }
 
+  /**
+   * Reports a value and adopts it. `from`/`to` are the range this control holds, so its attributes never disagree with
+   * the fields the operator sees, and a page that hands the same range back — a preset chosen after a typed date — still
+   * reaches the calendar, which ignores a value it was already given.
+   */
   #emit(type: "hui-input" | "hui-change", value: DateRangeValue): void {
+    this.from = value.from;
+    this.to = value.to;
     this.dispatchEvent(new CustomEvent<DateRangeValue>(type, { detail: value, bubbles: true, composed: true }));
   }
 
