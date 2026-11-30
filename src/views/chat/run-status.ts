@@ -24,6 +24,7 @@ import type { SessionGoal, SessionView, SubagentTaskView } from "../../api/sessi
 import { sessionStatusLabel } from "../../lib/session/labels.ts";
 import { runStatusChildRows } from "../../lib/session/sidebar-sessions.ts";
 import { mountEditorAtEnd } from "../../lib/composer/textarea.ts";
+import { formatChangePercent, formatMetricValue, formatSignedValue, goalMeasure } from "../../lib/goal-attempts.ts";
 import {
   goalSectionStatus,
   runStatus,
@@ -299,9 +300,49 @@ function renderGoal(props: RunStatusProps, model: RunStatusModel, id: string) {
     </div>
     <p class="chat-run-status__objective">${goal.objective}</p>
     ${goal.note ? html`<p class="chat-run-status__note">${goal.note}</p>` : nothing}
+    ${renderGoalAttempts(props, goal)}
     <p class="chat-run-status__set">Set ${relativeTime(Date.parse(goal.createdAt))}${goal.continuations > 0 ? ` · ${continuations}` : ""}</p>
     ${renderGoalActions(props, goal)}
   </section>`;
+}
+
+/** A number cell's text: the value in the metric's units, or an em dash when the attempt measured none. */
+function numberCell(value: number | undefined, unit: string | undefined, format: (value: number, unit?: string) => string): string {
+  return typeof value === "number" && Number.isFinite(value) ? format(value, unit) : "—";
+}
+
+/**
+ * The goal's measured runs, once the operator has the panel open: the metric line — the baseline, the best run and the
+ * change between them — and one row per attempt, each carrying the verdict its metric's direction gives it. A closed
+ * panel builds none of it, as the child sessions below it do; a goal with no metric or no attempts draws nothing here
+ * and reads exactly as it did before attempts existed. Every number is drawn from `goalMeasure`, so the verdict, the
+ * best run and the change cannot disagree with what the Run status detail says.
+ */
+function renderGoalAttempts(props: RunStatusProps, goal: SessionGoal) {
+  if (!props.panelOpen) return nothing;
+  const measure = goalMeasure(goal);
+  if (!measure) return nothing;
+  const { metric } = measure;
+  const best = measure.best ? formatMetricValue(measure.best.value, metric.unit) : "—";
+  return html`<div class="chat-run-status__goal-attempts">
+    <p class="chat-run-status__goal-metric" data-testid="goal-metric"><span class="chat-run-status__goal-metric-label">${metric.label}</span> <span class="chat-run-status__goal-metric-value">${formatMetricValue(measure.baseline.value, metric.unit)}</span> <span class="chat-run-status__goal-arrow" aria-hidden="true">→</span> <span class="chat-run-status__goal-metric-value">${best}</span>${measure.changePercent === undefined ? nothing : html` <span class="chat-run-status__goal-change">${formatChangePercent(measure.changePercent, 1)}</span>`}</p>
+    <table class="chat-run-status__goal-table" data-testid="goal-attempts" aria-label=${`Measured ${metric.label} attempts`}>
+      <thead><tr>
+        <th scope="col">Run</th>
+        <th scope="col">Hypothesis</th>
+        <th scope="col">Value</th>
+        <th scope="col">Δ</th>
+        <th scope="col">Decision</th>
+      </tr></thead>
+      <tbody>${measure.rows.map((row) => html`<tr data-verdict=${row.verdict}>
+        <td class="chat-run-status__goal-run">${row.attempt.n}</td>
+        <th scope="row" class="chat-run-status__goal-hypothesis" data-hui-tooltip=${row.attempt.hypothesis}>${row.attempt.hypothesis}</th>
+        <td class="chat-run-status__goal-number">${numberCell(row.attempt.value, metric.unit, formatMetricValue)}</td>
+        <td class="chat-run-status__goal-number">${numberCell(row.delta, metric.unit, formatSignedValue)}</td>
+        <td class="chat-run-status__goal-decision">${row.attempt.decision}</td>
+      </tr>`)}</tbody>
+    </table>
+  </div>`;
 }
 
 /** A `wa-popover` as this view drives it: `open` is the real state, `distance` is the main-axis offset it hands
