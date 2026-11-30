@@ -2240,7 +2240,7 @@ once three attempts have settled and that spread is not zero. A reverted run cou
 as measured; a running or discarded one measured nothing, so it can neither set the
 best nor win a row. The Run status popover's Goal section draws them while the
 operator has it open — a metric line reading the baseline, the best run and the
-change between them (`latency 12.84s → 1.28s −90.0%`), then one row per attempt
+change between them (`latency 12.84s → 1.28s · −90.0%`), then one row per attempt
 with its run, hypothesis, value, distance from the baseline and decision — and a
 closed panel builds none of it. The trigger and the panel head carry **N runs** and
 **best −X%** after the goal noun when the goal has attempts. A goal with no metric

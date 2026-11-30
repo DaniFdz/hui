@@ -1865,7 +1865,7 @@ test("a goal's measured attempts draw inside the open Run status panel, and only
   const open = await renderWorkerSession("idle", { session, runStatusPanelOpen: true });
 
   // The metric line reads the baseline and the best settled run, with the change between them.
-  assert.match(open, /<p class="chat-run-status__goal-metric" data-testid="goal-metric"><span class="chat-run-status__goal-metric-label">build time<\/span> <span class="chat-run-status__goal-metric-value">20s<\/span> <span class="chat-run-status__goal-arrow" aria-hidden="true">→<\/span> <span class="chat-run-status__goal-metric-value">7s<\/span> <span class="chat-run-status__goal-change">−65\.0%<\/span><\/p>/u);
+  assert.match(open, /<p class="chat-run-status__goal-metric" data-testid="goal-metric"><span class="chat-run-status__goal-metric-label">build time<\/span> <span class="chat-run-status__goal-metric-value">20s<\/span> <span class="chat-run-status__goal-arrow" aria-hidden="true">→<\/span> <span class="chat-run-status__goal-metric-value">7s<\/span> <span class="chat-run-status__goal-separator" aria-hidden="true">·<\/span> <span class="chat-run-status__goal-change">−65\.0%<\/span><\/p>/u);
   const anchor = open.indexOf('data-testid="goal-metric"');
   assert.ok(anchor > open.indexOf('class="chat-run-status__objective"'), "the attempts follow the objective");
   assert.ok(anchor < open.indexOf('class="chat-run-status__set"'), "and sit before the line that says when the goal was set");
@@ -1895,7 +1895,7 @@ test("a goal's measured attempts draw inside the open Run status panel, and only
   const higher = await renderWorkerSession("idle", { session: { ...session, goal: higherGoal }, runStatusPanelOpen: true });
   assert.match(higher, /<tr data-verdict=better> <td class="chat-run-status__goal-run">3<\/td>/u, "the highest run is the better one when higher is better");
   assert.match(higher, /<tr data-verdict=worse> <td class="chat-run-status__goal-run">2<\/td>/u, "and the lowest is the worse one");
-  assert.match(higher, /class="chat-run-status__goal-metric-label">throughput<\/span> <span class="chat-run-status__goal-metric-value">20MB<\/span> <span class="chat-run-status__goal-arrow" aria-hidden="true">→<\/span> <span class="chat-run-status__goal-metric-value">24MB<\/span> <span class="chat-run-status__goal-change">\+20\.0%<\/span>/u);
+  assert.match(higher, /class="chat-run-status__goal-metric-label">throughput<\/span> <span class="chat-run-status__goal-metric-value">20MB<\/span> <span class="chat-run-status__goal-arrow" aria-hidden="true">→<\/span> <span class="chat-run-status__goal-metric-value">24MB<\/span> <span class="chat-run-status__goal-separator" aria-hidden="true">·<\/span> <span class="chat-run-status__goal-change">\+20\.0%<\/span>/u);
 
   // A goal with no metric or no attempts draws no attempt block, open or closed, and keeps the name it had.
   const plain = { ...goal, metric: undefined, attempts: undefined };

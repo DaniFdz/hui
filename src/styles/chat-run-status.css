@@ -418,6 +418,7 @@
 
 .chat-run-status__goal-metric-label,
 .chat-run-status__goal-arrow,
+.chat-run-status__goal-separator,
 .chat-run-status__goal-change {
   color: var(--muted);
 }
