@@ -10,6 +10,8 @@ import { downloadTextFile } from "../lib/download.ts";
 import { icons } from "../lib/icons.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import { renderPicker } from "../views/settings-picker.ts";
+// Registers `<hui-date-range>`, HUI's date range: the SDK's picker where the browser supports one, HUI's own inputs below it.
+import "./ui-sdk/date-range.ts";
 
 loadViewAssets(() => import("../styles/usage.css"));
 
@@ -368,9 +370,8 @@ export class HuiUsagePage extends LitElement {
       <section class="settings-section"><h2 class="settings-section__heading">Reporting range</h2><div class="settings-group usage-panel usage-report__controls">
         <div class="usage-controls"><div class="settings-segmented usage-presets" role="group" aria-label="Range presets">${PRESETS.map(([preset, label]) => html`<button type="button" class="settings-segmented__btn ${state.preset === preset ? "settings-segmented__btn--active" : ""}" aria-pressed=${state.preset === preset} @click=${() => state.selectPreset(preset)}>${label}</button>`)}</div>
           <form class="usage-date-range" @submit=${(event: SubmitEvent) => { event.preventDefault(); state.applyRange(); }}>
-            <input class="usage-date-input" type="date" required aria-label="From" .value=${live(state.from)} @input=${(event: Event) => { state.from = (event.currentTarget as HTMLInputElement).value; }}>
-            <span class="usage-separator" aria-hidden="true">to</span>
-            <input class="usage-date-input" type="date" required aria-label="To" .value=${live(state.to)} @input=${(event: Event) => { state.to = (event.currentTarget as HTMLInputElement).value; }}>
+            <hui-date-range .from=${live(state.from)} .to=${live(state.to)} labels=${{ from: "From", to: "To" }} required
+              @hui-input=${(event: CustomEvent<{ from: string; to: string }>) => { state.from = event.detail.from; state.to = event.detail.to; }}></hui-date-range>
             <button class="btn btn--sm" type="submit">Apply range</button>
           </form>
           <div class="usage-zone-picker">${renderPicker({ label: "Time zone", value: state.zone, options: ZONE_OPTIONS, showOptionTooltips: false, onChange: (value) => state.setZone(value === "utc" ? "utc" : "local") })}</div>

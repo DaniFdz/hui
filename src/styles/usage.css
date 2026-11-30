@@ -138,3 +138,10 @@
 .usage-pr-link:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
 .usage-investigation-actions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
 .usage-investigated { border: 1px solid var(--border); border-radius: 999px; padding: 2px var(--space-2); color: var(--muted); font-size: var(--control-ui-text-xs); white-space: nowrap; }
+
+/* The range is one control (`components/ui-sdk/date-range.ts`): the host lays out its two fields, the separator and the
+ * calendar button the same way before and after the SDK upgrade, so the row never reflows because a download landed.
+ * The fields keep the pinned `.usage-date-input` rules; only this host's geometry is HUI's own. */
+hui-date-range,
+hui-date-range > ui-date-picker { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+hui-date-range { min-width: 0; }
