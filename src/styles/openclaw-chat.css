@@ -1616,7 +1616,10 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   width: 100%;
 }
 
-.chat-controls__reasoning-range > hui-slider {
+/* The lane's width goes to the library's root inside `<hui-slider>` (src/components/ui-sdk/slider.ts), not to the host:
+ * a flex item takes its content's width unless something grows it, so the control and its rail collapsed to the thumb's
+ * own 34 px. The host is the flex container; `<ui-slider>` is the flex item that fills it. */
+.chat-controls__reasoning-range > ui-slider {
   flex: 1 1 auto;
   min-width: 0;
 }
