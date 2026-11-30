@@ -182,10 +182,12 @@ hui-session-multiplexer {
     min-width: 44px;
   }
 }
-/* Stacked install rows hold one URL field and its submit button. The reference
-   :only-child rule would push this shrink-to-fit cluster to the right edge;
-   give the field the row width and keep the button at its natural size. */
-.settings-row--stacked > .settings-row__control.pi-install-form {
+/* Stacked rows mean the control takes the row's width. The reference's
+   `.settings-row > .settings-row__control:only-child` rule pushes a
+   control-only row's cluster to the right edge at its fit-content width, because
+   an auto margin defeats the stretch; this is where the anatomy helper puts a
+   wide cluster (the theme grid, the typography preview). */
+.settings-row--stacked > .settings-row__control:only-child {
   width: 100%;
   margin-left: 0;
 }
@@ -432,6 +434,8 @@ hui-session-multiplexer {
 .jira-settings__steps a svg { width: 12px; height: 12px; }
 .jira-settings__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .jira-settings__notice { margin: 0 0 12px; color: var(--ok); font-size: 13px; }
+/* The connection form's own note: the small muted line the anatomy gives a row description, in a paragraph. */
+.jira-settings__note { margin: 0; font-size: var(--control-ui-text-sm); line-height: 1.5; color: var(--muted); }
 .jira-settings__error { margin-bottom: 12px; }
 
 /* Settings → Datadog and its Add org dialog. */

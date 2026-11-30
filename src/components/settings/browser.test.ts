@@ -39,6 +39,22 @@ test("the import report keeps the gateway's lines, in its order", () => {
   assert.deepEqual(cookieReportLines(""), [], "no report draws nothing");
 });
 
+test("a tab's preview is the row's own child, under its URL and its opener", () => {
+  const tab = method("#renderTab(tab: BrowserTabView) {", "override render() {");
+  const description = tab.slice(tab.indexOf("description:"), tab.indexOf("below:"));
+  assert.ok(description.length > 0, "the row states its URL and its opener in the description");
+  assert.match(description, /browser-tab__url/u);
+  assert.match(description, /Opened by /u);
+  assert.doesNotMatch(description, /browser-tab__preview/u, "the preview is not small muted body text");
+  // The image and its fallback note sit in the row's below slot, which is what the sheet lays out full width.
+  const below = tab.slice(tab.indexOf("below:"));
+  assert.match(below, /<img class="browser-tab__preview" src=\$\{preview\.image\}/u);
+  assert.match(below, /<p class="browser-tab__preview-note">\$\{preview\.error\}<\/p>/u);
+  const css = readFileSync(new URL("../../styles/tools.css", import.meta.url), "utf8");
+  assert.match(css, /\.browser-tab \{ flex-wrap: wrap; \}/u);
+  assert.match(css, /\.browser-tab__preview \{ flex: 1 0 100%; width: 100%; max-width: 480px;/u, "the preview is the row's own flex child, so the sheet is unchanged");
+});
+
 test("an import writes no setting and the status poll leaves its report alone", () => {
   const import_ = method("async #importCookies(event: SubmitEvent) {", "#renderCookieImport() {");
   assert.doesNotMatch(import_, /#save\(|onChange/u, "the path is an action, not a setting");

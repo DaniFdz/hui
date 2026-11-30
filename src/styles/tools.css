@@ -34,6 +34,11 @@ hui-browser-settings .settings-section { margin: 28px 0; }
 /* Its section takes the settings page's own section rhythm. */
 hui-workers-settings, hui-extensions-settings { display: contents; }
 
+/* An extension's contributions sit in its row's description, which is small muted body text: the disclosure's own
+   summary keeps the row-label typography, and its prompt subsections and tool lines the description's
+   (components/settings/extensions.ts). */
+.extension-contributions__summary { font-size: var(--control-ui-text-md); font-weight: 500; color: var(--text-strong); }
+.extension-contributions__subsection, .extension-contributions__tool { font-size: var(--control-ui-text-sm); color: var(--muted); }
 .extension-contributions__text { margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Settings → Tools → Browser: the origin allowlist and the site-secret list. */

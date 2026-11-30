@@ -416,6 +416,190 @@ starting. For a one-off grant, `hui gateway restart --allow-host
 laptop.example.ts.net` (repeatable) or the comma-separated
 `HUI_GATEWAY_ALLOWED_HOSTS` last only until the gateway fully stops.
 
+## Remote workers
+
+A worker is another machine HUI runs sessions on. **Settings → Workers** takes a
+name and a connect command — any argv prefix that opens a shell on that machine,
+such as `ssh devbox`, `docker exec -i box` or `kubectl exec -i pod --` — and HUI
+installs itself there through that command, starts its host and mirrors your PI
+setup. The same worker from a terminal:
+
+```sh
+hui workers add --name winbox --command "ssh -o BatchMode=yes winbox"
+```
+
+HUI asks each connection which shell the machine answers with, a POSIX one first
+and PowerShell second — either because the POSIX probe was refused at all, or
+because the shell that answered is Git Bash, MSYS or Cygwin on a Windows kernel
+— so a Windows machine needs nothing declared and nothing is written down: the
+answer is asked again on the next connect. [Bots on a worker](#bots-on-a-worker)
+covers running a bot there. The rest of this section is the Windows runbook.
+
+### A Windows worker
+
+Nothing below has been run against Windows hardware: it follows the code and
+Windows' own documentation, so each verification step is the check to run, not a
+result already obtained.
+
+Windows 11 answers HUI with PowerShell 5.1 — the worker's setup step reads
+*Windows remote detected: running its commands with PowerShell* — and HUI keeps
+everything under `%LOCALAPPDATA%\hui-worker` on that machine. HUI itself keeps
+running here: there is no Windows gateway, and nothing is installed as a Windows
+service or scheduled task. Your connect command starts the host, and it stops
+once it has been idle for thirty minutes with nothing to run.
+
+1. **Enable OpenSSH Server.** In an elevated PowerShell on the Windows machine:
+
+   ```powershell
+   Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+   Start-Service sshd
+   Set-Service -Name sshd -StartupType Automatic
+   New-NetFirewallRule -Name sshd -DisplayName 'OpenSSH Server (sshd)' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22
+   ```
+
+   Installing the capability normally creates that firewall rule already:
+   `Get-NetFirewallRule -Name *ssh*` shows it, and `New-NetFirewallRule` then
+   fails saying it exists, which is fine. `Get-Service sshd` reads `Running`,
+   and still does after a reboot.
+
+2. **Install Git for Windows** from <https://git-scm.com/download/win> with the
+   default options. A session's `bash` tool and its Git worktrees need it: Pi
+   Durable looks for `%ProgramFiles%\Git\bin\bash.exe`, then
+   `%ProgramFiles(x86)%\Git\bin\bash.exe`, then `bash.exe` on `PATH`, and says
+   what is missing when none of them is there. HUI's own setup steps need only
+   the PowerShell Windows ships.
+
+3. **Make key-only SSH work from this machine.** HUI never asks for a password,
+   so `ssh <user>@<host>` has to log in with a key alone. Create one here if you
+   have none, and take its public line to the Windows machine:
+
+   ```sh
+   ssh-keygen -t ed25519 -f ~/.ssh/hui-winbox   # skip if you already have a key
+   cat ~/.ssh/hui-winbox.pub                    # the line to install there
+   ```
+
+   On the Windows machine, in an elevated PowerShell, paste that line in place
+   of `ssh-ed25519 AAAA…`:
+
+   ```powershell
+   $key = 'ssh-ed25519 AAAA… you@this-machine'
+   # An administrator account, as on most single-account PCs, reads this file:
+   Add-Content -Path C:\ProgramData\ssh\administrators_authorized_keys -Value $key
+   icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F'
+   # A standard account reads its own file instead:
+   # New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.ssh" | Out-Null
+   # Add-Content -Path "$env:USERPROFILE\.ssh\authorized_keys" -Value $key
+   ```
+
+   Then prove it from this machine, with `BatchMode` so that a password or
+   passphrase question fails instead of hanging:
+
+   ```sh
+   ssh -o BatchMode=yes -o IdentitiesOnly=yes -i ~/.ssh/hui-winbox <user>@<host> "echo ok"
+   ```
+
+   It must print `ok`. Give HUI the same options, or name the machine in
+   `~/.ssh/config` and give HUI `ssh -o BatchMode=yes winbox`.
+
+4. **Add the worker.** **Settings → Workers**, name `winbox`, that connect
+   command, **Add worker**. The row reads **Connecting** with the step it is on:
+   *Checking the remote*, then *Windows remote detected: running its commands
+   with PowerShell*, *Installing Node.js on the remote* when that machine has no
+   Node.js 24+ with npm, *Installing the HUI worker on the remote*, *Starting the
+   worker host*, and **Connected** with that machine's hostname, platform
+   `win32`, Node version and home (`C:\Users\<user>`). HUI downloads the Node.js
+   build this gateway runs from nodejs.org as a Windows zip and unpacks it under
+   `%LOCALAPPDATA%\hui-worker\node`, so nothing has to be installed there first:
+   the machine needs HTTPS to nodejs.org and to the npm registry, and an x64 or
+   ARM64 processor (anything else stops with *Unsupported CPU*).
+
+5. **Verify it**, in this order, because each step fails for its own reason:
+
+   - **It is connected.** Settings → Workers reads **Connected** with a
+     *Configuration* line summarising the mirrored files, and `hui workers list`
+     agrees.
+   - **Its resources arrive.** `worker_stats` in a chat, or the Dashboard, shows
+     that machine's CPU, memory and disk. Network, GPU and swap are absent and
+     the load average reads zero: HUI has no reader for them on Windows.
+   - **A session runs there.** **New Session**, **Run on** `winbox`,
+     **Directory** `~/projects` (a folder in that machine's profile, where `~/x`
+     is `C:\Users\<user>\x`). Ask the agent to run `bash -lc 'uname -s'` and
+     `git --version`: the first proves the agent's shell found Git Bash, the
+     second that Git is on that shell's `PATH`. A path typed as `C:\Users\…`,
+     or a folder on another drive, is refused with *A remote directory must be
+     absolute or start with ~/*, because that check reads POSIX paths: use
+     `~/…`.
+   - **A terminal opens there.** The Work pane's **+** → **New terminal** on that
+     session opens the shell your connect command opens on the Windows machine.
+     The gateway tells it to change to the session's folder by typing
+     `cd '<directory>'`, which is POSIX quoting: with PowerShell as sshd's
+     default shell the pane starts in the folder, and with the default `cmd.exe`
+     the shell opens but that line fails. To make PowerShell the default shell,
+     in an elevated PowerShell on that machine:
+
+     ```powershell
+     New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -PropertyType String -Force
+     ```
+
+     Nothing else in the setup depends on that setting, detection included: it
+     does not change which shell HUI finds there, because HUI runs
+     `powershell.exe` itself and reads the answer of the command it runs, not of
+     a login shell.
+   - **The browser tool loads a page there.** Ask that session to open a local
+     page: the worker host runs its own browser from that machine's Edge, Chrome,
+     Brave or Chromium, with its profile under `%LOCALAPPDATA%\hui-worker`.
+   - **A restart comes back.** Restart the Windows machine while the worker is
+     connected: the row and its sessions read **Reconnecting to winbox…**, the
+     worker reconnects by itself, and a session reattaches with its transcript. A
+     Durable run the restart interrupted resumes when the host starts again.
+     Liveness there is `state\host.pid` plus a pid check, and HUI cannot read a
+     command line on Windows, so a pid Windows has since given to another
+     process is not caught.
+   - **The host outlives the session.** Ask a session there to start a slow run,
+     then close the SSH client on this machine — or `exit` from the session's
+     terminal, or sleep the laptop long enough for the connection to drop. On
+     the Windows machine, `Get-Process node` in a PowerShell you open there still
+     lists the host, and `Get-Process -Id (Get-Content
+     "$env:LOCALAPPDATA\hui-worker\state\host.pid")` finds it by pid. Reconnect
+     the worker: the row is **Connected** again and the session reattaches with
+     the run's output, so the run finished while nothing was attached. **This
+     step has not been run.** The POSIX host is detached from its connect
+     command's process group and provably outlives it; whether Windows keeps
+     this one alive after the SSH session ends is what this step settles. If the
+     pid file names a pid Windows no longer has, the host died with the session
+     and a worker only stays up while its connect command does. To keep one up on
+     its own there, start the host from a shell you control on that machine — its
+     console, not a scheduled task — with the release HUI installed there and its
+     documented `--serve` flag, and accept that shorter guarantee until this is
+     understood:
+
+     ```powershell
+     $root = "$env:LOCALAPPDATA\hui-worker"
+     $id = (Get-Content "$root\state\release" -Raw).Trim()
+     node "$root\releases\$id\build\server\worker\main.js" daemon --serve
+     ```
+
+     A host started that way keeps serving with no gateway attached, which is
+     what a trigger listener on that machine needs.
+
+**Three things change how the machine is detected.** HUI asks POSIX first and
+retries with PowerShell whenever that probe is refused at all — a Windows sshd
+answers HUI with PowerShell whether its `DefaultShell` is `cmd.exe` or
+`powershell.exe`, which reports `1` for a missing `sh` rather than the `127` or
+`9009` the other shells report — while a timeout and a connect command that
+cannot be started fail once instead of making you wait twice. A POSIX `sh` that
+does answer on a Windows kernel — Git's own `bin`,
+Cygwin or MSYS2 on that SSH session's `PATH` — is taken as the Windows machine
+it is, so its setup stays the Windows one; the default Git for Windows install
+adds only `Git\cmd` to `PATH`, so this does not happen by itself. And WSL is a
+POSIX machine only through a command that opens the shell inside it (one ending
+in `wsl`, say): `sh -s` runs through your command, so it has to land in Linux to
+be detected as POSIX. To run sessions on Linux under WSL, add it as a second
+worker with such a command. When both shells fail, the row shows the POSIX
+error alone — that attempt is the one that says what the connect command did —
+and PowerShell's own cause goes to **Logs** instead, as `worker_shell_failed`,
+with its message and the last lines of its stderr.
+
 ## Offline reading
 
 A production build prepares its offline files in the background on HTTPS or

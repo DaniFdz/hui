@@ -30,8 +30,8 @@ test("Settings → Models → Calls has no engine to choose, and Integrations no
   assert.match(calls, /Sign in under Providers above: OpenAI → ChatGPT account/u, "the login it names is the ChatGPT account the provider wizard offers");
   assert.doesNotMatch(calls, /OpenAI Codex/u, "the provider wizard calls it a ChatGPT account, not a Codex login");
   assert.doesNotMatch(calls, /all GPT models/u, "Calls name the ChatGPT account, which has Calls; the all-models login has none");
-  assert.match(calls, /renderSettingsPicker\("Default GPT-Live voice"/u);
-  assert.match(calls, /<span class="settings-row__title">ChatGPT login<\/span>/u);
+  assert.match(calls, /renderSettingsChoice\(\{ label: "Default GPT-Live voice", value: calls\.voice/u, "the voice is the shared choice control");
+  assert.match(calls, /title: "ChatGPT login"/u, "the login row is the row the page labels ChatGPT login");
   assert.match(calls, /GPT-Live's audio goes to OpenAI under your ChatGPT account/u, "where call audio goes stays said");
   const settings = read("../../views/settings.ts");
   assert.doesNotMatch(settings, /VoiceStudio|settings-voice|hui-voice-settings|onChangeVoice/u);

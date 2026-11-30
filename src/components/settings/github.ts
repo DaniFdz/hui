@@ -9,6 +9,7 @@ import { writeClipboardText } from "../../lib/clipboard.ts";
 import { gitHubStatusLabel } from "../../lib/github.ts";
 import { cancelGitHubLogin, loadGitHubConnection, startGitHubLogin } from "../../api/github.ts";
 import { icons } from "../../lib/icons.ts";
+import { renderSettingsAction, renderSettingsGroup, renderSettingsRow, renderSettingsSection, renderSettingsStatus, renderSettingsValue } from "../../views/settings-layout.ts";
 
 const POLL_MS = 2_000;
 
@@ -108,88 +109,85 @@ export class HuiGitHubSettings extends LitElement {
 
   #renderStatus(connection: GitHubConnection | undefined) {
     const { kind, label } = gitHubStatusLabel(this.#loading ? undefined : connection);
-    return html`<span class="settings-status ${kind === "muted" ? "" : `settings-status--${kind}`}" data-github-status=${kind}><span class="settings-status__dot" aria-hidden="true"></span>${label}</span>`;
+    return renderSettingsStatus({ tone: kind, label, role: "note", data: { "data-github-status": kind } });
   }
 
   #renderBody(connection: GitHubConnection) {
     if (!connection.cli.installed) {
-      return html`<div class="settings-row">
-        <div class="settings-row__text">
-          <span class="settings-row__title">GitHub CLI not found</span>
-          <span class="settings-row__desc">HUI signs in and reads GitHub through <code>gh</code> on the machine running the HUI gateway. Install it, make sure it is on the gateway's <code>PATH</code>, then check again.</span>
-        </div>
-        <div class="settings-row__control jira-settings__actions">
-          <a class="btn btn--sm" href=${GITHUB_CLI_URL} target="_blank" rel="noopener noreferrer">Install gh ${icons.externalLink}</a>
-          <button type="button" class="btn btn--sm" @click=${() => void this.#refresh()}>Check again</button>
-        </div>
-      </div>`;
+      return renderSettingsRow({
+        title: "GitHub CLI not found",
+        description: html`HUI signs in and reads GitHub through <code>gh</code> on the machine running the HUI gateway. Install it, make sure it is on the gateway's <code>PATH</code>, then check again.`,
+        controlClassName: "jira-settings__actions",
+        control: html`<a class="btn btn--sm" href=${GITHUB_CLI_URL} target="_blank" rel="noopener noreferrer">Install gh ${icons.externalLink}</a>${renderSettingsAction({ label: "Check again", size: "sm", onClick: () => void this.#refresh() })}`,
+      });
     }
     const login = connection.login;
     if (login.phase === "starting") {
-      return html`<div class="settings-row">
-        <div class="settings-row__text"><span class="settings-row__title">Authorization</span>
-          <span class="settings-row__desc">Running <code>gh auth login --web</code>…</span></div>
-      </div>`;
+      return renderSettingsRow({
+        title: "Authorization",
+        description: html`Running <code>gh auth login --web</code>…`,
+      });
     }
     if (login.phase === "pending") {
       const expires = new Date(login.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       return html`
-        <div class="settings-row">
-          <div class="settings-row__text"><span class="settings-row__title">Authorization</span>
-            <span class="settings-row__desc">Open GitHub yourself, then enter the one-time code shown here. HUI turns this into Connected as soon as GitHub confirms.</span></div>
-        </div>
-        <div class="settings-row">
-          <div class="settings-row__text"><span class="settings-row__title">One-time code</span>
-            <span class="settings-row__desc">Expires at ${expires}.</span></div>
-          <div class="settings-row__control github-settings__code">
-            <code class="settings-row__value settings-row__value--mono github-device-code" data-github-code>${login.userCode}</code>
-            <button type="button" class="btn btn--sm" @click=${() => void this.#copy(login.userCode)}>${this.#copied ? icons.check : icons.copy}<span>${this.#copied ? "Copied" : "Copy code"}</span></button>
-          </div>
-        </div>
-        <div class="settings-row settings-row--actions">
-          <div class="settings-row__control">
-            <a class="btn primary" href=${login.verificationUri} target="_blank" rel="noopener noreferrer">Open github.com/login/device ${icons.externalLink}</a>
-            <button type="button" class="btn" ?disabled=${this.#busy} @click=${() => void this.#cancel()}>Cancel</button>
-          </div>
-        </div>`;
+        ${renderSettingsRow({
+          title: "Authorization",
+          description: "Open GitHub yourself, then enter the one-time code shown here. HUI turns this into Connected as soon as GitHub confirms.",
+        })}
+        ${renderSettingsRow({
+          title: "One-time code",
+          description: `Expires at ${expires}.`,
+          controlClassName: "github-settings__code",
+          control: html`${renderSettingsValue(login.userCode, { mono: true, className: "github-device-code", data: { "data-github-code": true } })}${renderSettingsAction({
+            label: html`${this.#copied ? icons.check : icons.copy}<span>${this.#copied ? "Copied" : "Copy code"}</span>`,
+            size: "sm",
+            onClick: () => void this.#copy(login.userCode),
+          })}`,
+        })}
+        ${renderSettingsRow({
+          className: "settings-row--actions",
+          control: html`<a class="btn primary" href=${login.verificationUri} target="_blank" rel="noopener noreferrer">Open github.com/login/device ${icons.externalLink}</a>${renderSettingsAction({ label: "Cancel", disabled: this.#busy, onClick: () => void this.#cancel() })}`,
+        })}`;
     }
     if (connection.status === "connected" && connection.account) {
       const account = connection.account;
-      return html`<div class="settings-row">
-        <div class="settings-row__text">
-          <span class="settings-row__title">${account.login}</span>
-          <span class="settings-row__desc">${account.host} · gh ${connection.cli.version}${account.scopes.length ? ` · ${account.scopes.join(", ")}` : ""}</span>
-        </div>
-        <div class="settings-row__control jira-settings__actions">
-          <button type="button" class="btn btn--sm" ?disabled=${this.#busy} @click=${() => void this.#connect()}>Reconnect</button>
-        </div>
-      </div>`;
+      return renderSettingsRow({
+        title: account.login,
+        description: `${account.host} · gh ${connection.cli.version}${account.scopes.length ? ` · ${account.scopes.join(", ")}` : ""}`,
+        controlClassName: "jira-settings__actions",
+        control: renderSettingsAction({ label: "Reconnect", size: "sm", disabled: this.#busy, onClick: () => void this.#connect() }),
+      });
     }
     const failed = login.phase === "failed" ? login.message : "";
-    return html`<div class="settings-row">
-      <div class="settings-row__text">
-        <span class="settings-row__title">${connection.status === "invalid" ? "Sign in again" : connection.status === "unknown" ? "GitHub could not be verified" : "Sign in with GitHub"}</span>
-        <span class="settings-row__desc">${failed || connection.message || "Runs gh auth login on the HUI machine and shows a one-time code to approve at github.com."}</span>
-      </div>
-      <div class="settings-row__control jira-settings__actions">
-        <button type="button" class="btn primary btn--sm" ?disabled=${this.#busy} @click=${() => void this.#connect()}>${failed ? "Try again" : "Connect GitHub"}</button>
-      </div>
-    </div>`;
+    return renderSettingsRow({
+      title: connection.status === "invalid" ? "Sign in again" : connection.status === "unknown" ? "GitHub could not be verified" : "Sign in with GitHub",
+      description: failed || connection.message || "Runs gh auth login on the HUI machine and shows a one-time code to approve at github.com.",
+      controlClassName: "jira-settings__actions",
+      control: renderSettingsAction({
+        label: failed ? "Try again" : "Connect GitHub",
+        variant: "primary",
+        size: "sm",
+        disabled: this.#busy,
+        onClick: () => void this.#connect(),
+      }),
+    });
   }
 
   override render() {
     const connection = this.#connection;
-    return html`
-      <section class="settings-section" data-integration="github" data-testid="settings-github">
-        <div class="settings-section__header"><div class="settings-section__copy">
-          <h2 class="settings-section__heading">GitHub</h2>
-          <p class="settings-section__desc">Pull request badges and agent <code>gh</code> commands use the GitHub CLI login of the machine running HUI. The token stays in gh's own keyring or config.</p>
-        </div>
-        <div class="settings-section__actions">${this.#renderStatus(connection)}</div></div>
+    return renderSettingsSection({
+      data: { "data-integration": "github", "data-testid": "settings-github" },
+      card: "none",
+      reason: "the section's failure and notice lines sit between its header and its card, so the body draws the card itself",
+      heading: "GitHub",
+      description: html`Pull request badges and agent <code>gh</code> commands use the GitHub CLI login of the machine running HUI. The token stays in gh's own keyring or config.`,
+      actions: this.#renderStatus(connection),
+      body: html`
         ${this.#error ? html`<p class="jira-settings__error" role="alert">${this.#error}</p>` : nothing}
         ${this.#notice ? html`<p class="jira-settings__notice" role="status">${this.#notice}</p>` : nothing}
-        <div class="settings-group">${this.#loading || !connection ? nothing : this.#renderBody(connection)}</div>
-      </section>`;
+        ${renderSettingsGroup({ body: this.#loading || !connection ? nothing : this.#renderBody(connection) })}`,
+    });
   }
 }
 

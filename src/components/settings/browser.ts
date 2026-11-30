@@ -11,7 +11,10 @@ import type { BrowserSecretView, BrowserStatus, BrowserTabView } from "../../api
 import { browserStatusLabel, browserVersionLabel } from "../../lib/browser-status.ts";
 import { controlBrowser, importBrowserCookies, loadBrowserSecrets, loadBrowserStatus, previewBrowserTab, removeBrowserSecret, saveBrowserSecret } from "../../api/browser.ts";
 import { DEFAULT_BROWSER_SETTINGS, type BrowserSettings } from "../../lib/settings/settings.ts";
-import { renderSettingsToggle } from "../../views/settings-toggle.ts";
+import {
+  renderSettingsGroup, renderSettingsInput, renderSettingsRow, renderSettingsSection, renderSettingsStatus,
+  renderSettingsSwitch, renderSettingsTextarea, renderSettingsValue,
+} from "../../views/settings-layout.ts";
 import { loadViewAssets } from "../../lib/view-assets.ts";
 
 loadViewAssets(() => import("../../styles/tools.css"));
@@ -176,21 +179,25 @@ export class HuiBrowserSettings extends LitElement {
       : status.executable
         ? html`${status.executable.source === "configured" ? "Using" : "Detected"} ${status.executable.name} · <code class="browser-settings__path">${status.executable.path}</code>`
         : html`<span class="browser-settings__problem">${status.executableError}</span>`;
-    return html`<form class="settings-row pi-install-form browser-settings__executable" @submit=${(event: SubmitEvent) => {
-      event.preventDefault();
-      const value = String(new FormData(event.currentTarget as HTMLFormElement).get("executablePath") ?? "").trim();
-      void this.#save({ ...settings, executablePath: value });
-    }}>
-      <div class="settings-row__text">
-        <span class="settings-row__title">Browser executable</span>
-        <span class="settings-row__desc">${detail}</span>
-      </div>
-      <div class="settings-row__control">
-        <input class="settings-input" name="executablePath" aria-label="Browser executable" spellcheck="false" autocomplete="off"
-          placeholder="Auto-detect" .value=${settings.executablePath} />
-        <button type="submit" class="btn">Save</button>
-      </div>
-    </form>`;
+    return renderSettingsRow({
+      as: "form",
+      className: "pi-install-form browser-settings__executable",
+      onSubmit: (event: SubmitEvent) => {
+        event.preventDefault();
+        const value = String(new FormData(event.currentTarget as HTMLFormElement).get("executablePath") ?? "").trim();
+        void this.#save({ ...settings, executablePath: value });
+      },
+      title: "Browser executable",
+      description: html`${detail}`,
+      control: html`${renderSettingsInput({
+        label: "Browser executable",
+        name: "executablePath",
+        spellcheck: false,
+        autocomplete: "off",
+        placeholder: "Auto-detect",
+        value: settings.executablePath,
+      })}<button type="submit" class="btn">Save</button>`,
+    });
   }
 
   /** The list is the browser's whole reach: a page outside it is refused, and a link that leaves it is stopped. */
@@ -200,23 +207,28 @@ export class HuiBrowserSettings extends LitElement {
     const description = count
       ? `${count} pattern${count === 1 ? "" : "s"}. A page outside them is refused, a link or redirect that leaves them is stopped and the tab is left blank, and a local file is refused. Subresources a page loads are not filtered.`
       : "Empty lets agents browse anywhere, which is the default. One pattern per line: example.com, example.com:8443, https://app.example.com, or *.example.com for subdomains only.";
-    return html`<form class="settings-row browser-settings__origins" @submit=${(event: SubmitEvent) => {
-      event.preventDefault();
-      const raw = new FormData(event.currentTarget as HTMLFormElement).get("allowedOrigins");
-      const patterns = String(raw ?? "").split(/[\n,]/u).map((pattern) => pattern.trim()).filter(Boolean);
-      void this.#save({ ...settings, allowedOrigins: patterns });
-    }}>
-      <div class="settings-row__text">
-        <label class="settings-row__title" for="browser-allowed-origins">Allowed origins</label>
-        <span class="settings-row__desc">${description}</span>
-      </div>
-      <div class="settings-row__control">
-        <textarea class="settings-input browser-settings__origins-input" id="browser-allowed-origins" name="allowedOrigins"
-          rows="4" spellcheck="false" autocomplete="off" placeholder="example.com&#10;*.example.com"
-          .value=${settings.allowedOrigins.join("\n")}></textarea>
-        <button type="submit" class="btn">Save origins</button>
-      </div>
-    </form>`;
+    return renderSettingsRow({
+      as: "form",
+      className: "browser-settings__origins",
+      onSubmit: (event: SubmitEvent) => {
+        event.preventDefault();
+        const raw = new FormData(event.currentTarget as HTMLFormElement).get("allowedOrigins");
+        const patterns = String(raw ?? "").split(/[\n,]/u).map((pattern) => pattern.trim()).filter(Boolean);
+        void this.#save({ ...settings, allowedOrigins: patterns });
+      },
+      title: "Allowed origins",
+      description,
+      control: html`${renderSettingsTextarea({
+        label: "Allowed origins",
+        className: "browser-settings__origins-input",
+        id: "browser-allowed-origins",
+        name: "allowedOrigins",
+        rows: 4,
+        spellcheck: false,
+        placeholder: "example.com\n*.example.com",
+        value: settings.allowedOrigins.join("\n"),
+      })}<button type="submit" class="btn">Save origins</button>`,
+    });
   }
 
   /**
@@ -251,19 +263,20 @@ export class HuiBrowserSettings extends LitElement {
    * counts them and names their domains. An action, so it writes no setting and the status poll leaves its answer alone.
    */
   #renderCookieImport() {
-    return html`<form class="settings-row pi-install-form browser-settings__cookies" @submit=${(event: SubmitEvent) => void this.#importCookies(event)}>
-      <div class="settings-row__text">
-        <span class="settings-row__title">Import cookies</span>
-        <span class="settings-row__desc">The login another browser exported, as a Playwright <code>storageState</code> file or a list of cookies, by absolute path on this machine, so this HUI browser starts signed in. Only cookies are read; a file's <code>origins</code> are ignored. No cookie name or value comes back to this page: the line below only counts them and names their domains.</span>
-        ${this.#cookieError ? html`<span class="settings-row__desc browser-settings__problem" role="alert">${this.#cookieError}</span>` : nothing}
-        <div class="browser-settings__report" role="status">${cookieReportLines(this.#cookieReport).map((line) => html`<span class="settings-row__desc">${line}</span>`)}</div>
-      </div>
-      <div class="settings-row__control">
-        <input class="settings-input" name="cookiesFile" aria-label="Cookies file" spellcheck="false" autocomplete="off"
-          placeholder="/home/you/cookies.json" />
-        <button type="submit" class="btn" ?disabled=${this.#importing}>Import cookies</button>
-      </div>
-    </form>`;
+    return renderSettingsRow({
+      as: "form",
+      className: "pi-install-form browser-settings__cookies",
+      onSubmit: (event: SubmitEvent) => void this.#importCookies(event),
+      title: "Import cookies",
+      description: html`The login another browser exported, as a Playwright <code>storageState</code> file or a list of cookies, by absolute path on this machine, so this HUI browser starts signed in. Only cookies are read; a file's <code>origins</code> are ignored. No cookie name or value comes back to this page: the line below only counts them and names their domains.${this.#cookieError ? html`<br /><span class="browser-settings__problem" role="alert">${this.#cookieError}</span>` : nothing}<div class="browser-settings__report" role="status">${cookieReportLines(this.#cookieReport).map((line) => html`<span>${line}</span>`)}</div>`,
+      control: html`${renderSettingsInput({
+        label: "Cookies file",
+        name: "cookiesFile",
+        spellcheck: false,
+        autocomplete: "off",
+        placeholder: "/home/you/cookies.json",
+      })}<button type="submit" class="btn" ?disabled=${this.#importing}>Import cookies</button>`,
+    });
   }
 
   async #refreshSecrets() {
@@ -310,37 +323,35 @@ export class HuiBrowserSettings extends LitElement {
   #renderSecrets() {
     const secrets = this.#secrets;
     return html`<h3 class="browser-settings__subheading">Site secrets</h3>
-      <div class="settings-group browser-settings__secrets">
-        ${secrets === undefined
-          ? html`<div class="settings-row"><div class="settings-row__text"><span class="settings-row__desc">Loading…</span></div></div>`
-          : secrets.length === 0
-            ? html`<div class="settings-row"><div class="settings-row__text"><span class="settings-row__desc">None stored. An agent can type one into a login field without ever seeing it, and this machine keeps it in a file only you can read.</span></div></div>`
-            : secrets.map((secret) => html`<div class="settings-row">
-                <div class="settings-row__text">
-                  <span class="settings-row__title">${secret.name}</span>
-                  <span class="settings-row__desc">${secret.origin}${secret.createdAt ? ` · stored ${new Date(secret.createdAt).toLocaleDateString()}` : ""}</span>
-                </div>
-                <div class="settings-row__control"><button type="button" class="btn btn--sm" @click=${() => void this.#removeSecret(secret.name)}>Delete ${secret.name}</button></div>
-              </div>`)}
-        <form class="settings-row browser-settings__secret-form" @submit=${(event: SubmitEvent) => void this.#addSecret(event)}>
-          <div class="settings-row__text">
-            <span class="settings-row__title">Add a site secret</span>
-            <span class="settings-row__desc">The agent types it into a field whose page is exactly this origin, and its value never appears in the chat, a tool result or a log. Page script on that origin can still read the field once it is filled, so keep the origin allowlist narrow.</span>
-            ${this.#secretError ? html`<span class="settings-row__desc browser-settings__problem">${this.#secretError}</span>` : nothing}
-          </div>
-          <div class="settings-row__control browser-settings__secret-fields">
-            ${keyed(this.#secretForm, html`
-              <label class="browser-settings__label" for="browser-secret-name">Secret name</label>
-              <input class="settings-input" id="browser-secret-name" name="name" spellcheck="false" autocomplete="off" placeholder="github">
-              <label class="browser-settings__label" for="browser-secret-origin">Secret origin</label>
-              <input class="settings-input" id="browser-secret-origin" name="origin" spellcheck="false" autocomplete="off" placeholder="https://github.com">
-              <label class="browser-settings__label" for="browser-secret-value">Secret value</label>
-              <input class="settings-input" id="browser-secret-value" name="value" type="password" autocomplete="new-password">
-            `)}
-            <button type="submit" class="btn">Add secret</button>
-          </div>
-        </form>
-      </div>`;
+      ${renderSettingsGroup({
+        className: "browser-settings__secrets",
+        body: html`
+          ${secrets === undefined
+            ? renderSettingsRow({ description: "Loading…" })
+            : secrets.length === 0
+              ? renderSettingsRow({ description: "None stored. An agent can type one into a login field without ever seeing it, and this machine keeps it in a file only you can read." })
+              : secrets.map((secret) => renderSettingsRow({
+                  title: secret.name,
+                  description: `${secret.origin}${secret.createdAt ? ` · stored ${new Date(secret.createdAt).toLocaleDateString()}` : ""}`,
+                  control: html`<button type="button" class="btn btn--sm" @click=${() => void this.#removeSecret(secret.name)}>Delete ${secret.name}</button>`,
+                }))}
+          ${renderSettingsRow({
+            as: "form",
+            className: "browser-settings__secret-form",
+            onSubmit: (event: SubmitEvent) => void this.#addSecret(event),
+            title: "Add a site secret",
+            description: html`The agent types it into a field whose page is exactly this origin, and its value never appears in the chat, a tool result or a log. Page script on that origin can still read the field once it is filled, so keep the origin allowlist narrow.${this.#secretError ? html`<br /><span class="browser-settings__problem">${this.#secretError}</span>` : nothing}`,
+            controlClassName: "browser-settings__secret-fields",
+            control: html`${keyed(this.#secretForm, html`
+                <label class="browser-settings__label" for="browser-secret-name">Secret name</label>
+                ${renderSettingsInput({ label: "Secret name", id: "browser-secret-name", name: "name", spellcheck: false, autocomplete: "off", placeholder: "github" })}
+                <label class="browser-settings__label" for="browser-secret-origin">Secret origin</label>
+                ${renderSettingsInput({ label: "Secret origin", id: "browser-secret-origin", name: "origin", spellcheck: false, autocomplete: "off", placeholder: "https://github.com" })}
+                <label class="browser-settings__label" for="browser-secret-value">Secret value</label>
+                ${renderSettingsInput({ label: "Secret value", id: "browser-secret-value", name: "value", type: "password", autocomplete: "new-password" })}
+              `)}<button type="submit" class="btn">Add secret</button>`,
+          })}`,
+      })}`;
   }
 
   #renderProcess(status: BrowserStatus) {
@@ -350,94 +361,77 @@ export class HuiBrowserSettings extends LitElement {
     const description = running
       ? `${browserVersionLabel(status)} · ${status.mode === "windowed" ? "visible window" : "headless, no window"}${started ? ` · started ${started.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`
       : "Starts when an agent opens a page and stops when its last tab closes. Stopping a turn closes its tabs; unused tabs close after 10 minutes.";
-    return html`<div class="settings-row" data-browser-process=${status.state}>
-      <div class="settings-row__text">
-        <span class="settings-row__title">Managed browser</span>
-        <span class="settings-row__desc">${description}</span>
-        ${!running && status.lastError && status.lastError !== this.#error ? html`<span class="settings-row__desc browser-settings__problem">${status.lastError}</span>` : nothing}
-      </div>
-      <div class="settings-row__control jira-settings__actions">
-        ${running || status.state === "stopping"
-          ? html`<button type="button" class="btn btn--sm" ?disabled=${this.#busy || pending} @click=${() => void this.#control("stop")}>Stop</button>`
-          : html`<button type="button" class="btn btn--sm" ?disabled=${this.#busy || pending || !status.enabled || !status.executable} @click=${() => void this.#control("start")}>Start</button>`}
-      </div>
-    </div>`;
+    return renderSettingsRow({
+      data: { "data-browser-process": status.state },
+      title: "Managed browser",
+      description: html`${description}${!running && status.lastError && status.lastError !== this.#error ? html`<br /><span class="browser-settings__problem">${status.lastError}</span>` : nothing}`,
+      controlClassName: "jira-settings__actions",
+      control: html`${running || status.state === "stopping"
+        ? html`<button type="button" class="btn btn--sm" ?disabled=${this.#busy || pending} @click=${() => void this.#control("stop")}>Stop</button>`
+        : html`<button type="button" class="btn btn--sm" ?disabled=${this.#busy || pending || !status.enabled || !status.executable} @click=${() => void this.#control("start")}>Start</button>`}`,
+    });
   }
 
   #renderTab(tab: BrowserTabView) {
     const preview = this.#previews.get(tab.id);
-    return html`<div class="settings-row browser-tab" data-browser-tab=${tab.id}>
-      <div class="settings-row__text">
-        <span class="settings-row__title">${tab.id} · ${tab.title || "Untitled"}</span>
-        <span class="settings-row__desc"><span class="browser-tab__url">${tab.url}</span></span>
-        <span class="settings-row__desc">Opened by ${tab.ownerTitle || "a removed conversation"}</span>
-      </div>
-      <div class="settings-row__control">
-        <button type="button" class="btn btn--sm" aria-label=${`Refresh preview of ${tab.id}`} @click=${() => void this.#capture(tab)}>Refresh preview</button>
-      </div>
-      ${preview?.image
+    return renderSettingsRow({
+      className: "browser-tab",
+      data: { "data-browser-tab": tab.id },
+      title: `${tab.id} · ${tab.title || "Untitled"}`,
+      description: html`<span class="browser-tab__url">${tab.url}</span><br /><span>Opened by ${tab.ownerTitle || "a removed conversation"}</span>`,
+      below: preview?.image
         ? html`<img class="browser-tab__preview" src=${preview.image} alt=${`Preview of ${tab.title || tab.url}`} />`
-        : preview?.error ? html`<p class="browser-tab__preview-note">${preview.error}</p>` : nothing}
-    </div>`;
+        : preview?.error ? html`<p class="browser-tab__preview-note">${preview.error}</p>` : nothing,
+      control: html`<button type="button" class="btn btn--sm" aria-label=${`Refresh preview of ${tab.id}`} @click=${() => void this.#capture(tab)}>Refresh preview</button>`,
+    });
   }
 
   override render() {
     const status = this.#status;
     const settings = this.settings;
     const pill = browserStatusLabel(this.#loading ? undefined : status);
-    return html`
-      <section class="settings-section browser-settings" data-settings-section="browser">
-        <div class="settings-section__header">
-          <div class="settings-section__copy">
-            <h2 class="settings-section__heading">Browser</h2>
-            <p class="settings-section__desc">Agents get a dedicated Chromium-family browser with its own HUI profile. It never uses your browser windows, tabs, cookies or passwords.</p>
-          </div>
-          <div class="settings-section__actions">
-            <span class="settings-status ${pill.kind === "muted" ? "" : `settings-status--${pill.kind}`}" data-browser-status=${pill.kind} role="status">
-              <span class="settings-status__dot" aria-hidden="true"></span>${pill.label}
-            </span>
-          </div>
-        </div>
+    return html`${renderSettingsSection({
+      className: "browser-settings",
+      section: "browser",
+      card: "none",
+      reason: "the section's failure line sits between its header and its cards, and the open-tabs card and the site-secrets block are their own cards",
+      heading: "Browser",
+      description: "Agents get a dedicated Chromium-family browser with its own HUI profile. It never uses your browser windows, tabs, cookies or passwords.",
+      actions: renderSettingsStatus({ tone: pill.kind, label: pill.label, data: { "data-browser-status": pill.kind } }),
+      body: html`
         ${this.#error ? html`<p class="jira-settings__error" role="alert">${this.#error}</p>` : nothing}
-        <div class="settings-group">
-          <div class="settings-row">
-            <div class="settings-row__text">
-              <span class="settings-row__title">Browser tool</span>
-              <span class="settings-row__desc">Offer the browser tool to new and restarted sessions. Off, calls from sessions that are already running are refused too.</span>
-            </div>
-            <div class="settings-row__control">${renderSettingsToggle("Browser tool", settings.enabled, (checked) => void this.#save({ ...settings, enabled: checked }))}</div>
-          </div>
-          <div class="settings-row">
-            <div class="settings-row__text">
-              <span class="settings-row__title">Run headless</span>
-              <span class="settings-row__desc">No window, Dock icon or focus change while you work. Turn off to watch the agent in a visible window; a running browser restarts in the new mode on its next use.</span>
-            </div>
-            <div class="settings-row__control">${renderSettingsToggle("Run headless", settings.headless, (checked) => void this.#save({ ...settings, headless: checked }))}</div>
-          </div>
-          ${this.#renderOrigins()}
-          ${this.#renderSecrets()}
-          <div class="settings-row">
-            <div class="settings-row__text">
-              <span class="settings-row__title">Mirror browser state</span>
-              <span class="settings-row__desc">A session on a worker starts with the cookies, localStorage and IndexedDB this machine's browser holds, and the worker's own state comes back here. Log in once instead of twice; signing out on one machine does not sign out the other.</span>
-            </div>
-            <div class="settings-row__control">${renderSettingsToggle("Mirror browser state", settings.mirrorState, (checked) => void this.#save({ ...settings, mirrorState: checked }))}</div>
-          </div>
-          ${this.#renderCookieImport()}
-          ${this.#renderExecutable(status)}
-          ${status ? this.#renderProcess(status) : nothing}
-          ${status?.profileDir ? html`<div class="settings-row">
-            <div class="settings-row__text">
-              <span class="settings-row__title">Profile</span>
-              <span class="settings-row__desc">Cookies and logins created by agents stay in this HUI-only directory.</span>
-            </div>
-            <div class="settings-row__control"><code class="settings-row__value settings-row__value--mono browser-settings__path">${status.profileDir}</code></div>
-          </div>` : nothing}
-        </div>
+        ${renderSettingsGroup({
+          body: html`
+            ${renderSettingsRow({
+              title: "Browser tool",
+              description: "Offer the browser tool to new and restarted sessions. Off, calls from sessions that are already running are refused too.",
+              control: renderSettingsSwitch({ label: "Browser tool", checked: settings.enabled, onChange: (checked) => void this.#save({ ...settings, enabled: checked }) }),
+            })}
+            ${renderSettingsRow({
+              title: "Run headless",
+              description: "No window, Dock icon or focus change while you work. Turn off to watch the agent in a visible window; a running browser restarts in the new mode on its next use.",
+              control: renderSettingsSwitch({ label: "Run headless", checked: settings.headless, onChange: (checked) => void this.#save({ ...settings, headless: checked }) }),
+            })}
+            ${this.#renderOrigins()}
+            ${this.#renderSecrets()}
+            ${renderSettingsRow({
+              title: "Mirror browser state",
+              description: "A session on a worker starts with the cookies, localStorage and IndexedDB this machine's browser holds, and the worker's own state comes back here. Log in once instead of twice; signing out on one machine does not sign out the other.",
+              control: renderSettingsSwitch({ label: "Mirror browser state", checked: settings.mirrorState, onChange: (checked) => void this.#save({ ...settings, mirrorState: checked }) }),
+            })}
+            ${this.#renderCookieImport()}
+            ${this.#renderExecutable(status)}
+            ${status ? this.#renderProcess(status) : nothing}
+            ${status?.profileDir ? renderSettingsRow({
+              title: "Profile",
+              description: "Cookies and logins created by agents stay in this HUI-only directory.",
+              control: renderSettingsValue(status.profileDir, { mono: true, className: "browser-settings__path" }),
+            }) : nothing}`,
+        })}
         ${status && status.tabs.length > 0 ? html`
           <h3 class="browser-settings__subheading">Open tabs · ${status.tabs.length}</h3>
-          <div class="settings-group browser-settings__tabs">${status.tabs.map((tab) => this.#renderTab(tab))}</div>` : nothing}
-      </section>`;
+          ${renderSettingsGroup({ className: "browser-settings__tabs", body: status.tabs.map((tab) => this.#renderTab(tab)) })}` : nothing}`,
+    })}`;
   }
 }
 
