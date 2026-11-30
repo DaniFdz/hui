@@ -9,7 +9,7 @@ import { icons } from "../../lib/icons.ts";
 import { mergeJiraProjects } from "../../lib/jira.ts";
 import { connectJira, disconnectJira, jiraProjectSearch, loadJiraConnection, loadJiraProjects, setJiraDefaultProject } from "../../api/jira.ts";
 import {
-  renderSettingsAction, renderSettingsChoice, renderSettingsDescription, renderSettingsGroup, renderSettingsRow, renderSettingsSection,
+  renderSettingsAction, renderSettingsChoice, renderSettingsGroup, renderSettingsRow, renderSettingsSection,
 } from "../../views/settings-layout.ts";
 
 export class HuiJiraSettings extends LitElement {
@@ -127,7 +127,7 @@ export class HuiJiraSettings extends LitElement {
       <label class="field"><span>API token</span>
         <input class="input" name="token" type="password" autocomplete="off" spellcheck="false" ?required=${!reconnecting}
           placeholder=${reconnecting ? "Leave empty to keep the saved token" : "Paste the API token"} /></label>
-      ${renderSettingsDescription(html`HUI verifies the token with Jira, then stores it only in <code>~/.config/hui/jira.json</code> (readable by you only). It is never sent to the browser or to any host other than your Jira site.`)}
+      <p class="jira-settings__note">HUI verifies the token with Jira, then stores it only in <code>~/.config/hui/jira.json</code> (readable by you only). It is never sent to the browser or to any host other than your Jira site.</p>
       <div class="jira-settings__actions">
         ${renderSettingsAction({
           label: this.#saving ? "Verifying…" : reconnecting ? "Save connection" : "Connect Jira",
