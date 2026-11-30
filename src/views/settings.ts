@@ -607,6 +607,7 @@ function renderSkillsPage(props: SettingsProps) {
               (skill) => {
                 const enabled = skillIsEnabled(skill, props.settings.disabledSkills);
                 return renderSettingsRow({
+                  as: "article",
                   className: "plugins-item",
                   controlClassName: "pi-package-actions",
                   data: { "data-filter": `${skill.name} ${skill.description} ${skill.tags?.join(" ") ?? ""}`, "data-hui-tooltip": skill.path },
@@ -980,6 +981,7 @@ function renderPluginsPage(props: SettingsProps) {
         ? html`<div>${resources.map((resource) => {
           const enabled = !props.settings.disabledPlugins.some((entry) => entry.id === resource.id);
           return renderSettingsRow({
+            as: "article",
             className: "plugins-item",
             controlClassName: "pi-package-actions",
             data: { "data-filter": resource.label },

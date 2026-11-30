@@ -148,8 +148,9 @@ export type SettingsRowArgs = {
   control?: unknown;
   stacked?: boolean;
   /** A label row makes its title focus the field its control holds, and keeps the field form-associated. A form row
-   * submits the field cluster it holds without taking a card of its own. */
-  as?: "div" | "label" | "form";
+   * submits the field cluster it holds without taking a card of its own. An article row is a listing whose own reader
+   * or detail belongs to the row. */
+  as?: "div" | "label" | "form" | "article";
   onSubmit?: (event: SubmitEvent) => void;
   className?: string;
   /** A page's own class on the control slot, for a cluster a stylesheet lays out. */
@@ -177,6 +178,9 @@ export function renderSettingsRow(args: SettingsRowArgs): TemplateResult {
   if (args.as === "form") {
     return html`<form class="${className}" ?hidden="${args.hidden ?? false}" ${attributes}
       @submit="${(event: SubmitEvent) => args.onSubmit?.(event)}">${text}${control}${below}</form>`;
+  }
+  if (args.as === "article") {
+    return html`<article class="${className}" ?hidden="${args.hidden ?? false}" ${attributes}>${text}${control}${below}</article>`;
   }
   return args.as === "label"
     ? html`<label class="${className}" ?hidden="${args.hidden ?? false}" ${attributes}>${text}${control}${below}</label>`

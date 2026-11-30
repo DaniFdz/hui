@@ -142,7 +142,7 @@ export class HuiSubagentRoutes extends HuiElement {
       body: this.routes.length ? this.routes.map((route) => renderSettingsRow({
         data: { role: "group", "aria-label": `Route ${route.name}` },
         title: route.name,
-        description: html`${route.description ? html`<span>${route.description}</span><br />` : nothing}${route.model ? this.models.find((model) => model.value === route.model)?.label ?? route.model : "Inherits the caller's model"} · ${route.thinking ?? "Inherit parent"}`,
+        description: html`${route.description ? html`<span>${route.description}</span><br />` : nothing}<span>${route.model ? this.models.find((model) => model.value === route.model)?.label ?? route.model : "Inherits the caller's model"} · ${route.thinking ?? "Inherit parent"}</span>`,
         control: html`${renderSettingsAction({
           label: "Edit",
           size: "sm",

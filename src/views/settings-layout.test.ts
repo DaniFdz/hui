@@ -99,6 +99,10 @@ test("a row carries its label and its one control in the same two slots everywhe
   );
 });
 
+test("a row can be the listing itself, so its reader belongs to it", () => {
+  assert.match(text(renderSettingsRow({ as: "article", className: "plugins-item", title: "pkg", control: "Read" })), /^<article class="settings-row plugins-item"/u);
+});
+
 test("a row can carry content under both slots, for a preview or a disclosure", () => {
   const row = text(renderSettingsRow({ title: "1 · Docs", control: "Refresh", below: html`<img class="browser-tab__preview" src="data:," alt="" />` }));
   assert.match(row, /<span class="settings-row__control">Refresh<\/span><img class="browser-tab__preview"/u);
