@@ -3,7 +3,8 @@ import { test } from "vitest";
 import { DEFAULT_SETTINGS, normalizeSettings, type Settings } from "../lib/settings/settings.ts";
 import { DEFAULT_DEVICE_APPEARANCE } from "../lib/appearance/store.ts";
 import { SETTINGS_COPY, describePushDevices, describePushTest } from "../lib/settings/pages.ts";
-import { renderNotificationsPage, renderSettingsPage, type SettingsProps } from "./settings.ts";
+import { NTFY_LINK_FIELD, ntfyFrom, renderNotificationsPage, renderSettingsPage, savedNtfyLink, type SettingsProps } from "./settings.ts";
+import { readFileSync } from "node:fs";
 
 /** The rendered text, including the value a directive such as `live(checked)` binds. */
 function text(value: unknown): string {
@@ -190,4 +191,26 @@ test("notifications settings normalize the push switch and its optional subject"
   assert.equal(normalizeSettings({}).notifications.push.subject, "");
   assert.deepEqual(normalizeSettings({ notifications: { push: { enabled: true, subject: " mailto:a@b.c " } } }).notifications.push, { enabled: true, subject: "mailto:a@b.c" });
   assert.deepEqual(normalizeSettings({ notifications: { push: { enabled: true, subject: "not an address" } } }).notifications.push, { enabled: true, subject: "" });
+});
+
+test("a link the operator just picked wins over the value of the last render", () => {
+  // The picker is not a form control and its save is async: Save or Send test tapped straight after a pick must
+  // read the pick, not the render that preceded it.
+  assert.equal(savedNtfyLink("phone", "web"), "phone");
+  assert.equal(savedNtfyLink("desktop", "web"), "desktop");
+  assert.equal(savedNtfyLink(undefined, "phone"), "phone", "no pick keeps the saved link");
+  assert.equal(savedNtfyLink("nonsense", "desktop"), "web", "an unknown value normalizes to Browser");
+  // The pick is recorded on the form before the save starts, so the next handler reads it.
+  const source = readFileSync(new URL("./settings.ts", import.meta.url), "utf8");
+  assert.match(
+    source,
+    new RegExp(`onChangeTarget:[\\s\\S]{0,400}?form\\.dataset\\[NTFY_LINK_FIELD\\] = link[\\s\\S]{0,200}?props\\.onSaveNtfy`, "u"),
+    "the pick lands on the form before the save is started",
+  );
+  assert.match(source, /ntfyFrom\(new FormData\(form\), form\.dataset\[NTFY_LINK_FIELD\], rendered\)/u, "the form reads the pick, not the render");
+  // The exact order the browser takes: pick "HUI on my phone", then Save before the save re-renders the page.
+  const fields = { get: (name: string) => (name === "server" ? "https://ntfy.sh" : name === "topic" ? "hui-e2e-topic" : null) };
+  assert.deepEqual(ntfyFrom(fields, "phone", "web"), { server: "https://ntfy.sh", topic: "hui-e2e-topic", link: "phone" });
+  assert.deepEqual(ntfyFrom(fields, undefined, "web"), { server: "https://ntfy.sh", topic: "hui-e2e-topic", link: "web" });
+  assert.equal(NTFY_LINK_FIELD, "ntfyLink");
 });

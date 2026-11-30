@@ -1115,13 +1115,29 @@ function renderPushSection(props: SettingsProps) {
 /** The fields the phone's ntfy app subscribes to, read from the form so a test never runs against an unsaved topic.
  * What a tap opens is not a form field: the picker saves its own choice the moment it changes, so `link` is the
  * saved one. */
-function ntfyFromForm(form: HTMLFormElement, link: Settings["notifications"]["ntfy"]["link"]): Settings["notifications"]["ntfy"] {
-  const fields = new FormData(form);
+/** The link the operator picked, kept on the form itself: the picker is not a form control, and the save is async. */
+export const NTFY_LINK_FIELD = "ntfyLink";
+
+/** The pick wins over the last render, which can be older than the operator's choice; no pick means the saved one. */
+export function savedNtfyLink(picked: string | undefined, rendered: Settings["notifications"]["ntfy"]["link"]) {
+  return notificationLink(picked ?? rendered);
+}
+
+/** The relay the form names, with the pick the operator made on it winning over the value of the last render. */
+export function ntfyFrom(
+  fields: Pick<FormData, "get">,
+  picked: string | undefined,
+  rendered: Settings["notifications"]["ntfy"]["link"],
+): Settings["notifications"]["ntfy"] {
   return {
     server: String(fields.get("server") ?? "").trim(),
     topic: String(fields.get("topic") ?? "").trim(),
-    link,
+    link: savedNtfyLink(picked, rendered),
   };
+}
+
+function ntfyFromForm(form: HTMLFormElement, rendered: Settings["notifications"]["ntfy"]["link"]): Settings["notifications"]["ntfy"] {
+  return ntfyFrom(new FormData(form), form.dataset[NTFY_LINK_FIELD], rendered);
 }
 
 /** The ways a notification can open its chat, in the order the picker offers them. */
@@ -1167,6 +1183,8 @@ function renderNtfySection(props: SettingsProps) {
           onChangeTarget: (value, select) => {
             const form = select.closest("form");
             const link = notificationLink(value);
+            // Record the pick before the save starts, so a Save or Send test the operator taps next reads it.
+            if (form instanceof HTMLFormElement) form.dataset[NTFY_LINK_FIELD] = link;
             void props.onSaveNtfy(form instanceof HTMLFormElement ? ntfyFromForm(form, link) : { ...ntfy, link });
           },
         }),
