@@ -15,29 +15,39 @@
  */
 import { supportsUiSdkControls } from "./support.ts";
 
-/** Every entry HUI may register, keyed by the name its loader is named after. */
-const ENTRIES = {
+/** Every entry HUI may register, named after the loader that loads it. */
+export type UiSdkEntry = "date-picker" | "slider";
+
+/**
+ * The registry of the two entries: each is a function of no arguments that downloads it.
+ *
+ * It is exported and mutable so `loader.test.ts` can put its own function in an entry's place and exercise the floor and
+ * the shared download without loading the library, whose entries are element definitions and need a DOM. A substituted
+ * function is one registry entry swapped for another; nothing mocks a module specifier to get there.
+ */
+export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
   "date-picker": () => import("@ui-sdk/web/date-picker"),
   slider: () => import("@ui-sdk/web/slider"),
-} as const;
+};
 
-type UiSdkEntry = keyof typeof ENTRIES;
-
-/** One promise per entry, so two controls that upgrade together register the elements once. */
-const pending = new Map<UiSdkEntry, Promise<unknown>>();
+/**
+ * One promise per entry, so two controls that upgrade together register the elements once.
+ *
+ * Exported for `loader.test.ts`, which starts from an empty cache and leaves it empty.
+ */
+export const pendingDownloads = new Map<UiSdkEntry, Promise<unknown>>();
 
 function start(entry: UiSdkEntry): Promise<unknown> {
   if (!supportsUiSdkControls()) return Promise.resolve(undefined);
-  return shareDownload(pending, entry, () => ENTRIES[entry]() as Promise<unknown>);
+  return shareDownload(pendingDownloads, entry, () => ENTRIES[entry]());
 }
 
 /**
  * One entry's download, shared by every control that wants it: the first caller starts it, the rest wait on the same
  * promise, and a failed one is dropped here so the next control starts it again.
  *
- * Exported for `loader.test.ts`, which is the only place that can hand it a download that fails: a mocked `import()`
- * cannot be made to reject in Node, so the retry policy is proven through this function and the entries through
- * `loadDatePicker()` and `loadSlider()`.
+ * Exported for `loader.test.ts`, which is the only place that can hand it a download that fails: a real `import()`
+ * cannot be made to reject in Node, so the retry policy is proven through this function, with a map of the test's own.
  */
 export function shareDownload(
   downloads: Map<string, Promise<unknown>>,
