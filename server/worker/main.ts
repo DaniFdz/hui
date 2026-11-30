@@ -10,14 +10,15 @@
  * This process runs on the remote, so `process.platform` here is that machine's: the endpoint it bridges is a socket
  * file on a POSIX remote and a named pipe on a Windows one (`paths.ts`), a live host is found through `/proc` there and
  * through `kill(pid, 0)` alone on Windows, the forwarded SSH agent only exists on POSIX, and the login environment
- * comes from `$SHELL -lc` there and from the inherited `PATH` on Windows.
+ * comes from `$SHELL -lc` there and from the inherited `PATH` on Windows (`environment.ts`).
  */
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { nodeFirst } from "./environment.ts";
 import { endpointFile, workerPaths } from "./paths.ts";
 
 const paths = workerPaths();
@@ -131,10 +132,10 @@ function loginEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.Process
     }
   }
   // PI installs packages with npm; the Node HUI runs on (possibly the one it
-  // installed) must be found first.
-  const bin = dirname(process.execPath);
-  if (!(env["PATH"] ?? "").split(delimiter).includes(bin)) env["PATH"] = `${bin}${delimiter}${env["PATH"] ?? (WINDOWS ? "" : "/usr/bin:/bin")}`;
-  return env;
+  // installed) must be found first. Windows spells this variable `Path`, and the
+  // entry it already has is the one Windows reads: adding to it in place, rather
+  // than creating a `PATH` beside it, is what keeps `git`, `gh` and `npm` there.
+  return nodeFirst(env, dirname(process.execPath), process.platform);
 }
 
 async function runDaemon(): Promise<void> {

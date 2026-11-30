@@ -429,10 +429,11 @@ hui workers add --name winbox --command "ssh -o BatchMode=yes winbox"
 ```
 
 HUI asks each connection which shell the machine answers with, a POSIX one first
-and PowerShell only when that fails, so a Windows machine needs nothing declared
-and nothing is written down: the answer is asked again on the next connect.
-[Bots on a worker](#bots-on-a-worker) covers running a bot there. The rest of
-this section is the Windows runbook.
+and PowerShell second — either because the POSIX one refused, or because the
+shell that answered is Git Bash, MSYS or Cygwin on a Windows kernel — so a
+Windows machine needs nothing declared and nothing is written down: the answer
+is asked again on the next connect. [Bots on a worker](#bots-on-a-worker) covers
+running a bot there. The rest of this section is the Windows runbook.
 
 ### A Windows worker
 
@@ -552,17 +553,46 @@ once it has been idle for thirty minutes with nothing to run.
      Liveness there is `state\host.pid` plus a pid check, and HUI cannot read a
      command line on Windows, so a pid Windows has since given to another
      process is not caught.
+   - **The host outlives the session.** Ask a session there to start a slow run,
+     then close the SSH client on this machine — or `exit` from the session's
+     terminal, or sleep the laptop long enough for the connection to drop. On
+     the Windows machine, `Get-Process node` in a PowerShell you open there still
+     lists the host, and `Get-Process -Id (Get-Content
+     "$env:LOCALAPPDATA\hui-worker\state\host.pid")` finds it by pid. Reconnect
+     the worker: the row is **Connected** again and the session reattaches with
+     the run's output, so the run finished while nothing was attached. **This
+     step has not been run.** The POSIX host is detached from its connect
+     command's process group and provably outlives it; whether Windows keeps
+     this one alive after the SSH session ends is what this step settles. If the
+     pid file names a pid Windows no longer has, the host died with the session
+     and a worker only stays up while its connect command does. To keep one up on
+     its own there, start the host from a shell you control on that machine — its
+     console, not a scheduled task — with the release HUI installed there and its
+     documented `--serve` flag, and accept that shorter guarantee until this is
+     understood:
 
-**Two things change how the machine is detected.** HUI takes the first shell that
-answers, so a POSIX `sh` on that SSH session's `PATH` — Git's own `bin`, Cygwin or
-MSYS2 — makes it set the machine up the Linux way, which stops at *Unsupported
-operating system*; the default Git for Windows install adds only `Git\cmd` to
-`PATH`, so that does not happen by itself. And WSL is a POSIX machine only
-through a command that opens the shell inside it (one ending in `wsl`, say):
-`sh -s` runs through your command, so it has to land in Linux to be detected as
-POSIX. To run sessions on Linux under WSL, add it as a second worker with such a
-command. When both shells fail, the row shows the POSIX error, because that is
-the first attempt and it is the one that says what the connect command did.
+     ```powershell
+     $root = "$env:LOCALAPPDATA\hui-worker"
+     $id = (Get-Content "$root\state\release" -Raw).Trim()
+     node "$root\releases\$id\build\server\worker\main.js" daemon --serve
+     ```
+
+     A host started that way keeps serving with no gateway attached, which is
+     what a trigger listener on that machine needs.
+
+**Three things change how the machine is detected.** HUI asks POSIX first and
+retries with PowerShell only when that shell *answers* and refuses, so a timeout
+or a connect command that cannot be started fails once instead of making you
+wait twice. A POSIX `sh` that does answer on a Windows kernel — Git's own `bin`,
+Cygwin or MSYS2 on that SSH session's `PATH` — is taken as the Windows machine
+it is, so its setup stays the Windows one; the default Git for Windows install
+adds only `Git\cmd` to `PATH`, so this does not happen by itself. And WSL is a
+POSIX machine only through a command that opens the shell inside it (one ending
+in `wsl`, say): `sh -s` runs through your command, so it has to land in Linux to
+be detected as POSIX. To run sessions on Linux under WSL, add it as a second
+worker with such a command. When both shells are refused, the row shows both
+messages, the POSIX one first because that attempt is the one that says what the
+connect command did, and PowerShell's own cause after it.
 
 ## Offline reading
 

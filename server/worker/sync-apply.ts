@@ -85,11 +85,13 @@ export async function putSyncFiles(paths: WorkerPaths, files: unknown): Promise<
 
 /** How to run npm on this remote, as the argv prefix its arguments follow. POSIX uses the npm beside the Node HUI runs
  * on, else `npm` from the PATH. Windows has no `npm` beside `node.exe` but `node_modules\npm\bin\npm-cli.js`, which
- * Node runs itself; `npm.cmd` is the fallback for a Node that ships without it, and is the one form that needs a shell. */
+ * Node runs itself; a Node with no npm there is an error the sync reports, never `npm.cmd`, which `execFile` refuses
+ * without a shell. */
 export function npmCommand(platform: NodeJS.Platform = process.platform, execPath: string = process.execPath, exists: (path: string) => boolean = existsSync): string[] {
   if (platform === "win32") {
     const cli = win32.join(win32.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
-    return exists(cli) ? [execPath, cli] : ["npm.cmd"];
+    if (!exists(cli)) throw new Error("npm was not found beside node.exe on this Windows machine; install Node.js with npm.");
+    return [execPath, cli];
   }
   const local = join(dirname(execPath), "npm");
   return [exists(local) ? local : "npm"];

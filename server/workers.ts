@@ -32,7 +32,7 @@ import { BROKERED_PROVIDER_FILE } from "./worker/credentials.ts";
 import { writeAtomic, type SyncResult } from "./worker/sync-apply.ts";
 import { bundledSkills, enabledBundledSkillPaths, isBundledSkillPreference } from "./pi/bundled-skills.ts";
 import { readHuiSettings } from "./hui-settings.ts";
-import { BootstrapError, connectStep, markers, nodeInstallStep, probeStep, releaseInstallStep, runScript, type ShellKind } from "./worker/bootstrap.ts";
+import { BootstrapError, connectStep, detectShellKind, markers, nodeInstallStep, probeStep, releaseInstallStep, runScript, type ShellDetection, type ShellKind } from "./worker/bootstrap.ts";
 import { remoteReleasePath, workerRelease, type WorkerRelease } from "./worker/release.ts";
 import { brokeredModels, buildSyncPlan, contentFile, mirrorPath } from "./worker/sync.ts";
 import { gatherIntegrationLogins } from "./worker/integration-logins.ts";
@@ -282,28 +282,16 @@ class WorkerConnection {
   }
 
   /** Which shell this remote answers with, asked once per connection: a POSIX shell first, as every worker was one
-   * before Windows, and PowerShell only when that fails, since a Windows machine's default shell refuses `sh -s`.
-   * Nothing about the answer reaches the disk; the kind belongs to this connection. */
-  async #detect(): Promise<{ kind: ShellKind; probe: Record<string, string> }> {
+   * before Windows, and PowerShell only when that fails or when the shell that answered is a POSIX one on a Windows
+   * kernel (`detectShellKind`). Nothing about the answer reaches the disk; the kind belongs to this connection. */
+  async #detect(): Promise<ShellDetection> {
     const command = this.worker.command;
     const ask = async (kind: ShellKind) => markers((await runScript(probeStep(kind, command, this.release), PROBE_TIMEOUT_MS)).stdout);
     if (this.#kind) return { kind: this.#kind, probe: await ask(this.#kind) };
-    try {
-      const probe = await ask("posix");
-      this.#kind = "posix";
-      return { kind: "posix", probe };
-    } catch (error) {
-      if (!(error instanceof BootstrapError)) throw error;
-      try {
-        const probe = await ask("windows");
-        this.#kind = "windows";
-        this.#onPhase("Windows remote detected: running its commands with PowerShell");
-        return { kind: "windows", probe };
-      } catch {
-        // Neither shell answered: the first failure is the one that says what the connect command did.
-        throw error;
-      }
-    }
+    const detected = await detectShellKind(ask);
+    this.#kind = detected.kind;
+    if (detected.kind === "windows") this.#onPhase("Windows remote detected: running its commands with PowerShell");
+    return detected;
   }
 
   #connect(node: string): Promise<void> {
