@@ -149,6 +149,14 @@ function effortText(levels: readonly ThinkingLevel[]): (at: number) => string {
   return text;
 }
 
+/**
+ * How far Page Up and Page Down move: one level, as the native range moved on a scale this short. The library's own ten
+ * would jump from Off to Ultra on the two to six levels a model offers.
+ */
+function effortLargeStep(levels: readonly ThinkingLevel[]): number {
+  return Math.max(1, Math.round((levels.length - 1) / 10));
+}
+
 export function renderEffortSelector(options: EffortSelectorOptions) {
   const state = effortState(options.level, options.levels);
   const unset = state.unset && Boolean(options.unset);
@@ -200,6 +208,7 @@ export function renderEffortSelector(options: EffortSelectorOptions) {
             min="0"
             max=${levels.length - 1}
             step="1"
+            largeStep=${effortLargeStep(levels)}
             .value=${state.index}
             .fill=${state.fraction}
             data-effort-boost=${state.boost || nothing}

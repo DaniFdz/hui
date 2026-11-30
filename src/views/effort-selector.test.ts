@@ -51,6 +51,10 @@ test("the selector draws every stop, the gauge's filled arc and Ultra's orbit", 
 test("the slider is HUI's <hui-slider>, holding the level's index and the panel's own fill", () => {
   assert.match(source, /<hui-slider\b/u);
   assert.match(source, /min="0"\s+max=\$\{levels\.length - 1\}\s+step="1"/u, "one step per level");
+  // One level is a large step here: the library's ten would jump from Off to Ultra on a six-level scale.
+  assert.match(source, /largeStep=\$\{effortLargeStep\(levels\)\}/u);
+  assert.doesNotMatch(source, /largeStep=\$\{levels\.length/u);
+  assert.match(source, /return Math\.max\(1, Math\.round\(\(levels\.length - 1\) \/ 10\)\);/u);
   assert.match(source, /\.value=\$\{state\.index\}/u, "the thumb sits on the level the model offers");
   assert.match(source, /\.fill=\$\{state\.fraction\}/u, "and the paint follows the same fraction");
   assert.match(source, /label="Thinking effort"/u, "the name the native range had");
