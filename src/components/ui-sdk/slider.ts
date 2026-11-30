@@ -19,6 +19,8 @@ import { supportsUiSdkControls } from "./support.ts";
 export type SliderChange = { value: number };
 /** What the library reports; its value is `unknown` until this control narrows it. */
 type SliderDetail = { value: unknown };
+/** The library's root, as much as HUI reads of it: what it holds. */
+type UiSliderRoot = HTMLElement & { value: number | number[] };
 
 export class HuiSlider extends LitElement {
   /** No decorators: this module also loads in Node tests (see `src/components/questionnaire-card.ts`). */
@@ -226,6 +228,16 @@ export class HuiSlider extends LitElement {
     </ui-slider>`;
   }
 
+  /**
+   * The library clamps the value it is handed against the bounds it holds at that moment, and it never widens it again.
+   * A caller whose bounds grow (a new question, a model with more levels) therefore has to say the value again, so the
+   * drawn thumb is never left on the level a narrower scale allowed.
+   */
+  #resync(): void {
+    const root = this.querySelector<UiSliderRoot>("ui-slider");
+    if (root && root.value !== this.value) root.value = this.value;
+  }
+
   protected override updated(): void {
     // The fill is the page's, not the library's: one custom property the host hands to its parts and its wrapper.
     if (typeof this.fill === "number") {
@@ -233,6 +245,7 @@ export class HuiSlider extends LitElement {
       if (this.style.getPropertyValue("--effort-fill") !== fill) this.style.setProperty("--effort-fill", fill);
     }
     this.#applyTabIndex();
+    this.#resync();
   }
 
   override render() {

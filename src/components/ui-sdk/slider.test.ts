@@ -104,6 +104,22 @@ function withStyle(element: HuiSlider): Map<string, string> {
   return values;
 }
 
+/** The library's root a test hands the host, since the Node shim has no tree: what it holds, and every write to it. */
+function withRoot(element: HuiSlider, value: number): { writes: number; value: number } {
+  const root = { writes: 0 } as { writes: number; value: number };
+  let held = value;
+  Object.defineProperty(root, "value", {
+    get: () => held,
+    set: (next: number) => {
+      held = next;
+      root.writes += 1;
+    },
+  });
+  (element as unknown as { querySelector: (selector: string) => unknown }).querySelector = (selector: string) =>
+    selector === "ui-slider" ? root : null;
+  return root;
+}
+
 test("Node has no form-associated custom elements, so it always draws HUI's native range", () => {
   assert.equal(supportsUiSdkControls(), false, "the library must never load in a Node test");
   const native = markup(slider({ value: 40, min: 10, max: 90, step: 5 }).render());
@@ -218,4 +234,20 @@ test("a fill is one custom property on the host, which its parts inherit", () =>
   const untouched = withStyle(plain);
   (plain as unknown as { updated(): void }).updated();
   assert.equal(untouched.size, 0);
+});
+
+test("a value that arrived while the bounds were narrower is said again, so the thumb follows it", () => {
+  // The library clamps a value to the bounds it holds at that moment and never widens it: a caller whose scale grew
+  // says the value again, and the drawn thumb leaves the level the narrower scale allowed.
+  const clamped = upgraded(slider({ value: 4, min: 0, max: 5 }));
+  const root = withRoot(clamped, 3);
+  withStyle(clamped);
+  (clamped as unknown as { updated(): void }).updated();
+  assert.equal(root.value, 4, "the caller's 4 stands");
+  // A value the root already holds is not written again: every write is a change the page restyles for.
+  const settled = upgraded(slider({ value: 2, min: 0, max: 5 }));
+  const held = withRoot(settled, 2);
+  withStyle(settled);
+  (settled as unknown as { updated(): void }).updated();
+  assert.equal(held.writes, 0);
 });

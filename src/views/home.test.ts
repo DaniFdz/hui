@@ -1351,7 +1351,7 @@ test("Effort offers the model's own levels up to Maximum, and Speed only where f
   const opus = { provider: "gw", id: "anthropic/claude-opus-5-5", name: "Opus", thinkingLevels: ["low", "medium", "high", "xhigh", "max"], fast: true };
   const html = await renderWorkerSession("idle", { currentModel: opus, thinking: "max", fast: true });
   assert.equal(html.split('class="chat-controls__reasoning-dot"').length - 1, 5);
-  assert.match(html, /max=4 step="1" \.value=4/u);
+  assert.match(html, /max=4 step="1" largeStep=1 .value=4/u);
   assert.match(html, /aria-label=Thinking: max, fast/u);
   assert.match(html, /<span class="chat-controls__inline-select-label">Maximum<\/span>/u);
   assert.match(html, /aria-checked=false[^>]*>Standard<\/button>.*aria-checked=true[^>]*>Fast<\/button>/u);
@@ -1399,7 +1399,7 @@ test("the composer's speed chip opens prefill, decode and cache apart", async ()
 test("Ultra is the stop above Maximum where the runtime offers it, and both glow", async () => {
   const opus = { provider: "gw", id: "anthropic/claude-opus-5-5", name: "Opus", thinkingLevels: ["low", "medium", "high", "xhigh", "max", "ultra"] };
   const ultra = await renderWorkerSession("idle", { currentModel: opus, thinking: "ultra" });
-  assert.match(ultra, /max=5 step="1" \.value=5 [^>]*data-effort-boost=ultra/u);
+  assert.match(ultra, /max=5 step="1" largeStep=1 .value=5 [^>]*data-effort-boost=ultra/u);
   assert.match(ultra, /<span class="chat-controls__inline-select-label">Ultra<\/span>/u);
   assert.match(await renderWorkerSession("idle", { currentModel: opus, thinking: "max" }), /data-effort-boost=max/u);
   // A runtime without Ultra sends the model's highest level for it.
