@@ -150,7 +150,7 @@ import {
 import { createSessionLifecycle, defaultSessionTool, SESSION_TITLE_MAX } from "./sessions/lifecycle.ts";
 import { groupNamed, groupSessionDefaults, type RequestedWorker } from "./sessions/group-session-defaults.ts";
 import { setAgentStage } from "./sessions/stages.ts";
-import { claimGoalContinuation, updateGoalFromAgent } from "./sessions/goals.ts";
+import { claimGoalContinuation, recordGoalAttempt, updateGoalFromAgent } from "./sessions/goals.ts";
 import { SessionProgress } from "./sessions/session-progress.ts";
 import { createSessionViews } from "./sessions/views.ts";
 
@@ -924,6 +924,9 @@ registerAgentToolHandler(async (invocation) => {
   }
   if (invocation.action === "update_goal") {
     return updateGoalFromAgent(invocation.callerSessionId, invocation.params);
+  }
+  if (invocation.action === "record_goal_attempt") {
+    return recordGoalAttempt(invocation.callerSessionId, invocation.params);
   }
   if (invocation.action === "notify_user") {
     if (!(await readHuiSettings()).notifications.tool) throw new Error("The notification tool is off. The operator can turn it on in Settings → Tools.");

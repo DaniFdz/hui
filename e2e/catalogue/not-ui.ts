@@ -23,6 +23,7 @@ export const NOT_UI: Readonly<Record<string, string>> = {
   "route:HEAD /__hui/media/:id/:name": "For probes and tools; the media players fetch with GET and byte ranges.",
   "route:POST /__hui/app/open": "Called by the page itself for a `?open=app` link, to bring the macOS desktop app forward; no screen shows or sets it, and the banner it falls back to is the only visible part (docs/guide.md#desktop-app-and-spotlight-macos).",
   "route:HEAD /__hui/widget-sandbox": "For probes and tools; the widget frame loads the page with GET.",
+  "tool:record_goal_attempt": "Writes the goal's metric and its append-only attempt log into HUI's registry; no screen draws an attempt yet, so the goal use case claims only the tool and route it shows. The use case that draws the log claims this surface instead.",
 };
 
 export const SPEC_EXEMPT: Readonly<Record<string, string>> = {

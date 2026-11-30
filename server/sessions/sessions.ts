@@ -12,7 +12,10 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
 import { CONFIG_DIR } from "../paths.ts";
-import type { ProgressCard, SessionGoal, SessionGoalStatus, SessionStage, SessionStageSource } from "../api/sessions.ts";
+import type {
+  ProgressCard, SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus, SessionStage,
+  SessionStageSource,
+} from "../api/sessions.ts";
 import { parseProgressCard } from "./progress-card.ts";
 import { isSessionStage, isSessionStageSource } from "./session-stages.ts";
 
@@ -247,6 +250,62 @@ function toSubagent(raw: unknown): SubagentRecord | undefined {
 }
 
 const GOAL_STATUSES = new Set<SessionGoalStatus>(["active", "paused", "blocked", "complete"]);
+const GOAL_METRIC_DIRECTIONS = new Set<SessionGoalMetric["direction"]>(["lower", "higher"]);
+/** The decisions one attempt records, in the order a refused call names them back. */
+export const GOAL_ATTEMPT_DECISIONS = [
+  "baseline", "kept", "reverted", "discarded", "running",
+] as const satisfies readonly SessionGoalAttempt["decision"][];
+const GOAL_ATTEMPT_DECISION_SET = new Set<SessionGoalAttempt["decision"]>(GOAL_ATTEMPT_DECISIONS);
+
+/** The bounds a goal's metric and attempts are stored within. `recordGoalAttempt` refuses what a read would trim. */
+export const GOAL_ATTEMPT_LIMITS = {
+  hypothesis: 200, note: 200, commit: 40, metricLabel: 80, metricUnit: 16,
+} as const;
+
+/** Attempts a goal keeps: the baseline plus the newest 49. A goal's history never outgrows its payload. */
+export const MAX_GOAL_ATTEMPTS = 50;
+
+/**
+ * A goal's attempts bounded to what is stored: the baseline survives, and the newest attempts fill the rest of the
+ * window in recorded order. Appends and hand-edited files both come through here, so neither can outgrow the bound.
+ */
+export function capGoalAttempts(attempts: readonly SessionGoalAttempt[]): SessionGoalAttempt[] {
+  if (attempts.length <= MAX_GOAL_ATTEMPTS) return [...attempts];
+  const baseline = attempts.find((attempt) => attempt.decision === "baseline");
+  const rest = attempts.filter((attempt) => attempt !== baseline);
+  const room = MAX_GOAL_ATTEMPTS - (baseline ? 1 : 0);
+  return [...(baseline ? [baseline] : []), ...rest.slice(-room)];
+}
+
+/** What a goal's attempts measure; a metric without a label and a direction reads as none, and takes attempts with it. */
+function storedGoalMetric(raw: unknown): SessionGoalMetric | undefined {
+  if (!isRecord(raw)) return undefined;
+  const label = str(raw["label"]).trim().slice(0, GOAL_ATTEMPT_LIMITS.metricLabel);
+  const direction = str(raw["direction"]) as SessionGoalMetric["direction"];
+  if (!label || !GOAL_METRIC_DIRECTIONS.has(direction)) return undefined;
+  const unit = str(raw["unit"]).trim().slice(0, GOAL_ATTEMPT_LIMITS.metricUnit);
+  return { label, direction, ...(unit ? { unit } : {}) };
+}
+
+/** One stored attempt; a malformed one is dropped on its own, without the goal or its other attempts. */
+function storedGoalAttempt(raw: unknown): SessionGoalAttempt | undefined {
+  if (!isRecord(raw)) return undefined;
+  const n = raw["n"];
+  const hypothesis = str(raw["hypothesis"]).trim().slice(0, GOAL_ATTEMPT_LIMITS.hypothesis);
+  const decision = str(raw["decision"]) as SessionGoalAttempt["decision"];
+  const at = str(raw["at"]);
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || !hypothesis || !at
+    || !GOAL_ATTEMPT_DECISION_SET.has(decision)) return undefined;
+  const value = typeof raw["value"] === "number" && Number.isFinite(raw["value"]) ? raw["value"] : undefined;
+  const note = str(raw["note"]).trim().slice(0, GOAL_ATTEMPT_LIMITS.note);
+  const commit = str(raw["commit"]).trim().slice(0, GOAL_ATTEMPT_LIMITS.commit);
+  return {
+    n, hypothesis, decision, at,
+    ...(value !== undefined ? { value } : {}),
+    ...(note ? { note } : {}),
+    ...(commit ? { commit } : {}),
+  };
+}
 
 /** A stored goal the operator or the agent wrote; anything malformed reads as no goal. */
 function storedGoal(raw: unknown): SessionGoal | undefined {
@@ -259,7 +318,17 @@ function storedGoal(raw: unknown): SessionGoal | undefined {
   const note = str(raw["note"]).trim().slice(0, 2_000);
   const continuations = typeof raw["continuations"] === "number" && Number.isInteger(raw["continuations"])
     && raw["continuations"] >= 0 ? raw["continuations"] : 0;
-  return { objective, status, createdAt, updatedAt, continuations, ...(note ? { note } : {}) };
+  const metric = storedGoalMetric(raw["metric"]);
+  // An attempt without a metric measures nothing: the metric defines the value, so both stand or fall together.
+  const attempts = metric && Array.isArray(raw["attempts"])
+    ? capGoalAttempts(raw["attempts"].flatMap((each) => storedGoalAttempt(each) ?? []))
+    : [];
+  return {
+    objective, status, createdAt, updatedAt, continuations,
+    ...(note ? { note } : {}),
+    ...(metric ? { metric } : {}),
+    ...(attempts.length ? { attempts } : {}),
+  };
 }
 
 /** Every field is checked, because the file is hand-editable and predates any

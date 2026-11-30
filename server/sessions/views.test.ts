@@ -217,3 +217,20 @@ test("a lead whose first message carries no bot tag gets no derived creator", ()
   const malformed = views.toView(record("malformed-tag", { lead: true }), "idle");
   assert.equal("createdBy" in malformed, false, "a malformed, whitespace-prefixed tag is not a match");
 });
+
+test("a goal with a full attempt log keeps its payload bounded", () => {
+  const at = "2026-10-28T10:00:00.000Z";
+  const goal: NonNullable<SessionRecord["goal"]> = {
+    objective: "raise decode throughput on the workstation while the full suite stays green", status: "active",
+    createdAt: at, updatedAt: at, continuations: 0,
+    metric: { label: "m".repeat(80), unit: "u".repeat(16), direction: "higher" },
+    attempts: Array.from({ length: 50 }, (_, index) => ({
+      n: index + 1, hypothesis: "h".repeat(200), value: 1_234.5678,
+      decision: index === 0 ? "baseline" as const : "kept" as const, at, note: "n".repeat(200), commit: "c".repeat(40),
+    })),
+  };
+  const view = views.toView(record("long-goal", { goal }), "idle");
+  assert.equal(view.goal?.attempts?.length, 50, "the baseline plus the newest 49 attempts all reach the view");
+  // Worst case today measures 28,356 bytes; the bound rounds it up and leaves room for the machine's own paths.
+  assert(Buffer.byteLength(JSON.stringify(view), "utf8") < 30_000, "a full attempt log still fits one session view");
+});

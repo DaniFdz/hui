@@ -1,6 +1,7 @@
 /**
  * HUI's agent tools for PI conversations: shared terminals, ordinary session creation, sibling sessions and
- * subagents, media, secret requests, desktop notifications, task suggestions, the stage and watchers. Each tool only declares its schema and forwards the call
+ * subagents, media, secret requests, desktop notifications, task suggestions, the stage, the goal and its attempt
+ * log, and watchers. Each tool only declares its schema and forwards the call
  * over HUI's agent bridge; the gateway owns the state and decides what the bound caller may do.
  */
 import { Type } from "typebox";
@@ -437,6 +438,38 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
         content: [{ type: "text", text: `${result?.status === "updated" ? `Goal ${result.goal?.status}.` : result?.error ?? "The goal was not updated."} ${result?.nextAction ?? ""}`.trim() }],
         details: result,
       };
+    },
+  });
+
+  pi.registerTool({
+    name: "record_goal_attempt",
+    label: "Record goal attempt",
+    description: "Record one attempt at this conversation's goal. The first call is the baseline and carries the metric; every later call records one hypothesis with the value it measured and whether it was kept or reverted. Attempts cannot be edited or deleted.",
+    promptSnippet: "Record one measured attempt at this conversation's goal",
+    promptGuidelines: [
+      "Measure one metric: the first `record_goal_attempt` is the baseline and sets it; every later attempt measures that same metric.",
+      "Record one hypothesis per attempt with the value it measured: `kept` when the change stays in the work, `reverted` when it was undone, `discarded` when the measurement did not settle it, `running` while it is still going.",
+      "Attempts are append only and a refused call says what to correct; do not retry it unchanged, and continue the turn to give the operator their reply.",
+    ],
+    parameters: Type.Object({
+      hypothesis: Type.String({ minLength: 1, maxLength: 200 }),
+      value: Type.Optional(Type.Number()),
+      decision: Type.Union(["baseline", "kept", "reverted", "discarded", "running"].map((decision) => Type.Literal(decision))),
+      metric: Type.Optional(Type.Object({
+        label: Type.String({ minLength: 1, maxLength: 80 }),
+        unit: Type.Optional(Type.String({ maxLength: 16 })),
+        direction: Type.Union([Type.Literal("lower"), Type.Literal("higher")]),
+      })),
+      note: Type.Optional(Type.String({ maxLength: 200 })),
+      commit: Type.Optional(Type.String({ maxLength: 40 })),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("record_goal_attempt", params);
+      const attempt = result?.attempt;
+      const text = result?.status === "recorded"
+        ? `Attempt ${attempt?.n} recorded: ${attempt?.decision}${attempt?.value !== undefined ? ` at ${attempt.value}` : ""}.`
+        : `${result?.error ?? "The attempt was not recorded."} ${result?.nextAction ?? ""}`.trim();
+      return { content: [{ type: "text", text }], details: result };
     },
   });
 
