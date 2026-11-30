@@ -6,7 +6,7 @@
  * The patterns are semantic, not formatting: they forbid the attribute value a native control needs (`type=date`,
  * `type = 'date'`, `type="date"`) and the import form that puts the library in a chunk the first paint waits for,
  * whatever whitespace or quoting a file happens to use. A call site is proven by the tag it draws, never by a comment
- * that mentions it.
+ * that mentions it, and a helper that writes `type="${args.type}"` is proven by the types it declares it accepts.
  */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -32,27 +32,65 @@ const CONTROL_LAYER_OWNERS = {
   date: [`${CONTROL_LAYER}date-range.ts`],
   range: [`${CONTROL_LAYER}slider.ts`],
 };
+/** The module that turns a Settings page's requested field into markup, so a native type is declared there, not drawn. */
+const SETTINGS_LAYOUT = "src/views/settings-layout.ts";
+/**
+ * The native controls whose own picker a HUI control replaces: drawing one is a decision a reader sees, never an
+ * accident, and asking the Settings layout helper for one is the same decision.
+ */
+const OWNED_TYPES = ["date", "time", "datetime-local", "range"];
 const SOURCES = readdirSync(new URL("src/", root), { recursive: true, encoding: "utf8" })
   .filter((name) => name.endsWith(".ts"))
   .map((name) => ({ name: `src/${name}`, source: read(`src/${name}`) }));
 const STYLESHEETS = readdirSync(new URL("src/", root), { recursive: true, encoding: "utf8" })
   .filter((name) => name.endsWith(".css"))
   .map((name) => ({ name: `src/${name}`, source: read(`src/${name}`) }));
+/**
+ * The Settings pages, derived the way `scripts/settings-patterns.test.mjs` derives them: every `settings*.ts` view
+ * except the layout module, which is the helper itself, and every module under `src/components/settings/`.
+ */
+const SETTINGS_PAGES = SOURCES
+  .filter(({ name }) => !name.endsWith(".test.ts"))
+  .filter(({ name }) => (name.startsWith("src/views/settings") && name !== SETTINGS_LAYOUT) || name.startsWith("src/components/settings/"))
+  .map(({ name }) => name);
 
 /**
  * The controls still drawn natively, named one by one with why. Nothing is skipped silently: a file that draws a native
- * control has to appear here, and the entry has to name the attribute it keeps.
+ * control has to appear here, and the entry has to name the attribute it keeps — or, for the module that writes
+ * `type="${args.type ?? "text"}"`, every native type it declares it can render.
  *
  * `src/components/ui-sdk/` is not listed because it is not an exception: it owns the native fallback itself, pinned by
  * `CONTROL_LAYER_OWNERS` above.
  */
 const NATIVE_BY_DECISION = [
   { file: "src/views/bots.ts", types: ["time", "datetime-local"], why: "P1: a phone's OS wheel schedules a bot routine, and the beta segmented field needs a real-device check" },
-  { file: "src/views/settings-automation.ts", types: ["datetime-local"], why: "P1: the automation schedule keeps the browser's date-time picker until a date-time field is checked on a phone" },
+  {
+    file: SETTINGS_LAYOUT,
+    types: ["datetime-local", "date", "time"],
+    // The helper draws no literal: it writes the type a page asks for, so the control it keeps native is the union it
+    // declares it accepts (`SettingsInputArgs`), and that declaration is what this entry is proven against.
+    declares: true,
+    why: "P1: they are Settings' own fields and still the browser's picker until the control layer converts them to HUI's controls, after a date-time field is checked on a phone",
+  },
 ];
 
 const nativeAllowed = (file, type) => NATIVE_BY_DECISION.some((decision) => decision.file === file && decision.types.includes(type))
   || (CONTROL_LAYER_OWNERS[type] ?? []).includes(file);
+
+/**
+ * The input types a module declares it can render: the string literals of its `type` property, read from the declaration
+ * rather than from one exact line or a comment. A helper that writes `type="${args.type ?? "text"}"` names the control
+ * it can draw nowhere else, so this list is the control.
+ */
+function declaredInputTypes(file) {
+  const declarations = [...withoutComments(read(file)).matchAll(/(?:^|\n)\s*type\?\s*:\s*([^;\n]+)/gu)];
+  assert.ok(declarations.length > 0, `${file} declares the input types it can render`);
+  // One declaration, so this reads that union rather than guessing between two.
+  assert.equal(declarations.length, 1, `${file} declares the input types it renders in one place`);
+  const types = [...declarations[0][1].matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
+  assert.ok(types.length > 0, `${file} declares the input types it can render`);
+  return types;
+}
 
 /** Each `<hui-slider …` opening tag, read to its own closing `>`: the call site, never a line that mentions it. */
 function sliderTags(file) {
@@ -116,12 +154,11 @@ test("a slider question and the effort panel draw HUI's slider, in both of its p
 });
 
 test("a native control a HUI control owns is never drawn without a stated decision", () => {
-  const owned = ["date", "time", "datetime-local", "range"];
   const problems = SOURCES
     // A test asserting a fallback is not the app drawing one.
     .filter(({ name }) => !name.endsWith(".test.ts"))
     .flatMap(({ name, source }) =>
-      owned.filter((type) => typeAttribute(type).test(source) && !nativeAllowed(name, type)).map((type) => `${name} draws a native ${type} input`));
+      OWNED_TYPES.filter((type) => typeAttribute(type).test(source) && !nativeAllowed(name, type)).map((type) => `${name} draws a native ${type} input`));
   assert.deepEqual(problems, [], "name the file in NATIVE_BY_DECISION with why it stays native, or draw HUI's control");
 });
 
@@ -129,13 +166,43 @@ test("every decision to keep a native control names the file, the attributes and
   for (const decision of NATIVE_BY_DECISION) {
     assert.ok(decision.types.length > 0, decision.file);
     assert.ok(decision.why.trim().length > 0, decision.file);
-    // An exception that outlives its control is a lie about the code: the file must still draw what it is excused for.
+    // An exception that outlives its control is a lie about the code: the file must still draw what it is excused for, or
+    // still declare that it can draw it.
+    const known = decision.declares ? declaredInputTypes(decision.file) : undefined;
     for (const type of decision.types) {
-      assert.equal(typeAttribute(type).test(read(decision.file)), true, `${decision.file} no longer draws a native ${type} input: drop its entry from NATIVE_BY_DECISION`);
+      assert.equal(
+        known ? known.includes(type) : typeAttribute(type).test(read(decision.file)),
+        true,
+        decision.declares
+          ? `${decision.file} no longer declares a native ${type} input it can render: drop it from its entry in NATIVE_BY_DECISION`
+          : `${decision.file} no longer draws a native ${type} input: drop its entry from NATIVE_BY_DECISION`,
+      );
     }
   }
   const declared = NATIVE_BY_DECISION.map((decision) => decision.file);
   assert.equal(new Set(declared).size, declared.length, "one entry per file, so a reader sees every exception at once");
+  // The other half of the same rule: an entry cannot under-cover its control either. A native type the helper starts
+  // accepting is an exception a reader has to see, not one the type union implies.
+  const helper = NATIVE_BY_DECISION.find((decision) => decision.declares);
+  assert.ok(helper, "the module that turns a requested type into a field has an entry");
+  assert.deepEqual(
+    OWNED_TYPES.filter((type) => declaredInputTypes(helper.file).includes(type)).sort(),
+    [...helper.types].sort(),
+    `${helper.file} declares a native type its entry does not name`,
+  );
+});
+
+test("a Settings page asks only for the native types the helper declares it renders", () => {
+  assert.ok(SETTINGS_PAGES.includes("src/views/settings-automation.ts"), "the derived page set covers the Settings pages");
+  const declared = declaredInputTypes(SETTINGS_LAYOUT);
+  const asked = SETTINGS_PAGES.flatMap((name) => [...withoutComments(read(name)).matchAll(/\btype\s*:\s*"([^"]+)"/gu)]
+    .map((match) => ({ file: name, type: match[1] })));
+  // A scan that reads nothing would agree with every page: the pages do ask for types, they are just not native ones.
+  assert.ok(asked.length > 0, "the scan reads the field types Settings pages ask for");
+  const undeclared = asked
+    .filter(({ type }) => OWNED_TYPES.includes(type) && !declared.includes(type))
+    .map(({ file, type }) => `${file} asks ${SETTINGS_LAYOUT} for a native ${type} field, which it does not declare`);
+  assert.deepEqual(undeclared, [], `${SETTINGS_LAYOUT} has to declare every native type a page asks it for, and the entry in NATIVE_BY_DECISION has to name it`);
 });
 
 test("the control layer's native fallbacks are pinned to the files that own them, and are still drawn there", () => {
