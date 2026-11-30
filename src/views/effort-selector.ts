@@ -140,11 +140,20 @@ function closePanel(element: Element): void {
  */
 const effortTexts = new Map<string, (at: number) => string>();
 
-function effortText(levels: readonly ThinkingLevel[]): (at: number) => string {
-  const key = levels.join("/");
+/**
+ * The format the panel hands its slider. A caller with no level of its own sits on the first stop while its header says
+ * the unset state (Settings' "PI default"), so that stop must be announced with the same words: a screen reader that
+ * heard "Off" there would read a level the operator never chose.
+ */
+function effortText(levels: readonly ThinkingLevel[], unset: string | undefined): (at: number) => string {
+  const key = `${unset ?? ""}|${levels.join("/")}`;
   const known = effortTexts.get(key);
   if (known) return known;
-  const text = (at: number) => THINKING_LABELS[levels[Math.round(at)] ?? levels.at(-1) ?? "off"];
+  const text = (at: number) => {
+    const index = Math.round(at);
+    if (unset !== undefined && index === 0) return unset;
+    return THINKING_LABELS[levels[index] ?? levels.at(-1) ?? "off"];
+  };
   effortTexts.set(key, text);
   return text;
 }
@@ -213,7 +222,7 @@ export function renderEffortSelector(options: EffortSelectorOptions) {
             .fill=${state.fraction}
             data-effort-boost=${state.boost || nothing}
             label="Thinking effort"
-            .valueText=${effortText(levels)}
+            .valueText=${effortText(levels, unset ? options.unset!.label : undefined)}
             ?disabled=${options.disabled}
             @hui-input=${(event: CustomEvent<SliderChange>) => {
               // A drag paints itself: the fill, the header's word, the dots and the glow follow the thumb without waiting

@@ -1219,6 +1219,21 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   outline-offset: 3px;
 }
 
+/* A browser without `:has()` keeps a ring on the same thumb through `:focus-within`. It cannot tell a keyboard from a
+ * pointer, so it is the fallback rather than the rule; `support.ts` keeps the SDK off such browsers anyway. */
+@supports not selector(:has(*)) {
+  .questionnaire-card__slider ui-slider-thumb:focus-within {
+    border-radius: var(--radius-full);
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+
+  .chat-controls__reasoning-range ui-slider-thumb:focus-within {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+}
+
 /* A drag shows on the knob before the answer is read back, as the browser's own range showed it. */
 .questionnaire-card__slider ui-slider-thumb[data-dragging] {
   box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent);
@@ -1590,10 +1605,20 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
 /* The effort slider is HUI's `<hui-slider>`: the SDK's parts, or HUI's own native range below the SDK's floor. The
  * spectrum layer draws the gradual fill, so the library's track and indicator stay clear and only the thumb is painted.
  * The old `::-webkit-slider-thumb` rules of the reference stop matching here and these parts take their place. */
+/* The lane the native range filled, and now the box around the SDK's control: the control is centred in it, so the
+ * thumb sits on the rail's centre line as the native thumb did instead of the three pixels above it that a top-aligned
+ * control put it. */
 .chat-controls__reasoning-range {
   position: relative;
   z-index: 1;
+  display: flex;
+  align-items: center;
   width: 100%;
+}
+
+.chat-controls__reasoning-range > hui-slider {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 /* The thumb travels between the spectrum's rounded ends, as the native range's did inside its own track. */
@@ -1642,15 +1667,20 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   background: transparent;
 }
 
-.chat-controls__reasoning-range > input[type="range"]::-webkit-slider-runnable-track,
+/* One pseudo-element per rule: a list mixing `::-webkit-slider-*` and `::-moz-range-*` is dropped whole by whichever engine
+ * does not know one of them, which is why the development server painted no track and the minified bundle did. */
+.chat-controls__reasoning-range > input[type="range"]::-webkit-slider-runnable-track {
+  border-color: transparent;
+  background: transparent;
+}
+
 .chat-controls__reasoning-range > input[type="range"]::-moz-range-track,
 .chat-controls__reasoning-range > input[type="range"]::-moz-range-progress {
   border-color: transparent;
   background: transparent;
 }
 
-.chat-controls__reasoning-range > input[type="range"]::-webkit-slider-thumb,
-.chat-controls__reasoning-range > input[type="range"]::-moz-range-thumb {
+.chat-controls__reasoning-range > input[type="range"]::-webkit-slider-thumb {
   appearance: none;
   -webkit-appearance: none;
   width: calc(24px + 10px * var(--effort-fill, 0));
@@ -1662,7 +1692,21 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   transition: width 180ms ease, height 180ms ease;
 }
 
-.chat-controls__reasoning-range--unset > input[type="range"]::-webkit-slider-thumb,
+.chat-controls__reasoning-range > input[type="range"]::-moz-range-thumb {
+  appearance: none;
+  width: calc(24px + 10px * var(--effort-fill, 0));
+  height: calc(18px + 4px * var(--effort-fill, 0));
+  border: 0;
+  border-radius: var(--radius-full);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: width 180ms ease, height 180ms ease;
+}
+
+.chat-controls__reasoning-range--unset > input[type="range"]::-webkit-slider-thumb {
+  background: var(--muted);
+}
+
 .chat-controls__reasoning-range--unset > input[type="range"]::-moz-range-thumb {
   background: var(--muted);
 }
