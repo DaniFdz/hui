@@ -470,10 +470,11 @@
 
 /* The fixed layout reads these as the columns' widths, so the hypothesis column takes what they leave: a long one
    ellipsizes in its cell instead of widening the table past the panel. The narrow ones are the widest heading and
-   number each column has to hold at the phone popover's 318px. */
+   number each column has to hold at the phone popover's 318px, and the distance column is the widest of them: a signed
+   two-decimal amount with its unit (`−11.56s`) is 42px against 38px of content in a 46px column. */
 .chat-run-status__goal-table thead th:nth-child(1) { width: 24px; }
-.chat-run-status__goal-table thead th:nth-child(3),
-.chat-run-status__goal-table thead th:nth-child(4) { width: 46px; }
+.chat-run-status__goal-table thead th:nth-child(3) { width: 46px; }
+.chat-run-status__goal-table thead th:nth-child(4) { width: 54px; }
 .chat-run-status__goal-table thead th:nth-child(5) { width: 54px; }
 
 .chat-run-status__goal-table tbody tr + tr > * {
