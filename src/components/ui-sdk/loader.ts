@@ -7,7 +7,11 @@
  * package barrel, and the library's own stylesheet (`@ui-sdk/core/web.css`) is never imported: HUI styles the parts it
  * draws in `styles/ui-sdk-controls.css`.
  *
- * A browser below the form-associated-custom-elements floor gets HUI's native control, so nothing loads for it.
+ * A browser below the floor in `support.ts` gets HUI's native control, so nothing loads for it.
+ *
+ * A download that fails is not remembered here, so the next control that asks starts the import again — but the browser
+ * keeps a failed dynamic import in its own module map, so that retry may resolve only after a reload. Nothing waits on
+ * it: the native control is still the control.
  */
 import { supportsUiSdkControls } from "./support.ts";
 
@@ -22,26 +26,41 @@ type UiSdkEntry = keyof typeof ENTRIES;
 /** One promise per entry, so two controls that upgrade together register the elements once. */
 const pending = new Map<UiSdkEntry, Promise<unknown>>();
 
-function load(entry: UiSdkEntry): Promise<unknown> {
+function start(entry: UiSdkEntry): Promise<unknown> {
   if (!supportsUiSdkControls()) return Promise.resolve(undefined);
-  const started = pending.get(entry);
+  return shareDownload(pending, entry, () => ENTRIES[entry]() as Promise<unknown>);
+}
+
+/**
+ * One entry's download, shared by every control that wants it: the first caller starts it, the rest wait on the same
+ * promise, and a failed one is dropped here so the next control starts it again.
+ *
+ * Exported for `loader.test.ts`, which is the only place that can hand it a download that fails: a mocked `import()`
+ * cannot be made to reject in Node, so the retry policy is proven through this function and the entries through
+ * `loadDatePicker()` and `loadSlider()`.
+ */
+export function shareDownload(
+  downloads: Map<string, Promise<unknown>>,
+  entry: string,
+  download: () => Promise<unknown>,
+): Promise<unknown> {
+  const started = downloads.get(entry);
   if (started) return started;
-  const load = ENTRIES[entry]() as Promise<unknown>;
-  // A failed download (an offline page, a stalled request) is not remembered: the next control retries it.
-  const attempt = load.catch((error: unknown) => {
-    pending.delete(entry);
+  // A failed download (an offline page, a stalled request) is dropped here, so the next control asks again.
+  const attempt = download().catch((error: unknown) => {
+    downloads.delete(entry);
     throw error;
   });
-  pending.set(entry, attempt);
+  downloads.set(entry, attempt);
   return attempt;
 }
 
 /** Registers `<ui-date-picker>` and the calendar parts it needs. */
 export function loadDatePicker(): Promise<unknown> {
-  return load("date-picker");
+  return start("date-picker");
 }
 
 /** Registers `<ui-slider>` and the parts it needs: the control, the track, the indicator and the thumb. */
 export function loadSlider(): Promise<unknown> {
-  return load("slider");
+  return start("slider");
 }

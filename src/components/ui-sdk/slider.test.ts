@@ -3,8 +3,8 @@
  * test here — draws, and the SDK markup the upgrade swaps in. The library itself never loads in Node, so nothing below
  * asserts the library's internals; the shape HUI hands it, its value and its events are what is proven.
  *
- * The shim Lit loads in Node has no DOM tree, so the one range `focus()` and `tabIndex` reach, and the host's own style,
- * are stubbed where a test needs them: which element carries the focus in the real SDK thumb is proven in the browser.
+ * The shim Lit loads in Node has no DOM tree, so the one range `focus()` reaches, and the host's own style, are stubbed
+ * where a test needs them: which element carries the focus in the real SDK thumb is proven in the browser.
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
@@ -76,19 +76,11 @@ function dispatched(element: HuiSlider, act: () => void): { type: string; detail
 }
 
 /** A range for the element to reach, since the Node shim has no tree to query. `present` false stands for no range yet. */
-type Range = { tabIndex: number; focused: (FocusOptions | undefined)[] };
+type Range = { focused: (FocusOptions | undefined)[] };
 
 function withRange(element: HuiSlider, present = true): Range {
-  const range: Range = { tabIndex: 0, focused: [] };
-  const control = {
-    get tabIndex() {
-      return range.tabIndex;
-    },
-    set tabIndex(value: number) {
-      range.tabIndex = value;
-    },
-    focus: (options?: FocusOptions) => void range.focused.push(options),
-  };
+  const range: Range = { focused: [] };
+  const control = { focus: (options?: FocusOptions) => void range.focused.push(options) };
   (element as unknown as { querySelector: (selector: string) => unknown }).querySelector = (selector: string) =>
     present && selector === "input[type=\"range\"]" ? control : null;
   return range;
@@ -203,20 +195,16 @@ test("the library's valuechange and valuecommit are re-reported, and a value tha
   assert.deepEqual(dispatched(element, () => valuecommit?.({ detail: undefined })), []);
 });
 
-test("focus and tabIndex reach the range, on either side of the upgrade", () => {
+test("focus reaches the range, on either side of the upgrade", () => {
   const native = slider();
   const nativeRange = withRange(native);
   native.focus({ preventScroll: true });
   assert.deepEqual(nativeRange.focused, [{ preventScroll: true }], "the native range takes the caller's focus");
-  native.tabIndex = -1;
-  assert.equal(nativeRange.tabIndex, -1, "a caller that takes the slider out of the tab order reaches the range");
-  assert.equal(native.tabIndex, -1);
 
   const sdk = upgraded(slider());
   const sdkRange = withRange(sdk);
   sdk.focus();
   assert.deepEqual(sdkRange.focused, [undefined], "the SDK's own range, inside the thumb, takes it after the upgrade");
-  assert.equal(sdk.tabIndex, 0, "the range inside the thumb is the one tab stop");
 });
 
 test("a fill is one custom property on the host, which its parts inherit", () => {

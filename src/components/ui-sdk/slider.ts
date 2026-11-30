@@ -2,16 +2,20 @@
  * `<hui-slider>`: one number along a scale, drawn with a native `<input type="range">` and, once the UI SDK's slider entry
  * has loaded, with `<ui-slider>` and its parts.
  *
- * It upgrades only where the browser has form-associated custom elements — Chrome 77, Firefox 98, Safari 16.4 — and
- * never in Node or jsdom, so HUI's native range stays the fallback: the same number, bounds and step, the same
- * accessible name, and the same `hui-input` and `hui-change` events either way. A caller reads one contract whichever
- * side it gets, and `focus()` reaches the range that now takes it.
+ * It upgrades only where the browser has form-associated custom elements and `:has()` — Chrome 105, Firefox 121, Safari
+ * 16.4 (see support.ts) — and never in Node or jsdom, so HUI's native range stays the fallback: the same number, bounds
+ * and step, the same accessible name, and the same `hui-input` and `hui-change` events either way. A caller reads one
+ * contract whichever side it gets, and `focus()` reaches the range that now takes it.
+ *
+ * The download waits until this slider is first seen (first-view.ts): a slider inside a closed popover registers nothing
+ * while the panel is shut, and the native range is the control until then.
  *
  * It owns no page layout: the host keeps its caller's class, and `styles/ui-sdk-controls.css` sizes the parts, with a
  * page's own look in that page's stylesheet.
  */
 import { LitElement, html, nothing } from "lit";
 import { live } from "lit/directives/live.js";
+import { onFirstView, type FirstView } from "./first-view.ts";
 import { loadSlider } from "./loader.ts";
 import { supportsUiSdkControls } from "./support.ts";
 
@@ -61,8 +65,8 @@ export class HuiSlider extends LitElement {
   #starting = false;
   /** False again once the element leaves the page, so a late upgrade never touches a discarded control. */
   #connected = false;
-  /** A caller's `tabIndex`, held here until the range that takes the focus exists. */
-  #tabIndex: number | undefined;
+  /** The wait for this slider to be on screen, dropped when it leaves the page. */
+  #view: FirstView | undefined;
 
   constructor() {
     super();
@@ -86,32 +90,37 @@ export class HuiSlider extends LitElement {
   override connectedCallback() {
     super.connectedCallback();
     this.#connected = true;
-    void this.#upgrade();
+    // Nothing is downloaded for a slider nobody can see yet: a closed popover's slider upgrades when it opens.
+    if (!this.upgraded) this.#view = onFirstView(this, () => void this.#upgrade());
   }
 
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.#connected = false;
+    this.#view?.stop();
+    this.#view = undefined;
   }
 
   /**
-   * Replaces HUI's native range with the SDK's once its entry is registered. Focus is read before the render swaps the
-   * control, so a keyboard operator who already reached the slider keeps it after the swap.
+   * Replaces HUI's native range with the SDK's once its entry is registered. The focus is read once the download has
+   * landed and Lit has drawn the native range, so a keyboard operator who reached it keeps it across the swap; reading
+   * it before the first render would always find nothing.
    */
   async #upgrade(): Promise<void> {
     if (this.#starting || this.upgraded || !supportsUiSdkControls()) return;
     this.#starting = true;
-    const focused = this.#holdsFocus();
     try {
       await loadSlider();
       // The control may have left the page, or another connect may have upgraded it, while the entry downloaded.
       if (!this.#connected || this.upgraded) return;
+      const focused = this.#holdsFocus();
       this.upgraded = true;
       await this.updateComplete;
       if (!this.#connected) return;
       if (focused) this.focus({ preventScroll: true });
     } catch {
-      // The entry did not load. The native range is still the control and the next connect retries the download.
+      // The entry did not load: the native range is still the control. Only a reload retries a failed import (see
+      // loader.ts); a slider that connects again asks for it again.
     } finally {
       this.#starting = false;
     }
@@ -134,26 +143,6 @@ export class HuiSlider extends LitElement {
   /** Moves focus to the range, as calling `focus()` on the native input did. */
   override focus(options?: FocusOptions): void {
     this.#range()?.focus(options);
-  }
-
-  /**
-   * A range input is one tab stop and the wrapper around it is none, so a caller that takes the slider out of the tab
-   * order — or puts it back — is talking to the range, as it was before the control was HUI's.
-   */
-  override get tabIndex(): number {
-    const range = this.#range();
-    return range ? range.tabIndex : this.#tabIndex ?? 0;
-  }
-
-  override set tabIndex(value: number) {
-    this.#tabIndex = value;
-    this.#applyTabIndex();
-  }
-
-  #applyTabIndex(): void {
-    const range = this.#range();
-    if (!range || this.#tabIndex === undefined || range.tabIndex === this.#tabIndex) return;
-    range.tabIndex = this.#tabIndex;
   }
 
   #emit(type: "hui-input" | "hui-change", value: number): void {
@@ -244,7 +233,6 @@ export class HuiSlider extends LitElement {
       const fill = String(this.fill);
       if (this.style.getPropertyValue("--effort-fill") !== fill) this.style.setProperty("--effort-fill", fill);
     }
-    this.#applyTabIndex();
     this.#resync();
   }
 

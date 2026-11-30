@@ -2,9 +2,16 @@
  * `<hui-date-range>`: HUI's from/to date range, drawn with two of HUI's own native date inputs and, once the UI SDK's
  * date-picker entry has loaded, with `<ui-date-picker mode="range">`.
  *
- * It upgrades only where the browser has form-associated custom elements — Chrome 77, Firefox 98, Safari 16.4 — and
- * never in Node or jsdom, so HUI's native control stays the fallback: the same ISO `from`/`to`, the same `hui-input` and
- * `hui-change` events, and the same accessible names either way. A caller reads one contract whichever side it gets.
+ * It upgrades only where the browser has form-associated custom elements and `:has()` — Chrome 105, Firefox 121, Safari
+ * 16.4 (see support.ts) — and never in Node or jsdom, so HUI's native control stays the fallback: the same ISO
+ * `from`/`to`, the same `hui-input` and `hui-change` events, and the same accessible names either way. A caller reads one
+ * contract whichever side it gets.
+ *
+ * The download waits until this range is first seen (first-view.ts), so a page that draws it in a closed panel registers
+ * nothing until the panel opens.
+ *
+ * One difference the routes keep: clearing one end of the calendar clears the complete value, so the library reports both
+ * ends empty, while a native field reports the other end kept.
  *
  * The host carries the value it reports as ISO `from`/`to` attributes, so a page — or a test — reads the range from the
  * control itself instead of parsing the field, whose text the SDK renders in the page's locale format.
@@ -13,6 +20,7 @@
  */
 import { LitElement, html, nothing } from "lit";
 import { live } from "lit/directives/live.js";
+import { onFirstView, type FirstView } from "./first-view.ts";
 import { loadDatePicker } from "./loader.ts";
 import { supportsUiSdkControls } from "./support.ts";
 
@@ -53,6 +61,8 @@ export class HuiDateRange extends LitElement {
   #starting = false;
   /** False again once the element leaves the page, so a late upgrade never touches a discarded control. */
   #connected = false;
+  /** The wait for this range to be on screen, dropped when it leaves the page. */
+  #view: FirstView | undefined;
 
   constructor() {
     super();
@@ -74,32 +84,37 @@ export class HuiDateRange extends LitElement {
   override connectedCallback() {
     super.connectedCallback();
     this.#connected = true;
-    void this.#upgrade();
+    // Nothing is downloaded for a range nobody can see yet: a closed panel's range upgrades when it opens.
+    if (!this.upgraded) this.#view = onFirstView(this, () => void this.#upgrade());
   }
 
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.#connected = false;
+    this.#view?.stop();
+    this.#view = undefined;
   }
 
   /**
-   * Replaces the native inputs with the SDK's once its entry is registered. The value and the focused field are read
-   * before the render swaps the inputs, so typing or tabbing through a field is not lost in the swap.
+   * Replaces the native inputs with the SDK's once its entry is registered. The focused field is read after the download
+   * has landed, when Lit has drawn the two inputs: read before the first render it would always find nothing, and a
+   * keyboard operator tabbing through the fields would lose the field they were in.
    */
   async #upgrade(): Promise<void> {
     if (this.#starting || this.upgraded || !supportsUiSdkControls()) return;
     this.#starting = true;
-    const focused = this.#focusedField();
     try {
       await loadDatePicker();
       // The control may have left the page, or another connect may have upgraded it, while the entry downloaded.
       if (!this.#connected || this.upgraded) return;
+      const focused = this.#focusedField();
       this.upgraded = true;
       await this.updateComplete;
       if (!this.#connected) return;
       this.#restoreFocus(focused);
     } catch {
-      // The entry did not load. The native inputs are still the control and the next connect retries the download.
+      // The entry did not load: the native inputs are still the control. Only a reload retries a failed import (see
+      // loader.ts); a range that connects again asks for it again.
     } finally {
       this.#starting = false;
     }
