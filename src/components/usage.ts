@@ -370,7 +370,7 @@ export class HuiUsagePage extends LitElement {
       <section class="settings-section"><h2 class="settings-section__heading">Reporting range</h2><div class="settings-group usage-panel usage-report__controls">
         <div class="usage-controls"><div class="settings-segmented usage-presets" role="group" aria-label="Range presets">${PRESETS.map(([preset, label]) => html`<button type="button" class="settings-segmented__btn ${state.preset === preset ? "settings-segmented__btn--active" : ""}" aria-pressed=${state.preset === preset} @click=${() => state.selectPreset(preset)}>${label}</button>`)}</div>
           <form class="usage-date-range" @submit=${(event: SubmitEvent) => { event.preventDefault(); state.applyRange(); }}>
-            <hui-date-range data-testid="usage-range" .from=${live(state.from)} .to=${live(state.to)} labels=${{ from: "From", to: "To" }} required
+            <hui-date-range data-testid="usage-range" .from=${live(state.from)} .to=${live(state.to)} .labels=${{ from: "From", to: "To" }} required
               @hui-input=${(event: CustomEvent<{ from: string; to: string }>) => { state.from = event.detail.from; state.to = event.detail.to; }}></hui-date-range>
             <button class="btn btn--sm" type="submit">Apply range</button>
           </form>

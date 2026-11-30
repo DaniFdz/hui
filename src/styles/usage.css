@@ -145,3 +145,8 @@
 hui-date-range,
 hui-date-range > ui-date-picker { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 hui-date-range { min-width: 0; }
+
+/* The native date input the browser sized itself was 133px wide at the pinned 12px text; the SDK's field is a text
+ * input, whose own 20-character box stretched each end by 48px and the range by 96px. The pinned width keeps the row
+ * where the base drew it, and a locale's date — `11/01/2026`, the widest numeric one — still fits inside it. */
+hui-date-range .usage-date-input { inline-size: 133px; max-inline-size: 100%; }
