@@ -59,6 +59,8 @@ test("settings sections retain the one-surface OpenClaw anatomy", () => {
   assert.match(layoutSource, /settings-section__header[\s\S]*settings-section__copy[\s\S]*settings-section__heading/u);
   assert.match(layoutSource, /settings-section__desc[\s\S]*settings-group/u);
   assert.match(layoutSource, /settings-row__text[\s\S]*settings-row__title[\s\S]*settings-row__desc[\s\S]*settings-row__control/u);
+  // The drawer footer's save indicator is shell chrome, and even its dot is the module's.
+  assert.match(settingsSource, /renderSettingsStatusDot\(\{ data: \{ "data-status"/u);
 });
 
 test("settings expose actionable PI package and skill lifecycle controls", () => {

@@ -741,7 +741,7 @@ test("appearance exposes OpenClaw accent presets and a custom color", () => {
   // (e2e/tests/set/accent.e2e.ts reads it), so the page proves both halves: it passes the id and draws the label.
   assert.match(
     readFileSync(new URL("./settings.ts", import.meta.url), "utf8"),
-    /renderSettingsValue\(preset\?\.label \?\? "Custom color", \{ data: \{ "data-testid": "settings-current-accent" \} \}\)/u,
+    /renderSettingsValue\(preset\?\.label \?\? "Custom color", \{ testId: "settings-current-accent" \}\)/u,
   );
   assert.match(result, /settings-row__value[\s\S]{0,120}?>Coral</u);
 });

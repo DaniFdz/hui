@@ -13,6 +13,7 @@ import { loadModelMetrics } from "../../api/model-metrics.ts";
 import type { ModelMetric, ModelMetricSummary } from "../../api/schema/model-metrics.ts";
 import { cacheHitRate, metricCount, metricPercent, metricRate, metricSeconds } from "../../lib/model-metrics.ts";
 import { loadViewAssets } from "../../lib/view-assets.ts";
+import { renderSettingsDescription } from "../../views/settings-layout.ts";
 
 loadViewAssets(() => import("../../styles/providers.css"), () => import("../../styles/local-providers.css"));
 const DEFAULT_TIMEOUT_SECONDS = 180;
@@ -337,7 +338,7 @@ export class HuiLocalProviderSettings extends LitElement {
         <h3 id="hui-local-provider-dialog-title">${provider.configured ? `Start command · ${provider.name}` : `Set up ${provider.name}`}</h3>
         <button class="btn" aria-label="Close start command dialog" ?disabled=${busy} @click=${() => this.#closeDialog()}>✕</button>
       </div>
-      <p class="settings-section__desc">HUI runs this once when you press Start server; it never starts a machine from a model request.</p>
+      ${renderSettingsDescription("HUI runs this once when you press Start server; it never starts a machine from a model request.")}
       ${this.#dialogError ? html`<p role="alert" class="hui-provider-error">${this.#dialogError}</p>` : nothing}
       ${this.#form(provider)}
     </dialog>`;
@@ -445,7 +446,7 @@ export class HuiLocalProviderSettings extends LitElement {
       <summary><span>Local model servers</span><span class="hui-local-servers__count">${this.#summary(providers)}</span></summary>
       <div class="hui-local-servers__body">
         <div class="hui-local-servers__head">
-          <p class="settings-section__desc">Custom providers from PI's models.json. Save how to start one, then start it here before using its models; a request waits while a start is in progress but never starts one.</p>
+          ${renderSettingsDescription("Custom providers from PI's models.json. Save how to start one, then start it here before using its models; a request waits while a start is in progress but never starts one.")}
           <button class="btn" ?disabled=${this.#busy !== "" || !this.#snapshot} @click=${() => void this.#refresh()}>Check again</button>
         </div>
         ${this.#error ? html`<p role="alert" class="hui-provider-error">${this.#error}</p>` : nothing}

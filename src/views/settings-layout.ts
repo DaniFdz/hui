@@ -17,9 +17,12 @@ export type SettingsTone = "ok" | "warn" | "danger" | "accent" | "muted" | "idle
 export type SettingsStateKind = "loading" | "empty" | "error" | "notice";
 export type SettingsAttributes = Readonly<Record<string, string | number | boolean | undefined>>;
 
+/** The values a spread element last wrote, so a page that mutates one keeps its change across a re-render. */
+export type SettingsAttributeState = ReadonlyMap<string, string>;
+
 /** One attributes object spread onto the element the helper builds (`data-worker`, `data-extensions-empty`, …). */
 class SpreadDirective extends Directive {
-  #written: string[] = [];
+  #written: SettingsAttributeState = new Map();
 
   constructor(part: PartInfo) {
     super(part);
@@ -38,17 +41,22 @@ class SpreadDirective extends Directive {
 
 const spread = directive(SpreadDirective);
 
-/** The directive's whole behaviour, pure enough to prove without a DOM: write the names given, drop the ones gone. */
-export function applySettingsAttributes(element: Element, attributes: SettingsAttributes, written: readonly string[] = []): string[] {
-  for (const name of written) if (!(name in attributes)) element.removeAttribute(name);
-  const next: string[] = [];
+/**
+ * The directive's whole behaviour, pure enough to prove without a DOM: write the names given, drop the ones gone, and
+ * leave a value alone when it is the one this helper wrote last — the same rule a plain Lit binding follows, so a page
+ * that moves one of these attributes itself (the Automation form's `data-schedule`) is not reset by a poll's re-render.
+ */
+export function applySettingsAttributes(element: Element, attributes: SettingsAttributes, previous: SettingsAttributeState = new Map()): Map<string, string> {
+  for (const name of previous.keys()) if (!(name in attributes)) element.removeAttribute(name);
+  const next = new Map<string, string>();
   for (const [name, value] of Object.entries(attributes)) {
     if (value === undefined || value === false) {
       element.removeAttribute(name);
       continue;
     }
-    element.setAttribute(name, value === true ? "" : String(value));
-    next.push(name);
+    const written = value === true ? "" : String(value);
+    if (previous.get(name) !== written) element.setAttribute(name, written);
+    next.set(name, written);
   }
   return next;
 }
@@ -82,6 +90,11 @@ export function renderSettingsHeader({ heading, description, actions, data }: Se
     </div>
     ${actions ? html`<div class="settings-section__actions">${actions}</div>` : nothing}
   </div>`;
+}
+
+/** A page-owned card's own description, with the section description's typography and no header around it. */
+export function renderSettingsDescription(content: unknown): TemplateResult {
+  return html`<p class="settings-section__desc">${content}</p>`;
 }
 
 export type SettingsSectionArgs = SettingsHeaderArgs & {
@@ -141,6 +154,8 @@ export type SettingsRowArgs = {
   className?: string;
   /** A page's own class on the control slot, for a cluster a stylesheet lays out. */
   controlClassName?: string;
+  /** Content under both slots, for a row that carries a preview or a disclosure under its label. */
+  below?: unknown;
   data?: SettingsAttributes;
   hidden?: boolean;
 };
@@ -156,15 +171,16 @@ export function renderSettingsRow(args: SettingsRowArgs): TemplateResult {
         >`
       : nothing;
   const control = args.control !== undefined ? html`<span class="${classes("settings-row__control", args.controlClassName)}">${args.control}</span>` : nothing;
+  const below = args.below !== undefined ? args.below : nothing;
   const className = classes("settings-row", args.stacked && "settings-row--stacked", args.className);
   const attributes = spread(args.data ?? {});
   if (args.as === "form") {
     return html`<form class="${className}" ?hidden="${args.hidden ?? false}" ${attributes}
-      @submit="${(event: SubmitEvent) => args.onSubmit?.(event)}">${text}${control}</form>`;
+      @submit="${(event: SubmitEvent) => args.onSubmit?.(event)}">${text}${control}${below}</form>`;
   }
   return args.as === "label"
-    ? html`<label class="${className}" ?hidden="${args.hidden ?? false}" ${attributes}>${text}${control}</label>`
-    : html`<div class="${className}" ?hidden="${args.hidden ?? false}" ${attributes}>${text}${control}</div>`;
+    ? html`<label class="${className}" ?hidden="${args.hidden ?? false}" ${attributes}>${text}${control}${below}</label>`
+    : html`<div class="${className}" ?hidden="${args.hidden ?? false}" ${attributes}>${text}${control}${below}</div>`;
 }
 
 /** A run of rows in one card, in the order they are given. */
@@ -178,14 +194,16 @@ export type SettingsStatusArgs = {
   /** A page's own emphasis on the shared anatomy (`gateway-status gateway-status--ok`). */
   className?: string;
   role?: "status" | "note";
+  /** Off only where the label is not a status of the thing beside it (a run's outcome word). */
+  dot?: boolean;
   data?: SettingsAttributes;
 };
 
 /** Status is a dot and plain text, never a coloured pill. */
-export function renderSettingsStatus({ tone, label, className, role = "status", data }: SettingsStatusArgs): TemplateResult {
+export function renderSettingsStatus({ tone, label, className, role = "status", dot = true, data }: SettingsStatusArgs): TemplateResult {
   const modifier = tone === "ok" || tone === "warn" || tone === "danger" || tone === "accent" ? `settings-status--${tone}` : undefined;
   return html`<span class="${classes("settings-status", modifier, className)}" role="${role}" ${spread(data ?? {})}
-    ><span class="settings-status__dot" aria-hidden="true"></span>${label}</span
+    >${dot ? html`<span class="settings-status__dot" aria-hidden="true"></span>` : nothing}${label}</span
   >`;
 }
 

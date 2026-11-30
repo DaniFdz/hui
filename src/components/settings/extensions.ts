@@ -10,11 +10,14 @@ import {
   EXTENSION_EMPTY_NOTE, EXTENSION_STATE_LABEL, EXTENSION_TRUST_NOTE, extensionRoutesSummary, extensionToggleLabel,
 } from "../../lib/extensions/presentation.ts";
 import { requestOpenExtensionPanel } from "../../lib/extensions/open-panel.ts";
-import { renderSettingsToggle } from "../../views/settings-toggle.ts";
+import {
+  renderSettingsAction, renderSettingsRow, renderSettingsSection, renderSettingsState, renderSettingsStatus, renderSettingsSwitch,
+  type SettingsTone,
+} from "../../views/settings-layout.ts";
 
-const TONE: Readonly<Record<ExtensionStatus["state"], string>> = {
+const TONE: Readonly<Record<ExtensionStatus["state"], SettingsTone>> = {
   loaded: "ok",
-  disabled: "",
+  disabled: "muted",
   failed: "danger",
   missing: "warn",
 };
@@ -92,60 +95,65 @@ export class HuiExtensionsSettings extends LitElement {
     const prompt = extension.prompt ?? [];
     const tools = extension.tools ?? [];
     if (prompt.length === 0 && tools.length === 0) return nothing;
-    return html`<div class="settings-row settings-row--stacked" data-testid="extension-contributions">
-      <details>
-        <summary class="settings-row__title">Prompt and tools</summary>
+    return renderSettingsRow({
+      stacked: true,
+      data: { "data-testid": "extension-contributions" },
+      description: html`<details class="extension-contributions">
+        <summary class="extension-contributions__summary">Prompt and tools</summary>
         ${prompt.map((section) => html`<details data-testid="extension-prompt">
-          <summary class="settings-row__desc">${section.title} · ${section.text.length} characters</summary>
+          <summary class="extension-contributions__subsection">${section.title} · ${section.text.length} characters</summary>
           <pre class="extension-contributions__text">${section.text}</pre>
         </details>`)}
-        ${tools.map((tool) => html`<span class="settings-row__desc" data-testid="extension-tool"><code>${tool.runtimeName}</code> · ${tool.description}</span>`)}
-      </details>
-    </div>`;
+        ${tools.map((tool) => html`<span class="extension-contributions__tool" data-testid="extension-tool"><code>${tool.runtimeName}</code> · ${tool.description}</span>`)}
+      </details>`,
+    });
   }
 
   #renderExtension(extension: ExtensionStatus) {
-    const tone = TONE[extension.state];
-    return html`<div class="settings-row" data-extension-row=${extension.id} data-testid="extension-row">
-      <div class="settings-row__text">
-        <span class="settings-row__title">${extension.name}
-          <span class="settings-status ${tone ? `settings-status--${tone}` : ""}" data-extension-state=${extension.state} data-testid="extension-state"><span class="settings-status__dot" aria-hidden="true"></span>${EXTENSION_STATE_LABEL[extension.state]}</span>
-        </span>
-        <span class="settings-row__desc"><code>${extension.id}</code>${extension.description ? html` · ${extension.description}` : nothing}${extension.version ? html` · v${extension.version}` : nothing}${extension.engines ? html` · HUI ${[extension.engines.min ? `>=${extension.engines.min}` : "", extension.engines.max ? `<=${extension.engines.max}` : ""].filter(Boolean).join(" ")}` : nothing}${extension.mode === "process" ? html` · process${extension.restarts ? ` · ${extension.restarts} restart${extension.restarts === 1 ? "" : "s"}` : ""}` : nothing}</span>
-        ${extension.reloadedAt ? html`<span class="settings-row__desc" data-extension-reloaded>Reloaded ${new Date(extension.reloadedAt).toLocaleTimeString()}</span>` : nothing}
-        ${extension.page ? html`<span class="settings-row__desc" data-extension-page data-testid="extension-page-info">Page · ${extension.page.title}</span>` : nothing}
-        <span class="settings-row__desc" data-extension-routes>${extensionRoutesSummary(extension.routes)}</span>
-        ${extension.error ? html`<span class="settings-row__desc" role="alert" data-extension-error data-testid="extension-error">${extension.error}</span>` : nothing}
-      </div>
-      <div class="settings-row__control jira-settings__actions">
-        ${extension.enabled && (extension.state === "loaded" || extension.state === "failed") ? html`<button type="button" class="btn btn--sm" data-extension-reload=${extension.id}
-          ?disabled=${this.#busy.has(extension.id)}
-          @click=${() => void this.#reload(extension)}>Reload</button>` : nothing}
-        ${extension.panel ? html`<button type="button" class="btn btn--sm" data-extension-open=${extension.id}
-          ?disabled=${!this.panelAvailable || extension.state !== "loaded"}
-          title=${this.panelAvailable ? `Open ${extension.panel.title}` : "Open a conversation first"}
-          @click=${() => this.#openPanel(extension)}>Open panel</button>` : nothing}
-        ${renderSettingsToggle(extensionToggleLabel(extension), extension.enabled, (checked) => void this.#toggle(extension, checked), this.#busy.has(extension.id))}
-      </div>
-    </div>
-    ${this.#contributions(extension)}`;
+    return html`${renderSettingsRow({
+      data: { "data-extension-row": extension.id, "data-testid": "extension-row" },
+      title: html`${extension.name} ${renderSettingsStatus({
+        tone: TONE[extension.state],
+        label: EXTENSION_STATE_LABEL[extension.state],
+        role: "note",
+        data: { "data-extension-state": extension.state, "data-testid": "extension-state" },
+      })}`,
+      description: html`<code>${extension.id}</code>${extension.description ? html` · ${extension.description}` : nothing}${extension.version ? html` · v${extension.version}` : nothing}${extension.engines ? html` · HUI ${[extension.engines.min ? `>=${extension.engines.min}` : "", extension.engines.max ? `<=${extension.engines.max}` : ""].filter(Boolean).join(" ")}` : nothing}${extension.mode === "process" ? html` · process${extension.restarts ? ` · ${extension.restarts} restart${extension.restarts === 1 ? "" : "s"}` : ""}` : nothing}${extension.reloadedAt ? html`<br /><span data-extension-reloaded>Reloaded ${new Date(extension.reloadedAt).toLocaleTimeString()}</span>` : nothing}${extension.page ? html`<br /><span data-extension-page data-testid="extension-page-info">Page · ${extension.page.title}</span>` : nothing}<br /><span data-extension-routes>${extensionRoutesSummary(extension.routes)}</span>${extension.error ? html`<br /><span role="alert" data-extension-error data-testid="extension-error">${extension.error}</span>` : nothing}`,
+      controlClassName: "jira-settings__actions",
+      control: html`${extension.enabled && (extension.state === "loaded" || extension.state === "failed") ? renderSettingsAction({
+        label: "Reload",
+        size: "sm",
+        disabled: this.#busy.has(extension.id),
+        data: { "data-extension-reload": extension.id },
+        onClick: () => void this.#reload(extension),
+      }) : nothing}${extension.panel ? renderSettingsAction({
+        label: "Open panel",
+        size: "sm",
+        disabled: !this.panelAvailable || extension.state !== "loaded",
+        tooltip: this.panelAvailable ? `Open ${extension.panel.title}` : "Open a conversation first",
+        data: { "data-extension-open": extension.id },
+        onClick: () => this.#openPanel(extension),
+      }) : nothing}${renderSettingsSwitch({ label: extensionToggleLabel(extension), checked: extension.enabled, onChange: (checked) => void this.#toggle(extension, checked), disabled: this.#busy.has(extension.id) })}`,
+    })}${this.#contributions(extension)}`;
   }
 
   override render() {
-    return html`
-      <section class="settings-section" data-settings-extensions data-testid="settings-extensions">
-        <div class="settings-section__header"><div class="settings-section__copy">
-          <h2 class="settings-section__heading">Gateway extensions</h2>
-          <p class="settings-section__desc">Local modules that add JSON routes to the gateway, installed under <code>~/.config/hui/extensions</code> and off until enabled. ${EXTENSION_TRUST_NOTE}</p>
-        </div><button type="button" class="btn btn--sm" ?disabled=${this.#loading} @click=${() => void this.#refresh()}>Refresh</button></div>
+    return renderSettingsSection({
+      card: "none",
+      reason: "an extension's row is followed by the prompt sections and tools it contributes, which a shared card would box with the next extension's",
+      data: { "data-settings-extensions": true, "data-testid": "settings-extensions" },
+      heading: "Gateway extensions",
+      description: html`Local modules that add JSON routes to the gateway, installed under <code>~/.config/hui/extensions</code> and off until enabled. ${EXTENSION_TRUST_NOTE}`,
+      actions: renderSettingsAction({ label: "Refresh", size: "sm", disabled: this.#loading, onClick: () => void this.#refresh() }),
+      body: html`
         ${this.#storeError ? html`<p class="jira-settings__error" role="alert" data-extensions-store-error data-testid="extensions-store-error">The enable list could not be read: ${this.#storeError}</p>` : nothing}
         ${this.#error ? html`<p class="jira-settings__error" role="alert">${this.#error}</p>` : nothing}
         ${this.#loading
-          ? html`<p class="settings-row__desc" role="status">Reading extensions…</p>`
+          ? renderSettingsState({ kind: "loading", content: "Reading extensions…" })
           : this.#extensions.length === 0
-            ? html`<p class="settings-row__desc" data-extensions-empty data-testid="extensions-empty">${EXTENSION_EMPTY_NOTE}</p>`
-            : this.#extensions.map((extension) => this.#renderExtension(extension))}
-      </section>`;
+            ? renderSettingsState({ kind: "empty", content: EXTENSION_EMPTY_NOTE, data: { "data-extensions-empty": true, "data-testid": "extensions-empty" } })
+            : this.#extensions.map((extension) => this.#renderExtension(extension))}`,
+    });
   }
 }
 

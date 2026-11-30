@@ -1177,18 +1177,18 @@ function renderNtfySection(props: SettingsProps) {
           label: "ntfy server",
           name: "server",
           type: "url",
+          inputmode: "url",
           autocomplete: "off",
           spellcheck: false,
           placeholder: "https://ntfy.sh",
           value: ntfy.server,
-          // The field helper has no `inputmode` option yet; the URL keyboard is written through the attribute slot.
-          data: { inputmode: "url" },
         }),
       })}
       ${renderSettingsRow({
         stacked: true,
         title: "Topic",
         description: "A long, unguessable name. Empty turns the phone notifications off.",
+        controlClassName: "settings-ntfy__topic",
         control: html`${renderSettingsInput({
           label: "ntfy topic",
           name: "topic",

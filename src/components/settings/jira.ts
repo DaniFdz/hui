@@ -8,7 +8,9 @@ import type { JiraConnection, JiraProject } from "../../api/schema/jira.ts";
 import { icons } from "../../lib/icons.ts";
 import { mergeJiraProjects } from "../../lib/jira.ts";
 import { connectJira, disconnectJira, jiraProjectSearch, loadJiraConnection, loadJiraProjects, setJiraDefaultProject } from "../../api/jira.ts";
-import { renderPicker } from "../../views/settings-picker.ts";
+import {
+  renderSettingsAction, renderSettingsChoice, renderSettingsDescription, renderSettingsGroup, renderSettingsRow, renderSettingsSection,
+} from "../../views/settings-layout.ts";
 
 export class HuiJiraSettings extends LitElement {
   #connection?: JiraConnection;
@@ -125,10 +127,15 @@ export class HuiJiraSettings extends LitElement {
       <label class="field"><span>API token</span>
         <input class="input" name="token" type="password" autocomplete="off" spellcheck="false" ?required=${!reconnecting}
           placeholder=${reconnecting ? "Leave empty to keep the saved token" : "Paste the API token"} /></label>
-      <p class="settings-row__desc">HUI verifies the token with Jira, then stores it only in <code>~/.config/hui/jira.json</code> (readable by you only). It is never sent to the browser or to any host other than your Jira site.</p>
+      ${renderSettingsDescription(html`HUI verifies the token with Jira, then stores it only in <code>~/.config/hui/jira.json</code> (readable by you only). It is never sent to the browser or to any host other than your Jira site.`)}
       <div class="jira-settings__actions">
-        <button type="submit" class="btn primary" ?disabled=${this.#saving}>${this.#saving ? "Verifying…" : reconnecting ? "Save connection" : "Connect Jira"}</button>
-        ${reconnecting ? html`<button type="button" class="btn" @click=${() => { this.#editing = false; this.requestUpdate(); }}>Cancel</button>` : nothing}
+        ${renderSettingsAction({
+          label: this.#saving ? "Verifying…" : reconnecting ? "Save connection" : "Connect Jira",
+          variant: "primary",
+          submit: true,
+          disabled: this.#saving,
+        })}
+        ${reconnecting ? renderSettingsAction({ label: "Cancel", onClick: () => { this.#editing = false; this.requestUpdate(); } }) : nothing}
       </div>
     </form>`;
   }
@@ -141,45 +148,44 @@ export class HuiJiraSettings extends LitElement {
       ...this.#projects.map((project) => ({ value: project.key, label: `${project.name} (${project.key})` })),
     ];
     const status = this.#loading ? "Checking…" : connected ? "Connected to Jira Cloud." : "Not connected.";
-    return html`
-      <section class="settings-section" data-integration="jira">
-        <div class="settings-section__header"><div class="settings-section__copy">
-          <h2 class="settings-section__heading">Jira</h2>
-          <p class="settings-section__desc">Link sessions to Jira Cloud work items: linked items show a Jira mark beside the session name, and the session menu creates new ones drafted by the utility model. ${status}</p>
-        </div></div>
+    return renderSettingsSection({
+      data: { "data-integration": "jira" },
+      card: "none",
+      reason: "the section's failure and notice lines sit between its header and its card, so the body draws the card itself",
+      heading: "Jira",
+      description: `Link sessions to Jira Cloud work items: linked items show a Jira mark beside the session name, and the session menu creates new ones drafted by the utility model. ${status}`,
+      body: html`
         ${this.#error ? html`<p class="jira-settings__error" role="alert">${this.#error}</p>` : nothing}
         ${this.#notice ? html`<p class="jira-settings__notice" role="status">${this.#notice}</p>` : nothing}
-        <div class="settings-group">
-          ${this.#loading ? nothing : connected && !this.#editing ? html`
-            <div class="settings-row">
-              <div class="settings-row__text">
-                <span class="settings-row__title">${connection.site.replace(/^https?:\/\//u, "")}</span>
-                <span class="settings-row__desc">${connection.accountName ? `${connection.accountName} · ` : ""}${connection.email} · API token saved</span>
-              </div>
-              <div class="settings-row__control jira-settings__actions">
-                <button type="button" class="btn btn--sm" @click=${() => { this.#editing = true; this.#notice = ""; this.requestUpdate(); }}>Change</button>
-                <button type="button" class="btn btn--sm danger" @click=${() => this.#disconnect()}>Disconnect</button>
-              </div>
-            </div>
-            <div class="settings-row">
-              <div class="settings-row__text">
-                <span class="settings-row__title">Default project</span>
-                <span class="settings-row__desc">Preselected when creating a work item; you can still pick another there. ${this.#projectsError || (this.#projects.length ? `${this.#projectTotal || this.#projects.length} projects; type to search them all.` : "Loading projects…")}</span>
-              </div>
-              <div class="settings-row__control">${renderPicker({
-                id: "jira-default-project",
-                label: "Default project",
-                value: connection.defaultProject,
-                options: projectOptions,
-                searchable: true,
-                searchPlaceholder: "Search projects by name or key",
-                onQuery: this.#searchProjects,
-                disabled: !this.#projects.length,
-                onChange: (value) => void this.#setDefault(value),
-              })}</div>
-            </div>` : html`<div class="settings-row settings-row--stacked">${this.#renderForm(connection)}</div>`}
-        </div>
-      </section>`;
+        ${renderSettingsGroup({
+          body: this.#loading ? nothing : connected && !this.#editing ? html`
+          ${renderSettingsRow({
+            title: connection.site.replace(/^https?:\/\//u, ""),
+            description: `${connection.accountName ? `${connection.accountName} · ` : ""}${connection.email} · API token saved`,
+            controlClassName: "jira-settings__actions",
+            control: html`${renderSettingsAction({
+              label: "Change",
+              size: "sm",
+              onClick: () => { this.#editing = true; this.#notice = ""; this.requestUpdate(); },
+            })}${renderSettingsAction({ label: "Disconnect", size: "sm", variant: "danger", onClick: () => this.#disconnect() })}`,
+          })}
+          ${renderSettingsRow({
+            title: "Default project",
+            description: html`Preselected when creating a work item; you can still pick another there. ${this.#projectsError || (this.#projects.length ? `${this.#projectTotal || this.#projects.length} projects; type to search them all.` : "Loading projects…")}`,
+            control: renderSettingsChoice({
+              id: "jira-default-project",
+              label: "Default project",
+              value: connection.defaultProject,
+              options: projectOptions,
+              searchable: true,
+              searchPlaceholder: "Search projects by name or key",
+              onQuery: this.#searchProjects,
+              disabled: !this.#projects.length,
+              onChange: (value) => void this.#setDefault(value),
+            }),
+          })}` : renderSettingsRow({ stacked: true, control: this.#renderForm(connection) }),
+        })}`,
+    });
   }
 }
 

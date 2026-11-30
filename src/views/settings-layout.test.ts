@@ -11,6 +11,7 @@ import {
   renderSettingsAction,
   renderSettingsActions,
   renderSettingsChoice,
+  renderSettingsDescription,
   renderSettingsForm,
   renderSettingsGroup,
   renderSettingsHeader,
@@ -96,6 +97,11 @@ test("a row carries its label and its one control in the same two slots everywhe
     text(renderSettingsRow({ title: "Theme", description: "This device only.", control: "Dark" })),
     /^<div class="settings-row"[\s\S]*<span class="settings-row__text"[\s\S]*<span class="settings-row__title">Theme<\/span>[\s\S]*<span class="settings-row__desc">This device only.<\/span>[\s\S]*<span class="settings-row__control">Dark<\/span><\/div>$/u,
   );
+});
+
+test("a row can carry content under both slots, for a preview or a disclosure", () => {
+  const row = text(renderSettingsRow({ title: "1 · Docs", control: "Refresh", below: html`<img class="browser-tab__preview" src="data:," alt="" />` }));
+  assert.match(row, /<span class="settings-row__control">Refresh<\/span><img class="browser-tab__preview"/u);
 });
 
 test("a stacked row puts its control under its text, and a label row stays form-associated", () => {
@@ -222,17 +228,39 @@ test("a boolean is the shared switch, with its label in the accessible slot", ()
   assert.match(text(renderSettingsSwitch({ ...args, checked: false, disabled: true })), /\?disabled=true/u);
 });
 
+test("a page-owned card's description keeps the section typography", () => {
+  assert.equal(text(renderSettingsDescription("Choose the account order.")), '<p class="settings-section__desc">Choose the account order.</p>');
+});
+
+test("a status can drop its dot where the label is not a state of the thing beside it", () => {
+  const outcome = text(renderSettingsStatus({ tone: "muted", label: "Failed", dot: false, role: "note" }));
+  assert.doesNotMatch(outcome, /settings-status__dot/u);
+  assert.match(outcome, /role="note"/u);
+  assert.match(text(renderSettingsStatus({ tone: "muted", label: "Succeeded" })), /settings-status__dot/u);
+});
+
 test("an attributes object writes, updates and drops the names it is given", () => {
   const element = new FakeElement();
   const written = applySettingsAttributes(
     element as unknown as Element,
     { "data-worker": "devbox", "data-state": "connected", hidden: false },
   );
-  assert.deepEqual(written, ["data-worker", "data-state"]);
+  assert.deepEqual([...written.keys()], ["data-worker", "data-state"]);
   assert.deepEqual(element.attributes, { "data-worker": "devbox", "data-state": "connected" });
   applySettingsAttributes(element as unknown as Element, { "data-worker": "loft" }, written);
   assert.deepEqual(element.attributes, { "data-worker": "loft" });
   assert.deepEqual(element.removed, ["hidden", "data-state"]);
+});
+
+test("an attribute the page moves itself survives a re-render, the way a plain binding would", () => {
+  const element = new FakeElement();
+  let written = applySettingsAttributes(element as unknown as Element, { "data-schedule": "cron" });
+  // The page's own sync, between two renders of the same value.
+  element.attributes["data-schedule"] = "at";
+  written = applySettingsAttributes(element as unknown as Element, { "data-schedule": "cron" }, written);
+  assert.equal(element.attributes["data-schedule"], "at", "a poll's re-render must not reset the page's choice");
+  applySettingsAttributes(element as unknown as Element, { "data-schedule": "every" }, written);
+  assert.equal(element.attributes["data-schedule"], "every", "a new value from the page still lands");
 });
 
 class FakeElement {

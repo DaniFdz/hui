@@ -59,7 +59,8 @@ test("the provider wizard keeps the accessible names its steps are reached and f
 test("the wizard never draws a native select and keeps its options in the shared picker", () => {
   const source = read("./providers.ts");
   assert.doesNotMatch(source, /<select\b/u);
-  assert.match(source, /renderPicker\(\{/u);
+  assert.match(source, /renderSettingsChoice\(\{/u);
+  assert.match(source, /from "\.\.\/\.\.\/views\/settings-layout\.ts"/u, "the picker comes from the one vocabulary, never beside it");
 });
 
 test("Escape reaches the dialog through its cancel event alone, and asks before closing a waiting sign-in", () => {
@@ -134,7 +135,8 @@ test("the verified screen only promises chatting when it can offer it", () => {
 test("closing the wizard returns focus to whatever opener is left", () => {
   const source = read("./providers.ts");
   assert.match(source, /void this\.updateComplete\.then\(\(\) => this\.#focusOpener\(\)\);/u);
-  assert.match(source, /this\.querySelector<HTMLElement>\("\.hui-provider-empty \.btn"\)\n\s+\?\? this\.querySelector<HTMLElement>\("\.settings-section__header \.btn"\)/u);
+  assert.match(source, /this\.querySelector<HTMLElement>\("\.hui-provider-empty \.btn"\)\n\s+\?\? this\.querySelector<HTMLElement>\("\[data-provider-actions\]"\)/u, "the header's own button is addressed by the hook it carries, not by a layout class");
+  assert.match(source, /data: \{ "data-provider-actions": true \}/u, "the helper writes that hook onto the button");
 });
 
 test("the limits block tells the truth about what it knows", () => {
@@ -167,10 +169,27 @@ test("an account is a row in the card's column, not a card inside it", () => {
 });
 
 test("the header, empty state and loading line keep their place", () => {
-  // The header offers the action only once a provider exists, so the empty state's own button keeps the name unique.
-  assert.match(source, /<div class="settings-section__actions">\$\{providers\.length \? html`<button[\s\S]*?>Connect a provider<\/button>` : nothing\}<\/div>/u);
+  // The header is the layout module's, and it offers the action only once a provider exists, so the empty state's own
+  // button keeps the name unique.
+  assert.match(source, /renderSettingsHeader\(\{\s*heading: "Model providers",/u);
+  assert.match(source, /actions: providers\.length \? renderSettingsAction\(\{[\s\S]*?label: "Connect a provider",[\s\S]*?: nothing,/u);
   assert.match(source, /<section class="hui-provider-empty">\s*<h3>No model providers configured<\/h3>\s*<p>Sign in to a provider or add an API key, then continue\.<\/p>/u);
   assert.match(source, /<p class="hui-provider-loading">Loading providers…<\/p>/u);
+});
+
+test("its own descriptions come from the layout module's typography, never a hand-rolled paragraph", () => {
+  assert.doesNotMatch(source, /\bclass="settings-section__desc"/u, "the anatomy class belongs to the layout module");
+  assert.match(source, /renderSettingsDescription\(subtitle\)/u, "the wizard's step subtitle is a description");
+  assert.match(
+    source,
+    /renderSettingsDescription\(\s*"Use the first available account\./u,
+    "the account priority note is a description",
+  );
+  assert.match(
+    source,
+    /import \{[^}]*\brenderSettingsDescription\b[^}]*\} from "\.\.\/\.\.\/views\/settings-layout\.ts"/u,
+    "it is reached through the one vocabulary, never beside it",
+  );
 });
 
 test("the Models summary counts the draft, so Select visible and Clear selection show at once", () => {

@@ -1,19 +1,21 @@
 /** Compact subagent route summaries and the shared Add/Edit modal. Only confirmed saves replace a stored route. */
 import { html, nothing } from "lit";
 import { property } from "lit/decorators.js";
-import { live } from "lit/directives/live.js";
 import { HuiElement } from "../../lit/hui-element.ts";
 import { closeModal, ensureModal } from "../../lib/modal-dialog.ts";
 import { routeNameIsValid, type Settings } from "../../lib/settings/settings.ts";
 import { PI_THINKING_LEVELS } from "../../lib/thinking.ts";
-import { renderPicker, type PickerParams } from "../../views/settings-picker.ts";
+import type { PickerOption } from "../../lib/picker-options.ts";
+import {
+  renderSettingsAction, renderSettingsChoice, renderSettingsInput, renderSettingsRow, renderSettingsSection,
+} from "../../views/settings-layout.ts";
 
 type Route = Settings["models"]["routes"][number];
 type Editor = { kind: "add"; draft: Route } | { kind: "edit"; original: Route; draft: Route };
 
 export class HuiSubagentRoutes extends HuiElement {
   @property({ attribute: false }) routes: readonly Route[] = [];
-  @property({ attribute: false }) models: PickerParams["options"] = [];
+  @property({ attribute: false }) models: readonly PickerOption[] = [];
   @property({ attribute: false }) onSave!: (route: Route, originalName?: string) => Promise<boolean>;
   @property({ attribute: false }) onRemove!: (name: string) => void;
   #editor: Editor | undefined;
@@ -93,22 +95,34 @@ export class HuiSubagentRoutes extends HuiElement {
         <div class="exec-approval-title" id="route-editor-title">${editing ? "Edit route" : "Add route"}</div>
         <div class="exec-approval-sub" id="route-editor-description">${editing ? "Changes apply to new subagents after you save." : "Choose a name; a model is optional and inherits the caller's."}</div>
         <label class="field input-dialog__field"><span>Name</span>
-          <input class="settings-input" name="name" required maxlength="40" autocomplete="off" spellcheck="false" autofocus
-            placeholder="e.g. fast or deep" ?disabled=${this.#pending} .value=${live(draft.name)}
-            @input=${(event: Event) => {
-              if (event.currentTarget instanceof HTMLInputElement) draft.name = event.currentTarget.value;
-              this.#error = "";
-              this.requestUpdate();
-            }} /></label>
+          ${renderSettingsInput({
+            label: "Name",
+            name: "name",
+            required: true,
+            maxLength: 40,
+            autocomplete: "off",
+            spellcheck: false,
+            placeholder: "e.g. fast or deep",
+            disabled: this.#pending,
+            value: draft.name,
+            data: { autofocus: true },
+            onInput: (value) => { draft.name = value; this.#error = ""; this.requestUpdate(); },
+          })}</label>
         <label class="field input-dialog__field"><span>Description</span>
-          <input class="settings-input" name="description" maxlength="200" placeholder="When should an agent use this route?"
-            ?disabled=${this.#pending} .value=${live(draft.description)}
-            @input=${(event: Event) => { if (event.currentTarget instanceof HTMLInputElement) draft.description = event.currentTarget.value; }} /></label>
+          ${renderSettingsInput({
+            label: "Description",
+            name: "description",
+            maxLength: 200,
+            placeholder: "When should an agent use this route?",
+            disabled: this.#pending,
+            value: draft.description,
+            onInput: (value) => { draft.description = value; },
+          })}</label>
         <div class="field input-dialog__field"><span>Model</span>
-          ${renderPicker({ label: "Model", value: draft.model, options: [{ value: "", label: "Inherit the caller's model" }, ...this.models], searchable: true, disabled: this.#pending,
+          ${renderSettingsChoice({ label: "Model", value: draft.model, options: [{ value: "", label: "Inherit the caller's model" }, ...this.models], searchable: true, disabled: this.#pending,
             onChange: (model) => { draft.model = model; this.requestUpdate(); } })}</div>
         <div class="field input-dialog__field"><span>Thinking</span>
-          ${renderPicker({ label: "Thinking", value: draft.thinking ?? "", disabled: this.#pending,
+          ${renderSettingsChoice({ label: "Thinking", value: draft.thinking ?? "", disabled: this.#pending,
             options: [{ value: "", label: "Inherit parent" }, ...PI_THINKING_LEVELS.map((level) => ({ value: level, label: level }))],
             onChange: (value) => { draft.thinking = PI_THINKING_LEVELS.find((level) => level === value); this.requestUpdate(); } })}</div>
         ${this.#error ? html`<p class="exec-approval-error" role="alert">${this.#error}</p>` : nothing}
@@ -121,30 +135,31 @@ export class HuiSubagentRoutes extends HuiElement {
   }
 
   override render() {
-    return html`<section class="settings-section">
-      <div class="settings-section__header"><div class="settings-section__copy">
-        <h2 class="settings-section__heading">Subagent routes</h2>
-        <p class="settings-section__desc">Named roles for subagents. An agent passes a name to <code>sessions_spawn</code> as <code>route</code>; the prompt lists your names and descriptions. A route without a model inherits the caller's model and thinking.</p>
-      </div><div class="settings-section__actions">
-        <button type="button" class="btn btn--sm" ?disabled=${this.routes.length >= 50} @click=${() => this.#open()}>Add route</button>
-      </div></div>
-      <div class="settings-group">
-        ${this.routes.length ? this.routes.map((route) => html`<div class="settings-row" role="group" aria-label=${`Route ${route.name}`}>
-          <div class="settings-row__text">
-            <span class="settings-row__title">${route.name}</span>
-            ${route.description ? html`<span class="settings-row__desc">${route.description}</span>` : nothing}
-            <span class="settings-row__desc">${route.model ? this.models.find((model) => model.value === route.model)?.label ?? route.model : "Inherits the caller's model"} · ${route.thinking ?? "Inherit parent"}</span>
-          </div>
-          <div class="settings-row__control">
-            <button type="button" class="btn btn--sm" aria-label=${`Edit route ${route.name}`} @click=${() => this.#open(route)}>Edit</button>
-            <button type="button" class="btn btn--sm btn--ghost" aria-label=${`Remove route ${route.name}`} @click=${() => this.onRemove(route.name)}>Remove</button>
-          </div>
-        </div>`) : html`<div class="settings-row"><div class="settings-row__text">
-          <span class="settings-row__title">No routes yet</span>
-          <span class="settings-row__desc">${this.models.length ? "Agents inherit their own model until you name a route." : "A route without a model works without a provider; agents inherit their own."}</span>
-        </div></div>`}
-      </div>
-    </section>${this.#dialog()}`;
+    return html`${renderSettingsSection({
+      heading: "Subagent routes",
+      description: html`Named roles for subagents. An agent passes a name to <code>sessions_spawn</code> as <code>route</code>; the prompt lists your names and descriptions. A route without a model inherits the caller's model and thinking.`,
+      actions: renderSettingsAction({ label: "Add route", size: "sm", disabled: this.routes.length >= 50, onClick: () => this.#open() }),
+      body: this.routes.length ? this.routes.map((route) => renderSettingsRow({
+        data: { role: "group", "aria-label": `Route ${route.name}` },
+        title: route.name,
+        description: html`${route.description ? html`<span>${route.description}</span><br />` : nothing}${route.model ? this.models.find((model) => model.value === route.model)?.label ?? route.model : "Inherits the caller's model"} · ${route.thinking ?? "Inherit parent"}`,
+        control: html`${renderSettingsAction({
+          label: "Edit",
+          size: "sm",
+          data: { "aria-label": `Edit route ${route.name}` },
+          onClick: () => this.#open(route),
+        })}${renderSettingsAction({
+          label: "Remove",
+          size: "sm",
+          variant: "ghost",
+          data: { "aria-label": `Remove route ${route.name}` },
+          onClick: () => this.onRemove(route.name),
+        })}`,
+      })) : renderSettingsRow({
+        title: "No routes yet",
+        description: this.models.length ? "Agents inherit their own model until you name a route." : "A route without a model works without a provider; agents inherit their own.",
+      }),
+    })}${this.#dialog()}`;
   }
 }
 
