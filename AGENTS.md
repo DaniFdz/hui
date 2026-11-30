@@ -112,10 +112,15 @@ corrects a new kind of slowness, and enforce it with a type, check or test.
 draws, never from the room available: `lib/card-grid.ts` with `styles/card-grid.css`
 lays the Usage overview and the Usage rankings out so no last row trails off
 with one card.
-- A control HUI owns uses HUI's component: `views/settings-picker.ts`
-(`hui-select-picker`) for every choice, never a native `<select>`, and a hover
-or focus detail opens HUI's tooltip (`data-hui-tooltip` or a page-owned card
-with `role="tooltip"`), never a native `title`.
+- A Settings page draws only through `views/settings-layout.ts`: its intro,
+section, group, row, status, state, value and action helpers write every
+`.settings-*` class, so a page passes content and never a class name. A control
+HUI owns uses HUI's component: that module's choice (`hui-select-picker`, never a
+native `<select>`) and switch for every choice and boolean, its text helpers for
+`.settings-input`, `.btn` for an action, and a hover or focus detail opens HUI's
+tooltip (`data-hui-tooltip` or a page-owned card with `role="tooltip"`), never a
+native `title`. Enforced by `scripts/settings-patterns.test.mjs`; the anatomy it
+writes is the one the pinned `openclaw-reference/settings.css` documents.
 
 ## Change Discipline
 

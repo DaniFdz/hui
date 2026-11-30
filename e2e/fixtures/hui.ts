@@ -11,8 +11,10 @@
  * and opens the pane beside the chat), a Files row's delete, the phone screen's size, the session list (on the drawer
  * layout, the shell's drawer media, the navigation drawer), the Settings page list (the drawer on a phone), the app's
  * chrome outside Settings (the primary navigation), the chosen button of a group (aria-pressed), the app's and the
- * device's colour scheme, the session menu, status glyphs, how a piece of the screen looks, the window's size, Back and
- * Forward, sideways overflow, whether a tap reaches a control, the command palette's chord and a frame's own document
+ * device's colour scheme, the session menu, status glyphs, how a piece of the screen looks, a run of nodes read by CSS
+ * selector in one call (how each draws, how tall it is, what it says, and how many drawn parts it holds), the window's
+ * size, Back and Forward, sideways overflow, whether a tap reaches a control, the command palette's chord and a frame's
+ * own document
  * (an agent widget runs where only its sandbox can reach it, so a test reads and taps inside it there); and the steps
  * that are the fixture's own rather than a platform's: a download the app saves itself (the browser's download event on
  * the web, and on the phone the file the shell wrote into `Downloads`), the other tabs the page asks for (the engine
@@ -64,6 +66,10 @@ export type TabRequest = {
   /** What the request said about the new tab: `window.open`'s features, or the link's `rel`, as written. */
   asked: string;
 };
+
+/** One node of a `measure` read: how it draws, how tall it is, what it says, and how many drawn nodes inside it match
+ * each part selector. */
+export type MeasureNode = { drawn: boolean; height: number; text: string; parts: number[] };
 
 type Intercepted = {
   arrived(): Promise<void>;
@@ -211,6 +217,13 @@ export type Hui = {
   textOverflow(selector: string): Promise<{ clientWidth: number; scrollWidth: number } | null>;
   /** Whether a node draws at all, by CSS selector: `false` for one its own CSS hides, `display: none` or otherwise. */
   drawn(selector: string): Promise<boolean>;
+  /**
+   * Every node a CSS selector matches, in document order, in one page read: whether it draws, its `offsetHeight`, its
+   * own text, and how many drawn nodes inside it match each selector of `parts`, in the same order. `rect`,
+   * `textOverflow` and `drawn` read one node; a run of rows that must all line up is read in a single call, so the
+   * nodes and their parts cannot come from two different renders.
+   */
+  measure(selector: string, parts?: readonly string[]): Promise<MeasureNode[]>;
   /**
    * The card a popover paints, read from the page: the node's own background, border width and shadow, and the same
    * chrome for the shadow wrapper Web Awesome draws around it. A wrapper that paints nothing over a node that carries the
@@ -1158,6 +1171,15 @@ function huiTest(offline: boolean) {
         const node = document.querySelector(query);
         return node ? node.getClientRects().length > 0 : false;
       }, selector),
+      measure: (selector, parts = []) => browser().evaluate(({ selector, parts }) => {
+        const draws = (node: Element) => node.getClientRects().length > 0;
+        return [...document.querySelectorAll(selector)].map((node) => ({
+          drawn: draws(node),
+          height: (node as HTMLElement).offsetHeight,
+          text: (node.textContent ?? "").replace(/\s+/gu, " ").trim(),
+          parts: parts.map((part) => [...node.querySelectorAll(part)].filter(draws).length),
+        }));
+      }, { selector, parts: [...parts] }),
       reducedMotion: (reducedMotion) => browser().emulateMedia({ reducedMotion }),
       selectorAnimation: (selector) => browser().evaluate((query) => {
         const node = document.querySelector(query);
