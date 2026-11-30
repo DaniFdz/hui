@@ -178,6 +178,10 @@ test("shared tests find controls by a role or a test id the app renders", () => 
     `setAttribute('data-testid', '${id}')`,
     `dataset.testid = "${id}"`,
     `dataset.testid = '${id}'`,
+    // A page that draws through the Settings layout vocabulary hands its id to the helper's attribute slot, which is
+    // how the slot sets it on the element it builds (src/views/settings-layout.ts).
+    `"data-testid": "${id}"`,
+    `'data-testid': '${id}'`,
   ].some((declaration) => appSources.includes(declaration));
   const problems = [...testSources].flatMap(([file, source]) => {
     const declared = new Set(pairs.filter((pair) => pair.file === file && pair.source).map((pair) => pair.source!.line));

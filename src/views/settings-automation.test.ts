@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { html } from "lit";
 
 import {
   AutomationFormError,
@@ -98,7 +97,7 @@ test("automation renders recovery details and retains cancellation for a queued 
   const attention = { ...run("failed"), id: "r2", error: "Missing credential", failure: { kind: "configuration" as const, needsAttention: true } };
   const page = markup(renderAutomationPage({
     automation: { ...READY, runs: [retry, attention] }, sessions: [], automationEditingId: "",
-  } as unknown as AutomationProps, (heading, description, body) => html`<section>${heading}${description}${body}</section>`));
+  } as unknown as AutomationProps));
   assert.match(page, /Retry scheduled/);
   assert.match(page, /Attempt 1 · Next retry/);
   assert.ok(page.includes(formatTimestamp(retry.retryAt)));
@@ -185,8 +184,16 @@ test("a task input rejects the fields the server would reject", () => {
 
 test("the automation region renders real controls instead of a pending placeholder", () => {
   const settings = readFileSync(new URL("./settings.ts", import.meta.url), "utf8");
+  const automation = readFileSync(new URL("./settings-automation.ts", import.meta.url), "utf8");
 
-  assert.match(settings, /props\.page === "automation"\s*\?\s*renderAutomationPage\(props, renderSection\)/);
+  // The page no longer injects its section helper: the region draws its own sections through the layout vocabulary.
+  assert.match(settings, /props\.page === "automation"\s*\?\s*renderAutomationPage\(props\)/u);
+  assert.doesNotMatch(settings, /renderAutomationPage\(props, renderSection\)/u);
+  assert.doesNotMatch(automation, /SectionRenderer/u);
+  assert.match(automation, /import \{ renderSettingsSection \} from "\.\/settings-layout\.ts"/u);
+  // Scheduler, the task form, Tasks and Run history: every one of them through the shared section.
+  assert.equal(automation.match(/renderSettingsSection\(\{/gu)?.length, 4);
+  assert.doesNotMatch(automation, /class="settings-section/u);
   // Dropping it from the pending summaries is what stops the placeholder copy.
   assert.doesNotMatch(settings, /automation: "Scheduled jobs/);
   assert.match(settings, /Exclude<SettingsPage, "appearance" \| "notifications" \| "skills" \| "tools" \| "models" \| "automation" \| "security" \| "worktrees" \| "workers" \| "extensions">/);

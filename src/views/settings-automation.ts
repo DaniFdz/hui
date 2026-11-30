@@ -3,7 +3,7 @@
  * owned by HUI (`server/automation.ts`); PI has no scheduler contract to reuse.
  * Rendering stays free of fetches: every mutation is a prop callback.
  */
-import { html, nothing, type TemplateResult } from "lit";
+import { html, nothing } from "lit";
 import { SETTINGS_COPY } from "../lib/settings/pages.ts";
 import type {
   AutomationRun,
@@ -17,6 +17,7 @@ import { routineCadenceSummary, routineFacts } from "../lib/bots/routines.ts";
 import { automationRunLabel, automationRunRecoveryDetail } from "../lib/automation-recovery.ts";
 import { icons } from "../lib/icons.ts";
 import { labelDropdown, closeDropdownOnEscape } from "../lib/web-awesome.ts";
+import { renderSettingsSection } from "./settings-layout.ts";
 import { renderSettingsToggle } from "./settings-toggle.ts";
 
 export type AutomationProps = {
@@ -244,7 +245,7 @@ function scheduleValue(task: AutomationTask | undefined, kind: AutomationSchedul
   return "";
 }
 
-function renderTaskForm(props: AutomationProps, renderSection: SectionRenderer) {
+function renderTaskForm(props: AutomationProps) {
   const editing = props.automation?.tasks.find((task) => task.id === props.automationEditingId);
   // Bot chats are not offered as targets, except the one a bot routine being edited already uses.
   const targets = props.sessions.filter((session) => !session.bot || session.id === editing?.sessionId);
@@ -289,12 +290,12 @@ function renderTaskForm(props: AutomationProps, renderSection: SectionRenderer) 
     form?.setAttribute("data-schedule", select.value);
     if (form) syncScheduleVisibility(form, select.value);
   };
-  return renderSection(
-    editing ? "Edit task" : "New task",
-    targets.length
+  return renderSettingsSection({
+    heading: editing ? "Edit task" : "New task",
+    description: targets.length
       ? "The task sends its prompt to an existing session on the schedule you pick."
       : "Start a session first: automation runs inside a session HUI already owns.",
-    html`
+    body: html`
       <form class="hui-automation-form" id="automation-task-form" data-schedule=${initialKind} novalidate @submit=${submit}>
         <label class="settings-row automation-field"><span class="settings-row__text"><span class="settings-row__title">Name</span></span><span class="settings-row__control"><span class="cron-control">
           <input class="settings-input" name="name" type="text" maxlength="200" placeholder="Nightly review" .value=${editing?.name ?? ""} />
@@ -345,10 +346,8 @@ function renderTaskForm(props: AutomationProps, renderSection: SectionRenderer) 
           : nothing}
       </form>
     `,
-  );
+  });
 }
-
-type SectionRenderer = (heading: string, description: string, body: TemplateResult) => TemplateResult;
 
 function syncScheduleVisibility(form: HTMLFormElement, kind: string) {
   for (const schedule of ["cron", "every", "at"]) {
@@ -358,7 +357,7 @@ function syncScheduleVisibility(form: HTMLFormElement, kind: string) {
   }
 }
 
-export function renderAutomationPage(props: AutomationProps, renderSection: SectionRenderer) {
+export function renderAutomationPage(props: AutomationProps) {
   const state = automationState(props);
   if (state !== "ready") {
     return html`
@@ -375,12 +374,12 @@ export function renderAutomationPage(props: AutomationProps, renderSection: Sect
   const { tasks, runs, scheduler: { nextWakeAt } } = snapshot;
   return html`<div class="cron-page settings-stack">
     <p class="settings-page__intro">${SETTINGS_COPY.intros.automation}</p>
-    ${renderSection(
-      "Scheduler",
-      snapshot.scheduler.activeRuns
+    ${renderSettingsSection({
+      heading: "Scheduler",
+      description: snapshot.scheduler.activeRuns
         ? `${snapshot.scheduler.activeRuns} run${snapshot.scheduler.activeRuns === 1 ? "" : "s"} in flight`
         : "Idle.",
-      html`
+      body: html`
         <div class="settings-row">
           <div class="settings-row__text">
             <span class="settings-row__title">Next wake</span>
@@ -391,16 +390,16 @@ export function renderAutomationPage(props: AutomationProps, renderSection: Sect
           </div>
         </div>
       `,
-    )}
+    })}
     ${props.automationActionError
       ? html`<p class="settings-page__note settings-page__intro automation-action-error" role="alert" data-automation-action-error>
           ${props.automationActionError}
         </p>`
       : nothing}
-    ${renderSection(
-      "Tasks",
-      tasks.length ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} configured` : "No tasks configured.",
-      tasks.length
+    ${renderSettingsSection({
+      heading: "Tasks",
+      description: tasks.length ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} configured` : "No tasks configured.",
+      body: tasks.length
         ? html`<div class="cron-table"><div class="cron-table__head"><span>Task</span><span>Schedule</span><span>Next run</span><span>Last run</span><span></span></div>${tasks.map((task) => renderTask(props, task))}</div>`
         : html`<div class="settings-row">
             <div class="settings-row__text">
@@ -409,12 +408,12 @@ export function renderAutomationPage(props: AutomationProps, renderSection: Sect
             </div>
             <div class="settings-row__control"><span class="settings-row__muted">—</span></div>
           </div>`,
-    )}
-    ${renderTaskForm(props, renderSection)}
-    ${renderSection(
-      "Run history",
-      runs.length ? `${runs.length} recorded run${runs.length === 1 ? "" : "s"}` : "No runs recorded yet.",
-      runs.length
+    })}
+    ${renderTaskForm(props)}
+    ${renderSettingsSection({
+      heading: "Run history",
+      description: runs.length ? `${runs.length} recorded run${runs.length === 1 ? "" : "s"}` : "No runs recorded yet.",
+      body: runs.length
         ? html`<div class="cron-runs cron-history"><div class="cron-runs__list">${runs.map((run) => renderRun(props, run))}</div></div>`
         : html`<div class="settings-row">
             <div class="settings-row__text">
@@ -423,7 +422,7 @@ export function renderAutomationPage(props: AutomationProps, renderSection: Sect
             </div>
             <div class="settings-row__control"><span class="settings-row__muted">—</span></div>
           </div>`,
-    )}
+    })}
     ${props.automationError
       ? html`<div class="settings-page__note settings-page__intro" role="alert">Refresh failed: ${props.automationError}</div>`
       : nothing}

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { DEFAULT_SETTINGS, normalizeSettings, type Settings } from "../lib/settings/settings.ts";
+import { DEFAULT_DEVICE_APPEARANCE } from "../lib/appearance/store.ts";
 import { SETTINGS_COPY, describePushDevices, describePushTest } from "../lib/settings/pages.ts";
-import { renderNotificationsPage, type SettingsProps } from "./settings.ts";
+import { renderNotificationsPage, renderSettingsPage, type SettingsProps } from "./settings.ts";
 
 /** The rendered text, including the value a directive such as `live(checked)` binds. */
 function text(value: unknown): string {
@@ -83,16 +84,26 @@ test("the switch carries the saved setting and the contact field the saved subje
   assert.match(render({ settings: settings({ push: { enabled: false, subject: "" } }) }), /\.checked=false/u);
   assert.match(render({ settings: settings({ push: { enabled: true, subject: "" } }) }), /\.checked=true/u);
   const contact = render({ settings: settings({ push: { enabled: true, subject: "mailto:ops@example.com" } }) });
-  assert.match(contact, /name="subject"[^>]*\.value=mailto:ops@example\.com/u);
+  assert.match(contact, /name="subject"[^>]*\.value="mailto:ops@example\.com"/u);
   assert.match(contact, /aria-label="Push contact"/u);
   assert.match(contact, /The address a push service may use to reach you/u);
-  assert.match(render({ settings: settings({ push: { enabled: true, subject: "" } }) }), /\.value= \/>/u, "an empty subject binds nothing");
+  assert.match(
+    render({ settings: settings({ push: { enabled: true, subject: "" } }) }),
+    /aria-label="Push contact"[^>]*\.value=""[\s\S]*?placeholder=/u,
+    "an empty subject binds nothing",
+  );
 });
 
 test("the section comes before Phone (ntfy), which calls itself the fallback", () => {
   const result = render();
   assert.ok(result.indexOf(SETTINGS_COPY.push.labels.toggle) < result.indexOf("Phone (ntfy)"), "This device leads");
   assert.match(result, /The fallback: HUI publishes each notification to this topic/u);
+  // The page's own notes are the one notice state, not a second kind of paragraph beside it.
+  assert.match(
+    result,
+    /data-settings-state="notice"[^>]*>Phone \(ntfy\) stays the fallback/u,
+    "the fallback note is the shared notice slot",
+  );
 });
 
 test("the count and the test push report what the gateway answered, not what it hoped", () => {
@@ -108,6 +119,70 @@ test("the count and the test push report what the gateway answered, not what it 
   assert.equal(describePushTest(1, 3), "The test push went to 1 device of 3.");
   assert.equal(describePushTest(0, 2), SETTINGS_COPY.push.noAccept);
   assert.equal(describePushTest(0, 0), SETTINGS_COPY.push.noDevices);
+});
+
+test("every page this file renders opens with its own intro", () => {
+  // The page-anatomy contract: a page's first element is its introduction, so the sections that follow are read against
+  // it. `workers` is the exception while its element splits its own description, and the worktrees page draws its intro
+  // from worktrees.ts, which owns that page.
+  const pages = [
+    "appearance", "notifications", "connection", "integrations", "tools", "models", "plugins", "skills",
+    "memory", "security", "diagnostics", "extensions", "automation",
+  ] as const;
+  const loaded = {
+    settings: settings(),
+    appearance: DEFAULT_DEVICE_APPEARANCE,
+    previews: [],
+    themeId: "claw",
+    variant: "dark",
+    pi: {
+      settings: { path: "/pi/settings.json", exists: true, resources: [], skillRoots: [] },
+      model: { authenticated: [], catalog: [] },
+      skills: [],
+      diagnostics: [],
+    },
+    piLoading: false,
+    piError: "",
+    health: undefined,
+    healthError: "",
+    power: undefined,
+    workspaces: { memory: [] },
+    workspaceError: "",
+    observability: { debug: { platform: "darwin", node: "22", eventCount: 0 }, retention: { maximum: 300 }, usage: { totalTokens: 0 } },
+    observabilityError: "",
+    gateways: [],
+    pushDevice: "ready",
+    pushSubscribed: false,
+    pushDevices: 0,
+    pushStatusError: "",
+    importNote: "",
+    importFailed: false,
+    appearanceSaveFailed: false,
+    automation: undefined,
+    automationError: "",
+    sessions: [],
+    canOpenExtensionPanel: false,
+    piRemoveCandidate: "",
+  } as unknown as SettingsProps;
+  for (const page of pages) {
+    // The page div's own attributes come first, so the intro is what follows it.
+    const pageMarkup = text(renderSettingsPage({ ...loaded, page })).split('data-testid="settings-page"')[1] ?? "";
+    assert.match(pageMarkup, /^>\s*<p class="settings-page__intro">[^<]+<\/p>/u, `${page} opens with its intro`);
+  }
+  // The pages whose copy the catalogue owns show that copy, not a second wording beside it.
+  const catalogued = [
+    "appearance", "connection", "integrations", "plugins", "memory", "security", "diagnostics", "extensions",
+  ] as const;
+  for (const page of catalogued) {
+    const intro = SETTINGS_COPY.intros[page];
+    assert.ok(intro, `${page} has intro copy`);
+    const pageMarkup = text(renderSettingsPage({ ...loaded, page })).split('data-testid="settings-page"')[1] ?? "";
+    assert.match(
+      pageMarkup,
+      new RegExp(`^>\\s*<p class="settings-page__intro">${literal(intro).source}</p>`, "u"),
+      `${page} opens with the copy the catalogue holds`,
+    );
+  }
 });
 
 test("notifications settings normalize the push switch and its optional subject", () => {
