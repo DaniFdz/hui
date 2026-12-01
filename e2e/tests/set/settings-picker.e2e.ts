@@ -4,7 +4,7 @@ import { test } from "../../fixtures/hui.ts";
 
 test("HUI's picker opens as one list, chooses with the keyboard and searches, and Escape closes it back to its button", { tags: ["SET-103"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.open("/settings/appearance");
-  const trigger = screen.getByRole("button", "Interface font: Instrument Sans");
+  const trigger = screen.getByRole("combobox", "Interface font: Instrument Sans");
   await expect(trigger).toHaveAttribute("aria-haspopup", "listbox");
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
 
@@ -18,7 +18,7 @@ test("HUI's picker opens as one list, chooses with the keyboard and searches, an
   // The arrows move the highlight; Enter chooses it and returns to the button.
   await hui.keyboard.down("ArrowDown");
   await hui.keyboard.down("Enter");
-  const geist = screen.getByRole("button", "Interface font: Geist");
+  const geist = screen.getByRole("combobox", "Interface font: Geist");
   await expect(geist).toBeVisible();
   await expect(geist).toBeFocused();
   await expect(trigger).toHaveCount(0);
@@ -30,13 +30,13 @@ test("HUI's picker opens as one list, chooses with the keyboard and searches, an
   await hui.keyboard.down("ArrowDown");
   await hui.keyboard.down("Escape");
   await expect(geist).toHaveAttribute("aria-expanded", "false");
-  await expect(screen.getByRole("button", "Interface font: Geist")).toBeFocused();
+  await expect(screen.getByRole("combobox", "Interface font: Geist")).toBeFocused();
 
   // A searchable picker opens with its field focused: the typed query keeps the rows that match and says so when none do.
   await hui.open("/settings/appearance");
-  const terminal = screen.getByRole("button", { name: /^Terminal font: /u });
+  const terminal = screen.getByRole("combobox", { name: /^Terminal font: /u });
   await terminal.tap();
-  await expect(screen.getByRole("searchbox", { name: "Search or type a font name" })).toBeFocused();
+  await expect(screen.getByRole("combobox", { name: "Search or type a font name" })).toBeFocused();
   await hui.type("Lora");
   const faces = screen.getByTestId("picker-list", { visible: true });
   await expect(faces.getByRole("option", { name: "Lora", exact: true })).toBeVisible();

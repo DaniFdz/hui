@@ -992,7 +992,7 @@ const cases: UseCase[] = [
     id: "SET-103",
     title: "Choose a value with HUI's picker",
     behaviour:
-      "Every choice HUI owns is one button that names its field and its chosen value, and opens one list. The chosen row is marked, the arrows move the highlight, Enter chooses the highlighted row and returns to the button, and Escape closes the list without choosing and returns to the button. A searchable picker (“Terminal font”) opens with its field focused: typing keeps only the rows that match, with no match it says “No matches”, and the chosen face is drawn on the button. The list is the picker's own, scrolls inside the screen, and its rows keep the Settings control height.",
+      "Every choice HUI owns is one control that names its field and its chosen value, and opens one list. The chosen row is marked, the arrows move the highlight, Enter chooses the highlighted row and returns to the control, and Escape closes the list without choosing and returns to the control. A searchable picker (“Terminal font”) opens with its field focused: typing keeps only the rows that match, with no match it says “No matches”, and the chosen face is drawn on the control. The list is the picker's own, scrolls inside the screen, and its rows keep the Settings control height.",
     spec: ["SPEC.md#behaviour"],
     surfaces: ["settings-page:appearance"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],
