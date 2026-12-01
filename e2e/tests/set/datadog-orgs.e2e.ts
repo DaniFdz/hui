@@ -52,15 +52,17 @@ test("Add org offers pup's sites with the default preselected, refuses an org al
 
   // The dialog preselects the default site, lists the other public ones, and adds a required Host for Other host….
   let dialog = await addOrg(screen, page, "");
-  const site = dialog.getByLabel("Site", { exact: true });
-  await expect(site).toHaveValue(SITE);
-  await expect(screen.getByRole("option", { name: `${SITE} (default)`, selected: true })).toHaveCount(1);
-  await expect(screen.getByRole("option", { name: "app.datadoghq.eu" })).toHaveCount(1);
-  await expect(screen.getByRole("option", { name: "app.datad0g.com" })).toHaveCount(1);
+  const site = dialog.getByRole("button", { name: /^Site: /u });
+  await expect(site).toHaveAttribute("aria-label", `Site: ${SITE} (default)`);
+  await site.tap();
+  await expect(dialog.getByRole("option", { name: `${SITE} (default)`, exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("option", { name: "app.datadoghq.eu", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: "app.datad0g.com", exact: true })).toBeVisible();
   await expect(dialog.getByLabel("Host", { exact: true })).toHaveCount(0);
-  await site.selectOption({ value: "other" });
+  await dialog.getByRole("option", { name: "Other host…", exact: true }).tap();
   await expect(dialog.getByLabel("Host", { exact: true })).toHaveAttribute("required");
-  await site.selectOption({ value: SITE });
+  await site.tap();
+  await dialog.getByRole("option", { name: `${SITE} (default)`, exact: true }).tap();
   await expect(dialog.getByLabel("Host", { exact: true })).toHaveCount(0);
   // pup already has logins for this site, and the dialog says so beside its name suggestions.
   await expect(dialog.getByText(/pup already has logins for this site; pick one from the suggestions\.$/u)).toBeVisible();
