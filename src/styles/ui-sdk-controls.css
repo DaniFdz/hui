@@ -425,3 +425,27 @@ hui-color-field ui-color-picker-slider-thumb:focus-visible {
     inset-block: calc(50% - 6px);
   }
 }
+
+/* The tooltip provider (src/components/ui-sdk/tooltip.ts), above the overlay floor: the library shows and places
+ * `ui-tooltip-content` in the top layer, and the card inside it stays the box `styles/openclaw-shell.css` draws. So the
+ * content element is the one box HUI has to take away. The library resets the browser's own popover box in a cascade
+ * layer, which these unlayered rules always win, and it leaves the width at `auto`, which would be the shrink-to-fit
+ * width of wherever the library had last put it — so the content takes the card's own width instead. */
+ui-tooltip ui-tooltip-content {
+  width: max-content;
+  max-width: min(560px, calc(100vw - 24px));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  /* The card never takes a pointer: a tip describes what is under it, and a press over it belongs to the page. */
+  pointer-events: none;
+}
+
+/* The card keeps every `.hui-tooltip` rule — padding, border, radius, paint, type — and gives up only the two that placed
+ * it itself: the library now places the content element around it. */
+ui-tooltip ui-tooltip-content > .hui-tooltip {
+  position: static;
+  z-index: auto;
+}

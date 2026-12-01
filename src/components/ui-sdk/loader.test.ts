@@ -19,25 +19,60 @@
  * `afterEach` gives back what a test changed: the loader's own entries, an empty cache and the globals, so no test
  * inherits another's floor, substitute or started download, whatever order they run in. Nothing resets the module
  * registry.
+ *
+ * The overlay entries carry a floor of their own — the Popover API — so the stubs come in two halves: one test stands
+ * above both floors, one above the control floor alone and one above the overlay floor alone, and the real checks have to
+ * agree with each in turn. That is how "an overlay never downloads below its own floor, and never stops a control from
+ * upgrading on its" is proven, rather than assumed from the same stub answering both.
  */
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vitest";
 
-import { ENTRIES, loadColorPicker, loadDateInput, loadDatePicker, loadSlider, loadTimeInput, pendingDownloads, shareDownload, type UiSdkEntry } from "./loader.ts";
-import { supportsUiSdkControls } from "./support.ts";
+import {
+  ENTRIES,
+  loadColorPicker,
+  loadDateInput,
+  loadDatePicker,
+  loadDialog,
+  loadDrawer,
+  loadMenu,
+  loadPopover,
+  loadSlider,
+  loadTimeInput,
+  loadTooltip,
+  pendingDownloads,
+  shareDownload,
+  type UiSdkEntry,
+} from "./loader.ts";
+import { supportsUiSdkControls, supportsUiSdkOverlays } from "./support.ts";
 
 /**
- * Every entry the loader offers, with the loader that downloads it. The date and time inputs share one module but not one
- * registration, so they are two entries: a page that only draws a date never downloads the time input's definitions.
+ * Every control entry the loader offers, with the loader that downloads it. The date and time inputs share one module but
+ * not one registration, so they are two entries: a page that only draws a date never downloads the time input's
+ * definitions.
  */
-const LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[] = [
+const CONTROL_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[] = [
   ["date-input", loadDateInput],
   ["date-picker", loadDatePicker],
   ["time-input", loadTimeInput],
   ["color-picker", loadColorPicker],
   ["slider", loadSlider],
 ];
+/**
+ * Every overlay entry: the tooltip today, and the dialog, drawer, menu and popover the surfaces migrating next will ask
+ * for. Their fallback is HUI's own top-layer card, so they gate on the Popover API floor, never on the controls'.
+ */
+const OVERLAY_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[] = [
+  ["dialog", loadDialog],
+  ["drawer", loadDrawer],
+  ["menu", loadMenu],
+  ["popover", loadPopover],
+  ["tooltip", loadTooltip],
+];
+const LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[] = [...CONTROL_LOADERS, ...OVERLAY_LOADERS];
 const ENTRIES_NAMED = LOADERS.map(([entry]) => entry);
+const CONTROL_NAMES = CONTROL_LOADERS.map(([entry]) => entry);
+const OVERLAY_NAMES = OVERLAY_LOADERS.map(([entry]) => entry);
 
 /** The entries as the loader defines them, read before any test replaces one. */
 const shipped: Record<UiSdkEntry, () => Promise<unknown>> = { ...ENTRIES };
@@ -72,18 +107,31 @@ function substitute(...entries: UiSdkEntry[]): void {
   }
 }
 
-/** The platform `support.ts` asks for, which Node does not have: form-associated custom elements and `:has()`. */
-function aboveTheFloor(): void {
-  vi.stubGlobal("HTMLElement", class {});
+/**
+ * The platform `support.ts` asks for, which Node does not have: form-associated custom elements and `:has()`, and — for
+ * the overlay entries — `showPopover` and `togglePopover` on the element. A floor left out is a browser below it, so one
+ * helper proves both floors and each of them alone.
+ */
+function stubPlatform({ controls = true, popovers = true }: { controls?: boolean; popovers?: boolean } = {}): void {
+  vi.stubGlobal("HTMLElement", popovers
+    ? class { showPopover(): void {} togglePopover(): boolean { return false; } }
+    : class {});
+  if (!controls) return;
   vi.stubGlobal("ElementInternals", class { setFormValue(): void {} });
   // The one selector `support.ts` probes, so this stub is the floor check's own question answered "yes".
   vi.stubGlobal("CSS", { supports: (condition: string) => condition === "selector(:has(*))" });
+}
+
+/** The platform every entry asks for: the controls' floor and the overlays' floor together. */
+function aboveTheFloor(): void {
+  stubPlatform();
 }
 
 test("a browser below the floor downloads no entry, and its controls resolve without a module", async () => {
   // The real check, never a stub of it: Node has no form-associated custom elements, so this is the answer every page
   // below the floor gets, and the loader's below-floor path is the one that runs.
   assert.equal(supportsUiSdkControls(), false, "Node is below the floor by itself");
+  assert.equal(supportsUiSdkOverlays(), false, "Node is below the overlay floor too: no Popover API");
   substitute(...ENTRIES_NAMED);
   assert.deepEqual(await Promise.all(LOADERS.map(([, load]) => load())), ENTRIES_NAMED.map(() => undefined));
   // Resolving is not enough: an entry downloaded here would be ~200 kB every page below the floor still pays for.
@@ -94,6 +142,7 @@ test("two controls that upgrade together share one download, per entry", async (
   aboveTheFloor();
   // The stubs are only worth anything if the real check agrees with them, which is what puts this test above the floor.
   assert.equal(supportsUiSdkControls(), true, "the real floor check answers true above the stubs");
+  assert.equal(supportsUiSdkOverlays(), true, "the real overlay check answers true above its stubs too");
   substitute(...ENTRIES_NAMED);
 
   const downloads: unknown[] = [];
@@ -134,4 +183,31 @@ test("a failed download is forgotten, so the next control asks again", async () 
   assert.deepEqual(attempts, ["fail", "retry"]);
   // A download that worked is kept: every later control waits on it instead of importing again.
   assert.equal(shareDownload(downloads, "slider", async () => "again"), retried, "a finished download is reused");
+});
+
+test("an overlay entry downloads once for two callers, above the Popover API floor alone", async () => {
+  // The overlay floor, and only that one: this browser never upgrades a control.
+  stubPlatform({ controls: false });
+  assert.equal(supportsUiSdkOverlays(), true, "the real overlay check answers true above its own stubs");
+  assert.equal(supportsUiSdkControls(), false, "and says nothing about the control floor, which this browser is below");
+  substitute(...ENTRIES_NAMED);
+
+  const first = loadTooltip();
+  assert.equal(loadTooltip(), first, "the second caller waits on the first caller's download");
+  assert.deepEqual(await first, { entry: "tooltip" }, "the caller gets what the entry's download returned");
+  assert.deepEqual(calls, ["tooltip"], "one download for two callers");
+});
+
+test("a browser below the overlay floor downloads no overlay entry, while the control floor still admits a control", async () => {
+  // Every control stub the first test stands on, and no Popover API: the two floors are proven apart, not together.
+  stubPlatform({ popovers: false });
+  assert.equal(supportsUiSdkControls(), true, "the real control check answers true above its stubs");
+  assert.equal(supportsUiSdkOverlays(), false, "the real overlay check answers false without the Popover API");
+  substitute(...ENTRIES_NAMED);
+
+  assert.deepEqual(await Promise.all(OVERLAY_LOADERS.map(([, load]) => load())), OVERLAY_NAMES.map(() => undefined));
+  assert.deepEqual(calls, [], "no overlay entry is downloaded below the overlay floor");
+
+  for (const [entry, load] of CONTROL_LOADERS) assert.deepEqual(await load(), { entry }, `the ${entry} control still upgrades`);
+  assert.deepEqual(calls.toSorted(), [...CONTROL_NAMES].sort(), "the control floor still admits every control");
 });
