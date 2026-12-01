@@ -470,3 +470,13 @@ hui-session-multiplexer {
 .jira-link__key { color: var(--jira-link-color); font: 600 12px var(--mono); white-space: nowrap; }
 .jira-link__summary { overflow: hidden; color: var(--text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .jira-link__meta { grid-column: 2; color: var(--muted); font-size: 11.5px; }
+
+/* The dialog wrapper, above the SDK's overlay floor: `<hui-dialog>` draws one of two boxes and owns no box itself —
+ * the native `<dialog>` below the floor, the SDK's `<ui-dialog-content>` above it, both carrying the caller's
+ * `.hui-modal-dialog` class. `ui-dialog` is the library's `display: contents` root that owns that content. */
+hui-dialog, ui-dialog { display: contents; }
+/* The SDK's box is a top-layer popover rather than a `<dialog>`: the library's reset takes it out of the user agent's
+ * centring, so the placement `.hui-modal-dialog` expects is put back, and an unopened box stays hidden — before the
+ * entry upgrades it, and while it is closed. `::backdrop` above is the top layer's own, which a popover has too. */
+ui-dialog-content.hui-modal-dialog { position: fixed; inset: 0; margin: auto; }
+ui-dialog-content.hui-modal-dialog:not([data-open]) { display: none; }
