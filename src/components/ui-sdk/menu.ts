@@ -638,7 +638,11 @@ export class HuiMenuItem extends LitElement {
   declare checked: boolean;
 
   /** The row this host's children live in, the shape it was made for, and the attributes this wrote onto it. */
-  #inner: { shape: string; row: MenuRow; names: readonly string[] } | undefined;  readonly #children: Relocation;
+  #inner: { shape: string; row: MenuRow; names: readonly string[] } | undefined;
+  /** The view's own data- attributes, read before this takes them off the host: one row answers to one test id, and a
+   * re-render still mirrors the ones the first pass read. */
+  #data: readonly (readonly [string, string])[] | undefined;
+  readonly #children: Relocation;
 
   constructor() {
     super();
@@ -668,7 +672,14 @@ export class HuiMenuItem extends LitElement {
     // Above the floor a row that opens a panel keeps its attributes on the row the operator sees, which is what the
     // library reads its entry's name, state and class from; below it they are the item's own.
     const surface = row.trigger ?? row.root;
-    const mirrored = mirroredItem(this, kind);
+    const source = mirroredItem(this, kind);
+    this.#data ??= this.getAttributeNames()
+      .filter((name) => name.startsWith("data-"))
+      .map((name) => [name, this.getAttribute(name) ?? ""] as const);
+    const mirrored = {
+      ...source,
+      attributes: [...source.attributes, ...this.#data.filter(([name]) => !source.attributes.some(([kept]) => kept === name))],
+    };
     const names = mirrored.attributes.map(([name]) => name);
     // The library's item carries its own `role`, `tabindex` and `data-slot`; only what this wrote is this one's to remove.
     for (const name of inner.names) {
