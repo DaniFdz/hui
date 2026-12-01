@@ -18,6 +18,8 @@ test("New Session starts a session that answers its first message", { tags: ["SE
   await expect(transcript.getByText("Hello from New Session")).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+  // A phone keeps the sidebar in its drawer: open it before reading the row it holds.
+  await hui.sessionList();
   await expect(screen.getByRole("link", { name: /, status idle, tool durable, stage investigation$/u })).toHaveCount(1);
 });
 
