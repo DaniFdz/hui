@@ -71,7 +71,7 @@ const cases: UseCase[] = [
   {
     id: "SET-007",
     title: "Choose an accent colour",
-    behaviour: "Accent offers preset swatches, a custom colour picker and “Theme default”; the chosen colour recolours buttons and highlights over any theme (focus rings are SET-083), “Current accent” names it, and the device keeps it. Switching theme keeps the chosen accent, “Theme default” restores the theme's own, and a colour too faint for the mode is darkened or lightened just enough to stay readable.",
+    behaviour: "Accent offers preset swatches, a custom swatch (“Custom accent color”) and “Theme default”; the custom swatch opens a colour picker dialog with a hex field (“Custom accent color value”), Enter keeps the typed colour, and Escape closes the picker and returns the focus to the swatch. The chosen colour recolours buttons and highlights over any theme (focus rings are SET-083), “Current accent” names it (“Custom color” for a picked colour), and the device keeps it. Switching theme keeps the chosen accent, “Theme default” restores the theme's own, and a colour too faint for the mode is darkened or lightened just enough to stay readable.",
     spec: ["SPEC.md#behaviour", "docs/api.md#hui-owned-presentation-state"],
     surfaces: ["appearance:accent"],
     web: "required",
@@ -727,7 +727,7 @@ const cases: UseCase[] = [
   {
     id: "SET-067",
     title: "Schedule a prompt as an automation task",
-    behaviour: "Settings → Automation and the Automations page have a task form taking a name, an existing session, a prompt, a schedule (cron with timezone, a repeat interval or once at a time) and a timeout, defaulting to a cron expression in the browser's zone and 900 seconds; “Create task” adds it to Tasks with its schedule and next run, kept after a reload, and the form clears back to its defaults. Schedules read as “Cron <expression> (<zone>)”, in words such as “Every 15 minutes”, or as “Once at <time>”. A missing field, invalid schedule, timeout outside 10 to 86400 or gateway rejection shows why under the form (such as “Name the task.”) with the typed input kept and nothing created; the Scheduler section shows the next wake and how many runs are in flight.",
+    behaviour: "Settings → Automation and the Automations page have a task form taking a name, an existing session, a prompt, a schedule and a timeout, defaulting to a cron expression in the browser's zone and 900 seconds; the Schedule select switches between “Cron expression”, “Repeat interval” and “Once”, and “Once” reveals a “Run once at” date and time field whose month, day, year, hour, minute and AM/PM are separate segments a keyboard operator fills in place. “Create task” adds it to Tasks with its schedule and next run, kept after a reload, and the form clears back to its defaults. Schedules read as “Cron <expression> (<zone>)”, in words such as “Every 15 minutes”, or as “Once at <time>”. A missing field, invalid schedule, timeout outside 10 to 86400 or gateway rejection shows why under the form (such as “Name the task.”) with the typed input kept and nothing created; the Scheduler section shows the next wake and how many runs are in flight.",
     spec: ["docs/api.md#get-__huiautomation", "docs/api.md#post-__huiautomationtasks", "SPEC.md#behaviour"],
     surfaces: ["settings-page:automation", "route:GET /__hui/automation", "route:POST /__hui/automation/tasks", "page:cron"],
     web: "required",
