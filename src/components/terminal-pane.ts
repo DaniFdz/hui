@@ -525,7 +525,7 @@ export class TerminalPane extends HuiElement {
         if (event.detail.item.getAttribute("value") === "end") queueMicrotask(() => void this.end());
       }}>
         <button slot="trigger" type="button" class="btn btn--ghost btn--icon" aria-label="Terminal actions" data-hui-tooltip="Terminal actions" ?disabled=${this.busy}>${icons.moreHorizontal}</button>
-        <hui-menu-item value="end">End terminal</hui-menu-item>
+        <hui-menu-item value="end"><span class="session-menu__text">End terminal</span></hui-menu-item>
       </hui-menu>
     </div>
     ${this.error ? html`<div class="hui-terminal-error" role="alert">${this.error}</div>` : nothing}
