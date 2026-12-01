@@ -15,7 +15,7 @@ test("Settings → Model saves the bot's model, thinking level and utility model
   await hui.open(`/bots/${bot.id}`);
   const panel = await panelOverview(screen, "Chooser");
   const before = await stored();
-  await hui.picker(screen, { prefix: "Model" }).tap();
+  await screen.getByRole("button", /^Model/u).tap();
   await expect(panel.getByLabel("Settings")).toBeVisible();
   await expect(panel.getByText("Applies from its next turn")).toBeVisible();
 
@@ -58,7 +58,7 @@ test("Settings → Model saves the bot's model, thinking level and utility model
   await expect.poll(async () => (await stored()).memoryModel).toBe(OPUS);
 
   await screen.getByRole("button", "Back to Chooser").tap();
-  const modelSetup = hui.picker(screen, { prefix: "Model " });
+  const modelSetup = screen.getByRole("button", /^Model /u);
   await expect(modelSetup).toHaveText(/Gateway default/u);
   await expect(modelSetup).toBeFocused();
 });
