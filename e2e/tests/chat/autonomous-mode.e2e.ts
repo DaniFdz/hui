@@ -31,11 +31,11 @@ test("Autonomous is chosen in the thinking picker, stays with the session, and r
   const chief = (await hui.api<Bots>("GET", "/__hui/bots")).bots.find((bot) => bot.name === "Chief of Staff")!;
   const { id } = await hui.createSession({ title: "Autonomy plan" });
   await hui.open(`/sessions/${id}`);
-  await hui.picker(screen, { prefix: "Thinking: " }).tap();
+  await screen.getByLabel(/^Thinking: /u).tap();
   await screen.getByLabel("Autonomy").getByText("Autonomous").tap();
-  await expect(hui.picker(screen, "Thinking: high, autonomous")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: high, autonomous")).toBeVisible();
   await hui.reload();
-  await expect(hui.picker(screen, "Thinking: high, autonomous")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: high, autonomous")).toBeVisible();
 
   await screen.getByLabel("Message").fill(`${call("show_widget", { title: "Plan: the thinking picker", widget_code: PLAN })} ${say(PLAN_QUESTION)}`);
   await screen.getByRole("button", "Send message").tap();
@@ -59,27 +59,27 @@ test("Autonomous is chosen in the thinking picker, stays with the session, and r
   await expect(screen.getByTestId("transcript").getByText(/Autonomous session "Autonomy plan"/u)).toHaveCount(0);
 
   await hui.open(`/sessions/${id}`);
-  await hui.picker(screen, "Thinking: high, autonomous").tap();
+  await screen.getByLabel("Thinking: high, autonomous").tap();
   await screen.getByLabel("Autonomy").getByText("Supervised").tap();
-  await expect(hui.picker(screen, "Thinking: high")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: high")).toBeVisible();
 });
 
 test("New Session starts a session on Supervised each time", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Start on Autonomous");
-  await hui.picker(screen, { prefix: "Thinking: " }).tap();
+  await screen.getByLabel(/^Thinking: /u).tap();
   await screen.getByLabel("Autonomy").getByText("Autonomous").tap();
-  await expect(hui.picker(screen, { prefix: "Thinking: .+, autonomous$" })).toBeVisible();
+  await expect(screen.getByLabel(/^Thinking: .+, autonomous$/u)).toBeVisible();
   await screen.getByRole("button", "Start session").tap();
 
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
-  await expect(hui.picker(screen, { prefix: "Thinking: .+, autonomous$" })).toBeVisible();
+  await expect(screen.getByLabel(/^Thinking: .+, autonomous$/u)).toBeVisible();
 
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Back on Supervised");
-  await hui.picker(screen, { prefix: "Thinking: " }).tap();
+  await screen.getByLabel(/^Thinking: /u).tap();
   await expect(screen.getByLabel("Autonomy").getByText("Supervised")).toHaveAttribute("aria-checked", "true");
 });
 
@@ -87,11 +87,11 @@ test("Autonomous mode reaches a session on a worker, and stays with it", { tags:
   const worker = await hui.addWorker("autonomy-box");
   const { session } = await hui.api<{ session: { id: string } }>("POST", "/__hui/sessions", { cwd: worker.home, title: "Worker autonomy", worker: worker.id });
   await hui.open(`/sessions/${session.id}`);
-  await hui.picker(screen, { prefix: "Thinking: " }).tap();
+  await screen.getByLabel(/^Thinking: /u).tap();
   await screen.getByLabel("Autonomy").getByText("Autonomous").tap();
-  await expect(hui.picker(screen, { prefix: "Thinking: .+, autonomous$" })).toBeVisible({ timeout: 60_000 });
+  await expect(screen.getByLabel(/^Thinking: .+, autonomous$/u)).toBeVisible({ timeout: 60_000 });
   await hui.reload();
-  await expect(hui.picker(screen, { prefix: "Thinking: .+, autonomous$" })).toBeVisible({ timeout: 60_000 });
+  await expect(screen.getByLabel(/^Thinking: .+, autonomous$/u)).toBeVisible({ timeout: 60_000 });
 });
 
 test("a session a Chief of Staff starts runs Autonomous and its stop reaches that chief", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {

@@ -51,7 +51,7 @@ test("PI's worker holds the run while it compacts, queues what is sent meanwhile
   await expect(live).toBeVisible();
   await expect(screen.getByLabel("Session status: Running")).toBeVisible();
   await expect(screen.getByRole("button", "Stop")).toBeVisible();
-  await expect(hui.picker(screen, { prefix: "Agent activity:" })).toBeHidden();
+  await expect(screen.getByLabel(/^Agent activity:/u)).toBeHidden();
 
   await message.fill("TYPED_DURING_COMPACTION");
   await screen.getByRole("button", "Steer message; touch and hold to enqueue").tap();
@@ -92,7 +92,7 @@ test("an overflow on PI's worker compacts as Context is full, then retries the t
   await expect(full).toBeVisible();
   await expect(screen.getByLabel("Session status: Running")).toBeVisible();
   await expect(screen.getByRole("button", "Stop")).toBeVisible();
-  await expect(hui.picker(screen, { prefix: "Agent activity:" })).toBeHidden();
+  await expect(screen.getByLabel(/^Agent activity:/u)).toBeHidden();
 
   await hui.provider.release();
   await expect(marker).toBeVisible();

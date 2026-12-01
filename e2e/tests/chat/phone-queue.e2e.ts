@@ -39,7 +39,7 @@ test("the queue, Message field, composer controls and Stop stay on a 390 px scre
   inside((await queue.boundingBox())!);
   inside((await message.boundingBox())!);
   inside((await screen.getByRole("button", "Stop").boundingBox())!);
-  for (const control of [screen.getByLabel("Add attachment").first(), hui.picker(screen, { prefix: "Model: " }), hui.picker(screen, { prefix: "Thinking: " })]) {
+  for (const control of [screen.getByLabel("Add attachment").first(), screen.getByLabel(/^Model: /u), screen.getByLabel(/^Thinking: /u)]) {
     await expect(control).toBeVisible();
     inside((await control.boundingBox())!);
   }

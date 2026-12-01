@@ -203,14 +203,14 @@ test("a routed spawn uses its model and thinking; invalid routes create no child
   const child = screen.getByLabel(/^Routed worker, status idle,/u);
   await expect(child).toBeVisible();
   await expect(sessions).toHaveCount(2);
-  await expect(hui.picker(screen, "Model: HUI SDK Fixture")).toBeVisible();
+  await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true })).toBeVisible();
   await child.tap();
-  await expect(hui.picker(screen, "Model: HUI Route Fixture")).toBeVisible();
-  await expect(hui.picker(screen, "Thinking: low")).toBeVisible();
+  await expect(screen.getByLabel("Model: HUI Route Fixture", { exact: true })).toBeVisible();
+  await expect(screen.getByLabel("Thinking: low", { exact: true })).toBeVisible();
   await expect(transcript.getByText("Subagent child result: the fixture contract is working.", { exact: true, visible: true })).toBeVisible();
   await screen.getByLabel(/^Route parent, status idle,/u).tap();
-  await expect(hui.picker(screen, "Model: HUI SDK Fixture")).toBeVisible();
-  await expect(hui.picker(screen, "Thinking: high")).toBeVisible();
+  await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true })).toBeVisible();
+  await expect(screen.getByLabel("Thinking: high", { exact: true })).toBeVisible();
 });
 
 test("a route without a model runs its child on the caller's model and thinking", { tags: ["SET-079"] }, async ({ screen, hui }) => {

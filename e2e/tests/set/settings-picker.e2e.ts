@@ -22,7 +22,7 @@ test("HUI's picker opens as one list, chooses with the keyboard and searches, an
   const geist = hui.picker(screen, { prefix: "Interface font: " });
   await expect(geist).toBeVisible();
   await expect(geist).toBeFocused();
-  await expect(hui.picker(screen, { prefix: "Interface font: Geist$" })).toHaveCount(1);
+  await expect(hui.picker(screen, { prefix: "Interface font: Geist" })).toHaveCount(1);
 
   // Escape closes without choosing, and leaves the button as it was.
   await geist.focus();

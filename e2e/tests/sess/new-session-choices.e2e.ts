@@ -11,27 +11,27 @@ test("the model, effort and speed chosen on New Session are what the session sta
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Run on Opus");
-  const effort = hui.picker(screen, { prefix: "Thinking: " });
+  const effort = screen.getByLabel(/^Thinking: /u);
   await effort.tap();
   await expect(screen.getByLabel("Thinking effort")).toBeVisible();
   await expect(screen.getByLabel("Speed")).toBeHidden();
   await effort.tap();
   await expect(screen.getByLabel("Thinking effort")).toBeHidden();
-  await hui.picker(screen, "Model: HUI SDK Fixture").tap();
+  await screen.getByLabel("Model: HUI SDK Fixture").tap();
   await screen.getByLabel("Search models").fill("opus");
   await expect(options.getByText("HUI SDK Fixture")).toBeHidden();
   await options.getByText("Opus fixture").tap();
-  await expect(hui.picker(screen, "Model: Opus fixture")).toBeVisible();
+  await expect(screen.getByLabel("Model: Opus fixture")).toBeVisible();
 
   await effort.tap();
   await screen.getByLabel("Thinking effort").fill("0");
   await screen.getByLabel("Speed").getByText("Fast").tap();
-  await expect(hui.picker(screen, "Thinking: low, fast")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: low, fast")).toBeVisible();
   await screen.getByRole("button", "Start session").tap();
 
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
-  await expect(hui.picker(screen, "Model: Opus fixture")).toBeVisible();
-  await expect(hui.picker(screen, "Thinking: low, fast")).toBeVisible();
+  await expect(screen.getByLabel("Model: Opus fixture")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: low, fast")).toBeVisible();
   const sessions = (await hui.api<Listed>("GET", "/__hui/sessions")).groups.flatMap((group) => group.sessions);
   expect(sessions.find((session) => session.title === "Run on Opus")?.model).toBe("hui-e2e/anthropic/claude-opus-5-5");
 });

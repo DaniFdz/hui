@@ -99,7 +99,7 @@ test("a long title and its metadata shorten to one line with the full title in t
   await expect(phonePane).toHaveCount(1);
   // The address focuses the pane already showing the worker, its second view here, instead of repeating it in the
   // first: the panel selector names the second pane.
-  await expect(hui.picker(phonePane, { prefix: "Active panel: 2 · Chat · Worker chat$" })).toBeVisible();
+  await expect(hui.picker(phonePane, { prefix: "Active panel: 2 · Chat · Worker chat" })).toBeVisible();
   const phoneHeader = phonePane.getByTestId("chat-header");
   for (const control of [phonePane.getByRole("button", "Continue without a prompt"),
     phonePane.getByRole("button", "Close session pane"), hui.picker(phonePane, { prefix: "Active panel:" })]) {

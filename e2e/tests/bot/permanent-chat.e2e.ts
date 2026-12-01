@@ -30,11 +30,11 @@ test("a bot's chat lists and runs /clear and offers Rewind to here, while it nev
   await expect(screen.getByText("Bot cost")).toBeVisible();
   await expect(screen.getByText("Compact now")).toHaveCount(0);
 
-  await hui.picker(screen, { prefix: "Model: " }).tap();
+  await screen.getByLabel(/^Model: /u).tap();
   await screen.getByLabel("Search models").fill("opus");
   await screen.getByLabel("Model", { exact: true }).getByText("Opus fixture").tap();
-  await expect(hui.picker(screen, "Model: Opus fixture")).toBeVisible();
-  await hui.picker(screen, { prefix: "Thinking: " }).tap();
+  await expect(screen.getByLabel("Model: Opus fixture")).toBeVisible();
+  await screen.getByLabel(/^Thinking: /u).tap();
   await screen.getByLabel("Thinking effort").fill("0");
-  await expect(hui.picker(screen, "Thinking: low")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: low")).toBeVisible();
 });

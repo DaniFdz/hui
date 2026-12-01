@@ -94,7 +94,7 @@ test("a chief's session follows its group's New session defaults", { tags: ["BOT
 
     await hui.open("/");
     await hui.sessionList();
-    await expect(hui.picker(screen, { prefix: "Agent on group defaults, status" })).toBeVisible();
+    await expect(screen.getByLabel(/^Agent on group defaults, status/u)).toBeVisible();
     await hui.open(`/sessions/${created!.id}`);
     await expect(screen.getByTestId("transcript").getByText("Work in the group's checkout.")).toBeVisible();
   } finally {
