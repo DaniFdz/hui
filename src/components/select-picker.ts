@@ -207,11 +207,6 @@ export class SelectPicker<
   private async upgrade() {
     if (!this.connected || this.starting || this.upgraded) return;
     this.starting = true;
-    const hadFocus = this.matches(":focus-within");
-    // A picker that arrives on screen as the operator presses it has its fallback menu open under the pointer: the swap
-    // must hand that open state to the library, or the list they just opened disappears with the button.
-    const wasOpen = this.mode !== "closed";
-    if (wasOpen) this.closeMenu(true);
     try {
       await loadSelect();
     } catch {
@@ -221,6 +216,11 @@ export class SelectPicker<
       this.starting = false;
     }
     if (!this.connected) return;
+    // Read at the swap, not when the download started: an operator can press the fallback while the entry is still on its
+    // way (a slow link), and the list they opened under the pointer must not disappear with the button.
+    const hadFocus = this.matches(":focus-within");
+    const wasOpen = this.mode !== "closed";
+    if (wasOpen) this.closeMenu(true);
     this.upgraded = true;
     void this.updateComplete.then(() => {
       if (wasOpen) void this.querySelector<UiSelectRoot>("ui-select")?.api?.open?.();
