@@ -29,8 +29,7 @@ export type UiSdkEntry =
   | "dialog"
   | "drawer"
   | "menu"
-  | "popover"
-  | "tooltip";
+  | "popover";
 
 /**
  * The registry of the entries: each is a function of no arguments that downloads it.
@@ -51,7 +50,6 @@ export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
   drawer: () => import("@ui-sdk/web/drawer"),
   menu: () => import("@ui-sdk/web/menu"),
   popover: () => import("@ui-sdk/web/popover"),
-  tooltip: () => import("@ui-sdk/web/tooltip"),
 };
 
 /**
@@ -142,14 +140,6 @@ export function loadMenu(): Promise<unknown> {
 /** Registers `<ui-popover>` and the parts it needs. */
 export function loadPopover(): Promise<unknown> {
   return start("popover", supportsUiSdkOverlays);
-}
-
-/**
- * Registers `<ui-tooltip>` and the parts HUI draws — the trigger, the content and its arrow — and resolves the
- * `createTooltipController` HUI drives one shared provider with.
- */
-export function loadTooltip(): Promise<unknown> {
-  return start("tooltip", supportsUiSdkOverlays);
 }
 
 /** Registers `<ui-tabs>` and its parts: the list, a tab, its icon and the panel. */

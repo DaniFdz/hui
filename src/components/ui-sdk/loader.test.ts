@@ -40,7 +40,6 @@ import {
   loadSlider,
   loadTabs,
   loadTimeInput,
-  loadTooltip,
   loadTree,
   pendingDownloads,
   shareDownload,
@@ -63,15 +62,14 @@ const CONTROL_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[
   ["tree", loadTree],
 ];
 /**
- * Every overlay entry: the tooltip today, and the dialog, drawer, menu and popover the surfaces migrating next will ask
- * for. Their fallback is HUI's own top-layer card, so they gate on the Popover API floor, never on the controls'.
+ * Every overlay entry: the dialogs, the drawer and the menus HUI draws, and the popover the Run-status panel may move
+ * to. Their fallback is HUI's own markup, so they gate on the Popover API floor, never on the controls'.
  */
 const OVERLAY_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[] = [
   ["dialog", loadDialog],
   ["drawer", loadDrawer],
   ["menu", loadMenu],
   ["popover", loadPopover],
-  ["tooltip", loadTooltip],
 ];
 const LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[] = [...CONTROL_LOADERS, ...OVERLAY_LOADERS];
 const ENTRIES_NAMED = LOADERS.map(([entry]) => entry);
@@ -196,10 +194,10 @@ test("an overlay entry downloads once for two callers, above the Popover API flo
   assert.equal(supportsUiSdkControls(), false, "and says nothing about the control floor, which this browser is below");
   substitute(...ENTRIES_NAMED);
 
-  const first = loadTooltip();
-  assert.equal(loadTooltip(), first, "the second caller waits on the first caller's download");
-  assert.deepEqual(await first, { entry: "tooltip" }, "the caller gets what the entry's download returned");
-  assert.deepEqual(calls, ["tooltip"], "one download for two callers");
+  const first = loadMenu();
+  assert.equal(loadMenu(), first, "the second caller waits on the first caller's download");
+  assert.deepEqual(await first, { entry: "menu" }, "the caller gets what the entry's download returned");
+  assert.deepEqual(calls, ["menu"], "one download for two callers");
 });
 
 test("a browser below the overlay floor downloads no overlay entry, while the control floor still admits a control", async () => {
