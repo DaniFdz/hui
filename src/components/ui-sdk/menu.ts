@@ -1009,6 +1009,10 @@ export class HuiMenu extends LitElement {
 
   #heard(event: Event, kind: MenuKind): void {
     if (event.target === this || kind !== this.#transport.kind) return;
+    // A checkbox row reports the same choice twice — its action and its new state — and one tap would toggle the view's
+    // filter on and off again. The state is the one that carries what the row is now.
+    const target = event.target as Element | null;
+    if (event.type === "action" && (target?.localName === "ui-menu-checkbox-item" || target?.localName === "ui-menu-radio-item")) return;
     const detail = (event as CustomEvent<{ value?: unknown; item?: { value?: string } }>).detail ?? {};
     const signal = this.#transport.heard(event.type, detail);
     event.stopPropagation();
