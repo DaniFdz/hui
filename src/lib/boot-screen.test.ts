@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { test } from "vitest";
-import { BOOT_LOOK_KEY, bootFailureMessage, nextBootLook } from "./boot-screen.ts";
+import { test, vi } from "vitest";
+import { BOOT_LOOK_KEY, bootFailureMessage, nextBootLook, rememberBootLook } from "./boot-screen.ts";
 
 test("a chunk that did not download reads as a connection problem", () => {
   assert.equal(bootFailureMessage(new TypeError("Failed to fetch dynamically imported module: https://hui/assets/hui-app.js")), "HUI could not load over this connection.");
@@ -28,6 +28,74 @@ test("the boot screen remembers each mode's colours and the preference, and drop
   assert.deepEqual(nextBootLook(first, "system", "light", light), { preference: "system", light, dark });
   assert.deepEqual(nextBootLook({ dark: { bg: 3 }, light: "x" }, "light", "light", light), { preference: "light", light });
   assert.deepEqual(nextBootLook(null, "dark", "dark", { ...dark, bg: "" }), { preference: "dark" });
+});
+
+const DARK_TOKENS = { "--bg": "#1e1e2e", "--text-strong": "#cdd6f4", "--muted": "#a6adc8", "--accent": "#a78bfa" };
+const LIGHT_TOKENS = { "--bg": "#eff1f5", "--text-strong": "#4c4f69", "--muted": "#6c6f85", "--accent": "#8839ef" };
+
+/**
+ * The page as `rememberBootLook` sees it, faked: a root carrying the tokens the theme put on it, a cascade resolving
+ * each `var(--token)` to what the root carries — the browser's own cascade, which no DOM double in node provides —
+ * and this device's storage. Returns the storage and the keys each write touched.
+ */
+function fakePage(mode: string | undefined, tokens: Record<string, string>, stored = new Map<string, string>(), preference = "system") {
+  const style = new Map(Object.entries(tokens));
+  const writes: string[] = [];
+  vi.stubGlobal("document", {
+    documentElement: {
+      dataset: { themeMode: mode, themePreference: preference },
+      style: {
+        setProperty: (name: string, value: string) => { style.set(name, value); },
+        removeProperty: (name: string) => style.delete(name),
+      },
+      append: () => {},
+    },
+    // The probe is a hidden span the helper reads and takes back out: only its colour matters here.
+    createElement: () => ({ hidden: false, style: { color: "" }, remove: () => {} }),
+  });
+  vi.stubGlobal("getComputedStyle", (probe: { style: { color: string } }) => {
+    const token = /^var\((--[\w-]+)\)$/u.exec(probe.style.color)?.[1];
+    return { color: token === undefined ? probe.style.color : style.get(token) ?? "" };
+  });
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { writes.push(key); stored.set(key, value); },
+  });
+  return { stored, writes };
+}
+
+test("an appearance change remembers this page's colours for the boot screen, under its mode and preference", () => {
+  const look = (stored: Map<string, string>) => JSON.parse(stored.get(BOOT_LOOK_KEY) ?? "null") as unknown;
+  const dark = { bg: "#1e1e2e", text: "#cdd6f4", muted: "#a6adc8", accent: "#a78bfa" };
+  const light = { bg: "#eff1f5", text: "#4c4f69", muted: "#6c6f85", accent: "#8839ef" };
+
+  // The four tokens on screen, stored under the mode the document resolved to.
+  const darkPage = fakePage("dark", DARK_TOKENS);
+  rememberBootLook();
+  assert.deepEqual(look(darkPage.stored), { preference: "system", dark });
+
+  // A mode this device stored before survives a change in the other one.
+  const bothPage = fakePage("light", LIGHT_TOKENS);
+  rememberBootLook();
+  assert.deepEqual(look(bothPage.stored), { preference: "system", light });
+  fakePage("dark", DARK_TOKENS, bothPage.stored);
+  rememberBootLook();
+  assert.deepEqual(look(bothPage.stored), { preference: "system", light, dark });
+
+  // The mode argument is this device's, and beats what the document carries.
+  const chosenPage = fakePage("dark", DARK_TOKENS, new Map(), "light");
+  rememberBootLook("dark");
+  assert.deepEqual(look(chosenPage.stored), { preference: "dark", dark });
+
+  // A mode that is neither light nor dark has no colours to remember.
+  const unresolvedPage = fakePage("system", DARK_TOKENS);
+  rememberBootLook();
+  assert.deepEqual(unresolvedPage.writes, []);
+
+  // A storage that refuses the write leaves the caller alone: the next load falls back to HUI's palette.
+  fakePage("dark", DARK_TOKENS);
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => { throw new Error("quota"); } });
+  assert.doesNotThrow(() => rememberBootLook("dark"));
 });
 
 /** Runs index.html's inline head script against a fake page. */

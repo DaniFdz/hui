@@ -75,7 +75,7 @@ async function resolveAppearance(): Promise<void> {
   rememberBootLook(appearance.themeMode);
 }
 
-// A theme changed in Settings is remembered once the page is left.
+// Settings remembers the look as the change lands; leaving the page refreshes it as a backstop.
 addEventListener("pagehide", () => rememberBootLook());
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") rememberBootLook(); });
 
