@@ -39,7 +39,7 @@ test("a goal's measured attempts draw their metric line and one row per run", { 
 
   // Every attempt is its own ordinary turn: the baseline settles the metric, then one hypothesis per run. The pill's own
   // name carries how many runs the log holds before the panel is opened again.
-  await message.fill(record({ hypothesis: "measure the parser as it stands", value: 12.84, decision: "baseline", metric: { label: "latency", unit: "s", direction: "lower" } }));
+  await message.fill(record({ hypothesis: "measure the parser as it stands", value: 12.84, decision: "baseline", metric: { label: "throughput", unit: "tok/s", direction: "lower" } }));
   await send.tap();
   await expect(trigger).toHaveAccessibleName(/^Run status: Goal paused, 1 run/u, { timeout: 20_000 });
   await expect(idle).toBeVisible();
@@ -62,7 +62,7 @@ test("a goal's measured attempts draw their metric line and one row per run", { 
 
   // The metric line reads the baseline, the best settled run and the change between them.
   const opened = await openRunStatus(screen);
-  await expect.poll(() => hui.contentOf("[data-testid=\"goal-metric\"]")).toBe("latency 12.84s → 1.28s · −90.0%");
+  await expect.poll(() => hui.contentOf("[data-testid=\"goal-metric\"]")).toBe("throughput 12.84tok/s → 1.28tok/s · −90.0%");
   const table = opened.getByTestId("goal-attempts");
   await expect(table).toBeVisible();
   const rows = table.getByRole("row");
@@ -74,12 +74,13 @@ test("a goal's measured attempts draw their metric line and one row per run", { 
     "skip the parser and answer from the cache",
   ]);
   // Run, value, distance from the baseline and decision, per row: the baseline's own distance is zero, the kept run is
-  // 11.56s better, the reverted one 7.16s worse and the discarded one keeps its measurement without winning anything.
+  // 11.56tok/s better, the reverted one 7.16tok/s worse and the discarded one keeps its measurement without winning
+  // anything. The unit is five characters, so a numeric column must widen for it instead of cutting the number.
   await expect(table.getByRole("cell")).toHaveText([
-    "1", "12.84s", "0s", "baseline",
-    "2", "1.28s", "−11.56s", "kept",
-    "3", "20s", "+7.16s", "reverted",
-    "4", "0.5s", "−12.34s", "discarded",
+    "1", "12.84tok/s", "0tok/s", "baseline",
+    "2", "1.28tok/s", "−11.56tok/s", "kept",
+    "3", "20tok/s", "+7.16tok/s", "reverted",
+    "4", "0.5tok/s", "−12.34tok/s", "discarded",
   ]);
   const verdicts = ["baseline", "better", "worse", "none"];
   for (const [index, verdict] of verdicts.entries()) await expect(rows.nth(index + 1)).toHaveAttribute("data-verdict", verdict);

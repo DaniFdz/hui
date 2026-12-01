@@ -281,7 +281,8 @@ export async function recordGoalAttempt(
     }
     const at = now.toISOString();
     const appended: SessionGoalAttempt = {
-      n: (attempts.at(-1)?.n ?? 0) + 1,
+      // The highest run number the log holds, not the newest row's: a dropped newest row would otherwise repeat one.
+      n: Math.max(0, ...attempts.map((each) => each.n)) + 1,
       hypothesis,
       decision,
       at,

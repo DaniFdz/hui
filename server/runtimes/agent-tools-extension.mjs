@@ -457,7 +457,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       decision: Type.Union(["baseline", "kept", "reverted", "discarded", "running"].map((decision) => Type.Literal(decision))),
       metric: Type.Optional(Type.Object({
         label: Type.String({ minLength: 1, maxLength: 80 }),
-        unit: Type.Optional(Type.String({ maxLength: 16 })),
+        unit: Type.Optional(Type.String({ maxLength: 8 })),
         direction: Type.Union([Type.Literal("lower"), Type.Literal("higher")]),
       })),
       note: Type.Optional(Type.String({ maxLength: 200 })),

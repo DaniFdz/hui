@@ -32,6 +32,8 @@ function record(id: string, patch: Partial<SessionRecord> = {}): SessionRecord {
   return { id, title: id, group: "", cwd: "/tmp", tool: "pi", createdAt: now, updatedAt: now, ...patch };
 }
 
+const { recordGoalAttempt } = await import("./goals.ts");
+
 test("pinned sessions sort above more recent ones in their group", () => {
   const groups = groupSessions([
     record("old-pinned", { pinned: true, updatedAt: "2026-01-01T00:00:00.000Z" }),
@@ -343,6 +345,39 @@ test("a goal's metric and append-only attempts round-trip without a registry mig
   const stored = (await readRegistry()).find((session) => session.id === "attempts");
   assert.deepEqual(stored?.goal, goal, "the write every runtime update performs keeps the metric and every attempt");
   assert.equal(JSON.parse(await readFile(join(configHome, "hui", "sessions.json"), "utf8")).version, 2, "same registry version");
+});
+
+test("a goal whose stored baseline did not survive reads back unmeasured, and takes a fresh baseline", async () => {
+  await writeRegistry([record("broken-baseline")]);
+  const path = join(configHome, "hui", "sessions.json");
+  const document = JSON.parse(await readFile(path, "utf8"));
+  document.sessions[0].goal = {
+    objective: "raise decode throughput", status: "active", createdAt: goalAt, updatedAt: goalAt, continuations: 0, metric,
+    attempts: [
+      // A baseline whose value did not survive: a run that measured nothing cannot define what the goal measures.
+      { n: 1, hypothesis: "the state as found", value: "fast", decision: "baseline", at: goalAt },
+      { n: 2, hypothesis: "wider batch", value: 1_100, decision: "kept", at: goalAt },
+    ],
+  };
+  await writeFile(path, JSON.stringify(document), "utf8");
+
+  const stored = (await readRegistry()).find((session) => session.id === "broken-baseline");
+  assert.equal(stored?.goal?.objective, "raise decode throughput", "the goal itself survives a baseline that did not");
+  assert.equal(stored?.goal?.metric, undefined, "a metric no run ever settled is dropped with its attempts");
+  assert.equal(stored?.goal?.attempts, undefined);
+
+  // Keeping that pair would refuse every later call: a second baseline and every settled attempt before one are refused,
+  // so the goal could never be measured again. Without it the log takes a fresh baseline as run 1.
+  const state = { record: stored as SessionRecord };
+  const updater = async (mutate: (records: readonly SessionRecord[]) => readonly SessionRecord[]) => {
+    state.record = mutate([state.record])[0] ?? state.record;
+    return [state.record];
+  };
+  const recorded = await recordGoalAttempt("broken-baseline",
+    { decision: "baseline", hypothesis: "measure it again", value: 1_000, metric }, new Date(goalAt), updater);
+  assert.equal(recorded.status, "recorded");
+  assert.deepEqual(recorded.attempt, { n: 1, hypothesis: "measure it again", decision: "baseline", value: 1_000, at: goalAt });
+  assert.deepEqual(state.record.goal?.metric, metric);
 });
 
 test("a malformed attempt is dropped on its own, and a malformed metric takes only the attempts", async () => {

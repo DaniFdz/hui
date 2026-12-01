@@ -10196,7 +10196,8 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/SessionGoalAttempt"
-          }
+          },
+          "maxItems": 50
         }
       }
     },

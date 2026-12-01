@@ -1341,14 +1341,15 @@ type SessionGoal = {
 
 type SessionGoalMetric = {
   label: string;                 // what is measured, at most 80 characters
-  unit?: string;                 // printed right against the value, at most 16 characters: "s", "MB"
+  unit?: string;                 // printed right against the value, at most 8 characters: "s", "tok/s"
   direction: "lower" | "higher"; // which way a value improves: "lower" when less is better
 };
 
 type SessionGoalAttempt = {
   n: number;          // stable 1-based run number: 1 is the baseline, and it stays 1 when older rows are dropped
   hypothesis: string; // what the run tried, at most 200 characters
-  value?: number;     // what it measured; absent only while the run is still running
+  value?: number;     // what it measured; absent when nothing was measured: only a running attempt may leave it
+                      // out, and a running one may carry the value so far
   decision: "baseline" | "kept" | "reverted" | "discarded" | "running";
   at: string;
   note?: string;      // at most 200 characters
@@ -1590,7 +1591,7 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 | `sessions_send` | Prompt or queue a message to a visible session; `timeoutSeconds: 0` is fire-and-forget, otherwise waits up to 120 seconds for the correlated reply |
 | `subagents` | List visible spawned tasks, steer a running child, or cancel an active child |
 | `set_stage` `{ stage }` | Set the caller's own Kanban stage: `investigation`, `implementation`, `testing` or `done` (Backlog holds backlog items, never conversations, and is rejected). Refused (reported, not thrown) while an operator placement stands. See [Session stages](#session-stages) |
-| `record_goal_attempt` `{ hypothesis, value?, decision, metric?, note?, commit? }` | Append one measured attempt to the caller's own goal, and return it with the run number the log gave it. The first call is the baseline and must carry `metric` `{ label, unit?, direction: "lower" \| "higher" }`; that metric is fixed from then on. Every later call records one hypothesis with the value it measured — required on every decision except `running` — and a `decision` of `baseline`, `kept`, `reverted`, `discarded` or `running`. Refused with text naming what to correct, never thrown: no goal, a complete goal, an empty hypothesis, an unknown decision, a non-finite value, a settled attempt without a value, a second baseline, a settled attempt before the baseline, a metric on a later call, and text over its bound (hypothesis 200 characters, note 200, commit 40, metric label 80, unit 16). A paused or blocked goal still accepts attempts, and each recorded one advances the goal's `updatedAt`. Append only: nothing edits, deletes or reorders an attempt, and the log keeps the baseline plus the newest 49, numbering each run in sequence so the baseline stays run 1 |
+| `record_goal_attempt` `{ hypothesis, value?, decision, metric?, note?, commit? }` | Append one measured attempt to the caller's own goal, and return it with the run number the log gave it. The first call is the baseline and must carry `metric` `{ label, unit?, direction: "lower" \| "higher" }`; that metric is fixed from then on. Every later call records one hypothesis with the value it measured — required on every decision except `running` — and a `decision` of `baseline`, `kept`, `reverted`, `discarded` or `running`. Refused with text naming what to correct, never thrown: no goal, a complete goal, an empty hypothesis, an unknown decision, a non-finite value, a settled attempt without a value, a second baseline, a settled attempt before the baseline, a metric on a later call, and text over its bound (hypothesis 200 characters, note 200, commit 40, metric label 80, unit 8). A paused or blocked goal still accepts attempts, and each recorded one advances the goal's `updatedAt`. Append only: nothing edits, deletes or reorders an attempt, and the log keeps the baseline plus the newest 49, numbering each run in sequence so the baseline stays run 1 |
 
 The tools do not use `/__hui/` browser routes. Each PI child inherits an
 immutable HUI session id plus a process-local random bearer token for a private

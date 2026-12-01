@@ -1,9 +1,10 @@
 /**
  * A goal's measured attempts, read for the Run status goal section: the baseline every attempt is measured against, the
- * best settled one for the metric's own direction, the measurement's noise floor and one row per attempt with the
- * verdict that direction gives it. Better is a direction-aware answer, never the raw sign of a value, so a regression
- * cannot be drawn as a win; the popover's metric line and table, and the trigger's own detail, all read this one module
- * and cannot disagree about what a run measured.
+ * best settled one for the metric's own direction, and one row per attempt with the verdict that direction gives it.
+ * Better is a direction-aware answer, never the raw sign of a value, so a regression cannot be drawn as a win; the
+ * popover's metric line and table, and the trigger's own detail, all read this one module and cannot disagree about what
+ * a run measured. The noise floor and the confidence derived from it are computed here and tested, for a later surface:
+ * no current view reads them.
  */
 import type { SessionGoal } from "../api/sessions.ts";
 
@@ -30,7 +31,9 @@ export type GoalMeasure = {
   runs: number;
   /** The best value's signed change from the baseline, in percent: lower-is-better improvement reads negative. */
   changePercent: number | undefined;
-  /** How far the best is from the baseline in the metric's own units: positive is better, negative is worse. */
+  /** How far the best is from the baseline in the metric's own units: positive is better, negative is worse. The
+   * baseline is always a settled candidate, so a best can tie it or beat it but never lose to it: this is structurally
+   * at least 0, and 0 means nothing beat the baseline. */
   improvement: number | undefined;
   /** The measurement's own spread: the median absolute deviation of the settled values, once three settled. */
   noiseFloor: number | undefined;

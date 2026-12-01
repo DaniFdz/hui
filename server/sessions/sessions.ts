@@ -259,7 +259,7 @@ const GOAL_ATTEMPT_DECISION_SET = new Set<SessionGoalAttempt["decision"]>(GOAL_A
 
 /** The bounds a goal's metric and attempts are stored within. `recordGoalAttempt` refuses what a read would trim. */
 export const GOAL_ATTEMPT_LIMITS = {
-  hypothesis: 200, note: 200, commit: 40, metricLabel: 80, metricUnit: 16,
+  hypothesis: 200, note: 200, commit: 40, metricLabel: 80, metricUnit: 8,
 } as const;
 
 /** Attempts a goal keeps: the baseline plus the newest 49. A goal's history never outgrows its payload. */
@@ -319,15 +319,18 @@ function storedGoal(raw: unknown): SessionGoal | undefined {
   const continuations = typeof raw["continuations"] === "number" && Number.isInteger(raw["continuations"])
     && raw["continuations"] >= 0 ? raw["continuations"] : 0;
   const metric = storedGoalMetric(raw["metric"]);
-  // An attempt without a metric measures nothing: the metric defines the value, so both stand or fall together.
+  // An attempt without a metric measures nothing: the metric defines the value, so both stand or fall together. And a
+  // metric without a settled baseline measures nothing either: the log refuses a second baseline and every settled run
+  // before one, so keeping the pair would refuse every later call for good. The goal itself always survives.
   const attempts = metric && Array.isArray(raw["attempts"])
     ? capGoalAttempts(raw["attempts"].flatMap((each) => storedGoalAttempt(each) ?? []))
     : [];
+  const measured = attempts.some((attempt) => attempt.decision === "baseline" && Number.isFinite(attempt.value));
   return {
     objective, status, createdAt, updatedAt, continuations,
     ...(note ? { note } : {}),
-    ...(metric ? { metric } : {}),
-    ...(attempts.length ? { attempts } : {}),
+    ...(metric && measured ? { metric } : {}),
+    ...(measured ? { attempts } : {}),
   };
 }
 

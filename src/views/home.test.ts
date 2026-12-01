@@ -1876,8 +1876,8 @@ test("a goal's measured attempts draw inside the open Run status panel, and only
   assert.deepEqual(open.match(/class="chat-run-status__goal-run">(\d+)</gu)?.map((cell) => /(\d+)/u.exec(cell)?.[1]), ["1", "2", "3", "4"], "each row carries its own run number");
   assert.match(
     open,
-    /<tr data-verdict=better> <td class="chat-run-status__goal-run">2<\/td> <th scope="row" class="chat-run-status__goal-hypothesis" data-hui-tooltip=run the steps in parallel and skip the flaky suite>run the steps in parallel and skip the flaky suite<\/th> <td class="chat-run-status__goal-number">7s<\/td> <td class="chat-run-status__goal-number">−13s<\/td> <td class="chat-run-status__goal-decision">kept<\/td> <\/tr>/u,
-    "a kept run below the baseline reads better, with its own delta and its decision word",
+    /<tr data-verdict=better> <td class="chat-run-status__goal-run">2<\/td> <th scope="row" class="chat-run-status__goal-hypothesis" tabindex="0" data-hui-tooltip=run the steps in parallel and skip the flaky suite>run the steps in parallel and skip the flaky suite<\/th> <td class="chat-run-status__goal-number">7s<\/td> <td class="chat-run-status__goal-number">−13s<\/td> <td class="chat-run-status__goal-decision">kept<\/td> <\/tr>/u,
+    "a kept run below the baseline reads better, with its own delta and its decision word; the hypothesis is focusable, so its whole text is reachable without a pointer",
   );
   assert.match(open, /<tr data-verdict=worse> <td class="chat-run-status__goal-run">3<\/td>[^<]*<[^>]*>[^<]*<\/th> <td class="chat-run-status__goal-number">24s<\/td> <td class="chat-run-status__goal-number">\+4s<\/td> <td class="chat-run-status__goal-decision">reverted<\/td>/u, "a reverted run above the baseline reads worse");
   assert.match(open, /<tr data-verdict=none> <td class="chat-run-status__goal-run">4<\/td>[^<]*<[^>]*>[^<]*<\/th> <td class="chat-run-status__goal-number">—<\/td> <td class="chat-run-status__goal-number">—<\/td> <td class="chat-run-status__goal-decision">running<\/td>/u, "a run still going draws a dash instead of a number");
@@ -1926,9 +1926,24 @@ test("the goal editor reads the whole objective and keeps a refused save", async
   assert.match(editing, />Save goal</u);
   assert.match(editing, />Cancel</u);
 
+  assert.match(editing, /Saving starts the goal again with this objective and sends it as the next turn\.<\/p>/u,
+    "a goal with nothing measured keeps the plain hint");
+
   const busy = await renderWorkerSession("running", { session: { ...session, status: "running" }, streaming: true, goalPanel: { editing: true, error: "" } });
   assert.match(busy, /Finish or stop the active turn before changing the objective\./u);
   assert.match(busy, /<button type="submit" class="btn btn--sm primary" \?disabled=true>Save goal</u);
+
+  // A goal that measures something says what saving does to its runs: the replacement goal starts unmeasured.
+  const measuredGoal = {
+    ...goal,
+    metric: { label: "build time", unit: "s", direction: "lower" },
+    attempts: [{ n: 1, hypothesis: "cache the build", value: 20, decision: "baseline", at: "2026-10-28T09:10:00.000Z" }],
+  };
+  const measuredEdit = await renderWorkerSession("idle", {
+    session: { ...session, goal: measuredGoal }, goalPanel: { editing: true, error: "" },
+  });
+  assert.match(measuredEdit,
+    /Saving starts the goal again with this objective and sends it as the next turn\. Its measured runs are cleared\.<\/p>/u);
 });
 
 test("a turn that invoked a skill names it, instead of showing PI's wrapper for the model", async () => {

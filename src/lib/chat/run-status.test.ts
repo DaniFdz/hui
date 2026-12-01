@@ -276,6 +276,37 @@ test("a goal's measured runs join the detail and the name right after the goal's
   assert.equal(unsettled.detail, "1 run", "one run reads as one run");
   assert.doesNotMatch(unsettled.summary, /best/u);
 
+  // A goal holding only its settled baseline is one run, and a change of zero is no best: the baseline is not an
+  // improvement on itself.
+  const baselineOnly = runStatus({
+    goal: { ...measured, attempts: [{ n: 1, hypothesis: "warm cache", value: 20, decision: "baseline", at: startedAt }] },
+    progress: undefined,
+    subagents: [],
+    streaming: false,
+    waiting: false,
+    now,
+  });
+  assert.equal(baselineOnly.detail, "1 run");
+  assert.equal(baselineOnly.summary, "Run status: Pursuing goal, 1 run", "no `best 0%` for a goal that measured only its baseline");
+
+  // A best that merely ties the baseline improves nothing, so it has no best fact either.
+  const tied = runStatus({
+    goal: {
+      ...measured,
+      attempts: [
+        { n: 1, hypothesis: "warm cache", value: 20, decision: "baseline", at: startedAt },
+        { n: 2, hypothesis: "the same steps, run again", value: 20, decision: "kept", at: endedAt },
+      ],
+    },
+    progress: undefined,
+    subagents: [],
+    streaming: false,
+    waiting: false,
+    now,
+  });
+  assert.equal(tied.detail, "2 runs", "the runs are still named");
+  assert.doesNotMatch(tied.summary, /best/u, "a tie with the baseline is no improvement");
+
   // A goal with no attempts at all keeps exactly the strings it printed before attempts existed.
   const none = runStatus({ goal: { ...goal(), metric: { label: "build time", unit: "s", direction: "lower" } }, progress: undefined, subagents: [helper], streaming: false, waiting: false, now });
   assert.equal(none.detail, "goal · 1 helper");

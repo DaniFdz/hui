@@ -64,7 +64,7 @@ export const SessionGoal = Type.Object({
   /** What its attempts measure; absent until the baseline records it, and fixed from then on. */
   metric: Type.Optional(SessionGoalMetric),
   /** The baseline plus the newest attempts, in the order they were recorded. */
-  attempts: Type.Optional(Type.Array(SessionGoalAttempt)),
+  attempts: Type.Optional(Type.Array(SessionGoalAttempt, { maxItems: 50 })),
 }, { $id: "SessionGoal" });
 export type SessionGoal = Static<typeof SessionGoal>;
 

@@ -225,12 +225,34 @@ describe("recordGoalAttempt", () => {
       error: "A metric label is at most 80 characters.",
     });
     expect(await recordGoalAttempt("s1",
-      { decision: "baseline", hypothesis: "ok", value: 1, metric: { label: "tok/s", unit: "u".repeat(17), direction: "lower" } }, NOW, fresh.updater)).toMatchObject({
-      error: "A metric unit is at most 16 characters.",
+      { decision: "baseline", hypothesis: "ok", value: 1, metric: { label: "tok/s", unit: "u".repeat(9), direction: "lower" } }, NOW, fresh.updater)).toMatchObject({
+      error: "A metric unit is at most 8 characters.",
+    });
+    // The unit is a short symbol that has to fit the phone table: five characters like `tok/s` fit whole.
+    expect(await recordGoalAttempt("s1",
+      { decision: "baseline", hypothesis: "ok", value: 1, metric: { label: "throughput", unit: "tok/s", direction: "lower" } }, NOW, fresh.updater)).toMatchObject({
+      status: "recorded",
     });
     expect(await call({ decision: "kept", hypothesis: "ok", value: 1, commit: "c".repeat(40), note: "n".repeat(200) })).toMatchObject({
       status: "recorded",
     });
+  });
+
+  it("numbers a new run above every row the log holds, never the newest row's number", async () => {
+    // A hand-edited log whose rows are not in run order: the newest row is run 2 while run 3 is already taken, so the
+    // next run has to be 4 — the newest row's number plus one would repeat run 3.
+    const log = [
+      { n: 1, hypothesis: "the state as found", value: 1_000, decision: "baseline" as const, at: AT },
+      { n: 3, hypothesis: "four streams", value: 1_050, decision: "kept" as const, at: AT },
+      { n: 2, hypothesis: "wider batch", value: 1_100, decision: "kept" as const, at: AT },
+    ];
+    const { state, updater } = registry(goal({ metric: METRIC, attempts: log }));
+    const recorded = await recordGoalAttempt("s1", { decision: "kept", hypothesis: "batch of eight", value: 1_200 }, NOW, updater);
+    expect(recorded.status).toBe("recorded");
+    expect(recorded.attempt?.n).toBe(4);
+    const numbers = (state.record.goal?.attempts ?? []).map((attempt) => attempt.n);
+    expect(numbers).toEqual([1, 3, 2, 4]);
+    expect(new Set(numbers).size).toBe(numbers.length);
   });
 
   it("keeps the baseline and the newest 49 attempts, without renumbering them", async () => {

@@ -317,13 +317,17 @@ export function runStatus(options: {
 
   const liveHelpers = options.subagents.filter((task) => ["running", "queued"].includes(subagentVisualState(task.status))).length;
   // A goal's measured runs come right after its noun, whether that noun is the head's own word or the detail's: how many
-  // runs there were and, once a baseline settled, the best one's change. The view's own goal section reads the same
-  // measure, so the pill and the panel cannot disagree about a run.
+  // runs there were and, once a settled run beats the baseline, the best one's change. The view's own goal section reads
+  // the same measure, so the pill and the panel cannot disagree about a run.
   const measured = goalMeasure(goal);
   const runs = goal?.attempts?.length ?? 0;
   const goalFacts: string[] = [];
   if (runs) goalFacts.push(`${runs} ${runs === 1 ? "run" : "runs"}`);
-  if (measured?.changePercent !== undefined) goalFacts.push(`best ${formatChangePercent(measured.changePercent, 0)}`);
+  // A best fact only when a run actually beat the baseline for the metric's own direction: a goal holding just its
+  // baseline, or a best that equals it, has a change to print but no improvement to name.
+  if (measured && measured.changePercent !== undefined && measured.improvement !== undefined && measured.improvement > 0) {
+    goalFacts.push(`best ${formatChangePercent(measured.changePercent, 0)}`);
+  }
   const details: string[] = [];
   if (goal && !label.toLowerCase().includes("goal")) details.push("goal");
   details.push(...goalFacts);

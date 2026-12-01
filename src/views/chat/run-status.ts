@@ -233,6 +233,11 @@ function renderPlan(props: RunStatusProps, model: RunStatusModel, id: string) {
   </section>`;
 }
 
+/** What an objective edit does to what the goal measures: the replacement starts from no metric and no runs. */
+function goalEditsMeasurement(goal: SessionGoal): string {
+  return goal.metric || goal.attempts?.length ? " Its measured runs are cleared." : "";
+}
+
 function renderGoalActions(props: RunStatusProps, goal: SessionGoal) {
   if (props.goalPanel.editing) {
     const editable = !props.sending && props.connectionLive && !props.streaming && props.session.status === "idle";
@@ -245,7 +250,7 @@ function renderGoalActions(props: RunStatusProps, goal: SessionGoal) {
         ${ref((element) => mountEditorAtEnd(element, goal.objective))}></textarea>
       ${props.goalPanel.error ? html`<p class="goal-edit__error" role="alert">${props.goalPanel.error}</p>` : nothing}
       <p class="goal-edit__hint">${editable
-        ? "Saving starts the goal again with this objective and sends it as the next turn."
+        ? `Saving starts the goal again with this objective and sends it as the next turn.${goalEditsMeasurement(goal)}`
         : "Finish or stop the active turn before changing the objective."}</p>
       <div class="goal-edit__actions">
         <button type="submit" class="btn btn--sm primary" ?disabled=${!editable}>Save goal</button>
@@ -336,7 +341,7 @@ function renderGoalAttempts(props: RunStatusProps, goal: SessionGoal) {
       </tr></thead>
       <tbody>${measure.rows.map((row) => html`<tr data-verdict=${row.verdict}>
         <td class="chat-run-status__goal-run">${row.attempt.n}</td>
-        <th scope="row" class="chat-run-status__goal-hypothesis" data-hui-tooltip=${row.attempt.hypothesis}>${row.attempt.hypothesis}</th>
+        <th scope="row" class="chat-run-status__goal-hypothesis" tabindex="0" data-hui-tooltip=${row.attempt.hypothesis}>${row.attempt.hypothesis}</th>
         <td class="chat-run-status__goal-number">${numberCell(row.attempt.value, metric.unit, formatMetricValue)}</td>
         <td class="chat-run-status__goal-number">${numberCell(row.delta, metric.unit, formatSignedValue)}</td>
         <td class="chat-run-status__goal-decision">${row.attempt.decision}</td>
