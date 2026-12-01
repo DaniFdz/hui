@@ -16,7 +16,7 @@ let nextHovercardId = 0;
 function sessionHovercardMenuOpen(owner: ParentNode): boolean {
   return (
     owner.querySelector(
-      '[data-session-menu][aria-expanded="true"], [data-catalog-session-menu][aria-expanded="true"], wa-dropdown.session-menu[open], hui-menu.session-menu[open]',
+      '[data-session-menu][aria-expanded="true"], [data-catalog-session-menu][aria-expanded="true"], wa-dropdown.session-menu[open]',
     ) !== null
   );
 }
