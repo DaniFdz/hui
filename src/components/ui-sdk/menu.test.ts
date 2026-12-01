@@ -19,14 +19,22 @@ import { test } from "vitest";
 
 import {
   arrange,
+  firstControl,
+  focusLost,
+  keepPanelKeys,
   labelMenu,
+  MENU_SUB,
+  menuEntry,
   MenuTransport,
   menuPanel,
   menuPlacement,
   menuPlacementAttributes,
+  menuSub,
   mirroredItem,
   Relocation,
+  submenuEnters,
   type LiveMenu,
+  type MenuElement,
   type MenuItemHost,
   type MenuPanelOptions,
   type MenuTransportOptions,
@@ -154,6 +162,17 @@ test("a row a view left plain keeps only what it has: no empty attributes are in
   assert.deepEqual(mirroredItem(row({ value: "end" }), "wa"), { tag: "wa-dropdown-item", attributes: [["value", "end"]], checked: false });
 });
 
+test("a row keeps the data- attributes a view and its tests find it by, on either path", () => {
+  const source = row({ "data-testid": "session-copy-markdown", "data-url": "http://localhost:8787", class: "session-menu__item" });
+  for (const kind of ["wa", "sdk"] as const) {
+    assert.deepEqual(
+      mirroredItem(source, kind).attributes,
+      [["class", "session-menu__item"], ["data-testid", "session-copy-markdown"], ["data-url", "http://localhost:8787"]],
+      kind,
+    );
+  }
+});
+
 test("the accessible name goes on the live element, and on the shadow menu Web Awesome names nothing from", () => {
   const shadow = { aria: {} as Record<string, string | null>, querySelector: () => null };
   const dropdown = { setAttribute: (name: string, value: string) => { shadow.aria[name] = value; }, shadowRoot: null as unknown };
@@ -169,6 +188,151 @@ test("the accessible name goes on the live element, and on the shadow menu Web A
   const content = { setAttribute: (name: string, value: string) => labelled.push(`content ${name}=${value}`) };
   labelMenu("sdk", { kind: "sdk", root: root as unknown as LiveMenu["root"], content: content as unknown as HTMLElement }, "Board options");
   assert.deepEqual(labelled.slice(2), ["content aria-label=Board options"], "and the library's content takes the same name");
+});
+
+test("a menu that opened with nothing focused enters its first row, or its panel when it holds no row", () => {
+  const row = { focus: () => undefined };
+  const content = {
+    focus: () => undefined,
+    querySelector: (selector: string) => (selector.includes("ui-menu-item") ? row : null),
+  };
+  assert.equal(menuEntry(content as unknown as HTMLElement), row as unknown as HTMLElement, "the first row, as a dropdown entered");
+  const panel = { focus: () => undefined, querySelector: () => null };
+  assert.equal(menuEntry(panel as unknown as HTMLElement), panel as unknown as HTMLElement, "a panel with no row is its own entry");
+});
+
+test("only a page whose focus fell out of itself is entered, never a field a menu's opening focused", () => {
+  const body = {} as HTMLElement;
+  const field = {} as HTMLElement;
+  assert.equal(focusLost({ activeElement: null, body }), true);
+  assert.equal(focusLost({ activeElement: body, body }), true);
+  assert.equal(focusLost({ activeElement: field, body }), false);
+});
+
+/** A document as `menuSub` builds into: elements that remember their tag and the children they were given. */
+function elementFactory() {
+  const made: FakeNode[] = [];
+  const tags: string[] = [];
+  const factory = {
+    made,
+    tags,
+    createElement(tag: string) {
+      const created = Object.assign(new FakeNode(1), {
+        localName: tag,
+        append: (...nodes: FakeNode[]) => {
+          for (const node of nodes) created.insertBefore(node, null);
+        },
+      });
+      made.push(created);
+      tags.push(tag);
+      return created as unknown as MenuElement;
+    },
+  };
+  return factory;
+}
+
+test("a row that opens a panel draws the library's submenu: its wrapper around the row and the panel", () => {
+  const factory = elementFactory();
+  const sub = menuSub(factory);
+  assert.deepEqual(factory.tags, [MENU_SUB.root, MENU_SUB.trigger, MENU_SUB.content]);
+  assert.deepEqual(factory.tags, ["ui-menu-sub", "ui-menu-sub-trigger", "ui-menu-sub-content"], "the library's own three parts");
+  assert.deepEqual((sub.root as unknown as FakeNode).children, [sub.trigger, sub.content], "the wrapper holds the row, then its panel");
+});
+
+/** A child of a row, as a view drew it: an element, and the slot a row's panel carries. */
+const slotted = (name: string, slot: string): FakeNode => Object.assign(new FakeNode(1), {
+  localName: name,
+  getAttribute: (attribute: string) => (attribute === "slot" ? slot : null),
+});
+
+test("a wrapper that moved a host's children still answers for them, in the order the host drew them", () => {
+  const host = new FakeNode();
+  const [icon, panel, label] = [slotted("span", "icon"), slotted("div", "submenu"), slotted("span", "")];
+  for (const child of [icon, panel, label]) host.insertBefore(child, null);
+  const relocation = new Relocation(node(host));
+  const row = new FakeNode();
+  arrange(row as unknown as Parameters<typeof arrange>[0], relocation.order());
+  assert.deepEqual(host.children.map((child) => child.nodeType), [8, 8, 8], "the host keeps a marker for each child");
+  assert.deepEqual(relocation.drawn(), [icon, panel, label], "and the wrapper reads them back through those markers");
+  const added = slotted("span", "details");
+  host.insertBefore(added, host.children[2]!);
+  assert.deepEqual(relocation.drawn(), [icon, panel, added, label], "a child the host draws between them lands in its own place");
+});
+
+test("a row that opens a panel is read in two halves: the row it is, and the panel it opens", () => {
+  const host = new FakeNode();
+  const [icon, label, panel, shortcut] = [slotted("span", "icon"), slotted("span", ""), slotted("div", "submenu"), slotted("kbd", "details")];
+  for (const child of [icon, label, panel, shortcut]) host.insertBefore(child, null);
+  const relocation = new Relocation(node(host));
+  const isPanel = (child: Element) => (child as unknown as { getAttribute?: (name: string) => string | null }).getAttribute?.("slot") === "submenu";
+  const row = new FakeNode();
+  const content = new FakeNode();
+  arrange(row as unknown as Parameters<typeof arrange>[0], relocation.order({ only: (child) => !isPanel(child) }));
+  arrange(content as unknown as Parameters<typeof arrange>[0], relocation.order({ only: (child) => isPanel(child) }));
+  assert.deepEqual(row.children, [icon, label, shortcut], "the row keeps its glyph, its label and its shortcut, in the view's order");
+  assert.deepEqual(content.children, [panel], "and the panel holds the child the view drew for it");
+  assert.deepEqual(relocation.order({ only: (child) => isPanel(child) }), [panel as unknown as Node], "a second read finds the same child");
+});
+
+test("a child the host already gave a panel is answered for again, so a state it changed since reaches the item", () => {
+  const host = new FakeNode();
+  const child = slotted("hui-menu-item", "");
+  host.insertBefore(child, null);
+  const relocation = new Relocation(host as unknown as Node);
+  const panel = new FakeNode();
+  let disabled = false;
+  const mirror = (): Node => {
+    const item = slotted("wa-dropdown-item", "");
+    if (disabled) Object.assign(item, { disabled: "" });
+    return item as unknown as Node;
+  };
+  const first = relocation.order({ mirror });
+  arrange(panel as unknown as Parameters<typeof arrange>[0], first);
+  disabled = true;
+  const second = relocation.order({ mirror });
+  arrange(panel as unknown as Parameters<typeof arrange>[0], second);
+  assert.notEqual(second[0], first[0], "the row is mirrored again rather than replayed");
+  assert.equal((second[0] as unknown as { disabled?: string }).disabled, "", "and it carries the state the host has now");
+  assert.deepEqual(panel.children, [second[0]], "the panel holds that one row, not both");
+});
+
+test("a panel of rows keeps the library's own focus; a panel of plain controls is the seam's to enter, unless a pointer opened it", () => {
+  assert.equal(submenuEnters({ rows: true, hovered: false }), false, "the library focuses the first row itself");
+  assert.equal(submenuEnters({ rows: true, hovered: true }), false);
+  assert.equal(submenuEnters({ rows: false, hovered: false }), true, "a click or a key enters the panel");
+  assert.equal(submenuEnters({ rows: false, hovered: true }), false, "a pointer resting on the row takes no focus");
+});
+
+/** A panel as `firstControl` reads one: the controls it holds, each with what a control's own state says. */
+function controlPanel(controls: readonly { inert?: boolean; hidden?: boolean; disabled?: boolean; tabIndex?: number }[]) {
+  const made = controls.map((control) => ({
+    closest: (selector: string) => (control.inert && selector === "[inert]" ? {} : null),
+    getAttribute: (name: string) => (control.hidden && name === "aria-hidden" ? "true" : null),
+    disabled: control.disabled ?? false,
+    tabIndex: control.tabIndex ?? 0,
+  }));
+  const panel = { querySelectorAll: () => made };
+  return { panel: panel as unknown as HTMLElement, made: made as unknown as HTMLElement[] };
+}
+
+test("the seam enters the first control a panel offers, not one it hid from the keyboard", () => {
+  assert.equal(firstControl(controlPanel([]).panel), undefined);
+  assert.equal(firstControl(controlPanel([{ inert: true }, { hidden: true }, { disabled: true }, { tabIndex: -1 }, { tabIndex: 0 }]).panel)?.tabIndex, 0);
+  const offered = controlPanel([{ inert: true }, { tabIndex: 0 }]);
+  assert.equal(firstControl(offered.panel), offered.made[1], "the first one the panel still offers");
+});
+
+test("a panel of plain controls keeps Enter, Space and Tab, and leaves every other key to the library", () => {
+  const handlers: ((event: Event) => void)[] = [];
+  const panel = { addEventListener: (_type: string, handler: (event: Event) => void) => handlers.push(handler) };
+  keepPanelKeys(panel as unknown as Element);
+  keepPanelKeys(panel as unknown as Element);
+  assert.equal(handlers.length, 1, "a row read again does not stack listeners on its panel");
+  for (const key of ["Enter", " ", "Tab", "Escape", "ArrowLeft", "ArrowRight", "a"]) {
+    let stopped = 0;
+    handlers[0]!({ key, stopPropagation: () => { stopped += 1; } } as unknown as Event);
+    assert.equal(stopped, ["Enter", " ", "Tab"].includes(key) ? 1 : 0, key);
+  }
 });
 
 /** A node as `arrange` and `Relocation` read one: its type, its children, and where it is. */

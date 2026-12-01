@@ -1,8 +1,8 @@
 /**
- * `<hui-menu>` and `<hui-menu-item>`: the menu seam HUI's own markup sits on, and the eight menus without submenus that
- * draw it (the terminal's, the Work pane's, a bot roster row's, the bot header's, the board's and a card's, a routine's,
- * the sidebar's Filter & sort, and a suggestion's two). A view draws one markup either way — a `slot="trigger"` button
- * and one `<hui-menu-item>` per row — and this seam draws the menu underneath it.
+ * `<hui-menu>` and `<hui-menu-item>`: the menu seam HUI's own markup sits on, and the menus that draw it (the terminal's,
+ * the Work pane's, a bot roster row's, the bot header's, the board's three and a card's, a routine's, the sidebar's Filter &
+ * sort, a suggestion's two, and the sidebar's session, group and gateway menus, submenus and all). A view draws one markup
+ * either way — a `slot="trigger"` button and one `<hui-menu-item>` per row — and this seam draws the menu underneath it.
  *
  * Below the overlay floor in `support.ts` it draws the Web Awesome markup those views drew themselves until now: an inner
  * `<wa-dropdown>` carrying the host's `class`, `placement`, `distance`, `aria-label` and `open`, with each host's children
@@ -15,6 +15,15 @@
  * Awesome placement and distance. The entry is downloaded the moment a menu first opens (`loader.ts`), never at page load,
  * and a download that fails leaves the Web Awesome markup in place instead of leaving nothing: an offline first visit
  * still opens a menu.
+ *
+ * A row whose children include a `slot="submenu"` panel opens a submenu: the session menu's Icon grid and its three lists.
+ * Below the floor it is one `wa-dropdown-item` with that panel in it, as the view drew it, so Web Awesome's own submenu draws
+ * `::part(submenu)` and `main.ts`'s reopened-submenu patch still applies; a row inside such a panel becomes the
+ * `wa-dropdown-item` the view used to write there. Above the floor the row becomes the library's own submenu — the
+ * `ui-menu-sub` its renderer draws for a `type: "submenu"` entry, around the `ui-menu-sub-trigger` the row is and the
+ * `ui-menu-sub-content` it opens — which opens on hover, a press, Enter/Space and ArrowRight, closes on Escape, ArrowLeft
+ * and a choice, and returns focus to the row. A panel of plain controls, the icon grid, is the seam's: the library has no
+ * row there to focus or to activate, so the seam enters it and leaves its controls their own keys.
  *
  * The host keeps the API those views were written against. `open` is the view's to set and the live menu's to report —
  * Escape, an outside press and a selection all close it — and the five events a `wa-dropdown` fires reach the view from
@@ -117,7 +126,12 @@ export type RelocationOptions = {
   mirror?: (node: Element) => Node | undefined;
   /** Children neither taken nor mirrored: the panel a menu drew, the trigger a menu placed itself. */
   skip?: (node: Element) => boolean;
+  /** The children this read answers for. The rest stay where the host drew them, for the read that wants those. */
+  only?: (node: Element) => boolean;
 };
+
+/** Where a child of a wrapper sits, and the child it stands for — which a later read asks again. */
+type Marked = { node: Node; element: Element };
 
 /**
  * The markers a relocation left in its host: the node each stands for, and the order the host drew them in.
@@ -128,10 +142,28 @@ export type RelocationOptions = {
  */
 export class Relocation {
   readonly #host: Node;
-  readonly #markers = new Map<Node, Node>();
+  readonly #markers = new Map<Node, Marked>();
 
   constructor(host: Node) {
     this.#host = host;
+  }
+
+  /**
+   * The children the host drew, in the order it drew them, wherever the wrapper holds them now: an element the wrapper
+   * moved is answered for by the marker standing in its place. A wrapper that splits a host's children — a row and the
+   * panel it opens — asks this, because the children it took are no longer the host's own.
+   */
+  drawn(): Element[] {
+    const elements: Element[] = [];
+    for (const node of [...this.#host.childNodes]) {
+      if (node.nodeType === COMMENT_NODE) {
+        const marked = this.#markers.get(node);
+        if (marked) elements.push(marked.element);
+        continue;
+      }
+      if (node.nodeType === ELEMENT_NODE) elements.push(node as Element);
+    }
+    return elements;
   }
 
   /** The host's children in the order it still shows them, as the wrapper should hold them. */
@@ -139,12 +171,19 @@ export class Relocation {
     const ordered: Node[] = [];
     for (const node of [...this.#host.childNodes]) {
       if (node.nodeType === COMMENT_NODE) {
-        const moved = this.#markers.get(node);
-        if (moved) ordered.push(moved);
+        const marked = this.#markers.get(node);
+        if (!marked || (options.only && !options.only(marked.element))) continue;
+        // A child already in a panel is answered for again: a state the host changed since the last read (a row disabled
+        // after the menu opened, a row a submenu holds) reaches the item that shows it, and a wrapper that re-drew it
+        // hands over the node it made.
+        const mirrored = options.mirror?.(marked.element);
+        if (mirrored) marked.node = mirrored;
+        ordered.push(marked.node);
         continue;
       }
       if (node.nodeType !== ELEMENT_NODE) continue;
       const element = node as Element;
+      if (options.only && !options.only(element)) continue;
       const mirrored = options.mirror?.(element);
       if (mirrored) {
         ordered.push(mirrored);
@@ -154,7 +193,7 @@ export class Relocation {
       const marker = this.#host.ownerDocument?.createComment(MARKER);
       if (!marker) continue;
       this.#host.insertBefore(marker, element);
-      this.#markers.set(marker, element);
+      this.#markers.set(marker, { node: element, element });
       ordered.push(element);
     }
     this.#forget();
@@ -166,22 +205,22 @@ export class Relocation {
    * landed hands the menu from Web Awesome to the library — must not take the children a view drew with it.
    */
   release(): void {
-    for (const [marker, node] of this.#markers) {
+    for (const [marker, marked] of this.#markers) {
       if (marker.parentNode === this.#host) {
-        this.#host.replaceChild(node, marker);
+        this.#host.replaceChild(marked.node, marker);
         continue;
       }
-      if (node.parentNode) node.parentNode.removeChild(node);
+      if (marked.node.parentNode) marked.node.parentNode.removeChild(marked.node);
     }
     this.#markers.clear();
   }
 
   /** Forgets the markers the host dropped — Lit cleared the block they stood in — with the nodes they stood for. */
   #forget(): void {
-    for (const [marker, node] of this.#markers) {
+    for (const [marker, marked] of this.#markers) {
       if (marker.parentNode === this.#host) continue;
       this.#markers.delete(marker);
-      if (node.parentNode) node.parentNode.removeChild(node);
+      if (marked.node.parentNode) marked.node.parentNode.removeChild(marked.node);
     }
   }
 }
@@ -206,6 +245,9 @@ export type MirrorSource = {
  * `type="checkbox"` row a checkbox below the floor. The library's item has no checkbox of its own, and HUI's chosen rows
  * carry their own trailing checkmark (`session-menu__check`, which the pinned stylesheet hides Web Awesome's behind), so
  * the state rides along as a property on both and a choice closes the menu on both.
+ *
+ * ARIA and `data-` attributes ride along too: they describe the row, and HUI's tests and stylesheets find a row by the ones
+ * a view wrote (`data-testid`, `data-url`).
  */
 export function mirroredItem(source: MirrorSource, kind: MenuKind): MirroredItem {
   const attributes: (readonly [string, string])[] = [];
@@ -218,7 +260,7 @@ export function mirroredItem(source: MirrorSource, kind: MenuKind): MirroredItem
   copy("class", "value", "disabled");
   if (kind === "wa") copy("type");
   for (const name of source.getAttributeNames()) {
-    if (name.startsWith("aria-")) attributes.push([name, source.getAttribute(name) ?? ""]);
+    if (name.startsWith("aria-") || name.startsWith("data-")) attributes.push([name, source.getAttribute(name) ?? ""]);
   }
   return { tag: kind === "wa" ? "wa-dropdown-item" : "ui-menu-item", attributes, checked: Boolean(source.checked) };
 }
@@ -439,9 +481,96 @@ export class MenuTransport {
   }
 }
 
+/**
+ * The library's own submenu, in the nesting its renderer draws it: `renderMenuItems`'s `submenu` case appends the trigger
+ * and then the content to the wrapper (`node_modules/@ui-sdk/web/dist/menu.js`), and `defineMenuElements` defines those
+ * three tags, the trigger as a row of the parent menu and the content as the panel it opens.
+ */
+export const MENU_SUB = { root: "ui-menu-sub", trigger: "ui-menu-sub-trigger", content: "ui-menu-sub-content" } as const;
+
+/** An element the seam builds: what a document makes, and what a test hands it instead of one. */
+export type MenuElement = HTMLElement & { append(...nodes: Node[]): unknown };
+
+/** The parts of one submenu: the wrapper a parent panel holds, the row that opens it, and the panel it opens. */
+export type MenuSub = { root: MenuElement; trigger: MenuElement; content: MenuElement };
+
+/** Builds the library's submenu around a row that opens one. The factory is the page's own document, or a test's. */
+export function menuSub(factory: { createElement(tag: string): MenuElement }): MenuSub {
+  const root = factory.createElement(MENU_SUB.root);
+  const trigger = factory.createElement(MENU_SUB.trigger);
+  const content = factory.createElement(MENU_SUB.content);
+  root.append(trigger, content);
+  return { root, trigger, content };
+}
+
+/** The library's own selector for a row it can focus and activate, its `itemSelector` (`@ui-sdk/core`, menu-api). */
+const ROWS = '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
+
+/**
+ * Whether opening a submenu moves focus into its panel. The library focuses a panel's first row itself, so only a panel of
+ * plain controls is the seam's to enter — and a pointer resting on the row opens one without taking focus from whatever the
+ * operator was doing.
+ */
+export function submenuEnters(options: { rows: boolean; hovered: boolean }): boolean {
+  return !options.rows && !options.hovered;
+}
+
+/** The controls a panel offers in the order the page draws them; a hidden, inert or disabled one is not one. */
+const CONTROLS = 'a[href], button, input, select, textarea, [tabindex]';
+
+/** The first control a panel of plain controls offers, for the seam to put focus on the panel it opened. */
+export function firstControl(panel: HTMLElement): HTMLElement | undefined {
+  for (const control of panel.querySelectorAll<HTMLElement>(CONTROLS)) {
+    if (control.closest("[inert]") || control.getAttribute("aria-hidden") === "true") continue;
+    if ((control as HTMLElement & { disabled?: boolean }).disabled === true || control.tabIndex < 0) continue;
+    return control;
+  }
+  return undefined;
+}
+
+/** Panels already given their own keys, so a row read again does not stack listeners on one of them. */
+const keptKeys = new WeakSet<Element>();
+
+/**
+ * A panel of plain controls answers Enter, Space and Tab itself. The library's menu pattern has no row there to activate:
+ * it would swallow the key that clicks a button and close the panel on Tab, where Web Awesome moved focus on. Stopping
+ * those three keys on the panel leaves them to the browser's own controls and keeps every other key — Escape, ArrowLeft —
+ * the library's.
+ */
+export function keepPanelKeys(panel: Element): void {
+  if (keptKeys.has(panel)) return;
+  keptKeys.add(panel);
+  panel.addEventListener("keydown", (event) => {
+    const key = (event as KeyboardEvent).key;
+    if (key === "Enter" || key === " " || key === "Tab") event.stopPropagation();
+  });
+}
+
+/** Whether a node is a panel a row opens: the `slot="submenu"` children a view draws in it. */
+function isPanel(node: Node): boolean {
+  return node instanceof Element && node.getAttribute("slot") === "submenu";
+}
+
 /** Whether a node is the trigger a view drew: the one child that is not a row, a label or a separator. */
 function isTrigger(node: Node): boolean {
   return node instanceof Element && node.getAttribute("slot") === "trigger";
+}
+
+/** The library's own choice of a row: the first row of a panel, which is what a dropdown focused when it opened. */
+const FIRST_ROW = "ui-menu-item, ui-menu-checkbox-item, ui-menu-radio-item, ui-menu-sub-trigger";
+
+/**
+ * Where a menu that opened with nothing focused puts focus: its first row, or the panel itself when it holds no row — the
+ * icon grid a menu of plain controls opens. `undefined` when the panel has nothing to focus.
+ */
+export function menuEntry(content: HTMLElement): HTMLElement | undefined {
+  return content.querySelector<HTMLElement>(FIRST_ROW) ?? content;
+}
+
+/** Whether a document's focus fell out of the page, so a menu that just opened is the operator's next stop. */
+export function focusLost(doc: { activeElement: Element | null; body: HTMLElement }): boolean {
+  const active = doc.activeElement;
+  return !active || active === doc.body;
 }
 
 /** The panel this element drew: the root to write to, and where the items go. */
@@ -459,7 +588,8 @@ function drawnPanel(host: HTMLElement): LiveMenu | undefined {
  *
  * Its children live in the item its menu draws — Web Awesome's below the floor, the library's above it — and it keeps
  * nothing else. The host is the row an event reports (`detail.item`) and the row a view sets state on, so `value`,
- * `disabled` and `checked` stay readable where they always were.
+ * `disabled` and `checked` stay readable where they always were. A row that holds a `slot="submenu"` panel draws as a row
+ * with a submenu: one Web Awesome item with that panel in it below the floor, the library's own submenu above it.
  */
 export class HuiMenuItem extends LitElement {
   static override properties = {
@@ -474,11 +604,8 @@ export class HuiMenuItem extends LitElement {
   /** Whether the row reads as chosen: HUI's menus show it in their trailing `slot="details"` checkmark. */
   declare checked: boolean;
 
-  /** The item this host's children live in, and which panel it was made for. */
-  #inner: { kind: MenuKind; el: HTMLElement & { checked?: boolean } } | undefined;
-  /** The attributes this mirrored onto the inner item, so one a view removes is removed there too. */
-  #names: readonly string[] = [];
-  readonly #children: Relocation;
+  /** The row this host's children live in, the shape it was made for, and the attributes this wrote onto it. */
+  #inner: { shape: string; row: MenuRow; names: readonly string[] } | undefined;  readonly #children: Relocation;
 
   constructor() {
     super();
@@ -490,27 +617,93 @@ export class HuiMenuItem extends LitElement {
   }
 
   /**
-   * The item this host is drawn as, for the panel that is live: its children are moved in, and its attributes and
-   * `checked` are mirrored from this host. A panel of the other kind — the download landed — replaces it.
+   * The row this host is drawn as, for the panel that is live: its children are moved in, and its attributes and `checked`
+   * are mirrored from this host. A panel of the other kind — the download landed — replaces it, and so does a panel that
+   * appears or goes.
    */
   mirror(kind: MenuKind): HTMLElement {
-    if (this.#inner?.kind !== kind) {
+    const drawn = this.#children.drawn();
+    const panels = drawn.filter(isPanel);
+    const shape = `${kind}:${panels.length ? "submenu" : "item"}`;
+    let inner = this.#inner;
+    if (inner?.shape !== shape) {
       this.#children.release();
-      this.#inner = { kind, el: this.ownerDocument.createElement(kind === "wa" ? "wa-dropdown-item" : "ui-menu-item") };
-      this.#names = [];
+      inner = { shape, row: this.#draw(kind, panels.length > 0), names: [] };
+      this.#inner = inner;
     }
-    const inner = this.#inner.el;
+    const { row } = inner;
+    // Above the floor a row that opens a panel keeps its attributes on the row the operator sees, which is what the
+    // library reads its entry's name, state and class from; below it they are the item's own.
+    const surface = row.trigger ?? row.root;
     const mirrored = mirroredItem(this, kind);
     const names = mirrored.attributes.map(([name]) => name);
     // The library's item carries its own `role`, `tabindex` and `data-slot`; only what this wrote is this one's to remove.
-    for (const name of this.#names) {
-      if (!names.includes(name)) inner.removeAttribute(name);
+    for (const name of inner.names) {
+      if (!names.includes(name)) surface.removeAttribute(name);
     }
-    for (const [name, value] of mirrored.attributes) inner.setAttribute(name, value);
-    inner.checked = mirrored.checked;
-    this.#names = names;
-    arrange(inner, this.#children.order());
+    for (const [name, value] of mirrored.attributes) surface.setAttribute(name, value);
+    if (!row.trigger) row.root.checked = mirrored.checked;
+    inner.names = names;
+    this.#fill(row, kind, panels);
+    return row.root;  }
+
+  /** The elements this row is drawn as: the item of the panel it is in, or — above the floor — the library's submenu. */
+  #draw(kind: MenuKind, opening: boolean): MenuRow {
+    if (kind === "wa") return { root: this.ownerDocument.createElement("wa-dropdown-item") };
+    if (!opening) return { root: this.ownerDocument.createElement("ui-menu-item") };
+    const sub = menuSub(this.ownerDocument);
+    this.#submenu(sub);
+    return { root: sub.root, trigger: sub.trigger, content: sub.content };
+  }
+
+  /**
+   * Moves the view's children in: the item's own below the floor, and above it the row that opens the panel and the panel
+   * it opens. A row of a panel is that panel's own item.
+   */
+  #fill(row: MenuRow, kind: MenuKind, panels: readonly Element[]): void {
+    const mirror = (element: Element) => this.#child(element, kind);
+    if (row.trigger && row.content) {
+      arrange(row.trigger, this.#children.order({ only: (element) => !isPanel(element), mirror }));
+      arrange(row.content, this.#children.order({ only: isPanel, mirror }));
+      for (const panel of panels) {
+        if (!(panel instanceof HuiMenuItem)) keepPanelKeys(panel);
+      }
+      return;
+    }
+    arrange(row.root, this.#children.order({ mirror }));
+  }
+
+  /** One of this row's children as the panel draws it: a row inside a panel is that panel's own item. */
+  #child(element: Element, kind: MenuKind): Node | undefined {
+    if (!(element instanceof HuiMenuItem)) return undefined;
+    const inner = element.mirror(kind);
+    // Web Awesome finds the panel a row opens in the child it carries this attribute on; the library's own submenu is the
+    // wrapper, so its rows carry nothing.
+    if (kind === "wa") inner.setAttribute("slot", "submenu");
     return inner;
+  }
+
+  /**
+   * What the library's submenu reports. A row was clicked or keyed — not hovered — when its panel may take focus: a pointer
+   * resting on a row opens its panel without moving the operator's focus, and so does a menu that opens around it.
+   */
+  #submenu(sub: MenuSub): void {
+    let deliberate = false;
+    const keyed = (event: Event) => {
+      const { key } = event as KeyboardEvent;
+      if (key === "Enter" || key === " " || key === "ArrowRight") deliberate = true;
+    };
+    sub.trigger.addEventListener("click", () => { deliberate = true; });
+    sub.trigger.addEventListener("keydown", keyed);
+    sub.root.addEventListener("openchange", (event) => {
+      if ((event as CustomEvent<{ value?: boolean }>).detail?.value !== true) deliberate = false;
+    });
+    sub.root.addEventListener("openchangecomplete", (event) => {
+      if ((event as CustomEvent<{ value?: boolean }>).detail?.value !== true) return;
+      const rows = Boolean(sub.content.querySelector(ROWS));
+      if (submenuEnters({ rows, hovered: !deliberate })) firstControl(sub.content)?.focus();
+      deliberate = false;
+    });
   }
 
   /** A property a view sets on the host reaches no attribute, so the menu is told here. */
@@ -518,12 +711,23 @@ export class HuiMenuItem extends LitElement {
     this.#announce();
   }
 
-  /** The menu around this row mirrors the whole list, and it is the menu that knows the list. */
+  /** The menu around this row mirrors the whole list, and it is the menu that knows the list. A row of a submenu is its
+   * menu's too: the list is the same one. */
   #announce(): void {
-    const menu = this.parentElement;
+    const menu = this.closest("hui-menu");
     if (menu instanceof HuiMenu) menu.mirror();
   }
 }
+
+/** The element or elements a row is drawn as: its own item, or the library's submenu around one. */
+type MenuRow = {
+  /** What the panel holds for this row: the item itself, or the submenu wrapper. */
+  root: HTMLElement & { checked?: boolean };
+  /** The row the library activates, when `root` is a submenu wrapper. */
+  trigger?: MenuElement;
+  /** The panel that row opens, when `root` is a submenu wrapper. */
+  content?: MenuElement;
+};
 
 /**
  * `<hui-menu>`: renders one of the two panels around the trigger and the rows its caller drew, and offers the contract of
@@ -560,6 +764,9 @@ export class HuiMenu extends LitElement {
       : new MutationObserver((records) => {
         const live = this.#panel();
         if (!live || records.some((record) => !live.root.contains(record.target))) this.mirror();
+        // A panel the library has just shown is where an open menu's focus belongs when the page holds none: the trigger is
+        // moved into the panel after the click focused it, and on a menu's first open the library reports nothing.
+        if (this.#transport.open && focusLost(this.ownerDocument)) this.#enter();
       });
   }
 
@@ -584,16 +791,11 @@ export class HuiMenu extends LitElement {
   mirror(): void {
     const live = this.#panel();
     if (!live) return;
-    const hosts: HuiMenuItem[] = [];
     const items = this.#children.order({
-      mirror: (element) => {
-        if (!(element instanceof HuiMenuItem)) return undefined;
-        hosts.push(element);
-        return element.mirror(live.kind);
-      },
+      mirror: (element) => element instanceof HuiMenuItem ? element.mirror(live.kind) : undefined,
       skip: (element) => element === live.root || isTrigger(element),
     });
-    this.#transport.hosts(hosts);
+    this.#transport.hosts(this.#rows());
     // A view that renames the menu renames the dropdown the pinned stylesheet draws, without rendering again.
     if (live.kind === "wa" && live.root.getAttribute("class") !== this.className) live.root.setAttribute("class", this.className);
     const trigger = this.#trigger;
@@ -658,6 +860,11 @@ export class HuiMenu extends LitElement {
     return this.getAttribute("aria-label") ?? (this.#trigger ?? this.#hostTrigger())?.getAttribute("aria-label") ?? null;
   }
 
+  /** Every row this menu holds, the rows of its submenus included, so a choice inside one reports the row the view drew. */
+  #rows(): HuiMenuItem[] {
+    return [...this.querySelectorAll("hui-menu-item")].filter((row) => row.closest("hui-menu") === this);
+  }
+
   /** The panel this render drew, when it is the one this menu's path asks for. */
   #panel(): LiveMenu | undefined {
     const live = drawnPanel(this);
@@ -678,6 +885,18 @@ export class HuiMenu extends LitElement {
     if (!signal) return;
     if (this.open !== this.#transport.open) this.open = this.#transport.open;
     this.dispatchEvent(new CustomEvent(signal.type, { detail: signal.detail, bubbles: true, composed: true }));
+  }
+
+  /**
+   * Web Awesome moves focus onto the menu it opens. Above the floor the library does not: the trigger a menu is shown on is
+   * moved into the panel, which blurs it, and a panel whose rows are not painted yet has no row for the library to focus — so
+   * a menu opened by a click would leave focus on the page, where the mnemonics and the arrows never reach it. A menu that
+   * holds nothing to focus — a panel of plain controls — takes the panel itself.
+   */
+  #enter(): void {
+    const live = this.#panel();
+    if (!live || live.kind !== "sdk") return;
+    menuEntry(live.content)?.focus({ preventScroll: true });
   }
 }
 

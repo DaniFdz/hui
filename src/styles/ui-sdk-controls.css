@@ -461,6 +461,22 @@ hui-menu-item {
   display: contents;
 }
 
+/* A row draws in the panel, never beside it: the seam moves a view's children into the panel the moment it connects, and
+ * this holds anything it has not moved yet — a menu that is drawn before the element's first read, or a page where the
+ * module never ran — out of the page instead of letting a menu's rows read as loose text in a session row. A child inside
+ * the panel is not a direct child of either element, so the panel keeps every row visible. */
+hui-menu > :not([slot="trigger"]):not(wa-dropdown):not(ui-menu),
+hui-menu-item > * {
+  display: none;
+}
+
+/* `.app-shell wa-dropdown.session-menu { pointer-events: auto }`: a row's actions sit in an aside that takes no pointer
+ * until the row is hovered, and the dropdown host took one back for its panel. A popover in the top layer still inherits
+ * this from the elements it came from, so above the floor the seam's own host is what has to take one back. */
+hui-menu.session-menu {
+  pointer-events: auto;
+}
+
 /* The panel: `openclaw-reference/session-menu.css`'s `wa-dropdown.session-menu::part(menu)` box — padding, border,
  * radius, paint and shadow from HUI's tokens — around the Web Awesome defaults that rule leaves alone: a column that hugs
  * its content, no popover's centred margin, rows that take no selection, and the room the positioning measured. Web
@@ -486,15 +502,18 @@ hui-menu ui-menu-content {
 }
 
 /* `.app-shell wa-dropdown.session-menu::part(menu)`'s width. Web Awesome's own `max-width !important` beat the second
- * half of that rule there too, so the room above is the ceiling on both paths. */
-hui-menu.session-menu > ui-menu-content {
+ * half of that rule there too, so the room above is the ceiling on both paths. The library's content sits inside its
+ * `ui-menu`, never directly in the seam's host, so a rule for it is a descendant's. */
+hui-menu.session-menu ui-menu-content {
   min-width: 224px;
 }
 
 /* A row: the Web Awesome item's own box — 0.5em by 1em of padding, a small radius, the condensed line height and the
  * transition on its paint — before the reference's `.session-menu__item` rules override what it draws. Its class reaches
- * this element, its type selector does not, so what the type selector alone carried is repeated here. */
-hui-menu ui-menu-item {
+ * this element, its type selector does not, so what the type selector alone carried is repeated here. The row that opens a
+ * submenu is a `ui-menu-sub-trigger`, not an item, and takes the same box so both paths draw one row. */
+hui-menu ui-menu-item,
+hui-menu ui-menu-sub-trigger {
   box-sizing: border-box;
   display: flex;
   position: relative;
@@ -514,14 +533,17 @@ hui-menu ui-menu-item {
  * which the reference turns into the icon's own rail by dropping the row's gap. The library keeps the glyph beside the
  * label, so the rail is the rule below and the details rail keeps its 2em. */
 hui-menu ui-menu-item.session-menu__item,
-hui-menu ui-menu-item.sidebar-session-sort-menu__item {
+hui-menu ui-menu-item.sidebar-session-sort-menu__item,
+hui-menu ui-menu-sub-trigger.session-menu__item,
+hui-menu ui-menu-sub-trigger.sidebar-session-sort-menu__item {
   gap: 0;
 }
 
 /* `wa-dropdown-item.session-menu__item::part(icon)`: the glyph sits in a flex column of its own, never on the text
  * baseline. Web Awesome narrows it to the smaller font; a 14px HUI icon is narrower than that rail, so the rail is the
  * margin and nothing else. */
-hui-menu ui-menu-item > [slot="icon"] {
+hui-menu ui-menu-item > [slot="icon"],
+hui-menu ui-menu-sub-trigger > [slot="icon"] {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -529,19 +551,59 @@ hui-menu ui-menu-item > [slot="icon"] {
 }
 
 /* `wa-dropdown-item::part(details) ::slotted(*)`: a shortcut or a checkmark starts 2em clear of the label it explains. */
-hui-menu ui-menu-item > [slot="details"] {
+hui-menu ui-menu-item > [slot="details"],
+hui-menu ui-menu-sub-trigger > [slot="details"] {
   margin-inline-start: 2em;
 }
 
 /* The row the menu points at — the library's own hover and keyboard highlight — in the fill the reference gives an open,
  * hovered or focused row, and Web Awesome's two disabled cues (`web-awesome.css` routes the cursor through the policy). */
-hui-menu ui-menu-item[data-highlighted] {
+hui-menu ui-menu-item[data-highlighted],
+hui-menu ui-menu-sub-trigger[data-highlighted] {
   background: var(--bg-hover);
 }
 
-hui-menu ui-menu-item[data-disabled] {
+hui-menu ui-menu-item[data-disabled],
+hui-menu ui-menu-sub-trigger[data-disabled] {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* The chevron a row that opens a submenu carries. Web Awesome draws one in its own shadow row, and the reference sets it 10px
+ * in from the row's end in the muted ink (`::part(submenu-icon)`, `openclaw-reference/session-menu.css`); the library draws
+ * that marker from a stylesheet HUI does not load, so the same glyph is drawn here, in the same place. */
+hui-menu ui-menu-sub-trigger::after {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  background: currentColor;
+  color: var(--muted);
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18l6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18l6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* The submenu panel: `base.css` paints Web Awesome's `wa-dropdown-item::part(submenu)` over its own defaults, and the
+ * library draws the same panel as `ui-menu-sub-content` in the top layer. HUI repeats the box Web Awesome's shadow sheet
+ * gave it — the 0.25em inset of `#submenu`, its radius and its paint-into-a-column — because neither sheet is loaded. */
+hui-menu ui-menu-sub-content {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  margin: 0;
+  padding: 0.25em;
+  border: var(--wa-border-style) var(--wa-border-width-s) var(--overlay-border);
+  border-radius: var(--wa-border-radius-m);
+  background: var(--popover);
+  box-shadow: var(--overlay-shadow);
+  color: var(--wa-color-text-normal);
+  text-align: start;
+  user-select: none;
+  max-width: var(--available-width);
+  max-height: var(--available-height);
+  overflow: auto;
 }
 
 /* A phone: `openclaw-shell.css` sizes the session menu for a finger on the dropdown the seam no longer draws, so the
@@ -549,7 +611,7 @@ hui-menu ui-menu-item[data-disabled] {
  * calc() is resolved where `--menu-padding` is declared. The reference's separator spacing still matches: its `.session-menu`
  * ancestor is the seam's host. */
 @media (max-width: 768px) {
-  hui-menu.session-menu > ui-menu-content {
+  hui-menu.session-menu ui-menu-content {
     --menu-item-height: 40px;
     --menu-padding: 3px;
     --menu-item-radius: calc(var(--menu-radius) - var(--menu-padding));
@@ -558,7 +620,7 @@ hui-menu ui-menu-item[data-disabled] {
 
 /* A suggestion's two start menus: `openclaw-chat.css` sizes them on the element names it knew, because their 12px actions
  * would read oversized beside a 13px row. Same rules, scoped to the library's panel and row. */
-hui-menu.task-suggestion__start-menu > ui-menu-content {
+hui-menu.task-suggestion__start-menu ui-menu-content {
   --menu-item-height: 26px;
 }
 
@@ -568,7 +630,7 @@ hui-menu.task-suggestion__start-menu ui-menu-item.session-menu__item {
 }
 
 @media (max-width: 768px) {
-  hui-menu.task-suggestion__start-menu > ui-menu-content {
+  hui-menu.task-suggestion__start-menu ui-menu-content {
     --menu-item-height: 36px;
   }
 }

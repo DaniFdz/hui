@@ -250,6 +250,21 @@ test("the UI SDK is imported only dynamically, and only by its loader", () => {
   assert.deepEqual(loaders, ["src/components/ui-sdk/loader.ts"], "the loader is the only module that imports the library, at the point of use");
 });
 
+test("the menu seam draws the submenu the library's own renderer draws, tag for tag", () => {
+  // The seam builds the library's submenu by hand — its wrapper, the row that opens it and the panel it opens — because the
+  // library's elements take the view's children through HUI's own relocation. Nothing else checks those three tag names
+  // against the package, so a rename upstream would show up here rather than as a submenu that draws nothing.
+  const menu = read("src/components/ui-sdk/menu.ts");
+  const tags = [...menu.matchAll(/MENU_SUB = \{ root: "([^"]+)", trigger: "([^"]+)", content: "([^"]+)" \}/gu)];
+  assert.equal(tags.length, 1, "the seam names the library's submenu parts once");
+  const defined = readFileSync(new URL("node_modules/@ui-sdk/web/dist/menu.js", root), "utf8");
+  for (const tag of tags[0].slice(1)) {
+    assert.match(defined, new RegExp(`tag: "${tag}"`, "u"), `${tag} is a part the library defines`);
+  }
+  // `renderMenuItems`'s `type: "submenu"` case appends the trigger first, then the panel it opens.
+  assert.match(defined, /sub\.append\(trigger, content\)/u, "the wrapper holds the row, then its panel");
+});
+
 test("the library is never imported: not by a module, and not by a stylesheet", () => {
   const problems = SOURCES.filter(({ source }) => importsStylesheet("@ui-sdk/core/web.css").test(source)).map(({ name }) => name);
   assert.deepEqual(problems, [], "HUI styles them in styles/ui-sdk-controls.css");

@@ -352,9 +352,10 @@ export const chiefsScene: Scene = {
     await d.stage("window.found?.scrollIntoView({ block: 'center', behavior: 'smooth' })");
     await d.pause(700);
     await d.click({ css: '[data-group-menu-trigger="Referrals"]' });
-    await d.waitFor({ css: "wa-dropdown-item[value='chief']" }, 15_000);
+    // The group menu is HUI's overlay seam: Web Awesome's item below its floor, the library's above it.
+    await d.waitFor({ css: "wa-dropdown-item[value='chief'], ui-menu-item[value='chief']" }, 15_000);
     await d.pause(1_600);
-    await d.click({ css: "wa-dropdown-item[value='chief']" });
+    await d.click({ css: "wa-dropdown-item[value='chief'], ui-menu-item[value='chief']" });
     // Making the bot, its folder, its memory and its chat takes a moment; the clip opens on the ready chat.
     await d.cut(async () => {
       await d.waitFor({ css: "textarea[aria-label='Message']" }, 120_000);

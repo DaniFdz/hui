@@ -31,6 +31,7 @@ import type { BotView } from "../lib/bots/bots.ts";
 import { SIDEBAR_TABS, tabAfterKey, type SidebarTab } from "../lib/bots/roster.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import type { GatewayView } from "../lib/gateways/gateway-list.ts";
+import "../components/ui-sdk/menu.ts";
 
 // The real browser entry loads these before this view can render.
 loadViewAssets(
@@ -284,7 +285,7 @@ function appearanceMenu(session: SessionView, props: ShellProps) {
     if (icon) choose(event, { icon }, `Session icon set to ${icon}.`);
   };
   return html`
-    <wa-dropdown-item class="session-menu__item">
+    <hui-menu-item class="session-menu__item">
       <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.palette}</span>
       <span class="session-menu__text">Icon</span>
       <div slot="submenu" class="session-menu__appearance">
@@ -322,7 +323,7 @@ function appearanceMenu(session: SessionView, props: ShellProps) {
           </div>
         </div>
       </div>
-    </wa-dropdown-item>
+    </hui-menu-item>
   `;
 }
 
@@ -508,7 +509,7 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
         aria-label=${session.pinned ? "Unpin session" : "Pin session"}
         @click=${() => props.onTogglePin(session)}
       >${icons.pin}</button>
-      <wa-dropdown class="session-menu" placement="bottom-end" distance="4" .open=${open}
+      <hui-menu class="session-menu" placement="bottom-end" distance="4" .open=${open}
         id=${menuId(session.id)} aria-label=${`Actions for ${session.title}`}
         @keydown=${sessionMenuShortcuts}
         @wa-after-show=${sessionMenuShortcuts}
@@ -537,42 +538,42 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
           <span class="session-row__draft-icon" aria-hidden="true">${icons.edit}</span>
           <span class="session-row__more-icon" aria-hidden="true">${icons.moreHorizontal}</span>
         </button>
-        ${menusShown.has(session.id) ? html`<wa-dropdown-item value="pin" aria-keyshortcuts="P" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.pin}</span><span class="session-menu__text">${session.pinned ? "Unpin session" : "Pin session"}</span>${shortcut("P")}</wa-dropdown-item>
-        <wa-dropdown-item value="rename" aria-keyshortcuts="R" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Rename…</span>${shortcut("R")}</wa-dropdown-item>
-        <wa-dropdown-item value="unread" aria-keyshortcuts="U" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.circle}</span><span class="session-menu__text">${session.unread ? "Mark as read" : "Mark as unread"}</span>${shortcut("U")}</wa-dropdown-item>
-        <wa-dropdown-item value="archive" aria-keyshortcuts="A" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive session</span>${shortcut("A")}</wa-dropdown-item>
-        <wa-dropdown-item value="split" class="session-menu__item" ?disabled=${!props.selectedSessionId || selected || splitOpen}><span class="session-menu__text">Open in split pane</span></wa-dropdown-item>
+        ${menusShown.has(session.id) ? html`<hui-menu-item value="pin" aria-keyshortcuts="P" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.pin}</span><span class="session-menu__text">${session.pinned ? "Unpin session" : "Pin session"}</span>${shortcut("P")}</hui-menu-item>
+        <hui-menu-item value="rename" aria-keyshortcuts="R" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Rename…</span>${shortcut("R")}</hui-menu-item>
+        <hui-menu-item value="unread" aria-keyshortcuts="U" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.circle}</span><span class="session-menu__text">${session.unread ? "Mark as read" : "Mark as unread"}</span>${shortcut("U")}</hui-menu-item>
+        <hui-menu-item value="archive" aria-keyshortcuts="A" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive session</span>${shortcut("A")}</hui-menu-item>
+        <hui-menu-item value="split" class="session-menu__item" ?disabled=${!props.selectedSessionId || selected || splitOpen}><span class="session-menu__text">Open in split pane</span></hui-menu-item>
         ${linkedJira ? nothing : html`
-        <wa-dropdown-item value="jira:create" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira" aria-hidden="true">${brandIcons.jira}</span><span class="session-menu__text">Create Jira work item…</span></wa-dropdown-item>
-        <wa-dropdown-item value="jira:link" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira" aria-hidden="true">${brandIcons.jira}</span><span class="session-menu__text">Link Jira work item…</span></wa-dropdown-item>`}
+        <hui-menu-item value="jira:create" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira" aria-hidden="true">${brandIcons.jira}</span><span class="session-menu__text">Create Jira work item…</span></hui-menu-item>
+        <hui-menu-item value="jira:link" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira" aria-hidden="true">${brandIcons.jira}</span><span class="session-menu__text">Link Jira work item…</span></hui-menu-item>`}
         <div class="session-menu__separator" role="separator"></div>
         ${appearanceMenu(session, props)}
-        <wa-dropdown-item class="session-menu__item session-menu__move-root">
+        <hui-menu-item class="session-menu__item session-menu__move-root">
           <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.folder}</span><span class="session-menu__text">Move to group</span>
-          ${sessionMoveGroupOptions(props.groups).map((group) => html`<wa-dropdown-item slot="submenu" value=${`move:${group.value}`}
+          ${sessionMoveGroupOptions(props.groups).map((group) => html`<hui-menu-item slot="submenu" value=${`move:${group.value}`}
             data-testid="session-move-group" class="session-menu__item session-menu__move-item" type="checkbox" .checked=${storedSessionGroup(session.group) === group.value}
             ?disabled=${storedSessionGroup(session.group) === group.value || props.sessionMovePendingId === session.id}>
             <span class="session-menu__text">${group.label}</span>
-          </wa-dropdown-item>`)}
-        </wa-dropdown-item>
+          </hui-menu-item>`)}
+        </hui-menu-item>
         <div class="session-menu__separator" role="separator"></div>
-        <wa-dropdown-item class="session-menu__item">
+        <hui-menu-item class="session-menu__item">
           <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.copy}</span><span class="session-menu__text">Copy</span>
-          <wa-dropdown-item slot="submenu" value="copy:link" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.externalLink}</span><span class="session-menu__text">Session link</span></wa-dropdown-item>
-          <wa-dropdown-item slot="submenu" value="copy:markdown" data-testid="session-copy-markdown" class="session-menu__item" ?disabled=${props.selectedSessionId !== session.id}><span slot="icon" class="session-menu__icon">${icons.fileText}</span><span class="session-menu__text">Conversation as Markdown</span></wa-dropdown-item>
-          <wa-dropdown-item slot="submenu" value="copy:id" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.copy}</span><span class="session-menu__text">Session ID</span></wa-dropdown-item>
-          ${linkedJira ? html`<wa-dropdown-item slot="submenu" value="copy:jira" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira">${brandIcons.jira}</span><span class="session-menu__text">Jira link · ${linkedJira.key}</span></wa-dropdown-item>` : nothing}
-        </wa-dropdown-item>
-        <wa-dropdown-item class="session-menu__item">
+          <hui-menu-item slot="submenu" value="copy:link" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.externalLink}</span><span class="session-menu__text">Session link</span></hui-menu-item>
+          <hui-menu-item slot="submenu" value="copy:markdown" data-testid="session-copy-markdown" class="session-menu__item" ?disabled=${props.selectedSessionId !== session.id}><span slot="icon" class="session-menu__icon">${icons.fileText}</span><span class="session-menu__text">Conversation as Markdown</span></hui-menu-item>
+          <hui-menu-item slot="submenu" value="copy:id" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.copy}</span><span class="session-menu__text">Session ID</span></hui-menu-item>
+          ${linkedJira ? html`<hui-menu-item slot="submenu" value="copy:jira" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira">${brandIcons.jira}</span><span class="session-menu__text">Jira link · ${linkedJira.key}</span></hui-menu-item>` : nothing}
+        </hui-menu-item>
+        <hui-menu-item class="session-menu__item">
           <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.externalLink}</span><span class="session-menu__text">Open in</span>
-          <wa-dropdown-item slot="submenu" value="open:tab" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.externalLink}</span><span class="session-menu__text">New tab</span></wa-dropdown-item>
-          <wa-dropdown-item slot="submenu" value="open:window" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.grid}</span><span class="session-menu__text">New window</span></wa-dropdown-item>
-          <wa-dropdown-item slot="submenu" value="open:editor" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.squareTerminal}</span><span class="session-menu__text">Workspace · VS Code</span></wa-dropdown-item>
-          ${linkedJira ? html`<wa-dropdown-item slot="submenu" value="open:jira" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira">${brandIcons.jira}</span><span class="session-menu__text">Jira · ${linkedJira.key}</span></wa-dropdown-item>` : nothing}
-        </wa-dropdown-item>
+          <hui-menu-item slot="submenu" value="open:tab" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.externalLink}</span><span class="session-menu__text">New tab</span></hui-menu-item>
+          <hui-menu-item slot="submenu" value="open:window" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.grid}</span><span class="session-menu__text">New window</span></hui-menu-item>
+          <hui-menu-item slot="submenu" value="open:editor" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.squareTerminal}</span><span class="session-menu__text">Workspace · VS Code</span></hui-menu-item>
+          ${linkedJira ? html`<hui-menu-item slot="submenu" value="open:jira" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira">${brandIcons.jira}</span><span class="session-menu__text">Jira · ${linkedJira.key}</span></hui-menu-item>` : nothing}
+        </hui-menu-item>
         <div class="session-menu__separator" role="separator"></div>
-        <wa-dropdown-item value="delete" aria-keyshortcuts="D" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span>${shortcut("D")}</wa-dropdown-item>` : nothing}
-      </wa-dropdown>
+        <hui-menu-item value="delete" aria-keyshortcuts="D" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span>${shortcut("D")}</hui-menu-item>` : nothing}
+      </hui-menu>
       </span>
       </span>
       ${hasChildren ? html`<button
@@ -718,7 +719,7 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, botsById: R
             openNewSession(props, group.kind === "project" ? { label: "ungrouped", cwd: group.cwd, sessions: [] } : group);
           }}>${icons.plus}</button>
           ${group.kind !== "custom" || group.label === "ungrouped" ? nothing : html`
-            <wa-dropdown class="session-menu sidebar-session-group-menu" placement="bottom-end" distance="4"
+            <hui-menu class="session-menu sidebar-session-group-menu" placement="bottom-end" distance="4"
               .open=${props.groupMenuFor === group.label} aria-label=${`Group options for ${group.label}`}
               @keydown=${closeDropdownOnEscape}
               @wa-show=${(event: Event) => { labelDropdown(event); if (props.groupMenuFor !== group.label) props.onToggleGroupMenu(group.label); }}
@@ -745,14 +746,14 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, botsById: R
                 ["new", "New group", icons.folder],
                 ["chief", "Create Chief of Staff", icons.zap],
               ] as const).map(([action, label, icon]) => html`
-                <wa-dropdown-item value=${action} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icon}</span><span class="session-menu__text">${label}</span></wa-dropdown-item>
+                <hui-menu-item value=${action} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icon}</span><span class="session-menu__text">${label}</span></hui-menu-item>
               `)}
               <div class="session-menu__separator" role="separator"></div>
-              <wa-dropdown-item value="move-up" class="session-menu__item" ?disabled=${orderIndex <= 0 || props.groupReorderPending}><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.arrowUp}</span><span class="session-menu__text">Move group up</span></wa-dropdown-item>
-              <wa-dropdown-item value="move-down" class="session-menu__item" ?disabled=${orderIndex < 0 || orderIndex >= order.length - 1 || props.groupReorderPending}><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.arrowDown}</span><span class="session-menu__text">Move group down</span></wa-dropdown-item>
+              <hui-menu-item value="move-up" class="session-menu__item" ?disabled=${orderIndex <= 0 || props.groupReorderPending}><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.arrowUp}</span><span class="session-menu__text">Move group up</span></hui-menu-item>
+              <hui-menu-item value="move-down" class="session-menu__item" ?disabled=${orderIndex < 0 || orderIndex >= order.length - 1 || props.groupReorderPending}><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.arrowDown}</span><span class="session-menu__text">Move group down</span></hui-menu-item>
               <div class="session-menu__separator" role="separator"></div>
-              <wa-dropdown-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete group</span></wa-dropdown-item>
-            </wa-dropdown>`}
+              <hui-menu-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete group</span></hui-menu-item>
+            </hui-menu>`}
 
         </span>
       </div>
@@ -837,7 +838,7 @@ function renderGatewayPicker(props: ShellProps) {
   const current = props.gateways.find((gateway) => gateway.state === "current");
   const name = current?.name ?? "HUI";
   const offline = props.gatewayOffline;
-  return html`<wa-dropdown class="session-menu sidebar-gateway-menu" placement="top-start" distance="8"
+  return html`<hui-menu class="session-menu sidebar-gateway-menu" placement="top-start" distance="8"
     aria-label="Gateways" @wa-show=${labelDropdown} @keydown=${closeDropdownOnEscape}
     @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
       (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[slot="trigger"]')?.focus();
@@ -861,23 +862,23 @@ function renderGatewayPicker(props: ShellProps) {
       <span class="sidebar-gateway__chevron" aria-hidden="true">${icons.chevronDown}</span>
     </button>
     <div class="sidebar-session-sort-menu__label">Gateways</div>
-    ${props.gateways.map((gateway) => html`<wa-dropdown-item class="session-menu__item sidebar-gateway-menu__item"
+    ${props.gateways.map((gateway) => html`<hui-menu-item class="session-menu__item sidebar-gateway-menu__item"
       value=${`switch:${gateway.url}`} data-url=${gateway.url} data-state=${gateway.state}
       ?disabled=${gateway.state === "current"}>
       <span slot="icon" class="sidebar-gateway__dot sidebar-gateway__dot--${gateway.state}" aria-hidden="true"></span>
       <span class="session-menu__text sidebar-gateway-menu__name">${gateway.name}</span>
       <span slot="details" class="sidebar-gateway-menu__state">${gateway.state === "current" ? (offline ? "Offline" : "Current") : gateway.state === "offline" ? "Offline" : nothing}</span>
-    </wa-dropdown-item>`)}
-    ${offline ? html`<wa-dropdown-item class="session-menu__item sidebar-gateway-menu__retry" value="retry">
+    </hui-menu-item>`)}
+    ${offline ? html`<hui-menu-item class="session-menu__item sidebar-gateway-menu__retry" value="retry">
       <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.refresh}</span>
       <span class="session-menu__text">Retry connection</span>
-    </wa-dropdown-item>` : nothing}
+    </hui-menu-item>` : nothing}
     <div class="session-menu__separator" role="separator"></div>
-    <wa-dropdown-item class="session-menu__item sidebar-gateway-menu__add" value="add">
+    <hui-menu-item class="session-menu__item sidebar-gateway-menu__add" value="add">
       <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.plus}</span>
       <span class="session-menu__text">Add a gateway…</span>
-    </wa-dropdown-item>
-  </wa-dropdown>`;
+    </hui-menu-item>
+  </hui-menu>`;
 }
 
 export function renderSidebar(props: ShellProps) {

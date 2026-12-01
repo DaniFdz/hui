@@ -172,7 +172,7 @@ test("the footer is this page's gateway, and its menu lists the others with the 
   const switched: string[] = [];
   let openedAdd = 0;
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
-  assert.match(source, /<wa-dropdown class="session-menu sidebar-gateway-menu"[^>]*@keydown=\$\{closeDropdownOnEscape\}/u, "Escape closes it and returns focus to the trigger, as the session menus do");
+  assert.match(source, /<hui-menu class="session-menu sidebar-gateway-menu"[^>]*@keydown=\$\{closeDropdownOnEscape\}/u, "Escape closes it and returns focus to the trigger, as the session menus do");
   const view = renderSidebar({
     view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "",
     groups: [], draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
@@ -496,8 +496,10 @@ test("group menus expose OpenClaw's four actions and a chief for the project", (
     assert.match(source, new RegExp(label));
   }
   assert.match(source, /aria-label=\$\{`Group options for \$\{group\.label\}`\}/);
-  assert.match(source, /<wa-dropdown class="session-menu sidebar-session-group-menu"/);
-  assert.match(source, /<wa-dropdown-item value=\$\{action\}/);
+  assert.match(source, /<hui-menu class="session-menu sidebar-session-group-menu"/);
+  assert.match(source, /<hui-menu-item value=\$\{action\}/);
+  assert.doesNotMatch(source, /<wa-dropdown/u, "the sidebar's three menus are the overlay seam's, on both paths");
+  assert.match(source, /import "\.\.\/components\/ui-sdk\/menu\.ts";/u, "and the seam is what registers them");
 });
 
 test("session group headers do not display session counts", () => {
