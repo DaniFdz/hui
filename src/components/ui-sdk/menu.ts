@@ -715,10 +715,15 @@ export class HuiMenuItem extends LitElement {
   #child(element: Element, kind: MenuKind): Node | undefined {
     if (!(element instanceof HuiMenuItem)) return undefined;
     const inner = element.mirror(kind);
-    // Web Awesome finds the panel a row opens in the child it carries this attribute on; the library's own submenu is the
-    // wrapper, so its rows carry nothing.
-    if (kind === "wa") inner.setAttribute("slot", "submenu");
-    return inner;
+    // Below the floor the row has to be Web Awesome's own child: its shadow slot assigns nothing nested in a wrapper. Above
+    // it the item lives inside the host the view drew, which draws no box of its own, so the row's text, its test id and
+    // its state stay where a reader looks for them.
+    if (kind === "wa") {
+      inner.setAttribute("slot", "submenu");
+      return inner;
+    }
+    element.append(inner);
+    return element;
   }
 
   /**
