@@ -287,10 +287,10 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   await expect(filters.getByRole("button", "Clear", { exact: true })).toBeVisible();
 
   // The pickers combine with the search: Alpha is in Investigation, so Testing has nothing left to show under it.
-  const stages = screen.getByTestId("picker-list", { visible: true });
-  const groups = screen.getByTestId("picker-list", { visible: true });
-  const statuses = screen.getByTestId("picker-list", { visible: true });
-  const workers = screen.getByTestId("picker-list", { visible: true });
+  const stages = screen.getByRole("listbox", "Stage");
+  const groups = screen.getByRole("listbox", "Group");
+  const statuses = screen.getByRole("listbox", "Status");
+  const workers = screen.getByRole("listbox", "Worker");
   await hui.picker(filters, "Stage: Every stage").tap();
   await stages.getByText("Testing (0)", { exact: true }).tap();
   await expect(count).toContainText("0 of 2 sessions");

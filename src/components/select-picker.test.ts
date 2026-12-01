@@ -62,8 +62,8 @@ function picker(params: Partial<PickerParams> = {}, upgraded = false): SelectPic
   return element;
 }
 
-/** A picker as a form field: its form listener is the one a browser would run, driven here without a DOM. */
-function inForm(params: Partial<PickerParams>): SelectPicker {
+/** A picker that names its form field. Node has no form to attach to, so the reset handler is driven directly. */
+function named(params: Partial<PickerParams>): SelectPicker {
   return picker(params);
 }
 
@@ -111,7 +111,7 @@ test("onChangeTarget receives the picker itself, the element the caller saves fr
 });
 
 test("the name is one hidden form entry, and a form reset returns it to the caller's value", () => {
-  const element = inForm({ name: "kind", value: "fact" });
+  const element = named({ name: "kind", value: "fact" });
   const shown = markup(element.render());
   assert.match(shown, /type="hidden"/u);
   assert.match(shown, /name=kind/u);
@@ -147,6 +147,7 @@ test("the SDK path draws the library's select around HUI's own classes", () => {
   assert.match(drawn, /<ui-select-item[^>]*value=fact[^>]*label=Fact/u);
   assert.match(drawn, /<ui-select-item[^>]*data-value=fact/u);
   assert.match(drawn, /<ui-select-empty class="picker-select__empty" data-testid="picker-empty">/u, "No matches is the library's own part");
+  assert.match(drawn, /default-value=preference/u, "a form reset restores the caller's value, not an empty one");
   assert.doesNotMatch(drawn, /role="listbox"/u, "the library writes the role, not HUI");
   assert.doesNotMatch(drawn, /wa-popup/u, "the SDK path does not draw the fallback's popup");
 });

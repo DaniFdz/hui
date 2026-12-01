@@ -112,6 +112,9 @@ export class SelectPicker<
     if (this.params.disabled || this.mode !== "closed") {
       return undefined;
     }
+    // A download that failed when this picker was first seen is retried on the next press: the loader forgets a failed
+    // download, and the fallback menu opens either way.
+    if (!this.upgraded && !this.starting && supportsUiSdkControls()) void this.upgrade();
     this.mode = this.searches() ? "search" : "compact";
     const choices = this.rows().filter((option) => !option.disabled);
     this.activeValue =
@@ -243,6 +246,13 @@ export class SelectPicker<
 
   private readonly handleFormReset = () => {
     this.chosen = this.paramValue ?? null;
+    this.requestUpdate();
+    // The library takes part in the form itself, so the browser resets it to its own default after this event. Write the
+    // caller's value back once that has happened, so the face the operator sees and the entry they submit agree.
+    void this.updateComplete.then(() => {
+      const root = this.querySelector<UiSelectRoot & { value?: string | null }>("ui-select");
+      if (root && root.value !== this.chosen) root.value = this.chosen;
+    });
   };
 
   private readonly handleOutsidePointer = (event: PointerEvent) => {
@@ -459,6 +469,7 @@ export class SelectPicker<
       ${this.formValue()}
       <ui-select
         .value=${this.chosen}
+        default-value=${this.paramValue ?? ""}
         ?disabled=${this.params.disabled}
         placeholder=${this.params.label}
         aria-label=${this.params.label}

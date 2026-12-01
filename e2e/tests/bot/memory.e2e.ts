@@ -28,6 +28,8 @@ test("Memory saves a fact with its kind, source and count, keeps it across a rel
   await screen.getByRole("button", "Save memory").tap();
 
   await expect(screen.getByText("1 / 40 memories")).toBeVisible();
+  // Saving resets the form: the Kind picker returns to the value the page drew, never to an empty pick.
+  await expect(hui.picker(screen, "Kind: Fact")).toBeVisible();
   const listed = (await screen.getByRole("listitem").allTextContents()).join(" ");
   expect(listed).toContain("Preference");
   expect(listed).toContain(text);
