@@ -328,6 +328,9 @@ export class UiTooltipOverlay {
     providers += 1;
     const root = doc.createElement(PROVIDER_TAG) as TooltipProvider;
     const content = doc.createElement(CONTENT_TAG);
+    // The library's content is the tooltip the browser exposes; HUI's card inside it is the box. Two roles would name
+    // the same tip twice.
+    content.setAttribute("role", "none");
     const card = doc.createElement("div");
     card.className = CARD_CLASS;
     card.id = `${CARD_CLASS}-${providers}`;
