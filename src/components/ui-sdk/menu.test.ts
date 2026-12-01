@@ -102,7 +102,7 @@ test("a menu with no placement, distance or label says so: Web Awesome's own def
 test("above the floor the same children go into the library's menu: the placement mapped, the trigger wrapped, the content named", () => {
   assert.equal(
     markup("sdk", { open: true }),
-    '<ui-menu .open=true @openchange=fn @openchangecomplete=fn @action=fn><ui-menu-trigger></ui-menu-trigger>'
+    '<ui-menu .open=true @openchange=fn @openchangecomplete=fn @action=fn @checkedchange=fn><ui-menu-trigger></ui-menu-trigger>'
       + '<ui-menu-content side="bottom" align="end" side-offset=4 aria-label="Options for Fix the thing"></ui-menu-content></ui-menu>',
     "the library's own three events, its trigger wrapper, and the gap and name the view's markup carried",
   );

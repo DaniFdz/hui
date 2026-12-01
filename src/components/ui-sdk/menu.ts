@@ -334,6 +334,7 @@ export function menuPanel(kind: MenuKind, options: MenuPanelOptions): TemplateRe
     @openchange=${options.on.change}
     @openchangecomplete=${options.on.complete}
     @action=${options.on.action}
+    @checkedchange=${options.on.action}
   >
     <ui-menu-trigger></ui-menu-trigger>
     <ui-menu-content side=${position.side ?? nothing} align=${position.align ?? nothing} side-offset=${position.sideoffset}
