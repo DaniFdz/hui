@@ -719,6 +719,17 @@ export class HuiMenuItem extends LitElement {
   #choice(item: HTMLElement, checked: boolean): void {
     const type = this.getAttribute("type");
     if (type !== "checkbox" && type !== "radio") return;
+    // The library fires a checkbox row's own `checkedchange` on the row, and it does not bubble to the menu. The view
+    // hears the choice as the `wa-select` it always did, and the menu closes as it did under Web Awesome.
+    if (!choiceRows.has(item)) {
+      choiceRows.add(item);
+      item.addEventListener("checkedchange", () => {
+        const menu = this.closest("hui-menu");
+        if (!(menu instanceof HuiMenu)) return;
+        menu.dispatchEvent(new CustomEvent("wa-select", { detail: { item: this }, bubbles: true, composed: true }));
+        menu.open = false;
+      });
+    }
     // A view that drew its own mark keeps it: this only fills in the row that relied on Web Awesome's.
     if (item.querySelector(":scope > .session-menu__check:not([data-hui-menu-check])")) return;
     let mark = item.querySelector<HTMLElement>(":scope > [data-hui-menu-check]");
@@ -831,8 +842,8 @@ export class HuiMenuItem extends LitElement {
   }
 }
 
-/** The roots already given the capture listener a checkbox row needs, so a re-render does not stack another. */
-const heardChecked = new WeakSet<Element>();
+/** The rows already given their own choice listener, so a re-render does not stack another. */
+const choiceRows = new WeakSet<Element>();
 
 /** The element or elements a row is drawn as: its own item, or the library's submenu around one. */
 type MenuRow = {
@@ -935,12 +946,6 @@ export class HuiMenu extends LitElement {
     this.#trigger ??= this.#hostTrigger();
     const live = this.#panel();
     if (!live) return;
-    // A checkbox row's own events do not bubble to the menu: the library says to hear them in the capture phase, which a
-    // Lit listener cannot ask for.
-    if (live.kind === "sdk" && !heardChecked.has(live.root)) {
-      heardChecked.add(live.root);
-      live.root.addEventListener("checkedchange", (event) => this.#heard(event, "sdk"), true);
-    }
     // The rows first: a menu the panel opens on a state HUI already had must open with its rows in it, not empty.
     this.mirror();
     this.#transport.drew(live);
