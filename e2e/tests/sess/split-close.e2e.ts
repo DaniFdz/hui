@@ -29,7 +29,7 @@ test("closing the pane of a streaming session leaves it running and the other at
 
   // The running session is still in the registry, which is what lets the split show it again.
   await hui.sessionList();
-  await expect(screen.getByLabel(/^Streaming pane, status running/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Streaming pane, status running/u })).toBeVisible();
 
   await hui.sessionList();
   await (await hui.sessionMenu("Streaming pane")).getByText("Open in split pane", { visible: true }).tap();

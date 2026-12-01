@@ -5,15 +5,6 @@ type UpdatedElement = HTMLElement & { updateComplete: Promise<unknown> };
 type Submenu = { hidden: boolean; isConnected: boolean; showPopover?: () => void; setAttribute(name: string, value: string): void };
 type SubmenuItem = { submenuOpen: boolean; submenuElement?: Submenu | null; closest(selector: string): { open?: boolean } | null; closeSubmenu(): Promise<void> };
 
-export function syncTabGroupLabel(element: Element | undefined, label: string) {
-  if (element?.localName !== "wa-tab-group") return;
-  void (element as UpdatedElement).updateComplete.then(() => {
-    if (element.isConnected) {
-      element.shadowRoot?.querySelector('[role="tablist"]')?.setAttribute("aria-label", label);
-    }
-  });
-}
-
 export function labelDropdown(event: Event) {
   const dropdown = event.currentTarget as UpdatedElement;
   const label = dropdown.getAttribute("aria-label")

@@ -38,8 +38,10 @@ import {
   loadMenu,
   loadPopover,
   loadSlider,
+  loadTabs,
   loadTimeInput,
   loadTooltip,
+  loadTree,
   pendingDownloads,
   shareDownload,
   type UiSdkEntry,
@@ -57,6 +59,8 @@ const CONTROL_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[
   ["time-input", loadTimeInput],
   ["color-picker", loadColorPicker],
   ["slider", loadSlider],
+  ["tabs", loadTabs],
+  ["tree", loadTree],
 ];
 /**
  * Every overlay entry: the tooltip today, and the dialog, drawer, menu and popover the surfaces migrating next will ask

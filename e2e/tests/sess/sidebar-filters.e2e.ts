@@ -74,7 +74,7 @@ test("Sort by orders rows by Created, Last updated, Name or Stage with pinned fi
 
   await hui.open("/");
   await hui.sessionList();
-  await expect(screen.getByLabel(/^Bravo sort, status idle, tool durable, stage testing/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Bravo sort, status idle, tool durable, stage testing/u })).toBeVisible();
   const before = await registry();
   await expect.poll(order).toEqual(["Charlie sort", "Bravo sort", "Echo sort", "Delta sort", "Alpha sort"]);
   await choose(screen, "Created");
@@ -89,7 +89,7 @@ test("Sort by orders rows by Created, Last updated, Name or Stage with pinned fi
   await hui.reload();
   // A reload closes a phone's drawer, so the list has to be opened again before its rows are read.
   await hui.sessionList();
-  await expect(screen.getByLabel(/^Bravo sort, status idle, tool durable, stage testing/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Bravo sort, status idle, tool durable, stage testing/u })).toBeVisible();
   await expect.poll(order).toEqual(["Charlie sort", "Alpha sort", "Bravo sort", "Delta sort", "Echo sort"]);
   expect(await registry()).toEqual(before);
 });
@@ -154,7 +154,7 @@ test("Status shows only sessions in that live status, announces when none match 
   await expect(empty).toBeVisible();
   await hui.prompt(busy, "E2E_REPLAY");
   await hui.provider.held();
-  await expect(screen.getByLabel("Busy one, status running, tool durable, stage investigation")).toBeVisible();
+  await expect(screen.getByRole("link", { name: "Busy one, status running, tool durable, stage investigation" })).toBeVisible();
 
   await choose(screen, "Running");
   await expect(row("Busy one")).toBeVisible();
@@ -177,5 +177,5 @@ test("Status shows only sessions in that live status, announces when none match 
   await choose(screen, "When filtering");
   await expect(empty).toBeVisible();
   await hui.provider.release();
-  await expect(screen.getByLabel(/^Busy one, status idle, tool durable, stage investigation/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Busy one, status idle, tool durable, stage investigation/u })).toBeVisible();
 });

@@ -287,11 +287,6 @@ const OVERLAY_SEAM = "src/components/ui-sdk/";
 const SDK_OVERLAY_TAGS = ["ui-menu", "ui-menu-item", "ui-menu-sub", "ui-dialog", "ui-dialog-content", "ui-drawer", "ui-drawer-content", "ui-popover", "ui-popover-content", "ui-tooltip", "ui-tooltip-content"];
 /** A drawn tag, never a mention: the opening tag a call site writes, `<wa-dropdown …` or `<wa-dropdown>`. */
 const drawsTag = (source, tag) => new RegExp(`<${tag}(?=[\\s>/])`, "u").test(withoutComments(source));
-const drawing = (tags) => SOURCES
-  .filter(({ name }) => !name.endsWith(".test.ts"))
-  .filter(({ source }) => tags.some((tag) => drawsTag(source, tag)))
-  .map(({ name }) => name)
-  .sort();
 
 test("one seam draws each overlay surface's Web Awesome markup, and no view draws its own", () => {
   // `src/components/ui-sdk/menu.ts` is the menu seam: it draws Web Awesome's dropdown below the library's floor.
@@ -338,4 +333,58 @@ test("the library's overlay parts are the seam's vocabulary, never a view's", ()
   // An empty scan would agree with everything: the seam does draw them.
   const seam = SOURCES.filter(({ name }) => name.startsWith(OVERLAY_SEAM)).filter(({ source }) => SDK_OVERLAY_TAGS.some((tag) => drawsTag(source, tag)));
   assert.ok(seam.length >= 3, "the overlay seams draw the library's parts");
+});
+
+/**
+ * The tab strips and the sidebar tree, the library's second and third behaviours. HUI draws a tab in one place — the
+ * `<hui-tabs>` wrapper that keeps HUI's own roving focus as its fallback — and the sidebar's own two tabs are the one
+ * named decision. The tree is not hand-rolled at all: the sidebar writes the library's own parts and they stay inert
+ * until `tree.ts` downloads the entry, so no file under `src/` writes `role="tree"` or `role="treeitem"`.
+ *
+ * `src/views/shell.ts` keeps the sidebar's two tabs because they control one shared `#sidebar-tabpanel`: `ui-tabs`
+ * points `aria-controls` at the panels it owns, so moving them would drop the attribute or duplicate the panel.
+ */
+const TAB_OWNER = "src/components/ui-sdk/tabs.ts";
+const TREE_OWNER = "src/components/ui-sdk/tree.ts";
+const TABS_BY_DECISION = [
+  { file: "src/views/shell.ts", why: "P4: both sidebar tabs control one shared #sidebar-tabpanel, and ui-tabs can only point a tab at a panel it owns" },
+];
+/** The attribute as HTML allows it, and `tab` but not `tabpanel`: a tablist is a list, a panel is the surface's own. */
+const TAB_ROLE = /\brole\s*=\s*["']?tab(?:list)?(?=["'\s/>])/u;
+const TREE_ROLE = /\brole\s*=\s*["']?tree(?:item)?(?=["'\s/>])/u;
+
+test("a tab is drawn by the wrapper and one named decision, and nowhere else", () => {
+  const drawing = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => TAB_ROLE.test(withoutComments(source)))
+    .map(({ name }) => name);
+  assert.deepEqual(drawing.toSorted(), [TAB_OWNER, ...TABS_BY_DECISION.map((decision) => decision.file)].sort(), "draw a tab with <hui-tabs> (src/components/ui-sdk/tabs.ts)");
+});
+
+test("the sidebar tree is never hand-rolled: the library writes role=tree and role=treeitem", () => {
+  const drawing = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => TREE_ROLE.test(withoutComments(source)))
+    .map(({ name }) => name);
+  assert.deepEqual(drawing, [], "write the library's <ui-tree> parts; src/components/ui-sdk/tree.ts only starts the download");
+});
+
+test("the strips and the sidebar list are drawn with the library's parts", () => {
+  for (const file of ["src/components/session-multiplexer.ts", "src/components/work-pane.ts"]) {
+    assert.match(read(file), /<hui-tabs\b/u, `${file} draws its strip with <hui-tabs>`);
+  }
+  const shell = read("src/views/shell.ts");
+  assert.match(shell, /<ui-tree\b/u, "the sidebar's session list is the library's tree");
+  assert.match(shell, /<ui-tree-item\b/u, "every row is a tree item");
+  assert.match(shell, /<ui-tree-item-label as-child>/u, "the row's own link is the item's label");
+  assert.equal(TREE_ROLE.test(withoutComments(read(TREE_OWNER))), false, "the tree module writes no tree role of its own");
+});
+
+test("a decision to keep a tab hand-rolled names the file, and the file still draws it", () => {
+  for (const decision of TABS_BY_DECISION) {
+    assert.ok(decision.why.trim().length > 0, decision.file);
+    assert.equal(TAB_ROLE.test(withoutComments(read(decision.file))), true, `${decision.file} no longer draws a tab: drop its entry from TABS_BY_DECISION`);
+  }
+  assert.equal(TAB_ROLE.test(withoutComments(read(TAB_OWNER))), true, "the wrapper still owns the fallback tab");
+
 });

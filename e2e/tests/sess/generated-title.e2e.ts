@@ -11,7 +11,7 @@ test("a started session opens under its first prompt line and takes the generate
   const start = screen.getByRole("button", "Start session");
   const transcript = screen.getByTestId("transcript");
   const rows = screen.getByTestId("session-row");
-  const row = (title: string) => screen.getByLabel(new RegExp(`^${title}, status `, "u"));
+  const row = (title: string) => screen.getByRole("link", { name: new RegExp(`^${title}, status `, "u") });
   // The fixture's utility model holds the title call until the replay is released, so the prompt line is read while
   // naming is still in flight.
   const prompt = "Stop new sessions timing out E2E_HOLD_NAMING";

@@ -200,7 +200,7 @@ test("a routed spawn uses its model and thinking; invalid routes create no child
 
   await send({ task: "E2E_SUBAGENT_CHILD routed", label: "Routed worker", route: "deep" });
   await expand.tap();
-  const child = screen.getByLabel(/^Routed worker, status idle,/u);
+  const child = screen.getByRole("link", { name: /^Routed worker, status idle,/u });
   await expect(child).toBeVisible();
   await expect(sessions).toHaveCount(2);
   await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true })).toBeVisible();
@@ -208,7 +208,7 @@ test("a routed spawn uses its model and thinking; invalid routes create no child
   await expect(screen.getByLabel("Model: HUI Route Fixture", { exact: true })).toBeVisible();
   await expect(screen.getByLabel("Thinking: low", { exact: true })).toBeVisible();
   await expect(transcript.getByText("Subagent child result: the fixture contract is working.", { exact: true, visible: true })).toBeVisible();
-  await screen.getByLabel(/^Route parent, status idle,/u).tap();
+  await screen.getByRole("link", { name: /^Route parent, status idle,/u }).tap();
   await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true })).toBeVisible();
   await expect(screen.getByLabel("Thinking: high", { exact: true })).toBeVisible();
 });
@@ -231,7 +231,7 @@ test("a route without a model runs its child on the caller's model and thinking"
   await screen.getByRole("button", "Send message").tap();
   await screen.getByRole("button", "Expand subagents of Inherit parent").tap();
   await expect(sessions).toHaveCount(2);
-  await screen.getByLabel(/^Inherited worker, status idle,/u).tap();
+  await screen.getByRole("link", { name: /^Inherited worker, status idle,/u }).tap();
   await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true, visible: true })).toBeVisible();
   await expect(screen.getByLabel("Thinking: high", { exact: true, visible: true })).toBeVisible();
 });

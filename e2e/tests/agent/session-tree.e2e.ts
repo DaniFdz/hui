@@ -31,7 +31,7 @@ test("an agent lists its tree, reads and messages a child, cancels one, and cann
   // In the child's own transcript the message is the parent session's, with a link back to it.
   await hui.sessionList();
   await screen.getByRole("button", { name: "Expand subagents of Coordinator" }).tap();
-  await screen.getByLabel(/^Researcher, status /u).tap();
+  await screen.getByRole("link", { name: /^Researcher, status /u }).tap();
   await expect(transcript.getByText("E2E_CROSS_SESSION")).toBeVisible();
   // The message row names the parent session, and links back to it.
   await expect(transcript.getByRole("link", { name: "Coordinator" }).last()).toHaveAttribute("href", `/sessions/${session.id}`);

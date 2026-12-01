@@ -13,10 +13,17 @@ import { SESSION_SPLIT_MEDIA, sessionDropRect, sessionDropZone, sessionPanes, se
 import { icons } from "../lib/icons.ts";
 import { PANE_COLUMN_MIN_WIDTH, sessionPaneGeometry } from "../lib/session/pane-geometry.ts";
 import "./resizable-divider.ts";
+import "./ui-sdk/tabs.ts";
+import type { HuiTab, HuiTabs } from "./ui-sdk/tabs.ts";
 
 export type PanePresentation = { active: boolean; visible: boolean; narrow: boolean; split: boolean };
 type DropPreview = { paneId: string; zone: DropZone; rect: PaneRect; moving: boolean };
 const rectStyle = (rect: PaneRect) => `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
+/**
+ * Where a pane drag may start from: the move handle, and a tab's own select control. The tabs are buttons now that the
+ * strip is a UI SDK control (`components/ui-sdk/tabs.ts`), so a press on one is the tab's drag, not a control's.
+ */
+const DRAG_HANDLES = ".hui-pane-move-handle, .hui-pane-tab__select";
 
 /** Same columns/stacks, focus, drop geometry and narrow-layout policy as the
  * installed OpenClaw chat page. Session contents remain HUI/PI-owned. */
@@ -117,8 +124,8 @@ export class SessionMultiplexer extends HuiElement {
     // dragstart's target is the draggable header, not necessarily the button
     // under the original pointer. Preserve ordinary header controls.
     this.dragFromControl = event.composedPath().some((node) => node instanceof Element
-      && node.matches("button,a,input,textarea,select,wa-dropdown,hui-menu,[contenteditable=true]")
-      && !node.matches(".hui-pane-move-handle"));
+      && node.matches(`button,a,input,textarea,select,wa-dropdown,hui-menu,[contenteditable=true]`)
+      && !node.matches(DRAG_HANDLES));
   };
 
   private dragStart = (event: DragEvent) => {
@@ -129,7 +136,7 @@ export class SessionMultiplexer extends HuiElement {
     const cell = header.closest<HTMLElement>("[data-session-pane]");
     const control = event.composedPath().find((node) => node instanceof Element && node.matches("button,a,input,textarea,select,wa-dropdown,hui-menu,[contenteditable=true]"));
     if (this.narrow || this.dragFromControl || !cell || !event.dataTransfer || sessionPanes(this.layout).length < 2
-      || (control instanceof Element && !control.matches(".hui-pane-move-handle"))) {
+      || (control instanceof Element && !control.matches(DRAG_HANDLES))) {
       event.preventDefault();
       return;
     }
@@ -214,33 +221,37 @@ export class SessionMultiplexer extends HuiElement {
 
   override updated() {
     if (!this.focusTab) return;
-    this.querySelector<HTMLElement>(`[data-tab-pane="${CSS.escape(this.focusTab)}"] [role="tab"]`)?.focus();
+    const id = this.focusTab;
     this.focusTab = "";
+    // Showing another tab moves the tab row to that tab's cell, where the strip now draws it: put the focus on it there.
+    void this.querySelector<HTMLElement>(`[data-tab-pane="${CSS.escape(id)}"]`)?.closest<HuiTabs>("hui-tabs")?.focusTab();
   }
 
+  /** The strip of one spot: every tab it holds, in tab order, and the pane it shows. */
   private renderTabs(tabs: SessionPane[], shownId: string) {
-    const activate = (id: string, focus = false) => {
-      // Showing another tab moves the tab row to that tab's cell; refocus it there.
-      if (focus && id !== shownId) this.focusTab = id;
+    const select = (id: string) => {
+      if (id !== shownId) this.focusTab = id;
       this.onFocusPane(id);
     };
-    return html`<div class="hui-pane-tabs" role="tablist" aria-label="Panel tabs">${tabs.map((tab, index) => {
-      const label = this.paneLabel(tab);
-      const shown = tab.id === shownId;
-      return html`<div class="hui-pane-tab ${shown ? "hui-pane-tab--active" : ""}" role="presentation" draggable="true" data-tab-pane=${tab.id} title=${label}>
-        <div class="hui-pane-tab__select" role="tab" aria-selected=${String(shown)} tabindex=${shown ? "0" : "-1"}
-          @click=${() => activate(tab.id)}
-          @keydown=${(event: KeyboardEvent) => {
-            const next = event.key === "ArrowLeft" ? tabs[index - 1] : event.key === "ArrowRight" ? tabs[index + 1] : event.key === "Enter" || event.key === " " ? tab : undefined;
-            if (!next) return;
-            event.preventDefault();
-            activate(next.id, true);
-          }}
-        >${icons.messageSquare}<span class="hui-pane-tab__label">${label}</span></div>
-        <button type="button" class="hui-pane-tab__close" aria-label=${`Close ${label}`} title="Close tab"
-          @click=${(event: Event) => { event.stopPropagation(); this.onClosePane(tab.id); }}>${icons.close}</button>
-      </div>`;
-    })}</div>`;
+    return html`<hui-tabs class="hui-pane-tabs" aria-label="Panel tabs" .value=${shownId}
+      .tabs=${tabs.map((tab): HuiTab => {
+        const label = this.paneLabel(tab);
+        const shown = tab.id === shownId;
+        return {
+          value: tab.id,
+          label,
+          icon: icons.messageSquare,
+          boxClass: `hui-pane-tab ${shown ? "hui-pane-tab--active" : ""}`,
+          boxAttributes: { "data-tab-pane": tab.id },
+          buttonClass: "hui-pane-tab__select",
+          labelClass: "hui-pane-tab__label",
+          closeClass: "hui-pane-tab__close",
+          tooltip: label,
+          closeLabel: `Close ${label}`,
+          draggable: true,
+          onClose: () => this.onClosePane(tab.id),
+        };
+      })} @hui-tab-select=${(event: CustomEvent<{ value: string }>) => select(event.detail.value)}></hui-tabs>`;
   }
 
   override render() {

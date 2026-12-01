@@ -10,7 +10,7 @@ const call = (name: string, input: unknown) => `E2E_CALL:${Buffer.from(JSON.stri
 
 test("Search sessions matches a linked pull request's repository, number and title and a linked Jira item's key and summary, and keeps the sessions that carry neither out of the results", { tags: ["SESS-074"], platforms: ["web"] }, async ({ screen, hui }) => {
   const search = screen.getByPlaceholder("Search sessions");
-  const row = (title: string) => screen.getByLabel(new RegExp(`^${title}, status `, "u"));
+  const row = (title: string) => screen.getByRole("link", { name: new RegExp(`^${title}, status `, "u") });
   const only = async (query: string, found: string, missing: string) => {
     await search.fill(query);
     await expect(row(found)).toBeVisible();
@@ -43,7 +43,7 @@ test("Search sessions matches a linked pull request's repository, number and tit
 
   await hui.open(`${jira.url}/sessions/${keyed.id}`);
   await hui.sessionList();
-  await expect(screen.getByLabel(/^Fix the pipeline, status .*CI-1/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Fix the pipeline, status .*CI-1/u })).toBeVisible();
   await only("ci-1", "Fix the pipeline", "Unrelated notes");
   await only("pipeline reliability", "Fix the pipeline", "Unrelated notes");
 });

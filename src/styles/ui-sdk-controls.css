@@ -659,3 +659,65 @@ hui-menu.task-suggestion__start-menu ui-menu-item.session-menu__item {
 hui-menu ui-menu-sub-content {
   max-width: none;
 }
+
+/* The tab strips (`components/ui-sdk/tabs.ts`): the library's root and list are not boxes of their own, so a surface's
+ * strip class still lays out its tabs, and each tab's own box class (`hui-pane-tab`, `work-pane__tab`) still paints the
+ * same box on either path. A panel is a box, and a surface's own view class keeps the size it gives it. */
+ui-tabs,
+ui-tabs-list {
+  display: contents;
+}
+
+ui-tabs-tab {
+  display: contents;
+}
+
+ui-tabs-panel {
+  display: block;
+}
+
+/* The tab's select control is a real button on both paths (the library's tab is a button), so it is reset to the tab's
+ * own look here rather than in the pinned surface sheets; the Work pane's `work-pane__tab-select` already says this. */
+.hui-pane-tab__select {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* The sidebar session tree (`components/ui-sdk/tree.ts`): the marker, the library's root and its groups add no box, so
+ * the list's padding and every row's own box are the same before and after the elements upgrade. The item's label is a
+ * wrapper around the row link, and the row's own controls sit in a wrapper the tree must not read as a press on the row. */
+hui-tree-view,
+ui-tree-group {
+  display: contents;
+}
+
+ui-tree {
+  display: block;
+}
+
+ui-tree-item-label,
+[data-hui-tree-actions] {
+  display: contents;
+}
+
+/* The roving tab stop is the item; its focus ring is the row's own, drawn by the row box. */
+ui-tree-item {
+  display: block;
+  outline: none;
+}
+
+ui-tree-item:focus-visible > .session-row-wrap {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+ui-tree:focus-visible {
+  outline: none;
+
+}

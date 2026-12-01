@@ -24,6 +24,8 @@ export type UiSdkEntry =
   | "time-input"
   | "color-picker"
   | "slider"
+  | "tabs"
+  | "tree"
   | "dialog"
   | "drawer"
   | "menu"
@@ -43,6 +45,8 @@ export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
   "time-input": () => import("@ui-sdk/web/time-input"),
   "color-picker": () => import("@ui-sdk/web/color-picker"),
   slider: () => import("@ui-sdk/web/slider"),
+  tabs: () => import("@ui-sdk/web/tabs"),
+  tree: () => import("@ui-sdk/web/tree"),
   dialog: () => import("@ui-sdk/web/dialog"),
   drawer: () => import("@ui-sdk/web/drawer"),
   menu: () => import("@ui-sdk/web/menu"),
@@ -146,4 +150,14 @@ export function loadPopover(): Promise<unknown> {
  */
 export function loadTooltip(): Promise<unknown> {
   return start("tooltip", supportsUiSdkOverlays);
+}
+
+/** Registers `<ui-tabs>` and its parts: the list, a tab, its icon and the panel. */
+export function loadTabs(): Promise<unknown> {
+  return start("tabs");
+}
+
+/** Registers `<ui-tree>` and its parts: an item, its label, its indicator, its checkbox and a group of children. */
+export function loadTree(): Promise<unknown> {
+  return start("tree");
 }
