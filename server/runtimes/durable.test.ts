@@ -2044,13 +2044,11 @@ test("interrupted runs wait for their extensions even when another session's sta
   await host.open();
   await transcriptWhere(await reopening, answered("Tool complete"));
   assert.deepEqual(interrupted.map(String), [reference.slice("durable:".length)]);
-  const resumed = (await providerRequests(f.log)).filter((request) => JSON.stringify(request.messages).includes("E2E_COMMAND_RUNNING")).at(-1) as ProviderRequest & { tools?: unknown };
-  const allRequests = await providerRequests(f.log);
-  console.error("DEBUG-REQUESTS", JSON.stringify(allRequests.map((request) => ({
-    names: Array.isArray((request as { tools?: { name?: string }[] }).tools) ? (request as { tools: { name?: string }[] }).tools.map((tool) => tool.name) : typeof (request as { tools?: unknown }).tools,
-    prompt: JSON.stringify(request.messages).includes("E2E_COMMAND_RUNNING"),
-  })).slice(-6)));
-  console.error("DEBUG-RESUMED", JSON.stringify({ keys: Object.keys(resumed as object), tools: (resumed as { tools?: unknown[] }).tools?.length, head: JSON.stringify(resumed).slice(0, 160) }));
+  // The session-title generator also sends the conversation, without tools, and may land after the run. The resumed
+  // run's own request is the last one that offers tools; the extension's tool must be among them.
+  const resumed = (await providerRequests(f.log)).filter((request) =>
+    Array.isArray((request as { tools?: unknown }).tools) && JSON.stringify(request.messages).includes("E2E_COMMAND_RUNNING"),
+  ).at(-1) as ProviderRequest & { tools?: unknown };
   assert.match(JSON.stringify(resumed.tools), /fixture_echo/u, "the resumed run's next request offers the extension's tool");
 });
 
