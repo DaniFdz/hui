@@ -1871,15 +1871,17 @@ test("a goal's measured attempts draw inside the open Run status panel, and only
   assert.ok(anchor < open.indexOf('class="chat-run-status__set"'), "and sit before the line that says when the goal was set");
 
   // The table names what it measures and holds a column per fact, one row per attempt.
-  assert.match(open, /<table class="chat-run-status__goal-table" data-testid="goal-attempts" aria-label=Measured build time attempts> <thead><tr> <th scope="col">Run<\/th> <th scope="col">Hypothesis<\/th> <th scope="col">Value<\/th> <th scope="col">Δ<\/th> <th scope="col">Decision<\/th> <\/tr><\/thead>/u);
+  assert.match(open, /<table class="chat-run-status__goal-table" data-testid="goal-attempts" aria-label=Measured build time attempts in s> <thead><tr> <th scope="col">Run<\/th> <th scope="col">Hypothesis<\/th> <th scope="col">Value<\/th> <th scope="col">Δ<\/th> <th scope="col">Decision<\/th> <\/tr><\/thead>/u, "the table's own name carries the unit the metric line prints");
   assert.equal(open.match(/<tr data-verdict=/gu)?.length, 4, "one row per attempt, the running one included");
   assert.deepEqual(open.match(/class="chat-run-status__goal-run">(\d+)</gu)?.map((cell) => /(\d+)/u.exec(cell)?.[1]), ["1", "2", "3", "4"], "each row carries its own run number");
+  // A row prints bare numbers, because the metric line above it already carries the unit: a five-character unit never
+  // reaches a numeric column and never widens the table past the section that holds it.
   assert.match(
     open,
-    /<tr data-verdict=better> <td class="chat-run-status__goal-run">2<\/td> <th scope="row" class="chat-run-status__goal-hypothesis" tabindex="0" data-hui-tooltip=run the steps in parallel and skip the flaky suite>run the steps in parallel and skip the flaky suite<\/th> <td class="chat-run-status__goal-number">7s<\/td> <td class="chat-run-status__goal-number">−13s<\/td> <td class="chat-run-status__goal-decision">kept<\/td> <\/tr>/u,
+    /<tr data-verdict=better> <td class="chat-run-status__goal-run">2<\/td> <th scope="row" class="chat-run-status__goal-hypothesis" tabindex="0" data-hui-tooltip=run the steps in parallel and skip the flaky suite>run the steps in parallel and skip the flaky suite<\/th> <td class="chat-run-status__goal-number">7<\/td> <td class="chat-run-status__goal-number">−13<\/td> <td class="chat-run-status__goal-decision">kept<\/td> <\/tr>/u,
     "a kept run below the baseline reads better, with its own delta and its decision word; the hypothesis is focusable, so its whole text is reachable without a pointer",
   );
-  assert.match(open, /<tr data-verdict=worse> <td class="chat-run-status__goal-run">3<\/td>[^<]*<[^>]*>[^<]*<\/th> <td class="chat-run-status__goal-number">24s<\/td> <td class="chat-run-status__goal-number">\+4s<\/td> <td class="chat-run-status__goal-decision">reverted<\/td>/u, "a reverted run above the baseline reads worse");
+  assert.match(open, /<tr data-verdict=worse> <td class="chat-run-status__goal-run">3<\/td>[^<]*<[^>]*>[^<]*<\/th> <td class="chat-run-status__goal-number">24<\/td> <td class="chat-run-status__goal-number">\+4<\/td> <td class="chat-run-status__goal-decision">reverted<\/td>/u, "a reverted run above the baseline reads worse");
   assert.match(open, /<tr data-verdict=none> <td class="chat-run-status__goal-run">4<\/td>[^<]*<[^>]*>[^<]*<\/th> <td class="chat-run-status__goal-number">—<\/td> <td class="chat-run-status__goal-number">—<\/td> <td class="chat-run-status__goal-decision">running<\/td>/u, "a run still going draws a dash instead of a number");
 
   // The trigger's own name carries the runs and the best change, after the goal's noun.

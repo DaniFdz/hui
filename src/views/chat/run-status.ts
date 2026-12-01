@@ -311,9 +311,10 @@ function renderGoal(props: RunStatusProps, model: RunStatusModel, id: string) {
   </section>`;
 }
 
-/** A number cell's text: the value in the metric's units, or an em dash when the attempt measured none. */
-function numberCell(value: number | undefined, unit: string | undefined, format: (value: number, unit?: string) => string): string {
-  return typeof value === "number" && Number.isFinite(value) ? format(value, unit) : "—";
+/** A number cell's text: the bare number the attempt measured, or an em dash when it measured none. The unit is printed
+ * once on the metric line above the table, so a five-character one cannot widen a numeric column past its own share. */
+function numberCell(value: number | undefined, format: (value: number) => string): string {
+  return typeof value === "number" && Number.isFinite(value) ? format(value) : "—";
 }
 
 /**
@@ -331,7 +332,7 @@ function renderGoalAttempts(props: RunStatusProps, goal: SessionGoal) {
   const best = measure.best ? formatMetricValue(measure.best.value, metric.unit) : "—";
   return html`<div class="chat-run-status__goal-attempts">
     <p class="chat-run-status__goal-metric" data-testid="goal-metric"><span class="chat-run-status__goal-metric-label">${metric.label}</span> <span class="chat-run-status__goal-metric-value">${formatMetricValue(measure.baseline.value, metric.unit)}</span> <span class="chat-run-status__goal-arrow" aria-hidden="true">→</span> <span class="chat-run-status__goal-metric-value">${best}</span>${measure.changePercent === undefined ? nothing : html` <span class="chat-run-status__goal-separator" aria-hidden="true">·</span> <span class="chat-run-status__goal-change">${formatChangePercent(measure.changePercent, 1)}</span>`}</p>
-    <table class="chat-run-status__goal-table" data-testid="goal-attempts" aria-label=${`Measured ${metric.label} attempts`}>
+    <table class="chat-run-status__goal-table" data-testid="goal-attempts" aria-label=${`Measured ${metric.label} attempts${metric.unit ? ` in ${metric.unit}` : ""}`}>
       <thead><tr>
         <th scope="col">Run</th>
         <th scope="col">Hypothesis</th>
@@ -342,8 +343,8 @@ function renderGoalAttempts(props: RunStatusProps, goal: SessionGoal) {
       <tbody>${measure.rows.map((row) => html`<tr data-verdict=${row.verdict}>
         <td class="chat-run-status__goal-run">${row.attempt.n}</td>
         <th scope="row" class="chat-run-status__goal-hypothesis" tabindex="0" data-hui-tooltip=${row.attempt.hypothesis}>${row.attempt.hypothesis}</th>
-        <td class="chat-run-status__goal-number">${numberCell(row.attempt.value, metric.unit, formatMetricValue)}</td>
-        <td class="chat-run-status__goal-number">${numberCell(row.delta, metric.unit, formatSignedValue)}</td>
+        <td class="chat-run-status__goal-number">${numberCell(row.attempt.value, formatMetricValue)}</td>
+        <td class="chat-run-status__goal-number">${numberCell(row.delta, formatSignedValue)}</td>
         <td class="chat-run-status__goal-decision">${row.attempt.decision}</td>
       </tr>`)}</tbody>
     </table>

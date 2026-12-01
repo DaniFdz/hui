@@ -1341,7 +1341,7 @@ type SessionGoal = {
 
 type SessionGoalMetric = {
   label: string;                 // what is measured, at most 80 characters
-  unit?: string;                 // printed right against the value, at most 8 characters: "s", "tok/s"
+  unit?: string;                 // printed once on the goal's metric line, at most 8 characters: "s", "tok/s"
   direction: "lower" | "higher"; // which way a value improves: "lower" when less is better
 };
 

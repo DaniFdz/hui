@@ -398,9 +398,10 @@
   line-height: 1.35;
 }
 
-/* A goal's measured runs: the metric line and one table row per attempt. The numeric columns are sized by what they
-   print, so five columns fit the 318px phone popover with no sideways scroll however long a unit is: the hypothesis
-   takes the room they leave and ellipsizes, and every number is tabular so a column of them lines up. */
+/* A goal's measured runs: the metric line and one table row per attempt. The metric line carries the unit —
+   `energy per operation 12.84mJ/op → 1.28mJ/op` — and every row prints bare numbers, so the columns can be a fixed
+   share of the 294px content box a 390px phone's section leaves with no sideways scroll however long a unit is: the
+   hypothesis takes its own share and ellipsizes there, and every number is tabular so a column of them lines up. */
 .chat-run-status__goal-attempts {
   margin-top: 7px;
 }
@@ -436,13 +437,34 @@
   width: 100%;
   margin-top: 5px;
   border-collapse: collapse;
-  /* Auto layout, so the numeric columns take the width of the widest thing they print: a value's unit can be five
-     characters (`tok/s`) and a fixed column would hard-cut the number instead of widening for it. The hypothesis
-     column takes what they leave and ellipsizes in it. */
-  table-layout: auto;
+  /* Fixed layout, so no cell's content can widen the table past the section that holds it: a bare number fits the
+     share its column has, and the unit stays on the metric line where it is printed once. */
+  table-layout: fixed;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
+}
+
+/* The five columns are fixed shares of that width and add up to all of it: enough for the widest run number, a
+   signed two-decimal delta, the longest decision word (`discarded`) and a header, with the hypothesis taking the rest. */
+.chat-run-status__goal-table thead th:nth-child(1) {
+  width: 8%;
+}
+
+.chat-run-status__goal-table thead th:nth-child(2) {
+  width: 40%;
+}
+
+.chat-run-status__goal-table thead th:nth-child(3) {
+  width: 15%;
+}
+
+.chat-run-status__goal-table thead th:nth-child(4) {
+  width: 17%;
+}
+
+.chat-run-status__goal-table thead th:nth-child(5) {
+  width: 20%;
 }
 
 .chat-run-status__goal-table th,
@@ -487,8 +509,8 @@
   color: var(--muted);
 }
 
-/* The numeric columns are sized by their own content and never hard-cut a number; the ellipsis is the last resort for a
-   value too wide for the phone's panel, and the unit rides right against it so the whole reading stays one fact. */
+/* The numeric columns print bare numbers in tabular figures, so they stay inside their fixed share; an ellipsis is the
+   last resort for a value the metric's own rounding made too wide, never the usual reading. */
 .chat-run-status__goal-number {
   text-align: end;
   text-overflow: ellipsis;
@@ -498,10 +520,9 @@
   white-space: nowrap;
 }
 
-/* Zero width plus auto layout hands the column the leftover space: a long hypothesis ellipsizes inside its cell instead
-   of widening the table past the panel, and its full text stays reachable through the cell's tooltip. */
+/* Fixed layout gives the hypothesis its 40% whatever it holds: a long one ellipsizes inside its cell instead of
+   widening the table past the section that holds it, and its full text stays reachable through the cell's tooltip. */
 .chat-run-status__goal-hypothesis {
-  max-width: 0;
   color: var(--text);
   font-weight: 500;
   text-overflow: ellipsis;

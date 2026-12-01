@@ -2,7 +2,7 @@
  * `record_goal_attempt`, and Run status draws the metric line and one row per attempt while the panel is open
  * (CHAT-100). */
 import { expect } from "e2e";
-import { test } from "../../fixtures/hui.ts";
+import { test, type Hui } from "../../fixtures/hui.ts";
 import { openRunStatus } from "../agent/run-status.ts";
 
 /** One ordinary message that makes the fixture provider call the real tool with `input`. */
@@ -10,6 +10,25 @@ const record = (input: Record<string, unknown>) =>
   `E2E_CALL:${Buffer.from(JSON.stringify({ name: "record_goal_attempt", input })).toString("base64url")}`;
 
 const ATTEMPTS = "[data-testid=\"goal-attempts\"]";
+/** The panel section that holds the goal: its own `aria-labelledby` names the goal's title, which no other section has. */
+const GOAL_SECTION = ".chat-run-status__section[aria-labelledby$=\"-goal-title\"]";
+
+/**
+ * The table fits inside the Goal section's content box, read as the section's border box less its own padding-inline.
+ * The panel clips at its edge, so a table a few pixels wider than the box under it pushes the decision words under
+ * that clip; neither the table's own scroll width nor a cell's own overflow can see that, because both are measured
+ * against the box the table already overflows.
+ */
+async function expectTableInsideGoalSection(hui: Hui, paddingInline: number) {
+  const section = await hui.rect(GOAL_SECTION);
+  const table = await hui.rect(ATTEMPTS);
+  expect(section, "the Goal section is drawn").not.toBeNull();
+  expect(table, "the attempt table is drawn").not.toBeNull();
+  expect(table!.x, "the table starts at or right of the section's content left edge")
+    .toBeGreaterThanOrEqual(section!.x + paddingInline - 1);
+  expect(table!.x + table!.width, "and ends at or left of the section's content right edge")
+    .toBeLessThanOrEqual(section!.x + section!.width - paddingInline + 1);
+}
 
 test("a goal's measured attempts draw their metric line and one row per run", { tags: ["CHAT-100"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
@@ -74,18 +93,25 @@ test("a goal's measured attempts draw their metric line and one row per run", { 
     "skip the parser and answer from the cache",
   ]);
   // Run, value, distance from the baseline and decision, per row: the baseline's own distance is zero, the kept run is
-  // 11.56mJ/op lower, the reverted one 7.16mJ/op higher and the discarded one keeps its measurement without winning
-  // anything. The unit is five characters, so a numeric column must widen for it instead of cutting the number.
+  // 11.56 lower, the reverted one 7.16 higher and the discarded one keeps its measurement without winning anything.
+  // The rows print bare numbers, because the metric line above them carries the unit once: a five-character unit like
+  // `mJ/op` never reaches a numeric column, so it can no longer widen one past the table's own box.
   await expect(table.getByRole("cell")).toHaveText([
-    "1", "12.84mJ/op", "0mJ/op", "baseline",
-    "2", "1.28mJ/op", "−11.56mJ/op", "kept",
-    "3", "20mJ/op", "+7.16mJ/op", "reverted",
-    "4", "0.5mJ/op", "−12.34mJ/op", "discarded",
+    "1", "12.84", "0", "baseline",
+    "2", "1.28", "−11.56", "kept",
+    "3", "20", "+7.16", "reverted",
+    "4", "0.5", "−12.34", "discarded",
   ]);
   const verdicts = ["baseline", "better", "worse", "none"];
   for (const [index, verdict] of verdicts.entries()) await expect(rows.nth(index + 1)).toHaveAttribute("data-verdict", verdict);
   // The panel's own head names the same count and change beside the goal's state.
   await expect.poll(() => hui.contentOf(".chat-run-status__head .chat-run-status__count")).toBe("· 4 runs · best −90%");
+  // The section the table must fit is the goal's own, and only one section answers to that name.
+  const goalSections = await hui.measure(GOAL_SECTION);
+  expect(goalSections, "one Goal section, and it holds the metric line").toHaveLength(1);
+  expect(goalSections[0]!.text).toContain("energy per operation 12.84mJ/op");
+  // At a desktop width the section keeps its 12px padding-inline and the table has to sit inside what that leaves.
+  await expectTableInsideGoalSection(hui, 12);
 
   // A closed panel builds no rows at all: the table leaves the page with the panel that drew it.
   await screen.getByTestId("run-status-head-close").tap();
@@ -103,6 +129,10 @@ test("a goal's measured attempts draw their metric line and one row per run", { 
   const tableOverflow = await hui.textOverflow(ATTEMPTS);
   expect(tableOverflow, "the table is drawn").not.toBeNull();
   expect(tableOverflow!.scrollWidth - tableOverflow!.clientWidth, "the table does not scroll sideways").toBeLessThanOrEqual(1);
+  // 390px keeps 11px of section padding-inline, so the table has to fit inside the 294px content box that leaves: the
+  // box the table's own scroll width cannot see, and where the decision words went under the panel's clip while the
+  // table was auto-laid.
+  await expectTableInsideGoalSection(hui, 11);
   for (const row of [1, 2, 3, 4]) {
     for (const cell of [3, 4, 5]) {
       const selector = `${ATTEMPTS} tbody tr:nth-child(${row}) td:nth-child(${cell})`;
