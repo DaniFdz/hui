@@ -12,10 +12,11 @@ test("Primary, Fallback, Utility and Default reasoning choose their values, say 
   await expect(screen.getByText("The effort new sessions and new bots start with. A model that supports fewer levels uses the closest one it has. PI's own default applies while this is unset.")).toBeVisible();
 
   for (const [route, model] of [["Primary model", "Opus fixture"], ["Fallback model", "HUI SDK Fixture"], ["Utility model", "Opus fixture"]] as const) {
-    await screen.getByLabel(new RegExp(`^${route}: Use PI default$`)).tap();
-    await expect.poll(() => hui.textOf(screen.getByLabel(route, { exact: true }))).toMatch(/^\s*Use PI default\s*HUI SDK Fixture\s*HUI Route Fixture\s*Opus fixture\s*$/u);
-    await screen.getByLabel(route, { exact: true }).getByText(model, { exact: true }).tap();
-    await expect(screen.getByLabel(new RegExp(`^${route}: ${model}$`))).toBeVisible();
+    await hui.picker(screen, { prefix: `${route}: Use PI default` }).tap();
+    const options = screen.getByTestId("picker-list", { visible: true });
+    await expect.poll(() => hui.textOf(options)).toMatch(/^\s*Use PI default\s*HUI SDK Fixture\s*HUI Route Fixture\s*Opus fixture\s*$/u);
+    await options.getByText(model, { exact: true }).tap();
+    await expect(hui.picker(screen, { prefix: `${route}: ${model}` })).toBeVisible();
   }
   await hui.picker(screen, "Provider retries: 3").tap();
   await screen.getByTestId("picker-list", { visible: true }).getByText("2", { exact: true }).tap();
