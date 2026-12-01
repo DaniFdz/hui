@@ -460,6 +460,7 @@ export class MenuTransport {
       case "openchangecomplete":
         return { type: detail.value === true ? "wa-after-show" : "wa-after-hide" };
       case "action":
+      case "checkedchange":
         return this.#selected(typeof detail.value === "string" ? detail.value : undefined);
       default:
         return undefined;
