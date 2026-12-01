@@ -25,11 +25,14 @@ const {
 } =
   await import("./sessions.ts");
 type SessionRecord = import("./sessions.ts").SessionRecord;
+type SessionGoal = import("../api/sessions.ts").SessionGoal;
 
 function record(id: string, patch: Partial<SessionRecord> = {}): SessionRecord {
   const now = new Date(2026, 0, 1).toISOString();
   return { id, title: id, group: "", cwd: "/tmp", tool: "pi", createdAt: now, updatedAt: now, ...patch };
 }
+
+const { recordGoalAttempt } = await import("./goals.ts");
 
 test("pinned sessions sort above more recent ones in their group", () => {
   const groups = groupSessions([
@@ -319,4 +322,112 @@ test("an investigation marker round-trips, and one that cannot be meant is dropp
   await writeFile(path, JSON.stringify(document));
   const reread = await readRegistry();
   assert.equal(reread.find((session) => session.id === "explained")?.investigation, undefined);
+});
+
+const goalAt = "2026-10-28T10:00:00.000Z";
+const metric = { label: "decode tokens per second", unit: "tok/s", direction: "higher" } as const;
+
+test("a goal's metric and append-only attempts round-trip without a registry migration", async () => {
+  const goal: SessionGoal = {
+    objective: "raise decode throughput",
+    status: "active",
+    createdAt: goalAt,
+    updatedAt: "2026-10-28T11:00:00.000Z",
+    continuations: 2,
+    metric,
+    attempts: [
+      { n: 1, hypothesis: "the state as found", value: 1_000, decision: "baseline", at: goalAt, commit: "a1b2c3d" },
+      { n: 2, hypothesis: "wider batch", value: 1_100, decision: "kept", at: "2026-10-28T11:00:00.000Z", note: "held for three runs" },
+      { n: 3, hypothesis: "four streams, still measuring", decision: "running", at: "2026-10-28T11:05:00.000Z" },
+    ],
+  };
+  await writeRegistry([record("attempts", { goal })]);
+  const stored = (await readRegistry()).find((session) => session.id === "attempts");
+  assert.deepEqual(stored?.goal, goal, "the write every runtime update performs keeps the metric and every attempt");
+  assert.equal(JSON.parse(await readFile(join(configHome, "hui", "sessions.json"), "utf8")).version, 2, "same registry version");
+});
+
+test("a goal whose stored baseline did not survive reads back unmeasured, and takes a fresh baseline", async () => {
+  await writeRegistry([record("broken-baseline")]);
+  const path = join(configHome, "hui", "sessions.json");
+  const document = JSON.parse(await readFile(path, "utf8"));
+  document.sessions[0].goal = {
+    objective: "raise decode throughput", status: "active", createdAt: goalAt, updatedAt: goalAt, continuations: 0, metric,
+    attempts: [
+      // A baseline whose value did not survive: a run that measured nothing cannot define what the goal measures.
+      { n: 1, hypothesis: "the state as found", value: "fast", decision: "baseline", at: goalAt },
+      { n: 2, hypothesis: "wider batch", value: 1_100, decision: "kept", at: goalAt },
+    ],
+  };
+  await writeFile(path, JSON.stringify(document), "utf8");
+
+  const stored = (await readRegistry()).find((session) => session.id === "broken-baseline");
+  assert.equal(stored?.goal?.objective, "raise decode throughput", "the goal itself survives a baseline that did not");
+  assert.equal(stored?.goal?.metric, undefined, "a metric no run ever settled is dropped with its attempts");
+  assert.equal(stored?.goal?.attempts, undefined);
+
+  // Keeping that pair would refuse every later call: a second baseline and every settled attempt before one are refused,
+  // so the goal could never be measured again. Without it the log takes a fresh baseline as run 1.
+  const state = { record: stored as SessionRecord };
+  const updater = async (mutate: (records: readonly SessionRecord[]) => readonly SessionRecord[]) => {
+    state.record = mutate([state.record])[0] ?? state.record;
+    return [state.record];
+  };
+  const recorded = await recordGoalAttempt("broken-baseline",
+    { decision: "baseline", hypothesis: "measure it again", value: 1_000, metric }, new Date(goalAt), updater);
+  assert.equal(recorded.status, "recorded");
+  assert.deepEqual(recorded.attempt, { n: 1, hypothesis: "measure it again", decision: "baseline", value: 1_000, at: goalAt });
+  assert.deepEqual(state.record.goal?.metric, metric);
+});
+
+test("a malformed attempt is dropped on its own, and a malformed metric takes only the attempts", async () => {
+  await writeRegistry([record("edited"), record("no-metric")]);
+  const path = join(configHome, "hui", "sessions.json");
+  const document = JSON.parse(await readFile(path, "utf8"));
+  const base = { objective: "raise decode throughput", status: "active", createdAt: goalAt, updatedAt: goalAt, continuations: 0 };
+  const edited = document.sessions.find((session: { id: string }) => session.id === "edited");
+  edited.goal = {
+    ...base,
+    metric,
+    attempts: [
+      { n: 1, hypothesis: "the state as found", value: 1_000, decision: "baseline", at: goalAt },
+      { n: 2, decision: "kept", at: goalAt },
+      { n: 0, hypothesis: "run numbers start at one", value: 2, decision: "kept", at: goalAt },
+      { n: 3, hypothesis: "unknown decision", value: 3, decision: "improved", at: goalAt },
+      { n: 3, hypothesis: "wider batch", value: 1_100, decision: "kept", at: goalAt },
+    ],
+  };
+  document.sessions.find((session: { id: string }) => session.id === "no-metric").goal = {
+    ...base, metric: { label: "", direction: "higher" }, attempts: [{ n: 1, hypothesis: "x", value: 1, decision: "baseline", at: goalAt }],
+  };
+  await writeFile(path, JSON.stringify(document), "utf8");
+
+  const stored = await readRegistry();
+  assert.deepEqual(stored.find((session) => session.id === "edited")?.goal?.attempts?.map((attempt) => attempt.n), [1, 3],
+    "the malformed attempts are gone and the goal keeps the rest");
+  assert.deepEqual(stored.find((session) => session.id === "edited")?.goal?.metric, metric);
+  const noMetric = stored.find((session) => session.id === "no-metric")?.goal;
+  assert.equal(noMetric?.objective, "raise decode throughput", "the goal itself survives a broken metric");
+  assert.equal(noMetric?.metric, undefined);
+  assert.equal(noMetric?.attempts, undefined, "an attempt without a metric measures nothing, so both are dropped");
+});
+
+test("a hand-edited file with 200 attempts reads back capped at 50 with the baseline kept", async () => {
+  await writeRegistry([record("many")]);
+  const path = join(configHome, "hui", "sessions.json");
+  const document = JSON.parse(await readFile(path, "utf8"));
+  document.sessions[0].goal = {
+    objective: "raise decode throughput", status: "active", createdAt: goalAt, updatedAt: goalAt, continuations: 0, metric,
+    attempts: Array.from({ length: 200 }, (_, index) => ({
+      n: index + 1, hypothesis: `attempt ${index + 1}`, value: index + 1,
+      decision: index === 0 ? "baseline" : "kept", at: goalAt,
+    })),
+  };
+  await writeFile(path, JSON.stringify(document), "utf8");
+
+  const attempts = (await readRegistry()).find((session) => session.id === "many")?.goal?.attempts ?? [];
+  assert.equal(attempts.length, 50);
+  assert.deepEqual(attempts[0], { n: 1, hypothesis: "attempt 1", value: 1, decision: "baseline", at: goalAt });
+  assert.deepEqual(attempts.map((attempt) => attempt.n), [1, ...Array.from({ length: 49 }, (_, index) => index + 152)]);
+  assert.equal(attempts.at(-1)?.n, 200, "the newest attempt is kept under its own run number");
 });

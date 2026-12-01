@@ -2044,7 +2044,11 @@ test("interrupted runs wait for their extensions even when another session's sta
   await host.open();
   await transcriptWhere(await reopening, answered("Tool complete"));
   assert.deepEqual(interrupted.map(String), [reference.slice("durable:".length)]);
-  const resumed = (await providerRequests(f.log)).filter((request) => JSON.stringify(request.messages).includes("E2E_COMMAND_RUNNING")).at(-1) as ProviderRequest & { tools?: unknown };
+  // The session-title generator also sends the conversation, without tools, and may land after the run. The resumed
+  // run's own request is the last one that offers tools; the extension's tool must be among them.
+  const resumed = (await providerRequests(f.log)).filter((request) =>
+    Array.isArray((request as { tools?: unknown }).tools) && JSON.stringify(request.messages).includes("E2E_COMMAND_RUNNING"),
+  ).at(-1) as ProviderRequest & { tools?: unknown };
   assert.match(JSON.stringify(resumed.tools), /fixture_echo/u, "the resumed run's next request offers the extension's tool");
 });
 

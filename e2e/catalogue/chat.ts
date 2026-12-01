@@ -1188,6 +1188,20 @@ const cases: UseCase[] = [
     web: "required",
     phone: "backlog",
   },
+  {
+    id: "CHAT-100",
+    title: "Read a goal's measured attempts",
+    behaviour:
+      "A goal records its baseline with `record_goal_attempt` and a metric (label, unit, direction), then one hypothesis per attempt with its value and decision (kept, reverted, discarded, running); attempts cannot be edited or deleted. With Run status open the Goal section shows the metric line `energy per operation 12.84mJ/op → 1.28mJ/op · −90.0%`, which carries the unit, and a table with run, truncated hypothesis, value, delta to the baseline and decision, each number printed bare (`12.84`, `−11.56`); the best is the settled run the direction makes best, so a discarded low value never wins and a reverted worse value shows worse. The trigger and panel head read `N runs` and `best ±X%` next to the goal state, with the best fact only once a settled run beats the baseline. Closed, the panel builds no table rows. At 390px the table fits inside the Goal section's content box — its columns are fixed shares of it, so a five-character unit like `mJ/op` cannot widen a numeric column — with no sideways scrolling, and numbers use tabular figures. A goal without a metric or attempts renders as before.",
+    spec: [
+      "SPEC.md#goals",
+      "docs/api.md#post-__huisessionsidgoal",
+    ],
+    surfaces: ["tool:record_goal_attempt"],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

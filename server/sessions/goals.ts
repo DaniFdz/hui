@@ -1,12 +1,19 @@
 /**
  * The goal a conversation pursues: the objective the operator gave it, the status only they can pause, resume or
- * clear, the agent's report that it is done or blocked, and the automatic turn HUI queues while a goal is active.
+ * clear, the agent's report that it is done or blocked, the append-only log of measured attempts the agent records
+ * with `record_goal_attempt`, and the automatic turn HUI queues while a goal is active.
  * The record lives in the session registry (`sessions.ts`), so it survives restarts and reaches the prompt the same
  * way the Kanban stage does. Goals belong to sessions this gateway runs: a worker's session keeps its own registry.
  */
-import type { SessionGoal, SessionGoalStatus } from "../api/sessions.ts";
+import type { SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus } from "../api/sessions.ts";
 import { recordDiagnosticEvent } from "../observability.ts";
-import { readRegistry, updateRegistry, SessionNotFoundError, type SessionRecord } from "./sessions.ts";
+import {
+  capGoalAttempts, GOAL_ATTEMPT_DECISIONS, GOAL_ATTEMPT_LIMITS, MAX_GOAL_ATTEMPTS, readRegistry, updateRegistry,
+  SessionNotFoundError, type SessionRecord,
+} from "./sessions.ts";
+
+/** The cap `sessions.ts` enforces on read and on append; re-exported here because the goal owns what a log keeps. */
+export { MAX_GOAL_ATTEMPTS };
 
 const GOAL_OBJECTIVE_MAX = 2_000;
 const GOAL_NOTE_MAX = 2_000;
@@ -149,6 +156,155 @@ export async function updateGoalFromAgent(
     status: "updated",
     goal: updated,
     nextAction: "No reply was sent to the operator. Continue this turn and give them the reply they asked for.",
+  };
+}
+
+export type GoalAttemptResult = {
+  status: "recorded" | "error";
+  /** The attempt this call appended, with the run number the log gave it. */
+  attempt?: SessionGoalAttempt;
+  goal?: SessionGoal;
+  error?: string;
+  /** Whether correcting the call can help, or the refusal is final for this turn. */
+  nextAction: string;
+};
+
+/** The two things a refused call may be told: it was malformed, or the refusal outlives the call. */
+const CORRECT_THE_CALL = "Correct the call and try again.";
+const GIVE_THE_REPLY = "Do not retry. Continue this turn and give the operator your reply.";
+
+const METRIC_REFUSAL = "A metric needs a label and a direction of lower or higher.";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function refused(error: string, nextAction: string = CORRECT_THE_CALL): GoalAttemptResult {
+  return { status: "error", error, nextAction };
+}
+
+/** A text parameter, trimmed; anything that is not a string is read as left out. */
+function textParam(params: Record<string, unknown>, key: string): string | undefined {
+  const value = params[key];
+  return typeof value === "string" ? value.trim() : undefined;
+}
+
+/**
+ * Records one attempt at the conversation's goal from `record_goal_attempt`. The first call is the baseline, and it
+ * alone defines what the goal measures; each later call appends one hypothesis with the value it measured and what the
+ * agent decided about it. There is no edit, delete, replace or reorder path, and the log keeps the baseline plus the
+ * newest attempts (`MAX_GOAL_ATTEMPTS` rows). Every field is validated here because the tool's own schema is advice.
+ */
+export async function recordGoalAttempt(
+  id: string,
+  params: Record<string, unknown>,
+  now = new Date(),
+  registryUpdater: typeof updateRegistry = updateRegistry,
+): Promise<GoalAttemptResult> {
+  const decision = GOAL_ATTEMPT_DECISIONS.find((candidate) => candidate === params["decision"]);
+  if (!decision) return refused(`decision must be one of ${GOAL_ATTEMPT_DECISIONS.join(", ")}.`);
+  const hypothesis = textParam(params, "hypothesis") ?? "";
+  if (!hypothesis) return refused("An attempt needs a hypothesis.");
+  if (hypothesis.length > GOAL_ATTEMPT_LIMITS.hypothesis) {
+    return refused(`A hypothesis is at most ${GOAL_ATTEMPT_LIMITS.hypothesis} characters.`);
+  }
+  const note = textParam(params, "note");
+  if (note && note.length > GOAL_ATTEMPT_LIMITS.note) {
+    return refused(`An attempt note is at most ${GOAL_ATTEMPT_LIMITS.note} characters.`);
+  }
+  const commit = textParam(params, "commit");
+  if (commit && commit.length > GOAL_ATTEMPT_LIMITS.commit) {
+    return refused(`An attempt commit is at most ${GOAL_ATTEMPT_LIMITS.commit} characters.`);
+  }
+  const rawValue = params["value"];
+  if (rawValue !== undefined && (typeof rawValue !== "number" || !Number.isFinite(rawValue))) {
+    return refused("An attempt's value must be a finite number.");
+  }
+  const value = rawValue as number | undefined;
+  if (decision !== "running" && value === undefined) {
+    return refused("A settled attempt needs the value it measured; only a running attempt may leave it out.");
+  }
+  let metric: SessionGoalMetric | undefined;
+  const rawMetric = params["metric"];
+  if (rawMetric !== undefined) {
+    if (!isRecord(rawMetric)) return refused(METRIC_REFUSAL);
+    const label = textParam(rawMetric, "label") ?? "";
+    const direction = rawMetric["direction"];
+    const unit = textParam(rawMetric, "unit") ?? "";
+    if (!label || (direction !== "lower" && direction !== "higher")) return refused(METRIC_REFUSAL);
+    if (label.length > GOAL_ATTEMPT_LIMITS.metricLabel) {
+      return refused(`A metric label is at most ${GOAL_ATTEMPT_LIMITS.metricLabel} characters.`);
+    }
+    if (unit.length > GOAL_ATTEMPT_LIMITS.metricUnit) {
+      return refused(`A metric unit is at most ${GOAL_ATTEMPT_LIMITS.metricUnit} characters.`);
+    }
+    metric = { label, direction, ...(unit ? { unit } : {}) };
+  }
+
+  let attempt: SessionGoalAttempt | undefined;
+  let updated: SessionGoal | undefined;
+  let refusal: GoalAttemptResult | undefined;
+  await registryUpdater((records) => {
+    const record = records.find((each) => each.id === id);
+    if (!record) {
+      refusal = refused("Conversation no longer exists.", GIVE_THE_REPLY);
+      return records;
+    }
+    const goal = record.goal;
+    if (!goal) {
+      refusal = refused("This conversation has no goal. Start one with /goal before recording attempts.", GIVE_THE_REPLY);
+      return records;
+    }
+    if (goal.status === "complete") {
+      refusal = refused("The goal is complete, so its attempt log is closed.", GIVE_THE_REPLY);
+      return records;
+    }
+    const attempts = goal.attempts ?? [];
+    const hasBaseline = attempts.some((each) => each.decision === "baseline");
+    if (decision === "baseline") {
+      if (goal.metric || hasBaseline) {
+        refusal = refused("The baseline is already recorded with this goal's metric. Record one hypothesis with the value it measured instead.");
+        return records;
+      }
+      if (!metric) {
+        refusal = refused("The baseline defines the metric: pass metric with a label and a direction of lower or higher.");
+        return records;
+      }
+    } else {
+      if (metric) {
+        refusal = refused("Only the baseline call sets the metric; this goal's metric is already fixed.");
+        return records;
+      }
+      if (!hasBaseline) {
+        refusal = refused("This goal has no baseline yet. Record the baseline first: it sets the metric and the starting value.");
+        return records;
+      }
+    }
+    const at = now.toISOString();
+    const appended: SessionGoalAttempt = {
+      // The highest run number the log holds, not the newest row's: a dropped newest row would otherwise repeat one.
+      n: Math.max(0, ...attempts.map((each) => each.n)) + 1,
+      hypothesis,
+      decision,
+      at,
+      ...(value !== undefined ? { value } : {}),
+      ...(note ? { note } : {}),
+      ...(commit ? { commit } : {}),
+    };
+    updated = {
+      ...goal,
+      ...(metric ? { metric } : {}),
+      attempts: capGoalAttempts([...attempts, appended]),
+      updatedAt: at,
+    };
+    attempt = appended;
+    return records.map((each) => (each.id === id ? { ...each, goal: updated } : each));
+  });
+  if (!attempt || !updated) return refusal ?? refused("Conversation no longer exists.", GIVE_THE_REPLY);
+  return {
+    status: "recorded",
+    attempt,
+    goal: updated,
+    nextAction: "Continue the work; record the next attempt once its hypothesis is measured.",
   };
 }
 
