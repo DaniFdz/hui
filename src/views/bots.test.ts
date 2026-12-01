@@ -305,13 +305,22 @@ test("the routine's once row is sized by the panel it sits in, on every pointer"
   // The panel's 320px minimum: the field takes the row under its label, and the 12px field fits that card.
   assert.match(minimum, /\.bot-routine-form__when--once \.bot-routine-form__inline > hui-date-field \{ flex: 1 1 100%; width: 100%; \}/u);
   // The type comes from the panel's own container, never from a pointer or viewport query that puts a bigger one back.
-  assert.doesNotMatch(css, /@media[^{]*\{[^}]*\.bot-routine-form__when[^}]*font-size/u,
-    "no media query puts a different type back on the routine field");
-  // Nor does any rule give the routine's fields a 16px floor, spelled as a length or as the input size it defaults to.
-  assert.doesNotMatch(css, /\.bot-routine-form__when[^{}]*\{[^}]*font-size:[^;}]*(?:\b16px|--control-ui-input-text-size)/u,
-    "no rule gives the routine field a 16px floor beside the container's compact type");
+  // The row's labels (`.bot-routine-form__inline`, in every cadence row) are named too: a 16px label beside a 12px
+  // field is the same mixed row this test stops.
+  assert.doesNotMatch(css, /@media[^{]*\{[^}]*\.bot-routine-form__(?:when|inline)[^}]*font-size/u,
+    "no media query puts a different type back on the routine field or its label");
+  // Nor does any rule give the routine's fields or labels a 16px floor, spelled as a length or as the input size it
+  // defaults to.
+  assert.doesNotMatch(css, /\.bot-routine-form__(?:when|inline)[^{}]*\{[^}]*font-size:[^;}]*(?:\b16px|--control-ui-input-text-size)/u,
+    "no rule gives the routine field or its label a 16px floor beside the container's compact type");
+  // This slice is the routine form's own section, from its block to its actions, so the ban stays on the form's rules
+  // instead of widening to the rest of the sheet.
   const routine = css.slice(css.indexOf(".bot-routine-form {"), css.indexOf(".bot-routine-form__actions {"));
-  assert.doesNotMatch(routine, /@media \(max-width: 480px\)/u, "no viewport stack beside the container's");
+  assert.doesNotMatch(routine, /@media \(max-width: 480px\)/u, "no viewport stack inside the routine form's own section beside the container's");
+  // A coarse pointer leaves the pinned sheet's select and number field at the sheet's own box while the date and time
+  // hosts grow to 44px, so the row's controls take the same touch height; a fine pointer keeps that box.
+  assert.match(css, /@media \(pointer: coarse\) \{\s*\.bot-routine-form__when :is\(select, input\[type="number"\]\)\.settings-input \{ min-height: max\(var\(--settings-control-height\), 44px\); \}\s*\}/u,
+    "the row's select and number field take the 44px touch height beside the time host");
   // The phone keeps the host's 44px height, which is the whole of what a coarse pointer changes here: that rule lives in
   // the control layer's sheet and targets the host's own native `> input`, never the host the container keys on.
   const controls = readFileSync(new URL("../styles/ui-sdk-controls.css", import.meta.url), "utf8");

@@ -796,6 +796,12 @@
 .bot-routine-form__when--once .bot-routine-form__inline { flex-wrap: wrap; row-gap: 4px; }
 .bot-routine-form__when .settings-input { width: auto; }
 .bot-routine-form__when input[type="number"].settings-input { width: 76px; }
+/* A coarse pointer grows the date and time hosts to 44px (ui-sdk-controls.css), while the pinned sheet leaves the select
+ * and the number field at its own box: the schedule row's controls would stand apart in height. They take the same
+ * touch height as the host, and a fine pointer keeps the sheet's own box. */
+@media (pointer: coarse) {
+  .bot-routine-form__when :is(select, input[type="number"]).settings-input { min-height: max(var(--settings-control-height), 44px); }
+}
 /* The panel is a side panel the operator drags (`.bot-panel`, 344px by default), not the window: its pages are keyed on
  * the panel's own width, because a viewport query never fires for it on a 1440 screen. At the default text size the
  * panel's own compact type (12px) gives the once row's field a 250.22px width, so the “On” label plus its gap plus the
@@ -803,10 +809,11 @@
  * default 344px panel they leave 20.44px of the 293px row unused, and the field's right edge sits 33.44px inside the
  * card's border, 32.44px inside its padding edge. At 16px the same field was 325.81px — 32.81px wider than that row —
  * and ran 19.81px past the card's border at the default panel, 3.81px past at 360 and 43.81px past at 320; the 390
- * phone's 329px row kept it inside, 20.78px short of the card's padding edge. It is the same on every pointer, touch
- * included: `index.html` sets `maximum-scale=1.0`, so a browser does not zoom into a smaller field. The size does not
- * cap the operator's text scale: a larger scale widens the field and can leave the card (at 1.25 it is 0.41px past the
- * default card's border, at 1.4 34.88px past, with the panel's body scrolling 23px sideways). */
+ * phone's 329px row kept it inside, 15.19px short of the card's padding edge, and the segments' own 16px floor made a
+ * 320.22px field that row kept 20.78px short. It is the same on every pointer, touch included: `index.html` sets
+ * `maximum-scale=1.0`, so a browser does not zoom into a smaller field. The size does not cap the operator's text
+ * scale: a larger scale widens the field and can leave the card (at 1.25 it is 0.41px past the default card's border,
+ * at 1.4 34.88px past, with the panel's body scrolling 23px sideways). */
 @container (max-width: 400px) {
   .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input { font-size: var(--control-ui-text-sm); }
   /* base.css's coarse-pointer floor (`input { font-size: … !important }`) would set the library's own segments instead
@@ -816,8 +823,9 @@
   .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input input { font-size: var(--control-ui-text-sm) !important; }
   /* The weekday and interval selects and the interval's number field are `.settings-input` too, so they keep
    * `--control-ui-input-text-size` (16px, and `!important` under base.css's coarse-pointer floor) beside a 12px time
-   * field: one schedule row would read at two sizes. The name and prompt fields sit outside `.bot-routine-form__when`
-   * and stay 16px. */
+   * field: one schedule row would read at two sizes. The Name and Prompt fields sit outside `.bot-routine-form__when`,
+   * so this rule never reaches them: the Name keeps its 16px, and the Prompt keeps the pinned sheet's own size (12px on
+   * a fine pointer, 16px on touch, `textarea.settings-input`). */
   .bot-routine-form__when :is(select, input[type="number"]).settings-input { font-size: var(--control-ui-text-sm) !important; }
 }
 /* The panel's own minimum (320px): its card is 295px wide and leaves the once row 269px, 3.56px less than the 272.56px
