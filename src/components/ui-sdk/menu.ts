@@ -734,7 +734,8 @@ export class HuiMenuItem extends LitElement {
   /** The elements this row is drawn as: the item of the panel it is in, or — above the floor — the library's submenu. */
   #draw(kind: MenuKind, opening: boolean): MenuRow {
     if (kind === "wa") return { root: this.ownerDocument.createElement("wa-dropdown-item") };
-    if (!opening) return { root: this.ownerDocument.createElement("ui-menu-item") };
+    // The tag comes from `mirroredItem`: a checkbox row is the library's checkbox item, which owns its role and state.
+    if (!opening) return { root: this.ownerDocument.createElement(mirroredItem(this, kind).tag) };
     const sub = menuSub(this.ownerDocument);
     this.#submenu(sub);
     return { root: sub.root, trigger: sub.trigger, content: sub.content };
