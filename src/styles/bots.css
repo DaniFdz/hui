@@ -793,29 +793,26 @@
 .bot-routine-form__when .settings-input { width: auto; }
 .bot-routine-form__when input[type="number"].settings-input { width: 76px; }
 /* The panel is a side panel the operator drags (`.bot-panel`, 344px by default), not the window: on a 1440 screen its
- * once row is 293px, and the 16px date field with its “On” label ran 14.34px past it, over the card's border. Keyed on the
- * panel's own width, HUI's compact type gives that field a 270.63px min-content, so the label plus the field fit the row
- * inline (0.03px to spare, measured). 14px is not enough: that field is 285px, still 14.34px too wide. A touch screen
- * keeps 16px below, because a browser zooms into a focused field smaller than that. */
+ * once row is 293px, so a viewport query never fires for it and the 16px field was 325.81px wide — 32.81px wider than
+ * that row on a 1024 tablet, 16.81px wider at 360. Keyed on the panel's own width, the panel's own compact type (12px)
+ * gives that field a 250.22px width, so the “On” label plus its gap plus the field are 272.56px and stay inline in every
+ * panel from 341px up: the default 344px panel (293px row), the 390 phone (329px), 360, 375 and a 1024 tablet. It is the
+ * same on every pointer, touch included: `index.html` sets `maximum-scale=1.0`, so a browser does not zoom into a smaller
+ * field. */
 @container (max-width: 400px) {
-  .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input { font-size: calc(13px * var(--control-ui-text-scale)); }
-  /* The compact row's 0.03px of slack at the default width is no promise: a wider face or a longer label wraps the field
-   * under its label instead of over the card's border. */
+  .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input { font-size: var(--control-ui-text-sm); }
+  /* base.css's coarse-pointer floor (`input { font-size: … !important }`) would set the library's own segments instead
+   * of the host they sit in, and the field grew to 320.22px — past the card on a 1024 tablet and on a 390 phone. The
+   * viewport's `maximum-scale=1.0` already stops the zoom that floor guards against (as `.bot-settings` and
+   * `.pi-install-form` say), so the segments take the panel's type too, on every pointer. */
+  .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input input { font-size: var(--control-ui-text-sm) !important; }
+  /* A wider face or a longer label than the one measured wraps the field under its label instead of over the card. */
   .bot-routine-form__when--once .bot-routine-form__inline { flex-wrap: wrap; row-gap: 4px; }
 }
-/* The panel's own minimum (320px): the compact field no longer fits beside its label at all, so it takes the row under
- * it. The panel's expanded form is wide enough to keep them inline. */
+/* The panel's own minimum (320px): its card is 295px wide and leaves the once row 269px, 3.56px less than the 272.56px
+ * the label and the 12px field need on one line, so the field takes the row under its label. The 12px field fits that
+ * card, and the 340px breakpoint leaves a wider face room to grow before it has to. */
 @container (max-width: 340px) {
-  .bot-routine-form__when--once .bot-routine-form__inline > hui-date-field { flex: 1 1 100%; width: 100%; }
-}
-/* 16px on a touch screen, as `.settings-input` gives every field there (iOS zooms into a focused one below it). */
-@media (hover: none) and (pointer: coarse) {
-  .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input { font-size: var(--control-ui-input-text-size); }
-}
-/* A phone: “On” and the 16px date field do not fit one 329px row at 390×844 — the field's box ran 6.16px past the card —
- * so the label goes above its field. A time field keeps its label beside it: both are short. */
-@media (max-width: 480px) {
-  .bot-routine-form__when--once .bot-routine-form__inline { flex-wrap: wrap; row-gap: 4px; }
   .bot-routine-form__when--once .bot-routine-form__inline > hui-date-field { flex: 1 1 100%; width: 100%; }
 }
 .bot-routine-form__actions { display: flex; justify-content: flex-end; }

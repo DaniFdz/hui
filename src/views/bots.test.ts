@@ -271,25 +271,45 @@ test("an expanded panel keeps the chat mounted underneath, and Escape brings the
   assert.match(css, /\.bot-workspace--expanded > \.bot-workspace__chat \{ position: absolute; inset: 0; visibility: hidden; pointer-events: none; \}/u, "hidden, never unmounted: its stream, draft and scroll survive");
 });
 
-test("the routine's once row is sized by the panel it sits in, and a touch screen keeps its 16px field", () => {
+test("the routine's once row is sized by the panel it sits in, on every pointer", () => {
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  const rule = (selector: string) => {
+    const start = css.indexOf(`${selector} {`);
+    assert.notEqual(start, -1, selector);
+    return css.slice(start, css.indexOf("}", start));
+  };
   // The panel is a 344px side panel on a 1440 screen, so a viewport media query never fires for it: its pages are keyed
-  // on the panel's own container. Measured there, the 16px field and its “On” label ran 14.34px past the 293px row, and
-  // 14px still did — the field's min-content was 285px — so the compact size is what lets the row stay inline.
-  const keyed = css.slice(css.indexOf("@container (max-width: 400px) {"), css.indexOf("@media (max-width: 480px) {"));
-  assert.ok(keyed.length > 0, "the once row is keyed on the panel's width, not the window's");
-  const minimumAt = keyed.indexOf("@container (max-width: 340px)");
-  const touchAt = keyed.indexOf("@media (hover: none) and (pointer: coarse)");
-  assert.ok(minimumAt > 0 && touchAt > minimumAt, "the panel's minimum, then a touch screen's own size");
-  assert.match(keyed.slice(0, minimumAt), /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input \{ font-size: calc\(13px \* var\(--control-ui-text-scale\)\); \}/u,
-    "HUI's compact type on a narrow panel: the label and the field fit the default width inline");
+  // on the panel's own container. Without that container the field runs past the card on every desktop width.
+  assert.match(rule(".bot-panel"), /container-type: inline-size/u, "the panel is the container its pages are keyed on");
+  // Measured there, the 16px field is 325.81px wide — 32.81px wider than the 293px row — and the 13px one was 270.63px,
+  // 0.03px of slack that no other face promises, so the panel's own compact type (12px) is what keeps the row inline.
+  const compactAt = css.indexOf("@container (max-width: 400px) {");
+  const minimumAt = css.indexOf("@container (max-width: 340px) {");
+  assert.ok(compactAt > 0 && minimumAt > compactAt, "the panel's width, then its minimum");
+  const compact = css.slice(compactAt, minimumAt);
+  const minimum = css.slice(minimumAt, css.indexOf(".bot-routine-form__actions {"));
+  assert.match(compact, /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input \{ font-size: var\(--control-ui-text-sm\); \}/u,
+    "the panel's own compact type: the label and the field fit the default width inline");
+  // base.css's coarse-pointer floor is `input { font-size: … !important }`, which reaches the library's own segments:
+  // without this the field is 320.22px on a tablet and runs 14.22px past the card, whatever the host says.
+  assert.match(compact, /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
+    "the segments take the panel's type on a touch screen too, where base.css forces 16px on every input");
   // A wider face than the one measured wraps the field under its label rather than over the card's border.
-  assert.match(keyed.slice(0, minimumAt), /\.bot-routine-form__when--once \.bot-routine-form__inline \{ flex-wrap: wrap; row-gap: 4px; \}/u);
-  // The panel's 320px minimum: the compact field no longer fits beside the label, so the field takes the row.
-  const minimum = keyed.slice(minimumAt, touchAt);
+  assert.match(compact, /\.bot-routine-form__when--once \.bot-routine-form__inline \{ flex-wrap: wrap; row-gap: 4px; \}/u);
+  // The panel's 320px minimum: the field takes the row under its label, and the 12px field fits that card.
   assert.match(minimum, /\.bot-routine-form__when--once \.bot-routine-form__inline > hui-date-field \{ flex: 1 1 100%; width: 100%; \}/u);
-  // A touch screen zooms into a focused field under 16px, so the phone keeps what `.settings-input` gives every field.
-  assert.match(keyed.slice(touchAt), /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input \{ font-size: var\(--control-ui-input-text-size\); \}/u);
+  // A touch screen is no different: `index.html` sets `maximum-scale=1.0`, so a focused field does not zoom the page, and
+  // the 16px override that cancelled the compact type on tablets and phones is gone with the viewport stack that
+  // duplicated the container's.
+  assert.doesNotMatch(css, /\.bot-routine-form__when[^\n]*font-size: var\(--control-ui-input-text-size\)/u,
+    "no pointer query puts the 16px field back after the container's rules");
+  assert.doesNotMatch(css, /@media \(hover: none\) and \(pointer: coarse\)/u, "no coarse-pointer override of the field's type");
+  assert.doesNotMatch(css, /@media \(max-width: 480px\)/u, "no viewport stack beside the container's");
+  // The phone keeps the host's 44px height, which is the whole of what a coarse pointer changes here: that rule lives in
+  // the control layer's sheet and targets the host's own native `> input`, never the host the container keys on.
+  const controls = readFileSync(new URL("../styles/ui-sdk-controls.css", import.meta.url), "utf8");
+  assert.match(controls, /@media \(hover: none\) and \(pointer: coarse\) \{[\s\S]*?hui-date-field\.settings-input,\s+hui-time-field\.settings-input \{\s+height: max\(var\(--settings-control-height\), 44px\);/u,
+    "the touch target keeps its height");
 });
 
 test("the Settings page uses no fixed heights that could clip it", () => {

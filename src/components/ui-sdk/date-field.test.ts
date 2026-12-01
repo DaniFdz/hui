@@ -87,11 +87,15 @@ function withoutTheLibrary(): void {
   pendingDownloads.clear();
 }
 
+/** The date-input entry a test swaps for a stub, put back so every test in this file sees the registry it shipped with. */
+const shippedDateInput = ENTRIES["date-input"];
+
 beforeEach(() => {
   submitted.length = 0;
 });
 
 afterEach(() => {
+  ENTRIES["date-input"] = shippedDateInput;
   pendingDownloads.clear();
 });
 

@@ -87,11 +87,15 @@ function withoutTheLibrary(): void {
   pendingDownloads.clear();
 }
 
+/** The time-input entry a test swaps for a stub, put back so every test in this file sees the registry it shipped with. */
+const shippedTimeInput = ENTRIES["time-input"];
+
 beforeEach(() => {
   submitted.length = 0;
 });
 
 afterEach(() => {
+  ENTRIES["time-input"] = shippedTimeInput;
   pendingDownloads.clear();
 });
 
