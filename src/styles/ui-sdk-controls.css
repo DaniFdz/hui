@@ -650,3 +650,13 @@ hui-menu.task-suggestion__start-menu ui-menu-item.session-menu__item {
     corner-shape: superellipse(1.5);
   }
 }
+
+/* On a phone the parent panel already takes most of the width, and a submenu that opens to its right is clipped — the icon
+ * grid has no 100px shape. The library places the panel with an inline left, so the flip back over the parent is this
+ * important rule and nothing else, and only below the width where the two panels cannot sit side by side. */
+@media (max-width: 768px) {
+  hui-menu ui-menu-sub-content {
+    left: auto !important;
+    right: 8px !important;
+  }
+}
