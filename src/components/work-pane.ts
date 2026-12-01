@@ -12,6 +12,7 @@ import { HuiElement } from "../lit/hui-element.ts";
 import { hasOpenWebAwesomePopup } from "../lib/web-awesome.ts";
 import { ariaShortcut, formatShortcut } from "../lib/shortcut-binding.ts";
 import { requestOpenSettings, settingsHref } from "../lib/open-settings.ts";
+import "./ui-sdk/menu.ts";
 import {
   clampWorkPaneWidth, closingLastWorkView, listedWorkViewKinds, sessionWorkPane, workPaneFits, workViewKey, workViewKind, workViewKinds,
   workPaneMaximized, WORK_PANE_LABEL, WORK_PANE_MAXIMIZE_SHORTCUT, WORK_PANE_MIN_WIDTH, WORK_PANE_OPEN_VIEW, WORK_PANE_SHOW,
@@ -336,34 +337,34 @@ export class WorkPane extends HuiElement {
   }
 
   private renderLauncherMenu() {
-    return html`<wa-dropdown class="work-pane__launcher" placement="bottom-end" @wa-show=${this.loadReopenable} @wa-select=${this.selectMenu}>
+    return html`<hui-menu class="work-pane__launcher" placement="bottom-end" @wa-show=${this.loadReopenable} @wa-select=${this.selectMenu}>
       <button slot="trigger" type="button" class="btn btn--ghost btn--icon work-pane__icon-btn" aria-label=${WORK_PANE_OPEN_VIEW} data-hui-tooltip="Open Work view">${plusIcon}</button>
       ${listedWorkViewKinds().map((kind) => {
         const reason = kind.unavailable?.(this.sessionId);
-        return html`<wa-dropdown-item value=${`launch:${kind.kind}`} class="session-menu__item work-pane__menu-item" ?disabled=${Boolean(reason) || this.launching === kind.kind}>
+        return html`<hui-menu-item value=${`launch:${kind.kind}`} class="session-menu__item work-pane__menu-item" ?disabled=${Boolean(reason) || this.launching === kind.kind}>
           <span slot="icon" class="session-menu__icon" aria-hidden="true">${kind.icon}</span>
           <span class="session-menu__text work-pane__menu-text">${kind.label}${reason ? html`<span class="work-pane__menu-reason">${reason}</span>` : nothing}</span>
           ${kind.shortcut ? html`<kbd slot="details" class="work-pane__shortcut">${formatShortcut(kind.shortcut)}</kbd>` : nothing}
-        </wa-dropdown-item>
+        </hui-menu-item>
         ${reason ? this.renderSettingsMenuItem(kind) : nothing}`;
       })}
       ${this.reopenable.length ? html`<div class="session-menu__separator" role="separator"></div>
         <div class="work-pane__menu-label" role="presentation">Running</div>
-        ${this.reopenable.map((resource, index) => html`<wa-dropdown-item value=${`reopen:${index}`} class="session-menu__item work-pane__menu-item">
+        ${this.reopenable.map((resource, index) => html`<hui-menu-item value=${`reopen:${index}`} class="session-menu__item work-pane__menu-item">
           <span slot="icon" class="session-menu__icon" aria-hidden="true">${workViewKind(resource.ref.kind)?.icon ?? nothing}</span>
           <span class="session-menu__text">${resource.title}</span>
-        </wa-dropdown-item>`)}` : nothing}
-    </wa-dropdown>`;
+        </hui-menu-item>`)}` : nothing}
+    </hui-menu>`;
   }
 
   /** Beside a launcher that cannot act: the menu entry that opens the Settings section able to change that. */
   private renderSettingsMenuItem(kind: WorkViewKind) {
     const link = kind.settingsLink?.(this.sessionId);
     if (!link) return nothing;
-    return html`<wa-dropdown-item value=${`settings:${kind.kind}`} class="session-menu__item work-pane__menu-item work-pane__menu-settings">
+    return html`<hui-menu-item value=${`settings:${kind.kind}`} class="session-menu__item work-pane__menu-item work-pane__menu-settings">
       <span slot="icon" class="session-menu__icon" aria-hidden="true">${settingsIcon}</span>
       <span class="session-menu__text">${link.label}</span>
-    </wa-dropdown-item>`;
+    </hui-menu-item>`;
   }
 
   private renderSettingsLink(link: WorkViewSettingsLink | undefined) {

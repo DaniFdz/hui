@@ -476,7 +476,8 @@ hui-session-multiplexer {
  * `.hui-modal-dialog` class. `ui-dialog` is the library's `display: contents` root that owns that content. */
 hui-dialog, ui-dialog { display: contents; }
 /* The SDK's box is a top-layer popover rather than a `<dialog>`: the library's reset takes it out of the user agent's
- * centring, so the placement `.hui-modal-dialog` expects is put back, and an unopened box stays hidden — before the
- * entry upgrades it, and while it is closed. `::backdrop` above is the top layer's own, which a popover has too. */
-ui-dialog-content.hui-modal-dialog { position: fixed; inset: 0; margin: auto; }
+ * centring, so the placement `.hui-modal-dialog` expects is put back — the box hugs its content and sits in the middle of
+ * the page, as a native `dialog` does — and an unopened box stays hidden: before the entry upgrades it, and while it is
+ * closed. `::backdrop` above is the top layer's own, which a popover has too. */
+ui-dialog-content.hui-modal-dialog { position: fixed; inset: 0; margin: auto; height: fit-content; }
 ui-dialog-content.hui-modal-dialog:not([data-open]) { display: none; }

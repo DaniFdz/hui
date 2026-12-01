@@ -449,3 +449,136 @@ ui-tooltip ui-tooltip-content > .hui-tooltip {
   position: static;
   z-index: auto;
 }
+
+/* The menu seam (src/components/ui-sdk/menu.ts), above the overlay floor: the library renders the panel in the top layer
+ * and HUI styles it, because the library's stylesheet is not loaded. Below the floor the seam draws the Web Awesome
+ * markup the pinned reference stylesheet has always drawn, with the host's class mirrored onto the dropdown and its items,
+ * so those rules stay in force; above it the class reaches elements those rules never select, and this block is the
+ * mapping back. Every rule is scoped to the seam's own parts, so the Web Awesome path is drawn exactly as it was. */
+hui-menu,
+hui-menu-item {
+  /* The seam and one row of it: the panel is the only box the page lays out. */
+  display: contents;
+}
+
+/* The panel: `openclaw-reference/session-menu.css`'s `wa-dropdown.session-menu::part(menu)` box — padding, border,
+ * radius, paint and shadow from HUI's tokens — around the Web Awesome defaults that rule leaves alone: a column that hugs
+ * its content, no popover's centred margin, rows that take no selection, and the room the positioning measured. Web
+ * Awesome publishes that room as `--auto-size-available-width`/`-height` on a part HUI cannot reach, and the library
+ * publishes the same two as `--available-width`/`-height` on this element. */
+hui-menu ui-menu-content {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  margin: 0;
+  padding: var(--menu-padding);
+  overflow: auto;
+  border: 1px solid var(--overlay-border);
+  border-radius: var(--menu-radius);
+  background: var(--bg-elevated);
+  box-shadow: var(--overlay-shadow);
+  color: var(--wa-color-text-normal);
+  text-align: start;
+  user-select: none;
+  max-width: var(--available-width);
+  max-height: var(--available-height);
+}
+
+/* `.app-shell wa-dropdown.session-menu::part(menu)`'s width. Web Awesome's own `max-width !important` beat the second
+ * half of that rule there too, so the room above is the ceiling on both paths. */
+hui-menu.session-menu > ui-menu-content {
+  min-width: 224px;
+}
+
+/* A row: the Web Awesome item's own box — 0.5em by 1em of padding, a small radius, the condensed line height and the
+ * transition on its paint — before the reference's `.session-menu__item` rules override what it draws. Its class reaches
+ * this element, its type selector does not, so what the type selector alone carried is repeated here. */
+hui-menu ui-menu-item {
+  box-sizing: border-box;
+  display: flex;
+  position: relative;
+  align-items: center;
+  isolation: isolate;
+  padding: 0.5em 1em;
+  border-radius: var(--wa-border-radius-s);
+  line-height: var(--wa-line-height-condensed);
+  color: var(--wa-color-text-normal);
+  cursor: var(--cursor-action);
+  transition:
+    var(--wa-transition-fast) background-color var(--wa-transition-easing),
+    var(--wa-transition-fast) color var(--wa-transition-easing);
+}
+
+/* `wa-dropdown-item.session-menu__item`: Web Awesome's shadow row adds a 0.75em inline-end margin to the icon it is given,
+ * which the reference turns into the icon's own rail by dropping the row's gap. The library keeps the glyph beside the
+ * label, so the rail is the rule below and the details rail keeps its 2em. */
+hui-menu ui-menu-item.session-menu__item,
+hui-menu ui-menu-item.sidebar-session-sort-menu__item {
+  gap: 0;
+}
+
+/* `wa-dropdown-item.session-menu__item::part(icon)`: the glyph sits in a flex column of its own, never on the text
+ * baseline. Web Awesome narrows it to the smaller font; a 14px HUI icon is narrower than that rail, so the rail is the
+ * margin and nothing else. */
+hui-menu ui-menu-item > [slot="icon"] {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  margin-inline-end: 0.75em;
+}
+
+/* `wa-dropdown-item::part(details) ::slotted(*)`: a shortcut or a checkmark starts 2em clear of the label it explains. */
+hui-menu ui-menu-item > [slot="details"] {
+  margin-inline-start: 2em;
+}
+
+/* The row the menu points at — the library's own hover and keyboard highlight — in the fill the reference gives an open,
+ * hovered or focused row, and Web Awesome's two disabled cues (`web-awesome.css` routes the cursor through the policy). */
+hui-menu ui-menu-item[data-highlighted] {
+  background: var(--bg-hover);
+}
+
+hui-menu ui-menu-item[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* A phone: `openclaw-shell.css` sizes the session menu for a finger on the dropdown the seam no longer draws, so the
+ * variables it sets on that host are set where the library reads them — and the item's radius with them, because that
+ * calc() is resolved where `--menu-padding` is declared. The reference's separator spacing still matches: its `.session-menu`
+ * ancestor is the seam's host. */
+@media (max-width: 768px) {
+  hui-menu.session-menu > ui-menu-content {
+    --menu-item-height: 40px;
+    --menu-padding: 3px;
+    --menu-item-radius: calc(var(--menu-radius) - var(--menu-padding));
+  }
+}
+
+/* A suggestion's two start menus: `openclaw-chat.css` sizes them on the element names it knew, because their 12px actions
+ * would read oversized beside a 13px row. Same rules, scoped to the library's panel and row. */
+hui-menu.task-suggestion__start-menu > ui-menu-content {
+  --menu-item-height: 26px;
+}
+
+hui-menu.task-suggestion__start-menu ui-menu-item.session-menu__item {
+  font-size: 12px;
+  padding: 0 7px;
+}
+
+@media (max-width: 768px) {
+  hui-menu.task-suggestion__start-menu > ui-menu-content {
+    --menu-item-height: 36px;
+  }
+}
+
+/* Where the engine can draw a superellipse, `base.css` gives every Web Awesome panel the shared radius: the library's
+ * content takes the same one, and the seam's host — which carries the reference's `.session-menu` radius — has no box for
+ * the corner shape to round. */
+@supports (corner-shape: superellipse(1.5)) {
+  hui-menu ui-menu-content {
+    border-radius: calc(10px * var(--openclaw-corner-radius-scale));
+    corner-shape: superellipse(1.5);
+  }
+}

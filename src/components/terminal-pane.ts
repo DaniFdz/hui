@@ -31,6 +31,7 @@ import { clipboardKey, ControlLatch, controlModifiedText, TERMINAL_BAR_KEYS, typ
 import { TerminalTouchGesture } from "../lib/terminal/touch.ts";
 import { writeClipboardText } from "../lib/clipboard.ts";
 import { APPLE_PLATFORM } from "../lib/shortcut-binding.ts";
+import "./ui-sdk/menu.ts";
 
 type GespenstModule = typeof import("@gespenst/core");
 let initialize: Promise<GespenstModule> | undefined;
@@ -520,12 +521,12 @@ export class TerminalPane extends HuiElement {
     return html`<div class="hui-terminal-toolbar">
       <span class="hui-terminal-cwd" data-hui-tooltip=${cwd || nothing}>${cwd ?? "Terminal"}</span>
       <span class="hui-terminal-status" role="status" data-hui-tooltip="Shared with the agent in this conversation">Shared · ${this.status}${this.terminalView?.exitCode !== undefined ? ` · ${this.terminalView.exitCode}` : ""}</span>
-      <wa-dropdown placement="bottom-end" @wa-select=${(event: CustomEvent<{ item: HTMLElement }>) => {
+      <hui-menu placement="bottom-end" @wa-select=${(event: CustomEvent<{ item: HTMLElement }>) => {
         if (event.detail.item.getAttribute("value") === "end") queueMicrotask(() => void this.end());
       }}>
         <button slot="trigger" type="button" class="btn btn--ghost btn--icon" aria-label="Terminal actions" data-hui-tooltip="Terminal actions" ?disabled=${this.busy}>${icons.moreHorizontal}</button>
-        <wa-dropdown-item value="end">End terminal</wa-dropdown-item>
-      </wa-dropdown>
+        <hui-menu-item value="end">End terminal</hui-menu-item>
+      </hui-menu>
     </div>
     ${this.error ? html`<div class="hui-terminal-error" role="alert">${this.error}</div>` : nothing}
     ${this.status === "Disconnected" ? html`<button type="button" class="btn hui-terminal-reconnect" @click=${() => { this.retries = 0; void this.start(); }}>Reconnect terminal</button>` : nothing}
