@@ -497,8 +497,10 @@ hui-menu ui-menu-content {
   color: var(--wa-color-text-normal);
   text-align: start;
   user-select: none;
-  max-width: var(--available-width);
-  max-height: var(--available-height);
+  /* The seam moves a panel the library placed past an edge back inside (menu.ts, submenuShift), so a panel is not
+   * squeezed into the few pixels its chosen side had left. A viewport cap keeps one row from running off a phone. */
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
 }
 
 /* `.app-shell wa-dropdown.session-menu::part(menu)`'s width. Web Awesome's own `max-width !important` beat the second

@@ -981,6 +981,25 @@ export class HuiMenu extends LitElement {
    * panel that is no longer the one this menu draws — a close the replaced dropdown reports while the library's opens —
    * is not news either.
    */
+  /**
+   * The same shift for the root panel: a menu whose trigger sits at the window's edge is placed past it and the library
+   * caps it to the few pixels left, which is a sliver with its rows wrapped. The seam measures the placed panel and moves
+   * it back inside, one frame after the library wrote its `inset`.
+   */
+  #clampPanel(): void {
+    const view = this.ownerDocument.defaultView;
+    const panel = this.querySelector<HTMLElement>("ui-menu > ui-menu-content");
+    if (!view?.requestAnimationFrame || !panel) return;
+    view.requestAnimationFrame(() => {
+      if (!panel.isConnected) return;
+      const rect = panel.getBoundingClientRect();
+      if (!rect.width && !rect.height) return;
+      const shift = submenuShift(rect, { width: view.innerWidth, height: view.innerHeight });
+      panel.style.marginLeft = shift.x ? `${shift.x}px` : "";
+      panel.style.marginTop = shift.y ? `${shift.y}px` : "";
+    });
+  }
+
   #heard(event: Event, kind: MenuKind): void {
     if (event.target === this || kind !== this.#transport.kind) return;
     const detail = (event as CustomEvent<{ value?: unknown; item?: { value?: string } }>).detail ?? {};
@@ -988,6 +1007,8 @@ export class HuiMenu extends LitElement {
     event.stopPropagation();
     if (!signal) return;
     if (this.open !== this.#transport.open) this.open = this.#transport.open;
+    // The panel is placed by the time its open reaches HUI; the root panel is moved back inside the window like a submenu.
+    if (signal.type === "wa-show" && this.#transport.kind === "sdk") this.#clampPanel();
     this.dispatchEvent(new CustomEvent(signal.type, { detail: signal.detail, bubbles: true, composed: true }));
   }
 
