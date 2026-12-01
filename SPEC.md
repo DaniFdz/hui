@@ -2084,16 +2084,18 @@ conversation has a goal, a plan, a recent batch of helpers, child sessions or ba
 watchers; otherwise it is absent. It reads the most urgent state — Waiting for
 your answer, Goal blocked, Working, Watcher failed, Helper failed, Goal paused,
 Goal achieved, Done or Pursuing goal — followed by muted, unit-bearing live detail:
-**goal** when a goal exists and the label does not already name it, then running
-or queued **N helper(s)**, running **N session(s)**, then running **N watcher(s)**, joined by ** · **.
+**goal** when a goal exists and the label does not already name it, then, after that
+goal noun, **N runs** when the goal has attempts and **best ±X%** once a settled run
+beats the baseline, then running or queued **N helper(s)**, running **N session(s)**,
+then running **N watcher(s)**, joined by ** · **.
 Only ordinary, unarchived child sessions count here: a child has `parentId` set
 and no `subagent` helper metadata. Idle or waiting children add no live count;
 settling, archiving or deleting a running child removes it from that count and
 from the dot's active-set signature without opening the panel.
 For example, **Working · goal · 2 helpers** or **Working · 1 watcher**.
 A plan alone adds no detail; its done/total belongs only in the Plan section.
-The accessible name retains the goal, plan, helper, live-session and watcher facts. A fixed,
-aria-hidden dot follows live helper/session/watcher detail, whether or not a plan exists;
+The accessible name retains the goal, plan, helper, live-session, watcher, run
+count and best facts. A fixed, aria-hidden dot follows live helper/session/watcher detail, whether or not a plan exists;
 there is no second count or “active” word. A changed active set replays one ping;
 streamed output with the same set retains its node and animation. Reduced motion
 disables the ping, not live detail updates.
@@ -2203,9 +2205,9 @@ Goal achieved).
 The Goal section shows the whole objective wrapped and readable, the status
 note when it paused or blocked itself, when it was set, and how many automatic
 turns it has had. Edit reveals the objective's editor there; saving replaces the
-goal and sends the new objective as its next turn, exactly as `/goal
-<objective>` does. Starting or editing a goal while a turn runs is refused, never
-queued. A conversation has one goal; starting another replaces it. No goal pill
+goal — clearing its metric and its measured runs — and sends the new objective as
+its next turn, exactly as `/goal <objective>` does. Starting or editing a goal while a turn runs is refused,
+never queued. A conversation has one goal; starting another replaces it. No goal pill
 draws above the composer.
 
 Only the operator pauses, resumes or clears a goal. The agent may report
@@ -2214,6 +2216,38 @@ target. The tool and the goal's prompt section tell it to finish only when the
 whole objective is verified, and to block only after the same blocker has held
 for three turns. Updating the goal sends no chat reply, so the agent still gives
 its answer.
+
+A goal measures one thing. The agent records its runs with `record_goal_attempt`:
+the first call is the baseline and alone carries the metric — a label, an optional
+unit and the direction in which a value improves, `lower` or `higher` — and that
+metric is fixed for the goal. Every later call appends one hypothesis, the value it
+measured and the decision taken on it (`kept`, `reverted`, `discarded`, or `running`
+while it is still going), and every call except a running one must carry its value.
+The log is append only: nothing edits, deletes or reorders an attempt, it keeps the
+baseline plus the newest 49 runs, and run numbers are stable, so the baseline stays
+run 1 after older rows are dropped. A hypothesis and a note are at most 200
+characters, a commit 40, a metric label 80 and a unit 8. A call is refused with no
+goal, a complete goal, an empty hypothesis, an unknown decision, a non-finite value,
+a settled attempt without a value, a second baseline, a settled attempt before the
+baseline, a metric on a later call, or text over its bound; a paused or blocked goal
+still accepts attempts, and each recorded one advances the goal's `updatedAt`. A
+malformed attempt is dropped when the registry is read, and a malformed metric drops
+the metric and its attempts, never the goal. The browser derives what the runs say
+and stores none of it: the best settled attempt for the metric's own direction, its
+signed change from the baseline in percent, where a lower-is-better improvement
+reads negative, and the measurement's noise floor, the median absolute deviation of
+the settled values, which the confidence divides the direction-aware improvement by
+once three attempts have settled and that spread is not zero. A reverted run counts
+as measured; a running or discarded one measured nothing, so it can neither set the
+best nor win a row. The Run status popover's Goal section draws them while the
+operator has it open — a metric line reading the baseline, the best run and the
+change between them, which is where the unit is printed once (`latency 12.84s →
+1.28s · −90.0%`), then one row per attempt with its run, hypothesis, its value and
+distance from the baseline as bare numbers (`12.84`, `−11.56`), and its decision —
+and a closed panel builds none of it. The trigger and the panel head carry **N runs** when
+the goal has attempts, and **best ±X%** once a settled run beats the baseline: the
+change is derived from the metric's direction, so a higher-is-better goal reads a
+positive best. A goal with no metric or attempts reads exactly as before.
 
 While a goal is active, every request's prompt carries its objective in a
 `hui_goal` section. When a turn settles cleanly, HUI queues one continuation

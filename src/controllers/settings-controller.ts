@@ -16,6 +16,7 @@ import {
   type GatewayHealth,
   type WorkspaceInspection,
 } from "../api/control-surfaces.ts";
+import { rememberBootLook } from "../lib/boot-screen.ts";
 import { writeClipboardText } from "../lib/clipboard.ts";
 import { fetchPushStatus, sendPushTest, sendTestNotification, subscribePushDevice, unsubscribePushDevice } from "../api/notifications.ts";
 import {
@@ -487,6 +488,9 @@ export class SettingsController implements ReactiveController {
     this.appearanceSaveFailed = saved === undefined;
     this.appearance = saved ?? normalizeDeviceAppearance({ ...this.appearance, ...patch });
     applyDeviceAppearance(this.appearance);
+    // Remember the look now, from the document this page just drew (its `data-theme-preference` and
+    // `data-theme-mode`): the next load replaces it, and this controller's copy could disagree.
+    rememberBootLook();
     this.#changed();
   };
 

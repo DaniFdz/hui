@@ -31,6 +31,29 @@ export const SessionGoalStatus = Type.Union([
 ], { $id: "SessionGoalStatus" });
 export type SessionGoalStatus = Static<typeof SessionGoalStatus>;
 
+/** What a goal's attempts measure, and which direction counts as better. */
+export const SessionGoalMetric = Type.Object({
+  label: Type.String(), unit: Type.Optional(Type.String()),
+  direction: Type.Union([Type.Literal("lower"), Type.Literal("higher")]),
+}, { $id: "SessionGoalMetric" });
+export type SessionGoalMetric = Static<typeof SessionGoalMetric>;
+
+/** One measured run at a goal, from the baseline on. Append only: nothing edits or deletes an attempt. */
+export const SessionGoalAttempt = Type.Object({
+  /** The 1-based run number: 1 is the baseline, and it stays the same when older attempts are dropped. */
+  n: Type.Integer(),
+  hypothesis: Type.String(),
+  value: Type.Optional(Type.Number()),
+  decision: Type.Union([
+    Type.Literal("baseline"), Type.Literal("kept"), Type.Literal("reverted"), Type.Literal("discarded"),
+    Type.Literal("running"),
+  ]),
+  at: Type.String(),
+  note: Type.Optional(Type.String()),
+  commit: Type.Optional(Type.String()),
+}, { $id: "SessionGoalAttempt" });
+export type SessionGoalAttempt = Static<typeof SessionGoalAttempt>;
+
 /** One objective the operator gave this conversation, and how far it got. */
 export const SessionGoal = Type.Object({
   objective: Type.String(), status: SessionGoalStatus, createdAt: Type.String(), updatedAt: Type.String(),
@@ -38,6 +61,10 @@ export const SessionGoal = Type.Object({
   note: Type.Optional(Type.String()),
   /** Automatic turns already spent pursuing it. */
   continuations: Type.Number(),
+  /** What its attempts measure; absent until the baseline records it, and fixed from then on. */
+  metric: Type.Optional(SessionGoalMetric),
+  /** The baseline plus the newest attempts, in the order they were recorded. */
+  attempts: Type.Optional(Type.Array(SessionGoalAttempt, { maxItems: 50 })),
 }, { $id: "SessionGoal" });
 export type SessionGoal = Static<typeof SessionGoal>;
 

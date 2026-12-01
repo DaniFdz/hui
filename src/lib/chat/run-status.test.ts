@@ -240,6 +240,80 @@ test("a goal names its state once: the head keeps the word, and the section repe
   assert.equal(goalSectionStatus(completeWhileWorking, complete), goalStatusLabel("complete"));
 });
 
+test("a goal's measured runs join the detail and the name right after the goal's noun", () => {
+  const measured: SessionGoal = {
+    ...goal(),
+    metric: { label: "build time", unit: "s", direction: "lower" },
+    attempts: [
+      { n: 1, hypothesis: "warm cache", value: 20, decision: "baseline", at: startedAt },
+      { n: 2, hypothesis: "parallel steps", value: 7, decision: "kept", at: endedAt },
+      { n: 3, hypothesis: "skip the type check", value: 18, decision: "reverted", at: endedAt },
+      { n: 4, hypothesis: "split the bundle", decision: "running", at: endedAt },
+    ],
+  };
+  const helper = task("a", "running");
+
+  // A head that says something else names the goal in the detail first, and the runs follow it.
+  const working = runStatus({ goal: measured, progress: undefined, subagents: [helper], streaming: false, waiting: false, now });
+  assert.equal(working.detail, "goal · 4 runs · best −65% · 1 helper");
+  assert.equal(working.summary, "Run status: Working, goal pursuing, 4 runs, best −65%, 1 of 1 helpers active");
+
+  // A head that already is the goal's own word starts the detail at the runs, and the name follows the same order.
+  const pursuing = runStatus({ goal: measured, progress: undefined, subagents: [], streaming: false, waiting: false, now });
+  assert.equal(pursuing.label, "Pursuing goal");
+  assert.equal(pursuing.detail, "4 runs · best −65%");
+  assert.equal(pursuing.summary, "Run status: Pursuing goal, 4 runs, best −65%");
+
+  // Without a settled baseline there is no best to name, but the runs are still what the panel holds.
+  const unsettled = runStatus({
+    goal: { ...measured, attempts: [{ n: 1, hypothesis: "warm cache", decision: "running", at: startedAt }] },
+    progress: undefined,
+    subagents: [],
+    streaming: false,
+    waiting: false,
+    now,
+  });
+  assert.equal(unsettled.detail, "1 run", "one run reads as one run");
+  assert.doesNotMatch(unsettled.summary, /best/u);
+
+  // A goal holding only its settled baseline is one run, and a change of zero is no best: the baseline is not an
+  // improvement on itself.
+  const baselineOnly = runStatus({
+    goal: { ...measured, attempts: [{ n: 1, hypothesis: "warm cache", value: 20, decision: "baseline", at: startedAt }] },
+    progress: undefined,
+    subagents: [],
+    streaming: false,
+    waiting: false,
+    now,
+  });
+  assert.equal(baselineOnly.detail, "1 run");
+  assert.equal(baselineOnly.summary, "Run status: Pursuing goal, 1 run", "no `best 0%` for a goal that measured only its baseline");
+
+  // A best that merely ties the baseline improves nothing, so it has no best fact either.
+  const tied = runStatus({
+    goal: {
+      ...measured,
+      attempts: [
+        { n: 1, hypothesis: "warm cache", value: 20, decision: "baseline", at: startedAt },
+        { n: 2, hypothesis: "the same steps, run again", value: 20, decision: "kept", at: endedAt },
+      ],
+    },
+    progress: undefined,
+    subagents: [],
+    streaming: false,
+    waiting: false,
+    now,
+  });
+  assert.equal(tied.detail, "2 runs", "the runs are still named");
+  assert.doesNotMatch(tied.summary, /best/u, "a tie with the baseline is no improvement");
+
+  // A goal with no attempts at all keeps exactly the strings it printed before attempts existed.
+  const none = runStatus({ goal: { ...goal(), metric: { label: "build time", unit: "s", direction: "lower" } }, progress: undefined, subagents: [helper], streaming: false, waiting: false, now });
+  assert.equal(none.detail, "goal · 1 helper");
+  assert.equal(none.summary, "Run status: Working, goal pursuing, 1 of 1 helpers active");
+  assert.doesNotMatch(none.summary, /runs|best/u);
+});
+
 test("a finished batch leaves the trigger once it has been gone for an hour", () => {
   const old = {
     ...task("a", "completed"),

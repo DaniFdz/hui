@@ -10188,6 +10188,96 @@
         },
         "continuations": {
           "type": "number"
+        },
+        "metric": {
+          "$ref": "#/$defs/SessionGoalMetric"
+        },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionGoalAttempt"
+          },
+          "maxItems": 50
+        }
+      }
+    },
+    "SessionGoalAttempt": {
+      "type": "object",
+      "required": [
+        "n",
+        "hypothesis",
+        "decision",
+        "at"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer"
+        },
+        "hypothesis": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "baseline"
+            },
+            {
+              "type": "string",
+              "const": "kept"
+            },
+            {
+              "type": "string",
+              "const": "reverted"
+            },
+            {
+              "type": "string",
+              "const": "discarded"
+            },
+            {
+              "type": "string",
+              "const": "running"
+            }
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        }
+      }
+    },
+    "SessionGoalMetric": {
+      "type": "object",
+      "required": [
+        "label",
+        "direction"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "lower"
+            },
+            {
+              "type": "string",
+              "const": "higher"
+            }
+          ]
         }
       }
     },
@@ -15536,6 +15626,8 @@
       "SessionError",
       "SessionFastResponse",
       "SessionGoal",
+      "SessionGoalAttempt",
+      "SessionGoalMetric",
       "SessionGoalRequest",
       "SessionGoalStatus",
       "SessionGroup",

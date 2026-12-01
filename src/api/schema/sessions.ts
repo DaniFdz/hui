@@ -25,7 +25,11 @@ export type SessionError = { "error": string; };
 
 export type SessionFastResponse = { "fast": boolean; };
 
-export type SessionGoal = { "objective": string; "status": SessionGoalStatus; "createdAt": string; "updatedAt": string; "note"?: string; "continuations": number; };
+export type SessionGoal = { "objective": string; "status": SessionGoalStatus; "createdAt": string; "updatedAt": string; "note"?: string; "continuations": number; "metric"?: SessionGoalMetric; "attempts"?: Array<SessionGoalAttempt>; };
+
+export type SessionGoalAttempt = { "n": number; "hypothesis": string; "value"?: number; "decision": ("baseline") | ("kept") | ("reverted") | ("discarded") | ("running"); "at": string; "note"?: string; "commit"?: string; };
+
+export type SessionGoalMetric = { "label": string; "unit"?: string; "direction": ("lower") | ("higher"); };
 
 export type SessionGoalRequest = ({ "action": "start"; "objective": string; }) | ({ "action": ("pause") | ("resume") | ("clear"); });
 

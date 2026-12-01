@@ -1846,6 +1846,71 @@ test("the goal sits in the Run status popover with its status, objective and con
   assert.doesNotMatch(none, /chat-run-status__trigger/u);
 });
 
+test("a goal's measured attempts draw inside the open Run status panel, and only there", async () => {
+  const goal = {
+    objective: "make the build fast",
+    status: "active",
+    createdAt: "2026-10-28T09:00:00.000Z",
+    updatedAt: "2026-10-28T09:40:00.000Z",
+    continuations: 0,
+    metric: { label: "build time", unit: "s", direction: "lower" },
+    attempts: [
+      { n: 1, hypothesis: "cache the build", value: 20, decision: "baseline", at: "2026-10-28T09:10:00.000Z" },
+      { n: 2, hypothesis: "run the steps in parallel and skip the flaky suite", value: 7, decision: "kept", at: "2026-10-28T09:20:00.000Z" },
+      { n: 3, hypothesis: "drop the type check", value: 24, decision: "reverted", at: "2026-10-28T09:30:00.000Z" },
+      { n: 4, hypothesis: "split the bundle", decision: "running", at: "2026-10-28T09:40:00.000Z" },
+    ],
+  };
+  const session = { id: "s", title: "Build", group: "", cwd: "/repo", displayCwd: "/repo", tool: "durable", status: "idle", goal };
+  const open = await renderWorkerSession("idle", { session, runStatusPanelOpen: true });
+
+  // The metric line reads the baseline and the best settled run, with the change between them.
+  assert.match(open, /<p class="chat-run-status__goal-metric" data-testid="goal-metric"><span class="chat-run-status__goal-metric-label">build time<\/span> <span class="chat-run-status__goal-metric-value">20s<\/span> <span class="chat-run-status__goal-arrow" aria-hidden="true">→<\/span> <span class="chat-run-status__goal-metric-value">7s<\/span> <span class="chat-run-status__goal-change"><span class="chat-run-status__goal-separator" aria-hidden="true">·<\/span> <span class="chat-run-status__goal-percent">−65\.0%<\/span><\/span><\/p>/u);
+  const anchor = open.indexOf('data-testid="goal-metric"');
+  assert.ok(anchor > open.indexOf('class="chat-run-status__objective"'), "the attempts follow the objective");
+  assert.ok(anchor < open.indexOf('class="chat-run-status__set"'), "and sit before the line that says when the goal was set");
+
+  // The table names what it measures and holds a column per fact, one row per attempt.
+  assert.match(open, /<table class="chat-run-status__goal-table" data-testid="goal-attempts" aria-label=Measured build time attempts in s> <thead><tr> <th scope="col">Run<\/th> <th scope="col">Hypothesis<\/th> <th scope="col">Value<\/th> <th scope="col">Δ<\/th> <th scope="col">Decision<\/th> <\/tr><\/thead>/u, "the table's own name carries the unit the metric line prints");
+  assert.equal(open.match(/<tr data-verdict=/gu)?.length, 4, "one row per attempt, the running one included");
+  assert.deepEqual(open.match(/class="chat-run-status__goal-run">(\d+)</gu)?.map((cell) => /(\d+)/u.exec(cell)?.[1]), ["1", "2", "3", "4"], "each row carries its own run number");
+  // A row prints bare numbers, because the metric line above it already carries the unit: a five-character unit never
+  // reaches a numeric column and never widens the table past the section that holds it.
+  assert.match(
+    open,
+    /<tr data-verdict=better> <td class="chat-run-status__goal-run">2<\/td> <th scope="row" class="chat-run-status__goal-hypothesis" tabindex="0" data-hui-tooltip=run the steps in parallel and skip the flaky suite>run the steps in parallel and skip the flaky suite<\/th> <td class="chat-run-status__goal-number">7<\/td> <td class="chat-run-status__goal-number">−13<\/td> <td class="chat-run-status__goal-decision">kept<\/td> <\/tr>/u,
+    "a kept run below the baseline reads better, with its own delta and its decision word; the hypothesis is focusable, so its whole text is reachable without a pointer",
+  );
+  assert.match(open, /<tr data-verdict=worse> <td class="chat-run-status__goal-run">3<\/td>[^<]*<[^>]*>[^<]*<\/th> <td class="chat-run-status__goal-number">24<\/td> <td class="chat-run-status__goal-number">\+4<\/td> <td class="chat-run-status__goal-decision">reverted<\/td>/u, "a reverted run above the baseline reads worse");
+  assert.match(open, /<tr data-verdict=none> <td class="chat-run-status__goal-run">4<\/td>[^<]*<[^>]*>[^<]*<\/th> <td class="chat-run-status__goal-number">—<\/td> <td class="chat-run-status__goal-number">—<\/td> <td class="chat-run-status__goal-decision">running<\/td>/u, "a run still going draws a dash instead of a number");
+
+  // The trigger's own name carries the runs and the best change, after the goal's noun.
+  assert.match(open, /aria-label=Run status: Pursuing goal, 4 runs, best −65%/u);
+
+  // The same goal with the panel closed builds none of it: no metric line, no table, no rows.
+  const closed = await renderWorkerSession("idle", { session, runStatusPanelOpen: false });
+  assert.doesNotMatch(closed, /data-testid="goal-metric"|goal-attempts|goal-table|<tr data-verdict=/u, "a closed panel builds no attempt block");
+  assert.match(closed, /<p class="chat-run-status__objective">make the build fast<\/p> <p class="chat-run-status__set">/u, "and the goal reads exactly as it did before");
+
+  // Direction decides the verdict, not the size of the number: the same rows flip when higher is better.
+  const higherGoal = { ...goal, metric: { label: "throughput", unit: "MB", direction: "higher" } };
+  const higher = await renderWorkerSession("idle", { session: { ...session, goal: higherGoal }, runStatusPanelOpen: true });
+  assert.match(higher, /<tr data-verdict=better> <td class="chat-run-status__goal-run">3<\/td>/u, "the highest run is the better one when higher is better");
+  assert.match(higher, /<tr data-verdict=worse> <td class="chat-run-status__goal-run">2<\/td>/u, "and the lowest is the worse one");
+  assert.match(higher, /class="chat-run-status__goal-metric-label">throughput<\/span> <span class="chat-run-status__goal-metric-value">20MB<\/span> <span class="chat-run-status__goal-arrow" aria-hidden="true">→<\/span> <span class="chat-run-status__goal-metric-value">24MB<\/span> <span class="chat-run-status__goal-change"><span class="chat-run-status__goal-separator" aria-hidden="true">·<\/span> <span class="chat-run-status__goal-percent">\+20\.0%<\/span><\/span>/u);
+
+  // A goal with no metric or no attempts draws no attempt block, open or closed, and keeps the name it had.
+  const plain = { ...goal, metric: undefined, attempts: undefined };
+  const plainOpen = await renderWorkerSession("idle", { session: { ...session, goal: plain }, runStatusPanelOpen: true });
+  const plainClosed = await renderWorkerSession("idle", { session: { ...session, goal: plain }, runStatusPanelOpen: false });
+  for (const html of [plainOpen, plainClosed]) {
+    assert.doesNotMatch(html, /goal-metric|goal-attempts|goal-table|chat-run-status__goal-attempts/u, "no metric and no attempts, nothing to draw");
+    assert.match(html, /<p class="chat-run-status__objective">make the build fast<\/p> <p class="chat-run-status__set">/u, "the goal reads as today");
+    assert.match(html, /aria-label=Run status: Pursuing goal[>" ]/u, "and the name keeps the goal's own word alone");
+    assert.doesNotMatch(html, /\bruns\b|\bbest\b/u, "no count and no best to name");
+  }
+});
+
 test("the goal editor reads the whole objective and keeps a refused save", async () => {
   const objective = "Keep the release branch green through the migration, including the flaky integration suite.".repeat(3);
   const goal = { objective, status: "paused", note: "Paused after 10 automatic turns.", createdAt: "2026-10-28T09:00:00.000Z", updatedAt: "2026-10-28T09:00:00.000Z", continuations: 10 };
@@ -1863,9 +1928,24 @@ test("the goal editor reads the whole objective and keeps a refused save", async
   assert.match(editing, />Save goal</u);
   assert.match(editing, />Cancel</u);
 
+  assert.match(editing, /Saving starts the goal again with this objective and sends it as the next turn\.<\/p>/u,
+    "a goal with nothing measured keeps the plain hint");
+
   const busy = await renderWorkerSession("running", { session: { ...session, status: "running" }, streaming: true, goalPanel: { editing: true, error: "" } });
   assert.match(busy, /Finish or stop the active turn before changing the objective\./u);
   assert.match(busy, /<button type="submit" class="btn btn--sm primary" \?disabled=true>Save goal</u);
+
+  // A goal that measures something says what saving does to its runs: the replacement goal starts unmeasured.
+  const measuredGoal = {
+    ...goal,
+    metric: { label: "build time", unit: "s", direction: "lower" },
+    attempts: [{ n: 1, hypothesis: "cache the build", value: 20, decision: "baseline", at: "2026-10-28T09:10:00.000Z" }],
+  };
+  const measuredEdit = await renderWorkerSession("idle", {
+    session: { ...session, goal: measuredGoal }, goalPanel: { editing: true, error: "" },
+  });
+  assert.match(measuredEdit,
+    /Saving starts the goal again with this objective and sends it as the next turn\. Its measured runs are cleared\.<\/p>/u);
 });
 
 test("a turn that invoked a skill names it, instead of showing PI's wrapper for the model", async () => {

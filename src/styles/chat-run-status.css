@@ -1,6 +1,7 @@
 /**
  * The chat header's Run status: the compact trigger beside the pane's window
- * actions and the popover that holds the goal, Task progress plan and helpers.
+ * actions and the popover that holds the goal with its measured attempts, the
+ * Task progress plan, helpers, child sessions and watchers.
  * This is HUI's own surface, so it follows the shell's tokens rather than
  * OpenClaw's composer-attached cards.
  */
@@ -395,6 +396,160 @@
   color: var(--muted);
   font-size: 11.5px;
   line-height: 1.35;
+}
+
+/* A goal's measured runs: the metric line and one table row per attempt. The metric line carries the unit —
+   `energy per operation 12.84mJ/op → 1.28mJ/op` — and every row prints bare numbers, so the columns can be a fixed
+   share of the 294px content box a 390px phone's section leaves with no sideways scroll however long a unit is: the
+   hypothesis takes its own share and ellipsizes there, and every number is tabular so a column of them lines up. */
+.chat-run-status__goal-attempts {
+  margin-top: 7px;
+}
+
+.chat-run-status__goal-metric {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+  margin: 0;
+  color: var(--text);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.chat-run-status__goal-metric-label,
+.chat-run-status__goal-arrow,
+.chat-run-status__goal-separator,
+.chat-run-status__goal-change {
+  color: var(--muted);
+}
+
+.chat-run-status__goal-metric-label {
+  font-weight: 600;
+}
+
+/* The dot and its percent are one item: a long metric label wraps the metric line on a 390px phone, and a `·` standing
+   alone at the end of the first line reads as a dangling separator instead of the sign of the change that starts the
+   next. The group wraps whole, before itself, and never between the two. It is an inline-flex so that the parent's 4px
+   gap between the dot and the number is the same one the line had when they were two items of its own — the gap drops
+   the whitespace-only text run between them, exactly as the parent's gap did — leaving the desktop line unchanged. */
+.chat-run-status__goal-change {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.chat-run-status__goal-metric-value {
+  font-weight: 600;
+}
+
+.chat-run-status__goal-table {
+  width: 100%;
+  margin-top: 5px;
+  border-collapse: collapse;
+  /* Fixed layout, so no cell's content can widen the table past the section that holds it: a bare number fits the
+     share its column has, and the unit stays on the metric line where it is printed once. */
+  table-layout: fixed;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+/* The five columns are fixed shares of that width and add up to all of it: enough for the widest run number, a
+   signed two-decimal delta, the longest decision word (`discarded`) and a header, with the hypothesis taking the rest. */
+.chat-run-status__goal-table thead th:nth-child(1) {
+  width: 8%;
+}
+
+.chat-run-status__goal-table thead th:nth-child(2) {
+  width: 40%;
+}
+
+.chat-run-status__goal-table thead th:nth-child(3) {
+  width: 15%;
+}
+
+.chat-run-status__goal-table thead th:nth-child(4) {
+  width: 17%;
+}
+
+.chat-run-status__goal-table thead th:nth-child(5) {
+  width: 20%;
+}
+
+.chat-run-status__goal-table th,
+.chat-run-status__goal-table td {
+  min-width: 0;
+  padding: 3px 4px;
+  overflow: hidden;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.chat-run-status__goal-table th:first-child,
+.chat-run-status__goal-table td:first-child {
+  padding-inline-start: 0;
+}
+
+.chat-run-status__goal-table th:last-child,
+.chat-run-status__goal-table td:last-child {
+  padding-inline-end: 0;
+}
+
+.chat-run-status__goal-table thead th {
+  padding-top: 0;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+/* Value and its distance sit over their own end-aligned numbers, so the header reads down the column it names. */
+.chat-run-status__goal-table thead th:nth-child(3),
+.chat-run-status__goal-table thead th:nth-child(4) {
+  text-align: end;
+}
+
+.chat-run-status__goal-table tbody tr + tr > * {
+  border-top: 1px solid var(--border);
+}
+
+.chat-run-status__goal-run,
+.chat-run-status__goal-number {
+  color: var(--muted);
+}
+
+/* The numeric columns print bare numbers in tabular figures, so they stay inside their fixed share; an ellipsis is the
+   last resort for a value the metric's own rounding made too wide, never the usual reading. */
+.chat-run-status__goal-number {
+  text-align: end;
+  text-overflow: ellipsis;
+}
+
+.chat-run-status__goal-decision {
+  white-space: nowrap;
+}
+
+/* Fixed layout gives the hypothesis its 40% whatever it holds: a long one ellipsizes inside its cell instead of
+   widening the table past the section that holds it, and its full text stays reachable through the cell's tooltip. */
+.chat-run-status__goal-hypothesis {
+  color: var(--text);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+/* The verdict is the row's own decision word, always printed; the colour only speeds the scan from better to worse, so
+   nothing here says "win" or "loss" by colour alone. */
+.chat-run-status__goal-table tbody tr[data-verdict="better"] .chat-run-status__goal-number,
+.chat-run-status__goal-table tbody tr[data-verdict="better"] .chat-run-status__goal-decision {
+  color: color-mix(in srgb, var(--ok) 80%, var(--text));
+}
+
+.chat-run-status__goal-table tbody tr[data-verdict="worse"] .chat-run-status__goal-number,
+.chat-run-status__goal-table tbody tr[data-verdict="worse"] .chat-run-status__goal-decision {
+  color: color-mix(in srgb, var(--danger) 70%, var(--text));
 }
 
 .chat-run-status__actions {
