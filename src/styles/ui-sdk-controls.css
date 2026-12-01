@@ -278,6 +278,15 @@ hui-time-field ui-time-input > ui-time-input-segment > input:focus {
   border-radius: 4px;
 }
 
+/* A forced-colors theme paints that tint away, so the segment keeps its cue in the system's own text colour. */
+@media (forced-colors: active) {
+  hui-date-field ui-date-input > ui-date-input-segment > input:focus,
+  hui-time-field ui-time-input > ui-time-input-segment > input:focus {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+}
+
 /* HUI's focus ring, on the box the page drew: the pinned `.settings-input:focus-visible` rule, keyed on the host. */
 hui-date-field.settings-input:focus-within,
 hui-time-field.settings-input:focus-within {

@@ -394,7 +394,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-040",
     title: "Add a routine to a bot",
-    behaviour: "The Routines page's Add routine takes a Name, a Prompt and a schedule (Every N minutes, hours or days, Daily, Weekly or Once) in the browser's time zone, typed into a “Daily time”, “Weekly time” or “Run once at” field whose hour, minute and AM/PM parts — and, for a once-only date, its month, day and year — are separate segments a keyboard operator fills in place, and lists the routine as, for example, \"Daily at 08:00 · next …\" with its switch on. A missing name or prompt shows \"Name the routine.\" or \"Write what the routine sends to the bot.\", and a refusal keeps what was typed.",
+    behaviour: "The Routines page's Add routine takes a Name, a Prompt and a schedule (Every N minutes, hours or days, Daily, Weekly or Once) in the browser's time zone, typed into a “Daily time”, “Weekly time” or “Run once at” field whose hour, minute and AM/PM parts — and, for a once-only date, its month, day and year — are separate segments a keyboard operator fills in place, in the order the browser's locale writes them (for en-US, month, day, year, hour, minute and AM/PM), with a click on the row's “On” label taking the keyboard into the first of them, and lists the routine as, for example, \"Daily at 08:00 · next …\" with its switch on. A missing name or prompt shows \"Name the routine.\" or \"Write what the routine sends to the bot.\", and a refusal keeps what was typed.",
     spec: ["SPEC.md#bots", "docs/api.md#routines", "docs/api.md#post-__huiautomationtasks"],
     surfaces: ["route:POST /__hui/automation/tasks", "route:GET /__hui/automation"],
     journeys: ["bots"],

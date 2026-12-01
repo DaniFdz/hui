@@ -7,11 +7,19 @@
  * proven in the Browser-tool check the release notes carry, not here.
  */
 import assert from "node:assert/strict";
-import { test, vi } from "vitest";
+import { afterEach, test, vi } from "vitest";
 
 import { HuiColorField, normalizeHexColor } from "./color-field.ts";
 import { ENTRIES, pendingDownloads } from "./loader.ts";
 import { supportsUiSdkControls } from "./support.ts";
+
+/** The colour entry a test swaps for a stub, put back so every test in this file sees the registry it shipped with. */
+const shippedColorPicker = ENTRIES["color-picker"];
+
+afterEach(() => {
+  ENTRIES["color-picker"] = shippedColorPicker;
+  pendingDownloads.clear();
+});
 
 /** The markup a Lit template draws, without a DOM: its parts and the values bound to them, in order. */
 function markup(value: unknown): string {
@@ -213,17 +221,25 @@ test("a swap puts the focus the native input had on the trigger", async () => {
   // before the download would find nothing and a restore before the render would reach nothing.
   const native = { focus: () => void focused.push("native") };
   const trigger = { focus: () => void focused.push("trigger") };
-  host.querySelector = (selector) => (selector === "button" ? trigger : native);
+  // The trigger is drawn by the swap's own render, which only the test resolves: a restore put before that await would
+  // find nothing here and stay on a swatch the page no longer shows, so this fails if the order is put back.
+  let drawn = false;
+  host.querySelector = (selector) => (selector === "button" && drawn ? trigger : native);
   host.contains = (node: unknown) => node === native;
   Object.defineProperty(element, "ownerDocument", { configurable: true, get: () => ({ activeElement: native }) });
   // The wait for the swatch to be seen starts after the first render, and Lit's update is the test's own: the shim has no
   // DOM, so the render that draws the trigger is what this resolves.
   host.hasUpdated = true;
   host.scheduleUpdate = () => {};
-  Object.defineProperty(element, "updateComplete", { configurable: true, get: () => Promise.resolve(true) });
+  let draw!: () => void;
+  const rendered = new Promise<boolean>((resolve) => { draw = () => resolve(true); });
+  Object.defineProperty(element, "updateComplete", { configurable: true, get: () => rendered });
 
   element.connectedCallback();
   await vi.waitFor(() => assert.equal(host.upgraded, true, "the swap asks the page for its render"));
+  assert.deepEqual(focused, [], "the focus is not put back before the render that draws the trigger it goes to");
+  drawn = true;
+  draw();
   await vi.waitFor(() => assert.deepEqual(focused, ["trigger"], "the trigger takes the focus the native input had"));
 });
 

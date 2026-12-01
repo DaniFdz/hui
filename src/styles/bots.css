@@ -792,8 +792,28 @@
 .bot-routine-form__inline { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--control-ui-text-sm); }
 .bot-routine-form__when .settings-input { width: auto; }
 .bot-routine-form__when input[type="number"].settings-input { width: 76px; }
-/* A phone: “On” and the date field do not fit one 329px row at 390×844 — the field's box ran 6.16px past the card — so
- * the label goes above its field. A time field keeps its label beside it: both are short. */
+/* The panel is a side panel the operator drags (`.bot-panel`, 344px by default), not the window: on a 1440 screen its
+ * once row is 293px, and the 16px date field with its “On” label ran 14.34px past it, over the card's border. Keyed on the
+ * panel's own width, HUI's compact type gives that field a 270.63px min-content, so the label plus the field fit the row
+ * inline (0.03px to spare, measured). 14px is not enough: that field is 285px, still 14.34px too wide. A touch screen
+ * keeps 16px below, because a browser zooms into a focused field smaller than that. */
+@container (max-width: 400px) {
+  .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input { font-size: calc(13px * var(--control-ui-text-scale)); }
+  /* The compact row's 0.03px of slack at the default width is no promise: a wider face or a longer label wraps the field
+   * under its label instead of over the card's border. */
+  .bot-routine-form__when--once .bot-routine-form__inline { flex-wrap: wrap; row-gap: 4px; }
+}
+/* The panel's own minimum (320px): the compact field no longer fits beside its label at all, so it takes the row under
+ * it. The panel's expanded form is wide enough to keep them inline. */
+@container (max-width: 340px) {
+  .bot-routine-form__when--once .bot-routine-form__inline > hui-date-field { flex: 1 1 100%; width: 100%; }
+}
+/* 16px on a touch screen, as `.settings-input` gives every field there (iOS zooms into a focused one below it). */
+@media (hover: none) and (pointer: coarse) {
+  .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input { font-size: var(--control-ui-input-text-size); }
+}
+/* A phone: “On” and the 16px date field do not fit one 329px row at 390×844 — the field's box ran 6.16px past the card —
+ * so the label goes above its field. A time field keeps its label beside it: both are short. */
 @media (max-width: 480px) {
   .bot-routine-form__when--once .bot-routine-form__inline { flex-wrap: wrap; row-gap: 4px; }
   .bot-routine-form__when--once .bot-routine-form__inline > hui-date-field { flex: 1 1 100%; width: 100%; }

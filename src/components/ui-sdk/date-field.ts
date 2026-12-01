@@ -21,7 +21,8 @@
  *
  * The field follows the browser's locale, as the native `<input type="date">` it replaces did. The page is written in
  * English (`lang="en"`), and the library reads that language from the document when it is given none: every language
- * would draw a 12-hour, month-first field. So the host hands the SDK the browser's own language instead.
+ * would draw a 12-hour, month-first field. So the host hands the SDK the browser's own language instead — the first of
+ * `navigator.languages`, which is the one the library itself prefers.
  *
  * It owns no page layout: the host keeps its caller's class, and `styles/ui-sdk-controls.css` sizes the parts.
  */
@@ -92,8 +93,9 @@ export class HuiDateField extends LitElement {
     this.name = "";
     this.label = "";
     // Read where the field is built, so a page loaded in a language the browser speaks draws its own order and clock. The
-    // guard is for a shim without a navigator at all (Node), where there is no locale to follow and nothing is drawn.
-    this.locale = globalThis.navigator?.language ?? "";
+    // library prefers `navigator.languages[0]` over `navigator.language`, so the host reads the same one. The guard is for
+    // a shim without a navigator at all (Node), where there is no locale to follow and nothing is drawn.
+    this.locale = globalThis.navigator?.languages?.[0] ?? globalThis.navigator?.language ?? "";
     this.granularity = "day";
     this.min = "";
     this.max = "";
@@ -131,10 +133,11 @@ export class HuiDateField extends LitElement {
   /**
    * A `<label>` row focuses the control it wraps, and this host is labelable — it takes part in a form — but it has no
    * box of its own to focus, so the label's activation reaches it and stops there. A click whose target is the host
-   * itself is that activation (or a press on the field's own padding), and the control inside is what takes the focus.
+   * itself is that activation (or a press on the field's own padding), and the control inside is what takes the focus;
+   * `preventScroll` keeps the page still, since the box the operator pressed is already in view.
    */
   #labelClick = (event: MouseEvent) => {
-    if (event.target === this) this.focus();
+    if (event.target === this) this.focus({ preventScroll: true });
   };
 
   /**
@@ -143,7 +146,7 @@ export class HuiDateField extends LitElement {
    */
   override focus(options?: FocusOptions): void {
     if (this.querySelector<UiDateInputRoot>("ui-date-input")) {
-      this.#focusSdk();
+      this.#focusSdk(options);
       return;
     }
     this.querySelector<HTMLInputElement>("input")?.focus(options);
@@ -179,7 +182,7 @@ export class HuiDateField extends LitElement {
       this.upgraded = true;
       await this.updateComplete;
       if (!this.#connected) return;
-      if (focused) this.#focusSdk();
+      if (focused) this.#focusSdk({ preventScroll: true });
     } catch {
       // The entry did not load: the native field is still the control, and it still submits under this host's name.
       // Only a reload retries a failed import (see loader.ts); a field that connects again asks for it again.
@@ -194,12 +197,16 @@ export class HuiDateField extends LitElement {
     return Boolean(active) && active !== this && this.contains(active as Node);
   }
 
-  /** Moves the focus a swap kept onto the SDK control, which has no `focus()` of its own: its controller does. */
-  #focusSdk(): void {
+  /**
+   * Moves the focus a swap kept onto the SDK control, which has no `focus()` of its own: its controller does. The
+   * controller takes no options, so only the segment beside it can be held still; a swap asks for that, because the
+   * control it reached replaces the field in the same place.
+   */
+  #focusSdk(options?: FocusOptions): void {
     const root = this.querySelector<UiDateInputRoot>("ui-date-input");
     if (!root) return;
     if (typeof root.api?.focus === "function") root.api.focus();
-    else root.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+    else root.querySelector<HTMLInputElement>("input")?.focus(options ?? { preventScroll: true });
   }
 
   /**

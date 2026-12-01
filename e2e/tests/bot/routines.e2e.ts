@@ -11,12 +11,22 @@ async function openRoutines(screen: Screen, hui: Hui, bot: { id: string; name: s
 
 /**
  * Fills one of the form's segmented date and time fields the way a keyboard operator does: the field by the label the
- * page gives its group, then each segment by its own name, in the order the locale writes them.
+ * page gives its group, then each segment by its own name, in the order the locale writes them (en-US here).
  */
 async function typeSegments(screen: Screen, field: string, segments: readonly (readonly [segment: string, typed: string])[]) {
   const group = screen.getByRole("group", { name: field });
   await expect(group).toBeVisible();
   for (const [segment, typed] of segments) await group.getByRole("spinbutton", { name: segment }).pressSequentially(typed);
+}
+
+/**
+ * Taps the row's own “On” label: a label's activation reaches the host HUI draws, which has no box to focus, so the field
+ * hands it to the first segment — the month, in en-US.
+ */
+async function tapTheOnceLabel(screen: Screen) {
+  await expect(screen.getByRole("group", { name: "Run once at" })).toBeVisible();
+  await screen.getByText("On", { exact: true }).tap();
+  await expect(screen.getByRole("spinbutton", { name: "month" })).toBeFocused();
 }
 
 const makeBot = async (hui: Hui, name: string) =>
@@ -74,6 +84,7 @@ test("Add routine takes a name, a prompt and a cadence, refuses an empty name or
   await screen.getByPlaceholder("Inbox digest").fill("One-off digest");
   await screen.getByPlaceholder("What should the bot do each time?").fill("Summarize once.");
   await hui.flip(screen.getByText("Once", { exact: true }).first());
+  await tapTheOnceLabel(screen);
   await typeSegments(screen, "Run once at", [["month", "01"], ["day", "02"], ["year", "2030"], ["hour", "08"], ["minute", "15"], ["AM/PM", "a"]]);
   await screen.getByRole("button", "Add routine").tap();
   await expect(screen.getByText("One-off digest", { exact: true })).toBeVisible();

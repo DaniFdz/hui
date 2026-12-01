@@ -59,16 +59,6 @@ const SETTINGS_PAGES = SOURCES
   .filter(({ name }) => (name.startsWith("src/views/settings") && name !== SETTINGS_LAYOUT) || name.startsWith("src/components/settings/"))
   .map(({ name }) => name);
 
-/**
- * The exceptions to that rule, named one by one with why: a page that has to keep a native control the control layer
- * does not own yet. Nothing is skipped silently, so an entry carries the file, the attributes it keeps and the reason.
- *
- * Empty today, and it stays empty until a future control type needs an exception: every control HUI owns is drawn by the
- * control layer's own fallback, pinned by `CONTROL_LAYER_OWNERS` above, so `src/components/ui-sdk/` is not an exception —
- * it is where the fallbacks live.
- */
-const NATIVE_BY_DECISION = [];
-
 /** Whether the control layer owns this native control's fallback in this file, which is where it belongs. */
 const nativeAllowed = (file, type) => (CONTROL_LAYER_OWNERS[type] ?? []).includes(file);
 
@@ -182,6 +172,13 @@ test("the Settings layout helper returns its control from the branch for each na
   const body = renderSettingsInputBody();
   const declared = declaredInputTypes(SETTINGS_LAYOUT);
   const problems = [];
+  // A native field drawn above the wrapper is the same bug from the other side: the helper writes one `return html\`<input`
+  // for every other type, and nothing may take a declared date or time type down it first.
+  const wrapperReturn = body.search(/return html`\s*<hui-(?:date|time)-field[\s>]/u);
+  const nativeReturn = body.search(/return html`\s*<input[\s>]/u);
+  if (nativeReturn >= 0 && (wrapperReturn < 0 || nativeReturn < wrapperReturn)) {
+    problems.push(`${SETTINGS_LAYOUT} returns a native <input> before the wrapper a declared date or time type needs`);
+  }
   for (const type of OWNED_TYPES.filter((owned) => declared.includes(owned))) {
     const branch = WRAPPER_BRANCH[type];
     const owners = CONTROL_LAYER_OWNERS[type].join(", ");
@@ -194,8 +191,9 @@ test("the Settings layout helper returns its control from the branch for each na
       continue;
     }
     // The branch's own first statement, read from the condition the helper writes: a wrapper reached through a nested
-    // `if` is not this branch, and falling through to the native field would draw the browser's picker.
-    const direct = new RegExp(`${escapeRegExp(branch.condition)}\\s*\\{\\s*${escapeRegExp(`return html\`<${branch.wrapper}`)}[\\s>]`, "u");
+    // `if` is not this branch, and falling through to the native field would draw the browser's picker. The whitespace
+    // between `html\`` and the tag is a template's own, not the branch's.
+    const direct = new RegExp(`${escapeRegExp(branch.condition)}\\s*\\{\\s*return html\`\\s*<${branch.wrapper}[\\s>]`, "u");
     if (!direct.test(body)) {
       problems.push(`the ${type} branch of ${SETTINGS_LAYOUT} does not return <${branch.wrapper}> from that branch (${owners})`);
     }
@@ -218,18 +216,14 @@ test("a slider question and the effort panel draw HUI's slider, in both of its p
   assert.match(read("src/components/questionnaire-card.ts"), /labelledby=\$\{`\$\{this\.idPrefix\}-title`\}/u, "a question's own title names the thumb");
 });
 
-test("a native control a HUI control owns is never drawn without a stated decision", () => {
+test("a native control a HUI control owns is drawn only by the module that owns its fallback", () => {
   const problems = SOURCES
     // A test asserting a fallback is not the app drawing one, and a comment mentioning a tag is not a control.
     .filter(({ name }) => !name.endsWith(".test.ts"))
     .flatMap(({ name, source }) =>
       OWNED_TYPES.filter((type) => typeAttribute(type).test(withoutComments(source)) && !nativeAllowed(name, type))
         .map((type) => `${name} draws a native ${type} input`));
-  assert.deepEqual(problems, [], `draw HUI's control (${CONTROL_LAYER}), or name the file in NATIVE_BY_DECISION with why it stays native`);
-});
-
-test("the exception list stays empty: no native control HUI owns is kept by a decision", () => {
-  assert.deepEqual(NATIVE_BY_DECISION, [], "every native control HUI owns is drawn by the control layer");
+  assert.deepEqual(problems, [], `draw HUI's control (${CONTROL_LAYER})`);
 });
 
 test("a Settings page asks only for the native types the helper declares it renders", () => {

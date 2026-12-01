@@ -271,6 +271,27 @@ test("an expanded panel keeps the chat mounted underneath, and Escape brings the
   assert.match(css, /\.bot-workspace--expanded > \.bot-workspace__chat \{ position: absolute; inset: 0; visibility: hidden; pointer-events: none; \}/u, "hidden, never unmounted: its stream, draft and scroll survive");
 });
 
+test("the routine's once row is sized by the panel it sits in, and a touch screen keeps its 16px field", () => {
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  // The panel is a 344px side panel on a 1440 screen, so a viewport media query never fires for it: its pages are keyed
+  // on the panel's own container. Measured there, the 16px field and its “On” label ran 14.34px past the 293px row, and
+  // 14px still did — the field's min-content was 285px — so the compact size is what lets the row stay inline.
+  const keyed = css.slice(css.indexOf("@container (max-width: 400px) {"), css.indexOf("@media (max-width: 480px) {"));
+  assert.ok(keyed.length > 0, "the once row is keyed on the panel's width, not the window's");
+  const minimumAt = keyed.indexOf("@container (max-width: 340px)");
+  const touchAt = keyed.indexOf("@media (hover: none) and (pointer: coarse)");
+  assert.ok(minimumAt > 0 && touchAt > minimumAt, "the panel's minimum, then a touch screen's own size");
+  assert.match(keyed.slice(0, minimumAt), /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input \{ font-size: calc\(13px \* var\(--control-ui-text-scale\)\); \}/u,
+    "HUI's compact type on a narrow panel: the label and the field fit the default width inline");
+  // A wider face than the one measured wraps the field under its label rather than over the card's border.
+  assert.match(keyed.slice(0, minimumAt), /\.bot-routine-form__when--once \.bot-routine-form__inline \{ flex-wrap: wrap; row-gap: 4px; \}/u);
+  // The panel's 320px minimum: the compact field no longer fits beside the label, so the field takes the row.
+  const minimum = keyed.slice(minimumAt, touchAt);
+  assert.match(minimum, /\.bot-routine-form__when--once \.bot-routine-form__inline > hui-date-field \{ flex: 1 1 100%; width: 100%; \}/u);
+  // A touch screen zooms into a focused field under 16px, so the phone keeps what `.settings-input` gives every field.
+  assert.match(keyed.slice(touchAt), /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input \{ font-size: var\(--control-ui-input-text-size\); \}/u);
+});
+
 test("the Settings page uses no fixed heights that could clip it", () => {
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
   const tab = css.slice(css.indexOf("/* ── Settings page"), css.indexOf("/* The Look:"));

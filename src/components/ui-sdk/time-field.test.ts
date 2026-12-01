@@ -248,8 +248,9 @@ test("the field follows the browser's locale, and has none where there is no nav
   // The page is written in English, and the library reads the document's `lang` when it is given no locale: a browser
   // set to Spanish would draw a 12-hour clock. The host hands it the browser's own language instead.
   assert.equal(field({ locale: "es-ES" }).locale, "es-ES");
-  // Built without a locale, a field still follows the browser: the default is that navigator's language, not "".
-  assert.equal(field({}).locale, globalThis.navigator?.language ?? "");
+  // Built without a locale, a field still follows the browser: the library prefers `navigator.languages[0]`, and so does
+  // the host, rather than that navigator's `language` alone.
+  assert.equal(field({}).locale, globalThis.navigator?.languages?.[0] ?? globalThis.navigator?.language ?? "");
   // No navigator at all — the shim a consumer may load this module in — reads the guard: no locale, nothing drawn.
   vi.stubGlobal("navigator", undefined);
   const bare = field({});
