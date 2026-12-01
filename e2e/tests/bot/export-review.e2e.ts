@@ -79,7 +79,8 @@ test("Export… lists every change by group with its reason and picker, the clea
   await dialog.getByText("Files as they will be saved").tap();
   await dialog.getByText("SOUL.md", { exact: true }).last().tap();
   await expect(dialog.getByText(/I watch \[ask: the repositories to watch\]\./u)).toBeVisible();
-  await dialog.getByLabel(/^What happens to .*acme\/widgets/u).selectOption({ label: "Keep as written" });
+  await hui.picker(dialog, { prefix: "What happens to “acme/widgets" }).tap();
+  await dialog.getByRole("option", { name: "Keep as written", exact: true }).tap();
   await expect(dialog.getByText("Kept", { exact: true })).toBeVisible();
   await expect(dialog.getByText(/I watch acme\/widgets\./u)).toBeVisible();
   await expect(dialog.getByText(/\[ask: the repositories to watch\]/u)).toHaveCount(0);

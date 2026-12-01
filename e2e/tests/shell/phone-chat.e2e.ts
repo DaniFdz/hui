@@ -19,7 +19,7 @@ test(
     await hui.phoneScreen();
 
     const header = screen.getByTestId("chat-header");
-    const picker = screen.getByRole("button", { name: /^Active panel:/u });
+    const picker = hui.picker(screen, { prefix: "Active panel:" });
     await expect(picker).toBeVisible();
     // The phone layout folds the shell's top bar into this pane header, and the shell's topbar row animates down to zero
     // once it does: a header box read mid-flight is a box the assertions below would compare a screen that has since

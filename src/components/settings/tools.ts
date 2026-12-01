@@ -7,7 +7,7 @@ import type { SessionView } from "../../api/sessions.ts";
 import type { SessionTools, ToolsCatalog } from "../../api/schema/tools.ts";
 import { inspectSessionTools, loadToolsCatalog } from "../../api/tools.ts";
 import { loadViewAssets } from "../../lib/view-assets.ts";
-import { renderSettingsGroup, renderSettingsRow, renderSettingsRows, renderSettingsSection, renderSettingsValue } from "../../views/settings-layout.ts";
+import { renderSettingsChoice, renderSettingsGroup, renderSettingsRow, renderSettingsRows, renderSettingsSection, renderSettingsValue } from "../../views/settings-layout.ts";
 
 loadViewAssets(() => import("../../styles/tools.css"));
 
@@ -53,12 +53,19 @@ export class HuiToolsSettings extends LitElement {
     return html`
       <div class="tools-toolbar">
         <label for="tools-session">Inspect</label>
-        <select id="tools-session" .value=${this.#sessionId} @change=${(event: Event) => {
-          this.#sessionId = (event.target as HTMLSelectElement).value; void this.#load();
-        }}>
-          <option value="">Default catalog · no session</option>
-          ${this.sessions.map((session) => html`<option value=${session.id}>${session.title || session.id}</option>`)}
-        </select>
+        ${renderSettingsChoice({
+          id: "tools-session",
+          label: "Inspect",
+          value: this.#sessionId,
+          showOptionTooltips: false,
+          options: [
+            { value: "", label: "Default catalog · no session" },
+            ...this.sessions.map((session) => ({ value: session.id, label: session.title || session.id })),
+          ],
+          onChange: (value) => {
+            this.#sessionId = value; void this.#load();
+          },
+        })}
         <button class="btn btn--sm" ?disabled=${this.#loading} @click=${() => this.#load()}>Refresh tools</button>
       </div>
       ${this.#error ? html`<p role="alert" class="tools-error">${this.#error}</p>` : nothing}

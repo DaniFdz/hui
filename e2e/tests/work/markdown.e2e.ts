@@ -15,7 +15,7 @@ test("a Markdown file opens rendered with its headings, lists, tables and code b
   ].join("\n");
   await writeFile(join(repository.path, "doc.md"), source);
   const session = await hui.createSession({ title: "Read a Markdown file", cwd: repository.path });
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   const pane = screen.getByLabel("Work pane");
 
   await hui.open(`/sessions/${session.id}`);

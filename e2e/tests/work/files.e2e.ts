@@ -12,7 +12,7 @@ test("Files in the plus menu lists the conversation's folder, folders first and 
   await mkdir(join(repository.path, "empty"));
   await symlink("/etc/hosts", join(repository.path, "outside"));
   const session = await hui.createSession({ title: "Browse files", cwd: repository.path });
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
 
   await hui.open(`/sessions/${session.id}`);
   await openWork(screen, "Files");
@@ -40,7 +40,7 @@ test("typing in Filter files lists the matching files with their folders and emp
   await writeFile(join(repository.path, ".gitignore"), "*.log\n");
   await writeFile(join(repository.path, "debug.log"), "ignored\n");
   const session = await hui.createSession({ title: "Filter files", cwd: repository.path });
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   const filter = navigator.getByLabel("Filter files");
 
   await hui.open(`/sessions/${session.id}`);
@@ -69,7 +69,7 @@ test("New file and New folder create the named entry and open a new file, and a 
   const repository = await hui.repository();
   const session = await hui.createSession({ title: "Create files", cwd: repository.path });
   const pane = screen.getByLabel("Work pane");
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
 
   await hui.open(`/sessions/${session.id}`);
   await openWork(screen, "Files");
@@ -108,7 +108,7 @@ test("Escape in a non-empty Filter files field clears it and restores the tree",
   await writeFile(join(repository.path, "readme.md"), "# Notes\n");
   await writeFile(join(repository.path, "a-note.md"), "# Another\n");
   const session = await hui.createSession({ title: "Clear the filter", cwd: repository.path });
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   const filter = navigator.getByLabel("Filter files");
 
   await hui.open(`/sessions/${session.id}`);
@@ -133,7 +133,7 @@ test("deleting asks before it goes, says it cannot be undone and lists what goes
   await mkdir(join(repository.path, "docs"));
   await writeFile(join(repository.path, "docs", "inner.txt"), "inner\n");
   const session = await hui.createSession({ title: "Delete files", cwd: repository.path });
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
 
   await hui.open(`/sessions/${session.id}`);
   await openWork(screen, "Files");

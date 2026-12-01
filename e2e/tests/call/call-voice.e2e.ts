@@ -35,9 +35,9 @@ test("Calls → Call voice offers Default and every GPT-Live voice, saves a choi
   await expect(heading).toBeFocused();
 
   // The picker offers Default, named after the voice Settings chose, and then each of GPT-Live's own voices.
-  await expect(panel.getByLabel("Call voice: Default (Cove)")).toBeVisible();
-  await panel.getByLabel("Call voice: Default (Cove)").tap();
-  const list = screen.getByRole("listbox", "Call voice");
+  await expect(hui.picker(panel, "Call voice: Default (Cove)")).toBeVisible();
+  await hui.picker(panel, "Call voice: Default (Cove)").tap();
+  const list = screen.getByTestId("picker-list", { visible: true });
   await expect(list.getByRole("option", { name: "Default (Cove)" })).toBeVisible();
   for (const voice of VOICES) await expect(list.getByRole("option", { name: voice })).toBeVisible();
   await expect(list.getByRole("option")).toHaveCount(VOICES.length + 1);
@@ -45,7 +45,7 @@ test("Calls → Call voice offers Default and every GPT-Live voice, saves a choi
   // A choice saves at once, with no Save button: the bot's own voice, which its next call reads, and the row says so.
   await expect(panel.getByRole("button", /^Save/u)).toHaveCount(0);
   await list.getByRole("option", { name: "Juniper" }).tap();
-  await expect(panel.getByLabel("Call voice: Juniper")).toBeVisible();
+  await expect(hui.picker(panel, "Call voice: Juniper")).toBeVisible();
   await expect.poll(async () => (await stored()).voice?.live).toBe("juniper");
 
   // The overview's Setup row reads the voice beside the language, and takes the focus back.
@@ -59,12 +59,12 @@ test("Calls → Call voice offers Default and every GPT-Live voice, saves a choi
   await expect(callsRow()).toHaveText(/Juniper · Auto$/u);
   await expect.poll(async () => (await stored()).voice?.live).toBe("juniper");
   await callsRow().tap();
-  await expect(reloaded.getByLabel("Call voice: Juniper")).toBeVisible();
+  await expect(hui.picker(reloaded, "Call voice: Juniper")).toBeVisible();
 
   // Default follows Settings' voice again, and the row goes back to naming it.
-  await reloaded.getByLabel("Call voice: Juniper").tap();
-  await screen.getByRole("listbox", "Call voice").getByRole("option", { name: "Default (Cove)" }).tap();
-  await expect(reloaded.getByLabel("Call voice: Default (Cove)")).toBeVisible();
+  await hui.picker(reloaded, "Call voice: Juniper").tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "Default (Cove)" }).tap();
+  await expect(hui.picker(reloaded, "Call voice: Default (Cove)")).toBeVisible();
   await expect.poll(async () => (await stored()).voice?.live).toBeFalsy();
   await screen.getByRole("button", "Back to Chorus").tap();
   await expect(callsRow()).toHaveText(/Cove · Auto$/u);

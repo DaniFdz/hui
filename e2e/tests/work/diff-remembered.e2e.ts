@@ -18,7 +18,7 @@ test("each Diff view keeps its comparison and selected file across a reload, sev
   const session = await hui.createSession({ title: "Remembered diffs", cwd: repository.path });
   const pane = screen.getByLabel("Work pane");
   const changed = screen.getByLabel("Changed files");
-  const compare = () => screen.getByRole("button", /^Compare:/u);
+  const compare = () => hui.picker(screen, { prefix: "Compare:" });
   const shown = (path: string) => screen.getByLabel(new RegExp(`^Changes in .*${path}$`, "u"));
   const row = (name: string) => changed.getByRole("button").filter({ hasText: name });
 
@@ -29,7 +29,7 @@ test("each Diff view keeps its comparison and selected file across a reload, sev
 
   // The first view compares against the last commit and shows that commit's second file.
   await compare().tap();
-  await screen.getByRole("listbox", "Compare").getByRole("option").filter({ hasText: "Last commit" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option").filter({ hasText: "Last commit" }).tap();
   await expect(compare()).toHaveAttribute("aria-label", "Compare: Last commit");
   await expect(changed.getByRole("button").filter({ hasText: "last.txt" })).toBeVisible();
   await changed.getByRole("button").filter({ hasText: "second.txt" }).tap();

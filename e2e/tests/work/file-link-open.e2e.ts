@@ -19,7 +19,7 @@ test("a file link opens the Files view on that file at its line and a folder lin
   const session = await hui.createSession({ title: "File links open Files", cwd: repository.path });
   const transcript = screen.getByTestId("transcript");
   const pane = screen.getByLabel("Work pane");
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   const editor = (path: string) => screen.getByLabel(`Contents of ${path}`);
   /** The tab strip's captions, left to right. */
   const order = async () => Promise.all((await pane.getByRole("tab").all()).map(async (tab) => (await hui.textOf(tab)).trim()));

@@ -14,7 +14,7 @@ import { openWork } from "./work-views.ts";
 test("an upload that stops making progress fails on its deadline and leaves the folder unchanged", { tags: ["WORK-054"], platforms: ["web"] }, async ({ screen, hui }) => {
   const repository = await hui.repository();
   const session = await hui.createSession({ title: "Upload stall", cwd: repository.path });
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   // A file the attempt must leave alone: the status line promises the folder is unchanged.
   await writeFile(join(repository.path, "readme.md"), "# original\n");
   await hui.open(`/sessions/${session.id}`);

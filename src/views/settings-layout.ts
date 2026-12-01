@@ -436,6 +436,8 @@ export type SettingsChoiceArgs = {
   value: string | null;
   options: readonly { value: string; label: string; description?: string; style?: string; labelStyle?: string; disabled?: boolean }[];
   onChange: (value: string) => void;
+  /** The form field this choice submits under, when a page reads it with `FormData`. */
+  name?: string;
   /** Kept because Notifications saves its link from inside the picker's own display. */
   onChangeTarget?: PickerParams["onChangeTarget"];
   /** Offer the typed text as a row, for a picker whose value is not a fixed list (a font family). */
@@ -457,6 +459,7 @@ export function settingsChoiceParams(args: SettingsChoiceArgs): PickerParams {
     value: args.value,
     options: args.options.map(({ style, ...option }) => (style === undefined ? option : { ...option, labelStyle: style })),
     onChange: args.onChange,
+    ...(args.name !== undefined ? { name: args.name } : {}),
     ...(args.onChangeTarget ? { onChangeTarget: args.onChangeTarget } : {}),
     ...(args.customOption ? { customOption: args.customOption } : {}),
     ...(args.onQuery ? { onQuery: args.onQuery } : {}),

@@ -10,7 +10,7 @@ const call = (calls: { name: string; input: Record<string, unknown> }[]) =>
 test("the Browser tab picker switches the view to another tab the conversation opened, and Follow agent returns it to the agent's", { tags: ["WORK-040"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Two browser tabs" });
   const pane = screen.getByLabel("Work pane");
-  const picker = pane.getByRole("button", /^Browser tab: /u);
+  const picker = hui.picker(pane, { prefix: "Browser tab: " });
   const frame = (title: string) => pane.getByRole("img", { name: `Live view of ${title}` });
   const followAgent = pane.getByRole("button", "Follow agent");
   const fixturePage = `${hui.provider.url}/browser-fixture`;
@@ -40,7 +40,7 @@ test("the Browser tab picker switches the view to another tab the conversation o
   // Another tab of the same conversation is one picker step away, under the name the picker gives it.
   const otherTitle = agentTitle === "HUI handoff fixture" ? "HUI browser fixture" : "HUI handoff fixture";
   await picker.tap();
-  const options = screen.getByRole("listbox", "Browser tab").getByRole("option");
+  const options = screen.getByTestId("picker-list", { visible: true }).getByRole("option");
   await expect(options).toHaveCount(2);
   await expect(options.filter({ hasText: agentTitle })).toHaveCount(1);
   await expect(options.filter({ hasText: otherTitle })).toHaveCount(1);

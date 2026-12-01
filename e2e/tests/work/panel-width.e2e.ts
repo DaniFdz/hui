@@ -25,7 +25,7 @@ test("the Files navigator widens and narrows from its edge, keeps the width and 
   await hui.openWorkView("Files");
   await screen.getByRole("button", "Maximize Work pane").tap();
 
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   const handle = screen.getByLabel("Resize files navigator");
   const width = async () => Math.round((await navigator.boundingBox())?.width ?? 0);
   assert.equal(await width(), 260, "the navigator starts at its default width");
@@ -54,7 +54,7 @@ test("the Files navigator widens and narrows from its edge, keeps the width and 
 
   // The navigator comes back at the width it was left at.
   await hui.reload();
-  await expect(screen.getByLabel("Files navigator")).toBeVisible();
+  await expect(screen.getByRole("complementary", "Files navigator")).toBeVisible();
   await expect.poll(width).toBe(264);
 
   // A name the width cuts short shows its whole path on hover.

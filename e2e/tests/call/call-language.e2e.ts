@@ -27,13 +27,13 @@ test("Calls → Language offers Auto and Whisper's languages searchable by name 
   await expect(callsRow()).toHaveText(/Cove · Auto$/u);
   await callsRow().tap();
   await expect(panel.getByLabel("Settings")).toBeVisible();
-  await expect(panel.getByLabel("Language: Auto (detect)")).toBeVisible();
+  await expect(hui.picker(panel, "Language: Auto (detect)")).toBeVisible();
   // Auto says what it does: the bot answers in the language it hears.
   await expect(panel.getByText("Auto answers in yours.")).toBeVisible();
 
   // The picker holds Auto and every one of Whisper's languages.
-  await panel.getByLabel("Language: Auto (detect)").tap();
-  const list = screen.getByRole("listbox", "Language");
+  await hui.picker(panel, "Language: Auto (detect)").tap();
+  const list = screen.getByTestId("picker-list", { visible: true });
   await expect(list.getByRole("option", { name: "Auto (detect)" })).toBeVisible();
   await expect(list.getByRole("option")).toHaveCount(LANGUAGES + 1);
 
@@ -53,7 +53,7 @@ test("Calls → Language offers Auto and Whisper's languages searchable by name 
   await search.fill("german");
   await expect(panel.getByRole("button", /^Save/u)).toHaveCount(0);
   await list.getByRole("option", { name: /^German\b/u }).tap();
-  await expect(panel.getByLabel("Language: German")).toBeVisible();
+  await expect(hui.picker(panel, "Language: German")).toBeVisible();
   await expect.poll(async () => (await stored()).voice?.language).toBe("de");
 
   // The overview's Setup row reads the language beside the voice, and takes the focus back.
@@ -67,12 +67,12 @@ test("Calls → Language offers Auto and Whisper's languages searchable by name 
   await expect(callsRow()).toHaveText(/Cove · German$/u);
   await expect.poll(async () => (await stored()).voice?.language).toBe("de");
   await callsRow().tap();
-  await expect(reloaded.getByLabel("Language: German")).toBeVisible();
+  await expect(hui.picker(reloaded, "Language: German")).toBeVisible();
 
   // Auto comes back, and the row reads it as it was before any language was chosen.
-  await reloaded.getByLabel("Language: German").tap();
-  await screen.getByRole("listbox", "Language").getByRole("option", { name: "Auto (detect)" }).tap();
-  await expect(reloaded.getByLabel("Language: Auto (detect)")).toBeVisible();
+  await hui.picker(reloaded, "Language: German").tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "Auto (detect)" }).tap();
+  await expect(hui.picker(reloaded, "Language: Auto (detect)")).toBeVisible();
   await expect.poll(async () => (await stored()).voice?.language).toBeFalsy();
   await screen.getByRole("button", "Back to Polyglot").tap();
   await expect(callsRow()).toHaveText(/Cove · Auto$/u);

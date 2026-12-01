@@ -5,10 +5,10 @@ import { test } from "../../fixtures/hui.ts";
 test("a narrow split shows only the active pane, switches with the Active panel selector or a sidebar row, and hides nothing from the others", { tags: ["SESS-053"], platforms: ["web"] }, async ({ screen, hui }) => {
   const panes = screen.getByTestId("session-pane");
   const shown = () => screen.getByTestId("session-pane", { visible: true });
-  const selector = screen.getByRole("button", { name: /^Active panel/u });
+  const selector = hui.picker(screen, { prefix: "Active panel" });
   // On a phone the active pane's header carries the pane chooser in place of its title.
   const shownTitle = async () => {
-    const picker = screen.getByRole("button", { name: /^Active panel:/u });
+    const picker = hui.picker(screen, { prefix: "Active panel:" });
     if (await picker.count() > 0) return (await picker.getAttribute("aria-label") ?? "").split(" · ").at(-1) ?? "";
     return (await shown().getByTestId("session-title").textContent()) ?? "";
   };

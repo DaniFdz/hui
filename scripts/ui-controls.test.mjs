@@ -260,6 +260,87 @@ test("the library is never imported: not by a module, and not by a stylesheet", 
   assert.deepEqual(sheets, [], "no stylesheet under src/ imports or names @ui-sdk/ outside a comment");
 });
 
+
+/**
+ * The native `<select>` a page could draw instead of HUI's picker, and the hand-rolled listbox the picker itself is
+ * allowed to keep. Both are named one by one, with why: a file that draws one is a decision a reader sees, and a phase
+ * only keeps the ones it names.
+ */
+const selectTag = (source) => /<select(?=[\s>])/u.test(withoutComments(source));
+const listboxRole = (source) => /role\s*=\s*["'`]?listbox(?=["'`\s>])/u.test(withoutComments(source));
+const PICKER = "src/components/select-picker.ts";
+/**
+ * The surfaces that still draw a native `<select>`. P2 converts Settings, the bot facts/import/trigger forms and the
+ * filter surfaces; the routine schedule's two selects stay native in this phase (the same phone-first decision P1
+ * recorded for the routine form), so the file is named here rather than skipped.
+ */
+const NATIVE_SELECT_BY_DECISION = [
+  {
+    file: "src/views/bots.ts",
+    why: "P2: the bot routine schedule's unit and weekday stay native in this phase; the routine form was P1's phone-first decision and its selects move with a real-device check",
+  },
+];
+/**
+ * The one hand-rolled listbox left: the picker's floor fallback for a browser below the SDK's floor. The SDK path draws
+ * `ui-select-list`, and the library owns its role, keyboard and focus.
+ */
+const LISTBOX_BY_DECISION = [
+  {
+    file: PICKER,
+    why: "P2: the picker's below-floor fallback (support.ts) keeps its own listbox until the library can be the control",
+  },
+];
+
+test("no page draws a native select outside the one the phase names", () => {
+  const drawing = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => selectTag(source))
+    .map(({ name }) => name);
+  assert.deepEqual(
+    drawing,
+    NATIVE_SELECT_BY_DECISION.map((decision) => decision.file),
+    "draw HUI's <hui-select-picker>, or name the file in NATIVE_SELECT_BY_DECISION with why it stays native",
+  );
+});
+
+test("the only hand-rolled listbox on the select surface is the picker's floor fallback, and the SDK path draws the library's list", () => {
+  // The select surface: every module that draws the picker, or is the picker itself. Menus and palettes elsewhere have
+  // their own listboxes and their own phase (P3, P5); this rule keeps the choice control from growing a second one.
+  const pickerSurface = (source) => /renderPicker\(|renderSettingsChoice\(|hui-select-picker/u.test(withoutComments(source));
+  const drawing = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => pickerSurface(source) && listboxRole(source))
+    .map(({ name }) => name);
+  assert.deepEqual(
+    drawing,
+    LISTBOX_BY_DECISION.map((decision) => decision.file),
+    "the library draws the select listbox; only the floor fallback draws its own",
+  );
+
+  // The role is pinned to the fallback, so a new render path cannot quietly hand-roll a listbox beside the library's.
+  const source = withoutComments(read(PICKER));
+  const fallback = source.slice(source.indexOf("private renderFallback()"));
+  assert.ok(fallback.length > 0, `${PICKER} draws its fallback in one method`);
+  assert.equal(listboxRole(fallback), true, `${PICKER} draws its hand-rolled listbox in its fallback`);
+  assert.equal(listboxRole(source.slice(0, source.indexOf("private renderFallback()"))), false, "the SDK path never writes the listbox role itself");
+  assert.match(source, /<ui-select-list\b/u, "the SDK path draws the library's list");
+});
+
+test("every decision to keep a native select or a hand-rolled listbox names why, and still draws it", () => {
+  for (const decision of NATIVE_SELECT_BY_DECISION) {
+    assert.ok(decision.why.trim().length > 0, decision.file);
+    assert.match(decision.why, /P2/u, `${decision.file} names the phase that owns the exception`);
+    assert.equal(selectTag(read(decision.file)), true, `${decision.file} no longer draws a native select: drop its entry`);
+  }
+  for (const decision of LISTBOX_BY_DECISION) {
+    assert.ok(decision.why.trim().length > 0, decision.file);
+    assert.match(decision.why, /P2/u, `${decision.file} names the phase that owns the exception`);
+    assert.equal(listboxRole(read(decision.file)), true, `${decision.file} no longer draws a hand-rolled listbox: drop its entry`);
+  }
+  const files = [...NATIVE_SELECT_BY_DECISION, ...LISTBOX_BY_DECISION].map((decision) => decision.file);
+  assert.equal(new Set(files).size, files.length, "one entry per file, so a reader sees every exception at once");
+});
+
 /**
  * The tab strips and the sidebar tree, the library's second and third behaviours. HUI draws a tab in one place — the
  * `<hui-tabs>` wrapper that keeps HUI's own roving focus as its fallback — and the sidebar's own two tabs are the one

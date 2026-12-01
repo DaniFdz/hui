@@ -37,7 +37,10 @@ test("a trigger's URL shows once with Copy and what to send it, and the add form
   assert.match(revealed, /Give it to your listener: after every check it POSTs/u);
   assert.match(revealed, /props\.onCopy/u);
   const form = between(source, "function renderForm(", "/** The Triggers section");
-  for (const name of ["matchField", "matchOp", "matchValue", "prLinks", "external", "bots"]) assert.match(form, new RegExp(`name="${name}"`, "u"));
+  // Each field still submits under its name: a native input spells it `name="…"`, a picker hands it to the picker's.
+  for (const name of ["matchField", "matchOp", "matchValue", "prLinks", "external", "bots"]) {
+    assert.match(form, new RegExp(`(?:name="${name}"|name: "${name}")`, "u"), name);
+  }
   assert.match(form, /Each event wakes \$\{name\} once, events from before the trigger never do, and an empty report only says the listener is alive\./u);
   assert.doesNotMatch(form, /name="source"/u, "one kind: nothing to choose");
   const styles = read("../styles/bot-triggers.css");

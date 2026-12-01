@@ -12,7 +12,7 @@ import { DATADOG_CHANGED, notifyDatadogChanged } from "../../lib/datadog-store.t
 import { addDatadogOrg, cancelDatadogLogin, loadDatadogConnection, removeDatadogOrg, startDatadogLogin } from "../../api/datadog.ts";
 import { icons } from "../../lib/icons.ts";
 import { closeModal, ensureModal } from "../../lib/modal-dialog.ts";
-import { renderSettingsAction, renderSettingsGroup, renderSettingsInput, renderSettingsRow, renderSettingsSection, renderSettingsStatus } from "../../views/settings-layout.ts";
+import { renderSettingsAction, renderSettingsChoice, renderSettingsGroup, renderSettingsInput, renderSettingsRow, renderSettingsSection, renderSettingsStatus } from "../../views/settings-layout.ts";
 
 const POLL_MS = 1_500;
 /** The site picker's choice for a host it does not list (a vanity host, say). */
@@ -190,10 +190,19 @@ export class HuiDatadogSettings extends LitElement {
         <div class="exec-approval-title" id="datadog-add-title">Add Datadog org</div>
         <div class="exec-approval-sub">Dashboard links on this site are read through the org's pup login. When pup has none yet, signing in starts right away.</div>
         <label class="field input-dialog__field"><span>Site</span>
-          <select class="settings-input" name="site" ?disabled=${this.#busy} @change=${(event: Event) => { this.#site = (event.target as HTMLSelectElement).value; this.requestUpdate(); }}>
-            ${DATADOG_APP_HOSTS.map((host) => html`<option value=${host} ?selected=${this.#site === host}>${host === DEFAULT_DATADOG_SITE ? `${host} (default)` : host}</option>`)}
-            <option value=${OTHER_SITE} ?selected=${this.#site === OTHER_SITE}>Other host…</option>
-          </select></label>
+          ${renderSettingsChoice({
+            label: "Site",
+            name: "site",
+            value: this.#site,
+            disabled: this.#busy,
+            showOptionTooltips: false,
+            options: [
+              ...DATADOG_APP_HOSTS.map((host) => ({ value: host, label: host === DEFAULT_DATADOG_SITE ? `${host} (default)` : host })),
+              { value: OTHER_SITE, label: "Other host…" },
+            ],
+            onChange: (value) => { this.#site = value; this.requestUpdate(); },
+          })}
+        </label>
         ${this.#site === OTHER_SITE ? html`<label class="field input-dialog__field"><span>Host</span>
           ${renderSettingsInput({
             label: "Host",

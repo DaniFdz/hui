@@ -51,6 +51,18 @@ import { readLook } from "./look.ts";
 
 type Receipt = { url: string; providerUrl: string; workspace: string; huiConfig: string; receipt: string; serverPid: number; runnerPid: number };
 type Rgb = [number, number, number];
+/**
+ * HUI's choice control, by the name the operator reads on it: the whole accessible name, or `{ prefix }` for its start.
+ *
+ * Both paths draw a combobox: HUI's fallback puts the role on its own button, and the UI SDK's select puts it on the
+ * trigger it wraps, so a test finds the control the same way before and after the upgrade. The name is the field and
+ * the chosen value (`Message width: Comfortable`), which is unique in the page; the row's own label is not a combobox.
+ */
+export function pickerTrigger(within: Screen | Locator, name: string | { prefix: string }): Locator {
+  if (typeof name === "string") return within.getByRole("combobox", name);
+  const escaped = name.prefix.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return within.getByRole("combobox", new RegExp(`^${escaped}`));
+}
 type SessionList = { groups: { label: string; sessions: ListedSession[] }[] };
 type ListedSession = { id: string; title: string; status: string; parentId?: string; runtime?: { active: true }; subagent?: { status: string; completionDelivery?: string } };
 /** One other tab the page asked for: what it asked to open, and how. */
@@ -268,6 +280,13 @@ export type Hui = {
   /** A tap at the middle of where the target is now, read at the moment of the press: a phone sends a plain tap to the row its last reading put the target in, which a screen that just laid that row out elsewhere would miss. */
   tapAt(target: Locator): Promise<void>;
   scrollTo(within: Locator, target: Locator): Promise<void>;
+  /**
+   * HUI's choice control, by the name the operator reads on it: the whole accessible name, or `{ prefix }` for its
+   * start. Its trigger keeps the same class and its own name before and after the UI SDK upgrades it, so the role the
+   * platform's engine gives it (a button below the SDK's floor, the library's combobox above it) never decides the
+   * locator.
+   */
+  picker(within: Screen | Locator, name: string | { prefix: string }): Locator;
   /** The screen of the frame a CSS selector matches, so a test reads and taps a document HUI only hosts, such as an agent
    * widget's sandboxed frame; a frame nested inside it comes from that screen's own `frameLocator`. */
   frame(selector: string): Promise<FrameScreen>;
@@ -981,6 +1000,7 @@ function huiTest(offline: boolean) {
       }, title),
       overflowX: () => browser().evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
       pressed: (within, name, on = true) => within.getByRole("button", { name, pressed: on }),
+      picker: pickerTrigger,
       appearance: () => browser().evaluate(() => (document.documentElement.dataset["themeMode"] === "dark" ? "dark" : "light")),
       storedAppearance: async () => {
         const raw = await browser().evaluate(() => localStorage.getItem("hui.appearance.v1"));

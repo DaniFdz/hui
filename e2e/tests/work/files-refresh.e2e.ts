@@ -19,7 +19,7 @@ test("an open folder and a clean open file show the disk's current contents when
   await mkdir(join(repository.path, "docs"));
   await writeFile(join(repository.path, "docs", "a.md"), "# A\n");
   const session = await hui.createSession({ title: "Changed files", cwd: repository.path });
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   const editor = screen.getByLabel(/Contents of .*notes\.txt/u);
   const pane = screen.getByLabel("Work pane");
 

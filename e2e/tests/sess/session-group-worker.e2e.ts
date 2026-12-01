@@ -33,7 +33,7 @@ test("New session defaults name a worker, and New Session from that group opens 
 
   const dialog = () => screen.getByLabel(/^New session defaults for/u);
   const directory = () => dialog().getByPlaceholder("~/");
-  const runOn = () => dialog().getByRole("button", /^Run on/u);
+  const runOn = () => hui.picker(dialog(), { prefix: "Run on" });
   const save = () => dialog().getByRole("button", "Save");
   const openDefaults = async () => {
     await hui.sessionList();

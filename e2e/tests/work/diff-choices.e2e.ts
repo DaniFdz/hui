@@ -34,9 +34,9 @@ test("a Diff view keeps its comparison, Include uncommitted, layout and file acr
 
   // Choose a comparison, leave the working tree out, pick a file and a layout.
   const first = screen.getByRole("tabpanel", "Diff");
-  await first.getByRole("button", /^Compare:/u).tap();
-  await screen.getByRole("listbox", "Compare").getByRole("option").filter({ hasText: "Against the default branch" }).tap();
-  await expect(first.getByRole("button", /^Compare:/u)).toHaveAttribute("aria-label", "Compare: Against the default branch");
+  await hui.picker(first, { prefix: "Compare:" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option").filter({ hasText: "Against the default branch" }).tap();
+  await expect(hui.picker(first, { prefix: "Compare:" })).toHaveAttribute("aria-label", "Compare: Against the default branch");
   const include = first.getByRole("checkbox", "Include uncommitted");
   await expect(include).toBeChecked();
   await include.tap();
@@ -58,7 +58,7 @@ test("a Diff view keeps its comparison, Include uncommitted, layout and file acr
   await hui.reload();
   await reopenWork(screen, "Diff");
   const restored = screen.getByRole("tabpanel", "Diff");
-  await expect(restored.getByRole("button", /^Compare:/u)).toHaveAttribute("aria-label", "Compare: Against the default branch");
+  await expect(hui.picker(restored, { prefix: "Compare:" })).toHaveAttribute("aria-label", "Compare: Against the default branch");
   await expect(restored.getByRole("checkbox", "Include uncommitted")).not.toBeChecked();
   if (split) await expect(restored.getByRole("button", "Side by side")).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => openFile(restored, "sub/keep.txt")).toBe(true);
@@ -69,7 +69,7 @@ test("a Diff view keeps its comparison, Include uncommitted, layout and file acr
   await openWork(screen, "Diff");
   await maximizeWork(screen);
   const second = screen.getByRole("tabpanel", "Diff");
-  await expect(second.getByRole("button", /^Compare:/u)).toHaveAttribute("aria-label", "Compare: Uncommitted changes");
+  await expect(hui.picker(second, { prefix: "Compare:" })).toHaveAttribute("aria-label", "Compare: Uncommitted changes");
   if (split) await expect(second.getByRole("button", "Unified")).toHaveAttribute("aria-pressed", "true");
   // It selected the working tree's first file, not the one the forgotten view had open.
   await expect.poll(() => openFile(second, "sub/draft.txt")).toBe(true);
@@ -78,12 +78,12 @@ test("a Diff view keeps its comparison, Include uncommitted, layout and file acr
   await openWork(screen, "Diff");
   await expect(pane.getByRole("tab", "Diff")).toHaveCount(2);
   const third = screen.getByRole("tabpanel", "Diff");
-  await third.getByRole("button", /^Compare:/u).tap();
-  await screen.getByRole("listbox", "Compare").getByRole("option").filter({ hasText: "Last commit" }).tap();
-  await expect(third.getByRole("button", /^Compare:/u)).toHaveAttribute("aria-label", "Compare: Last commit");
+  await hui.picker(third, { prefix: "Compare:" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option").filter({ hasText: "Last commit" }).tap();
+  await expect(hui.picker(third, { prefix: "Compare:" })).toHaveAttribute("aria-label", "Compare: Last commit");
 
   await pane.getByRole("tab", "Diff").first().tap();
-  await expect(screen.getByRole("tabpanel", "Diff").getByRole("button", /^Compare:/u)).toHaveAttribute("aria-label", "Compare: Uncommitted changes");
+  await expect(screen.getByRole("tabpanel", "Diff").getByLabel(/^Compare:/u)).toHaveAttribute("aria-label", "Compare: Uncommitted changes");
   await pane.getByRole("tab", "Diff").last().tap();
-  await expect(screen.getByRole("tabpanel", "Diff").getByRole("button", /^Compare:/u)).toHaveAttribute("aria-label", "Compare: Last commit");
+  await expect(screen.getByRole("tabpanel", "Diff").getByLabel(/^Compare:/u)).toHaveAttribute("aria-label", "Compare: Last commit");
 });

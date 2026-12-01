@@ -21,12 +21,12 @@ test("the interface font restyles navigation, settings and controls, the chat pr
   await hui.open("/settings/appearance");
   for (const [picker, chosen, key] of [["Chat prose font", "Lora", "fontChat"], ["Interface font", "Geist", "fontUi"]] as const) {
     const faces = screen.getByTestId("picker-list", { visible: true });
-    await hui.scrollTo(screen.getByTestId("settings-page"), screen.getByRole("button", `${picker}: Instrument Sans`));
-    await screen.getByRole("button", `${picker}: Instrument Sans`).tap();
+    await hui.scrollTo(screen.getByTestId("settings-page"), screen.getByLabel(new RegExp(`^${picker}: Instrument Sans`)));
+    await screen.getByLabel(new RegExp(`^${picker}: Instrument Sans`)).tap();
     await hui.scrollTo(screen.getByTestId("settings-page"), faces.getByText("Instrument Sans", { exact: true }));
     for (const name of FACES) await expect(faces.getByText(name, { exact: true })).toBeVisible();
     await faces.getByText(chosen, { exact: true }).tap();
-    await expect(screen.getByRole("button", `${picker}: ${chosen}`)).toBeVisible();
+    await expect(screen.getByLabel(new RegExp(`^${picker}: ${chosen}$`))).toBeVisible();
     await expect(faces.getByText("Atkinson Hyperlegible", { exact: true })).toBeHidden();
     await expect.poll(async () => (await hui.storedAppearance())?.[key]).toBe(chosen.toLowerCase());
     expect((await hui.api<Record<string, unknown>>("GET", "/__hui/settings"))[key]).toBeUndefined();
@@ -52,8 +52,8 @@ test("the interface font restyles navigation, settings and controls, the chat pr
   await expect.poll(() => loaded(transcript.getByText("Final paragraph."))).toContain("Lora");
   expect(await face(screen.getByLabel("Message"))).toBe("Geist");
   await hui.open("/settings/appearance");
-  await expect(screen.getByRole("button", "Interface font: Geist")).toBeVisible();
-  await expect(screen.getByRole("button", "Chat prose font: Lora")).toBeVisible();
+  await expect(hui.picker(screen, "Interface font: Geist")).toBeVisible();
+  await expect(hui.picker(screen, "Chat prose font: Lora")).toBeVisible();
   expect(await face(caption)).toBe("Geist");
   expect(await face(prose)).toBe("Lora");
   await hui.settingsPages();
@@ -67,13 +67,13 @@ test("the terminal font lists monospace and Nerd Fonts, takes a typed local fami
   const fonts = screen.getByTestId("picker-list", { visible: true });
   const search = screen.getByLabel("Search or type a font name");
   const revealPicker = async (name: string) => {
-    await hui.scrollTo(screen.getByTestId("settings-page"), screen.getByRole("button", `Terminal font: ${name}`));
+    await hui.scrollTo(screen.getByTestId("settings-page"), screen.getByLabel(new RegExp(`^Terminal font: ${name}$`)));
   };
 
   await hui.open("/settings/appearance");
   expect(await families()).toEqual(stack("JetBrains Mono"));
   await revealPicker("JetBrains Mono");
-  await screen.getByRole("button", "Terminal font: JetBrains Mono").tap();
+  await hui.picker(screen, "Terminal font: JetBrains Mono").tap();
   await hui.scrollTo(screen.getByTestId("settings-page"), search);
   await expect.poll(() => hui.textOf(fonts)).toMatch(/JetBrains Mono.*MesloLGS NF.*MesloLGS Nerd Font Mono.*JetBrainsMono Nerd Font Mono.*FiraCode Nerd Font Mono.*Hack Nerd Font Mono.*CaskaydiaCove Nerd Font Mono.*Menlo.*Consolas/su);
   await search.fill('Bad"Font');
@@ -81,12 +81,12 @@ test("the terminal font lists monospace and Nerd Fonts, takes a typed local fami
   await expect(fonts.getByText("Use this local font")).toBeHidden();
   await search.fill("DejaVu Sans Mono");
   await fonts.getByText("Use this local font").tap();
-  await expect(screen.getByRole("button", "Terminal font: DejaVu Sans Mono")).toBeVisible();
+  await expect(hui.picker(screen, "Terminal font: DejaVu Sans Mono")).toBeVisible();
   await expect.poll(families).toEqual(stack("DejaVu Sans Mono"));
 
   await hui.reload();
   await revealPicker("DejaVu Sans Mono");
-  await expect(screen.getByRole("button", "Terminal font: DejaVu Sans Mono")).toBeVisible();
+  await expect(hui.picker(screen, "Terminal font: DejaVu Sans Mono")).toBeVisible();
   expect(await families()).toEqual(stack("DejaVu Sans Mono"));
   await expect.poll(async () => (await hui.look(preview)).loaded).toContain("HUI Nerd Font Symbols");
 
@@ -94,7 +94,7 @@ test("the terminal font lists monospace and Nerd Fonts, takes a typed local fami
     await hui.saveAppearance({ fontTerminal: typed });
     await hui.reload();
     await revealPicker("JetBrains Mono");
-    await expect(screen.getByRole("button", "Terminal font: JetBrains Mono")).toBeVisible();
+    await expect(hui.picker(screen, "Terminal font: JetBrains Mono")).toBeVisible();
     expect(await families()).toEqual(stack("JetBrains Mono"));
   }
 });

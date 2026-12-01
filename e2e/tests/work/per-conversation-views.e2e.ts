@@ -17,7 +17,7 @@ test("each conversation keeps its own Work views", { tags: ["WORK-012"], platfor
 
   await hui.open(`/sessions/${first.id}`);
   // A wide pane keeps its views open across the switch; a narrow screen leaves them one selector choice away.
-  await settle(pane.getByRole("tab", "Files"), screen.getByRole("button", { name: /^Active panel/u }));
+  await settle(pane.getByRole("tab", "Files"), hui.picker(screen, { prefix: "Active panel" }));
   if (!(await pane.getByRole("tab", "Files").isVisible())) await openWork(screen, "Files");
   await expect(pane.getByRole("tab", "Files")).toBeVisible();
 });
