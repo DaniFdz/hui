@@ -450,6 +450,16 @@ ui-tooltip ui-tooltip-content > .hui-tooltip {
   z-index: auto;
 }
 
+/* The anchored popover seam (src/components/ui-sdk/popover.ts): the box a panel is drawn in above the overlay floor is
+ * `<ui-popover>` with `<ui-popover-content>` inside it, and both are ordinary unknown elements until the entry that defines
+ * them lands — which is the operator's first press, never page load. An unknown element is laid out like an inline span, so
+ * its children would be plain page content: a second Run status card standing under the pill, unprompted, in a page whose
+ * chunk never arrives. `:defined` is the library's own upgrade, so the panel is out of the page until there is a popup to
+ * put it in, and the library's `display` takes over the moment there is. */
+ui-popover-content:not(:defined) {
+  display: none;
+}
+
 /* The menu seam (src/components/ui-sdk/menu.ts), above the overlay floor: the library renders the panel in the top layer
  * and HUI styles it, because the library's stylesheet is not loaded. Below the floor the seam draws the Web Awesome
  * markup the pinned reference stylesheet has always drawn, with the host's class mirrored onto the dropdown and its items,

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { computePosition, flip, offset, shift, size } from "@floating-ui/core";
-import { observePickerAnchor, pickerAnchorInViewport } from "./anchored-overlay.ts";
+import { configureAnchoredPopover, observePickerAnchor, pickerAnchorInViewport } from "./anchored-overlay.ts";
 
 function anchorFrames() {
   const frames = new Map<number, FrameRequestCallback>();
@@ -94,4 +94,27 @@ test("clamping preserves the real anchor width and horizontal position, includin
   const unchanged = pickerAnchorInViewport(normal, { offsetTop: 0, height: 867 });
   assert.equal(unchanged.y, normal.y);
   assert.equal(unchanged.height, normal.height);
+});
+
+test("the library's placement box carries the pill's measured pin, in the names its own placement reads", () => {
+  // The Run status panel's two measurements on a 390px phone: a 28px pill and 286.28px of travel from the pill's right
+  // edge to the actions group's. Web Awesome's popup takes them as `distance`/`skidding`; this is the library's pair.
+  const content: Parameters<typeof configureAnchoredPopover>[0] = {};
+  const trigger = { id: "pane-panel-trigger" } as Element;
+  configureAnchoredPopover(content, { anchor: trigger, preferredSide: "bottom", alignment: "end", overlap: 28, skid: 286.28125 });
+  assert.equal(content.anchor, trigger, "the panel hangs off the pill's own box, not a wrapper around it");
+  assert.equal(content.side, "bottom");
+  assert.equal(content.align, "end");
+  assert.equal(content.sideOffset, -28, "the panel's top lands on the pill's top, as distance = -height did");
+  assert.equal(content.alignOffset, -286.28125, "the library counts inward from the end edge: the negative of the same travel");
+  assert.equal(content.collisionPadding, 8, "the viewport air Web Awesome's own shift kept");
+});
+
+test("a measurement the page could not read pins nothing, instead of NaN in a CSS property", () => {
+  for (const [overlap, skid] of [[Number.NaN, Number.NaN], [Number.NaN, 12], [14, Number.POSITIVE_INFINITY]] as const) {
+    const content: Parameters<typeof configureAnchoredPopover>[0] = {};
+    configureAnchoredPopover(content, { anchor: {} as Element, preferredSide: "top", alignment: "start", overlap, skid });
+    assert.equal(content.sideOffset, Number.isFinite(overlap) ? 0 - overlap : 0);
+    assert.equal(content.alignOffset, Number.isFinite(skid) ? 0 - skid : 0);
+  }
 });

@@ -32,23 +32,30 @@ export function labelDropdown(event: Event) {
 const HUI_MENUS = ["wa-dropdown", "hui-menu", "ui-menu"];
 
 /**
+ * A popover HUI's overlay seam draws (views/chat/run-status.ts): Web Awesome's below the library's floor, and the
+ * library's own `<ui-popover>` above it. Either one is a surface HUI owns the open state of.
+ */
+const HUI_POPOVERS = ["wa-popover", "ui-popover"];
+
+/**
  * WA popups handle Escape on document, after enclosing view handlers run.
  *
  * A select or dropdown closes itself only when the press comes from inside it, so its own path says so. An open
- * `wa-popover` counts from anywhere in the page: the chat header's Run status panel gives focus back to the composer
- * while it shows, so its Escape would otherwise reach the pane's Stop path and abort the turn the panel reports on. A
- * native dialog on top keeps the press for itself, as the command palette and every modal do. `scope` is injectable so
- * the DOM-free tests can hand it a document.
+ * `wa-popover` — or the library's `<ui-popover>` above the overlay floor — counts from anywhere in the page: the chat
+ * header's Run status panel gives focus back to the composer while it shows, so its Escape would otherwise reach the
+ * pane's Stop path and abort the turn the panel reports on. A native dialog on top keeps the press for itself, as the
+ * command palette and every modal do. `scope` is injectable so the DOM-free tests can hand it a document.
  */
 export function hasOpenWebAwesomePopup(event: Event, scope: Document | undefined = typeof document === "undefined" ? undefined : document): boolean {
   const inPath = event.composedPath().some((target) => {
     const element = target as Partial<HTMLElement> & { open?: boolean };
-    return (element.localName === "wa-select" || HUI_MENUS.includes(element.localName ?? ""))
+    const name = element.localName ?? "";
+    return (element.localName === "wa-select" || HUI_MENUS.includes(name) || HUI_POPOVERS.includes(name))
       && element.open === true;
   });
   if (inPath || !scope) return inPath;
   if (scope.querySelector("dialog[open]")) return false;
-  return [...scope.querySelectorAll<Element & { open?: boolean }>("wa-popover")].some((popover) => popover.open === true);
+  return [...scope.querySelectorAll<Element & { open?: boolean }>(HUI_POPOVERS.join(","))].some((popover) => popover.open === true);
 }
 
 /** A `wa-after-show` listener: Web Awesome 3.14 still finishes opening a dropdown that closed meanwhile, focusing the
