@@ -294,22 +294,29 @@ test("the routine's once row is sized by the panel it sits in, on every pointer"
   // without this the field is 320.22px on a tablet and runs 14.22px past the card, whatever the host says.
   assert.match(compact, /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
     "the segments take the panel's type on a touch screen too, where base.css forces 16px on every input");
-  // A wider face than the one measured wraps the field under its label rather than over the card's border.
-  assert.match(compact, /\.bot-routine-form__when--once \.bot-routine-form__inline \{ flex-wrap: wrap; row-gap: 4px; \}/u);
+  // The weekday and interval selects and the interval's number field are `.settings-input` too, so without this they keep
+  // the 16px `.settings-input` type (and base.css's coarse floor) beside the 12px time field: one row at two sizes.
+  assert.match(compact, /\.bot-routine-form__when :is\(select, input\[type="number"\]\)\.settings-input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
+    "the whole schedule row reads at the panel's own type");
+  // The once row wraps at every width, not just inside the container: at 402px, where 16px type resumes, the row has
+  // 2.84px of slack left for a wider face or a longer label.
+  const wrapAt = css.search(/\.bot-routine-form__when--once \.bot-routine-form__inline \{[^}]*flex-wrap: wrap;[^}]*row-gap: 4px;/u);
+  assert.ok(wrapAt > 0 && wrapAt < compactAt, "the field wraps under its label before, and so outside, the container's rules");
   // The panel's 320px minimum: the field takes the row under its label, and the 12px field fits that card.
   assert.match(minimum, /\.bot-routine-form__when--once \.bot-routine-form__inline > hui-date-field \{ flex: 1 1 100%; width: 100%; \}/u);
-  // A touch screen is no different: `index.html` sets `maximum-scale=1.0`, so a focused field does not zoom the page, and
-  // the 16px override that cancelled the compact type on tablets and phones is gone with the viewport stack that
-  // duplicated the container's.
-  assert.doesNotMatch(css, /\.bot-routine-form__when[^\n]*font-size: var\(--control-ui-input-text-size\)/u,
-    "no pointer query puts the 16px field back after the container's rules");
-  assert.doesNotMatch(css, /@media \(hover: none\) and \(pointer: coarse\)/u, "no coarse-pointer override of the field's type");
-  assert.doesNotMatch(css, /@media \(max-width: 480px\)/u, "no viewport stack beside the container's");
+  // The type comes from the panel's own container, never from a pointer or viewport query that puts a bigger one back.
+  assert.doesNotMatch(css, /@media[^{]*\{[^}]*\.bot-routine-form__when[^}]*font-size/u,
+    "no media query puts a different type back on the routine field");
+  // Nor does any rule give the routine's fields a 16px floor, spelled as a length or as the input size it defaults to.
+  assert.doesNotMatch(css, /\.bot-routine-form__when[^{}]*\{[^}]*font-size:[^;}]*(?:\b16px|--control-ui-input-text-size)/u,
+    "no rule gives the routine field a 16px floor beside the container's compact type");
+  const routine = css.slice(css.indexOf(".bot-routine-form {"), css.indexOf(".bot-routine-form__actions {"));
+  assert.doesNotMatch(routine, /@media \(max-width: 480px\)/u, "no viewport stack beside the container's");
   // The phone keeps the host's 44px height, which is the whole of what a coarse pointer changes here: that rule lives in
   // the control layer's sheet and targets the host's own native `> input`, never the host the container keys on.
   const controls = readFileSync(new URL("../styles/ui-sdk-controls.css", import.meta.url), "utf8");
-  assert.match(controls, /@media \(hover: none\) and \(pointer: coarse\) \{[\s\S]*?hui-date-field\.settings-input,\s+hui-time-field\.settings-input \{\s+height: max\(var\(--settings-control-height\), 44px\);/u,
-    "the touch target keeps its height");
+  assert.match(controls, /@media \(hover: none\) and \(pointer: coarse\) \{[^}]*hui-date-field\.settings-input,\s+hui-time-field\.settings-input \{\s+height: max\(var\(--settings-control-height\), 44px\);/u,
+    "the touch target keeps its height, in the coarse-pointer block that holds the date and time hosts");
 });
 
 test("the Settings page uses no fixed heights that could clip it", () => {
