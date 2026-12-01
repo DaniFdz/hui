@@ -19,6 +19,6 @@ test("the Diff view lists an uncommitted file, and opens on the previous branch 
   const committed = await hui.createSession({ title: "Diff on a clean tree", cwd: clean.path });
   await hui.open(`/sessions/${committed.id}`);
   await openWork(screen, "Diff");
-  await expect(screen.getByRole("button", /^Compare:/u)).toHaveAttribute("aria-label", "Compare: Against the previous branch");
+  await expect(screen.getByLabel(/^Compare:/u)).toHaveAttribute("aria-label", "Compare: Against the previous branch");
   await expect(screen.getByText(/merge base with main/u)).toBeVisible();
 });

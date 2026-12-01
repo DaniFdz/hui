@@ -31,8 +31,8 @@ test("Primary, Fallback, Utility and Default reasoning choose their values, say 
   await hui.reload();
   await expect(screen.getByRole("button", "Primary model: Opus fixture")).toBeVisible();
   await expect(screen.getByRole("button", "Fallback model: HUI SDK Fixture")).toBeVisible();
-  await expect(screen.getByRole("button", "Utility model: Opus fixture")).toBeVisible();
-  await expect(screen.getByRole("button", "Provider retries: 2")).toBeVisible();
+  await expect(screen.getByLabel("Utility model: Opus fixture")).toBeVisible();
+  await expect(screen.getByLabel("Provider retries: 2")).toBeVisible();
   await expect(screen.getByLabel("Default reasoning: High")).toBeVisible();
   await screen.getByLabel("Default reasoning: High").tap();
   await screen.getByRole("button", "Use PI default").tap();

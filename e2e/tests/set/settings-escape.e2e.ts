@@ -16,7 +16,7 @@ test("Escape clears the search, then leaves Settings; it closes an open select, 
   await expect(search).toHaveValue("");
   await expect(title).toHaveText("Appearance");
 
-  await screen.getByRole("button", "Message width: Comfortable").tap();
+  await screen.getByLabel("Message width: Comfortable").tap();
   const widths = screen.getByRole("listbox", "Message width");
   await expect(widths).toBeVisible();
   await widths.press("Escape");

@@ -10,7 +10,7 @@ test("Account lists every signed-in login, choosing one narrows both charts and 
   await hui.open(`${world.url}/contributions`);
 
   const total = screen.getByText(/^[\d,]+ commits in the last year$/u);
-  const account = screen.getByRole("button", { name: /^Account: /u });
+  const account = screen.getByLabel(/^Account: /u);
   const years = screen.getByRole("navigation", { name: "Year" });
   const choose = async (login: string) => {
     await account.tap();

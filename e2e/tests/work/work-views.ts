@@ -20,7 +20,7 @@ export const settle = async (...candidates: Locator[]): Promise<void> => {
   await expect.poll(async () => (await Promise.all(candidates.map((candidate) => candidate.isVisible()))).some(Boolean)).toBe(true);
 };
 
-const panelSelector = (screen: Screen) => screen.getByRole("button", { name: /^Active panel/u });
+const panelSelector = (screen: Screen) => screen.getByLabel(/^Active panel/u);
 
 /** Opens the named Work view, by the name the + menu and the panel selector both show it under. */
 export const openWork = async (screen: Screen, name: string): Promise<void> => {

@@ -15,7 +15,7 @@ test("Settings → Model saves the bot's model, thinking level and utility model
   await hui.open(`/bots/${bot.id}`);
   const panel = await panelOverview(screen, "Chooser");
   const before = await stored();
-  await screen.getByRole("button", /^Model/u).tap();
+  await screen.getByLabel(/^Model/u).tap();
   await expect(panel.getByLabel("Settings")).toBeVisible();
   await expect(panel.getByText("Applies from its next turn")).toBeVisible();
 

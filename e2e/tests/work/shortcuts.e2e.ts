@@ -64,7 +64,7 @@ test("the pane shortcut hides and shows the Work pane from the composer, a termi
   await shownOn("notes.txt");
 
   await hui.phoneScreen();
-  await screen.getByRole("button", { name: /^Active panel/u }).tap();
+  await screen.getByLabel(/^Active panel/u).tap();
   await screen.getByText("Files").last().tap();
   const back = screen.getByRole("button", "Back to chat");
   await expect(back).toBeVisible();

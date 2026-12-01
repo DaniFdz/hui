@@ -18,7 +18,7 @@ test("each Diff view keeps its comparison and selected file across a reload, sev
   const session = await hui.createSession({ title: "Remembered diffs", cwd: repository.path });
   const pane = screen.getByLabel("Work pane");
   const changed = screen.getByLabel("Changed files");
-  const compare = () => screen.getByRole("button", /^Compare:/u);
+  const compare = () => screen.getByLabel(/^Compare:/u);
   const shown = (path: string) => screen.getByLabel(new RegExp(`^Changes in .*${path}$`, "u"));
   const row = (name: string) => changed.getByRole("button").filter({ hasText: name });
 

@@ -7,7 +7,7 @@ import { openWork } from "./work-views.ts";
 test("the live view says Disconnected and why when it loses its connection, and Reconnect streams the watched tab again", { tags: ["WORK-041"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Browser reconnect" });
   const pane = screen.getByLabel("Work pane");
-  const picker = pane.getByRole("button", /^Browser tab: /u);
+  const picker = pane.getByLabel(/^Browser tab: /u);
   const reconnect = pane.getByRole("button", "Reconnect");
 
   await hui.wideScreen();

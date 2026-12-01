@@ -23,11 +23,11 @@ test("New worktree keeps the base branch, fills the suffix the utility model sug
     await hui.open("/kanban");
     await screen.getByLabel("Kanban board").getByRole("button", `${title}, local task. Start a session`).tap();
     await screen.getByPlaceholder("~/").fill(repo.path);
-    await expect(screen.getByRole("button", { name: /^Branch: /u })).toBeVisible();
+    await expect(screen.getByLabel(/^Branch: /u)).toBeVisible();
     // Blur on the dialog's subtitle above the folder; its completion covers the "Work on" legend below.
     await screen.getByText(new RegExp(`“${title}” →`, "u")).tap();
   };
-  const branch = screen.getByRole("button", { name: /^Branch: /u });
+  const branch = screen.getByLabel(/^Branch: /u);
   const choice = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name} `, "u") });
   const suffix = screen.getByRole("textbox", { name: /^Branch suffix/u });
   const hint = (name: string) => screen.getByText(`Creates branch feature/${name} in a separate checkout.`);

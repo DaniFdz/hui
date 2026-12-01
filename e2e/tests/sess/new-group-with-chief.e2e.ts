@@ -21,7 +21,7 @@ test("New group saves a group's machine, project and Git defaults with its Chief
   const dialog = screen.getByRole("dialog", { name: "New group" });
   const directory = dialog.getByRole("combobox", "Working directory");
   const chiefChoice = dialog.getByRole("checkbox", { name: /^Create a Chief of Staff/u });
-  const runOn = dialog.getByRole("button", /^Run on/u);
+  const runOn = dialog.getByLabel(/^Run on/u);
   await expect(directory).toBeVisible();
   await expect(chiefChoice).not.toBeChecked();
   await runOn.tap();
