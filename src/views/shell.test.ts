@@ -1167,6 +1167,34 @@ test("a parent opened on its own keeps its subagents folded until its disclosure
   assert.doesNotMatch(childRow, /session-tree-toggle/u);
 });
 
+test("the session tree is the library's, nested by depth and folded by the projection", () => {
+  const rendered = (toggled: string[] = []): string => markup(renderSidebar({
+    view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined,
+    selectedSessionId: "parent", splitSessionId: "",
+    groups: [{ label: "Work", sessions: [session("parent", "Parent task", "Work"), session("child", "Child task", "Work", { parentId: "parent" })] }],
+    draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(toggled), loading: false, error: "",
+    importNote: "", importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "",
+    groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "",
+    groupDropTarget: undefined, groupReorderPending: false,
+    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    gateways: GATEWAYS,
+  } as unknown as Parameters<typeof renderSidebar>[0]));
+
+  // The rows are the library's tree items, named and seeded with the open session, and the library keeps expansion to the
+  // keys and the toggle: a press on a parent row opens it, as it always did.
+  assert.match(rendered(), /class="session-group__rows sidebar-recent-sessions__list"/u);
+  assert.match(rendered(), /<hui-tree-view/u, "the marker that downloads the tree wraps the rows");
+  assert.match(rendered(), /<ui-tree aria-label=Work/u);
+  assert.match(rendered(), /current=parent/u, "the open session seeds the tree's tab stop");
+  assert.match(rendered(), /expand-on-press="false"/u, "a press on a parent row opens it instead of folding it");
+  assert.match(rendered(), /<ui-tree-item value=parent \?branch=true>/u, "a parent is a branch even while it is folded");
+  // A folded branch renders none of its children; the toggle is the only thing that opens it.
+  assert.doesNotMatch(rendered(), /Child task/u);
+  // Opened, the child is nested in the parent's group, so the library reads its level.
+  assert.match(rendered(["parent"]), /<ui-tree-group><ui-tree-item value=child \?branch=false>/u);
+  assert.match(rendered(["parent"]), /\.expanded=parent/);
+});
+
 test("a right click on a session row asks for the actions menu its button opens", () => {
   const menus: string[] = [];
   const selected: string[] = [];

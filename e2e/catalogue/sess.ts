@@ -800,6 +800,16 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "SESS-083",
+    title: "Move through the sidebar session tree from the keyboard",
+    behaviour: "The session list is one tree with one tab stop: the open session's row, or the first row while nothing is open. ArrowDown and ArrowUp move along the visible rows, Home and End go to the first and last, ArrowRight opens a folded branch and ArrowLeft folds an open one, and Enter opens the focused session. A row's own pin, actions menu and subagent toggle keep their keys, and a click on a row still opens that session.",
+    spec: ["SPEC.md#behaviour"],
+    surfaces: ["nav:session"],
+    journeys: ["session-tree-lifecycle"],
+    web: "required",
+    phone: { excluded: "Moving along the tree with the arrow keys and opening a row with Enter is a keyboard chord; a phone has no keyboard to press it.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
+  },
 ];
 
 export default cases;

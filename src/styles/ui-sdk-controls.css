@@ -453,3 +453,30 @@ ui-tabs-panel {
   text-align: start;
   cursor: pointer;
 }
+
+/* The sidebar session tree (`components/ui-sdk/tree.ts`): the marker, the library's root and its groups add no box, so
+ * the list's padding and every row's own box are the same before and after the elements upgrade. The item's label is a
+ * wrapper around the row link, and the row's own controls sit in a wrapper the tree must not read as a press on the row. */
+hui-tree-view,
+ui-tree-group {
+  display: contents;
+}
+
+ui-tree {
+  display: block;
+}
+
+ui-tree-item-label,
+[data-hui-tree-actions] {
+  display: contents;
+}
+
+/* The roving tab stop is the item; its focus ring is the row's own, drawn by the row box. */
+ui-tree-item {
+  display: block;
+  outline: none;
+}
+
+ui-tree:focus-visible {
+  outline: none;
+}

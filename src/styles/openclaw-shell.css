@@ -958,7 +958,7 @@
   pointer-events: none;
 }
 /* In the selected open tree the root's bar runs the height of the whole panel. */
-.app-shell .session-tree--active > .sidebar-recent-session--staged:not(.sidebar-recent-session--child)::before { content: none; }
+.app-shell .session-tree--active .sidebar-recent-session--staged:not(.sidebar-recent-session--child)::before { content: none; }
 .app-shell [data-session-stage="investigation"] { --session-stage-color: var(--stage-investigation); }
 .app-shell [data-session-stage="implementation"] { --session-stage-color: var(--stage-implementation); }
 .app-shell [data-session-stage="testing"] { --session-stage-color: var(--stage-testing); }
