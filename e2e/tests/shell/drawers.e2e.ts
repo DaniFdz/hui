@@ -187,7 +187,7 @@ test("widening the window with either drawer open closes it and leaves the deskt
   await expect.poll(() => hui.reachable(width)).toBe(true);
   await hui.wideScreen();
   await width.tap();
-  await expect(screen.getByRole("listbox", "Message width")).toBeVisible();
+  await expect(screen.getByTestId("picker-list", { visible: true })).toBeVisible();
 });
 
 test("Collapse sidebar and Expand sidebar swap in one spot with focus, below an update notice and clear of the chat title, and a phone has neither", { tags: ["SHELL-015"], platforms: ["web"] }, async ({ screen, hui }) => {

@@ -33,7 +33,7 @@ test("Calls → Language offers Auto and Whisper's languages searchable by name 
 
   // The picker holds Auto and every one of Whisper's languages.
   await hui.picker(panel, "Language: Auto (detect)").tap();
-  const list = screen.getByRole("listbox", "Language");
+  const list = screen.getByTestId("picker-list", { visible: true });
   await expect(list.getByRole("option", { name: "Auto (detect)" })).toBeVisible();
   await expect(list.getByRole("option")).toHaveCount(LANGUAGES + 1);
 
@@ -71,7 +71,7 @@ test("Calls → Language offers Auto and Whisper's languages searchable by name 
 
   // Auto comes back, and the row reads it as it was before any language was chosen.
   await hui.picker(reloaded, "Language: German").tap();
-  await screen.getByRole("listbox", "Language").getByRole("option", { name: "Auto (detect)" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "Auto (detect)" }).tap();
   await expect(hui.picker(reloaded, "Language: Auto (detect)")).toBeVisible();
   await expect.poll(async () => (await stored()).voice?.language).toBeFalsy();
   await screen.getByRole("button", "Back to Polyglot").tap();

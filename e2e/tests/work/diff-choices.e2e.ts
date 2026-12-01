@@ -35,7 +35,7 @@ test("a Diff view keeps its comparison, Include uncommitted, layout and file acr
   // Choose a comparison, leave the working tree out, pick a file and a layout.
   const first = screen.getByRole("tabpanel", "Diff");
   await hui.picker(first, { prefix: "Compare:" }).tap();
-  await screen.getByRole("listbox", "Compare").getByRole("option").filter({ hasText: "Against the default branch" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option").filter({ hasText: "Against the default branch" }).tap();
   await expect(hui.picker(first, { prefix: "Compare:" })).toHaveAttribute("aria-label", "Compare: Against the default branch");
   const include = first.getByRole("checkbox", "Include uncommitted");
   await expect(include).toBeChecked();
@@ -79,7 +79,7 @@ test("a Diff view keeps its comparison, Include uncommitted, layout and file acr
   await expect(pane.getByRole("tab", "Diff")).toHaveCount(2);
   const third = screen.getByRole("tabpanel", "Diff");
   await hui.picker(third, { prefix: "Compare:" }).tap();
-  await screen.getByRole("listbox", "Compare").getByRole("option").filter({ hasText: "Last commit" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option").filter({ hasText: "Last commit" }).tap();
   await expect(hui.picker(third, { prefix: "Compare:" })).toHaveAttribute("aria-label", "Compare: Last commit");
 
   await pane.getByRole("tab", "Diff").first().tap();

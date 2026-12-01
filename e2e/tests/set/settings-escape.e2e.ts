@@ -17,7 +17,7 @@ test("Escape clears the search, then leaves Settings; it closes an open select, 
   await expect(title).toHaveText("Appearance");
 
   await hui.picker(screen, "Message width: Comfortable").tap();
-  const widths = screen.getByRole("listbox", "Message width");
+  const widths = screen.getByTestId("picker-list", { visible: true });
   await expect(widths).toBeVisible();
   await widths.press("Escape");
   await expect(widths).toBeHidden();

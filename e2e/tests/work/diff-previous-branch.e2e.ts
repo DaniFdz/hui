@@ -28,7 +28,7 @@ test("Against the previous branch names the branch it found and how, lists the a
   // The comparison names the branch it found and how it found it.
   await expect(compare).toHaveAttribute("aria-label", "Compare: Against the previous branch");
   await compare.tap();
-  const previous = screen.getByRole("listbox", "Compare").getByRole("option").filter({ hasText: "Against the previous branch" });
+  const previous = screen.getByTestId("picker-list", { visible: true }).getByRole("option").filter({ hasText: "Against the previous branch" });
   expect(await hui.textOf(previous)).toContain("stack/base (nearest ancestor)");
   await compare.tap();
 
@@ -48,7 +48,7 @@ test("Against the previous branch names the branch it found and how, lists the a
   // The picker is searchable and lists the ancestors first, each with how far behind HEAD it is.
   const branchPicker = hui.picker(screen, { prefix: "Previous branch:" });
   await branchPicker.tap();
-  const branches = screen.getByRole("listbox", "Previous branch").getByRole("option");
+  const branches = screen.getByTestId("picker-list", { visible: true }).getByRole("option");
   const find = screen.getByRole("combobox", "Find a branch");
   await expect(find).toBeVisible();
   const listed = await branches.allTextContents();

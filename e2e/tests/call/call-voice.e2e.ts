@@ -37,7 +37,7 @@ test("Calls → Call voice offers Default and every GPT-Live voice, saves a choi
   // The picker offers Default, named after the voice Settings chose, and then each of GPT-Live's own voices.
   await expect(hui.picker(panel, "Call voice: Default (Cove)")).toBeVisible();
   await hui.picker(panel, "Call voice: Default (Cove)").tap();
-  const list = screen.getByRole("listbox", "Call voice");
+  const list = screen.getByTestId("picker-list", { visible: true });
   await expect(list.getByRole("option", { name: "Default (Cove)" })).toBeVisible();
   for (const voice of VOICES) await expect(list.getByRole("option", { name: voice })).toBeVisible();
   await expect(list.getByRole("option")).toHaveCount(VOICES.length + 1);
@@ -63,7 +63,7 @@ test("Calls → Call voice offers Default and every GPT-Live voice, saves a choi
 
   // Default follows Settings' voice again, and the row goes back to naming it.
   await hui.picker(reloaded, "Call voice: Juniper").tap();
-  await screen.getByRole("listbox", "Call voice").getByRole("option", { name: "Default (Cove)" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "Default (Cove)" }).tap();
   await expect(hui.picker(reloaded, "Call voice: Default (Cove)")).toBeVisible();
   await expect.poll(async () => (await stored()).voice?.live).toBeFalsy();
   await screen.getByRole("button", "Back to Chorus").tap();

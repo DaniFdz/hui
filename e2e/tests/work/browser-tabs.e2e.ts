@@ -40,7 +40,7 @@ test("the Browser tab picker switches the view to another tab the conversation o
   // Another tab of the same conversation is one picker step away, under the name the picker gives it.
   const otherTitle = agentTitle === "HUI handoff fixture" ? "HUI browser fixture" : "HUI handoff fixture";
   await picker.tap();
-  const options = screen.getByRole("listbox", "Browser tab").getByRole("option");
+  const options = screen.getByTestId("picker-list", { visible: true }).getByRole("option");
   await expect(options).toHaveCount(2);
   await expect(options.filter({ hasText: agentTitle })).toHaveCount(1);
   await expect(options.filter({ hasText: otherTitle })).toHaveCount(1);

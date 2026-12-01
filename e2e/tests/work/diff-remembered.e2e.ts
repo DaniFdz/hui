@@ -29,7 +29,7 @@ test("each Diff view keeps its comparison and selected file across a reload, sev
 
   // The first view compares against the last commit and shows that commit's second file.
   await compare().tap();
-  await screen.getByRole("listbox", "Compare").getByRole("option").filter({ hasText: "Last commit" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option").filter({ hasText: "Last commit" }).tap();
   await expect(compare()).toHaveAttribute("aria-label", "Compare: Last commit");
   await expect(changed.getByRole("button").filter({ hasText: "last.txt" })).toBeVisible();
   await changed.getByRole("button").filter({ hasText: "second.txt" }).tap();

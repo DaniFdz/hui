@@ -26,7 +26,7 @@ test("Compare offers Last commit with its sha and subject and the default branch
   await compare.tap();
 
   // The menu names each comparison, and Last commit carries its sha and subject.
-  const options = screen.getByRole("listbox", "Compare").getByRole("option");
+  const options = screen.getByTestId("picker-list", { visible: true }).getByRole("option");
   const lastCommit = options.filter({ hasText: "Last commit" });
   await expect(lastCommit).toBeVisible();
   const last = await hui.textOf(lastCommit);
