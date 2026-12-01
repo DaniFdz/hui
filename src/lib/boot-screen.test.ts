@@ -36,11 +36,13 @@ const LIGHT_TOKENS = { "--bg": "#eff1f5", "--text-strong": "#4c4f69", "--muted":
 /**
  * The page as `rememberBootLook` sees it, faked: a root carrying the tokens the theme put on it, a cascade resolving
  * each `var(--token)` to what the root carries — the browser's own cascade, which no DOM double in node provides —
- * and this device's storage. Returns the storage and the keys each write touched.
+ * and this device's storage. Returns the storage, the keys each write touched, and how often the colour probe went
+ * into the root and came back out of it.
  */
 function fakePage(mode: string | undefined, tokens: Record<string, string>, stored = new Map<string, string>(), preference = "system") {
   const style = new Map(Object.entries(tokens));
   const writes: string[] = [];
+  const probe = { appended: 0, removed: 0 };
   vi.stubGlobal("document", {
     documentElement: {
       dataset: { themeMode: mode, themePreference: preference },
@@ -48,20 +50,20 @@ function fakePage(mode: string | undefined, tokens: Record<string, string>, stor
         setProperty: (name: string, value: string) => { style.set(name, value); },
         removeProperty: (name: string) => style.delete(name),
       },
-      append: () => {},
+      append: () => { probe.appended += 1; },
     },
     // The probe is a hidden span the helper reads and takes back out: only its colour matters here.
-    createElement: () => ({ hidden: false, style: { color: "" }, remove: () => {} }),
+    createElement: () => ({ hidden: false, style: { color: "" }, remove: () => { probe.removed += 1; } }),
   });
-  vi.stubGlobal("getComputedStyle", (probe: { style: { color: string } }) => {
-    const token = /^var\((--[\w-]+)\)$/u.exec(probe.style.color)?.[1];
-    return { color: token === undefined ? probe.style.color : style.get(token) ?? "" };
+  vi.stubGlobal("getComputedStyle", (span: { style: { color: string } }) => {
+    const token = /^var\((--[\w-]+)\)$/u.exec(span.style.color)?.[1];
+    return { color: token === undefined ? span.style.color : style.get(token) ?? "" };
   });
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => stored.get(key) ?? null,
     setItem: (key: string, value: string) => { writes.push(key); stored.set(key, value); },
   });
-  return { stored, writes };
+  return { stored, writes, probe };
 }
 
 test("an appearance change remembers this page's colours for the boot screen, under its mode and preference", () => {
@@ -74,9 +76,21 @@ test("an appearance change remembers this page's colours for the boot screen, un
   rememberBootLook();
   assert.deepEqual(look(darkPage.stored), { preference: "system", dark });
 
-  // A mode this device stored before survives a change in the other one.
-  const bothPage = fakePage("light", LIGHT_TOKENS);
+  // Keyed by the mode the document resolved to, not by the preference the call carries: this page is told "system"
+  // while it resolved to dark, so the colours belong under dark and never under the preference's own name.
+  const toldPage = fakePage("dark", DARK_TOKENS);
+  rememberBootLook("system");
+  const told = look(toldPage.stored) as Record<string, unknown>;
+  assert.deepEqual(told, { preference: "system", dark });
+  assert.equal("system" in told, false, "the preference is not where the colours go");
+
+  // The probe that resolves the tokens goes into the root and comes back out of it, once per call.
+  const probePage = fakePage("dark", DARK_TOKENS);
   rememberBootLook();
+  assert.deepEqual(probePage.probe, { appended: 1, removed: 1 }, "the colour probe is added once and removed once");
+
+  // A mode this device stored before survives a change in the other one.
+  const bothPage = fakePage("light", LIGHT_TOKENS);  rememberBootLook();
   assert.deepEqual(look(bothPage.stored), { preference: "system", light });
   fakePage("dark", DARK_TOKENS, bothPage.stored);
   rememberBootLook();
@@ -91,6 +105,13 @@ test("an appearance change remembers this page's colours for the boot screen, un
   const unresolvedPage = fakePage("system", DARK_TOKENS);
   rememberBootLook();
   assert.deepEqual(unresolvedPage.writes, []);
+
+  // A record this device cannot read never breaks the page: the call swallows it and the next load falls back to
+  // HUI's palette. (It does not repair the record — a corrupt cache stays until something else replaces it.)
+  const corruptPage = fakePage("dark", DARK_TOKENS);
+  corruptPage.stored.set(BOOT_LOOK_KEY, "{not json");
+  assert.doesNotThrow(() => rememberBootLook("dark"));
+  assert.equal(corruptPage.stored.get(BOOT_LOOK_KEY), "{not json");
 
   // A storage that refuses the write leaves the caller alone: the next load falls back to HUI's palette.
   fakePage("dark", DARK_TOKENS);

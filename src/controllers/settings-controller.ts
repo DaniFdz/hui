@@ -488,9 +488,9 @@ export class SettingsController implements ReactiveController {
     this.appearanceSaveFailed = saved === undefined;
     this.appearance = saved ?? normalizeDeviceAppearance({ ...this.appearance, ...patch });
     applyDeviceAppearance(this.appearance);
-    // The next load paints the boot screen in the colours this page shows: remember
-    // them now, rather than when the page is left, a moment this page does not control.
-    rememberBootLook(this.appearance.themeMode);
+    // Remember the look now, from the document this page just drew (its `data-theme-preference` and
+    // `data-theme-mode`): the next load replaces it, and this controller's copy could disagree.
+    rememberBootLook();
     this.#changed();
   };
 
