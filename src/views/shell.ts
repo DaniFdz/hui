@@ -594,17 +594,20 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
 }
 
 /** One root tree's rows, nested: the root is the item, and the rows below it at the next depth are its group. */
-function sessionTreeItems(rows: readonly SidebarSessionTreeRow[], props: ShellProps, botsById: ReadonlyMap<string, BotView>): TemplateResult | typeof nothing {
-  const [root, ...rest] = rows;
-  if (!root) return nothing;
+function sessionTreeItems(rows: readonly SidebarSessionTreeRow[], props: ShellProps, botsById: ReadonlyMap<string, BotView>, root?: { className: string; stage: string | undefined }): TemplateResult | typeof nothing {
+  const [first, ...rest] = rows;
+  if (!first) return nothing;
   const children: SidebarSessionTreeRow[][] = [];
   for (const row of rest) {
-    if (row.depth === root.depth + 1 || !children.length) children.push([row]);
+    if (row.depth === first.depth + 1 || !children.length) children.push([row]);
     else children.at(-1)!.push(row);
   }
-  return html`<ui-tree-item value=${root.session.id} ?branch=${root.hasChildren}>
-    ${sessionRow(root.session, root.session.id === props.selectedSessionId, props, botsById, root.depth, root.hasChildren, root.collapsed)}
-    ${!root.collapsed && children.length ? html`<ui-tree-group>${children.map((child) => sessionTreeItems(child, props, botsById))}</ui-tree-group>` : nothing}
+  // The selected session's open tree draws the one panel around its whole subtree, on the item that spans it, so the
+  // long stage bar and the panel stay the same shape they had on the wrapper.
+  return html`<ui-tree-item value=${first.session.id} ?branch=${first.hasChildren}
+    class=${root?.className || nothing} data-session-stage=${root?.stage ?? nothing}>
+    ${sessionRow(first.session, first.session.id === props.selectedSessionId, props, botsById, first.depth, first.hasChildren, first.collapsed)}
+    ${!first.collapsed && children.length ? html`<ui-tree-group>${children.map((child) => sessionTreeItems(child, props, botsById))}</ui-tree-group>` : nothing}
   </ui-tree-item>`;
 }
 
@@ -615,28 +618,27 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, botsById: R
   // `components/ui-sdk/tree.ts` has loaded, the library owns the tree's roles, its roving tab stop and its keys; until
   // then the same rows keep today's markup and every row keeps its own tab stop.
   const rows = () => {
+    const all = sessionTreeRows(group.sessions, fold);
     const trees: SidebarSessionTreeRow[][] = [];
-    for (const row of sessionTreeRows(group.sessions, fold)) {
+    for (const row of all) {
       if (row.depth === 0 || !trees.length) trees.push([row]);
       else trees.at(-1)!.push(row);
     }
-    return trees.map((tree) => {
-      const active = tree.length > 1 && tree.some(({ session }) => session.id === props.selectedSessionId);
-      const expanded = tree.filter((row) => row.hasChildren && !row.collapsed).map((row) => row.session.id);
-      const open = (id: string) => {
-        const session = group.sessions.find((candidate) => candidate.id === id);
-        if (session) props.onSelectSession(session);
-      };
-      const rendered = html`<ui-tree aria-label=${group.kind === "none" ? "Sessions" : group.label || "Sessions"}
-        current=${props.selectedSessionId} .expanded=${expanded} expand-on-press="false"
-        @action=${(event: Event) => { const id = treeOpenedId(event); if (id) open(id); }}
-        @expandedchange=${(event: Event) => {
-          for (const id of treeExpandedChanges(treeExpandedIds(event), expanded)) props.onToggleSessionTree(id);
-        }}>${sessionTreeItems(tree, props, botsById)}</ui-tree>`;
-      return active
-        ? html`<div class="session-tree session-tree--active" data-session-stage=${isSessionStage(tree[0]!.session.stage) ? tree[0]!.session.stage : nothing}>${rendered}</div>`
-        : rendered;
-    });
+    // One tree per list, so the arrows walk every row on it; the selected session's own root carries the open panel.
+    const expanded = all.filter((row) => row.hasChildren && !row.collapsed).map((row) => row.session.id);
+    const open = (id: string) => {
+      const session = group.sessions.find((candidate) => candidate.id === id);
+      if (session) props.onSelectSession(session);
+    };
+    return html`<ui-tree aria-label=${group.kind === "none" ? "Sessions" : group.label || "Sessions"}
+      current=${props.selectedSessionId} .expanded=${expanded} expand-on-press="false"
+      @action=${(event: Event) => { const id = treeOpenedId(event); if (id) open(id); }}
+      @expandedchange=${(event: Event) => {
+        for (const id of treeExpandedChanges(treeExpandedIds(event), expanded)) props.onToggleSessionTree(id);
+      }}>${trees.map((tree) => sessionTreeItems(tree, props, botsById,
+        tree.length > 1 && tree.some(({ session }) => session.id === props.selectedSessionId)
+          ? { className: "session-tree session-tree--active", stage: isSessionStage(tree[0]!.session.stage) ? tree[0]!.session.stage : undefined }
+          : undefined))}</ui-tree>`;
   };
   if (group.kind === "none") {
     return html`<hui-tree-view class="session-group__rows sidebar-recent-sessions__list">

@@ -872,6 +872,13 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 60%, transparent);
 }
 
+/* The selected tree's panel is now the tree item that spans its subtree; its child rows keep the panel's gap. */
+.app-shell .session-tree--active > ui-tree-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .app-shell .session-row-wrap[draggable="true"] { cursor: grab; }
   .app-shell .session-row-wrap[draggable="true"] .session-row { cursor: inherit; }

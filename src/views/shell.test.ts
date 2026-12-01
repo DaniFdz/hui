@@ -1187,11 +1187,11 @@ test("the session tree is the library's, nested by depth and folded by the proje
   assert.match(rendered(), /<ui-tree aria-label=Work/u);
   assert.match(rendered(), /current=parent/u, "the open session seeds the tree's tab stop");
   assert.match(rendered(), /expand-on-press="false"/u, "a press on a parent row opens it instead of folding it");
-  assert.match(rendered(), /<ui-tree-item value=parent \?branch=true>/u, "a parent is a branch even while it is folded");
+  assert.match(rendered(), /<ui-tree-item value=parent \?branch=true/u, "a parent is a branch even while it is folded");
   // A folded branch renders none of its children; the toggle is the only thing that opens it.
   assert.doesNotMatch(rendered(), /Child task/u);
   // Opened, the child is nested in the parent's group, so the library reads its level.
-  assert.match(rendered(["parent"]), /<ui-tree-group><ui-tree-item value=child \?branch=false>/u);
+  assert.match(rendered(["parent"]), /<ui-tree-group><ui-tree-item value=child \?branch=false/u);
   assert.match(rendered(["parent"]), /\.expanded=parent/);
 });
 
