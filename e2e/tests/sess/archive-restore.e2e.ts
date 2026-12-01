@@ -70,7 +70,7 @@ test("archiving a session closes its split pane and leaves the open conversation
   await hui.sessionList();
   await hui.sessionMenu("Split parent");
   await screen.getByText("Open in split pane", { visible: true }).tap();
-  await expect(screen.getByLabel(/^Split parent, status idle, .*, open in split pane$/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Split parent, status idle, .*, open in split pane$/u })).toBeVisible();
   await expect(screen.getByTestId("session-title", { visible: true })).toHaveCount(2);
   await screen.getByTestId("session-title", { visible: true }).filter({ hasText: "Main conversation" }).tap();
   await expect.poll(() => hui.url()).toMatch(new RegExp(`/sessions/${other.id}$`, "u"));

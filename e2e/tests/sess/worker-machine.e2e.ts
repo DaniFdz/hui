@@ -94,7 +94,7 @@ test("a session whose worker link is lost reads Reconnecting to <worker>… in i
 
   const away = `Reconnecting to build-box…`;
   await hui.sessionList();
-  await expect(screen.getByLabel(/^Remote build, status reconnecting, tool durable/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Remote build, status reconnecting, tool durable/u })).toBeVisible();
   expect((await hui.glyph("Remote build")).label).toBe(away);
   // The header and the one status lane under the composer carry it; the chat itself never repeats it.
   await expect(screen.getByTestId("chat-header")).toContainText(away);

@@ -26,9 +26,9 @@ test("a spawned child nests under its parent in the sidebar and runs on while th
 
   // The sidebar nests it under the parent, behind the parent's own disclosure.
   await hui.sessionList();
-  await expect(screen.getByLabel(/^Spawn parent, status idle,/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Spawn parent, status idle,/u })).toBeVisible();
   await screen.getByRole("button", "Expand subagents of Spawn parent").tap();
-  await expect(screen.getByLabel(/^Slow verifier, status (running|idle|waiting),/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Slow verifier, status (running|idle|waiting),/u })).toBeVisible();
 
   // Once it ends, the Helpers section folds into one completed row, which still opens it. A phone still holds the
   // drawer over the chat, so activating the parent's row is what returns to it.

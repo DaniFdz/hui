@@ -60,6 +60,6 @@ test("two panes keep their own transcript, draft, queue and stream with their ow
   // An unsent draft marks its own session's row alone.
   await first.getByLabel("Message").fill("A draft kept in the pane");
   await hui.sessionList();
-  await expect(screen.getByLabel(/^Alpha pane, status [a-z]+, tool durable, stage investigation, draft, open in split pane$/u)).toBeVisible();
-  await expect(screen.getByLabel(/^Beta pane, status [a-z]+, tool durable, stage investigation, open in split pane$/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Alpha pane, status [a-z]+, tool durable, stage investigation, draft, open in split pane$/u })).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Beta pane, status [a-z]+, tool durable, stage investigation, open in split pane$/u })).toBeVisible();
 });

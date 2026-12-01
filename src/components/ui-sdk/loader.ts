@@ -16,7 +16,7 @@
 import { supportsUiSdkControls } from "./support.ts";
 
 /** Every entry HUI may register, named after the loader that loads it. */
-export type UiSdkEntry = "date-input" | "date-picker" | "time-input" | "color-picker" | "slider" | "select";
+export type UiSdkEntry = "date-input" | "date-picker" | "time-input" | "color-picker" | "slider" | "select" | "tabs" | "tree";
 
 /**
  * The registry of the entries: each is a function of no arguments that downloads it.
@@ -32,6 +32,8 @@ export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
   "color-picker": () => import("@ui-sdk/web/color-picker"),
   slider: () => import("@ui-sdk/web/slider"),
   select: () => import("@ui-sdk/web/select"),
+  tabs: () => import("@ui-sdk/web/tabs"),
+  tree: () => import("@ui-sdk/web/tree"),
 };
 
 /**
@@ -102,4 +104,14 @@ export function loadColorPicker(): Promise<unknown> {
 /** Registers `<ui-select>` and the parts HUI draws: the trigger, the value, the content, the list and the items. */
 export function loadSelect(): Promise<unknown> {
   return start("select");
+}
+
+/** Registers `<ui-tabs>` and its parts: the list, a tab, its icon and the panel. */
+export function loadTabs(): Promise<unknown> {
+  return start("tabs");
+}
+
+/** Registers `<ui-tree>` and its parts: an item, its label, its indicator, its checkbox and a group of children. */
+export function loadTree(): Promise<unknown> {
+  return start("tree");
 }
