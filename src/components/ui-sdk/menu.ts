@@ -228,7 +228,7 @@ export class Relocation {
 
 /** What an inner item carries from its host: the class the pinned stylesheets draw, and the states a view sets on it. */
 export type MirroredItem = {
-  tag: "wa-dropdown-item" | "ui-menu-item";
+  tag: "wa-dropdown-item" | "ui-menu-item" | "ui-menu-checkbox-item" | "ui-menu-radio-item";
   attributes: readonly (readonly [name: string, value: string])[];
   /** `checked` is a property: an attribute would read `checked=""` and show nothing. */
   checked: boolean;
@@ -267,8 +267,15 @@ export function mirroredItem(source: MirrorSource, kind: MenuKind): MirroredItem
   for (const name of source.getAttributeNames()) {
     if (name.startsWith("aria-") || name.startsWith("data-")) attributes.push([name, source.getAttribute(name) ?? ""]);
   }
+  // A checkbox row is the library's own checkbox item: it carries the menuitemcheckbox role and the checked state, which
+  // a plain item loses when the library binds its role.
+  const type = source.getAttribute("type");
+  const tag = kind === "wa" ? "wa-dropdown-item"
+    : type === "checkbox" ? "ui-menu-checkbox-item"
+      : type === "radio" ? "ui-menu-radio-item"
+        : "ui-menu-item";
   return {
-    tag: kind === "wa" ? "wa-dropdown-item" : "ui-menu-item",
+    tag,
     attributes,
     checked: Boolean(source.checked),
     disabled: source.getAttribute("disabled") !== null,
@@ -710,8 +717,6 @@ export class HuiMenuItem extends LitElement {
   #choice(item: HTMLElement, checked: boolean): void {
     const type = this.getAttribute("type");
     if (type !== "checkbox" && type !== "radio") return;
-    item.setAttribute("role", type === "radio" ? "menuitemradio" : "menuitemcheckbox");
-    item.setAttribute("aria-checked", String(checked));
     // A view that drew its own mark keeps it: this only fills in the row that relied on Web Awesome's.
     if (item.querySelector(":scope > .session-menu__check:not([data-hui-menu-check])")) return;
     let mark = item.querySelector<HTMLElement>(":scope > [data-hui-menu-check]");

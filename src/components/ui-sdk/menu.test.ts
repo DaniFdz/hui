@@ -154,7 +154,7 @@ test("a row carries its class, value, state and ARIA onto the item of whichever 
     disabled: true,
   });
   assert.deepEqual(mirroredItem(source, "sdk"), {
-    tag: "ui-menu-item",
+    tag: "ui-menu-checkbox-item",
     attributes: [["class", "session-menu__item"], ["value", "edit"], ["disabled", ""], ["aria-keyshortcuts", "E"], ["aria-disabled", "true"]],
     checked: true,
     disabled: true,
