@@ -9,7 +9,7 @@ test("a failed chat action shows a dismissible toast in the trailing top corner,
   await hui.open(`/sessions/${session.id}`);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   const header = screen.getByTestId("chat-header");
-  const picker = screen.getByLabel(/^Model: /u);
+  const picker = hui.picker(screen, { prefix: "Model: " });
   const toast = screen.getByText(REFUSED, { exact: true });
   const other = "HUI Route Fixture";
 
@@ -33,7 +33,7 @@ test("a failed chat action shows a dismissible toast in the trailing top corner,
   // Either way it stays inside the pane, below its header.
   expect(box.x).toBeGreaterThanOrEqual(head.x);
   expect(box.x + box.width).toBeLessThanOrEqual(head.x + head.width);
-  await expect(screen.getByLabel(/^Model: HUI SDK Fixture$/u)).toBeVisible();
+  await expect(hui.picker(screen, { prefix: "Model: HUI SDK Fixture$" })).toBeVisible();
 
   await screen.getByRole("button", "Dismiss notification").tap();
   await expect(toast).toBeHidden();

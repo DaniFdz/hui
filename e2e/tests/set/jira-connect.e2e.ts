@@ -98,21 +98,21 @@ test("the default Jira project picker counts the site's projects, searches the r
     // The world seeds CI as the default; the site holds six hundred and two projects, so the rest are searched.
     const page = await openJira(screen, hui, world);
     await expect(page.getByText(/602 projects; type to search them all\.$/u)).toBeVisible();
-    await expect(page.getByLabel("Default project: CI Platform (CI)", { exact: true })).toBeVisible();
+    await expect(hui.picker(page, "Default project: CI Platform (CI)")).toBeVisible();
 
-    await page.getByLabel("Default project: CI Platform (CI)", { exact: true }).tap();
+    await hui.picker(page, "Default project: CI Platform (CI)").tap();
     const picker = screen.getByTestId("picker-list", { visible: true });
     await expect(picker.getByText("CI Platform (CI)", { exact: true })).toBeVisible();
     await screen.getByLabel("Search projects by name or key").fill("OPS");
     await expect(picker.getByText("Operations (OPS)", { exact: true })).toBeVisible();
     await picker.getByText("Operations (OPS)", { exact: true }).tap();
     await expect(page.getByRole("status").filter({ hasText: "New work items default to OPS." })).toBeVisible();
-    await expect(page.getByLabel("Default project: Operations (OPS)", { exact: true })).toBeVisible();
+    await expect(hui.picker(page, "Default project: Operations (OPS)")).toBeVisible();
     expect((await connection(world.api)).defaultProject).toBe("OPS");
 
     // The choice survives a reload…
     await hui.reload();
-    await expect(screen.getByLabel("Default project: Operations (OPS)", { exact: true })).toBeVisible();
+    await expect(hui.picker(screen, "Default project: Operations (OPS)")).toBeVisible();
     expect((await connection(world.api)).defaultProject).toBe("OPS");
 
     // …and preselects the project of a new work item, which a session's own menu creates.
@@ -121,19 +121,19 @@ test("the default Jira project picker counts the site's projects, searches the r
     const row = await hui.sessionMenu("Jira defaults");
     await row.getByText("Create Jira work item…", { visible: true }).tap();
     const dialog = screen.getByRole("dialog", { name: "Create Jira work item" });
-    await expect(dialog.getByLabel("Project: Operations (OPS)", { exact: true })).toBeVisible({ timeout: 60_000 });
+    await expect(hui.picker(dialog, "Project: Operations (OPS)")).toBeVisible({ timeout: 60_000 });
     await dialog.getByRole("button", { name: "Cancel" }).tap();
     await expect(dialog).toBeHidden();
 
     // No default clears it.
     await hui.open(`${world.url}/settings/integrations`);
     const settings = screen.getByTestId("settings-page");
-    await settings.getByLabel("Default project: Operations (OPS)", { exact: true }).tap();
+    await hui.picker(settings, "Default project: Operations (OPS)").tap();
     const options = screen.getByTestId("picker-list", { visible: true });
     await options.getByText("No default", { exact: true }).tap();
     await expect(settings.getByRole("status").filter({ hasText: "No default project." })).toBeVisible();
     expect((await connection(world.api)).defaultProject).toBe("");
-    await expect(settings.getByLabel("Default project: No default", { exact: true })).toBeVisible();
+    await expect(hui.picker(settings, "Default project: No default")).toBeVisible();
   } finally {
     await restore(world, seeded);
   }

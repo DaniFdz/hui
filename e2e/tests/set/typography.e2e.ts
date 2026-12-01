@@ -52,8 +52,8 @@ test("the interface font restyles navigation, settings and controls, the chat pr
   await expect.poll(() => loaded(transcript.getByText("Final paragraph."))).toContain("Lora");
   expect(await face(screen.getByLabel("Message"))).toBe("Geist");
   await hui.open("/settings/appearance");
-  await expect(screen.getByLabel("Interface font: Geist", { exact: true })).toBeVisible();
-  await expect(screen.getByLabel("Chat prose font: Lora", { exact: true })).toBeVisible();
+  await expect(hui.picker(screen, "Interface font: Geist")).toBeVisible();
+  await expect(hui.picker(screen, "Chat prose font: Lora")).toBeVisible();
   expect(await face(caption)).toBe("Geist");
   expect(await face(prose)).toBe("Lora");
   await hui.settingsPages();
@@ -73,7 +73,7 @@ test("the terminal font lists monospace and Nerd Fonts, takes a typed local fami
   await hui.open("/settings/appearance");
   expect(await families()).toEqual(stack("JetBrains Mono"));
   await revealPicker("JetBrains Mono");
-  await screen.getByLabel("Terminal font: JetBrains Mono", { exact: true }).tap();
+  await hui.picker(screen, "Terminal font: JetBrains Mono").tap();
   await hui.scrollTo(screen.getByTestId("settings-page"), search);
   await expect.poll(() => hui.textOf(fonts)).toMatch(/JetBrains Mono.*MesloLGS NF.*MesloLGS Nerd Font Mono.*JetBrainsMono Nerd Font Mono.*FiraCode Nerd Font Mono.*Hack Nerd Font Mono.*CaskaydiaCove Nerd Font Mono.*Menlo.*Consolas/su);
   await search.fill('Bad"Font');
@@ -81,12 +81,12 @@ test("the terminal font lists monospace and Nerd Fonts, takes a typed local fami
   await expect(fonts.getByText("Use this local font")).toBeHidden();
   await search.fill("DejaVu Sans Mono");
   await fonts.getByText("Use this local font").tap();
-  await expect(screen.getByLabel("Terminal font: DejaVu Sans Mono", { exact: true })).toBeVisible();
+  await expect(hui.picker(screen, "Terminal font: DejaVu Sans Mono")).toBeVisible();
   await expect.poll(families).toEqual(stack("DejaVu Sans Mono"));
 
   await hui.reload();
   await revealPicker("DejaVu Sans Mono");
-  await expect(screen.getByLabel("Terminal font: DejaVu Sans Mono", { exact: true })).toBeVisible();
+  await expect(hui.picker(screen, "Terminal font: DejaVu Sans Mono")).toBeVisible();
   expect(await families()).toEqual(stack("DejaVu Sans Mono"));
   await expect.poll(async () => (await hui.look(preview)).loaded).toContain("HUI Nerd Font Symbols");
 
@@ -94,7 +94,7 @@ test("the terminal font lists monospace and Nerd Fonts, takes a typed local fami
     await hui.saveAppearance({ fontTerminal: typed });
     await hui.reload();
     await revealPicker("JetBrains Mono");
-    await expect(screen.getByLabel("Terminal font: JetBrains Mono", { exact: true })).toBeVisible();
+    await expect(hui.picker(screen, "Terminal font: JetBrains Mono")).toBeVisible();
     expect(await families()).toEqual(stack("JetBrains Mono"));
   }
 });

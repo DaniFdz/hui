@@ -20,7 +20,7 @@ test("the working indicator names each step until the turn settles", { tags: ["C
     await expect(screen.getByLabel(`Agent activity: ${step}`)).toBeVisible();
     await hui.provider.release();
     await expect(idle).toBeVisible();
-    await expect(screen.getByLabel(/^Agent activity: /u)).toBeHidden();
+    await expect(hui.picker(screen, { prefix: "Agent activity: " })).toBeHidden();
   }
   await expect(screen.getByTestId("transcript").getByText("Replay prefix — replay suffix")).toBeVisible();
 });

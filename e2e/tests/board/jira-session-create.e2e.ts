@@ -21,8 +21,8 @@ test("Create Jira work item… drafts a work item from the session and creates i
   await (await hui.sessionMenu("Flaky CI retries")).getByText("Create Jira work item…", { visible: true }).tap();
   const dialog = screen.getByRole("dialog", { name: "Create Jira work item" });
   await expect(dialog.getByText("Linked to “Flaky CI retries”.")).toBeVisible();
-  const project = dialog.getByLabel(/^Project: /u);
-  const parent = dialog.getByLabel(/^Parent/u);
+  const project = hui.picker(dialog, { prefix: "Project: " });
+  const parent = hui.picker(dialog, { prefix: "Parent" });
   const summary = dialog.getByRole("textbox", { name: "Summary" });
   await expect(project).toHaveAccessibleName("Project: CI Platform (CI)");
   await expect(parent).toHaveAccessibleName("Parent: CI-1 · Pipeline reliability");

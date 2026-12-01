@@ -17,26 +17,26 @@ test("Primary, Fallback, Utility and Default reasoning choose their values, say 
     await screen.getByLabel(route, { exact: true }).getByText(model, { exact: true }).tap();
     await expect(screen.getByLabel(new RegExp(`^${route}: ${model}$`))).toBeVisible();
   }
-  await screen.getByLabel("Provider retries: 3", { exact: true }).tap();
+  await hui.picker(screen, "Provider retries: 3").tap();
   await screen.getByTestId("picker-list", { visible: true }).getByText("2", { exact: true }).tap();
-  await expect(screen.getByLabel("Provider retries: 2", { exact: true })).toBeVisible();
-  await screen.getByLabel("Default reasoning: PI default", { exact: true }).tap();
+  await expect(hui.picker(screen, "Provider retries: 2")).toBeVisible();
+  await hui.picker(screen, "Default reasoning: PI default").tap();
   await screen.getByLabel("Thinking effort").fill("4");
-  await expect(screen.getByLabel("Default reasoning: High", { exact: true })).toBeVisible();
+  await expect(hui.picker(screen, "Default reasoning: High")).toBeVisible();
   // Subagent routes are the staff pack's business: this test only saves the models, the retries and the default reasoning.
   await expect.poll(async () => {
     const { routes: _routes, ...models } = (await hui.api<{ models: Record<string, unknown> }>("GET", "/__hui/settings")).models;
     return models;
   }).toEqual({ primary: "hui-e2e/anthropic/claude-opus-5-5", fallback: "hui-e2e/fixture", utility: "hui-e2e/anthropic/claude-opus-5-5", thinking: "high", retryAttempts: 2 });
   await hui.reload();
-  await expect(screen.getByLabel("Primary model: Opus fixture", { exact: true })).toBeVisible();
-  await expect(screen.getByLabel("Fallback model: HUI SDK Fixture", { exact: true })).toBeVisible();
-  await expect(screen.getByLabel("Utility model: Opus fixture", { exact: true })).toBeVisible();
-  await expect(screen.getByLabel("Provider retries: 2", { exact: true })).toBeVisible();
-  await expect(screen.getByLabel("Default reasoning: High", { exact: true })).toBeVisible();
-  await screen.getByLabel("Default reasoning: High", { exact: true }).tap();
+  await expect(hui.picker(screen, "Primary model: Opus fixture")).toBeVisible();
+  await expect(hui.picker(screen, "Fallback model: HUI SDK Fixture")).toBeVisible();
+  await expect(hui.picker(screen, "Utility model: Opus fixture")).toBeVisible();
+  await expect(hui.picker(screen, "Provider retries: 2")).toBeVisible();
+  await expect(hui.picker(screen, "Default reasoning: High")).toBeVisible();
+  await hui.picker(screen, "Default reasoning: High").tap();
   await screen.getByRole("button", "Use PI default").tap();
-  await expect(screen.getByLabel("Default reasoning: PI default", { exact: true })).toBeVisible();
+  await expect(hui.picker(screen, "Default reasoning: PI default")).toBeVisible();
   await expect.poll(async () => (await hui.api<{ models: Record<string, unknown> }>("GET", "/__hui/settings")).models.thinking).toBe("");
 });
 

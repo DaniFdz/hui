@@ -10,7 +10,7 @@ test("on a narrow screen tapping a file link switches the panel selector to the 
   await writeFile(join(repository.path, "README.md"), "# Read me\n");
   const session = await hui.createSession({ title: "A file link on a phone", cwd: repository.path });
   const transcript = screen.getByTestId("transcript");
-  const selector = screen.getByLabel(/^Active panel/u);
+  const selector = hui.picker(screen, { prefix: "Active panel" });
   const pane = screen.getByLabel("Work pane");
 
   await hui.phoneScreen();

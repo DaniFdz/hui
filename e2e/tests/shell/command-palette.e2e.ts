@@ -43,7 +43,7 @@ test("typing a search lists matching chats, pages and Settings pages under their
   await hui.createSession({ title: "Model notes" });
 
   await hui.open("/");
-  await expect(screen.getByLabel(/^Model notes, status idle/u)).toBeVisible();
+  await expect(hui.picker(screen, { prefix: "Model notes, status idle" })).toBeVisible();
   await hui.paletteChord();
   await input.fill("model");
   await expect(results).toContainText(/^Navigation\s*Model Providers.*Model Setup.*Usage.*Settings\s*Models.*Chats\s*Model notes.*A model review/iu);

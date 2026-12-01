@@ -544,6 +544,7 @@ export class SelectPicker<
           class="picker-select__trigger"
           type="button"
           aria-label=${this.triggerLabel(selected)}
+          role="combobox"
           aria-haspopup="listbox"
           aria-expanded=${String(open)}
           aria-controls=${this.listboxId}

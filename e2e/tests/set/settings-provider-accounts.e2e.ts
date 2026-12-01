@@ -198,7 +198,7 @@ test("a provider's Models disclosure lists its models with their limits, filters
     const offered = (await hui.api<Pi>("GET", "/__hui/pi")).model.catalog.filter((model) => model.provider === PROVIDER);
     expect(offered.map((model) => model.id).toSorted()).toEqual([first!.id, second!.id].toSorted());
     await hui.open("/");
-    await screen.getByLabel(/^Model: /u).first().tap();
+    await hui.picker(screen, { prefix: "Model: " }).first().tap();
     await expect(screen.getByText(first!.name, { exact: true }).first()).toBeVisible();
     await expect(screen.getByText(catalog[2]!.name, { exact: true })).toHaveCount(0);
   } finally {

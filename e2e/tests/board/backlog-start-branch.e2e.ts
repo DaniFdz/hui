@@ -22,11 +22,11 @@ test("a repository preselects Branch with its default branch and Start session e
     await hui.open("/kanban");
     await screen.getByLabel("Kanban board").getByRole("button", `${title}, local task. Start a session`).tap();
     await screen.getByPlaceholder("~/").fill(repo.path);
-    await expect(screen.getByLabel(/^Branch: /u)).toBeVisible();
+    await expect(hui.picker(screen, { prefix: "Branch: " })).toBeVisible();
     // Blur on the dialog's subtitle above the folder; its completion covers the "Work on" legend below.
     await screen.getByText(new RegExp(`“${title}” →`, "u")).tap();
   };
-  const branch = () => screen.getByLabel(/^Branch: /u);
+  const branch = () => hui.picker(screen, { prefix: "Branch: " });
   const start = () => screen.getByRole("button", "Start session", { visible: true });
   const pick = async (query: string, name: string) => {
     await branch().tap();

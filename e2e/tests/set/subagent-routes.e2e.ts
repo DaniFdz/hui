@@ -21,7 +21,7 @@ test("Subagent routes show summaries and use a modal for creating and editing", 
   await expect(dialog).toBeVisible();
   await expect(name).toBeFocused();
   await expect(name).toHaveValue("");
-  await expect(dialog.getByLabel("Model: Inherit the caller's model", { exact: true })).toBeVisible();
+  await expect(hui.picker(dialog, "Model: Inherit the caller's model")).toBeVisible();
   await expect.poll(savedRoutes).toEqual([]);
   await name.fill("discarded");
   await dialog.getByRole("button", "Cancel").tap();
@@ -47,9 +47,9 @@ test("Subagent routes show summaries and use a modal for creating and editing", 
   }
   await name.fill(" fast ");
   await dialog.getByLabel("Description", { exact: true }).fill("Quick lookups");
-  await dialog.getByLabel("Model: Inherit the caller's model", { exact: true }).tap();
+  await hui.picker(dialog, "Model: Inherit the caller's model").tap();
   await dialog.getByLabel("Model", { exact: true }).getByText("HUI SDK Fixture", { exact: true }).tap();
-  await dialog.getByLabel("Thinking: Inherit parent", { exact: true }).tap();
+  await hui.picker(dialog, "Thinking: Inherit parent").tap();
   await dialog.getByLabel("Thinking", { exact: true }).getByText("low", { exact: true }).tap();
   await dialog.getByRole("button", "Add route").tap();
   await expect(dialog).toBeHidden();
@@ -67,8 +67,8 @@ test("Subagent routes show summaries and use a modal for creating and editing", 
   await expect.poll(async () => (await savedRoutes()).map((route) => route.name)).toEqual(["fast"]);
   await name.fill("deep");
   await dialog.getByLabel("Description", { exact: true }).fill("Careful debugging");
-  await expect(dialog.getByLabel("Model: Inherit the caller's model", { exact: true })).toBeVisible();
-  await dialog.getByLabel("Thinking: Inherit parent", { exact: true }).tap();
+  await expect(hui.picker(dialog, "Model: Inherit the caller's model")).toBeVisible();
+  await hui.picker(dialog, "Thinking: Inherit parent").tap();
   await dialog.getByLabel("Thinking", { exact: true }).getByText("high", { exact: true }).tap();
   await dialog.getByRole("button", "Add route").tap();
   await expect(dialog).toBeHidden();
@@ -77,8 +77,8 @@ test("Subagent routes show summaries and use a modal for creating and editing", 
   await expect(editName).toBeFocused();
   await expect(editName).toHaveValue("fast");
   await expect(editDialog.getByLabel("Description", { exact: true })).toHaveValue("Quick lookups");
-  await expect(editDialog.getByLabel("Model: HUI SDK Fixture", { exact: true })).toBeVisible();
-  await expect(editDialog.getByLabel("Thinking: low", { exact: true })).toBeVisible();
+  await expect(hui.picker(editDialog, "Model: HUI SDK Fixture")).toBeVisible();
+  await expect(hui.picker(editDialog, "Thinking: low")).toBeVisible();
   await editName.fill("discarded");
   await editDialog.getByLabel("Description", { exact: true }).fill("Discarded changes");
   await expect.poll(async () => (await savedRoutes()).map(({ name, description }) => ({ name, description }))).toEqual([
@@ -104,8 +104,8 @@ test("Subagent routes show summaries and use a modal for creating and editing", 
   await expect(route.getByText("Quick tasks", { exact: true })).toBeVisible();
 
   await edit("deep").tap();
-  await expect(editDialog.getByLabel("Model: Inherit the caller's model", { exact: true })).toBeVisible();
-  await expect(editDialog.getByLabel("Thinking: high", { exact: true })).toBeVisible();
+  await expect(hui.picker(editDialog, "Model: Inherit the caller's model")).toBeVisible();
+  await expect(hui.picker(editDialog, "Thinking: high")).toBeVisible();
   for (const invalid of ["", "two words", "fast"]) {
     await editName.fill(invalid);
     await editDialog.getByRole("button", "Save changes").tap();
@@ -114,9 +114,9 @@ test("Subagent routes show summaries and use a modal for creating and editing", 
   }
   await editName.fill("expert");
   await editDialog.getByLabel("Description", { exact: true }).fill("Careful debugging and design work");
-  await editDialog.getByLabel("Model: Inherit the caller's model", { exact: true }).tap();
+  await hui.picker(editDialog, "Model: Inherit the caller's model").tap();
   await editDialog.getByLabel("Model", { exact: true }).getByText("HUI SDK Fixture", { exact: true }).tap();
-  await editDialog.getByLabel("Thinking: high", { exact: true }).tap();
+  await hui.picker(editDialog, "Thinking: high").tap();
   await editDialog.getByLabel("Thinking", { exact: true }).getByText("Inherit parent", { exact: true }).tap();
   await editDialog.getByRole("button", "Save changes").tap();
   await expect(editDialog).toBeHidden();
@@ -138,8 +138,8 @@ test("Subagent routes show summaries and use a modal for creating and editing", 
   await edit("expert").tap();
   await expect(editName).toHaveValue("expert");
   await expect(editDialog.getByLabel("Description", { exact: true })).toHaveValue("Careful debugging and design work");
-  await expect(editDialog.getByLabel("Model: HUI SDK Fixture", { exact: true })).toBeVisible();
-  await expect(editDialog.getByLabel("Thinking: Inherit parent", { exact: true })).toBeVisible();
+  await expect(hui.picker(editDialog, "Model: HUI SDK Fixture")).toBeVisible();
+  await expect(hui.picker(editDialog, "Thinking: Inherit parent")).toBeVisible();
   await editDialog.getByRole("button", "Cancel").tap();
   await expect(editDialog).toBeHidden();
   await screen.getByRole("button", "Remove route expert").tap();
@@ -157,7 +157,7 @@ test("Subagent routes show summaries and use a modal for creating and editing", 
   await hui.reload();
   await expect(add).toBeDisabled();
   await edit("retired-0").tap();
-  await expect(editDialog.getByLabel("Model: retired/model", { exact: true })).toBeVisible();
+  await expect(hui.picker(editDialog, "Model: retired/model")).toBeVisible();
   await editDialog.getByLabel("Description", { exact: true }).fill("Updated without changing the unavailable model");
   await editDialog.getByRole("button", "Save changes").tap();
   await expect(editDialog).toBeHidden();
@@ -203,14 +203,14 @@ test("a routed spawn uses its model and thinking; invalid routes create no child
   const child = screen.getByLabel(/^Routed worker, status idle,/u);
   await expect(child).toBeVisible();
   await expect(sessions).toHaveCount(2);
-  await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true })).toBeVisible();
+  await expect(hui.picker(screen, "Model: HUI SDK Fixture")).toBeVisible();
   await child.tap();
-  await expect(screen.getByLabel("Model: HUI Route Fixture", { exact: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: low", { exact: true })).toBeVisible();
+  await expect(hui.picker(screen, "Model: HUI Route Fixture")).toBeVisible();
+  await expect(hui.picker(screen, "Thinking: low")).toBeVisible();
   await expect(transcript.getByText("Subagent child result: the fixture contract is working.", { exact: true, visible: true })).toBeVisible();
   await screen.getByLabel(/^Route parent, status idle,/u).tap();
-  await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: high", { exact: true })).toBeVisible();
+  await expect(hui.picker(screen, "Model: HUI SDK Fixture")).toBeVisible();
+  await expect(hui.picker(screen, "Thinking: high")).toBeVisible();
 });
 
 test("a route without a model runs its child on the caller's model and thinking", { tags: ["SET-079"] }, async ({ screen, hui }) => {

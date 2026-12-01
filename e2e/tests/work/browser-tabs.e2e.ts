@@ -10,7 +10,7 @@ const call = (calls: { name: string; input: Record<string, unknown> }[]) =>
 test("the Browser tab picker switches the view to another tab the conversation opened, and Follow agent returns it to the agent's", { tags: ["WORK-040"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Two browser tabs" });
   const pane = screen.getByLabel("Work pane");
-  const picker = pane.getByLabel(/^Browser tab: /u);
+  const picker = hui.picker(pane, { prefix: "Browser tab: " });
   const frame = (title: string) => pane.getByRole("img", { name: `Live view of ${title}` });
   const followAgent = pane.getByRole("button", "Follow agent");
   const fixturePage = `${hui.provider.url}/browser-fixture`;

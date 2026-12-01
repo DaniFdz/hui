@@ -4,7 +4,7 @@ import { test } from "../../fixtures/hui.ts";
 
 test("HUI's picker opens as one list, chooses with the keyboard and searches, and Escape closes it back to its button", { tags: ["SET-103"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.open("/settings/appearance");
-  const trigger = screen.getByLabel(/^Interface font: /u);
+  const trigger = hui.picker(screen, { prefix: "Interface font: " });
   await expect(screen.getByRole("combobox", "Interface font: Instrument Sans")).toHaveCount(1);
   await expect(trigger).toHaveAttribute("aria-haspopup", "listbox");
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -19,10 +19,10 @@ test("HUI's picker opens as one list, chooses with the keyboard and searches, an
   // The arrows move the highlight; Enter chooses it and returns to the button.
   await hui.keyboard.down("ArrowDown");
   await hui.keyboard.down("Enter");
-  const geist = screen.getByLabel(/^Interface font: /u);
+  const geist = hui.picker(screen, { prefix: "Interface font: " });
   await expect(geist).toBeVisible();
   await expect(geist).toBeFocused();
-  await expect(screen.getByLabel(/^Interface font: Geist$/u)).toHaveCount(1);
+  await expect(hui.picker(screen, { prefix: "Interface font: Geist$" })).toHaveCount(1);
 
   // Escape closes without choosing, and leaves the button as it was.
   await geist.focus();
@@ -31,11 +31,11 @@ test("HUI's picker opens as one list, chooses with the keyboard and searches, an
   await hui.keyboard.down("ArrowDown");
   await hui.keyboard.down("Escape");
   await expect(geist).toHaveAttribute("aria-expanded", "false");
-  await expect(screen.getByLabel(/^Interface font: /u)).toBeFocused();
+  await expect(hui.picker(screen, { prefix: "Interface font: " })).toBeFocused();
 
   // The search keeps the rows that match, and says so when none do.
   await hui.open("/settings/appearance");
-  const reopened = screen.getByLabel(/^Interface font: /u);
+  const reopened = hui.picker(screen, { prefix: "Interface font: " });
   await reopened.tap();
   await expect(screen.getByRole("combobox", { name: "Search" })).toBeFocused();
   await hui.type("zzzz");
@@ -44,7 +44,7 @@ test("HUI's picker opens as one list, chooses with the keyboard and searches, an
   await expect(screen.getByTestId("picker-empty", { visible: true })).toHaveCount(0);
 
   // A picker with a typed custom row keeps it in the list beside the rows its query matches.
-  const terminal = screen.getByLabel(/^Terminal font: /u);
+  const terminal = hui.picker(screen, { prefix: "Terminal font: " });
   await terminal.tap();
   await expect(screen.getByRole("combobox", { name: "Search or type a font name" })).toBeFocused();
   await hui.type("Lora");

@@ -49,7 +49,7 @@ test("New group in the toolbar or a group's menu creates a group above OTHER eve
   await newGroup.tap();
   await expect(name).toBeFocused();
   // The dialog asks for the group's New session defaults and its chief in the same step.
-  await expect(dialog.getByLabel(/^Run on/u)).toContainText("Local");
+  await expect(hui.picker(dialog, { prefix: "Run on" })).toContainText("Local");
   await expect(directory).toBeVisible();
   await expect(chiefChoice).not.toBeChecked();
   await name.fill("Research Lab");

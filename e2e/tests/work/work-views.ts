@@ -14,13 +14,14 @@
  * same routes instead of assuming the pane sits beside the chat.
  */
 import { expect, type Locator, type Screen } from "e2e";
+import { pickerTrigger } from "../../fixtures/hui.ts";
 
 /** Resolves once one of the candidates is on screen: the page has drawn the layout it is going to use. */
 export const settle = async (...candidates: Locator[]): Promise<void> => {
   await expect.poll(async () => (await Promise.all(candidates.map((candidate) => candidate.isVisible()))).some(Boolean)).toBe(true);
 };
 
-const panelSelector = (screen: Screen) => screen.getByLabel(/^Active panel/u);
+const panelSelector = (screen: Screen) => pickerTrigger(screen, { prefix: "Active panel" });
 
 /** Opens the named Work view, by the name the + menu and the panel selector both show it under. */
 export const openWork = async (screen: Screen, name: string): Promise<void> => {

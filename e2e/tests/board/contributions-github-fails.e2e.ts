@@ -13,7 +13,7 @@ test("one account gh cannot read is warned about above the charts the other acco
   const contributions = join(gh, "contributions.json");
   await hui.open(`${world.url}/contributions`);
   const total = screen.getByText(/^[\d,]+ commits in the last year$/u);
-  const account = screen.getByLabel(/^Account: /u);
+  const account = hui.picker(screen, { prefix: "Account: " });
   await expect(total).toBeVisible();
   const everyone = await hui.textOf(total);
   // What the one account that will stay readable counts on its own.

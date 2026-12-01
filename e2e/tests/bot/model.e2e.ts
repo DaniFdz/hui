@@ -15,7 +15,7 @@ test("Settings → Model saves the bot's model, thinking level and utility model
   await hui.open(`/bots/${bot.id}`);
   const panel = await panelOverview(screen, "Chooser");
   const before = await stored();
-  await screen.getByLabel(/^Model/u).tap();
+  await hui.picker(screen, { prefix: "Model" }).tap();
   await expect(panel.getByLabel("Settings")).toBeVisible();
   await expect(panel.getByText("Applies from its next turn")).toBeVisible();
 
@@ -27,8 +27,8 @@ test("Settings → Model saves the bot's model, thinking level and utility model
   };
   const modelRow = row("Model");
   const thinkingRow = row("Thinking");
-  await expect(panel.getByLabel(/^Thinking: /u)).toBeVisible();
-  await expect(panel.getByLabel(/^Utility model: /u)).toBeVisible();
+  await expect(hui.picker(panel, { prefix: "Thinking: " })).toBeVisible();
+  await expect(hui.picker(panel, { prefix: "Utility model: " })).toBeVisible();
 
   const save = await hui.intercept("PATCH", new RegExp(`/__hui/bots/${bot.id}$`, "u"));
   await pick("Model", /Opus fixture/u);
@@ -37,18 +37,18 @@ test("Settings → Model saves the bot's model, thinking level and utility model
   await expect(thinkingRow.getByText("Saving…")).toHaveCount(0);
   await save.deliver();
   await expect(modelRow.getByText("Saving…")).toBeHidden();
-  await expect(panel.getByLabel("Model: Opus fixture", { exact: true })).toBeVisible();
+  await expect(hui.picker(panel, "Model: Opus fixture")).toBeVisible();
   await expect.poll(async () => (await stored()).model).toBe(OPUS);
   await expect.poll(async () => (await stored()).thinking).toBe(before.thinking);
 
   await pick("Thinking", /^High$/u);
   await expect.poll(async () => (await stored()).thinking).toBe("high");
-  await expect(panel.getByLabel("Thinking: High", { exact: true })).toBeVisible();
+  await expect(hui.picker(panel, "Thinking: High")).toBeVisible();
   await expect.poll(async () => (await stored()).model).toBe(OPUS);
 
   await pick("Utility model", /Opus fixture/u);
   await expect.poll(async () => (await stored()).memoryModel).toBe(OPUS);
-  await expect(panel.getByLabel("Utility model: Opus fixture", { exact: true })).toBeVisible();
+  await expect(hui.picker(panel, "Utility model: Opus fixture")).toBeVisible();
   await expect.poll(async () => (await stored()).model).toBe(OPUS);
 
   await pick("Thinking", /Gateway default/u);
@@ -58,7 +58,7 @@ test("Settings → Model saves the bot's model, thinking level and utility model
   await expect.poll(async () => (await stored()).memoryModel).toBe(OPUS);
 
   await screen.getByRole("button", "Back to Chooser").tap();
-  const modelSetup = screen.getByLabel(/^Model /u);
+  const modelSetup = hui.picker(screen, { prefix: "Model " });
   await expect(modelSetup).toHaveText(/Gateway default/u);
   await expect(modelSetup).toBeFocused();
 });

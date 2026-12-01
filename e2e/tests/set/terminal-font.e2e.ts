@@ -60,7 +60,7 @@ test("another Terminal font reaches a terminal that is already open: the same sh
   const list = await picker("JetBrains Mono");
   await hui.scrollTo(page, list.getByText("FiraCode Nerd Font Mono", { exact: true }));
   await list.getByText("FiraCode Nerd Font Mono", { exact: true }).tap();
-  await expect(screen.getByLabel("Terminal font: FiraCode Nerd Font Mono", { exact: true })).toBeVisible();
+  await expect(hui.picker(screen, "Terminal font: FiraCode Nerd Font Mono")).toBeVisible();
   await expect.poll(async () => (await hui.storedAppearance())?.fontTerminal).toBe("FiraCode Nerd Font Mono");
   expect((await hui.api<Record<string, unknown>>("GET", "/__hui/settings")).fontTerminal).toBeUndefined();
 

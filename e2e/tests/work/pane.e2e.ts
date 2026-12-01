@@ -150,7 +150,7 @@ test("closing the last view collapses the pane, restores a maximized pane and re
   await screen.getByRole("button", "Hide Work pane").tap();
 
   await hui.phoneScreen();
-  const selector = screen.getByLabel(/^Active panel/u);
+  const selector = hui.picker(screen, { prefix: "Active panel" });
   await selector.tap();
   await screen.getByText("New terminal").first().tap();
   await expect(screen.getByRole("button", "Back to chat")).toBeVisible();
@@ -168,7 +168,7 @@ test("maximizing fills the content area with the panel selector above it and kee
   const pane = screen.getByLabel("Work pane");
   const message = screen.getByLabel("Message");
   const transcript = screen.getByTestId("transcript");
-  const selector = screen.getByLabel(/^Active panel/u);
+  const selector = hui.picker(screen, { prefix: "Active panel" });
 
   await hui.wideScreen();
   await hui.open(`/sessions/${session.id}`);
@@ -210,7 +210,7 @@ test("on a narrow screen the Active panel selector lists the chat, the open view
   const session = await hui.createSession({ title: "The narrow panel selector" });
   const pane = screen.getByLabel("Work pane");
   const message = screen.getByLabel("Message");
-  const selector = screen.getByLabel(/^Active panel/u);
+  const selector = hui.picker(screen, { prefix: "Active panel" });
   // The chooser's own list, so what else the screen says "Open" or "Work" about is not counted as one of its options.
   const chooser = () => screen.getByRole("listbox");
   const settings = await hui.api<Record<string, unknown>>("GET", "/__hui/settings");

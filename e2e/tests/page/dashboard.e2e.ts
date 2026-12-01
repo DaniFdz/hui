@@ -291,7 +291,7 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   const groups = screen.getByRole("listbox", "Group");
   const statuses = screen.getByRole("listbox", "Status");
   const workers = screen.getByRole("listbox", "Worker");
-  await filters.getByLabel("Stage: Every stage", { exact: true }).tap();
+  await hui.picker(filters, "Stage: Every stage").tap();
   await stages.getByText("Testing (0)", { exact: true }).tap();
   await expect(count).toContainText("0 of 2 sessions");
   await expect(screen.getByTestId("dashboard-empty")).toContainText("No sessions match these filters.");
@@ -300,7 +300,7 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   await expect(search).toHaveValue("");
 
   // A group choice counts the sessions it would show and leaves the rest of the queue out.
-  await filters.getByLabel("Group: All groups", { exact: true }).tap();
+  await hui.picker(filters, "Group: All groups").tap();
   await groups.getByText("ATLAS (1)", { exact: true }).tap();
   await expect(count).toContainText("1 of 2 sessions");
   await expect(row(screen, "Alpha queue")).toBeVisible();
@@ -308,18 +308,18 @@ test("the filters narrow every lane together, the counts follow them, and a relo
 
   // Another picker's choices are counted under the filters that are on, so a pick draws the rows it names. Alpha is
   // the only session left under ATLAS and it runs, so Status reads Running (1) and Idle (0).
-  await filters.getByLabel("Status: All statuses", { exact: true }).tap();
+  await hui.picker(filters, "Status: All statuses").tap();
   await expect(statuses.getByText("Running (1)", { exact: true })).toBeVisible();
   await expect(statuses.getByText("Idle (0)", { exact: true })).toBeVisible();
   // Tapping the picker's own trigger closes it without choosing, and the filter it was counted under stays on.
-  await filters.getByLabel("Status: All statuses", { exact: true }).tap();
+  await hui.picker(filters, "Status: All statuses").tap();
   await expect(statuses).toBeHidden();
   await expect(count).toContainText("1 of 2 sessions");
   await filters.getByRole("button", "Clear", { exact: true }).tap();
   await expect(count).toContainText("2 of 2 sessions");
 
   // Status narrows to the sessions in flight, and every choice stays on the page it was made on.
-  await filters.getByLabel("Status: All statuses", { exact: true }).tap();
+  await hui.picker(filters, "Status: All statuses").tap();
   await statuses.getByText("Running (1)", { exact: true }).tap();
   await expect(count).toContainText("1 of 2 sessions");
   await expect(lane(screen, "parked")).toHaveCount(0);
@@ -336,8 +336,8 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   // A reload clears them, and the worker choice counts this machine's sessions.
   await hui.reload();
   await expect(count).toContainText("2 of 2 sessions");
-  await expect(filters.getByLabel("Status: All statuses", { exact: true })).toBeVisible();
-  await filters.getByLabel("Worker: Every machine", { exact: true }).tap();
+  await expect(hui.picker(filters, "Status: All statuses")).toBeVisible();
+  await hui.picker(filters, "Worker: Every machine").tap();
   await workers.getByText("This gateway (2)", { exact: true }).tap();
   await expect(count).toContainText("2 of 2 sessions");
   await hui.provider.release();

@@ -52,7 +52,7 @@ test("Add org offers pup's sites with the default preselected, refuses an org al
 
   // The dialog preselects the default site, lists the other public ones, and adds a required Host for Other host….
   let dialog = await addOrg(screen, page, "");
-  const site = dialog.getByLabel(/^Site: /u);
+  const site = hui.picker(dialog, { prefix: "Site: " });
   await expect(site).toHaveAttribute("aria-label", `Site: ${SITE} (default)`);
   await site.tap();
   await expect(dialog.getByRole("option", { name: `${SITE} (default)`, exact: true })).toHaveAttribute("aria-selected", "true");

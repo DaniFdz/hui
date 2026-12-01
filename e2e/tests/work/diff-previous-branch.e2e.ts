@@ -22,7 +22,7 @@ test("Against the previous branch names the branch it found and how, lists the a
 
   await hui.open(`/sessions/${session.id}`);
   await openWork(screen, "Diff");
-  const compare = screen.getByLabel(/^Compare:/u);
+  const compare = hui.picker(screen, { prefix: "Compare:" });
   const changed = screen.getByLabel("Changed files");
 
   // The comparison names the branch it found and how it found it.
@@ -46,7 +46,7 @@ test("Against the previous branch names the branch it found and how, lists the a
   await expect(screen.getByText(/→ stack\/topic \+ working tree/u)).toBeVisible();
 
   // The picker is searchable and lists the ancestors first, each with how far behind HEAD it is.
-  const branchPicker = screen.getByLabel(/^Previous branch:/u);
+  const branchPicker = hui.picker(screen, { prefix: "Previous branch:" });
   await branchPicker.tap();
   const branches = screen.getByRole("listbox", "Previous branch").getByRole("option");
   const find = screen.getByRole("combobox", "Find a branch");

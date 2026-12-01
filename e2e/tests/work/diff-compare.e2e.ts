@@ -22,7 +22,7 @@ test("Compare offers Last commit with its sha and subject and the default branch
 
   await hui.open(`/sessions/${session.id}`);
   await openWork(screen, "Diff");
-  const compare = screen.getByLabel(/^Compare:/u);
+  const compare = hui.picker(screen, { prefix: "Compare:" });
   await compare.tap();
 
   // The menu names each comparison, and Last commit carries its sha and subject.

@@ -21,7 +21,7 @@ test("New group saves a group's machine, project and Git defaults with its Chief
   const dialog = screen.getByRole("dialog", { name: "New group" });
   const directory = dialog.getByRole("combobox", "Working directory");
   const chiefChoice = dialog.getByRole("checkbox", { name: /^Create a Chief of Staff/u });
-  const runOn = dialog.getByLabel(/^Run on/u);
+  const runOn = hui.picker(dialog, { prefix: "Run on" });
   await expect(directory).toBeVisible();
   await expect(chiefChoice).not.toBeChecked();
   await runOn.tap();
@@ -45,12 +45,12 @@ test("New group saves a group's machine, project and Git defaults with its Chief
   // The suggestion list the field opens would cover the choices below it: leaving the field closes it.
   await dialog.getByText("New group", { exact: true }).tap();
   await expect(directory).toHaveAttribute("aria-expanded", "false");
-  await dialog.getByLabel(/^Environment: /u).tap();
+  await hui.picker(dialog, { prefix: "Environment: " }).tap();
   await screen.getByLabel("Environment", { exact: true }).getByText("New worktree").tap();
-  await expect(dialog.getByLabel("Environment: New worktree · Start each session in an isolated Git worktree.", { exact: true })).toBeVisible();
-  await dialog.getByLabel(/^Base branch: /u).tap();
+  await expect(hui.picker(dialog, "Environment: New worktree · Start each session in an isolated Git worktree.")).toBeVisible();
+  await hui.picker(dialog, { prefix: "Base branch: " }).tap();
   await screen.getByLabel("Base branch", { exact: true }).getByText("release/1.0").tap();
-  await expect(dialog.getByLabel("Base branch: release/1.0", { exact: true })).toBeVisible();
+  await expect(hui.picker(dialog, "Base branch: release/1.0")).toBeVisible();
   await dialog.getByRole("button", "Create group").tap();
   await expect(dialog).toBeHidden();
   // The group holds the machine, directory and Git choices the dialog collected, and no session of its own.

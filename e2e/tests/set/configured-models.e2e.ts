@@ -8,7 +8,7 @@ test("the New Session model picker offers only the configured models", { tags: [
   const pi = await hui.api<Pi>("GET", "/__hui/pi");
 
   await hui.open("/");
-  await screen.getByLabel(/^Model: /u).first().tap();
+  await hui.picker(screen, { prefix: "Model: " }).first().tap();
   for (const model of pi.model.catalog) await expect(screen.getByText(model.name, { exact: true }).first()).toBeVisible();
   await expect(screen.getByText("Not a configured model", { exact: true })).toHaveCount(0);
 });
