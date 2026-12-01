@@ -201,6 +201,38 @@ test("a text field is .settings-input with its accessible name and its value", (
   assert.match(input, /maxlength="60"/u);
 });
 
+test("a date, a date and time, and a time are HUI's controls, each with the granularity it names", () => {
+  const date = text(renderSettingsInput({ label: "Start", name: "start", type: "date", value: "2024-01-31", min: "2024-01-01" }));
+  assert.match(date, /^<hui-date-field[\s\S]*class="settings-input"/u, "the page's `.settings-input` is the host's box");
+  assert.match(date, /granularity="day"/u);
+  assert.match(date, /name="start"/u, "the form submits under the name the page asked for");
+  assert.match(date, /\.value="2024-01-31"/u);
+  assert.match(date, /min="2024-01-01"/u);
+  assert.match(date, /label="Start"/u);
+  assert.doesNotMatch(date, /<input/u, "the browser's own field is the control's fallback, never the page's markup");
+
+  const minute = text(renderSettingsInput({ label: "Run once at", name: "at", type: "datetime-local", value: "2024-01-31T09:30" }));
+  assert.match(minute, /^<hui-date-field/u);
+  assert.match(minute, /granularity="minute"/u);
+  assert.match(minute, /name="at"/u);
+
+  const time = text(renderSettingsInput({ label: "Daily time", name: "dailyTime", type: "time", value: "08:00" }));
+  assert.match(time, /^<hui-time-field[\s\S]*class="settings-input"/u);
+  assert.match(time, /name="dailyTime"/u);
+  assert.match(time, /\.value="08:00"/u);
+  assert.doesNotMatch(time, /<input/u);
+});
+
+test("every other type stays the native field, with the attributes a text field takes", () => {
+  // A number field is the browser's own: the state of every type the control layer does not own.
+  const number = text(renderSettingsInput({ label: "Timeout", name: "timeout", type: "number", value: "900", min: 10, max: 86_400, step: 1 }));
+  assert.match(number, /^<input[\s\S]*type="number"/u);
+  assert.match(number, /name="timeout"/u);
+  assert.match(number, /min="10"/u);
+  assert.match(number, /max="86400"/u);
+  assert.match(number, /\.value="900"/u);
+});
+
 test("a multi-line field is the same control, taller", () => {
   const textarea = text(renderSettingsTextarea({ label: "Prompt", name: "prompt", value: "Review", rows: 4 }));
   assert.match(textarea, /^<textarea[\s\S]*class="settings-input"/u);

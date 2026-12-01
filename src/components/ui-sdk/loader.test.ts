@@ -3,12 +3,12 @@
  * entry on a page above it is downloaded once however many controls ask, and a download that fails is not remembered
  * forever.
  *
- * Nothing here mocks a module. The loader's two entries are element definitions that need a DOM, so a test puts its own
- * counting function in an entry's place through the loader's exported `ENTRIES` record and lets `loadDatePicker()` and
- * `loadSlider()` run their real path: the floor check, then the entry table read at the moment a control upgrades. That
- * is the seam both properties are proven at, and it needs no mocked specifier — the bare `@ui-sdk/web/<entry>` ones are
- * exactly what a Node test cannot depend on, since a factory registered for one may simply not be the one a dynamic
- * `import()` of it resolves.
+ * Nothing here mocks a module. The loader's entries are element definitions that need a DOM, so a test puts its own
+ * counting function in an entry's place through the loader's exported `ENTRIES` record and lets the real loader functions
+ * run their real path: the floor check, then the entry table read at the moment a control upgrades. That is the seam the
+ * properties are proven at, and it needs no mocked specifier — the bare `@ui-sdk/web/<entry>` ones are exactly what a
+ * Node test cannot depend on, since a factory registered for one may simply not be the one a dynamic `import()` of it
+ * resolves.
  *
  * The floor itself is never stubbed in the first test: Node answers false by itself, so it runs exactly the check a
  * browser runs, and the substitute's call count proves nothing was downloaded below it. The second test stands above
@@ -23,8 +23,21 @@
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vitest";
 
-import { ENTRIES, loadDatePicker, loadSlider, pendingDownloads, shareDownload, type UiSdkEntry } from "./loader.ts";
+import { ENTRIES, loadColorPicker, loadDateInput, loadDatePicker, loadSlider, loadTimeInput, pendingDownloads, shareDownload, type UiSdkEntry } from "./loader.ts";
 import { supportsUiSdkControls } from "./support.ts";
+
+/**
+ * Every entry the loader offers, with the loader that downloads it. The date and time inputs share one module but not one
+ * registration, so they are two entries: a page that only draws a date never downloads the time input's definitions.
+ */
+const LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[] = [
+  ["date-input", loadDateInput],
+  ["date-picker", loadDatePicker],
+  ["time-input", loadTimeInput],
+  ["color-picker", loadColorPicker],
+  ["slider", loadSlider],
+];
+const ENTRIES_NAMED = LOADERS.map(([entry]) => entry);
 
 /** The entries as the loader defines them, read before any test replaces one. */
 const shipped: Record<UiSdkEntry, () => Promise<unknown>> = { ...ENTRIES };
@@ -71,8 +84,8 @@ test("a browser below the floor downloads no entry, and its controls resolve wit
   // The real check, never a stub of it: Node has no form-associated custom elements, so this is the answer every page
   // below the floor gets, and the loader's below-floor path is the one that runs.
   assert.equal(supportsUiSdkControls(), false, "Node is below the floor by itself");
-  substitute("date-picker", "slider");
-  assert.deepEqual(await Promise.all([loadDatePicker(), loadSlider()]), [undefined, undefined]);
+  substitute(...ENTRIES_NAMED);
+  assert.deepEqual(await Promise.all(LOADERS.map(([, load]) => load())), ENTRIES_NAMED.map(() => undefined));
   // Resolving is not enough: an entry downloaded here would be ~200 kB every page below the floor still pays for.
   assert.deepEqual(calls, [], "no entry was downloaded below the floor");
 });
@@ -81,17 +94,24 @@ test("two controls that upgrade together share one download, per entry", async (
   aboveTheFloor();
   // The stubs are only worth anything if the real check agrees with them, which is what puts this test above the floor.
   assert.equal(supportsUiSdkControls(), true, "the real floor check answers true above the stubs");
-  substitute("date-picker", "slider");
+  substitute(...ENTRIES_NAMED);
 
-  const slider = loadSlider();
-  assert.equal(loadSlider(), slider, "the second caller waits on the first caller's download");
-  const picker = loadDatePicker();
-  assert.equal(loadDatePicker(), picker, "the second picker waits on the first picker's download");
-  assert.notEqual(slider, picker, "each entry has its own download");
-  assert.deepEqual(await slider, { entry: "slider" }, "the caller gets what the entry's download returned");
-  assert.deepEqual(await picker, { entry: "date-picker" }, "the picker gets its own entry's download");
-  // One call per entry for two callers each: a loader that started its own download per caller would show four here.
-  assert.deepEqual(calls.toSorted(), ["date-picker", "slider"], "one download per entry, never one per caller");
+  const downloads: unknown[] = [];
+  for (const [entry, load] of LOADERS) {
+    const first = load();
+    assert.equal(load(), first, `${entry}: the second caller waits on the first caller's download`);
+    assert.deepEqual(await first, { entry }, `the ${entry} caller gets what the entry's download returned`);
+    downloads.push(first);
+  }
+  // One call per entry for two callers each: a loader that started its own download per caller would show ten here.
+  assert.deepEqual(calls.toSorted(), [...ENTRIES_NAMED].sort(), "one download per entry, never one per caller");
+  // A date input and a time input are two entries even though the library ships them in one module: a page that only
+  // draws a date must not register the time input.
+  assert.equal(new Set(downloads).size, ENTRIES_NAMED.length, "each entry has its own download");
+});
+
+test("the registry covers every entry HUI draws, and no other", () => {
+  assert.deepEqual(Object.keys(ENTRIES).toSorted(), [...ENTRIES_NAMED].sort(), "every control's entry is in the registry, and every entry in the registry belongs to a control");
 });
 
 test("a failed download is forgotten, so the next control asks again", async () => {

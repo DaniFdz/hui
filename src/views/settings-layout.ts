@@ -11,6 +11,9 @@ import { html, nothing, type TemplateResult } from "lit";
 import { Directive, PartType, directive, type ElementPart, type PartInfo } from "lit/directive.js";
 import { renderPicker, type PickerParams } from "./settings-picker.ts";
 import { renderSettingsToggle } from "./settings-toggle.ts";
+// Registered here, because this helper is the only module that draws them.
+import "../components/ui-sdk/date-field.ts";
+import "../components/ui-sdk/time-field.ts";
 
 /** The tones the pinned sheets give a status dot; `muted` and `idle` are the base dot, so they add no class. */
 export type SettingsTone = "ok" | "warn" | "danger" | "accent" | "muted" | "idle";
@@ -325,6 +328,48 @@ export type SettingsInputArgs = {
 
 /** A text field: `.settings-input`, one height, one focus ring. */
 export function renderSettingsInput(args: SettingsInputArgs): TemplateResult {
+  // A date and a time are HUI's own controls, not the browser's: the host is the box the page laid out, and the field
+  // inside it is the SDK's once it has loaded and the browser's own until then (src/components/ui-sdk/date-field.ts and
+  // time-field.ts). Every other type stays the native input below.
+  if (args.type === "date" || args.type === "datetime-local") {
+    return html`<hui-date-field
+      class="${classes("settings-input", args.className)}"
+      label="${args.label}"
+      .value="${args.value ?? ""}"
+      name="${args.name ?? nothing}"
+      granularity="${args.type === "date" ? "day" : "minute"}"
+      min="${args.min ?? nothing}"
+      max="${args.max ?? nothing}"
+      step="${args.step ?? nothing}"
+      ?disabled="${args.disabled ?? false}"
+      ?required="${args.required ?? false}"
+      id="${args.id ?? nothing}"
+      ${spread(args.data ?? {})}
+      @input="${(event: Event) => args.onInput?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
+      @change="${(event: Event) => args.onChange?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
+      @keydown="${(event: KeyboardEvent) => args.onKeyDown?.(event)}"
+      @focusout="${(event: FocusEvent) => args.onBlur?.(event)}"
+    ></hui-date-field>`;
+  }
+  if (args.type === "time") {
+    return html`<hui-time-field
+      class="${classes("settings-input", args.className)}"
+      label="${args.label}"
+      .value="${args.value ?? ""}"
+      name="${args.name ?? nothing}"
+      min="${args.min ?? nothing}"
+      max="${args.max ?? nothing}"
+      step="${args.step ?? nothing}"
+      ?disabled="${args.disabled ?? false}"
+      ?required="${args.required ?? false}"
+      id="${args.id ?? nothing}"
+      ${spread(args.data ?? {})}
+      @input="${(event: Event) => args.onInput?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
+      @change="${(event: Event) => args.onChange?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
+      @keydown="${(event: KeyboardEvent) => args.onKeyDown?.(event)}"
+      @focusout="${(event: FocusEvent) => args.onBlur?.(event)}"
+    ></hui-time-field>`;
+  }
   return html`<input
     class="${classes("settings-input", args.className)}"
     type="${args.type ?? "text"}"
