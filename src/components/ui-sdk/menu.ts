@@ -652,7 +652,9 @@ export class HuiMenuItem extends LitElement {
       if (!names.includes(name)) surface.removeAttribute(name);
     }
     for (const [name, value] of mirrored.attributes) surface.setAttribute(name, value);
-    this.toggleAttribute("aria-disabled", mirrored.disabled);
+    // `aria-disabled` is a word, not a boolean attribute: an empty one says nothing.
+    if (mirrored.disabled) this.setAttribute("aria-disabled", "true");
+    else this.removeAttribute("aria-disabled");
     if (!row.trigger) row.root.checked = mirrored.checked;
     inner.names = names;
     this.#fill(row, kind, panels);
