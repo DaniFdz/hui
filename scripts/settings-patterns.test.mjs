@@ -8,8 +8,8 @@
  * `src/components/settings/` (recursively) and the list filter those pages render are scanned, so a new module is
  * covered without anyone remembering to add it. An exclusion is a file that renders Settings markup but is not a
  * Settings page, and it carries its reason here; a stale exclusion (a path that no longer exists) fails, so the list
- * cannot rot. The two native `<select>`s the control-layer migration owns are exempted per line, for the native-select
- * rule only, and an exemption that no longer finds its control fails. There are no silent skips.
+ * cannot rot. A control the control-layer migration still owns is exempted per line, for the native-select rule only,
+ * and an exemption that no longer finds its control fails. There are no silent skips.
  */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -53,12 +53,10 @@ const CARD_REASON = /\bcard:\s*"none",?\s*\n?\s*reason:\s*("[^"]*"|`[^`]*`)/u;
 /**
  * Native controls the control-layer migration (`@ui-sdk/web` behaviors, its own PR) replaces after this one. An entry
  * names the file and the one rule it exempts on that line, so every other rule still applies to it, and an entry that
- * no longer finds its control fails.
+ * no longer finds its control fails. Empty since P2 moved the last two Settings selects to `hui-select-picker`; the
+ * seam stays for the surfaces the later phases still own.
  */
-const CONTROL_LAYER = new Map([
-  ["src/components/settings/datadog.ts", { line: /<select\b/u, rules: [NATIVE_SELECT, LAYOUT_CLASS, LAYOUT_LITERAL], reason: "the Datadog site select keeps its own class until the control-layer migration (@ui-sdk/web) replaces it in its own PR" }],
-  ["src/components/settings/tools.ts", { line: /<select\b/u, rules: [NATIVE_SELECT], reason: "the Tools session select moves to the control layer (@ui-sdk/web) in its own PR" }],
-]);
+const CONTROL_LAYER = new Map();
 
 async function sources(directory) {
   const found = [];

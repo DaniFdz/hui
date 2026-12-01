@@ -10,6 +10,7 @@ import type { BotView } from "../api/schema/bots.ts";
 import { icons } from "../lib/icons.ts";
 import { BOT_TRIGGER_LIMITS, botTriggerFilterSummary, cooldownLabel, TriggerFormError, triggerFormInput, type BotTriggersActions, type BotTriggersState, type RevealedHook } from "../lib/bots/triggers.ts";
 import { renderSettingsToggle } from "./settings-toggle.ts";
+import { renderPicker } from "./settings-picker.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 
 loadViewAssets(() => import("../styles/bot-triggers.css"));
@@ -149,7 +150,13 @@ function renderForm(props: BotTriggersProps, open: boolean) {
         <legend class="bot-field__label">Only events where (optional)</legend>
         <div class="bot-trigger-form__match">
           <input class="settings-input" name="matchField" type="text" placeholder="fields.channel" aria-label="Event field" autocomplete="off" spellcheck="false" />
-          <select class="settings-input" name="matchOp" aria-label="Comparison"><option value="equals" selected>equals</option><option value="contains">contains</option></select>
+          ${renderPicker({
+            label: "Comparison",
+            name: "matchOp",
+            value: "equals",
+            showOptionTooltips: false,
+            options: [{ value: "equals", label: "equals" }, { value: "contains", label: "contains" }],
+          })}
           <input class="settings-input" name="matchValue" type="text" placeholder="C0123ABCD" aria-label="Value" autocomplete="off" />
         </div>
       </fieldset>
@@ -161,9 +168,13 @@ function renderForm(props: BotTriggersProps, open: boolean) {
       <label class="bot-field"><span class="bot-field__label">Prompt</span>
         <textarea class="settings-input" name="prompt" rows="2" maxlength=${BOT_TRIGGER_LIMITS.prompt} placeholder=${`What should ${name} do when it fires?`}></textarea></label>
       <label class="bot-field bot-trigger-form__cooldown"><span class="bot-field__label">Cooldown</span>
-        <select class="settings-input" name="cooldown">
-          ${COOLDOWN_CHOICES.map((seconds) => html`<option value=${String(seconds)} ?selected=${seconds === BOT_TRIGGER_LIMITS.cooldownDefault}>${seconds ? cooldownLabel(seconds) : "None"}</option>`)}
-        </select></label>
+        ${renderPicker({
+          label: "Cooldown",
+          name: "cooldown",
+          value: String(BOT_TRIGGER_LIMITS.cooldownDefault),
+          showOptionTooltips: false,
+          options: COOLDOWN_CHOICES.map((seconds) => ({ value: String(seconds), label: seconds ? cooldownLabel(seconds) : "None" })),
+        })}</label>
       <p class="bot-field__hint">Events within the cooldown of the last delivery arrive together, as one message. ${name} takes at most ${BOT_TRIGGER_LIMITS.perHour} trigger deliveries an hour; more wait.</p>
       ${state.formError ? html`<p class="bot-field__error" role="alert">${state.formError}</p>` : nothing}
       <div class="bot-trigger-form__actions"><button type="submit" class="btn primary btn--sm" ?disabled=${state.pending}>Add trigger</button></div>

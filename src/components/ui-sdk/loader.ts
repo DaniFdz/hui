@@ -16,7 +16,7 @@
 import { supportsUiSdkControls } from "./support.ts";
 
 /** Every entry HUI may register, named after the loader that loads it. */
-export type UiSdkEntry = "date-input" | "date-picker" | "time-input" | "color-picker" | "slider";
+export type UiSdkEntry = "date-input" | "date-picker" | "time-input" | "color-picker" | "slider" | "select";
 
 /**
  * The registry of the entries: each is a function of no arguments that downloads it.
@@ -31,6 +31,7 @@ export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
   "time-input": () => import("@ui-sdk/web/time-input"),
   "color-picker": () => import("@ui-sdk/web/color-picker"),
   slider: () => import("@ui-sdk/web/slider"),
+  select: () => import("@ui-sdk/web/select"),
 };
 
 /**
@@ -96,4 +97,9 @@ export function loadTimeInput(): Promise<unknown> {
 /** Registers `<ui-color-picker>` and the parts HUI draws: the area, the hue slider and the text input. */
 export function loadColorPicker(): Promise<unknown> {
   return start("color-picker");
+}
+
+/** Registers `<ui-select>` and the parts HUI draws: the trigger, the value, the content, the list and the items. */
+export function loadSelect(): Promise<unknown> {
+  return start("select");
 }

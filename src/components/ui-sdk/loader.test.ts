@@ -23,7 +23,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vitest";
 
-import { ENTRIES, loadColorPicker, loadDateInput, loadDatePicker, loadSlider, loadTimeInput, pendingDownloads, shareDownload, type UiSdkEntry } from "./loader.ts";
+import { ENTRIES, loadColorPicker, loadDateInput, loadDatePicker, loadSelect, loadSlider, loadTimeInput, pendingDownloads, shareDownload, type UiSdkEntry } from "./loader.ts";
 import { supportsUiSdkControls } from "./support.ts";
 
 /**
@@ -36,6 +36,7 @@ const LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[] = [
   ["time-input", loadTimeInput],
   ["color-picker", loadColorPicker],
   ["slider", loadSlider],
+  ["select", loadSelect],
 ];
 const ENTRIES_NAMED = LOADERS.map(([entry]) => entry);
 
