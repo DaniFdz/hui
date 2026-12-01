@@ -53,7 +53,7 @@ test("the pane shortcut hides and shows the Work pane from the composer, a termi
 
   await pane.getByRole("tab", "Files").tap();
   const editor = screen.getByLabel(/Contents of .*notes\.txt$/u);
-  await screen.getByLabel("Files navigator").getByRole("button", "notes.txt").tap();
+  await screen.getByRole("complementary", "Files navigator").getByRole("button", "notes.txt").tap();
   await expect(editor).toBeVisible();
   await editor.tap();
   await expect(editor).toBeFocused();
@@ -117,7 +117,7 @@ const openWork = async (hui: Hui, screen: Screen, title: string) => {
 /** The Files editor of `notes.txt`, opened from a navigator row. */
 const openNotes = async (screen: Screen) => {
   await launch(screen, "Files");
-  await screen.getByLabel("Files navigator").getByRole("button", "notes.txt").tap();
+  await screen.getByRole("complementary", "Files navigator").getByRole("button", "notes.txt").tap();
   const editor = screen.getByLabel(/Contents of .*notes\.txt$/u);
   await editor.tap();
   await expect(editor).toHaveText("one");
@@ -192,7 +192,7 @@ test("the files shortcut adds a Files tab from the composer, a terminal and the 
   await expect(pane.getByRole("tab", "Files")).toHaveCount(2);
   await expect(pane.getByRole("tab", "Files").last()).toHaveAttribute("aria-selected", "true");
 
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   await navigator.getByRole("button", "notes.txt").tap();
   const editor = screen.getByLabel(/Contents of .*notes\.txt$/u);
   await editor.tap();

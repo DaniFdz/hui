@@ -11,7 +11,7 @@ import { openWork } from "./work-views.ts";
 test("Upload files writes them into the folder, and an existing file is replaced only after Replace", { tags: ["WORK-054"], platforms: ["web"] }, async ({ screen, hui }) => {
   const repository = await hui.repository();
   const session = await hui.createSession({ title: "Upload files", cwd: repository.path });
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   await hui.open(`/sessions/${session.id}`);
   await openWork(screen, "Files");
   await expect(navigator.getByRole("button", "Upload files")).toBeVisible();
@@ -33,7 +33,7 @@ test("Upload files writes them into the folder, and an existing file is replaced
 test("an upload shows its progress and Cancel upload leaves the folder unchanged", { tags: ["WORK-082"], platforms: ["web"] }, async ({ app, screen, hui }) => {
   const repository = await hui.repository();
   const session = await hui.createSession({ title: "Cancel an upload", cwd: repository.path });
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   await hui.open(`/sessions/${session.id}`);
   await openWork(screen, "Files");
   await expect(navigator.getByRole("button", "Upload files")).toBeVisible();

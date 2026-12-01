@@ -10,7 +10,7 @@ test("on a narrow screen the editor takes the full width at 16 px and the naviga
   const repository = await hui.repository();
   await writeFile(join(repository.path, "notes.txt"), "first\nsecond\n");
   const session = await hui.createSession({ title: "Narrow files", cwd: repository.path });
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   const editor = screen.getByLabel(/Contents of .*notes\.txt/u);
   const section = screen.getByLabel(/^Editor for .*notes\.txt/u);
   // Two controls are named for closing the drawer: its own close button in the navigator, then the backdrop behind it.

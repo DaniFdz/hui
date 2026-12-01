@@ -16,7 +16,7 @@ test("unsaved text shows in every Files view of its file and survives closing th
   const session = await hui.createSession({ title: "Keep unsaved text", cwd: repository.path });
   const pane = screen.getByLabel("Work pane");
   const view = (title: string) => screen.getByRole("tabpanel", title);
-  const navigator = (title: string) => view(title).getByLabel("Files navigator");
+  const navigator = (title: string) => view(title).getByRole("complementary", "Files navigator");
   const editor = () => view("keep.txt").getByLabel(/Contents of .*keep\.txt/u);
   /** Adds a Files view from the launcher and answers the panel it shows under its own empty name. */
   const addView = async () => {

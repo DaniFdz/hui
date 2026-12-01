@@ -18,7 +18,9 @@ import { pickerTrigger } from "../../fixtures/hui.ts";
 
 /** Resolves once one of the candidates is on screen: the page has drawn the layout it is going to use. */
 export const settle = async (...candidates: Locator[]): Promise<void> => {
-  await expect.poll(async () => (await Promise.all(candidates.map((candidate) => candidate.isVisible()))).some(Boolean)).toBe(true);
+  // One candidate can name more than one node while a drawer closes (the panel behind it and its own close button): the
+  // question is whether that part of the screen is drawn, not whether its name is unique at every frame.
+  await expect.poll(async () => (await Promise.all(candidates.map((candidate) => candidate.first().isVisible()))).some(Boolean)).toBe(true);
 };
 
 const panelSelector = (screen: Screen) => pickerTrigger(screen, { prefix: "Active panel" });
@@ -77,7 +79,7 @@ export const hideWork = async (screen: Screen): Promise<void> => {
  * (WORK-056). Both widths show the same Show files / Hide files control, so a test reaches a file the same way.
  */
 export const showFiles = async (screen: Screen): Promise<void> => {
-  const navigator = screen.getByLabel("Files navigator");
+  const navigator = screen.getByRole("complementary", "Files navigator");
   await settle(navigator, screen.getByRole("button", "Show files"), screen.getByRole("button", "Hide files"));
   if (await navigator.isVisible()) return;
   await screen.getByRole("button", "Show files").tap();
