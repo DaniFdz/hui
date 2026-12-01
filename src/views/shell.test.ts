@@ -448,8 +448,8 @@ test("session rows show state-colored pull request links that open GitHub", () =
   assert.doesNotMatch(source, /session-pr-badges__more|data-touch-more/);
   assert.match(styles, /\.session-pr-badges \{[\s\S]*?flex-direction: row-reverse;[\s\S]*?max-width: calc\(var\(--pr-badge-size\) \* 1\.5 \+ var\(--pr-badge-gap\)\);[\s\S]*?overflow-x: auto;/);
   assert.match(styles, /\.session-pr-badges\[data-more-before\] \{\s*mask-image: linear-gradient\(to right, var\(--pr-strip-dim\)/);
-  assert.match(styles, /:has\(> \.sidebar-recent-session__link:is\(:hover, :focus-visible\)\) > \.session-pr-badges \{\s*max-width: var\(--pr-badge-size\);/);
-  assert.match(styles, /> \.session-pr-badges:is\(:hover, :focus-within\) \{[^}]*?max-width: max\([^;]*?calc\(\(100% - var\(--session-row-actions-reserve, 52px\) - var\(--session-title-overhead\)\) \/ 2\)/);
+  assert.match(styles, /:has\(\.sidebar-recent-session__link:is\(:hover, :focus-visible\)\) \.session-pr-badges \{\s*max-width: var\(--pr-badge-size\);/);
+  assert.match(styles, /\.session-pr-badges:is\(:hover, :focus-within\) \{[^}]*?max-width: max\([^;]*?calc\(\(100% - var\(--session-row-actions-reserve, 52px\) - var\(--session-title-overhead\)\) \/ 2\)/);
   assert.doesNotMatch(styles, /:has\(> \.session-pr-badges:is\(:hover, :focus-within\)\) > \.sidebar-recent-session__link/);
   assert.match(styles, /\.session-pr-badge\[data-state="open"\] \{ --session-pr-color: var\(--ok\); \}/);
   assert.match(styles, /\.session-pr-badge\[data-state="merged"\] \{ --session-pr-color: var\(--pr-merged\); \}/);
@@ -460,7 +460,7 @@ test("the persistent draft pencil reserves its slot beside pull request marks", 
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   const styles = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
   assert.match(source, /\$\{hasDraft \? "sidebar-recent-session--has-draft" : ""\}/);
-  assert.match(styles, /\.sidebar-recent-session--has-draft > \.session-pr-badges \{ margin-right: var\(--session-row-draft-reserve\); \}/);
+  assert.match(styles, /\.sidebar-recent-session--has-draft \.session-pr-badges \{ margin-right: var\(--session-row-draft-reserve\); \}/);
 });
 
 test("session links preserve original single-line anatomy and real navigation targets", () => {

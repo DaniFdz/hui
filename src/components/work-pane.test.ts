@@ -53,9 +53,12 @@ test("a tab closes and drags through the pane's own handlers, and a picked tab i
 test("the views are the library's panels: kept mounted, inert behind the active one and named by the strip's root", () => {
   assert.match(renderSession, /<ui-tabs-panel class="work-pane__view \$\{active \? "work-pane__view--active" : ""\}" value=\$\{this\.tabValue\(sessionId, view\.key\)\}/u,
     "each view keeps its own box class and names the tab it belongs to");
-  assert.match(renderSession, /keep-mounted for=\$\{this\.tabsRoot\} \?inert=\$\{!active\} aria-hidden=\$\{String\(!active\)\}/u,
-    "it stays mounted while another view shows, and hidden the way the pane already hid it");
-  assert.doesNotMatch(source, /role="tabpanel"|aria-labelledby=/u, "the library owns the panel's role, id and label");
+  assert.match(renderSession, /keep-mounted for=\$\{this\.tabsRoot\} role="tabpanel" id=\$\{`work-view-\$\{id\}`\} aria-labelledby=\$\{`work-tab-\$\{id\}`\}/u,
+    "it stays mounted while another view shows, and keeps the role and ids a browser below the library's floor draws");
+  assert.match(renderSession, /\?inert=\$\{!active\} aria-hidden=\$\{String\(!active\)\}/u,
+    "hidden the way the pane already hid it");
+  assert.match(source, /buttonId: `work-tab-\$\{id\}`,\s*controls: `work-view-\$\{id\}`/u,
+    "the fallback strip points each tab at its own panel");
   assert.doesNotMatch(source, /role="tablist"|role="tab"|aria-selected/u, "and the strip's");
 });
 

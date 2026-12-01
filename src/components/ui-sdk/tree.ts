@@ -23,6 +23,8 @@ import { loadTree } from "./loader.ts";
 
 /** The keys `<ui-tree>` answers on a focused item: the ones a row's own control must keep for itself. */
 const TREE_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Enter", " ", "*"]);
+/** A printable key: the library's typeahead answers it by moving the tree's focus, so a row control keeps it too. */
+const isTypeahead = (event: KeyboardEvent) => event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
 
 /**
  * Starts the tree's download the first time a tree is on screen. `hui-tree-view` is the marker the sidebar wraps its
@@ -69,7 +71,8 @@ export function treeRowPress(event: Event): void {
 
 /** The same for the keys the library answers, so Enter on a row's toggle presses the toggle, not the row. */
 export function treeRowKey(event: KeyboardEvent): void {
-  if (TREE_KEYS.has(event.key) && onRowControl(event)) event.stopPropagation();
+  if (!onRowControl(event)) return;
+  if (TREE_KEYS.has(event.key) || isTypeahead(event)) event.stopPropagation();
 }
 
 /** The branch ids whose expanded state differs between the list the sidebar passed and the one the library reports. */
@@ -90,6 +93,9 @@ export function treeOpenedId(event: Event): string | undefined {
   // A click opens where the row's own link is, and nowhere else: the box around the link never opened a session before.
   const target = trigger.target as (Element & { closest?: (selector: string) => Element | null }) | null;
   if (trigger.type === "click" && !target?.closest?.("a[href]")) return undefined;
+  // A modifier-click opens the row in a new tab or window, as it always did: the page beside it does not change.
+  const click = trigger as MouseEvent;
+  if (trigger.type === "click" && (click.ctrlKey || click.metaKey || click.shiftKey || click.altKey)) return undefined;
   return typeof detail.value === "string" ? detail.value : undefined;
 }
 

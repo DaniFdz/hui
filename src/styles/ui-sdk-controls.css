@@ -477,6 +477,12 @@ ui-tree-item {
   outline: none;
 }
 
+ui-tree-item:focus-visible > .session-row-wrap {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
 ui-tree:focus-visible {
   outline: none;
 }

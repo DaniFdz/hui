@@ -163,6 +163,11 @@ export class HuiTabs extends LitElement {
       if (!this.#connected || this.upgraded) return;
       this.#focusValue = this.#focusedValue();
       this.upgraded = true;
+      // The library writes its own roles in a queued microtask after its parts join, so the tab the operator was on can
+      // only be found once that flush has run: give the focus back on the next turn, not inside this one.
+      await this.updateComplete;
+      await Promise.resolve();
+      this.#restoreFocus();
     } catch {
       // The entry did not load: HUI's strip is still the strip. Only a reload retries a failed import (see loader.ts).
     } finally {
@@ -272,7 +277,7 @@ export class HuiTabs extends LitElement {
 
   /** The library's strip: it owns the roles, the ids, the tab stop and the keys, so this only draws its parts. */
   #sdk() {
-    return html`<ui-tabs id=${this.rootId || nothing} .value=${this.value} @valuechange=${this.#valueChange}>
+    return html`<ui-tabs id=${this.rootId || nothing} .value=${this.value} activation="automatic" @valuechange=${this.#valueChange}>
       <ui-tabs-list aria-label=${this.label || nothing}>${this.tabs.map((tab) => html`<ui-tabs-tab value=${tab.value}
         class=${tab.boxClass ?? nothing} ${tabAttributes(tab.boxAttributes)}
         draggable=${tab.draggable ? "true" : nothing}
@@ -292,6 +297,13 @@ export class HuiTabs extends LitElement {
 
   override updated() {
     this.#syncRole();
+    // The fallback's own render restores the focus here; an upgrade restores it after the library has drawn (see #upgrade).
+    if (this.upgraded) return;
+    this.#restoreFocus();
+  }
+
+  /** Gives the tab the operator was on its focus back, once the path that drew it has a control to focus. */
+  #restoreFocus(): void {
     const value = this.#focusValue;
     this.#focusValue = undefined;
     if (value === undefined || value !== this.value) return;

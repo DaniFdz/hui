@@ -63,7 +63,10 @@ test("the tree never answers a key or a press meant for a row's own control", ()
   assert.equal(row.stopped, false, "Enter on the row itself is the tree's");
   const letter = press("[data-hui-tree-actions]", "a");
   treeRowKey(letter.event);
-  assert.equal(letter.stopped, false, "a key the tree does not answer is left alone");
+  assert.equal(letter.stopped, true, "a letter is the library's typeahead, so a row control keeps it too");
+  const other = press("[data-hui-tree-actions]", "F5");
+  treeRowKey(other.event);
+  assert.equal(other.stopped, false, "a key the tree does not answer is left alone");
 
   let pressed = 0;
   const event = { target: { closest: () => ({}) }, stopPropagation: () => { pressed += 1; } } as unknown as Event;

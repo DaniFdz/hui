@@ -342,9 +342,13 @@ export class WorkPane extends HuiElement {
       .tabs=${views.map((view, index): HuiTab => {
         const title = view.kind.title(view.ref);
         const selected = view.key === active;
+        const id = this.order(`${this.sessionId}\u0000${view.key}`);
         return {
           value: this.tabValue(this.sessionId, view.key),
           label: title,
+          // The ids a browser below the library's floor keeps: the library writes its own once it owns the pair.
+          buttonId: `work-tab-${id}`,
+          controls: `work-view-${id}`,
           icon: view.kind.tabIcon?.(view.ref) ?? view.kind.icon,
           boxClass: `work-pane__tab ${selected ? "work-pane__tab--active" : ""}`,
           boxAttributes: { "data-key": view.key },
@@ -478,8 +482,10 @@ export class WorkPane extends HuiElement {
         const active = focused && view.key === pane.active;
         // The library owns the panel's role, its id and the label it takes from its tab; the pane keeps its own box, the
         // state it hides behind and the views that stay mounted while another tab shows.
+        const id = this.order(`${sessionId}\u0000${view.key}`);
         return html`<ui-tabs-panel class="work-pane__view ${active ? "work-pane__view--active" : ""}" value=${this.tabValue(sessionId, view.key)}
-          keep-mounted for=${this.tabsRoot} ?inert=${!active} aria-hidden=${String(!active)}>
+          keep-mounted for=${this.tabsRoot} role="tabpanel" id=${`work-view-${id}`} aria-labelledby=${`work-tab-${id}`}
+          ?inert=${!active} aria-hidden=${String(!active)}>
           ${view.ref.kind === "files" && !this.canAccessFiles(sessionId)
             ? html`<p role="status">Files wait for a live conversation.</p>`
             : view.kind.render(view.ref, {
