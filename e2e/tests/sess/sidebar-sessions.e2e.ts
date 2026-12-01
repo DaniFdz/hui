@@ -118,13 +118,13 @@ test("the list shows placeholder rows and a failed first load, retries once the 
 
   await hui.createSession({ title: "Kept through a failed refresh" });
   const row = screen.getByTestId("session-row").filter({ hasText: "Kept through a failed refresh" });
-  await expect(screen.getByLabel("Kept through a failed refresh, status idle, tool durable, stage investigation")).toBeVisible();
+  await expect(screen.getByRole("link", { name: "Kept through a failed refresh, status idle, tool durable, stage investigation" })).toBeVisible();
   const refresh = await hui.intercept("GET", /\/__hui\/sessions$/u);
   await hui.sessionList();
   await hui.peek(row);
   await row.getByRole("button", "Pin session").tap();
   await refresh.reject(503, "Could not reach the session registry.");
-  const pinned = screen.getByLabel("Kept through a failed refresh, status idle, tool durable, stage investigation, pinned");
+  const pinned = screen.getByRole("link", { name: "Kept through a failed refresh, status idle, tool durable, stage investigation, pinned" });
   await pinned.tap();
   await expectChatTitle(screen, "Kept through a failed refresh");
   await hui.sessionList();

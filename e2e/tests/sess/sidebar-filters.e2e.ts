@@ -154,7 +154,7 @@ test("Status shows only sessions in that live status, announces when none match 
   await expect(empty).toBeVisible();
   await hui.prompt(busy, "E2E_REPLAY");
   await hui.provider.held();
-  await expect(screen.getByLabel("Busy one, status running, tool durable, stage investigation")).toBeVisible();
+  await expect(screen.getByRole("link", { name: "Busy one, status running, tool durable, stage investigation" })).toBeVisible();
 
   await choose(screen, "Running");
   await expect(row("Busy one")).toBeVisible();
