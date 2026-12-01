@@ -21,9 +21,9 @@ test("Primary, Fallback, Utility and Default reasoning choose their values, say 
   await hui.picker(screen, "Provider retries: 3").tap();
   await screen.getByTestId("picker-list", { visible: true }).getByText("2", { exact: true }).tap();
   await expect(hui.picker(screen, "Provider retries: 2")).toBeVisible();
-  await hui.picker(screen, "Default reasoning: PI default").tap();
+  await screen.getByLabel("Default reasoning: PI default").tap();
   await screen.getByLabel("Thinking effort").fill("4");
-  await expect(hui.picker(screen, "Default reasoning: High")).toBeVisible();
+  await expect(screen.getByLabel("Default reasoning: High")).toBeVisible();
   // Subagent routes are the staff pack's business: this test only saves the models, the retries and the default reasoning.
   await expect.poll(async () => {
     const { routes: _routes, ...models } = (await hui.api<{ models: Record<string, unknown> }>("GET", "/__hui/settings")).models;
@@ -34,10 +34,10 @@ test("Primary, Fallback, Utility and Default reasoning choose their values, say 
   await expect(hui.picker(screen, "Fallback model: HUI SDK Fixture")).toBeVisible();
   await expect(hui.picker(screen, "Utility model: Opus fixture")).toBeVisible();
   await expect(hui.picker(screen, "Provider retries: 2")).toBeVisible();
-  await expect(hui.picker(screen, "Default reasoning: High")).toBeVisible();
-  await hui.picker(screen, "Default reasoning: High").tap();
+  await expect(screen.getByLabel("Default reasoning: High")).toBeVisible();
+  await screen.getByLabel("Default reasoning: High").tap();
   await screen.getByRole("button", "Use PI default").tap();
-  await expect(hui.picker(screen, "Default reasoning: PI default")).toBeVisible();
+  await expect(screen.getByLabel("Default reasoning: PI default")).toBeVisible();
   await expect.poll(async () => (await hui.api<{ models: Record<string, unknown> }>("GET", "/__hui/settings")).models.thinking).toBe("");
 });
 
