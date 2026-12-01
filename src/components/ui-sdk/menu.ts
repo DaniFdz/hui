@@ -643,6 +643,11 @@ export class HuiMenuItem extends LitElement {
       if (!names.includes(name)) surface.removeAttribute(name);
     }
     for (const [name, value] of mirrored.attributes) surface.setAttribute(name, value);
+    // One row answers to one test id: the item the page renders keeps the view's data- attributes, and the host gives
+    // up the ones it mirrored, or a reader (and a browser test) finds two nodes where the view wrote one.
+    for (const name of this.getAttributeNames()) {
+      if (name.startsWith("data-") && mirrored.attributes.some(([kept]) => kept === name)) this.removeAttribute(name);
+    }
     if (!row.trigger) row.root.checked = mirrored.checked;
     inner.names = names;
     this.#fill(row, kind, panels);
