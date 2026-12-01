@@ -1560,7 +1560,7 @@
 }
 /* Trailing tree disclosure distinguishes subagents from leading group toggles. */
 .app-shell .sidebar-recent-session { --session-tree-toggle-width: 24px; }
-.app-shell .sidebar-recent-session:has(> .session-tree-toggle) > .sidebar-recent-session__aside {
+.app-shell .sidebar-recent-session:has(.session-tree-toggle) .sidebar-recent-session__aside {
   right: calc(var(--session-tree-toggle-width) + 2px);
 }
 .app-shell .session-tree-toggle {
