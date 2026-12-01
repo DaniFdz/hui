@@ -208,7 +208,10 @@ export class SelectPicker<
     if (!this.connected || this.starting || this.upgraded) return;
     this.starting = true;
     const hadFocus = this.matches(":focus-within");
-    if (this.mode !== "closed") this.closeMenu(true);
+    // A picker that arrives on screen as the operator presses it has its fallback menu open under the pointer: the swap
+    // must hand that open state to the library, or the list they just opened disappears with the button.
+    const wasOpen = this.mode !== "closed";
+    if (wasOpen) this.closeMenu(true);
     try {
       await loadSelect();
     } catch {
@@ -220,7 +223,8 @@ export class SelectPicker<
     if (!this.connected) return;
     this.upgraded = true;
     void this.updateComplete.then(() => {
-      if (hadFocus) this.querySelector<HTMLElement>(".picker-select__trigger")?.focus({ preventScroll: true });
+      if (wasOpen) void this.querySelector<UiSelectRoot>("ui-select")?.api?.open?.();
+      if (hadFocus || wasOpen) this.querySelector<HTMLElement>(".picker-select__trigger")?.focus({ preventScroll: true });
     });
   }
 

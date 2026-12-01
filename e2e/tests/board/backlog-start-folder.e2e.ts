@@ -17,7 +17,7 @@ test("a folder outside Git ends the form with Not a Git repository and Start ses
   const folder = screen.getByPlaceholder("~/");
   const start = screen.getByRole("button", "Start session", { visible: true });
   const suffix = screen.getByText("Branch suffix");
-  const branch = screen.getByLabel("Branch: main");
+  const branch = screen.getByLabel("Branch: main", { exact: true });
 
   const plain = screen.getByText("Not a Git repository; the session works in this folder as it is.");
   await expect(plain).toBeVisible();

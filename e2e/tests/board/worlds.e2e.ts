@@ -35,9 +35,9 @@ test("hui.world('github') starts a gateway whose gh is the fixture's, so Contrib
   await expect(commits).toBeVisible();
   // The fake gh serves two accounts; the picker narrows the report to one, so its own activity replaces the total.
   const both = await hui.textOf(commits);
-  await screen.getByLabel("Account: All accounts").tap();
+  await screen.getByLabel("Account: All accounts", { exact: true }).tap();
   await screen.getByRole("option", { name: "hui-e2e-personal" }).tap();
-  await expect(screen.getByLabel("Account: hui-e2e-personal")).toBeVisible();
+  await expect(screen.getByLabel("Account: hui-e2e-personal", { exact: true })).toBeVisible();
   await expect.poll(() => hui.textOf(screen.getByText(/^[\d,]+ commits in the last year$/u))).not.toBe(both);
   // The other half of the page is the switch the use cases read.
   await screen.getByRole("button", "Pull requests").tap();

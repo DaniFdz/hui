@@ -11,7 +11,7 @@ test("Models keeps the catalog without PI defaults, cycling or credential sectio
   await expect(screen.getByRole("button", "Connect a provider")).toBeVisible();
   await expect(screen.getByText("HUI model routing", { exact: true })).toBeVisible();
   await expect(screen.getByText("Subagent routes", { exact: true })).toBeVisible();
-  await expect(screen.getByLabel("Default GPT-Live voice: Cove (GPT-Live's default)")).toBeVisible();
+  await expect(screen.getByLabel("Default GPT-Live voice: Cove (GPT-Live's default)", { exact: true })).toBeVisible();
   await expect(screen.getByText("hui-e2e/fixture", { exact: true })).toBeHidden();
   await catalog.tap();
   for (const id of ["hui-e2e/fixture", "hui-e2e/fixture-deep", "hui-e2e/anthropic/claude-opus-5-5"]) {

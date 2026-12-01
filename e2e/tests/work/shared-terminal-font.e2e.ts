@@ -48,14 +48,14 @@ test("choosing another Terminal font keeps every open shared terminal on its own
 
   // The Terminal font, chosen the way an operator chooses it.
   await hui.open("/settings/appearance");
-  await hui.scrollTo(screen.getByTestId("settings-page"), screen.getByLabel("Terminal font: JetBrains Mono"));
-  await screen.getByLabel("Terminal font: JetBrains Mono").tap();
+  await hui.scrollTo(screen.getByTestId("settings-page"), screen.getByLabel("Terminal font: JetBrains Mono", { exact: true }));
+  await screen.getByLabel("Terminal font: JetBrains Mono", { exact: true }).tap();
   const fonts = screen.getByTestId("picker-list", { visible: true });
   const search = screen.getByLabel("Search or type a font name");
   await hui.scrollTo(screen.getByTestId("settings-page"), search);
   await search.fill("DejaVu Sans Mono");
   await fonts.getByText("Use this local font").tap();
-  await expect(screen.getByLabel("Terminal font: DejaVu Sans Mono")).toBeVisible();
+  await expect(screen.getByLabel("Terminal font: DejaVu Sans Mono", { exact: true })).toBeVisible();
 
   // Both terminals are the same ones, on the same two shells, with what they showed.
   await hui.open(`/sessions/${session.id}`);

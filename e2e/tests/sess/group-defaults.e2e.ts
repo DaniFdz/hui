@@ -71,13 +71,13 @@ test("a group's Git defaults are saved, survive a reload and a cancel, start ses
   await expect(directory).toHaveValue(hui.workspace);
   await expect(environment).toBeHidden();
   await choosePath(repository.path);
-  await expect(screen.getByLabel("Environment: Branch · Work in the current checkout.")).toBeVisible();
-  await expect(screen.getByLabel("Base branch: main")).toBeVisible();
+  await expect(screen.getByLabel("Environment: Branch · Work in the current checkout.", { exact: true })).toBeVisible();
+  await expect(screen.getByLabel("Base branch: main", { exact: true })).toBeVisible();
   await environment.tap();
   await screen.getByLabel("Environment", { exact: true }).getByText("New worktree").tap();
   await base.tap();
   await screen.getByLabel("Base branch", { exact: true }).getByText("release/1.0").tap();
-  await expect(screen.getByLabel("Base branch: release/1.0")).toBeVisible();
+  await expect(screen.getByLabel("Base branch: release/1.0", { exact: true })).toBeVisible();
   await save.tap();
   await expect(screen.getByText("New session defaults for “DEFAULTS”")).toBeHidden();
   expect(head()).toBe("feature/current");
@@ -87,14 +87,14 @@ test("a group's Git defaults are saved, survive a reload and a cancel, start ses
   await hui.reload();
   await openDefaults();
   await expect(directory).toHaveValue(repository.path);
-  await expect(screen.getByLabel("Environment: New worktree · Start each session in an isolated Git worktree.")).toBeVisible();
-  await expect(screen.getByLabel("Base branch: release/1.0")).toBeVisible();
+  await expect(screen.getByLabel("Environment: New worktree · Start each session in an isolated Git worktree.", { exact: true })).toBeVisible();
+  await expect(screen.getByLabel("Base branch: release/1.0", { exact: true })).toBeVisible();
   await environment.tap();
   await screen.getByLabel("Environment", { exact: true }).getByText("Branch").tap();
-  await expect(screen.getByLabel("Environment: Branch · Work in the current checkout.")).toBeVisible();
+  await expect(screen.getByLabel("Environment: Branch · Work in the current checkout.", { exact: true })).toBeVisible();
   await screen.getByRole("button", "Cancel").tap();
   await openDefaults();
-  await expect(screen.getByLabel("Environment: New worktree · Start each session in an isolated Git worktree.")).toBeVisible();
+  await expect(screen.getByLabel("Environment: New worktree · Start each session in an isolated Git worktree.", { exact: true })).toBeVisible();
   await screen.getByRole("button", "Cancel").tap();
 
   await startFromGroup("Work on the release");

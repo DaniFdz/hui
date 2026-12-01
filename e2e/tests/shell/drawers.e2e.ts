@@ -80,7 +80,7 @@ test("on a phone New Session keeps Open navigation, and the drawer it opens stil
 test("on a phone Open settings navigation names the page, hides it behind the drawer, opens a chosen page with focus on its heading, and a tap outside stays", { tags: ["SHELL-012"], platforms: ["web"] }, async ({ screen, hui }) => {
   const open = screen.getByRole("button", "Open settings navigation");
   const title = screen.getByTestId("settings-page-title");
-  const width = screen.getByLabel("Message width: Comfortable");
+  const width = screen.getByLabel("Message width: Comfortable", { exact: true });
   const pages = screen.getByLabel("Settings pages");
 
   const phone = await hui.phoneScreen();
@@ -119,7 +119,7 @@ test("on a phone held either way Escape closes a menu in the navigation drawer b
     { trigger: screen.getByRole("button", "Actions for Grouped"), item: screen.getByRole("menuitem", "Rename…") },
   ];
   const openSettings = screen.getByRole("button", "Open settings navigation");
-  const width = screen.getByLabel("Message width: Comfortable");
+  const width = screen.getByLabel("Message width: Comfortable", { exact: true });
   await hui.createSession({ title: "Grouped", group: "Team" });
 
   for (const orientation of ["portrait", "landscape"] as const) {
@@ -157,7 +157,7 @@ test("on a phone held either way Escape closes a menu in the navigation drawer b
 
 test("widening the window with either drawer open closes it and leaves the desktop layout usable", { tags: ["SHELL-014"], platforms: ["web"] }, async ({ screen, hui }) => {
   const start = screen.getByRole("button", "Start session");
-  const width = screen.getByLabel("Message width: Comfortable");
+  const width = screen.getByLabel("Message width: Comfortable", { exact: true });
 
   await hui.phoneScreen();
   await hui.open("/");

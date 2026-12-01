@@ -18,9 +18,9 @@ test("Message width narrows or widens the conversation and the composer in every
   };
   const choose = async (from: string, to: string) => {
     await hui.open("/settings/appearance");
-    await screen.getByRole("button", `Message width: ${from}`).tap();
-    await screen.getByLabel("Message width").getByText(to, { exact: true }).tap();
-    await expect(screen.getByRole("button", `Message width: ${to}`)).toBeVisible();
+    await screen.getByLabel(new RegExp(`^Message width: ${from}$`)).tap();
+    await screen.getByTestId("picker-list", { visible: true }).getByText(to, { exact: true }).tap();
+    await expect(screen.getByLabel(new RegExp(`^Message width: ${to}$`))).toBeVisible();
   };
 
   // A width caps the conversation and the composer at 40rem, 48rem or 64rem, so each side-by-side pane stays wider
@@ -55,9 +55,9 @@ test("Send shortcut set to Command or Ctrl + Enter makes Enter break the line, a
   const replies = transcript.getByText("Fixture response.");
   const shortcut = async (from: string, to: string) => {
     await hui.open("/settings/appearance");
-    await screen.getByRole("button", `Send shortcut: ${from}`).tap();
-    await screen.getByLabel("Send shortcut").getByText(to, { exact: true }).tap();
-    await expect(screen.getByRole("button", `Send shortcut: ${to}`)).toBeVisible();
+    await screen.getByLabel(new RegExp(`^Send shortcut: ${from}$`)).tap();
+    await screen.getByTestId("picker-list", { visible: true }).getByText(to, { exact: true }).tap();
+    await expect(screen.getByLabel(new RegExp(`^Send shortcut: ${to}$`))).toBeVisible();
     await hui.open(`/sessions/${session.id}`);
     await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   };

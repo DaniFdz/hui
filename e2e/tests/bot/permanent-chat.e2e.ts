@@ -33,8 +33,8 @@ test("a bot's chat lists and runs /clear and offers Rewind to here, while it nev
   await screen.getByLabel(/^Model: /u).tap();
   await screen.getByLabel("Search models").fill("opus");
   await screen.getByLabel("Model", { exact: true }).getByText("Opus fixture").tap();
-  await expect(screen.getByLabel("Model: Opus fixture")).toBeVisible();
+  await expect(screen.getByLabel("Model: Opus fixture", { exact: true })).toBeVisible();
   await screen.getByLabel(/^Thinking: /u).tap();
   await screen.getByLabel("Thinking effort").fill("0");
-  await expect(screen.getByLabel("Thinking: low")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: low", { exact: true })).toBeVisible();
 });

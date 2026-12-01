@@ -64,7 +64,7 @@ test("the model picker searches, switches, is remembered, waits during a run, re
   // Without a catalog the picker names the model and refuses to open.
   const stub = await hui.answerAll("GET", /\/__hui\/sessions\/[^/]+\/models$/u, JSON.stringify({ models: [] }));
   await hui.reload();
-  const bare = screen.getByLabel("Model: HUI Route Fixture. No model catalog available");
+  const bare = screen.getByLabel("Model: HUI Route Fixture. No model catalog available", { exact: true });
   await expect(bare).toBeVisible();
   await expect(bare).toHaveAttribute("aria-disabled", "true");
   await stub.stop();

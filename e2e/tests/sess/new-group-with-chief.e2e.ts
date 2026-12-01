@@ -47,10 +47,10 @@ test("New group saves a group's machine, project and Git defaults with its Chief
   await expect(directory).toHaveAttribute("aria-expanded", "false");
   await dialog.getByLabel(/^Environment: /u).tap();
   await screen.getByLabel("Environment", { exact: true }).getByText("New worktree").tap();
-  await expect(dialog.getByLabel("Environment: New worktree · Start each session in an isolated Git worktree.")).toBeVisible();
+  await expect(dialog.getByLabel("Environment: New worktree · Start each session in an isolated Git worktree.", { exact: true })).toBeVisible();
   await dialog.getByLabel(/^Base branch: /u).tap();
   await screen.getByLabel("Base branch", { exact: true }).getByText("release/1.0").tap();
-  await expect(dialog.getByLabel("Base branch: release/1.0")).toBeVisible();
+  await expect(dialog.getByLabel("Base branch: release/1.0", { exact: true })).toBeVisible();
   await dialog.getByRole("button", "Create group").tap();
   await expect(dialog).toBeHidden();
   // The group holds the machine, directory and Git choices the dialog collected, and no session of its own.

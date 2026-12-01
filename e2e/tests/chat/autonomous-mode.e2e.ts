@@ -33,9 +33,9 @@ test("Autonomous is chosen in the thinking picker, stays with the session, and r
   await hui.open(`/sessions/${id}`);
   await screen.getByLabel(/^Thinking: /u).tap();
   await screen.getByLabel("Autonomy").getByText("Autonomous").tap();
-  await expect(screen.getByLabel("Thinking: high, autonomous")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: high, autonomous", { exact: true })).toBeVisible();
   await hui.reload();
-  await expect(screen.getByLabel("Thinking: high, autonomous")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: high, autonomous", { exact: true })).toBeVisible();
 
   await screen.getByLabel("Message").fill(`${call("show_widget", { title: "Plan: the thinking picker", widget_code: PLAN })} ${say(PLAN_QUESTION)}`);
   await screen.getByRole("button", "Send message").tap();
@@ -59,9 +59,9 @@ test("Autonomous is chosen in the thinking picker, stays with the session, and r
   await expect(screen.getByTestId("transcript").getByText(/Autonomous session "Autonomy plan"/u)).toHaveCount(0);
 
   await hui.open(`/sessions/${id}`);
-  await screen.getByLabel("Thinking: high, autonomous").tap();
+  await screen.getByLabel("Thinking: high, autonomous", { exact: true }).tap();
   await screen.getByLabel("Autonomy").getByText("Supervised").tap();
-  await expect(screen.getByLabel("Thinking: high")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: high", { exact: true })).toBeVisible();
 });
 
 test("New Session starts a session on Supervised each time", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {

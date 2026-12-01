@@ -15,12 +15,12 @@ test("Fork from here offers a new worktree or the same checkout, keeps a refusal
   const sourceGroup = (await hui.textOf(header)).split("·")[1]?.trim();
 
   // The fork inherits the model and the reasoning level the session runs on.
-  await screen.getByLabel("Model: HUI SDK Fixture").tap();
+  await screen.getByLabel("Model: HUI SDK Fixture", { exact: true }).tap();
   await screen.getByRole("listbox", "Model").getByRole("option", { name: /Opus fixture/u }).tap();
-  await screen.getByLabel("Thinking: high").tap();
+  await screen.getByLabel("Thinking: high", { exact: true }).tap();
   await screen.getByLabel("Thinking effort").fill("4");
-  await expect(screen.getByLabel("Thinking: max")).toBeVisible();
-  await screen.getByLabel("Thinking: max").tap();
+  await expect(screen.getByLabel("Thinking: max", { exact: true })).toBeVisible();
+  await screen.getByLabel("Thinking: max", { exact: true }).tap();
   await screen.getByLabel("Message").fill("Keep this turn");
   await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();

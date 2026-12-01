@@ -7,8 +7,8 @@ test("the effort slider offers the model's levels and Ultra, applies a choice li
   await hui.open(`/sessions/${session.id}`);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 
-  await expect(screen.getByLabel("Thinking: high")).toBeVisible();
-  await screen.getByLabel("Thinking: high").tap();
+  await expect(screen.getByLabel("Thinking: high", { exact: true })).toBeVisible();
+  await screen.getByLabel("Thinking: high", { exact: true }).tap();
   const slider = screen.getByLabel("Thinking effort");
   await expect(slider).toBeVisible();
   await expect(screen.getByText("Faster", { exact: true })).toBeVisible();
@@ -37,26 +37,26 @@ test("the effort slider offers the model's levels and Ultra, applies a choice li
   expect(ultra.x + ultra.width, "and ends at its right end").toBeLessThanOrEqual(smartest.x + smartest.width + 1);
 
   await slider.fill("3");
-  await expect(screen.getByLabel("Thinking: medium")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: medium", { exact: true })).toBeVisible();
   await hui.reload();
-  await expect(screen.getByLabel("Thinking: medium")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: medium", { exact: true })).toBeVisible();
 
   // The highest level is Ultra, which a Durable session adds to the model's own.
-  await screen.getByLabel("Thinking: medium").tap();
+  await screen.getByLabel("Thinking: medium", { exact: true }).tap();
   await screen.getByLabel("Thinking effort").fill("5");
-  await expect(screen.getByLabel("Thinking: ultra")).toBeVisible();
+  await expect(screen.getByLabel("Thinking: ultra", { exact: true })).toBeVisible();
   // The picker holds the level it fitted to: its slider's value reads it, and the panel draws the same text beside its
   // Effort heading. A phone folds the chip's own label beside the gauge, so this value is what both layouts share.
   await expect(screen.getByLabel("Thinking effort")).toHaveAttribute("aria-valuetext", "Ultra");
 
   // The Opus fixture has no Minimal: a session left there shows the level it fits to.
   await screen.getByLabel("Thinking effort").fill("1");
-  await expect(screen.getByLabel("Thinking: minimal")).toBeVisible();
-  await screen.getByLabel("Thinking: minimal").tap();
+  await expect(screen.getByLabel("Thinking: minimal", { exact: true })).toBeVisible();
+  await screen.getByLabel("Thinking: minimal", { exact: true }).tap();
   await expect(screen.getByLabel("Thinking effort")).toBeHidden();
-  await screen.getByLabel("Model: HUI SDK Fixture").tap();
+  await screen.getByLabel("Model: HUI SDK Fixture", { exact: true }).tap();
   await screen.getByRole("listbox", "Model").getByRole("option", { name: /Opus fixture/u }).tap();
-  await expect(screen.getByLabel("Model: Opus fixture")).toBeVisible();
+  await expect(screen.getByLabel("Model: Opus fixture", { exact: true })).toBeVisible();
   await screen.getByLabel(/^Thinking: /u).tap();
   await expect(screen.getByLabel("Thinking effort")).toHaveAttribute("aria-valuetext", "Low");
 });
