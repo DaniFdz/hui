@@ -160,6 +160,7 @@ test("the native field keeps the bounds, the step and the state the caller asked
 test("the upgraded field hands the library one control, with the granularity, bounds, state and label it was given", () => {
   const sdk = markup(upgraded(field({
     label: "Run once at",
+    locale: "es-ES",
     name: "at",
     granularity: "minute",
     min: "2024-01-01T00:00",
@@ -168,6 +169,7 @@ test("the upgraded field hands the library one control, with the granularity, bo
     disabled: true,
   })).render());
   assert.match(sdk, /<ui-date-input[^>]*granularity=minute/u);
+  assert.match(sdk, /<ui-date-input[^>]*locale=es-ES/u, "the segments are written in the browser's language, never the page's English");
   assert.match(sdk, /aria-label=Run once at/u, "the control is a group, named by the host's label");
   assert.match(sdk, /min=2024-01-01T00:00/u);
   assert.match(sdk, /max=2024-02-01T00:00/u);
@@ -266,6 +268,49 @@ test("default-value is the reset value, on the host and on the control it draws"
   assert.deepEqual(drawn(cleared.render(), "default-value="), [undefined], "no reset value is sent as an empty one");
   cleared.formResetCallback();
   assert.equal(cleared.value, "");
+});
+
+test("the field follows the browser's locale, and has none where there is no navigator to read", () => {
+  // The page is written in English, and the library reads the document's `lang` when it is given no locale: a browser
+  // set to Spanish would draw a 12-hour, month-first field. The host hands it the browser's own language instead.
+  assert.equal(field({ locale: "es-ES" }).locale, "es-ES");
+  // Built without a locale, a field still follows the browser: the default is that navigator's language, not "".
+  assert.equal(field({}).locale, globalThis.navigator?.language ?? "");
+  // No navigator at all — the shim a consumer may load this module in — reads the guard: no locale, nothing drawn.
+  vi.stubGlobal("navigator", undefined);
+  const bare = field({});
+  assert.equal(bare.locale, "");
+  assert.deepEqual(drawn(upgraded(bare).render(), "locale="), [undefined], "an unknown locale is not sent as an empty attribute");
+});
+
+test("a label's activation on the host focuses the control inside it, and the listener goes with the host", () => {
+  const focused: (FocusOptions | undefined)[] = [];
+  const element = field({});
+  const host = element as unknown as {
+    addEventListener: (type: string, listener: (event: { target: unknown }) => void) => void;
+    removeEventListener: (type: string) => void;
+    querySelector: (selector: string) => unknown;
+  };
+  let click: ((event: { target: unknown }) => void) | undefined;
+  host.addEventListener = (type, listener) => { if (type === "click") click = listener; };
+  const removed: string[] = [];
+  host.removeEventListener = (type: string) => void removed.push(type);
+  // The control the host draws: the native field below the floor, and the SDK root's own controller above it.
+  const native = { focus: (options?: FocusOptions) => void focused.push(options) };
+  host.querySelector = (selector) => (selector === "input" ? native : null);
+  // Lit's update draws into a DOM Node does not have, and the drawing is not what this test is about: the connection
+  // that registers the listener is.
+  (element as unknown as { scheduleUpdate: () => void }).scheduleUpdate = () => {};
+  element.connectedCallback();
+  assert.equal(typeof click, "function", "the host listens for the click a label forwards to it");
+
+  click?.({ target: element });
+  assert.deepEqual(focused, [undefined], "the field takes the focus the host cannot");
+  click?.({ target: native });
+  assert.equal(focused.length, 1, "a click that landed in the field is already where it goes");
+
+  element.disconnectedCallback();
+  assert.deepEqual(removed, ["click"], "a host that leaves the page stops listening");
 });
 
 test("a swap puts the focus the native field had on the SDK control", async () => {

@@ -140,8 +140,9 @@ test("the native field keeps the bounds, the step and the state the caller asked
 });
 
 test("the upgraded field hands the library one control, with the bounds, state and label it was given", () => {
-  const sdk = markup(upgraded(field({ label: "Daily time", name: "dailyTime", min: "08:00", max: "18:00", required: true, disabled: true })).render());
+  const sdk = markup(upgraded(field({ label: "Daily time", locale: "es-ES", name: "dailyTime", min: "08:00", max: "18:00", required: true, disabled: true })).render());
   assert.match(sdk, /<ui-time-input/u);
+  assert.match(sdk, /<ui-time-input[^>]*locale=es-ES/u, "the segments are written in the browser's language, never the page's English");
   assert.match(sdk, /aria-label=Daily time/u, "the control is a group, named by the host's label");
   assert.match(sdk, /min=08:00/u);
   assert.match(sdk, /max=18:00/u);
@@ -241,6 +242,19 @@ test("default-value is the reset value, on the host and on the control it draws"
   assert.deepEqual(drawn(cleared.render(), "default-value="), [undefined], "no reset value is sent as an empty one");
   cleared.formResetCallback();
   assert.equal(cleared.value, "");
+});
+
+test("the field follows the browser's locale, and has none where there is no navigator to read", () => {
+  // The page is written in English, and the library reads the document's `lang` when it is given no locale: a browser
+  // set to Spanish would draw a 12-hour clock. The host hands it the browser's own language instead.
+  assert.equal(field({ locale: "es-ES" }).locale, "es-ES");
+  // Built without a locale, a field still follows the browser: the default is that navigator's language, not "".
+  assert.equal(field({}).locale, globalThis.navigator?.language ?? "");
+  // No navigator at all — the shim a consumer may load this module in — reads the guard: no locale, nothing drawn.
+  vi.stubGlobal("navigator", undefined);
+  const bare = field({});
+  assert.equal(bare.locale, "");
+  assert.deepEqual(drawn(upgraded(bare).render(), "locale="), [undefined], "an unknown locale is not sent as an empty attribute");
 });
 
 test("a swap puts the focus the native field had on the SDK control", async () => {

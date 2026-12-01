@@ -11,9 +11,10 @@
  * keyed on.
  *
  * The panel is a non-modal `role="dialog"` anchored by the same popup seam `hui-select-picker` uses, because an absolutely
- * positioned panel is clipped by the swatch that rounds it. It stays open across a commit — a hue, then a slider, then a
- * hex value — and closes on Escape, a pointer down outside it, or when the control leaves the page, returning the focus
- * to the trigger when the operator was inside it.
+ * positioned panel is clipped by the swatch that rounds it. The popup element is registered here, by the value import
+ * `hui-select-picker` and `anchored-overlay.ts` already share, so the panel never depends on another module loading it
+ * first. It stays open across a commit — a hue, then a slider, then a hex value — and closes on Escape, a pointer down
+ * outside it, or when the control leaves the page, returning the focus to the trigger when the operator was inside it.
  *
  * A colour is `#rrggbb` in lowercase, which is what the native input, the picker and the stored appearance all speak.
  * Alpha is dropped rather than carried: the accent is opaque, and an `#rrggbbaa` value would not match the page's
@@ -25,7 +26,7 @@
  */
 import { LitElement, html, nothing } from "lit";
 import { live } from "lit/directives/live.js";
-import type WaPopup from "@awesome.me/webawesome/dist/components/popup/popup.js";
+import WaPopup from "@awesome.me/webawesome/dist/components/popup/popup.js";
 import { configureAnchoredPopup, observePickerAnchor } from "../../lib/anchored-overlay.ts";
 import { onFirstView, type FirstView } from "./first-view.ts";
 import { loadColorPicker } from "./loader.ts";
@@ -153,7 +154,9 @@ export class HuiColorField extends LitElement {
   #position(): void {
     const popup = this.querySelector<WaPopup>("wa-popup");
     const trigger = this.querySelector<HTMLElement>("button");
-    if (!popup || !trigger) {
+    // Both are tested as the elements they are: a name in a template is not a registered control, and only a real
+    // `wa-popup` has the anchor and position API the panel is placed with.
+    if (!(popup instanceof WaPopup) || !trigger) {
       this.#stopWatching();
       return;
     }
@@ -266,7 +269,6 @@ export class HuiColorField extends LitElement {
           <ui-color-picker
             format="hex"
             space="hsv"
-            aria-label=${this.label || nothing}
             .value=${this.value}
             @valuecommit=${this.#valueCommit}
             @input=${this.#stopInnerEvents}

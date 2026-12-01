@@ -7,9 +7,10 @@
  * proven in the Browser-tool check the release notes carry, not here.
  */
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 
 import { HuiColorField, normalizeHexColor } from "./color-field.ts";
+import { ENTRIES, pendingDownloads } from "./loader.ts";
 import { supportsUiSdkControls } from "./support.ts";
 
 /** The markup a Lit template draws, without a DOM: its parts and the values bound to them, in order. */
@@ -50,6 +51,17 @@ function field(properties: Partial<HuiColorField> = {}): HuiColorField {
   const element = new HuiColorField();
   Object.assign(element, properties);
   return element;
+}
+
+/**
+ * The platform `support.ts` asks for, which Node does not have: form-associated custom elements and `:has()`. Only the
+ * swap test needs it, because only the swap asks whether the browser can draw the library's control at all.
+ */
+function aboveTheFloor(): void {
+  vi.stubGlobal("HTMLElement", class {});
+  vi.stubGlobal("ElementInternals", class { setFormValue(): void {} });
+  // The one selector `support.ts` probes, so this stub is the floor check's own question answered "yes".
+  vi.stubGlobal("CSS", { supports: (condition: string) => condition === "selector(:has(*))" });
 }
 
 /** The SDK branch, forced by a test: only a browser with `attachInternals` reaches it by itself, which Node is not. */
@@ -168,6 +180,51 @@ test("a pointer down outside closes the panel, and one inside it does not", () =
   stub.added[0]?.listener({ composedPath: () => [{ tagName: "MAIN" }] });
   assert.equal(isOpen(element), false);
   assert.deepEqual(stub.removed, ["pointerdown"], "a closed panel stops watching");
+});
+
+test("a control that leaves the page closes its panel and stops watching the document", () => {
+  const element = upgraded(field({ label: "Custom accent color" }));
+  const stub = documentStub();
+  Object.defineProperty(element, "ownerDocument", { configurable: true, get: () => stub.document });
+
+  handlers(element.render(), "@click=")[0]?.({});
+  assert.equal(isOpen(element), true);
+  assert.equal(stub.added.length, 1, "the open panel watches the page");
+
+  element.disconnectedCallback();
+  assert.equal(isOpen(element), false, "a panel cannot outlive the control that anchors it");
+  assert.deepEqual(stub.removed, ["pointerdown"], "and neither can its listener");
+});
+
+test("a swap puts the focus the native input had on the trigger", async () => {
+  aboveTheFloor();
+  ENTRIES["color-picker"] = async () => ({ entry: "color-picker" });
+  pendingDownloads.clear();
+  const focused: string[] = [];
+  const element = field({});
+  const host = element as unknown as {
+    querySelector: (selector: string) => unknown;
+    contains: (node: unknown) => boolean;
+    upgraded: boolean;
+    hasUpdated: boolean;
+    scheduleUpdate: () => void;
+  };
+  // The native input is what the operator reached; the trigger only exists once the swap has been drawn, so a focus read
+  // before the download would find nothing and a restore before the render would reach nothing.
+  const native = { focus: () => void focused.push("native") };
+  const trigger = { focus: () => void focused.push("trigger") };
+  host.querySelector = (selector) => (selector === "button" ? trigger : native);
+  host.contains = (node: unknown) => node === native;
+  Object.defineProperty(element, "ownerDocument", { configurable: true, get: () => ({ activeElement: native }) });
+  // The wait for the swatch to be seen starts after the first render, and Lit's update is the test's own: the shim has no
+  // DOM, so the render that draws the trigger is what this resolves.
+  host.hasUpdated = true;
+  host.scheduleUpdate = () => {};
+  Object.defineProperty(element, "updateComplete", { configurable: true, get: () => Promise.resolve(true) });
+
+  element.connectedCallback();
+  await vi.waitFor(() => assert.equal(host.upgraded, true, "the swap asks the page for its render"));
+  await vi.waitFor(() => assert.deepEqual(focused, ["trigger"], "the trigger takes the focus the native input had"));
 });
 
 test("a commit adopts the picker's colour, and a value that is not a colour keeps the one the host had", () => {

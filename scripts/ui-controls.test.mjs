@@ -7,7 +7,7 @@
  * `type = 'date'`, `type="date"`) and the import form that puts the library in a chunk the first paint waits for,
  * whatever whitespace or quoting a file happens to use. A call site is proven by the tag it draws, never by a comment
  * that mentions it, and the Settings layout helper — which writes `type="${args.type}"` and draws no literal — is proven
- * by the wrapper its branches return and by the types it declares it accepts.
+ * by the wrapper each of its branches returns directly, and by the types it declares it accepts.
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -60,17 +60,17 @@ const SETTINGS_PAGES = SOURCES
   .map(({ name }) => name);
 
 /**
- * The controls still drawn natively, named one by one with why. Nothing is skipped silently: a file that draws a native
- * control has to appear here, with the attribute it keeps and the reason it keeps it.
+ * The exceptions to that rule, named one by one with why: a page that has to keep a native control the control layer
+ * does not own yet. Nothing is skipped silently, so an entry carries the file, the attributes it keeps and the reason.
  *
- * Empty today: every control HUI owns is drawn by the control layer's own fallback, pinned by `CONTROL_LAYER_OWNERS`
- * above, so `src/components/ui-sdk/` is not an exception — it is where the fallbacks live. An entry is for a page that
- * has to keep a native control the layer does not own yet, and it fails once the control goes.
+ * Empty today, and it stays empty until a future control type needs an exception: every control HUI owns is drawn by the
+ * control layer's own fallback, pinned by `CONTROL_LAYER_OWNERS` above, so `src/components/ui-sdk/` is not an exception —
+ * it is where the fallbacks live.
  */
 const NATIVE_BY_DECISION = [];
 
-const nativeAllowed = (file, type) => NATIVE_BY_DECISION.some((decision) => decision.file === file && decision.types.includes(type))
-  || (CONTROL_LAYER_OWNERS[type] ?? []).includes(file);
+/** Whether the control layer owns this native control's fallback in this file, which is where it belongs. */
+const nativeAllowed = (file, type) => (CONTROL_LAYER_OWNERS[type] ?? []).includes(file);
 
 /**
  * The input types a module declares it can render: the string literals of its `type` property, read from the declaration
@@ -141,10 +141,19 @@ function renderSettingsInputBody() {
 }
 
 /**
- * The wrapper each owned type is drawn with: the tag `renderSettingsInput` has to return for that type, and the module
- * that owns its native fallback. A type the helper declares and draws natively is a browser picker on a Settings page.
+ * The branch `renderSettingsInput` writes for each type it draws with a wrapper: the condition exactly as the helper
+ * writes it, from `if (` to its closing `)`, and the tag that branch has to return. A branch is proven by what it
+ * returns first — its condition, `{`, then that `return` — so a nested `if` that returns the wrapper and falls through to
+ * the native field below is not the branch a reader sees, and the requested type would reach the browser's own picker.
  */
-const WRAPPER_FOR_TYPE = { date: "hui-date-field", "datetime-local": "hui-date-field", time: "hui-time-field" };
+const WRAPPER_BRANCH = {
+  date: { condition: `if (args.type === "date" || args.type === "datetime-local")`, wrapper: "hui-date-field" },
+  "datetime-local": { condition: `if (args.type === "date" || args.type === "datetime-local")`, wrapper: "hui-date-field" },
+  time: { condition: `if (args.type === "time")`, wrapper: "hui-time-field" },
+};
+
+/** The condition as a pattern: the characters it has that a regular expression would read. */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
 /** Which modules draw one native control, comments excluded: the tag a file draws, never a line that mentions it. */
 function drawers(type) {
@@ -169,20 +178,27 @@ test("every native control the control layer owns is drawn in the files that own
   assert.deepEqual(problems, [], "a native fallback belongs to the one module that draws that control (src/components/ui-sdk/)");
 });
 
-test("the Settings layout helper draws each native date or time type it declares with the control that owns it", () => {
+test("the Settings layout helper returns its control from the branch for each native date or time type it declares", () => {
   const body = renderSettingsInputBody();
   const declared = declaredInputTypes(SETTINGS_LAYOUT);
   const problems = [];
   for (const type of OWNED_TYPES.filter((owned) => declared.includes(owned))) {
-    const branch = body.indexOf(`=== "${type}"`);
-    if (branch < 0) {
-      problems.push(`${SETTINGS_LAYOUT} declares it renders a native ${type} field, but renderSettingsInput has no branch for it`);
+    const branch = WRAPPER_BRANCH[type];
+    const owners = CONTROL_LAYER_OWNERS[type].join(", ");
+    if (!branch) {
+      problems.push(`${SETTINGS_LAYOUT} declares it renders a native ${type} field, but no wrapper is pinned for that type (${owners})`);
       continue;
     }
-    const wrapper = WRAPPER_FOR_TYPE[type];
-    const returned = /return\s+html`\s*<([a-z][a-z0-9-]*)/u.exec(body.slice(branch));
-    if (!returned) problems.push(`the ${type} branch returns no markup, so it draws no <${wrapper}>`);
-    else if (returned[1] !== wrapper) problems.push(`the ${type} branch draws <${returned[1]}>, not <${wrapper}> (${CONTROL_LAYER_OWNERS[type].join(", ")})`);
+    if (!body.includes(branch.condition)) {
+      problems.push(`${SETTINGS_LAYOUT} declares it renders a native ${type} field, but renderSettingsInput has no branch for it (${owners})`);
+      continue;
+    }
+    // The branch's own first statement, read from the condition the helper writes: a wrapper reached through a nested
+    // `if` is not this branch, and falling through to the native field would draw the browser's picker.
+    const direct = new RegExp(`${escapeRegExp(branch.condition)}\\s*\\{\\s*${escapeRegExp(`return html\`<${branch.wrapper}`)}[\\s>]`, "u");
+    if (!direct.test(body)) {
+      problems.push(`the ${type} branch of ${SETTINGS_LAYOUT} does not return <${branch.wrapper}> from that branch (${owners})`);
+    }
   }
   assert.deepEqual(problems, [], "a date or time field reaches a Settings page as HUI's control, never as the browser's picker");
 });
@@ -212,28 +228,8 @@ test("a native control a HUI control owns is never drawn without a stated decisi
   assert.deepEqual(problems, [], `draw HUI's control (${CONTROL_LAYER}), or name the file in NATIVE_BY_DECISION with why it stays native`);
 });
 
-test("every decision to keep a native control names the file, the attributes and the reason", () => {
-  const declared = NATIVE_BY_DECISION.map((decision) => decision.file);
-  assert.equal(new Set(declared).size, declared.length, "one entry per file, so a reader sees every exception at once");
-  for (const decision of NATIVE_BY_DECISION) {
-    assert.ok(decision.types.length > 0, decision.file);
-    assert.ok(decision.why.trim().length > 0, decision.file);
-    assert.ok(existsSync(new URL(decision.file, root)), `${decision.file} no longer exists: drop its entry from NATIVE_BY_DECISION`);
-    for (const type of decision.types) {
-      // An exception that outlives its control is a lie about the code: the file must still draw what it is excused for.
-      assert.equal(
-        typeAttribute(type).test(withoutComments(read(decision.file))),
-        true,
-        `${decision.file} no longer draws a native ${type} input: drop its entry from NATIVE_BY_DECISION`,
-      );
-      // Two owners for one control is not an exception: the control layer already draws that fallback.
-      assert.equal(
-        (CONTROL_LAYER_OWNERS[type] ?? []).length,
-        0,
-        `${decision.file} may not keep a native ${type} input: ${CONTROL_LAYER_OWNERS[type]?.join(", ")} owns it`,
-      );
-    }
-  }
+test("the exception list stays empty: no native control HUI owns is kept by a decision", () => {
+  assert.deepEqual(NATIVE_BY_DECISION, [], "every native control HUI owns is drawn by the control layer");
 });
 
 test("a Settings page asks only for the native types the helper declares it renders", () => {

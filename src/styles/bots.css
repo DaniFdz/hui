@@ -792,6 +792,12 @@
 .bot-routine-form__inline { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--control-ui-text-sm); }
 .bot-routine-form__when .settings-input { width: auto; }
 .bot-routine-form__when input[type="number"].settings-input { width: 76px; }
+/* A phone: “On” and the date field do not fit one 329px row at 390×844 — the field's box ran 6.16px past the card — so
+ * the label goes above its field. A time field keeps its label beside it: both are short. */
+@media (max-width: 480px) {
+  .bot-routine-form__when--once .bot-routine-form__inline { flex-wrap: wrap; row-gap: 4px; }
+  .bot-routine-form__when--once .bot-routine-form__inline > hui-date-field { flex: 1 1 100%; width: 100%; }
+}
 .bot-routine-form__actions { display: flex; justify-content: flex-end; }
 
 /* ── Settings page: rows of HUI's Settings pages, compact for the panel ── */

@@ -270,6 +270,14 @@ hui-time-field ui-time-input > ui-time-input-segment > input {
   outline: none;
 }
 
+/* The segment the operator is editing: the reset above drops the browser's outline, and the field is one control, so the
+ * segment itself is what says where the caret is. The host's ring below still marks the whole box. */
+hui-date-field ui-date-input > ui-date-input-segment > input:focus,
+hui-time-field ui-time-input > ui-time-input-segment > input:focus {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-radius: 4px;
+}
+
 /* HUI's focus ring, on the box the page drew: the pinned `.settings-input:focus-visible` rule, keyed on the host. */
 hui-date-field.settings-input:focus-within,
 hui-time-field.settings-input:focus-within {
@@ -282,6 +290,16 @@ hui-time-field.settings-input:focus-within {
  * keyed on `input[type="time"]`, so the host that replaced it needs the same one. */
 .settings-row:not(.settings-row--stacked) .settings-row__control > hui-time-field.settings-input {
   width: auto;
+}
+
+/* A phone: the pinned <=640px block stretches every control it lists, and its `:is()` carries the
+ * `:not([type="number"], [type="time"])` a native time input is excluded by. The host has no `type`, so it would take the
+ * full row and read as a bar. `:not([type])` — true of every host here — matches that block's specificity, and this sheet
+ * loads last, so the time field keeps its own width. */
+@media (max-width: 640px) {
+  .settings-row:not(.settings-row--stacked) .settings-row__control > hui-time-field.settings-input:not([type]) {
+    width: auto;
+  }
 }
 
 /* A phone: iOS zooms into a field whose text is smaller than 16px, and a finger needs a 44px target. */

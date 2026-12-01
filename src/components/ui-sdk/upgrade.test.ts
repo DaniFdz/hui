@@ -1,6 +1,8 @@
 /**
- * The upgrade both HUI controls run, in Node: the entry is downloaded, and only then is the focus read and the swap
- * drawn and given the focus back — the order that keeps a keyboard operator's focus across the swap.
+ * The upgrade HUI's controls run — the slider and the date range proven here, and the date, time and colour fields in
+ * their own tests: five controls, all waiting on `onFirstView` — in Node: the entry is downloaded, and only then is the
+ * focus read and the swap drawn and given the focus back — the order that keeps a keyboard operator's focus across the
+ * swap.
  *
  * The DOM here is the minimum that order needs: a control whose native range or fields exist only once the download has
  * landed, a document whose active element is one of them, and a render the test draws itself. A read before the download

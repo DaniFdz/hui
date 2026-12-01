@@ -314,6 +314,7 @@ export type SettingsInputArgs = {
   autocomplete?: string;
   min?: string | number;
   max?: string | number;
+  /** The native field's step. The SDK's date and time fields show minutes and ignore it; the native fallback honours it. */
   step?: string | number;
   maxLength?: number;
   inputmode?: "none" | "text" | "url" | "email" | "numeric" | "decimal" | "search" | "tel";
@@ -325,6 +326,18 @@ export type SettingsInputArgs = {
   onKeyDown?: (event: KeyboardEvent) => void;
   onBlur?: (event: FocusEvent) => void;
 };
+
+/**
+ * Whether a `focusout` on a host is the field being left. The SDK's date and time fields are one control made of
+ * segments, so moving between them is a `focusout` whose related target is inside the host; that is not a blur, and a
+ * caller told about it would save or validate on every segment move. A null related target — the window losing the
+ * focus — is the field being left.
+ */
+function leavesHost(event: FocusEvent): boolean {
+  const host = event.currentTarget as Element | null;
+  const next = event.relatedTarget as Node | null;
+  return next === null || !host?.contains(next);
+}
 
 /** A text field: `.settings-input`, one height, one focus ring. */
 export function renderSettingsInput(args: SettingsInputArgs): TemplateResult {
@@ -348,7 +361,7 @@ export function renderSettingsInput(args: SettingsInputArgs): TemplateResult {
       @input="${(event: Event) => args.onInput?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
       @change="${(event: Event) => args.onChange?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
       @keydown="${(event: KeyboardEvent) => args.onKeyDown?.(event)}"
-      @focusout="${(event: FocusEvent) => args.onBlur?.(event)}"
+      @focusout="${(event: FocusEvent) => { if (leavesHost(event)) args.onBlur?.(event); }}"
     ></hui-date-field>`;
   }
   if (args.type === "time") {
@@ -367,7 +380,7 @@ export function renderSettingsInput(args: SettingsInputArgs): TemplateResult {
       @input="${(event: Event) => args.onInput?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
       @change="${(event: Event) => args.onChange?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
       @keydown="${(event: KeyboardEvent) => args.onKeyDown?.(event)}"
-      @focusout="${(event: FocusEvent) => args.onBlur?.(event)}"
+      @focusout="${(event: FocusEvent) => { if (leavesHost(event)) args.onBlur?.(event); }}"
     ></hui-time-field>`;
   }
   return html`<input

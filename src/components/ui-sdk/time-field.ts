@@ -18,6 +18,9 @@
  * The download waits until this field is first seen (first-view.ts), so the routine form inside a closed bot `<details>`
  * registers nothing until it opens. A swap keeps the focus a keyboard operator already had.
  *
+ * The field follows the browser's locale, as the native `<input type="time">` it replaces did: the library would read the
+ * page's `lang="en"` and draw a 12-hour clock in every language, so the host hands it the browser's own instead.
+ *
  * It owns no page layout: the host keeps its caller's class, and `styles/ui-sdk-controls.css` sizes the parts.
  */
 import { LitElement, html, nothing } from "lit";
@@ -41,6 +44,7 @@ export class HuiTimeField extends LitElement {
     defaultValue: { attribute: "default-value" },
     name: {},
     label: {},
+    locale: {},
     min: {},
     max: {},
     step: {},
@@ -55,6 +59,8 @@ export class HuiTimeField extends LitElement {
   declare name: string;
   /** The accessible name: the SDK root's group label, and the native field's `aria-label`. */
   declare label: string;
+  /** The language the segments are written in: the browser's own, never the page's `lang="en"` (see the header). */
+  declare locale: string;
   declare min: string;
   declare max: string;
   /** The native field's step; the SDK's control has no step. */
@@ -78,6 +84,9 @@ export class HuiTimeField extends LitElement {
     this.defaultValue = "";
     this.name = "";
     this.label = "";
+    // Read where the field is built, so a page loaded in a language the browser speaks draws its own clock. The guard is
+    // for a shim without a navigator at all (Node), where there is no locale to follow and nothing is drawn.
+    this.locale = globalThis.navigator?.language ?? "";
     this.min = "";
     this.max = "";
     this.step = "";
@@ -98,6 +107,7 @@ export class HuiTimeField extends LitElement {
   override connectedCallback() {
     super.connectedCallback();
     this.#connected = true;
+    this.addEventListener("click", this.#labelClick);
     // Nothing is downloaded for a field nobody can see yet: the routine form upgrades when its details opens.
     if (!this.upgraded) this.#view = onFirstView(this, () => void this.#upgrade());
   }
@@ -105,8 +115,30 @@ export class HuiTimeField extends LitElement {
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.#connected = false;
+    this.removeEventListener("click", this.#labelClick);
     this.#view?.stop();
     this.#view = undefined;
+  }
+
+  /**
+   * A `<label>` row focuses the control it wraps, and this host is labelable — it takes part in a form — but it has no
+   * box of its own to focus, so the label's activation reaches it and stops there. A click whose target is the host
+   * itself is that activation (or a press on the field's own padding), and the control inside is what takes the focus.
+   */
+  #labelClick = (event: MouseEvent) => {
+    if (event.target === this) this.focus();
+  };
+
+  /**
+   * The focus the host cannot take itself, asked for by a label's activation or by a caller: the control it draws takes
+   * it. The SDK root is asked first, because once it is drawn every input under this host is one of its segments.
+   */
+  override focus(options?: FocusOptions): void {
+    if (this.querySelector<UiTimeInputRoot>("ui-time-input")) {
+      this.#focusSdk();
+      return;
+    }
+    this.querySelector<HTMLInputElement>("input")?.focus(options);
   }
 
   /**
@@ -220,6 +252,7 @@ export class HuiTimeField extends LitElement {
    */
   #sdk() {
     return html`<ui-time-input
+      locale=${this.locale || nothing}
       aria-label=${this.label || nothing}
       min=${this.min || nothing}
       max=${this.max || nothing}
