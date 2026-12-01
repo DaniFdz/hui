@@ -1,0 +1,117 @@
+/**
+ * The loader in Node, driven by the real floor check in `support.ts`: a page below it downloads no UI SDK entry, an
+ * entry on a page above it is downloaded once however many controls ask, and a download that fails is not remembered
+ * forever.
+ *
+ * Nothing here mocks a module. The loader's two entries are element definitions that need a DOM, so a test puts its own
+ * counting function in an entry's place through the loader's exported `ENTRIES` record and lets `loadDatePicker()` and
+ * `loadSlider()` run their real path: the floor check, then the entry table read at the moment a control upgrades. That
+ * is the seam both properties are proven at, and it needs no mocked specifier — the bare `@ui-sdk/web/<entry>` ones are
+ * exactly what a Node test cannot depend on, since a factory registered for one may simply not be the one a dynamic
+ * `import()` of it resolves.
+ *
+ * The floor itself is never stubbed in the first test: Node answers false by itself, so it runs exactly the check a
+ * browser runs, and the substitute's call count proves nothing was downloaded below it. The second test stands above
+ * the floor by defining the globals `support.ts` probes — `HTMLElement`, `ElementInternals` carrying `setFormValue` and
+ * `CSS.supports` — with `vi.stubGlobal`, so the loader's real upgrade path runs against substitutes and the real check
+ * agrees with the stubs.
+ *
+ * `afterEach` gives back what a test changed: the loader's own entries, an empty cache and the globals, so no test
+ * inherits another's floor, substitute or started download, whatever order they run in. Nothing resets the module
+ * registry.
+ */
+import assert from "node:assert/strict";
+import { afterEach, test, vi } from "vitest";
+
+import { ENTRIES, loadDatePicker, loadSlider, pendingDownloads, shareDownload, type UiSdkEntry } from "./loader.ts";
+import { supportsUiSdkControls } from "./support.ts";
+
+/** The entries as the loader defines them, read before any test replaces one. */
+const shipped: Record<UiSdkEntry, () => Promise<unknown>> = { ...ENTRIES };
+
+/** The loader as the module shipped it: its own entries and no download started by a substitute. */
+function restoreLoader(): void {
+  Object.assign(ENTRIES, shipped);
+  pendingDownloads.clear();
+}
+
+afterEach(() => {
+  restoreLoader();
+  vi.unstubAllGlobals();
+});
+
+/** One entry's calls, so a test can tell whether the loader downloaded it at all, and how often. */
+const calls: UiSdkEntry[] = [];
+
+/**
+ * Puts a counting function in each named entry's place, from an empty cache: the entry the loader calls itself records
+ * its name and resolves what it downloaded, so both the download and the sharing are visible without loading the
+ * library. `afterEach` puts the loader's own entries back.
+ */
+function substitute(...entries: UiSdkEntry[]): void {
+  calls.length = 0;
+  pendingDownloads.clear();
+  for (const entry of entries) {
+    ENTRIES[entry] = () => {
+      calls.push(entry);
+      return Promise.resolve({ entry });
+    };
+  }
+}
+
+/** The platform `support.ts` asks for, which Node does not have: form-associated custom elements and `:has()`. */
+function aboveTheFloor(): void {
+  vi.stubGlobal("HTMLElement", class {});
+  vi.stubGlobal("ElementInternals", class { setFormValue(): void {} });
+  // The one selector `support.ts` probes, so this stub is the floor check's own question answered "yes".
+  vi.stubGlobal("CSS", { supports: (condition: string) => condition === "selector(:has(*))" });
+}
+
+test("a browser below the floor downloads no entry, and its controls resolve without a module", async () => {
+  // The real check, never a stub of it: Node has no form-associated custom elements, so this is the answer every page
+  // below the floor gets, and the loader's below-floor path is the one that runs.
+  assert.equal(supportsUiSdkControls(), false, "Node is below the floor by itself");
+  substitute("date-picker", "slider");
+  assert.deepEqual(await Promise.all([loadDatePicker(), loadSlider()]), [undefined, undefined]);
+  // Resolving is not enough: an entry downloaded here would be ~200 kB every page below the floor still pays for.
+  assert.deepEqual(calls, [], "no entry was downloaded below the floor");
+});
+
+test("two controls that upgrade together share one download, per entry", async () => {
+  aboveTheFloor();
+  // The stubs are only worth anything if the real check agrees with them, which is what puts this test above the floor.
+  assert.equal(supportsUiSdkControls(), true, "the real floor check answers true above the stubs");
+  substitute("date-picker", "slider");
+
+  const slider = loadSlider();
+  assert.equal(loadSlider(), slider, "the second caller waits on the first caller's download");
+  const picker = loadDatePicker();
+  assert.equal(loadDatePicker(), picker, "the second picker waits on the first picker's download");
+  assert.notEqual(slider, picker, "each entry has its own download");
+  assert.deepEqual(await slider, { entry: "slider" }, "the caller gets what the entry's download returned");
+  assert.deepEqual(await picker, { entry: "date-picker" }, "the picker gets its own entry's download");
+  // One call per entry for two callers each: a loader that started its own download per caller would show four here.
+  assert.deepEqual(calls.toSorted(), ["date-picker", "slider"], "one download per entry, never one per caller");
+});
+
+test("a failed download is forgotten, so the next control asks again", async () => {
+  // Handed its own map, as the loader hands the module's own to its entries: a real `import()` cannot be made to reject
+  // in Node, so the retry policy is proven through the function the loaders call.
+  const downloads = new Map<string, Promise<unknown>>();
+  const attempts: string[] = [];
+  const failing = shareDownload(downloads, "slider", () => {
+    attempts.push("fail");
+    return Promise.reject(new Error("offline"));
+  });
+  await assert.rejects(failing, /offline/u);
+  assert.equal(downloads.has("slider"), false, "the rejected promise is not kept");
+
+  const retried = shareDownload(downloads, "slider", async () => {
+    attempts.push("retry");
+    return "registered";
+  });
+  assert.equal(await retried, "registered", "the next caller starts the download again");
+  assert.deepEqual(attempts, ["fail", "retry"]);
+  // A download that worked is kept: every later control waits on it instead of importing again.
+  assert.equal(shareDownload(downloads, "slider", async () => "again"), retried, "a finished download is reused");
+});

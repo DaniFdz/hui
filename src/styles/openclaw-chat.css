@@ -1182,16 +1182,61 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   font-variant-numeric: tabular-nums;
 }
 
+/* The answer's slider is HUI's `<hui-slider>`: the SDK's parts, or HUI's own native range below the floor, painted as the
+ * browser's accent-coloured range drew it — a thin rail, the accent up to the thumb, and an accent knob. */
 .questionnaire-card__slider {
   width: 100%;
+  min-width: 0;
   margin: 0;
   accent-color: var(--accent);
 }
 
-.questionnaire-card__slider:focus-visible {
+.questionnaire-card__slider ui-slider-track {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text-strong) 14%, transparent);
+}
+
+.questionnaire-card__slider ui-slider-indicator {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+
+.questionnaire-card__slider ui-slider-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--text-strong) 28%, transparent);
+  transition: box-shadow 160ms var(--ease-out);
+}
+
+/* The ring the native input drew around its box now sits on the thumb: the range that takes the focus is inside it. */
+.questionnaire-card__slider ui-slider-thumb:has(:focus-visible) {
   border-radius: var(--radius-full);
   outline: 2px solid var(--ring);
   outline-offset: 3px;
+}
+
+/* A browser without `:has()` keeps a ring on the same thumb through `:focus-within`. It cannot tell a keyboard from a
+ * pointer, so it is the fallback rather than the rule; `support.ts` keeps the SDK off such browsers anyway. */
+@supports not selector(:has(*)) {
+  .questionnaire-card__slider ui-slider-thumb:focus-within {
+    border-radius: var(--radius-full);
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+
+  .chat-controls__reasoning-range ui-slider-thumb:focus-within {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+}
+
+/* A drag shows on the knob before the answer is read back, as the browser's own range showed it. */
+.questionnaire-card__slider ui-slider-thumb[data-dragging] {
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .questionnaire-card__range {
@@ -1557,38 +1602,121 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   content: "";
 }
 
-.chat-controls__reasoning-range::-webkit-slider-runnable-track {
-  border-color: transparent;
+/* The effort slider is HUI's `<hui-slider>`: the SDK's parts, or HUI's own native range below the SDK's floor. The
+ * spectrum layer draws the gradual fill, so the library's track and indicator stay clear and only the thumb is painted.
+ * The old `::-webkit-slider-thumb` rules of the reference stop matching here and these parts take their place. */
+/* The lane the native range filled, and now the box around the SDK's control: the control is centred in it, so the
+ * thumb sits on the rail's centre line as the native thumb did instead of the three pixels above it that a top-aligned
+ * control put it. */
+.chat-controls__reasoning-range {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+/* The lane's width goes to the library's root inside `<hui-slider>` (src/components/ui-sdk/slider.ts), not to the host:
+ * a flex item takes its content's width unless something grows it, so the control and its rail collapsed to the thumb's
+ * own 34 px. The host is the flex container; `<ui-slider>` is the flex item that fills it. */
+.chat-controls__reasoning-range > ui-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The thumb travels between the spectrum's rounded ends, as the native range's did inside its own track. */
+.chat-controls__reasoning-range ui-slider-track {
+  margin-inline: 17px;
+}
+
+.chat-controls__reasoning-range ui-slider-track,
+.chat-controls__reasoning-range ui-slider-indicator {
+  border-radius: var(--radius-full);
   background: transparent;
 }
 
-.chat-controls__reasoning-range::-moz-range-track,
-.chat-controls__reasoning-range::-moz-range-progress {
-  border-color: transparent;
-  background: transparent;
-}
-
-.chat-controls__reasoning-range::-webkit-slider-thumb {
+.chat-controls__reasoning-range ui-slider-thumb {
   width: calc(24px + 10px * var(--effort-fill, 0));
   height: calc(18px + 4px * var(--effort-fill, 0));
-  margin-top: calc((26px - (18px + 4px * var(--effort-fill, 0))) / 2);
+  border-radius: var(--radius-full);
   background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
-  transition: width 180ms ease, height 180ms ease, margin-top 180ms ease;
-}
-
-.chat-controls__reasoning-range::-moz-range-thumb {
-  width: calc(24px + 10px * var(--effort-fill, 0));
-  height: calc(18px + 4px * var(--effort-fill, 0));
-  background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
   transition: width 180ms ease, height 180ms ease;
 }
 
-.chat-controls__reasoning-range--unset::-webkit-slider-thumb {
+.chat-controls__reasoning-range--unset ui-slider-thumb {
   background: var(--muted);
 }
 
-.chat-controls__reasoning-range--unset::-moz-range-thumb {
+/* The ring sits on the thumb, because the range that takes the focus is inside it. */
+.chat-controls__reasoning-range ui-slider-thumb:has(:focus-visible) {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.chat-controls__reasoning-range[disabled] ui-slider-control {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* A browser below the SDK's floor keeps HUI's native range: the same transparent track over the spectrum, and the same
+ * thumb, sized by the same fill. */
+.chat-controls__reasoning-range > input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 26px;
+  margin: 0;
+  background: transparent;
+}
+
+/* One pseudo-element per rule: a list mixing `::-webkit-slider-*` and `::-moz-range-*` is dropped whole by whichever engine
+ * does not know one of them, which is why the development server painted no track and the minified bundle did. */
+.chat-controls__reasoning-range > input[type="range"]::-webkit-slider-runnable-track {
+  border-color: transparent;
+  background: transparent;
+}
+
+.chat-controls__reasoning-range > input[type="range"]::-moz-range-track,
+.chat-controls__reasoning-range > input[type="range"]::-moz-range-progress {
+  border-color: transparent;
+  background: transparent;
+}
+
+.chat-controls__reasoning-range > input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: calc(24px + 10px * var(--effort-fill, 0));
+  height: calc(18px + 4px * var(--effort-fill, 0));
+  border: 0;
+  border-radius: var(--radius-full);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: width 180ms ease, height 180ms ease;
+}
+
+.chat-controls__reasoning-range > input[type="range"]::-moz-range-thumb {
+  appearance: none;
+  width: calc(24px + 10px * var(--effort-fill, 0));
+  height: calc(18px + 4px * var(--effort-fill, 0));
+  border: 0;
+  border-radius: var(--radius-full);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: width 180ms ease, height 180ms ease;
+}
+
+.chat-controls__reasoning-range--unset > input[type="range"]::-webkit-slider-thumb {
   background: var(--muted);
+}
+
+.chat-controls__reasoning-range--unset > input[type="range"]::-moz-range-thumb {
+  background: var(--muted);
+}
+
+.chat-controls__reasoning-range > input[type="range"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .chat-controls__reasoning-dot {
@@ -1793,11 +1921,7 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
     animation: chat-effort-ultra-shine 2.6s linear infinite;
   }
 
-  .chat-controls__reasoning-slider[data-effort-boost="ultra"] .chat-controls__reasoning-range::-webkit-slider-thumb {
-    animation: chat-effort-ultra-thumb 1.8s ease-in-out infinite;
-  }
-
-  .chat-controls__reasoning-slider[data-effort-boost="ultra"] .chat-controls__reasoning-range::-moz-range-thumb {
+  .chat-controls__reasoning-slider[data-effort-boost="ultra"] .chat-controls__reasoning-range ui-slider-thumb {
     animation: chat-effort-ultra-thumb 1.8s ease-in-out infinite;
   }
 }

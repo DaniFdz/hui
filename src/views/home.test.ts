@@ -769,13 +769,13 @@ test("model and thinking reuse one exclusive composer picker pattern", () => {
   assert.match(source, /onOpen: prepareComposerPicker/);
   assert.match(source, /onKeydown: closeComposerPicker/);
   const effort = readFileSync(new URL("./effort-selector.ts", import.meta.url), "utf8");
-  assert.match(effort, /class="chat-controls__reasoning-range/);
+  assert.match(effort, /class=\$\{`chat-controls__reasoning-range /);
   assert.match(effort, /class="chat-controls__reasoning-dots"/);
   assert.match(effort, /class="chat-controls__reasoning-spectrum"/);
-  assert.match(effort, /@input=\$\{/);
+  assert.match(effort, /@hui-input=\$\{/);
   assert.match(styles, /\.chat-controls__effort-menu\s*\{[^}]*width: min\(330px,/s);
   assert.match(styles, /\.chat-controls__reasoning-spectrum::before\s*\{[^}]*clip-path: inset\(0 calc\(\(1 - var\(--effort-fill, 0\)\) \* 100%\) 0 0\);/s);
-  assert.match(styles, /\.chat-controls__reasoning-range::-webkit-slider-thumb\s*\{[^}]*width: calc\(24px \+ 10px \* var\(--effort-fill, 0\)\);/s);
+  assert.match(styles, /\.chat-controls__reasoning-range ui-slider-thumb\s*\{[^}]*width: calc\(24px \+ 10px \* var\(--effort-fill, 0\)\);/s);
   assert.doesNotMatch(styles, /\.chat-controls__effort-picker\s*\{\s*display:\s*none;\s*\}/);
   assert.match(styles, /--chat-composer-chip-height:/);
   assert.match(source, /onToggle: positionComposerPicker/);
@@ -1351,7 +1351,7 @@ test("Effort offers the model's own levels up to Maximum, and Speed only where f
   const opus = { provider: "gw", id: "anthropic/claude-opus-5-5", name: "Opus", thinkingLevels: ["low", "medium", "high", "xhigh", "max"], fast: true };
   const html = await renderWorkerSession("idle", { currentModel: opus, thinking: "max", fast: true });
   assert.equal(html.split('class="chat-controls__reasoning-dot"').length - 1, 5);
-  assert.match(html, /max=4 step="1" \.value=4/u);
+  assert.match(html, /max=4 step="1" largeStep=1 \.value=4/u);
   assert.match(html, /aria-label=Thinking: max, fast/u);
   assert.match(html, /<span class="chat-controls__inline-select-label">Maximum<\/span>/u);
   assert.match(html, /aria-checked=false[^>]*>Standard<\/button>.*aria-checked=true[^>]*>Fast<\/button>/u);
@@ -1399,7 +1399,7 @@ test("the composer's speed chip opens prefill, decode and cache apart", async ()
 test("Ultra is the stop above Maximum where the runtime offers it, and both glow", async () => {
   const opus = { provider: "gw", id: "anthropic/claude-opus-5-5", name: "Opus", thinkingLevels: ["low", "medium", "high", "xhigh", "max", "ultra"] };
   const ultra = await renderWorkerSession("idle", { currentModel: opus, thinking: "ultra" });
-  assert.match(ultra, /max=5 step="1" \.value=5 [^>]*data-effort-boost=ultra/u);
+  assert.match(ultra, /max=5 step="1" largeStep=1 .value=5 [^>]*data-effort-boost=ultra/u);
   assert.match(ultra, /<span class="chat-controls__inline-select-label">Ultra<\/span>/u);
   assert.match(await renderWorkerSession("idle", { currentModel: opus, thinking: "max" }), /data-effort-boost=max/u);
   // A runtime without Ultra sends the model's highest level for it.

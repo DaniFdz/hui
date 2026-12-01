@@ -16,6 +16,26 @@ test("the effort slider offers the model's levels and Ultra, applies a choice li
   // The fixture model's five PI levels, then Ultra, which only a Durable session offers.
   await expect(slider).toHaveAttribute("max", "5");
 
+  // The control fills the lane it sits in. Laid out as a flex item nothing grew, it collapsed to the thumb's own 34 px:
+  // the rail had no width and every level drew the thumb at the same place while its value still read the level, which
+  // is all a value-and-attribute test can see. The two readings below are what that failure moves. "Faster" and
+  // "Smarter" bracket the lane (src/views/effort-selector.ts), and the slider's own accessible node is the thumb, whose
+  // box is the one that has to travel the rail.
+  const thumbAt = async (value: string, level: string) => {
+    await slider.fill(value);
+    await expect(slider).toHaveAttribute("aria-valuetext", level);
+    return (await slider.boundingBox())!;
+  };
+  const fastest = (await screen.getByText("Faster", { exact: true }).boundingBox())!;
+  const smartest = (await screen.getByText("Smarter", { exact: true }).boundingBox())!;
+  const lane = smartest.x + smartest.width - fastest.x;
+  expect(lane, "the lane the slider fills is a few hundred pixels wide").toBeGreaterThan(200);
+  const off = await thumbAt("0", "Off");
+  const ultra = await thumbAt("5", "Ultra");
+  expect(ultra.x - off.x, "the thumb travels the rail as the level rises").toBeGreaterThan(lane * 0.6);
+  expect(off.x, "the thumb starts at the rail's own left end").toBeGreaterThanOrEqual(fastest.x - 1);
+  expect(ultra.x + ultra.width, "and ends at its right end").toBeLessThanOrEqual(smartest.x + smartest.width + 1);
+
   await slider.fill("3");
   await expect(screen.getByLabel("Thinking: medium")).toBeVisible();
   await hui.reload();

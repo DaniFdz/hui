@@ -17,6 +17,7 @@ import "./styles/terminal.css";
 import "./styles/browser-pane.css";
 import "./styles/work-pane.css";
 import "./styles/media-viewer.css";
+import "./styles/ui-sdk-controls.css";
 
 // Pin the original component runtime; avoid the all-components loader and CDN.
 import "@awesome.me/webawesome/dist/components/tab-group/tab-group.js";
