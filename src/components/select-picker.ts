@@ -280,6 +280,18 @@ export class SelectPicker<
     }
   };
 
+  /**
+   * A press on the row already chosen still names it, as HUI's picker always did: the library closes the list without a
+   * change, so a page that acts on the pick (the Active panel selector activates the pane it names) hears it here. A
+   * different row is the library's own `valuechange`.
+   */
+  private readonly handleSdkItemClick = (event: MouseEvent) => {
+    const item = (event.target as Element | null)?.closest?.("ui-select-item");
+    const value = item?.getAttribute("value") ?? null;
+    if (value === null || value !== this.chosen || this.params.disabled) return;
+    this.pick(value);
+  };
+
   /** The library's query, including the empty one it clears a closed list with: only an open list is a search. */
   private readonly handleSdkQueryChange = (event: Event) => {
     const value = (event as CustomEvent<{ value?: unknown }>).detail?.value;
@@ -519,7 +531,12 @@ export class SelectPicker<
                 /></ui-select-input>`
               : nothing
           }
-          <ui-select-list class="picker-select__options" data-testid="picker-list" aria-label=${this.params.label}>
+          <ui-select-list
+            class="picker-select__options"
+            data-testid="picker-list"
+            aria-label=${this.params.label}
+            @click=${this.handleSdkItemClick}
+          >
             ${rows.map(
               (option) => html`
                 <ui-select-item
