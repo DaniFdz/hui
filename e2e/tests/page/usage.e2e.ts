@@ -139,7 +139,7 @@ test("Usage follows its range, its time zone and its chart", { tags: ["PAGE-021"
   await expect.poll(() => shownRange(screen)).toEqual(month);
   await expect(screen.getByLabel("From")).toHaveValue(showsDay(month.from));
 
-  const zone = () => screen.getByRole("button", /^Time zone:/u);
+  const zone = () => hui.picker(screen, { prefix: "Time zone:" });
   const pickZone = async (option: string) => {
     await zone().tap();
     await screen.getByTestId("picker-list", { visible: true }).getByText(option, { exact: true }).tap();
@@ -296,7 +296,7 @@ test("Usage searches its sessions by title, id or model, sorts them and reads th
   const totals = screen.getByTestId("usage-totals");
   const filter = screen.getByLabel("Filter sessions");
   const clear = screen.getByRole("button", "Clear search");
-  const sort = screen.getByRole("button", /^Sort sessions:/u);
+  const sort = hui.picker(screen, { prefix: "Sort sessions:" });
   const sortBy = async (option: string) => {
     await sort.tap();
     await screen.getByTestId("picker-list", { visible: true }).getByText(option, { exact: true }).tap();

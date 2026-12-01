@@ -37,6 +37,7 @@ import {
   loadDrawer,
   loadMenu,
   loadPopover,
+  loadSelect,
   loadSlider,
   loadTabs,
   loadTimeInput,
@@ -46,6 +47,7 @@ import {
   type UiSdkEntry,
 } from "./loader.ts";
 import { supportsUiSdkControls, supportsUiSdkOverlays } from "./support.ts";
+
 
 /**
  * Every control entry the loader offers, with the loader that downloads it. The date and time inputs share one module but
@@ -58,6 +60,7 @@ const CONTROL_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[
   ["time-input", loadTimeInput],
   ["color-picker", loadColorPicker],
   ["slider", loadSlider],
+  ["select", loadSelect],
   ["tabs", loadTabs],
   ["tree", loadTree],
 ];

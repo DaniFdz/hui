@@ -9,9 +9,10 @@
  * SESS-016, SESS-032, SESS-066.
  */
 import { expect, type Locator, type Screen } from "e2e";
+import { pickerTrigger } from "../../fixtures/hui.ts";
 
 /** The control that shows the open pane's title: the heading on a wide screen, the Active panel selector on a phone. */
-export const chatHeader = (screen: Screen): Locator => screen.getByTestId("session-title").or(screen.getByRole("button", { name: /^Active panel:/u }));
+export const chatHeader = (screen: Screen): Locator => screen.getByTestId("session-title").or(pickerTrigger(screen, { prefix: "Active panel:" }));
 
 /**
  * The title the open chat's header reads, whichever of the two the page drew. It returns "" while neither is on screen, so
@@ -23,7 +24,7 @@ export const chatTitle = async (screen: Screen): Promise<string> => {
     const title = (await headings.nth(index).textContent()) ?? "";
     if (title.trim() !== "") return title;
   }
-  const picker = screen.getByRole("button", { name: /^Active panel:/u });
+  const picker = pickerTrigger(screen, { prefix: "Active panel:" });
   if (await picker.count() === 0) return "";
   // "Active panel: Chat · Renamed" or "Active panel: 2 · Chat · Renamed": the title is the last segment.
   return ((await picker.first().getAttribute("aria-label")) ?? "").split(" · ").at(-1) ?? "";

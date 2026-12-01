@@ -37,7 +37,7 @@ const taken = async (screen: Screen, hui: Hui) => {
 
 test("the operator takes the agent's browser and drives the page as a device screen", { tags: ["AGENT-076"], platforms: ["web"] }, async ({ screen, hui }) => {
   const { pane, frame, box } = await taken(screen, hui);
-  const picker = pane.getByRole("button", /^Browser tab: /u);
+  const picker = hui.picker(pane, { prefix: "Browser tab: " });
 
   // A click focuses the page's Name field, and the keys go into it.
   await frame.click({ position: { x: box.width / 2, y: box.height * 0.3 } });
@@ -58,7 +58,7 @@ test("the operator takes the agent's browser and drives the page as a device scr
 
 test("the operator copies page text and pastes it with the keyboard", { tags: ["AGENT-077"], platforms: ["web"] }, async ({ screen, hui }) => {
   const { pane, frame, box } = await taken(screen, hui);
-  const picker = pane.getByRole("button", /^Browser tab: /u);
+  const picker = hui.picker(pane, { prefix: "Browser tab: " });
   // Ctrl+A selects the field's text, Ctrl+C copies it, and Ctrl+V inserts it into the next field.
   await frame.click({ position: { x: box.width / 2, y: box.height * 0.3 } });
   await hui.type("Ada");

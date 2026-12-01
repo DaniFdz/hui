@@ -20,7 +20,7 @@ test("a Files view of a conversation on a remote worker says Files are not avail
   await expect(pane.getByRole("tab", "Files")).toHaveAttribute("aria-selected", "true");
   await expect(pane.getByText("Files are not available", { exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(pane.getByText("Files are not available for conversations on a remote worker yet: their files live on that machine.", { exact: true })).toBeVisible();
-  await expect(pane.getByLabel("Files navigator")).toHaveCount(0);
+  await expect(pane.getByRole("complementary", "Files navigator")).toHaveCount(0);
 });
 
 test("a VS Code view of a conversation on a remote worker says VS Code is not available here and why", { tags: ["WORK-080"], platforms: ["web"] }, async ({ screen, hui }) => {

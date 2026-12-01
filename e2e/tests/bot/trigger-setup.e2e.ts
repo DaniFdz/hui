@@ -27,8 +27,11 @@ test("Add trigger takes its name, filter, options, prompt and cooldown, shows it
   await expect(screen.getByRole("checkbox", "Also events it marks as from outside your organization")).toBeVisible();
   await expect(screen.getByRole("checkbox", "Also events it marks as from bots and apps")).toBeVisible();
   await expect(screen.getByPlaceholder("What should Watcher do when it fires?")).toBeVisible();
-  const cooldowns = await hui.textOf(screen.getByLabel("Cooldown"));
-  for (const choice of ["None", "1 min", "5 min", "15 min", "1 h"]) expect(cooldowns).toContain(choice);
+  // The picker offers every cooldown, and choosing one is what the form submits.
+  await hui.picker(screen, { prefix: "Cooldown: " }).tap();
+  const cooldownChoices = (await screen.getByTestId("picker-list").getByRole("option").allTextContents()).join(" ");
+  for (const choice of ["None", "1 min", "5 min", "15 min", "1 h"]) expect(cooldownChoices).toContain(choice);
+  await screen.getByRole("option", { name: "5 min", exact: true }).tap();
 
   await screen.getByPlaceholder("Reviews").fill("Reviews");
   await screen.getByPlaceholder("fields.channel").fill("fields.channel");
@@ -37,7 +40,6 @@ test("Add trigger takes its name, filter, options, prompt and cooldown, shows it
   await screen.getByRole("checkbox", "Also events it marks as from outside your organization").check();
   await screen.getByRole("checkbox", "Also events it marks as from bots and apps").check();
   await screen.getByPlaceholder("What should Watcher do when it fires?").fill("Look at it.");
-  await screen.getByLabel("Cooldown").selectOption({ label: "5 min" });
   await screen.getByRole("button", "Add trigger").tap();
 
   // The URL comes once, with Copy and Done; the page keeps only a fingerprint of it.

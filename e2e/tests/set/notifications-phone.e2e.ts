@@ -50,11 +50,11 @@ test("a test notification reaches the saved ntfy topic", { tags: ["SET-099"], pl
     await expect(screen.getByText("Test notification sent. Check the ntfy app on your phone.")).toBeVisible();
 
     // What a tap opens is part of the relay's settings: the HUI app on the phone, saved beside the topic it subscribes to.
-    await page.getByRole("button", { name: "Notification link: Browser" }).tap();
+    await hui.picker(page, "Notification link: Browser").tap();
     await screen.getByTestId("picker-list", { visible: true }).getByText("HUI on my phone", { exact: true }).tap();
     await ntfy.getByRole("button", "Save", { exact: true }).tap();
     await expect.poll(saved).toEqual({ server, topic: "hui-e2e-topic", link: "phone" });
-    await expect(page.getByRole("button", { name: "Notification link: HUI on my phone" })).toBeVisible();
+    await expect(hui.picker(page, "Notification link: HUI on my phone")).toBeVisible();
 
     // A blank topic publishes nothing and says so instead of claiming a delivery.
     await topic.fill("");

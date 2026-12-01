@@ -29,7 +29,7 @@ test("Settings → Tagging saves When to tag it on Enter and Who can tag it offe
   await description.press("Enter");
   await expect.poll(async () => (await stored()).description).toBe("Pull requests that touch the billing service.");
 
-  const picker = panel.getByLabel(/^Who can tag it: /u);
+  const picker = hui.picker(panel, { prefix: "Who can tag it: " });
   await expect(picker).toHaveText(/Anyone/u);
   await picker.tap();
   const listbox = screen.getByRole("listbox", "Who can tag it");

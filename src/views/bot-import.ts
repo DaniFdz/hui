@@ -17,6 +17,7 @@ import { botTriggerFilterSummary, cooldownLabel } from "../lib/bots/triggers.ts"
 import { icons } from "../lib/icons.ts";
 import { renderBotAvatar, type BotPlace } from "./bots.ts";
 import { describeRoutineSchedule } from "./settings-automation.ts";
+import { renderPicker } from "./settings-picker.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 
 loadViewAssets(() => import("../styles/bot-import.css"));
@@ -104,10 +105,20 @@ function renderSourceStep(props: BotImportDialogProps) {
       </label>` : nothing}
     ${props.workers.length ? html`<label class="bot-import__field bot-import__field--inline">
         <span class="bot-import__label">Runs on</span>
-        <select class="settings-input" ?disabled=${props.pending} @change=${(event: Event) => props.onWorker((event.currentTarget as HTMLSelectElement).value)}>
-          <option value="" ?selected=${!props.worker}>Local</option>
-          ${props.workers.map((worker) => html`<option value=${worker.id} ?selected=${props.worker === worker.id}>${worker.name}${worker.state === "connected" ? "" : ` (${worker.state === "error" ? "offline" : worker.state})`}</option>`)}
-        </select>
+        ${renderPicker({
+          label: "Runs on",
+          value: props.worker ?? "",
+          disabled: props.pending,
+          showOptionTooltips: false,
+          options: [
+            { value: "", label: "Local" },
+            ...props.workers.map((worker) => ({
+              value: worker.id,
+              label: `${worker.name}${worker.state === "connected" ? "" : ` (${worker.state === "error" ? "offline" : worker.state})`}`,
+            })),
+          ],
+          onChange: props.onWorker,
+        })}
       </label>` : nothing}
     <p class="bot-import__hint">${IMPORT_FORMATS_HINT}</p>`;
 }
@@ -146,9 +157,17 @@ function renderPreviewStep(props: BotImportDialogProps, preview: BotImportPrevie
     </div>
     ${preview.candidates?.length ? html`<label class="bot-import__field bot-import__field--inline">
         <span class="bot-import__label">Agent</span>
-        <select class="settings-input" ?disabled=${props.pending} @change=${(event: Event) => props.onPick((event.currentTarget as HTMLSelectElement).value)}>
-          ${preview.candidates.map((candidate) => html`<option value=${candidate.key} ?selected=${candidate.key === preview.pick}>${candidate.name}${candidate.title ? ` — ${candidate.title}` : ""}</option>`)}
-        </select>
+        ${renderPicker({
+          label: "Agent",
+          value: preview.pick ?? "",
+          disabled: props.pending,
+          showOptionTooltips: false,
+          options: (preview.candidates ?? []).map((candidate) => ({
+            value: candidate.key,
+            label: `${candidate.name}${candidate.title ? ` — ${candidate.title}` : ""}`,
+          })),
+          onChange: props.onPick,
+        })}
       </label>` : nothing}
     <p class="bot-import__untrusted" role="note"><span aria-hidden="true">${icons.alertTriangle}</span><span>Imported text is untrusted: read it below before you create the bot. An import turns nothing on beyond a new bot's defaults: its routines and triggers start disabled, a tools list can only turn tools off, and its first turn can't rewrite its soul.</span></p>
     <dl class="bot-import__facts">${facts.map(([term, value]) => html`<div><dt>${term}</dt><dd>${value}</dd></div>`)}</dl>
@@ -246,13 +265,17 @@ const SECTIONS: readonly [BotExportGroup, string, string][] = [
   ["keep", "Kept", "Travels as written."],
 ];
 
-/** A change's group picker. The rows move between sections as the operator picks, so a row's select can be reused for
+/** A change's group picker. The rows move between sections as the operator picks, so a row's picker can be reused for
  * another change: its live value is set each render, not only its options' first `selected`. */
 function picker(label: string, groups: readonly [BotExportGroup, string][], value: BotExportGroup, props: BotExportDialogProps, id: string) {
-  return html`<label class="bot-export__pick"><span class="sr-only">${label}</span>
-    <select class="settings-input" .value=${live(value)} ?disabled=${props.pending} @change=${(event: Event) => props.onPick(id, (event.currentTarget as HTMLSelectElement).value as BotExportGroup)}>
-      ${groups.map(([group, name]) => html`<option value=${group} ?selected=${group === value}>${name}</option>`)}
-    </select></label>`;
+  return html`<div class="bot-export__pick">${renderPicker({
+    label,
+    value,
+    disabled: props.pending,
+    showOptionTooltips: false,
+    options: groups.map(([group, name]) => ({ value: group, label: name })),
+    onChange: (next) => props.onPick(id, next as BotExportGroup),
+  })}</div>`;
 }
 
 /** What a passage comes to in its group, exactly as the zip says it (`buildExport`'s outcomes). */
@@ -275,9 +298,14 @@ function renderAddition(props: BotExportDialogProps) {
       <label class="bot-export__field"><span>Passage</span>
         <textarea class="settings-input" rows="2" .value=${live(draft.quote)} ?disabled=${props.pending} @input=${(event: Event) => props.onDraft({ quote: (event.currentTarget as HTMLTextAreaElement).value })}></textarea></label>
       <label class="bot-export__field"><span>What happens</span>
-        <select class="settings-input" .value=${live(draft.group)} ?disabled=${props.pending} @change=${(event: Event) => props.onDraft({ group: (event.currentTarget as HTMLSelectElement).value as BotExportDraft["group"] })}>
-          ${CHANGE_GROUPS.filter(([group]) => group !== "keep").map(([group, name]) => html`<option value=${group} ?selected=${group === draft.group}>${name}</option>`)}
-        </select></label>
+        ${renderPicker({
+          label: "What happens",
+          value: draft.group,
+          disabled: props.pending,
+          showOptionTooltips: false,
+          options: CHANGE_GROUPS.filter(([group]) => group !== "keep").map(([group, name]) => ({ value: group, label: name })),
+          onChange: (next) => props.onDraft({ group: next as BotExportDraft["group"] }),
+        })}</label>
       ${draft.group === "confirm" ? nothing : html`<label class="bot-export__field"><span>${draft.group === "remove" ? "Becomes" : "What the new owner gives"}</span>
         <input class="settings-input" maxlength="120" placeholder=${draft.group === "remove" ? "Nothing: it is taken out" : "the repositories to watch"} .value=${live(draft.becomes)} ?disabled=${props.pending}
           @input=${(event: Event) => props.onDraft({ becomes: (event.currentTarget as HTMLInputElement).value })}

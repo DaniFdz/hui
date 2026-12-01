@@ -11,7 +11,7 @@ test("on a narrow screen the changed-file list fills the view, a tap shows the f
   await writeFile(join(repository.path, "sub", "keep.txt"), "sub\nchanged\n");
   await writeFile(join(repository.path, "sub", "other.txt"), "other\n");
   const session = await hui.createSession({ title: "Narrow diff", cwd: repository.path });
-  const changed = screen.getByLabel("Changed files");
+  const changed = screen.getByLabel("Changed files", { visible: true });
 
   const phone = await hui.phoneScreen();
   await hui.open(`/sessions/${session.id}`);

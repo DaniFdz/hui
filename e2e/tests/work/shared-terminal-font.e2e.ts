@@ -37,7 +37,7 @@ test("choosing another Terminal font keeps every open shared terminal on its own
   await hui.openWorkView("Terminal");
   // The selected tab is the wide layout's cue; the same selected view names the phone's panel chooser.
   await expect.poll(async () => (await pane.getByRole("tab", { name: "Terminal 2", selected: true }).isVisible())
-    || (await screen.getByRole("button", { name: /^Active panel: Terminal 2/u }).isVisible())).toBe(true);
+    || (await hui.picker(screen, { prefix: "Active panel: Terminal 2" }).isVisible())).toBe(true);
   const second = (await terminals(hui, session.id))[1]!;
   await expect.poll(async () => (await replay(hui, session.id, second.id)).trim(), { timeout: 60_000 }).not.toBe("");
   await run(hui, screen, "printf 'SHELL %s\\n' \"$$\"; printf 'KEPT %s\\n' second");
@@ -48,14 +48,14 @@ test("choosing another Terminal font keeps every open shared terminal on its own
 
   // The Terminal font, chosen the way an operator chooses it.
   await hui.open("/settings/appearance");
-  await hui.scrollTo(screen.getByTestId("settings-page"), screen.getByRole("button", "Terminal font: JetBrains Mono"));
-  await screen.getByRole("button", "Terminal font: JetBrains Mono").tap();
+  await hui.scrollTo(screen.getByTestId("settings-page"), hui.picker(screen, "Terminal font: JetBrains Mono"));
+  await hui.picker(screen, "Terminal font: JetBrains Mono").tap();
   const fonts = screen.getByTestId("picker-list", { visible: true });
   const search = screen.getByLabel("Search or type a font name");
   await hui.scrollTo(screen.getByTestId("settings-page"), search);
   await search.fill("DejaVu Sans Mono");
   await fonts.getByText("Use this local font").tap();
-  await expect(screen.getByRole("button", "Terminal font: DejaVu Sans Mono")).toBeVisible();
+  await expect(hui.picker(screen, "Terminal font: DejaVu Sans Mono")).toBeVisible();
 
   // Both terminals are the same ones, on the same two shells, with what they showed.
   await hui.open(`/sessions/${session.id}`);

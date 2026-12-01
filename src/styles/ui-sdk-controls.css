@@ -636,6 +636,39 @@ hui-menu ui-menu-sub-content {
   max-width: none;
 }
 
+/* ---- <hui-select-picker>: the library's select inside HUI's existing picker box --------------------------------
+ *
+ * The picker keeps every class the pinned reference sheet draws (styles/openclaw-reference/select-picker.css), on the
+ * parts the library renders: `.picker-select__trigger` is its button, `.picker-select__menu` its content, and
+ * `.picker-select__option` each item. Only the library's own state names differ, and they are mapped here.
+ */
+
+/* The library sizes the panel to its content and exposes the trigger's width as `--anchor-width`; the picker used to
+ * sync its popup to the trigger, so the panel must never be narrower than the button it hangs from. */
+hui-select-picker ui-select-content {
+  min-width: var(--anchor-width, 0px);
+}
+
+/* The library moves the empty part's text out while rows match instead of hiding the part, so the part remains in the
+ * flow with nothing to say. Show it only when the library marks it empty. */
+hui-select-picker ui-select-empty:not([data-empty]) {
+  display: none;
+}
+
+/* The row the keys or the pointer are on is `data-highlighted`; the pinned sheet keys that ink off the old
+ * `data-active`, so the same ring is drawn here. Selection stays `aria-selected`, which the sheet already draws. */
+hui-select-picker ui-select-item[data-highlighted] {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  hui-select-picker ui-select-item[data-highlighted] {
+    outline: 2px solid SelectedItem;
+  }
+}
+
+
 /* The tab strips (`components/ui-sdk/tabs.ts`): the library's root and list are not boxes of their own, so a surface's
  * strip class still lays out its tabs, and each tab's own box class (`hui-pane-tab`, `work-pane__tab`) still paints the
  * same box on either path. A panel is a box, and a surface's own view class keeps the size it gives it. */
