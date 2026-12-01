@@ -22,6 +22,9 @@ import type { WorkerState } from "../api/schema/workers.ts";
 import type { UsageTotals } from "../api/schema/diagnostics.ts";
 import { rosterFaceState, type BotFaceSize, type BotFaceState } from "../lib/bots/face.ts";
 import "../components/bot-face.ts";
+// The routine form's two schedule fields: HUI's controls, the SDK's once they load (src/components/ui-sdk/).
+import "../components/ui-sdk/date-field.ts";
+import "../components/ui-sdk/time-field.ts";
 import type { AutomationRun, AutomationSnapshot, AutomationTask, AutomationTaskInput } from "../api/schema/automation.ts";
 import { automationRunLabel, automationRunRecoveryDetail } from "../lib/automation-recovery.ts";
 import {
@@ -541,16 +544,16 @@ function renderRoutineForm(props: BotPanelProps, open: boolean) {
           </select>
         </div>
         <div class="bot-routine-form__when bot-routine-form__when--daily">
-          <label class="bot-routine-form__inline"><span>At</span><input class="settings-input" name="dailyTime" type="time" value="08:00" aria-label="Daily time" /></label>
+          <label class="bot-routine-form__inline"><span>At</span><hui-time-field class="settings-input" name="dailyTime" value="08:00" default-value="08:00" label="Daily time"></hui-time-field></label>
         </div>
         <div class="bot-routine-form__when bot-routine-form__when--weekly">
           <select class="settings-input" name="weekday" aria-label="Day of the week">
             ${ROUTINE_WEEKDAYS.map((day, index) => html`<option value=${String(index)} ?selected=${index === 1}>${day}</option>`)}
           </select>
-          <label class="bot-routine-form__inline"><span>at</span><input class="settings-input" name="weeklyTime" type="time" value="09:00" aria-label="Weekly time" /></label>
+          <label class="bot-routine-form__inline"><span>at</span><hui-time-field class="settings-input" name="weeklyTime" value="09:00" default-value="09:00" label="Weekly time"></hui-time-field></label>
         </div>
         <div class="bot-routine-form__when bot-routine-form__when--once">
-          <label class="bot-routine-form__inline"><span>On</span><input class="settings-input" name="at" type="datetime-local" aria-label="Run once at" /></label>
+          <label class="bot-routine-form__inline"><span>On</span><hui-date-field class="settings-input" name="at" granularity="minute" label="Run once at"></hui-date-field></label>
         </div>
         <p class="bot-field__hint">Times are in ${props.timezone}.</p>
       </fieldset>

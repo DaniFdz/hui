@@ -43,8 +43,17 @@ test("an accent recolours the highlights over any theme, Current accent names it
   expect((await hui.look(swatch("Blue"))).background).toEqual([91, 156, 246]);
 
   await top();
-  await screen.getByLabel("Custom accent color").fill("#2dd4bf");
+  const custom = accents.getByRole("button", "Custom accent color");
+  await custom.tap();
+  const picker = screen.getByRole("dialog", "Custom accent color");
+  await expect(picker).toBeVisible();
+  const hex = picker.getByLabel("Custom accent color value");
+  await hex.fill("#2dd4bf");
+  await hex.press("Enter");
   await expect(screen.getByTestId("settings-current-accent")).toHaveText("Custom color");
+  await hex.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(custom).toBeFocused();
 
   await top();
   await expect(swatch("Blue", false)).toBeVisible();

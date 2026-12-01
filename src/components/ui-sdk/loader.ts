@@ -16,17 +16,20 @@
 import { supportsUiSdkControls } from "./support.ts";
 
 /** Every entry HUI may register, named after the loader that loads it. */
-export type UiSdkEntry = "date-picker" | "slider";
+export type UiSdkEntry = "date-input" | "date-picker" | "time-input" | "color-picker" | "slider";
 
 /**
- * The registry of the two entries: each is a function of no arguments that downloads it.
+ * The registry of the entries: each is a function of no arguments that downloads it.
  *
  * It is exported and mutable so `loader.test.ts` can put its own function in an entry's place and exercise the floor and
  * the shared download without loading the library, whose entries are element definitions and need a DOM. A substituted
  * function is one registry entry swapped for another; nothing mocks a module specifier to get there.
  */
 export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
+  "date-input": () => import("@ui-sdk/web/date-input"),
   "date-picker": () => import("@ui-sdk/web/date-picker"),
+  "time-input": () => import("@ui-sdk/web/time-input"),
+  "color-picker": () => import("@ui-sdk/web/color-picker"),
   slider: () => import("@ui-sdk/web/slider"),
 };
 
@@ -73,4 +76,24 @@ export function loadDatePicker(): Promise<unknown> {
 /** Registers `<ui-slider>` and the parts it needs: the control, the track, the indicator and the thumb. */
 export function loadSlider(): Promise<unknown> {
   return start("slider");
+}
+
+/**
+ * Registers `<ui-date-input>` and its segments: one date, or one date and time, without the calendar.
+ *
+ * It shares its module with `<ui-time-input>` but not its registration: importing this entry does not define the time
+ * input, so a page that only draws a date never pays for the other control's code.
+ */
+export function loadDateInput(): Promise<unknown> {
+  return start("date-input");
+}
+
+/** Registers `<ui-time-input>` and its segments: one time of day. It shares a module with the date input, not a load. */
+export function loadTimeInput(): Promise<unknown> {
+  return start("time-input");
+}
+
+/** Registers `<ui-color-picker>` and the parts HUI draws: the area, the hue slider and the text input. */
+export function loadColorPicker(): Promise<unknown> {
+  return start("color-picker");
 }

@@ -28,6 +28,8 @@ import { icons } from "../lib/icons.ts";
 import { resizeSidebarWithKeys, sidebarWidth, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, startSidebarResize } from "../lib/sidebar-width.ts";
 import { hasOpenWebAwesomePopup } from "../lib/web-awesome.ts";
 import { renderListFilter } from "../components/list-filter.ts";
+// The custom accent swatch: HUI's control, the SDK's colour picker once it loads (src/components/ui-sdk/color-field.ts).
+import "../components/ui-sdk/color-field.ts";
 import {
   renderSettingsChoice,
   renderSettingsInput,
@@ -330,15 +332,15 @@ function renderAccentSection(props: SettingsProps) {
             : item.id === "default"
               ? html`<span class="settings-accent-swatch__reset" aria-hidden="true">${icons.rotateCcw}</span>`
               : nothing}</button>`)}
-          <label
+          <span
             class="settings-accent-swatch settings-accent-swatch--custom ${custom ? "settings-accent-swatch--active" : ""}"
             style=${`--settings-accent-swatch: ${props.appearance.accent || "#ff5c5c"}`}
             data-hui-tooltip="Custom color"
           >
-            <input class="settings-accent-swatch__input" type="color" aria-label="Custom accent color" .value=${props.appearance.accent || "#ff5c5c"}
-              @change=${(event: Event) => props.onSelectAccent((event.currentTarget as HTMLInputElement).value)} />
+            <hui-color-field label="Custom accent color" .value=${props.appearance.accent || "#ff5c5c"}
+              @change=${(event: Event) => props.onSelectAccent((event.currentTarget as HTMLElement & { value: string }).value)}></hui-color-field>
             <span class="settings-accent-swatch__picker" aria-hidden="true">${icons.pipette}</span>
-          </label>
+          </span>
         </div>`,
       })}
       ${renderSettingsRow({

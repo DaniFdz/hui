@@ -246,8 +246,11 @@ test("the create form opens on the task's kind and shows only that kind's fields
   assert.match(created, /class="settings-row automation-field automation-field--cron" \?hidden="false"/u);
   assert.match(created, /class="settings-row automation-field automation-field--every" \?hidden="true"/u);
   assert.match(created, /class="settings-row automation-field automation-field--at" \?hidden="true"/u);
-  // Once stays a native datetime-local field, drawn by the shared input so the page writes no field class.
-  assert.match(created, /type="datetime-local"[\s\S]{0,200}name="at"/u);
+  // Once is HUI's date field, drawn by the shared input so the page writes no field class: the host carries the name the
+  // form reads, and its granularity is the minute a run-once schedule needs.
+  assert.match(created, /<hui-date-field[^>]*name="at"/u);
+  assert.match(created, /<hui-date-field[^>]*granularity="minute"/u);
+  assert.doesNotMatch(created, /type="datetime-local"/u);
   assert.doesNotMatch(source, /class="settings-input/u);
 
   // Editing a repeating task opens on "every", and the two cron fields and the once field are the hidden ones.

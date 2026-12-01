@@ -11,6 +11,9 @@ import { html, nothing, type TemplateResult } from "lit";
 import { Directive, PartType, directive, type ElementPart, type PartInfo } from "lit/directive.js";
 import { renderPicker, type PickerParams } from "./settings-picker.ts";
 import { renderSettingsToggle } from "./settings-toggle.ts";
+// Registered here, because this helper is the only module that draws them.
+import "../components/ui-sdk/date-field.ts";
+import "../components/ui-sdk/time-field.ts";
 
 /** The tones the pinned sheets give a status dot; `muted` and `idle` are the base dot, so they add no class. */
 export type SettingsTone = "ok" | "warn" | "danger" | "accent" | "muted" | "idle";
@@ -311,6 +314,7 @@ export type SettingsInputArgs = {
   autocomplete?: string;
   min?: string | number;
   max?: string | number;
+  /** The native field's step. The SDK's date and time fields show minutes and ignore it; the native fallback honours it. */
   step?: string | number;
   maxLength?: number;
   inputmode?: "none" | "text" | "url" | "email" | "numeric" | "decimal" | "search" | "tel";
@@ -323,8 +327,62 @@ export type SettingsInputArgs = {
   onBlur?: (event: FocusEvent) => void;
 };
 
+/**
+ * Whether a `focusout` on a host is the field being left. The SDK's date and time fields are one control made of
+ * segments, so moving between them is a `focusout` whose related target is inside the host; that is not a blur, and a
+ * caller told about it would save or validate on every segment move. A null related target — the window losing the
+ * focus — is the field being left.
+ */
+function leavesHost(event: FocusEvent): boolean {
+  const host = event.currentTarget as Element | null;
+  const next = event.relatedTarget as Node | null;
+  return next === null || !host?.contains(next);
+}
+
 /** A text field: `.settings-input`, one height, one focus ring. */
 export function renderSettingsInput(args: SettingsInputArgs): TemplateResult {
+  // A date and a time are HUI's own controls, not the browser's: the host is the box the page laid out, and the field
+  // inside it is the SDK's once it has loaded and the browser's own until then (src/components/ui-sdk/date-field.ts and
+  // time-field.ts). Every other type stays the native input below.
+  if (args.type === "date" || args.type === "datetime-local") {
+    return html`<hui-date-field
+      class="${classes("settings-input", args.className)}"
+      label="${args.label}"
+      .value="${args.value ?? ""}"
+      name="${args.name ?? nothing}"
+      granularity="${args.type === "date" ? "day" : "minute"}"
+      min="${args.min ?? nothing}"
+      max="${args.max ?? nothing}"
+      step="${args.step ?? nothing}"
+      ?disabled="${args.disabled ?? false}"
+      ?required="${args.required ?? false}"
+      id="${args.id ?? nothing}"
+      ${spread(args.data ?? {})}
+      @input="${(event: Event) => args.onInput?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
+      @change="${(event: Event) => args.onChange?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
+      @keydown="${(event: KeyboardEvent) => args.onKeyDown?.(event)}"
+      @focusout="${(event: FocusEvent) => { if (leavesHost(event)) args.onBlur?.(event); }}"
+    ></hui-date-field>`;
+  }
+  if (args.type === "time") {
+    return html`<hui-time-field
+      class="${classes("settings-input", args.className)}"
+      label="${args.label}"
+      .value="${args.value ?? ""}"
+      name="${args.name ?? nothing}"
+      min="${args.min ?? nothing}"
+      max="${args.max ?? nothing}"
+      step="${args.step ?? nothing}"
+      ?disabled="${args.disabled ?? false}"
+      ?required="${args.required ?? false}"
+      id="${args.id ?? nothing}"
+      ${spread(args.data ?? {})}
+      @input="${(event: Event) => args.onInput?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
+      @change="${(event: Event) => args.onChange?.((event.currentTarget as HTMLElement & { value: string }).value, event)}"
+      @keydown="${(event: KeyboardEvent) => args.onKeyDown?.(event)}"
+      @focusout="${(event: FocusEvent) => { if (leavesHost(event)) args.onBlur?.(event); }}"
+    ></hui-time-field>`;
+  }
   return html`<input
     class="${classes("settings-input", args.className)}"
     type="${args.type ?? "text"}"

@@ -12,6 +12,24 @@ import { formatTimestamp } from "./settings-automation.ts";
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const between = (source: string, start: string, end: string) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
+/** Every `@media` block in a stylesheet, with its prelude and its own balanced body: one block may hold several rules. */
+function mediaBlocks(css: string): Array<{ prelude: string; body: string }> {
+  const blocks: Array<{ prelude: string; body: string }> = [];
+  for (const match of css.matchAll(/@media([^{]+)\{/gu)) {
+    const prelude = match[1];
+    assert.ok(prelude, "a @media block names its media");
+    let depth = 1;
+    let end = match.index + match[0].length;
+    while (end < css.length && depth > 0) {
+      if (css[end] === "{") depth += 1;
+      else if (css[end] === "}") depth -= 1;
+      end += 1;
+    }
+    blocks.push({ prelude: prelude.trim(), body: css.slice(match.index + match[0].length, end - 1) });
+  }
+  return blocks;
+}
+
 function markup(value: unknown): string {
   if (Array.isArray(value)) return value.map(markup).join("");
   if (value && typeof value === "object" && "strings" in value && "values" in value) {
@@ -269,6 +287,69 @@ test("the panel opens on the bot's overview, whose rows open its pages with a wa
 test("an expanded panel keeps the chat mounted underneath, and Escape brings the chat back instead of stopping its turn", () => {
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
   assert.match(css, /\.bot-workspace--expanded > \.bot-workspace__chat \{ position: absolute; inset: 0; visibility: hidden; pointer-events: none; \}/u, "hidden, never unmounted: its stream, draft and scroll survive");
+});
+
+test("the routine's once row is sized by the panel it sits in, on every pointer", () => {
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  const rule = (selector: string) => {
+    const start = css.indexOf(`${selector} {`);
+    assert.notEqual(start, -1, selector);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  // The panel is a 344px side panel on a 1440 screen, so a viewport media query never fires for it: its pages are keyed
+  // on the panel's own container. Without that container the field runs past the card on every desktop width.
+  assert.match(rule(".bot-panel"), /container-type: inline-size/u, "the panel is the container its pages are keyed on");
+  // Measured there, the 16px field is 325.81px wide — 32.81px wider than the 293px row — and the 13px one was 270.63px,
+  // 0.03px of slack that no other face promises, so the panel's own compact type (12px) is what keeps the row inline.
+  const compactAt = css.indexOf("@container (max-width: 400px) {");
+  const minimumAt = css.indexOf("@container (max-width: 340px) {");
+  assert.ok(compactAt > 0 && minimumAt > compactAt, "the panel's width, then its minimum");
+  const compact = css.slice(compactAt, minimumAt);
+  const minimum = css.slice(minimumAt, css.indexOf(".bot-routine-form__actions {"));
+  assert.match(compact, /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input \{ font-size: var\(--control-ui-text-sm\); \}/u,
+    "the panel's own compact type: the label and the field fit the default width inline");
+  // base.css's coarse-pointer floor is `input { font-size: … !important }`, which reaches the library's own segments:
+  // without this the field is 320.22px on a tablet and runs 14.22px past the card, whatever the host says.
+  assert.match(compact, /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
+    "the segments take the panel's type on a touch screen too, where base.css forces 16px on every input");
+  // The weekday and interval selects and the interval's number field are `.settings-input` too, so without this they keep
+  // the 16px `.settings-input` type (and base.css's coarse floor) beside the 12px time field: one row at two sizes.
+  assert.match(compact, /\.bot-routine-form__when :is\(select, input\[type="number"\]\)\.settings-input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
+    "the whole schedule row reads at the panel's own type");
+  // The once row wraps at every width, not just inside the container: at 402px, where 16px type resumes, the row has
+  // 2.84px of slack left for a wider face or a longer label.
+  const wrapAt = css.search(/\.bot-routine-form__when--once \.bot-routine-form__inline \{[^}]*flex-wrap: wrap;[^}]*row-gap: 4px;/u);
+  assert.ok(wrapAt > 0 && wrapAt < compactAt, "the field wraps under its label before, and so outside, the container's rules");
+  // The panel's 320px minimum: the field takes the row under its label, and the 12px field fits that card.
+  assert.match(minimum, /\.bot-routine-form__when--once \.bot-routine-form__inline > hui-date-field \{ flex: 1 1 100%; width: 100%; \}/u);
+  // The type comes from the panel's own container. This names the media-query shape the old override took; the value
+  // ban that follows stops that too, inside a media query or out. The row's labels (`.bot-routine-form__inline`, in
+  // every cadence row) are named as well: a 16px label beside a 12px field is the same mixed row this test stops.
+  assert.doesNotMatch(css, /@media[^{]*\{[^}]*\.bot-routine-form__(?:when|inline)[^}]*font-size/u,
+    "no media query puts a different type back on the routine field or its label");
+  // Nor does any rule give the routine's fields or labels a size other than the container's compact token, inside a
+  // media query or out: a 16px floor, a 14px field or a `1rem` label beside the 12px field is the same mixed row.
+  assert.doesNotMatch(css, /\.bot-routine-form__(?:when|inline)[^{}]*\{[^}]*font-size:\s*(?!\s*var\(--control-ui-text-sm\))/u,
+    "no rule gives the routine field or its label a size other than the container's compact type");
+  // This slice is the routine form's own section, from its block to its actions, so the ban stays on the form's rules
+  // instead of widening to the rest of the sheet.
+  const routine = css.slice(css.indexOf(".bot-routine-form {"), css.indexOf(".bot-routine-form__actions {"));
+  assert.doesNotMatch(routine, /@media \(max-width: 480px\)/u, "no viewport stack inside the routine form's own section beside the container's");
+  // A touch screen leaves the pinned sheet's select and number field at the sheet's own box while the date and time
+  // hosts grow to 44px, so the row's controls take the same touch height; the block must carry the host's own media,
+  // `hover: none` included, or a coarse pointer that still hovers splits the row.
+  const touchHeights = mediaBlocks(css).filter(({ body }) => body.includes(".bot-routine-form__when :is(select, input[type=\"number\"]).settings-input"));
+  assert.equal(touchHeights.length, 1, "the row's touch height lives in one media block");
+  const touchHeight = touchHeights[0];
+  assert.ok(touchHeight);
+  assert.equal(touchHeight.prelude, "(hover: none) and (pointer: coarse)", "the host's own touch media, so a coarse pointer that still hovers keeps the sheet's box");
+  assert.match(touchHeight.body, /\.bot-routine-form__when :is\(select, input\[type="number"\]\)\.settings-input \{[^}]*min-height: max\(var\(--settings-control-height\), 44px\);[^}]*\}/u,
+    "the row's select and number field take the 44px touch height beside the time host");
+  // The phone keeps the host's 44px height, which is the whole of what a coarse pointer changes here: that rule lives in
+  // the control layer's sheet and targets the host's own native `> input`, never the host the container keys on.
+  const controls = readFileSync(new URL("../styles/ui-sdk-controls.css", import.meta.url), "utf8");
+  assert.match(controls, /@media \(hover: none\) and \(pointer: coarse\) \{[^}]*hui-date-field\.settings-input,\s+hui-time-field\.settings-input \{\s+height: max\(var\(--settings-control-height\), 44px\);/u,
+    "the touch target keeps its height, in the coarse-pointer block that holds the date and time hosts");
 });
 
 test("the Settings page uses no fixed heights that could clip it", () => {
