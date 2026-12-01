@@ -692,6 +692,9 @@ export class HuiMenuItem extends LitElement {
     if (kind === "wa") return { root: this.ownerDocument.createElement("wa-dropdown-item") };
     if (!opening) return { root: this.ownerDocument.createElement("ui-menu-item") };
     const sub = menuSub(this.ownerDocument);
+    // On a phone the parent panel already takes most of the width: a submenu that opens to the right is clipped, and HUI's
+    // icon grid cannot wrap into 100px. It opens over the parent instead, which is the flip Web Awesome gave it.
+    if (this.ownerDocument.defaultView?.matchMedia?.("(max-width: 768px)").matches) sub.content.setAttribute("side", "left");
     this.#submenu(sub);
     return { root: sub.root, trigger: sub.trigger, content: sub.content };
   }
