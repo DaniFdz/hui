@@ -57,6 +57,21 @@ test("an option previews its Markdown, or else its HTML mockup, never the two", 
   assert.deepEqual(optionPreview({ ...option, preview: "**Sidebar**", previewHtml: "<p>Sidebar</p>" }), { kind: "html", value: "<p>Sidebar</p>" });
 });
 
+test("a slider answer is HUI's slider, with the card's own value reading beside it", () => {
+  // The operator's number is the card's: one slider, the live reading, and the bounds row beneath it.
+  assert.match(source, /<hui-slider id=\$\{`\$\{this\.idPrefix\}-slider`\} class="questionnaire-card__slider" \.value=\$\{draft\.slider\} min=\$\{min\} max=\$\{max\} step=\$\{step\}/u);
+  assert.match(source, /<output class="questionnaire-card__value" for=\$\{`\$\{this\.idPrefix\}-slider`\} aria-live="polite">/u);
+  assert.match(source, /<div class="questionnaire-card__range">/u);
+  // A question's own title names the thumb, and the thumb announces the answer the operator reads.
+  assert.match(source, /labelledby=\$\{`\$\{this\.idPrefix\}-title`\} \.valueText=\$\{sliderFormat\(question\)\}/u);
+  assert.match(source, /@hui-input=\$\{\(event: CustomEvent<SliderChange>\) => \{\s*this\.#update\(this\.step, \(each\) => \(\{ \.\.\.each, slider: event\.detail\.value \}\)\);\s*\}\}/u);
+  assert.match(source, /if \(question\.input === "slider"\) return \{ selected: \[\], custom: String\(draft\.slider\) \};/u, "the answer the agent reads is the number");
+  // focusCurrent() still reaches the slider on a question that has one.
+  assert.match(source, /\.questionnaire-card__slider, \.questionnaire-card__text"\)/u);
+  // The ring the native range drew around its box now sits on the thumb that holds the focus.
+  assert.match(styles, /\.questionnaire-card__slider ui-slider-thumb:has\(:focus-visible\) \{[^}]*outline: 2px solid var\(--ring\);[^}]*outline-offset: 3px;/su);
+});
+
 test("a press never resizes the card under the finger that presses it", () => {
   // The pick shows its own preview: the swap waits for the click, so the row cannot move before the press is released.
   assert.match(source, /@click=\$\{\(\) => \{ this\.#pick\(option\.label\); this\.#preview\(index\); \}\}/u);

@@ -1,0 +1,220 @@
+/* HUI's own styling for the UI SDK parts HUI draws (src/components/ui-sdk/), loaded beside the other static sheets.
+ *
+ * The library's stylesheet is never imported: `@ui-sdk/core/web.css` would bring a second design system, so every part
+ * HUI draws starts from the browser's default boxes and is reset here to HUI's own tokens. A trigger wraps a native
+ * button and would otherwise paint the browser's grey button; the calendar's days are table cells with no box at all;
+ * a phone zooms into any field whose text is under 16px; a slider's parts carry their positions but no size at all. The
+ * pinned `.usage-date-input` rules still draw the fields themselves (src/styles/openclaw-reference/usage.css), and a
+ * page's own layout and paint stay in that page's stylesheet (src/styles/usage.css, src/styles/openclaw-chat.css).
+ *
+ * The library keeps its own minimum in a cascade layer, which HUI's unlayered rules here always win.
+ */
+
+/* The trigger's button: HUI's control, not the browser's. The library creates it inside the empty trigger, with its
+ * calendar glyph, so the size is fixed here rather than stretched: it is one control after the range's two fields. */
+hui-date-range ui-date-picker-trigger > button,
+hui-date-range ui-calendar-previous > button,
+hui-date-range ui-calendar-next > button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--muted);
+  font: inherit;
+  cursor: var(--cursor-action);
+  transition:
+    border-color 0.18s var(--ease-out),
+    background 0.18s var(--ease-out),
+    color 0.18s var(--ease-out);
+}
+
+hui-date-range ui-date-picker-trigger > button:hover,
+hui-date-range ui-calendar-previous > button:hover,
+hui-date-range ui-calendar-next > button:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+hui-date-range ui-date-picker-trigger > button > svg,
+hui-date-range ui-calendar-previous > button > svg,
+hui-date-range ui-calendar-next > button > svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The calendar the trigger opens: the library draws its grid and HUI gives the popup HUI's box, because the library's
+ * stylesheet is not loaded. */
+hui-date-range ui-date-picker-content {
+  z-index: 60;
+  min-width: 268px;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+/* The header the library renders: Previous, the month, Next. */
+hui-date-range ui-date-picker-content > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+hui-date-range ui-calendar-heading {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 620;
+}
+
+/* A grid, not the table the library's own layer lays out: seven equal columns of touchable cells. */
+hui-date-range ui-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: var(--space-2);
+}
+
+hui-date-range :is(ui-calendar-weekdays, ui-calendar-weeks, ui-calendar-weekdays > div, ui-calendar-week) {
+  display: contents;
+}
+
+hui-date-range ui-calendar-weekday {
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: var(--control-ui-text-xs);
+  text-align: center;
+}
+
+hui-date-range ui-calendar-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  cursor: var(--cursor-action);
+}
+
+hui-date-range ui-calendar-day:hover {
+  background: var(--bg-hover);
+}
+
+hui-date-range ui-calendar-day[data-outside] {
+  color: var(--muted);
+  opacity: 0.5;
+}
+
+hui-date-range ui-calendar-day[data-today] {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+hui-date-range ui-calendar-day[data-range-middle] {
+  border-radius: 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+hui-date-range ui-calendar-day:is([data-range-start], [data-range-end]) {
+  background: var(--accent-subtle);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--text-strong);
+  font-weight: 620;
+}
+
+hui-date-range ui-calendar-day[data-unavailable] {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+hui-date-range ui-calendar-day[data-disabled] {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.45;
+}
+
+/* HUI's focus ring, on every box the library wraps: the global rule in base.css would otherwise leave the ring on a box
+ * this stylesheet replaced. */
+hui-date-range ui-date-picker-trigger > button:focus-visible,
+hui-date-range ui-calendar-previous > button:focus-visible,
+hui-date-range ui-calendar-next > button:focus-visible,
+hui-date-range ui-calendar-day:focus-visible,
+hui-date-range .usage-date-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/* A phone: iOS zooms into a field whose text is smaller than 16px, and a finger needs a 44px target — the fields, the
+ * calendar button and the calendar's own controls. */
+@media (hover: none) and (pointer: coarse) {
+  hui-date-range .usage-date-input {
+    font-size: 16px;
+  }
+
+  hui-date-range ui-date-picker-trigger > button,
+  hui-date-range ui-calendar-previous > button,
+  hui-date-range ui-calendar-next > button,
+  hui-date-range ui-calendar-day {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* A slider: the library places the track and the thumb along it but gives neither a size, so both are HUI's. The control
+ * is the hit area and the box every page is laid out around; the native range below the SDK's floor takes the same box,
+ * so a control that upgrades never moves the page. */
+hui-slider {
+  display: block;
+  min-width: 0;
+}
+
+hui-slider ui-slider-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  cursor: var(--cursor-action);
+}
+
+hui-slider ui-slider-track {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+hui-slider ui-slider-thumb {
+  cursor: var(--cursor-action);
+  touch-action: none;
+}
+
+hui-slider > input[type="range"] {
+  box-sizing: border-box;
+  width: 100%;
+  height: 20px;
+  min-width: 0;
+  margin: 0;
+  cursor: var(--cursor-action);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  /* A finger needs a 44px target. The track stays where the page put it and the box around it grows, so the control
+   * reads the same before and after it upgrades. */
+  hui-slider ui-slider-control {
+    min-height: 44px;
+  }
+
+  hui-slider > input[type="range"] {
+    height: 44px;
+  }
+}

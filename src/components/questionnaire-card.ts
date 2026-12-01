@@ -19,7 +19,10 @@ import { icons } from "../lib/icons.ts";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
 import type { QuestionResponse, RuntimeQuestion } from "../api/sessions.ts";
 import type { QuestionnaireOption, QuestionnaireQuestion } from "../api/schema/sessions.ts";
+import type { SliderChange } from "./ui-sdk/slider.ts";
 import "./widget-card.ts";
+// Registers `<hui-slider>`, HUI's slider: the SDK's where the browser supports it, HUI's own native range below it.
+import "./ui-sdk/slider.ts";
 
 type Draft = { selected: string[]; custom: string; customChosen: boolean; slider: number; text: string };
 
@@ -74,6 +77,17 @@ function sliderLabel(question: QuestionnaireQuestion, value: number): string {
   const digits = String(step).includes(".") ? String(step).split(".")[1]!.length : 0;
   const shown = new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
   return question.unit ? `${shown} ${question.unit}` : shown;
+}
+
+/** The same reading as the slider's format, kept stable per question: a new function every render would rewrite it. */
+const sliderFormats = new WeakMap<QuestionnaireQuestion, (value: number) => string>();
+
+function sliderFormat(question: QuestionnaireQuestion): (value: number) => string {
+  const known = sliderFormats.get(question);
+  if (known) return known;
+  const format = (value: number) => sliderLabel(question, value);
+  sliderFormats.set(question, format);
+  return format;
 }
 
 /** No decorators: the chat view (and so this module) also loads in Node tests. */
@@ -351,19 +365,21 @@ export class QuestionnaireCard extends HuiElement {
     </form>`;
   }
 
-  /** A numeric answer with its range: the value reads large above the track. */
+  /**
+   * A numeric answer with its range: the value reads large above the track. The slider is announced as the answer the
+   * operator reads — its unit and grouping — rather than as the raw number it stores.
+   */
   #renderSlider(question: QuestionnaireQuestion, draft: Draft) {
     const min = question.min ?? 0;
     const max = question.max ?? 0;
     const step = question.step ?? 1;
     return html`<div class="questionnaire-card__answer questionnaire-card__answer--slider">
       <output class="questionnaire-card__value" for=${`${this.idPrefix}-slider`} aria-live="polite">${sliderLabel(question, draft.slider)}</output>
-      <input id=${`${this.idPrefix}-slider`} class="questionnaire-card__slider" type="range" min=${min} max=${max} step=${step}
-        .value=${live(String(draft.slider))} aria-labelledby=${`${this.idPrefix}-title`}
-        @input=${(event: Event) => {
-          const value = Number((event.currentTarget as HTMLInputElement).value);
-          this.#update(this.step, (each) => ({ ...each, slider: value }));
-        }} />
+      <hui-slider id=${`${this.idPrefix}-slider`} class="questionnaire-card__slider" .value=${draft.slider} min=${min} max=${max} step=${step}
+        labelledby=${`${this.idPrefix}-title`} .valueText=${sliderFormat(question)}
+        @hui-input=${(event: CustomEvent<SliderChange>) => {
+          this.#update(this.step, (each) => ({ ...each, slider: event.detail.value }));
+        }}></hui-slider>
       <div class="questionnaire-card__range"><span>${sliderLabel(question, min)}</span><span>${sliderLabel(question, max)}</span></div>
     </div>`;
   }
