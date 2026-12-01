@@ -643,12 +643,11 @@ export class HuiMenuItem extends LitElement {
       if (!names.includes(name)) surface.removeAttribute(name);
     }
     for (const [name, value] of mirrored.attributes) surface.setAttribute(name, value);
-    if (!row.trigger) {
-      row.root.checked = mirrored.checked;
-      if (kind !== "wa") this.#choice(row.root, mirrored.checked);
-    }
+    if (!row.trigger) row.root.checked = mirrored.checked;
     inner.names = names;
     this.#fill(row, kind, panels);
+    // After the fill: it trims the row to the view's own children, and this mark is the seam's, not the view's.
+    if (!row.trigger && kind !== "wa") this.#choice(row.root, mirrored.checked);
     return row.root;  }
 
   /**
