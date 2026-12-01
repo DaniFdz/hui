@@ -204,8 +204,8 @@ function renderTask(props: AutomationProps, task: AutomationTask) {
             if (event.detail.item.value === "delete") props.onDeleteAutomationTask(task);
           }}>
           <button slot="trigger" type="button" class="btn btn--sm btn--ghost cron-job-menu__trigger" aria-label=${`Actions for ${task.name}`}>${icons.moreHorizontal}</button>
-          <hui-menu-item value="edit" class="cron-job-menu__item" ?disabled=${props.automationPending}>Edit</hui-menu-item>
-          <hui-menu-item value="delete" class="cron-job-menu__item danger" ?disabled=${props.automationPending}>Delete</hui-menu-item>
+          <hui-menu-item value="edit" class="cron-job-menu__item" ?disabled=${props.automationPending}><span class="session-menu__text">Edit</span></hui-menu-item>
+          <hui-menu-item value="delete" class="cron-job-menu__item danger" ?disabled=${props.automationPending}><span class="session-menu__text">Delete</span></hui-menu-item>
         </hui-menu>
       </span>
     </article>

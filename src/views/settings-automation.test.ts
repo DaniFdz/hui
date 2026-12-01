@@ -289,7 +289,7 @@ test("the create form only clears once the scheduler accepted the task", () => {
 test("tasks can be edited without losing their enabled state", () => {
   const source = readFileSync(new URL("./settings-automation.ts", import.meta.url), "utf8");
 
-  assert.match(source, /<hui-menu-item value="edit"[^>]*>Edit<\/hui-menu-item>/);
+  assert.match(source, /<hui-menu-item value="edit"[^>]*><span class="session-menu__text">Edit<\/span><\/hui-menu-item>/);
   assert.doesNotMatch(source, /<wa-dropdown/u, "the routine's action menu is the overlay seam's, on both paths");
   assert.match(source, /import "\.\.\/components\/ui-sdk\/menu\.ts";/u, "and the seam is what registers it");
   assert.match(source, /editing \? "Update task" : "Create task"/);
