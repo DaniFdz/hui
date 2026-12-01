@@ -83,8 +83,10 @@ export const sessionMenuShortcuts = {
     if (!item || item.disabled) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    // Use the existing selection path, including focus return and menu closing.
-    if (opened.has(menu)) item.click();
+    // Use the existing selection path, including focus return and menu closing. Web Awesome reports its after-show
+    // once the opening animation ends, and a key pressed before it waits; the seam's open state is already the whole
+    // truth, because its panel has no opening animation to finish.
+    if (menu.localName === "hui-menu" || opened.has(menu)) item.click();
     else pending.set(menu, item);
   },
 };
