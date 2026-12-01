@@ -556,6 +556,12 @@ hui-menu ui-menu-sub-trigger > [slot="details"] {
   margin-inline-start: 2em;
 }
 
+/* A submenu's own choice mark sat 1.5em clear of its label in Web Awesome's panel, not the 2em of a root row's details
+ * rail: the panel measured 92px with one group and grew 12px wider with the shared rail. */
+hui-menu ui-menu-sub-content ui-menu-item > [data-hui-menu-check] {
+  margin-inline-start: 1.5em;
+}
+
 /* The row the menu points at — the library's own hover and keyboard highlight — in the fill the reference gives an open,
  * hovered or focused row, and Web Awesome's two disabled cues (`web-awesome.css` routes the cursor through the policy). */
 hui-menu ui-menu-item[data-highlighted],
