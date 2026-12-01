@@ -540,7 +540,8 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
         }}>
         <button slot="trigger" type="button"
           class="session-action session-row__menu-btn ${hasDraft ? "session-row__menu-btn--draft" : ""}"
-          aria-label=${`Actions for ${session.title}`} data-session-menu-trigger=${session.id}>
+          aria-label=${`Actions for ${session.title}`} data-session-menu-trigger=${session.id}
+          data-session-menu=${session.id}>
           <span class="session-row__draft-icon" aria-hidden="true">${icons.edit}</span>
           <span class="session-row__more-icon" aria-hidden="true">${icons.moreHorizontal}</span>
         </button>
