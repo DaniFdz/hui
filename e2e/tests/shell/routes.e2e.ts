@@ -162,6 +162,8 @@ test("Back and Forward return the address and the screen of each page, Settings 
     [new RegExp(`/sessions/${session.id}$`, "u"), async () => {
       await names(hui, screen, "Visited in history");
       await expect(screen.getByTestId("transcript").getByText("Remember this visit")).toBeVisible();
+      // A phone keeps the sidebar in its drawer: open it before reading the row it holds.
+      await hui.sessionList();
       await expect(screen.getByRole("link", { name: /^Visited in history, status idle/u })).toHaveAttribute("aria-current", "true");
     }],
     [/\/kanban$/u, async () => {
