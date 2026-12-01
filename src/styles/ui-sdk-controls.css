@@ -456,6 +456,8 @@ hui-select-picker ui-select-item[data-highlighted] {
   hui-select-picker ui-select-item[data-highlighted] {
     outline: 2px solid SelectedItem;
   }
+}
+
 /* The tab strips (`components/ui-sdk/tabs.ts`): the library's root and list are not boxes of their own, so a surface's
  * strip class still lays out its tabs, and each tab's own box class (`hui-pane-tab`, `work-pane__tab`) still paints the
  * same box on either path. A panel is a box, and a surface's own view class keeps the size it gives it. */
