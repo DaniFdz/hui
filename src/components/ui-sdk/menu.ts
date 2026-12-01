@@ -262,10 +262,10 @@ export function mirroredItem(source: MirrorSource, kind: MenuKind): MirroredItem
   };
   copy("class", "value", "disabled");
   if (kind === "wa") copy("type");
-  // The view's own `data-` attributes stay on the host: the item a submenu draws is portaled out of the row, and a
-  // test that scopes a row finds the host there. Mirrored too, one test id would answer for two nodes.
+  // A view's `data-` attributes ride along so a sheet that finds a row by its test id finds the rendered one, where the
+  // row's text lives.
   for (const name of source.getAttributeNames()) {
-    if (name.startsWith("aria-")) attributes.push([name, source.getAttribute(name) ?? ""]);
+    if (name.startsWith("aria-") || name.startsWith("data-")) attributes.push([name, source.getAttribute(name) ?? ""]);
   }
   return {
     tag: kind === "wa" ? "wa-dropdown-item" : "ui-menu-item",
@@ -717,15 +717,10 @@ export class HuiMenuItem extends LitElement {
   #child(element: Element, kind: MenuKind): Node | undefined {
     if (!(element instanceof HuiMenuItem)) return undefined;
     const inner = element.mirror(kind);
-    // Below the floor the row has to be Web Awesome's own child: its shadow slot assigns nothing nested in a wrapper. Above
-    // it the item lives inside the host the view drew, which draws no box of its own, so the row's text, its test id and
-    // its state stay where a reader looks for them.
-    if (kind === "wa") {
-      inner.setAttribute("slot", "submenu");
-      return inner;
-    }
-    element.append(inner);
-    return element;
+    // Web Awesome finds the panel a row opens in the child it carries this attribute on, and its shadow slot assigns
+    // nothing nested in a wrapper; the library's own submenu is the wrapper, so its rows carry nothing.
+    if (kind === "wa") inner.setAttribute("slot", "submenu");
+    return inner;
   }
 
   /**

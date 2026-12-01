@@ -164,14 +164,12 @@ test("a row a view left plain keeps only what it has: no empty attributes are in
   assert.deepEqual(mirroredItem(row({ value: "end" }), "wa"), { tag: "wa-dropdown-item", attributes: [["value", "end"]], checked: false, disabled: false });
 });
 
-test("a row's data- attributes stay on the host the view drew, so one test id names one node", () => {
-  // The item of a submenu is portaled out of the session row, while the host the view drew stays in it: a test that
-  // scopes a row finds the host there. Mirrored as well, one test id would answer for two nodes and a locator fails.
+test("a row's data- attributes reach the item the page renders, where its text lives", () => {
   const source = row({ "data-testid": "session-copy-markdown", "data-url": "http://localhost:8787", class: "session-menu__item" });
   for (const kind of ["wa", "sdk"] as const) {
     assert.deepEqual(
       mirroredItem(source, kind).attributes,
-      [["class", "session-menu__item"]],
+      [["class", "session-menu__item"], ["data-testid", "session-copy-markdown"], ["data-url", "http://localhost:8787"]],
       kind,
     );
   }
