@@ -137,7 +137,6 @@ export class SelectPicker<
   }
 
   override disconnectedCallback() {
-    console.log("[p2-disconnect]", this.params?.label);
     this.connected = false;
     this.view?.stop();
     this.view = undefined;
@@ -449,7 +448,6 @@ export class SelectPicker<
 
   override render() {
     if (!this.params) return nothing;
-    console.log("[p2-render]", this.params.label, this.upgraded);
     return this.upgraded ? this.renderSdk() : this.renderFallback();
   }
 
