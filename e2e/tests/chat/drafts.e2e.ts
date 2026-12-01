@@ -5,7 +5,7 @@ import { test } from "../../fixtures/hui.ts";
 test("a session's draft and attachment stay with it across switching and a reload, and sending clears only that draft", { tags: ["CHAT-011"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message", { visible: true });
   const attached = screen.getByRole("button", "Remove notes.txt", { visible: true });
-  const row = (title: string, draft: boolean) => screen.getByLabel(new RegExp(`^${title}, status idle, .*stage investigation${draft ? ", draft" : ""}$`, "u"));
+  const row = (title: string, draft: boolean) => screen.getByRole("link", { name: new RegExp(`^${title}, status idle, .*stage investigation${draft ? ", draft" : ""}$`, "u") });
 
   const one = await hui.createSession({ title: "Draft one" });
   await hui.createSession({ title: "Draft two" });

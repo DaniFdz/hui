@@ -448,8 +448,8 @@ test("session rows show state-colored pull request links that open GitHub", () =
   assert.doesNotMatch(source, /session-pr-badges__more|data-touch-more/);
   assert.match(styles, /\.session-pr-badges \{[\s\S]*?flex-direction: row-reverse;[\s\S]*?max-width: calc\(var\(--pr-badge-size\) \* 1\.5 \+ var\(--pr-badge-gap\)\);[\s\S]*?overflow-x: auto;/);
   assert.match(styles, /\.session-pr-badges\[data-more-before\] \{\s*mask-image: linear-gradient\(to right, var\(--pr-strip-dim\)/);
-  assert.match(styles, /:has\(> \.sidebar-recent-session__link:is\(:hover, :focus-visible\)\) > \.session-pr-badges \{\s*max-width: var\(--pr-badge-size\);/);
-  assert.match(styles, /> \.session-pr-badges:is\(:hover, :focus-within\) \{[^}]*?max-width: max\([^;]*?calc\(\(100% - var\(--session-row-actions-reserve, 52px\) - var\(--session-title-overhead\)\) \/ 2\)/);
+  assert.match(styles, /:has\(\.sidebar-recent-session__link:is\(:hover, :focus-visible\)\) \.session-pr-badges \{\s*max-width: var\(--pr-badge-size\);/);
+  assert.match(styles, /\.session-pr-badges:is\(:hover, :focus-within\) \{[^}]*?max-width: max\([^;]*?calc\(\(100% - var\(--session-row-actions-reserve, 52px\) - var\(--session-title-overhead\)\) \/ 2\)/);
   assert.doesNotMatch(styles, /:has\(> \.session-pr-badges:is\(:hover, :focus-within\)\) > \.sidebar-recent-session__link/);
   assert.match(styles, /\.session-pr-badge\[data-state="open"\] \{ --session-pr-color: var\(--ok\); \}/);
   assert.match(styles, /\.session-pr-badge\[data-state="merged"\] \{ --session-pr-color: var\(--pr-merged\); \}/);
@@ -460,7 +460,7 @@ test("the persistent draft pencil reserves its slot beside pull request marks", 
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   const styles = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
   assert.match(source, /\$\{hasDraft \? "sidebar-recent-session--has-draft" : ""\}/);
-  assert.match(styles, /\.sidebar-recent-session--has-draft > \.session-pr-badges \{ margin-right: var\(--session-row-draft-reserve\); \}/);
+  assert.match(styles, /\.sidebar-recent-session--has-draft \.session-pr-badges \{ margin-right: var\(--session-row-draft-reserve\); \}/);
 });
 
 test("session links preserve original single-line anatomy and real navigation targets", () => {
@@ -1165,6 +1165,34 @@ test("a parent opened on its own keeps its subagents folded until its disclosure
   const childRow = childOpen.slice(childOpen.indexOf("data-session-id=child"));
   assert.ok(childRow.length < childOpen.length, "the subagent's own row is drawn");
   assert.doesNotMatch(childRow, /session-tree-toggle/u);
+});
+
+test("the session tree is the library's, nested by depth and folded by the projection", () => {
+  const rendered = (toggled: string[] = []): string => markup(renderSidebar({
+    view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined,
+    selectedSessionId: "parent", splitSessionId: "",
+    groups: [{ label: "Work", sessions: [session("parent", "Parent task", "Work"), session("child", "Child task", "Work", { parentId: "parent" })] }],
+    draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(toggled), loading: false, error: "",
+    importNote: "", importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "",
+    groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "",
+    groupDropTarget: undefined, groupReorderPending: false,
+    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    gateways: GATEWAYS,
+  } as unknown as Parameters<typeof renderSidebar>[0]));
+
+  // The rows are the library's tree items, named and seeded with the open session, and the library keeps expansion to the
+  // keys and the toggle: a press on a parent row opens it, as it always did.
+  assert.match(rendered(), /class="session-group__rows sidebar-recent-sessions__list"/u);
+  assert.match(rendered(), /<hui-tree-view/u, "the marker that downloads the tree wraps the rows");
+  assert.match(rendered(), /<ui-tree aria-label=Work/u);
+  assert.match(rendered(), /current=parent/u, "the open session seeds the tree's tab stop");
+  assert.match(rendered(), /expand-on-press="false"/u, "a press on a parent row opens it instead of folding it");
+  assert.match(rendered(), /<ui-tree-item value=parent \?branch=true/u, "a parent is a branch even while it is folded");
+  // A folded branch renders none of its children; the toggle is the only thing that opens it.
+  assert.doesNotMatch(rendered(), /Child task/u);
+  // Opened, the child is nested in the parent's group, so the library reads its level.
+  assert.match(rendered(["parent"]), /<ui-tree-group><ui-tree-item value=child \?branch=false/u);
+  assert.match(rendered(["parent"]), /\.expanded=parent/);
 });
 
 test("a right click on a session row asks for the actions menu its button opens", () => {

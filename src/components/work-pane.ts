@@ -12,6 +12,8 @@ import { HuiElement } from "../lit/hui-element.ts";
 import { hasOpenWebAwesomePopup } from "../lib/web-awesome.ts";
 import { ariaShortcut, formatShortcut } from "../lib/shortcut-binding.ts";
 import { requestOpenSettings, settingsHref } from "../lib/open-settings.ts";
+import "./ui-sdk/tabs.ts";
+import type { HuiTab, HuiTabs } from "./ui-sdk/tabs.ts";
 import {
   clampWorkPaneWidth, closingLastWorkView, listedWorkViewKinds, sessionWorkPane, workPaneFits, workViewKey, workViewKind, workViewKinds,
   workPaneMaximized, WORK_PANE_LABEL, WORK_PANE_MAXIMIZE_SHORTCUT, WORK_PANE_MIN_WIDTH, WORK_PANE_OPEN_VIEW, WORK_PANE_SHOW,
@@ -34,7 +36,11 @@ const maximizeIcon = stroke16(svg`<path d="M15 3h6v6" /><path d="m21 3-7 7" /><p
 const restoreIcon = stroke16(svg`<path d="m14 10 7-7" /><path d="M20 10h-6V4" /><path d="m3 21 7-7" /><path d="M4 14h6v6" />`);
 
 type ViewEntry = { ref: WorkViewRef; kind: WorkViewKind; key: string };
+/** Where the pane's focus goes once it has rendered: the active tab, the collapsed rail, or the tab with this value. */
 type FocusTarget = "active" | "rail" | { tab: string };
+
+/** The id the pane's library root takes: one per pane, so two panes on a page never share one. */
+let workPaneRoots = 0;
 
 function entries(views: readonly WorkViewRef[]): ViewEntry[] {
   return views.flatMap((ref) => {
@@ -83,6 +89,8 @@ export class WorkPane extends HuiElement {
    * disconnects it and tears down its socket or canvas), so tab order is visual only. */
   private readonly mountOrder = new Map<string, number>();
   private mountSequence = 0;
+  /** The id the strip's library root carries, which its views' panels name with `for`. */
+  private readonly tabsRoot = `hui-work-tabs-${++workPaneRoots}`;
   private pendingFocus: FocusTarget | undefined;
   private resizeObserver: ResizeObserver | undefined;
   private drag: { startX: number; startWidth: number; width: number } | undefined;
@@ -123,14 +131,30 @@ export class WorkPane extends HuiElement {
     const target = this.pendingFocus;
     if (!target) return;
     this.pendingFocus = undefined;
-    const element = target === "rail"
-      ? this.querySelector<HTMLElement>(".work-pane__expand")
-      : typeof target === "object"
-        ? this.querySelector<HTMLElement>(`.work-pane__tab[data-key="${CSS.escape(target.tab)}"] [role="tab"]`)
-        : this.querySelector<HTMLElement>('.work-pane__tab [role="tab"][aria-selected="true"]')
-          ?? this.querySelector<HTMLElement>(".work-pane__empty-launcher:not([disabled])")
-          ?? this.querySelector<HTMLElement>('.work-pane__launcher [slot="trigger"]');
-    element?.focus({ preventScroll: true });
+    if (target === "rail") {
+      this.querySelector<HTMLElement>(".work-pane__expand")?.focus({ preventScroll: true });
+      return;
+    }
+    const strip = this.querySelector<HuiTabs>("hui-tabs");
+    if (typeof target === "object") {
+      // The strip draws the tab again (a reorder moves it) before it can take the focus.
+      void strip?.focusTab(target.tab);
+      return;
+    }
+    if (strip) {
+      void strip.focusTab();
+      return;
+    }
+    (this.querySelector<HTMLElement>(".work-pane__empty-launcher:not([disabled])")
+      ?? this.querySelector<HTMLElement>('.work-pane__launcher [slot="trigger"]'))?.focus({ preventScroll: true });
+  }
+
+  /**
+   * A view's tab value in the pane's one library root: the conversation's own key, so two conversations' views — mounted
+   * side by side, keyed by kind — never share a panel id or an `aria-controls` target.
+   */
+  private tabValue(sessionId: string, key: string): string {
+    return `${sessionId}:${key}`;
   }
 
   private order(id: string): number {
@@ -197,9 +221,8 @@ export class WorkPane extends HuiElement {
     if (!this.narrow) this.squeezedOpen = sessionId;
   }
 
-  private activate(key: string, focus = false) {
+  private activate(key: string) {
     this.onActivate(key);
-    if (focus) this.pendingFocus = { tab: key };
   }
 
   private close(sessionId: string, key: string) {
@@ -210,28 +233,28 @@ export class WorkPane extends HuiElement {
     if (focusInside && sessionId === this.sessionId && !hides) this.focusPane("active");
   }
 
-  private tabKeydown(event: KeyboardEvent, views: ViewEntry[], index: number) {
-    const view = views[index]!;
+  /**
+   * The strip's action keys: Alt+Shift+Arrow reorders a tab, Delete or Backspace closes it. Arrows, Home, End, Enter and
+   * Space select through the strip itself (`components/ui-sdk/tabs.ts`), so nothing here picks a tab.
+   */
+  private tabAction(event: KeyboardEvent, views: ViewEntry[]) {
+    const box = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-key]") : null;
+    const index = box ? views.findIndex((view) => view.key === box.dataset["key"]) : -1;
+    const view = views[index];
+    if (!view) return;
     if (event.altKey && event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       event.preventDefault();
       const to = index + (event.key === "ArrowLeft" ? -1 : 1);
       if (to < 0 || to >= views.length) return;
       this.onReorder(view.key, to);
-      this.pendingFocus = { tab: view.key };
+      this.pendingFocus = { tab: this.tabValue(this.sessionId, view.key) };
       this.announcement = `${view.kind.title(view.ref)} moved to position ${to + 1} of ${views.length}.`;
       return;
     }
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
       this.close(this.sessionId, view.key);
-      return;
     }
-    const target = event.key === "ArrowLeft" ? views[(index - 1 + views.length) % views.length]
-      : event.key === "ArrowRight" ? views[(index + 1) % views.length]
-        : event.key === "Home" ? views[0] : event.key === "End" ? views.at(-1) : undefined;
-    if (!target) return;
-    event.preventDefault();
-    this.activate(target.key, true);
   }
 
   private readonly loadReopenable = async () => {
@@ -314,25 +337,40 @@ export class WorkPane extends HuiElement {
   }
 
   private renderTabs(views: ViewEntry[], active: string | undefined) {
-    return html`<div class="work-pane__tabs" role="tablist" aria-label="Work views">${views.map((view, index) => {
-      const title = view.kind.title(view.ref);
-      const selected = view.key === active;
-      const id = this.order(`${this.sessionId}\u0000${view.key}`);
-      return html`<div class="work-pane__tab ${selected ? "work-pane__tab--active" : ""}" role="presentation" draggable=${this.narrow ? "false" : "true"} data-key=${view.key}
-        @dragstart=${(event: DragEvent) => this.dragStart(event, view.key)}
-        @dragover=${(event: DragEvent) => this.dragOver(event)}
-        @drop=${(event: DragEvent) => this.drop(event, index)}
-        @dragend=${() => { this.draggingKey = ""; }}>
-        <button type="button" class="work-pane__tab-select" role="tab" id=${`work-tab-${id}`} aria-controls=${`work-view-${id}`}
-          aria-selected=${String(selected)} tabindex=${selected ? "0" : "-1"} aria-keyshortcuts="Delete"
-          data-hui-tooltip=${title}
-          @click=${() => this.activate(view.key)}
-          @keydown=${(event: KeyboardEvent) => this.tabKeydown(event, views, index)}
-        >${view.kind.tabIcon?.(view.ref) ?? view.kind.icon}<span class="work-pane__tab-label">${title}</span></button>
-        <button type="button" class="work-pane__tab-close" tabindex="-1" aria-label=${`Close ${title}`} data-hui-tooltip="Close tab"
-          @click=${(event: Event) => { event.stopPropagation(); this.close(this.sessionId, view.key); }}>${closeIcon}</button>
-      </div>`;
-    })}</div>`;
+    return html`<hui-tabs class="work-pane__tabs" aria-label="Work views" .value=${active === undefined ? "" : this.tabValue(this.sessionId, active)}
+      .rootId=${this.tabsRoot}
+      .tabs=${views.map((view, index): HuiTab => {
+        const title = view.kind.title(view.ref);
+        const selected = view.key === active;
+        const id = this.order(`${this.sessionId}\u0000${view.key}`);
+        return {
+          value: this.tabValue(this.sessionId, view.key),
+          label: title,
+          // The ids a browser below the library's floor keeps: the library writes its own once it owns the pair.
+          buttonId: `work-tab-${id}`,
+          controls: `work-view-${id}`,
+          icon: view.kind.tabIcon?.(view.ref) ?? view.kind.icon,
+          boxClass: `work-pane__tab ${selected ? "work-pane__tab--active" : ""}`,
+          boxAttributes: { "data-key": view.key },
+          buttonClass: "work-pane__tab-select",
+          labelClass: "work-pane__tab-label",
+          closeClass: "work-pane__tab-close",
+          tooltip: title,
+          shortcut: "Delete",
+          closeLabel: `Close ${title}`,
+          draggable: !this.narrow,
+          onClose: () => this.close(this.sessionId, view.key),
+          onDragStart: (event: DragEvent) => this.dragStart(event, view.key),
+          onDragOver: (event: DragEvent) => this.dragOver(event),
+          onDrop: (event: DragEvent) => this.drop(event, index),
+          onDragEnd: () => { this.draggingKey = ""; },
+        };
+      })}
+      @keydown=${(event: KeyboardEvent) => this.tabAction(event, views)}
+      @hui-tab-select=${(event: CustomEvent<{ value: string }>) => {
+        const picked = views.find((view) => this.tabValue(this.sessionId, view.key) === event.detail.value);
+        if (picked) this.activate(picked.key);
+      }}></hui-tabs>`;
   }
 
   private renderLauncherMenu() {
@@ -403,7 +441,7 @@ export class WorkPane extends HuiElement {
         const title = view.kind.title(view.ref);
         return html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn" aria-label=${`Show ${title}`} data-hui-tooltip=${title}
           aria-current=${view.key === active ? "true" : nothing}
-          @click=${() => { this.reveal(); this.activate(view.key); this.pendingFocus = { tab: view.key }; }}>${view.kind.tabIcon?.(view.ref) ?? view.kind.icon}</button>`;
+          @click=${() => { this.reveal(); this.activate(view.key); this.pendingFocus = { tab: this.tabValue(this.sessionId, view.key) }; }}>${view.kind.tabIcon?.(view.ref) ?? view.kind.icon}</button>`;
       })}
     </div>`;
   }
@@ -441,10 +479,13 @@ export class WorkPane extends HuiElement {
     const views = entries(pane.views).sort((a, b) => this.order(`${sessionId}\u0000${a.key}`) - this.order(`${sessionId}\u0000${b.key}`));
     return html`<div class="work-pane__session ${focused ? "work-pane__session--focused" : ""}" ?inert=${!focused}>
       ${repeat(views, (view) => view.key, (view) => {
-        const id = this.order(`${sessionId}\u0000${view.key}`);
         const active = focused && view.key === pane.active;
-        return html`<section class="work-pane__view ${active ? "work-pane__view--active" : ""}" role="tabpanel" id=${`work-view-${id}`}
-          aria-labelledby=${`work-tab-${id}`} ?inert=${!active} aria-hidden=${String(!active)}>
+        // The library owns the panel's role, its id and the label it takes from its tab; the pane keeps its own box, the
+        // state it hides behind and the views that stay mounted while another tab shows.
+        const id = this.order(`${sessionId}\u0000${view.key}`);
+        return html`<ui-tabs-panel class="work-pane__view ${active ? "work-pane__view--active" : ""}" value=${this.tabValue(sessionId, view.key)}
+          keep-mounted for=${this.tabsRoot} role="tabpanel" id=${`work-view-${id}`} aria-labelledby=${`work-tab-${id}`}
+          ?inert=${!active} aria-hidden=${String(!active)}>
           ${view.ref.kind === "files" && !this.canAccessFiles(sessionId)
             ? html`<p role="status">Files wait for a live conversation.</p>`
             : view.kind.render(view.ref, {
@@ -455,7 +496,7 @@ export class WorkPane extends HuiElement {
               close: () => this.close(sessionId, view.key),
               invalidate: () => this.requestUpdate(),
             })}
-        </section>`;
+        </ui-tabs-panel>`;
       })}
     </div>`;
   }
