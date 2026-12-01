@@ -40,6 +40,17 @@ function text(value: unknown): string {
   return "";
 }
 
+/**
+ * The handler a helper's template binds to `attribute` — `@input=` — which is what the rendered event reaches. Read from
+ * the template's own parts, so a comment or a similarly named binding proves nothing.
+ */
+function handlerFor(template: unknown, attribute: string): (event: unknown) => void {
+  const { strings, values } = template as { strings: readonly string[]; values: readonly unknown[] };
+  const index = strings.findIndex((part) => part.endsWith(`${attribute}="`));
+  assert.ok(index >= 0, `the template binds ${attribute}`);
+  return values[index] as (event: unknown) => void;
+}
+
 test("a page intro is the one introduction every page opens with", () => {
   assert.equal(
     text(renderSettingsIntro("Theme, chat, and sidebar preferences.")),
@@ -199,6 +210,74 @@ test("a text field is .settings-input with its accessible name and its value", (
   assert.match(input, /\?required="true"/u);
   assert.match(input, /spellcheck="false"/u);
   assert.match(input, /maxlength="60"/u);
+});
+
+test("a date, a date and time, and a time are HUI's controls, each with the granularity it names", () => {
+  const date = text(renderSettingsInput({ label: "Start", name: "start", type: "date", value: "2024-01-31", min: "2024-01-01" }));
+  assert.match(date, /^<hui-date-field[\s\S]*class="settings-input"/u, "the page's `.settings-input` is the host's box");
+  assert.match(date, /granularity="day"/u);
+  assert.match(date, /name="start"/u, "the form submits under the name the page asked for");
+  assert.match(date, /\.value="2024-01-31"/u);
+  assert.match(date, /min="2024-01-01"/u);
+  assert.match(date, /label="Start"/u);
+  assert.doesNotMatch(date, /<input/u, "the browser's own field is the control's fallback, never the page's markup");
+
+  const minute = text(renderSettingsInput({ label: "Run once at", name: "at", type: "datetime-local", value: "2024-01-31T09:30" }));
+  assert.match(minute, /^<hui-date-field/u);
+  assert.match(minute, /granularity="minute"/u);
+  assert.match(minute, /name="at"/u);
+
+  const time = text(renderSettingsInput({ label: "Daily time", name: "dailyTime", type: "time", value: "08:00" }));
+  assert.match(time, /^<hui-time-field[\s\S]*class="settings-input"/u);
+  assert.match(time, /name="dailyTime"/u);
+  assert.match(time, /\.value="08:00"/u);
+  assert.doesNotMatch(time, /<input/u);
+});
+
+test("a date or time field reports leaving it, not every segment move inside it", () => {
+  for (const type of ["date", "datetime-local", "time"] as const) {
+    const blurred: unknown[] = [];
+    const focusout = handlerFor(renderSettingsInput({ label: "Run once at", type, onBlur: (event) => void blurred.push(event) }), "@focusout");
+    const segment = { segment: type };
+    const host = { contains: (node: unknown) => node === segment };
+    focusout({ currentTarget: host, relatedTarget: segment });
+    assert.deepEqual(blurred, [], `${type}: a segment moved inside the control is not a blur`);
+    const elsewhere = { elsewhere: type };
+    focusout({ currentTarget: host, relatedTarget: elsewhere });
+    assert.deepEqual(blurred, [{ currentTarget: host, relatedTarget: elsewhere }], `${type}: leaving the control is one`);
+    focusout({ currentTarget: host, relatedTarget: null });
+    assert.equal(blurred.length, 2, `${type}: the window losing the focus leaves the control too`);
+  }
+});
+
+test("a date or time field hands its callbacks the value the host holds now", () => {
+  for (const type of ["date", "datetime-local", "time"] as const) {
+    const typed: [string, Event][] = [];
+    const committed: [string, Event][] = [];
+    const template = renderSettingsInput({
+      label: "Run once at",
+      type,
+      value: "2024-01-31",
+      onInput: (value, event) => void typed.push([value, event]),
+      onChange: (value, event) => void committed.push([value, event]),
+    });
+    // The host is the field: its `value` is the one the operator just typed, not the one this render closed over.
+    const event = { currentTarget: { value: "2030-01-02T08:15" } } as unknown as Event;
+    handlerFor(template, "@input")(event);
+    handlerFor(template, "@change")(event);
+    assert.deepEqual(typed, [["2030-01-02T08:15", event]], `${type}: input reports the host's value, with its event`);
+    assert.deepEqual(committed, [["2030-01-02T08:15", event]], `${type}: change reports the host's value, with its event`);
+  }
+});
+
+test("every other type stays the native field, with the attributes a text field takes", () => {
+  // A number field is the browser's own: the state of every type the control layer does not own.
+  const number = text(renderSettingsInput({ label: "Timeout", name: "timeout", type: "number", value: "900", min: 10, max: 86_400, step: 1 }));
+  assert.match(number, /^<input[\s\S]*type="number"/u);
+  assert.match(number, /name="timeout"/u);
+  assert.match(number, /min="10"/u);
+  assert.match(number, /max="86400"/u);
+  assert.match(number, /\.value="900"/u);
 });
 
 test("a multi-line field is the same control, taller", () => {

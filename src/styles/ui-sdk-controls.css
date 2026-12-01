@@ -218,3 +218,210 @@ hui-slider > input[type="range"] {
     height: 44px;
   }
 }
+
+/* A date or a time: HUI's native field below the SDK's floor, the library's segments above it, inside the caller's
+ * `.settings-input`. The host is the control the page laid out — its border, its height, its focus ring — and the field
+ * inside it fills that box without a second border, background or padding of its own. */
+hui-date-field.settings-input,
+hui-time-field.settings-input {
+  display: inline-flex;
+  align-items: center;
+  height: var(--settings-control-height);
+  box-sizing: border-box;
+  padding-block: 0;
+}
+
+hui-date-field.settings-input > input,
+hui-date-field.settings-input > ui-date-input,
+hui-time-field.settings-input > input,
+hui-time-field.settings-input > ui-time-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+  box-sizing: border-box;
+}
+
+/* The segments flow along the box the page drew, centred in it: the library places them, it does not size them. */
+hui-date-field.settings-input > ui-date-input,
+hui-time-field.settings-input > ui-time-input {
+  display: flex;
+  align-items: center;
+}
+
+/* A segment binds a native text input. Without the library's stylesheet it would paint as one, so the box is HUI's and
+ * the text is the host's font: the digits are the control, not a row of fields inside it. */
+hui-date-field ui-date-input > ui-date-input-segment > input,
+hui-time-field ui-time-input > ui-time-input-segment > input {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  outline: none;
+}
+
+/* The segment the operator is editing: the reset above drops the browser's outline, and the field is one control, so the
+ * segment itself is what says where the caret is. The host's ring below still marks the whole box. */
+hui-date-field ui-date-input > ui-date-input-segment > input:focus,
+hui-time-field ui-time-input > ui-time-input-segment > input:focus {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-radius: 4px;
+}
+
+/* A forced-colors theme paints that tint away, so the segment keeps its cue in the system's own text colour. */
+@media (forced-colors: active) {
+  hui-date-field ui-date-input > ui-date-input-segment > input:focus,
+  hui-time-field ui-time-input > ui-time-input-segment > input:focus {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+}
+
+/* HUI's focus ring, on the box the page drew: the pinned `.settings-input:focus-visible` rule, keyed on the host. */
+hui-date-field.settings-input:focus-within,
+hui-time-field.settings-input:focus-within {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border) 45%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* Time inputs hold HH:MM, and the shared 340px text width would stretch a row's field into a bar. The pinned rule is
+ * keyed on `input[type="time"]`, so the host that replaced it needs the same one. */
+.settings-row:not(.settings-row--stacked) .settings-row__control > hui-time-field.settings-input {
+  width: auto;
+}
+
+/* A phone: the pinned <=640px block stretches every control it lists, and its `:is()` carries the
+ * `:not([type="number"], [type="time"])` a native time input is excluded by. The host has no `type`, so it would take the
+ * full row and read as a bar. `:not([type])` — true of every host here — matches that block's specificity, and this sheet
+ * loads last, so the time field keeps its own width. */
+@media (max-width: 640px) {
+  .settings-row:not(.settings-row--stacked) .settings-row__control > hui-time-field.settings-input:not([type]) {
+    width: auto;
+  }
+}
+
+/* A phone: iOS zooms into a field whose text is smaller than 16px, and a finger needs a 44px target. */
+@media (hover: none) and (pointer: coarse) {
+  hui-date-field.settings-input,
+  hui-time-field.settings-input {
+    height: max(var(--settings-control-height), 44px);
+  }
+
+  hui-date-field.settings-input > input,
+  hui-time-field.settings-input > input {
+    font-size: max(16px, var(--control-ui-input-text-size, 1em));
+  }
+}
+
+/* The custom accent swatch: the host takes no box of its own, so the trigger fills the round swatch the page drew and the
+ * panel hangs off it. The trigger is the swatch's own `.settings-accent-swatch__input`, which the pinned sheet already
+ * positions and keeps invisible, so the focus ring on `.settings-accent-swatch--custom` still surrounds it. */
+hui-color-field {
+  display: contents;
+}
+
+hui-color-field .settings-accent-swatch__input {
+  cursor: var(--cursor-action);
+}
+
+/* The panel the trigger opens: HUI's box around the library's picker, which is drawn with neither. It floats over the
+ * page, so it carries the elevation a dialog needs. */
+hui-color-field .hui-color-field__panel {
+  display: grid;
+  gap: 10px;
+  width: 280px;
+  max-width: calc(100vw - 24px);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  box-sizing: border-box;
+}
+
+hui-color-field ui-color-picker {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The area: the library hands the two-channel surface as `--color-area-background`, and every size is HUI's. */
+hui-color-field ui-color-picker-area {
+  position: relative;
+  height: 120px;
+  border-radius: var(--radius-md);
+  background: var(--color-area-background);
+  cursor: var(--cursor-action);
+  touch-action: none;
+}
+
+/* Both thumbs are placed inline by the library, in percent: HUI gives them a size and centres them on that point. */
+hui-color-field ui-color-picker-area-thumb,
+hui-color-field ui-color-picker-slider-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px color-mix(in srgb, #000 45%, transparent);
+  cursor: var(--cursor-action);
+  touch-action: none;
+  translate: -50% -50%;
+}
+
+/* The track: the library hands the channel as `--color-slider-background` on the slider, which is also the hit area. */
+hui-color-field ui-color-picker-slider {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  cursor: var(--cursor-action);
+  touch-action: none;
+}
+
+hui-color-field ui-color-picker-slider::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--color-slider-background);
+  pointer-events: none;
+}
+
+hui-color-field ui-color-picker-slider-thumb {
+  position: absolute;
+  top: 50%;
+}
+
+/* The hex field: HUI's own input, labelled by HUI, in the library's slot. */
+hui-color-field ui-color-picker-input > input {
+  height: var(--settings-control-height);
+  box-sizing: border-box;
+}
+
+hui-color-field ui-color-picker-area-thumb:focus-visible,
+hui-color-field ui-color-picker-slider-thumb:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  /* A finger needs a 44px target. The track keeps its 12px band and the box around it grows, so the panel does not. */
+  hui-color-field ui-color-picker-slider {
+    height: 44px;
+  }
+
+  hui-color-field ui-color-picker-slider::before {
+    inset-block: calc(50% - 6px);
+  }
+}

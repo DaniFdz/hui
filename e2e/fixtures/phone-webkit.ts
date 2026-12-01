@@ -38,12 +38,16 @@ export function onWebKitPhone(baseUrl: string | undefined): boolean {
 }
 
 /**
- * The target's engine options: WebKit, an iPhone's size and device string. Building them installs the touch emulation,
- * which has to land in this process before the engine launches its browser.
+ * The target's engine options: WebKit, an iPhone's size, device string and locale. Building them installs the touch
+ * emulation, which has to land in this process before the engine launches its browser.
+ *
+ * The locale is pinned for the same reason the web target pins it: HUI's date, time and colour fields follow the
+ * browser's language, so the segments a shared test fills and the names the catalogue writes ("month", "hour", "AM/PM")
+ * would otherwise follow whatever this machine reports.
  */
 export function webkitPhoneOptions(): WebOptions {
   phoneContexts();
-  return { browser: "webkit", viewport: { ...IPHONE_SCREEN }, userAgent: IPHONE_USER_AGENT };
+  return { browser: "webkit", viewport: { ...IPHONE_SCREEN }, userAgent: IPHONE_USER_AGENT, locale: "en-US" };
 }
 
 /** A browser context's options, of which this target owns the two a phone needs. */

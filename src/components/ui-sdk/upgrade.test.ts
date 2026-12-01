@@ -1,6 +1,9 @@
 /**
- * The upgrade both HUI controls run, in Node: the entry is downloaded, and only then is the focus read and the swap
- * drawn and given the focus back — the order that keeps a keyboard operator's focus across the swap.
+ * The upgrade HUI's controls run — five controls, all waiting on `onFirstView`, of which this file proves the slider and
+ * the date range: the entry is downloaded, and only then is the focus read and the swap drawn and given the focus back —
+ * the order that keeps a keyboard operator's focus across the swap. The date, time and colour fields prove the same two
+ * orders of their own upgrade in `date-field.test.ts`, `time-field.test.ts` and `color-field.test.ts`, each with a render
+ * its test resolves, so a restore put before the `updateComplete` await fails there too.
  *
  * The DOM here is the minimum that order needs: a control whose native range or fields exist only once the download has
  * landed, a document whose active element is one of them, and a render the test draws itself. A read before the download

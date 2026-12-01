@@ -1,15 +1,16 @@
 /**
  * Keeps native browser controls out of the pages HUI draws with its own control layer, and the UI SDK out of the boot
- * path: no page draws a native date or range input itself, no file under `src/` imports the library statically, and
- * nothing imports the library's stylesheet — in a module or in a stylesheet.
+ * path: no page draws a native date, time, colour or range input itself, no file under `src/` imports the library
+ * statically, and nothing imports the library's stylesheet — in a module or in a stylesheet.
  *
  * The patterns are semantic, not formatting: they forbid the attribute value a native control needs (`type=date`,
  * `type = 'date'`, `type="date"`) and the import form that puts the library in a chunk the first paint waits for,
  * whatever whitespace or quoting a file happens to use. A call site is proven by the tag it draws, never by a comment
- * that mentions it, and a helper that writes `type="${args.type}"` is proven by the types it declares it accepts.
+ * that mentions it, and the Settings layout helper — which writes `type="${args.type}"` and draws no literal — is proven
+ * by the wrapper each of its branches returns directly, and by the types it declares it accepts.
  */
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "vitest";
 
 const root = new URL("../", import.meta.url);
@@ -25,11 +26,15 @@ const withoutComments = (source) => source.replace(/\/\*[\s\S]*?\*\//gu, "").rep
 /** The control layer itself draws the native fallback a browser without the library keeps: that is where it belongs. */
 const CONTROL_LAYER = "src/components/ui-sdk/";
 /**
- * The control layer is not one exemption: each native control it draws is pinned to the file that owns that control's
- * fallback, so a second file in the layer cannot quietly draw one too.
+ * The control layer is not one exemption: each native control it draws is pinned to the files that own that control's
+ * fallback, so a second file in the layer cannot quietly draw one too. A date is two controls — the range's two native
+ * fields and the single field's fallback — and the single date field owns both of its native types.
  */
 const CONTROL_LAYER_OWNERS = {
-  date: [`${CONTROL_LAYER}date-range.ts`],
+  date: [`${CONTROL_LAYER}date-field.ts`, `${CONTROL_LAYER}date-range.ts`],
+  "datetime-local": [`${CONTROL_LAYER}date-field.ts`],
+  time: [`${CONTROL_LAYER}time-field.ts`],
+  color: [`${CONTROL_LAYER}color-field.ts`],
   range: [`${CONTROL_LAYER}slider.ts`],
 };
 /** The module that turns a Settings page's requested field into markup, so a native type is declared there, not drawn. */
@@ -38,7 +43,7 @@ const SETTINGS_LAYOUT = "src/views/settings-layout.ts";
  * The native controls whose own picker a HUI control replaces: drawing one is a decision a reader sees, never an
  * accident, and asking the Settings layout helper for one is the same decision.
  */
-const OWNED_TYPES = ["date", "time", "datetime-local", "range"];
+const OWNED_TYPES = ["date", "time", "datetime-local", "color", "range"];
 const SOURCES = readdirSync(new URL("src/", root), { recursive: true, encoding: "utf8" })
   .filter((name) => name.endsWith(".ts"))
   .map((name) => ({ name: `src/${name}`, source: read(`src/${name}`) }));
@@ -54,28 +59,8 @@ const SETTINGS_PAGES = SOURCES
   .filter(({ name }) => (name.startsWith("src/views/settings") && name !== SETTINGS_LAYOUT) || name.startsWith("src/components/settings/"))
   .map(({ name }) => name);
 
-/**
- * The controls still drawn natively, named one by one with why. Nothing is skipped silently: a file that draws a native
- * control has to appear here, and the entry has to name the attribute it keeps — or, for the module that writes
- * `type="${args.type ?? "text"}"`, every native type it declares it can render.
- *
- * `src/components/ui-sdk/` is not listed because it is not an exception: it owns the native fallback itself, pinned by
- * `CONTROL_LAYER_OWNERS` above.
- */
-const NATIVE_BY_DECISION = [
-  { file: "src/views/bots.ts", types: ["time", "datetime-local"], why: "P1: a phone's OS wheel schedules a bot routine, and the beta segmented field needs a real-device check" },
-  {
-    file: SETTINGS_LAYOUT,
-    types: ["datetime-local", "date", "time"],
-    // The helper draws no literal: it writes the type a page asks for, so the control it keeps native is the union it
-    // declares it accepts (`SettingsInputArgs`), and that declaration is what this entry is proven against.
-    declares: true,
-    why: "P1: they are Settings' own fields and still the browser's picker until the control layer converts them to HUI's controls, after a date-time field is checked on a phone",
-  },
-];
-
-const nativeAllowed = (file, type) => NATIVE_BY_DECISION.some((decision) => decision.file === file && decision.types.includes(type))
-  || (CONTROL_LAYER_OWNERS[type] ?? []).includes(file);
+/** Whether the control layer owns this native control's fallback in this file, which is where it belongs. */
+const nativeAllowed = (file, type) => (CONTROL_LAYER_OWNERS[type] ?? []).includes(file);
 
 /**
  * The input types a module declares it can render: the string literals of its `type` property, read from the declaration
@@ -124,18 +109,96 @@ test("the page this change converts draws no native date input", () => {
   assert.equal(typeAttribute("date").test(read("src/components/usage.ts")), false, "the Usage range is HUI's control (src/components/ui-sdk/date-range.ts)");
 });
 
-test("one module draws a native range: the slider's own fallback for a browser below the SDK's floor", () => {
-  const drawing = SOURCES
-    .filter(({ name, source }) => !name.endsWith(".test.ts") && typeAttribute("range").test(source))
-    .map(({ name }) => name);
-  assert.deepEqual(drawing, [`${CONTROL_LAYER}slider.ts`], "every slider on a page is HUI's <hui-slider> (src/components/ui-sdk/slider.ts)");
+/**
+ * The body of `renderSettingsInput`, read to its own closing brace. The helper draws no literal date or time: it writes
+ * the type a page asks for, so the control it draws is proven by the branch that tests a type and the wrapper it returns
+ * from it, which is the tag a reader of the source sees.
+ */
+function renderSettingsInputBody() {
+  const source = withoutComments(read(SETTINGS_LAYOUT));
+  const start = source.indexOf("export function renderSettingsInput(");
+  assert.ok(start >= 0, `${SETTINGS_LAYOUT} exports renderSettingsInput, the helper every Settings field is drawn with`);
+  const open = source.indexOf("{", start);
+  let depth = 0;
+  for (let at = open; at < source.length; at += 1) {
+    if (source[at] === "{") depth += 1;
+    else if (source[at] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(open, at + 1);
+    }
+  }
+  assert.fail(`${SETTINGS_LAYOUT}: renderSettingsInput has no end`);
+}
+
+/**
+ * The branch `renderSettingsInput` writes for each type it draws with a wrapper: the condition exactly as the helper
+ * writes it, from `if (` to its closing `)`, and the tag that branch has to return. A branch is proven by what it
+ * returns first — its condition, `{`, then that `return` — so a nested `if` that returns the wrapper and falls through to
+ * the native field below is not the branch a reader sees, and the requested type would reach the browser's own picker.
+ */
+const WRAPPER_BRANCH = {
+  date: { condition: `if (args.type === "date" || args.type === "datetime-local")`, wrapper: "hui-date-field" },
+  "datetime-local": { condition: `if (args.type === "date" || args.type === "datetime-local")`, wrapper: "hui-date-field" },
+  time: { condition: `if (args.type === "time")`, wrapper: "hui-time-field" },
+};
+
+/** The condition as a pattern: the characters it has that a regular expression would read. */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+/** Which modules draw one native control, comments excluded: the tag a file draws, never a line that mentions it. */
+function drawers(type) {
+  return SOURCES
+    .filter(({ name, source }) => !name.endsWith(".test.ts") && typeAttribute(type).test(withoutComments(source)))
+    .map(({ name }) => name)
+    .sort();
+}
+
+test("every native control the control layer owns is drawn in the files that own it, and nowhere else", () => {
+  const problems = [];
+  for (const [type, owners] of Object.entries(CONTROL_LAYER_OWNERS)) {
+    // A missing file is a readable violation, not an unhandled ENOENT: the report names what the pin expected.
+    for (const owner of owners) {
+      if (!existsSync(new URL(owner, root))) problems.push(`${owner} is pinned as the owner of the native ${type} fallback, but the file does not exist`);
+    }
+    const drawn = drawers(type);
+    if (drawn.join() !== [...owners].sort().join()) {
+      problems.push(`native ${type} inputs are drawn by ${drawn.join(", ") || "nothing"}; ${CONTROL_LAYER} pins ${[...owners].sort().join(", ")}`);
+    }
+  }
+  assert.deepEqual(problems, [], "a native fallback belongs to the one module that draws that control (src/components/ui-sdk/)");
 });
 
-test("one module draws a native date input: the date range's own fallback", () => {
-  const drawing = SOURCES
-    .filter(({ name, source }) => !name.endsWith(".test.ts") && typeAttribute("date").test(source))
-    .map(({ name }) => name);
-  assert.deepEqual(drawing, [`${CONTROL_LAYER}date-range.ts`], "every date field on a page is HUI's <hui-date-range> (src/components/ui-sdk/date-range.ts)");
+test("the Settings layout helper returns its control from the branch for each native date or time type it declares", () => {
+  const body = renderSettingsInputBody();
+  const declared = declaredInputTypes(SETTINGS_LAYOUT);
+  const problems = [];
+  // A native field drawn above the wrapper is the same bug from the other side: the helper writes one `return html\`<input`
+  // for every other type, and nothing may take a declared date or time type down it first.
+  const wrapperReturn = body.search(/return html`\s*<hui-(?:date|time)-field[\s>]/u);
+  const nativeReturn = body.search(/return html`\s*<input[\s>]/u);
+  if (nativeReturn >= 0 && (wrapperReturn < 0 || nativeReturn < wrapperReturn)) {
+    problems.push(`${SETTINGS_LAYOUT} returns a native <input> before the wrapper a declared date or time type needs`);
+  }
+  for (const type of OWNED_TYPES.filter((owned) => declared.includes(owned))) {
+    const branch = WRAPPER_BRANCH[type];
+    const owners = CONTROL_LAYER_OWNERS[type].join(", ");
+    if (!branch) {
+      problems.push(`${SETTINGS_LAYOUT} declares it renders a native ${type} field, but no wrapper is pinned for that type (${owners})`);
+      continue;
+    }
+    if (!body.includes(branch.condition)) {
+      problems.push(`${SETTINGS_LAYOUT} declares it renders a native ${type} field, but renderSettingsInput has no branch for it (${owners})`);
+      continue;
+    }
+    // The branch's own first statement, read from the condition the helper writes: a wrapper reached through a nested
+    // `if` is not this branch, and falling through to the native field would draw the browser's picker. The whitespace
+    // between `html\`` and the tag is a template's own, not the branch's.
+    const direct = new RegExp(`${escapeRegExp(branch.condition)}\\s*\\{\\s*return html\`\\s*<${branch.wrapper}[\\s>]`, "u");
+    if (!direct.test(body)) {
+      problems.push(`the ${type} branch of ${SETTINGS_LAYOUT} does not return <${branch.wrapper}> from that branch (${owners})`);
+    }
+  }
+  assert.deepEqual(problems, [], "a date or time field reaches a Settings page as HUI's control, never as the browser's picker");
 });
 
 test("a slider question and the effort panel draw HUI's slider, in both of its phases", () => {
@@ -153,43 +216,14 @@ test("a slider question and the effort panel draw HUI's slider, in both of its p
   assert.match(read("src/components/questionnaire-card.ts"), /labelledby=\$\{`\$\{this\.idPrefix\}-title`\}/u, "a question's own title names the thumb");
 });
 
-test("a native control a HUI control owns is never drawn without a stated decision", () => {
+test("a native control a HUI control owns is drawn only by the module that owns its fallback", () => {
   const problems = SOURCES
-    // A test asserting a fallback is not the app drawing one.
+    // A test asserting a fallback is not the app drawing one, and a comment mentioning a tag is not a control.
     .filter(({ name }) => !name.endsWith(".test.ts"))
     .flatMap(({ name, source }) =>
-      OWNED_TYPES.filter((type) => typeAttribute(type).test(source) && !nativeAllowed(name, type)).map((type) => `${name} draws a native ${type} input`));
-  assert.deepEqual(problems, [], "name the file in NATIVE_BY_DECISION with why it stays native, or draw HUI's control");
-});
-
-test("every decision to keep a native control names the file, the attributes and the reason", () => {
-  for (const decision of NATIVE_BY_DECISION) {
-    assert.ok(decision.types.length > 0, decision.file);
-    assert.ok(decision.why.trim().length > 0, decision.file);
-    // An exception that outlives its control is a lie about the code: the file must still draw what it is excused for, or
-    // still declare that it can draw it.
-    const known = decision.declares ? declaredInputTypes(decision.file) : undefined;
-    for (const type of decision.types) {
-      assert.equal(
-        known ? known.includes(type) : typeAttribute(type).test(read(decision.file)),
-        true,
-        decision.declares
-          ? `${decision.file} no longer declares a native ${type} input it can render: drop it from its entry in NATIVE_BY_DECISION`
-          : `${decision.file} no longer draws a native ${type} input: drop its entry from NATIVE_BY_DECISION`,
-      );
-    }
-  }
-  const declared = NATIVE_BY_DECISION.map((decision) => decision.file);
-  assert.equal(new Set(declared).size, declared.length, "one entry per file, so a reader sees every exception at once");
-  // The other half of the same rule: an entry cannot under-cover its control either. A native type the helper starts
-  // accepting is an exception a reader has to see, not one the type union implies.
-  const helper = NATIVE_BY_DECISION.find((decision) => decision.declares);
-  assert.ok(helper, "the module that turns a requested type into a field has an entry");
-  assert.deepEqual(
-    OWNED_TYPES.filter((type) => declaredInputTypes(helper.file).includes(type)).sort(),
-    [...helper.types].sort(),
-    `${helper.file} declares a native type its entry does not name`,
-  );
+      OWNED_TYPES.filter((type) => typeAttribute(type).test(withoutComments(source)) && !nativeAllowed(name, type))
+        .map((type) => `${name} draws a native ${type} input`));
+  assert.deepEqual(problems, [], `draw HUI's control (${CONTROL_LAYER})`);
 });
 
 test("a Settings page asks only for the native types the helper declares it renders", () => {
@@ -202,15 +236,7 @@ test("a Settings page asks only for the native types the helper declares it rend
   const undeclared = asked
     .filter(({ type }) => OWNED_TYPES.includes(type) && !declared.includes(type))
     .map(({ file, type }) => `${file} asks ${SETTINGS_LAYOUT} for a native ${type} field, which it does not declare`);
-  assert.deepEqual(undeclared, [], `${SETTINGS_LAYOUT} has to declare every native type a page asks it for, and the entry in NATIVE_BY_DECISION has to name it`);
-});
-
-test("the control layer's native fallbacks are pinned to the files that own them, and are still drawn there", () => {
-  for (const [type, files] of Object.entries(CONTROL_LAYER_OWNERS)) {
-    for (const file of files) {
-      assert.equal(typeAttribute(type).test(read(file)), true, `${file} owns the native ${type} fallback, so it has to draw it`);
-    }
-  }
+  assert.deepEqual(undeclared, [], `${SETTINGS_LAYOUT} has to declare every native type a page asks it for`);
 });
 
 test("the UI SDK is imported only dynamically, and only by its loader", () => {

@@ -6,7 +6,10 @@
  * - **The attach.** `adb reverse` puts the launcher's gateway on the emulator's own loopback, the app is launched with
  *   the `huiGatewayUrl` extra, the WebView's DevTools socket is forwarded onto `E2E_CDP_PORT`, and the endpoint is handed
  *   to the engine's `connect` once `/json/list` shows the gateway's own page. Spike S2 measured two protocol gaps
- *   between a WebView and a browser; `webViewProtocol` answers both, and its header says which and why.
+ *   between a WebView and a browser; `webViewProtocol` answers both, and its header says which and why. It attaches to
+ *   the app's own context, so its locale is the emulator's and is not pinned today the way `web` and `webkit-phone` pin
+ *   `locale: "en-US"`: `connectOverCDP` takes no locale option, so pinning it needs a CDP
+ *   `Emulation.setLocaleOverride` on the app's own page session.
  * - **One page, one context.** A WebView cannot open another page or context, so the engine cannot reset it between
  *   attempts: every attempt gets a relaunched app (a new process, and so a new default context), and a test's
  *   `hui.clearState()` clears the app's storage in the page instead (`clearAppStorage`).

@@ -111,10 +111,14 @@ export function localChromium({ name, args }: { name: string; args: readonly str
 /**
  * The web target's engine. `e2e.config.ts` gives it to the target and `hui.allowMedia()` reaches its attempt context, so
  * both import this one handle: the config a worker resolves and the fixture it runs are the same module instance.
+ *
+ * The locale is pinned: the date, time and colour fields follow the browser's language, so the segments a test fills and
+ * the names the catalogue writes ("month", "hour", "AM/PM") would otherwise follow the machine the suite runs on.
  */
 export const webEngine = web({
   viewport: { width: 1440, height: 900 },
   browser: localChromium({ name: "this machine's Chromium with a fake camera and microphone", args: FAKE_MEDIA_ARGS }),
+  locale: "en-US",
 });
 
 /** Grants this attempt's page the microphone and the camera: the fake device is what answers them. */
