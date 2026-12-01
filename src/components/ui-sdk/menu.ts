@@ -36,8 +36,9 @@
  * transport is exported the way `dialog.ts` exports its own, so a test hands it a floor and a download and stands the
  * library's path up without importing it.
  */
-import { LitElement, html, nothing, type TemplateResult } from "lit";
+import { LitElement, html, nothing, render, type TemplateResult } from "lit";
 
+import { icons } from "../../lib/icons.ts";
 import { loadMenu } from "./loader.ts";
 import { supportsUiSdkOverlays } from "./support.ts";
 
@@ -642,10 +643,38 @@ export class HuiMenuItem extends LitElement {
       if (!names.includes(name)) surface.removeAttribute(name);
     }
     for (const [name, value] of mirrored.attributes) surface.setAttribute(name, value);
-    if (!row.trigger) row.root.checked = mirrored.checked;
+    if (!row.trigger) {
+      row.root.checked = mirrored.checked;
+      if (kind !== "wa") this.#choice(row.root, mirrored.checked);
+    }
     inner.names = names;
     this.#fill(row, kind, panels);
     return row.root;  }
+
+  /**
+   * A checkbox or radio row above the floor. Web Awesome drew that state as its own checkmark part, which the library has
+   * no element for; HUI's own checkbox rows already draw a `.session-menu__check` in their details rail, and a row that
+   * relied on Web Awesome's — the session menu's Move to group list — gets the same mark here, so the choice reads the
+   * same on both paths. The role and `aria-checked` carry what the library's plain item cannot say on its own.
+   */
+  #choice(item: HTMLElement, checked: boolean): void {
+    const type = this.getAttribute("type");
+    if (type !== "checkbox" && type !== "radio") return;
+    item.setAttribute("role", type === "radio" ? "menuitemradio" : "menuitemcheckbox");
+    item.setAttribute("aria-checked", String(checked));
+    // A view that drew its own mark keeps it: this only fills in the row that relied on Web Awesome's.
+    if (item.querySelector(":scope > .session-menu__check:not([data-hui-menu-check])")) return;
+    let mark = item.querySelector<HTMLElement>(":scope > [data-hui-menu-check]");
+    if (!mark) {
+      mark = this.ownerDocument.createElement("span");
+      mark.setAttribute("class", "session-menu__check");
+      mark.setAttribute("slot", "details");
+      mark.setAttribute("aria-hidden", "true");
+      mark.setAttribute("data-hui-menu-check", "");
+      item.append(mark);
+    }
+    render(checked ? icons.check : nothing, mark);
+  }
 
   /** The elements this row is drawn as: the item of the panel it is in, or — above the floor — the library's submenu. */
   #draw(kind: MenuKind, opening: boolean): MenuRow {
