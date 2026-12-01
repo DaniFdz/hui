@@ -556,6 +556,29 @@ export function keepPanelKeys(panel: Element): void {
   });
 }
 
+/**
+ * How far a submenu panel has to move to sit inside the viewport: only ever back towards the start, because a panel the
+ * library placed past an edge has no room on the other side either — the parent menu already takes it. The library's own
+ * placement flips a side that does not fit, but at 390px neither side of a row fits the 224px Icon panel, so it lands past
+ * the right edge and the panel is clipped. HUI measures the placed panel and shifts it back by this much.
+ *
+ * `padding` is the same 8px the library keeps from every edge, and a panel already inside gets no shift at all.
+ */
+export function submenuShift(
+  rect: { left: number; right: number; top: number; bottom: number },
+  viewport: { width: number; height: number },
+  padding = 8,
+): { x: number; y: number } {
+  const right = viewport.width - padding - rect.right;
+  const left = padding - rect.left;
+  const bottom = viewport.height - padding - rect.bottom;
+  const top = padding - rect.top;
+  return {
+    x: right < 0 ? right : left > 0 ? left : 0,
+    y: bottom < 0 ? bottom : top > 0 ? top : 0,
+  };
+}
+
 /** Whether a node is a panel a row opens: the `slot="submenu"` children a view draws in it. */
 function isPanel(node: Node): boolean {
   return node instanceof Element && node.getAttribute("slot") === "submenu";
@@ -652,6 +675,11 @@ export class HuiMenuItem extends LitElement {
       if (!names.includes(name)) surface.removeAttribute(name);
     }
     for (const [name, value] of mirrored.attributes) surface.setAttribute(name, value);
+    // One row answers to one test id. The item the page renders keeps the view's data- attributes, where the row's text
+    // is; the host gives up the ones it mirrored, or a locator scoped to its row finds two nodes.
+    for (const name of this.getAttributeNames()) {
+      if (name.startsWith("data-") && mirrored.attributes.some(([kept]) => kept === name)) this.removeAttribute(name);
+    }
     // `aria-disabled` is a word, not a boolean attribute: an empty one says nothing.
     if (mirrored.disabled) this.setAttribute("aria-disabled", "true");
     else this.removeAttribute("aria-disabled");
@@ -692,9 +720,6 @@ export class HuiMenuItem extends LitElement {
     if (kind === "wa") return { root: this.ownerDocument.createElement("wa-dropdown-item") };
     if (!opening) return { root: this.ownerDocument.createElement("ui-menu-item") };
     const sub = menuSub(this.ownerDocument);
-    // On a phone the parent panel already takes most of the width: a submenu that opens to the right is clipped, and HUI's
-    // icon grid cannot wrap into 100px. It opens over the parent instead, which is the flip Web Awesome gave it.
-    if (this.ownerDocument.defaultView?.matchMedia?.("(max-width: 768px)").matches) sub.content.setAttribute("side", "left");
     this.#submenu(sub);
     return { root: sub.root, trigger: sub.trigger, content: sub.content };
   }
@@ -739,13 +764,38 @@ export class HuiMenuItem extends LitElement {
     sub.trigger.addEventListener("click", () => { deliberate = true; });
     sub.trigger.addEventListener("keydown", keyed);
     sub.root.addEventListener("openchange", (event) => {
-      if ((event as CustomEvent<{ value?: boolean }>).detail?.value !== true) deliberate = false;
+      if ((event as CustomEvent<{ value?: boolean }>).detail?.value !== true) {
+        deliberate = false;
+        sub.content.style.removeProperty("margin-left");
+        sub.content.style.removeProperty("margin-top");
+        return;
+      }
+      // The library writes the panel's own `inset` inline; a negative margin moves the placed box without fighting it.
+      this.#clampSubmenu(sub.content);
     });
     sub.root.addEventListener("openchangecomplete", (event) => {
       if ((event as CustomEvent<{ value?: boolean }>).detail?.value !== true) return;
       const rows = Boolean(sub.content.querySelector(ROWS));
       if (submenuEnters({ rows, hovered: !deliberate })) firstControl(sub.content)?.focus();
       deliberate = false;
+    });
+  }
+
+  /**
+   * Puts a placed submenu back inside the viewport. The library has already written its `inset` by the time the open
+   * reaches HUI, so one frame later is when the panel has a box to measure; a panel that is still being measured gets the
+   * next frame, and a panel that left the page stops there.
+   */
+  #clampSubmenu(panel: HTMLElement): void {
+    const view = this.ownerDocument.defaultView;
+    if (!view?.requestAnimationFrame) return;
+    view.requestAnimationFrame(() => {
+      if (!panel.isConnected || !panel.offsetParent && !panel.getClientRects().length) return;
+      const rect = panel.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+      const shift = submenuShift(rect, { width: view.innerWidth, height: view.innerHeight });
+      panel.style.marginLeft = shift.x ? `${shift.x}px` : "";
+      panel.style.marginTop = shift.y ? `${shift.y}px` : "";
     });
   }
 

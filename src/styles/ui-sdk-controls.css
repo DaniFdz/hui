@@ -661,12 +661,9 @@ hui-menu.task-suggestion__start-menu ui-menu-item.session-menu__item {
   }
 }
 
-/* On a phone the parent panel already takes most of the width, and a submenu that opens to its right is clipped — the icon
- * grid has no 100px shape. The library places the panel with an inline left, so the flip back over the parent is this
- * important rule and nothing else, and only below the width where the two panels cannot sit side by side. */
-@media (max-width: 768px) {
-  hui-menu ui-menu-sub-content {
-    left: auto !important;
-    right: 8px !important;
-  }
+/* The library caps a popup at the room left on the side it chose. A submenu has no side with room on a phone — the parent
+ * panel takes the width — and the seam moves the placed panel back inside the viewport itself (menu.ts, `submenuShift`).
+ * The cap has to go for that to reveal anything: a 103px box cannot show the 224px icon grid however far it moves. */
+hui-menu ui-menu-sub-content {
+  max-width: none;
 }

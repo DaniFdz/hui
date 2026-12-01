@@ -30,6 +30,7 @@ import {
   menuPlacement,
   menuPlacementAttributes,
   menuSub,
+  submenuShift,
   mirroredItem,
   Relocation,
   submenuEnters,
@@ -618,3 +619,13 @@ test("a menu that lists its rows again reports only the rows it has", () => {
   assert.deepEqual(menu.heard("action", { value: "hide" })?.detail?.item, { value: "hide" });
 });
 
+
+test("a submenu the library placed past an edge is shifted back inside the viewport", () => {
+  const viewport = { width: 390, height: 844 };
+  // The Icon panel on a phone: placed to the right of a row that already reaches x=292, so its 224px run past the edge.
+  assert.deepEqual(submenuShift({ left: 279, right: 503, top: 667, bottom: 817 }, viewport), { x: -121, y: 0 });
+  // A panel that fits is left where the library put it.
+  assert.deepEqual(submenuShift({ left: 100, right: 324, top: 300, bottom: 450 }, viewport), { x: 0, y: 0 });
+  // A panel off the left or the bottom moves the other way.
+  assert.deepEqual(submenuShift({ left: -20, right: 204, top: 900, bottom: 1020 }, viewport), { x: 28, y: -184 });
+});
