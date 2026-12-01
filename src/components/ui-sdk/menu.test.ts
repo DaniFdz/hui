@@ -150,24 +150,28 @@ test("a row carries its class, value, state and ARIA onto the item of whichever 
     tag: "wa-dropdown-item",
     attributes: [["class", "session-menu__item"], ["value", "edit"], ["disabled", ""], ["type", "checkbox"], ["aria-keyshortcuts", "E"], ["aria-disabled", "true"]],
     checked: true,
+    disabled: true,
   });
   assert.deepEqual(mirroredItem(source, "sdk"), {
     tag: "ui-menu-item",
     attributes: [["class", "session-menu__item"], ["value", "edit"], ["disabled", ""], ["aria-keyshortcuts", "E"], ["aria-disabled", "true"]],
     checked: true,
+    disabled: true,
   }, "the library's item draws no checkbox of its own, and HUI's chosen rows carry their own checkmark");
 });
 
 test("a row a view left plain keeps only what it has: no empty attributes are invented", () => {
-  assert.deepEqual(mirroredItem(row({ value: "end" }), "wa"), { tag: "wa-dropdown-item", attributes: [["value", "end"]], checked: false });
+  assert.deepEqual(mirroredItem(row({ value: "end" }), "wa"), { tag: "wa-dropdown-item", attributes: [["value", "end"]], checked: false, disabled: false });
 });
 
-test("a row keeps the data- attributes a view and its tests find it by, on either path", () => {
+test("a row's data- attributes stay on the host the view drew, so one test id names one node", () => {
+  // The item of a submenu is portaled out of the session row, while the host the view drew stays in it: a test that
+  // scopes a row finds the host there. Mirrored as well, one test id would answer for two nodes and a locator fails.
   const source = row({ "data-testid": "session-copy-markdown", "data-url": "http://localhost:8787", class: "session-menu__item" });
   for (const kind of ["wa", "sdk"] as const) {
     assert.deepEqual(
       mirroredItem(source, kind).attributes,
-      [["class", "session-menu__item"], ["data-testid", "session-copy-markdown"], ["data-url", "http://localhost:8787"]],
+      [["class", "session-menu__item"]],
       kind,
     );
   }

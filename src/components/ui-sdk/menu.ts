@@ -232,6 +232,8 @@ export type MirroredItem = {
   attributes: readonly (readonly [name: string, value: string])[];
   /** `checked` is a property: an attribute would read `checked=""` and show nothing. */
   checked: boolean;
+  /** Whether the row is disabled: the host says so too, because a test finds the row by the host it drew. */
+  disabled: boolean;
 };
 
 /** The host an item is mirrored from; a real element is one. */
@@ -260,10 +262,17 @@ export function mirroredItem(source: MirrorSource, kind: MenuKind): MirroredItem
   };
   copy("class", "value", "disabled");
   if (kind === "wa") copy("type");
+  // The view's own `data-` attributes stay on the host: the item a submenu draws is portaled out of the row, and a
+  // test that scopes a row finds the host there. Mirrored too, one test id would answer for two nodes.
   for (const name of source.getAttributeNames()) {
-    if (name.startsWith("aria-") || name.startsWith("data-")) attributes.push([name, source.getAttribute(name) ?? ""]);
+    if (name.startsWith("aria-")) attributes.push([name, source.getAttribute(name) ?? ""]);
   }
-  return { tag: kind === "wa" ? "wa-dropdown-item" : "ui-menu-item", attributes, checked: Boolean(source.checked) };
+  return {
+    tag: kind === "wa" ? "wa-dropdown-item" : "ui-menu-item",
+    attributes,
+    checked: Boolean(source.checked),
+    disabled: source.getAttribute("disabled") !== null,
+  };
 }
 
 /** What either panel carries from its host, and the events it reports back. */
@@ -643,11 +652,7 @@ export class HuiMenuItem extends LitElement {
       if (!names.includes(name)) surface.removeAttribute(name);
     }
     for (const [name, value] of mirrored.attributes) surface.setAttribute(name, value);
-    // One row answers to one test id: the item the page renders keeps the view's data- attributes, and the host gives
-    // up the ones it mirrored, or a reader (and a browser test) finds two nodes where the view wrote one.
-    for (const name of this.getAttributeNames()) {
-      if (name.startsWith("data-") && mirrored.attributes.some(([kept]) => kept === name)) this.removeAttribute(name);
-    }
+    this.toggleAttribute("aria-disabled", mirrored.disabled);
     if (!row.trigger) row.root.checked = mirrored.checked;
     inner.names = names;
     this.#fill(row, kind, panels);
