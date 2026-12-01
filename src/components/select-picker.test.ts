@@ -146,7 +146,7 @@ test("the SDK path draws the library's select around HUI's own classes", () => {
   assert.equal(drawn.match(/<ui-select-item/gu)?.length, 3, "one item per option");
   assert.match(drawn, /<ui-select-item[^>]*value=fact[^>]*label=Fact/u);
   assert.match(drawn, /<ui-select-item[^>]*data-value=fact/u);
-  assert.match(drawn, /<ui-select-empty class="picker-select__empty">/u, "No matches is the library's own part");
+  assert.match(drawn, /<ui-select-empty class="picker-select__empty" data-testid="picker-empty">/u, "No matches is the library's own part");
   assert.doesNotMatch(drawn, /role="listbox"/u, "the library writes the role, not HUI");
   assert.doesNotMatch(drawn, /wa-popup/u, "the SDK path does not draw the fallback's popup");
 });
