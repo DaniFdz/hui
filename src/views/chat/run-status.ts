@@ -331,7 +331,7 @@ function renderGoalAttempts(props: RunStatusProps, goal: SessionGoal) {
   const { metric } = measure;
   const best = measure.best ? formatMetricValue(measure.best.value, metric.unit) : "—";
   return html`<div class="chat-run-status__goal-attempts">
-    <p class="chat-run-status__goal-metric" data-testid="goal-metric"><span class="chat-run-status__goal-metric-label">${metric.label}</span> <span class="chat-run-status__goal-metric-value">${formatMetricValue(measure.baseline.value, metric.unit)}</span> <span class="chat-run-status__goal-arrow" aria-hidden="true">→</span> <span class="chat-run-status__goal-metric-value">${best}</span>${measure.changePercent === undefined ? nothing : html` <span class="chat-run-status__goal-separator" aria-hidden="true">·</span> <span class="chat-run-status__goal-change">${formatChangePercent(measure.changePercent, 1)}</span>`}</p>
+    <p class="chat-run-status__goal-metric" data-testid="goal-metric"><span class="chat-run-status__goal-metric-label">${metric.label}</span> <span class="chat-run-status__goal-metric-value">${formatMetricValue(measure.baseline.value, metric.unit)}</span> <span class="chat-run-status__goal-arrow" aria-hidden="true">→</span> <span class="chat-run-status__goal-metric-value">${best}</span>${measure.changePercent === undefined ? nothing : html` <span class="chat-run-status__goal-change"><span class="chat-run-status__goal-separator" aria-hidden="true">·</span> <span class="chat-run-status__goal-percent">${formatChangePercent(measure.changePercent, 1)}</span></span>`}</p>
     <table class="chat-run-status__goal-table" data-testid="goal-attempts" aria-label=${`Measured ${metric.label} attempts${metric.unit ? ` in ${metric.unit}` : ""}`}>
       <thead><tr>
         <th scope="col">Run</th>

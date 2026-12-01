@@ -429,6 +429,18 @@
   font-weight: 600;
 }
 
+/* The dot and its percent are one item: a long metric label wraps the metric line on a 390px phone, and a `·` standing
+   alone at the end of the first line reads as a dangling separator instead of the sign of the change that starts the
+   next. The group wraps whole, before itself, and never between the two. It is an inline-flex so that the parent's 4px
+   gap between the dot and the number is the same one the line had when they were two items of its own — the gap drops
+   the whitespace-only text run between them, exactly as the parent's gap did — leaving the desktop line unchanged. */
+.chat-run-status__goal-change {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
 .chat-run-status__goal-metric-value {
   font-weight: 600;
 }
