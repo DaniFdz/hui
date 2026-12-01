@@ -831,6 +831,9 @@ export class HuiMenuItem extends LitElement {
   }
 }
 
+/** The roots already given the capture listener a checkbox row needs, so a re-render does not stack another. */
+const heardChecked = new WeakSet<Element>();
+
 /** The element or elements a row is drawn as: its own item, or the library's submenu around one. */
 type MenuRow = {
   /** What the panel holds for this row: the item itself, or the submenu wrapper. */
@@ -932,6 +935,12 @@ export class HuiMenu extends LitElement {
     this.#trigger ??= this.#hostTrigger();
     const live = this.#panel();
     if (!live) return;
+    // A checkbox row's own events do not bubble to the menu: the library says to hear them in the capture phase, which a
+    // Lit listener cannot ask for.
+    if (live.kind === "sdk" && !heardChecked.has(live.root)) {
+      heardChecked.add(live.root);
+      live.root.addEventListener("checkedchange", (event) => this.#heard(event, "sdk"), true);
+    }
     // The rows first: a menu the panel opens on a state HUI already had must open with its rows in it, not empty.
     this.mirror();
     this.#transport.drew(live);
