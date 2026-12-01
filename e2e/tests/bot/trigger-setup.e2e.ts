@@ -28,7 +28,7 @@ test("Add trigger takes its name, filter, options, prompt and cooldown, shows it
   await expect(screen.getByRole("checkbox", "Also events it marks as from bots and apps")).toBeVisible();
   await expect(screen.getByPlaceholder("What should Watcher do when it fires?")).toBeVisible();
   // The picker offers every cooldown, and choosing one is what the form submits.
-  await screen.getByLabel("Cooldown").tap();
+  await hui.picker(screen, { prefix: "Cooldown: " }).tap();
   const cooldownChoices = (await screen.getByTestId("picker-list").getByRole("option").allTextContents()).join(" ");
   for (const choice of ["None", "1 min", "5 min", "15 min", "1 h"]) expect(cooldownChoices).toContain(choice);
   await screen.getByRole("option", { name: "5 min", exact: true }).tap();

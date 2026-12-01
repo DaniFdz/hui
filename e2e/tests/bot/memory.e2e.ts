@@ -21,7 +21,7 @@ test("Memory saves a fact with its kind, source and count, keeps it across a rel
 
   const text = "Reports go out on Fridays 7f3a.";
   const requests = await hui.providerRequests();
-  await screen.getByLabel("Kind").tap();
+  await hui.picker(screen, { prefix: "Kind: " }).tap();
   await screen.getByRole("option", { name: "Preference", exact: true }).tap();
   await screen.getByRole("textbox", "Memory").fill(text);
   await screen.getByLabel("Source (optional)").fill("our planning conversation");

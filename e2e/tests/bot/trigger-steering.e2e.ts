@@ -22,7 +22,7 @@ test("a trigger that steers joins the turn already running with its summary and 
   await expect(panel.getByRole("region", "Triggers")).toBeVisible();
   await expect(screen.getByRole("checkbox", "Steer the current turn with summaries and PR links only")).toBeChecked();
   await screen.getByPlaceholder("Reviews").fill("Reviews");
-  await screen.getByLabel("Cooldown").tap();
+  await hui.picker(screen, { prefix: "Cooldown: " }).tap();
   await screen.getByRole("option", { name: "None", exact: true }).tap();
   await screen.getByPlaceholder("What should Relay do when it fires?").fill("Look at it.");
   await screen.getByRole("button", "Add trigger").tap();
