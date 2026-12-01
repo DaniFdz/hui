@@ -18,7 +18,7 @@ test("selecting a row loads its conversation with its header and models, a faile
   await hui.open(`/sessions/${other.id}`);
   await expectChatTitle(screen, "Start elsewhere");
   await hui.sessionList();
-  const row = screen.getByLabel(/^Open from the sidebar, status idle, tool durable, stage investigation/u);
+  const row = screen.getByRole("link", { name: /^Open from the sidebar, status idle, tool durable, stage investigation/u });
   await expect(row).toBeVisible();
   const load = await hui.intercept("POST", new RegExp(`/__hui/sessions/${target.id}/open$`, "u"));
   await row.tap();
@@ -36,7 +36,7 @@ test("selecting a row loads its conversation with its header and models, a faile
 
   await hui.open(`/sessions/${other.id}`);
   await hui.sessionList();
-  const refusedRow = screen.getByLabel(/^Refused once, status idle, tool durable, stage investigation/u);
+  const refusedRow = screen.getByRole("link", { name: /^Refused once, status idle, tool durable, stage investigation/u });
   await expect(refusedRow).toBeVisible();
   const refusal = await hui.intercept("POST", new RegExp(`/__hui/sessions/${refused.id}/open$`, "u"));
   await refusedRow.tap();
@@ -54,7 +54,7 @@ test("selecting a row loads its conversation with its header and models, a faile
 });
 
 test("rows show running, waiting and failed sessions and a parent's watcher or subagent live without being opened, and idle rows have no decoration", { tags: ["SESS-075"] }, async ({ screen, hui }) => {
-  const row = (title: string, status: string) => screen.getByLabel(new RegExp(`^${title}, status ${status}, tool durable, stage investigation(, unread)?$`, "u"));
+  const row = (title: string, status: string) => screen.getByRole("link", { name: new RegExp(`^${title}, status ${status}, tool durable, stage investigation(, unread)?$`, "u") });
   const runs = await hui.createSession({ title: "Runs a turn" });
   const asks = await hui.createSession({ title: "Asks a question" });
   const watches = await hui.createSession({ title: "Keeps a watcher" });
@@ -88,13 +88,13 @@ test("rows show running, waiting and failed sessions and a parent's watcher or s
     expect(await hui.glyph("Fails to start")).toEqual({ label: "Session failed", animated: false });
 
     await hui.prompt(watches, "E2E_WATCHER");
-    await expect(screen.getByLabel(/^Keeps a watcher, status idle, watcher or subagent running, tool durable, stage investigation/u)).toBeVisible();
+    await expect(screen.getByRole("link", { name: /^Keeps a watcher, status idle, watcher or subagent running, tool durable, stage investigation/u })).toBeVisible();
     await hui.sessionList();
     expect(await hui.glyph("Keeps a watcher")).toEqual({ label: "Watcher or subagent running", animated: true });
 
     await hui.prompt(delegates, heldHelper);
     await hui.provider.held();
-    await expect(screen.getByLabel(/^Delegates work, status idle, watcher or subagent running, tool durable, stage investigation/u)).toBeVisible();
+    await expect(screen.getByRole("link", { name: /^Delegates work, status idle, watcher or subagent running, tool durable, stage investigation/u })).toBeVisible();
     await hui.sessionList();
     expect(await hui.glyph("Delegates work")).toEqual({ label: "Watcher or subagent running", animated: true });
     await hui.provider.release();

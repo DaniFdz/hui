@@ -18,7 +18,7 @@ test("New Session starts a session that answers its first message", { tags: ["SE
   await expect(transcript.getByText("Hello from New Session")).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
-  await expect(screen.getByLabel(/, status idle, tool durable, stage investigation$/u)).toHaveCount(1);
+  await expect(screen.getByRole("link", { name: /, status idle, tool durable, stage investigation$/u })).toHaveCount(1);
 });
 
 test("an unsent New Session message survives a reload", { tags: ["SESS-001"], platforms: ["web"] }, async ({ screen, hui }) => {

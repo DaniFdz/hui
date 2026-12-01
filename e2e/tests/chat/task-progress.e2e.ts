@@ -110,7 +110,7 @@ test("a session's stored card shows in its row hovercard without opening it", { 
 
   // Home lists the session on its own: the stored card reaches the row's preview without opening anything.
   await hui.open("/");
-  await screen.getByLabel(/, status idle, tool durable, stage investigation$/u).hover();
+  await screen.getByRole("link", { name: /, status idle, tool durable, stage investigation$/u }).hover();
   await expect(screen.getByLabel("Agent Notepad")).toContainText("HUI's utility model writes this");
   await expect(screen.getByText("1/2")).toBeVisible();
   await expect(screen.getByText("Verify presentation")).toBeVisible();

@@ -15,7 +15,7 @@ test("Home shows the new-session form with no session selected, the six destinat
   await expect(screen.getByTestId("new-session-composer")).toBeVisible();
   await expect(screen.getByRole("button", "Start session")).toBeVisible();
   await hui.sessionList();
-  await expect(screen.getByLabel(/^Not selected, status idle/u)).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Not selected, status idle/u })).toBeVisible();
   await expect(screen.getByTestId("session-title")).toBeHidden();
   await expect(screen.getByLabel("Primary navigation")).toHaveText("Dashboard Contributions Kanban Sessions Usage Settings");
   const header = screen.getByTestId("sidebar-header");
@@ -146,7 +146,7 @@ test("Back and Forward return the address and the screen of each page, Settings 
   await item("Kanban").tap();
   await expect(heading).toHaveText("Kanban");
   await hui.sessionList();
-  await screen.getByLabel(/^Visited in history, status idle/u).tap();
+  await screen.getByRole("link", { name: /^Visited in history, status idle/u }).tap();
   await names(hui, screen, "Visited in history");
   await expect(screen.getByTestId("transcript").getByText("Remember this visit")).toBeVisible();
   await hui.sessionList();
@@ -162,7 +162,7 @@ test("Back and Forward return the address and the screen of each page, Settings 
     [new RegExp(`/sessions/${session.id}$`, "u"), async () => {
       await names(hui, screen, "Visited in history");
       await expect(screen.getByTestId("transcript").getByText("Remember this visit")).toBeVisible();
-      await expect(screen.getByLabel(/^Visited in history, status idle/u)).toHaveAttribute("aria-current", "true");
+      await expect(screen.getByRole("link", { name: /^Visited in history, status idle/u })).toHaveAttribute("aria-current", "true");
     }],
     [/\/kanban$/u, async () => {
       await expect(heading).toHaveText("Kanban");
@@ -194,7 +194,7 @@ test("Exit Settings returns to the page or session it was opened from, or Home a
   await hui.open("/activity");
   await expect(heading).toHaveText("Activity");
   await hui.sessionList();
-  await screen.getByLabel(/^Settings opened here, status idle/u).tap();
+  await screen.getByRole("link", { name: /^Settings opened here, status idle/u }).tap();
   await names(hui, screen, "Settings opened here");
   await hui.back();
   await expect(heading).toHaveText("Activity");
