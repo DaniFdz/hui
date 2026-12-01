@@ -520,7 +520,7 @@ export class SelectPicker<
               `,
             )}
           </ui-select-list>
-          <ui-select-empty class="picker-select__empty">No matches</ui-select-empty>
+          <ui-select-empty class="picker-select__empty" data-testid="picker-empty">No matches</ui-select-empty>
         </ui-select-content>
       </ui-select>
     `;
@@ -619,7 +619,7 @@ export class SelectPicker<
                 `,
               )}
             </div>
-            <div class="picker-select__empty" role="status" ?hidden=${rows.length > 0}>
+            <div class="picker-select__empty" role="status" data-testid="picker-empty" ?hidden=${rows.length > 0}>
               ${"No matches"}
             </div>
           </div>

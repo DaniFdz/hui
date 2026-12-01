@@ -33,8 +33,17 @@ test("HUI's picker opens as one list, chooses with the keyboard and searches, an
   await expect(geist).toHaveAttribute("aria-expanded", "false");
   await expect(screen.getByLabel(/^Interface font: /u)).toBeFocused();
 
-  // A searchable picker opens with its field focused: the typed query keeps the rows that match and says so when none do.
+  // The search keeps the rows that match, and says so when none do.
   await hui.open("/settings/appearance");
+  const reopened = screen.getByLabel(/^Interface font: /u);
+  await reopened.tap();
+  await expect(screen.getByRole("combobox", { name: "Search" })).toBeFocused();
+  await hui.type("zzzz");
+  await expect(screen.getByTestId("picker-empty", { visible: true })).toHaveText("No matches");
+  await hui.keyboard.down("Escape");
+  await expect(screen.getByTestId("picker-empty", { visible: true })).toHaveCount(0);
+
+  // A picker with a typed custom row keeps it in the list beside the rows its query matches.
   const terminal = screen.getByLabel(/^Terminal font: /u);
   await terminal.tap();
   await expect(screen.getByRole("combobox", { name: "Search or type a font name" })).toBeFocused();
@@ -42,8 +51,4 @@ test("HUI's picker opens as one list, chooses with the keyboard and searches, an
   const faces = screen.getByTestId("picker-list", { visible: true });
   await expect(faces.getByRole("option", { name: /^Lora\b/u })).toBeVisible();
   await expect(faces.getByRole("option", { name: /^Geist\b/u })).toHaveCount(0);
-  await hui.type("zzzz");
-  await expect(screen.getByText("No matches", { exact: true })).toBeVisible();
-  await hui.keyboard.down("Escape");
-  await expect(screen.getByText("No matches", { exact: true })).toBeHidden();
 });
