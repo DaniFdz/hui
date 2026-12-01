@@ -467,6 +467,7 @@ export class SelectPicker<
         @valuechange=${this.handleSdkValueChange}
         @querychange=${this.handleSdkQueryChange}
         @openchange=${this.handleSdkOpenChange}
+        @openchange=${(event: CustomEvent) => console.log("[p2-open]", event.detail?.value, event.detail?.reason)}
         @click=${this.handleRootClick}
       >
         <ui-select-trigger>
