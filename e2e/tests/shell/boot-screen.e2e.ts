@@ -80,6 +80,52 @@ test("a chosen theme and accent paint the boot screen of the next load in their 
   await expect(reload).toBeHidden();
 });
 
+test("a custom accent chosen through the colour field paints the next boot screen in dark and light", { tags: ["SHELL-021"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const name = screen.getByText("HUI", { exact: true });
+  const title = screen.getByTestId("settings-page-title");
+  const reload = screen.getByRole("link", "Reload");
+  const storedAccent = async () => (await hui.storedAppearance())?.accent;
+
+  /** Chooses a custom accent through the P1 control and returns the colour the page now shows. */
+  const chooseAccent = async (hex: string) => {
+    await screen.getByRole("button", { name: "Custom accent color" }).tap();
+    const picker = screen.getByRole("dialog", { name: "Custom accent color" });
+    await expect(picker).toBeVisible();
+    const input = picker.getByLabel("Custom accent color value");
+    await input.fill(hex);
+    await input.press("Enter");
+    await expect.poll(storedAccent).toBe(hex);
+    const shown = (await hui.look(title)).color;
+    await input.press("Escape");
+    await expect(picker).toBeHidden();
+    await expect(screen.getByRole("button", { name: "Custom accent color" })).toBeFocused();
+    return shown;
+  };
+
+  /** The colour the next load's boot screen paints its Reload link in, then finishes that load. */
+  const bootAccent = async () => {
+    await hui.clearOffline();
+    const code = await hui.holdAppChunks();
+    await hui.reload();
+    await code.arrived();
+    await expect(name).toBeVisible();
+    const shown = (await hui.look(reload)).color;
+    await code.deliver();
+    await expect(title).toBeVisible();
+    return shown;
+  };
+
+  await hui.deviceAppearance("dark");
+  await hui.open("/settings/appearance");
+  const dark = await chooseAccent("#2dd4bf");
+  expect(await bootAccent()).toEqual(dark);
+
+  await hui.deviceAppearance("light");
+  await hui.open("/settings/appearance");
+  const light = await chooseAccent("#7c3aed");
+  expect(await bootAccent()).toEqual(light);
+});
+
 test("code that never downloads swaps the loading bar for the connection message and Reload loads the page again", { tags: ["SHELL-022"], platforms: ["web"] }, async ({ screen, hui }) => {
   const bar = screen.getByRole("progressbar", "Loading HUI");
   const failure = screen.getByText("HUI could not load over this connection.", { exact: true });
