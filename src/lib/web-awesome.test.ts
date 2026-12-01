@@ -3,9 +3,8 @@ import { test } from "vitest";
 import { closeDropdownOnEscape, hasOpenWebAwesomePopup, keepReopenedSubmenuVisible, returnFocusFromClosedMenu } from "./web-awesome.ts";
 
 test("an open shadow popup owns dismissal before the enclosing view", () => {
-  // The select and the dropdown HUI draws itself, the two menus the overlay seam draws (components/ui-sdk/menu.ts), and
-  // the two popovers the Run status seam draws (views/chat/run-status.ts).
-  for (const localName of ["wa-select", "wa-dropdown", "hui-menu", "ui-menu", "wa-popover", "ui-popover"]) {
+  // The select and the dropdown HUI draws itself, and the two menus the overlay seam draws (components/ui-sdk/menu.ts).
+  for (const localName of ["wa-select", "wa-dropdown", "hui-menu", "ui-menu"]) {
     const event = { composedPath: () => [{ localName: "input" }, { localName, open: true }, {}] } as unknown as Event;
     assert.equal(hasOpenWebAwesomePopup(event), true);
   }
@@ -27,7 +26,7 @@ test("closed controls and unrelated open elements do not claim Escape", () => {
 function fakeScope(scope: { dialog?: boolean; popovers?: readonly { open?: boolean }[] }): Document {
   return {
     querySelector: (selector: string) => (selector === "dialog[open]" && scope.dialog ? {} : null),
-    querySelectorAll: (selector: string) => (selector === "wa-popover,ui-popover" ? scope.popovers ?? [] : []),
+    querySelectorAll: (selector: string) => (selector === "wa-popover" ? scope.popovers ?? [] : []),
   } as unknown as Document;
 }
 

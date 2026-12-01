@@ -660,9 +660,7 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   assert.doesNotMatch(await renderWorkerSession("idle", { session, subagents: [] }), /class="chat-run-status__activity-dot"/u);
   const view = readFileSync(new URL("./chat/run-status.ts", import.meta.url), "utf8");
   assert.match(view, /keyed\(activity\.signature, html/u);
-  assert.match(view, /const skid = actionsGroup \? actionsGroup\.getBoundingClientRect\(\)\.right - trigger\.getBoundingClientRect\(\)\.right : 0/u,
-    "the right edge travels to the header group's measured edge");
-  assert.match(view, /popover\.skidding = skid;/u, "Web Awesome takes that travel as its cross-axis skidding");
+  assert.match(view, /skidding = actionsGroup \? actionsGroup\.getBoundingClientRect\(\)\.right - trigger\.getBoundingClientRect\(\)\.right : 0/u);
   const css = readStyles("../styles/chat-run-status.css");
   assert.match(css, /\.chat-run-status__activity-dot \{[^}]*display: inline-flex;[^}]*flex: none;/su);
   assert.match(css, /\.chat-run-status__activity-ping \{[^}]*position: absolute;/su);
@@ -752,23 +750,16 @@ test("Plan recompute exposes pending, connection and failure without discarding 
 
 test("only the operator's press opens the Run status popover", () => {
   const view = readFileSync(new URL("./chat/run-status.ts", import.meta.url), "utf8");
-  // The only path that opens the panel is the operator's own press on the pill: Web Awesome's trigger press below the
-  // overlay floor, and above it the press handler, which is the one place the view opens a box. Nothing else writes an
-  // open, no run or render or window width opens it, and neither box binds an `open` of its own, so a future programmatic
-  // open has to fail here and in CHAT-090.
-  assert.doesNotMatch(view, /\.show\(\)/u, "no imperative show");
-  const press = view.slice(view.indexOf("async function pressRunStatusPanel("));
-  const handler = press.slice(0, press.indexOf("\n}\n"));
-  assert.match(handler, /\.open = true;/u, "the press is what opens the panel");
-  assert.equal(view.match(/\.open = true;/gu)?.length, 1, "and nothing else does");
-  assert.doesNotMatch(view.slice(0, view.indexOf("async function pressRunStatusPanel(")), /\.open = true;/u);
-  // The box is the overlay seam's, not the view's: views/chat/run-status.ts hands it the panel it drew.
-  assert.doesNotMatch(view.replace(/\/\*[\s\S]*?\*\//gu, ""), /<(?:wa-popover|ui-popover)\b/u, "the view draws no overlay tag");
-  const seam = readFileSync(new URL("../components/ui-sdk/popover.ts", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//gu, "");
-  assert.match(seam, /<wa-popover\b/u, "the seam draws Web Awesome's box");
-  assert.match(seam, /<ui-popover\b/u, "and the library's");
-  assert.doesNotMatch(seam, /[\s?]open\s*=|\.open\s*=/u, "and neither box binds an open a render could write");
+  // The only path that opens the popover is Web Awesome's own response to a press on its trigger: the view writes no
+  // `open`, calls no `show()`, and the `<wa-popover>` tag binds no `open`, so a future programmatic open has to fail here
+  // and in CHAT-090.
+  assert.doesNotMatch(view, /\.open\s*=\s*true/u);
+  assert.doesNotMatch(view, /\.show\(\)/u);
+  const popover = view.match(/<wa-popover\b[^>]*>/u)?.[0];
+  assert.ok(popover, "the view draws the popover");
+  assert.doesNotMatch(popover, /\bopen\b/u, `the popover tag binds no open: ${popover}`);
 });
+
 test("model and thinking reuse one exclusive composer picker pattern", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
   const styles = readStyles("../styles/openclaw-chat.css");

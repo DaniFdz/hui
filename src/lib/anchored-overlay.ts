@@ -61,49 +61,6 @@ export function observePickerAnchor(trigger: Element, reposition: () => void): (
   return stop;
 }
 
-/**
- * The library's own placement box — `<ui-popover-content>` — as this module drives it: the props its placement reads, and
- * the anchor it hangs off. Only the props are named, so a Node test hands it a plain object and the geometry is proven
- * without the library.
- */
-export type AnchoredPopoverContent = {
-  anchor?: Element | string | null;
-  side?: AnchoredOverlaySide;
-  align?: "start" | "end";
-  sideOffset?: number;
-  alignOffset?: number;
-  collisionPadding?: number;
-};
-
-/**
- * A measured box pinned where Web Awesome's `distance`/`skidding` put the Run status panel, in the library's own names.
- *
- * `overlap` is how much of the anchor the box covers along the main axis: the anchor's own height, so the panel's top
- * lands on the trigger's top as the pill did. `skid` is the cross-axis travel towards the alignment's edge — the gap
- * from the trigger's right edge to the actions group's fixed one — so the box's right edge travels to that group. The
- * library counts `align-offset` *inwards* from the edge it aligns to, so it is the negative of Web Awesome's skidding;
- * both are the same measured number, with their sign belonging to each overlay rather than to the caller.
- */
-export function configureAnchoredPopover(
-  content: AnchoredPopoverContent,
-  options: {
-    /** The element the panel hangs off: the trigger's own box, not a wrapper around it. */
-    anchor: Element;
-    preferredSide: AnchoredOverlaySide;
-    alignment: "start" | "end";
-    overlap: number;
-    skid: number;
-  },
-): void {
-  content.anchor = options.anchor;
-  content.side = options.preferredSide;
-  content.align = options.alignment;
-  content.collisionPadding = VIEWPORT_MARGIN;
-  // `0 - value` rather than `-value`: a zero measurement is the number zero, never a negative one no comparison expects.
-  content.sideOffset = Number.isFinite(options.overlap) ? 0 - options.overlap : 0;
-  content.alignOffset = Number.isFinite(options.skid) ? 0 - options.skid : 0;
-}
-
 /** Shared popup geometry; the caller owns opening, focus, and dismissal. */
 export function configureAnchoredPopup(
   popup: WaPopup,
