@@ -315,6 +315,9 @@ export class LiveSessions {
   #revisions = Date.now() * 1000;
   #statusSubscribers = new Set<StatusSubscriber>();
   #runEnds = new Set<(end: RunEnd) => void>();
+  /** Settle continuations still running. They write the unread and updated flags
+   * after the runtimes are gone, so a stopped gateway has to wait for them. */
+  #settling = new Set<Promise<void>>();
   #autonomy = new Set<(id: string, on: boolean) => void>();
   /** Deleted ids stay tombstoned for this gateway lifetime so a request that
    * read the old row before DELETE committed cannot start it afterwards. */
@@ -1515,8 +1518,11 @@ export class LiveSessions {
     this.#deletions.delete(id);
   }
 
-  /** Called when the server closes, so the gateway does not orphan pi children. */
-  disposeAll(): void {
+  /** Called when the server closes, so the gateway does not orphan pi children.
+   * A settle continuation still running writes the unread and updated flags once
+   * the runtimes are gone, and a stopped gateway must speak for its writes, so
+   * this waits for the ones this process started before it returns. */
+  async disposeAll(): Promise<void> {
     for (const live of this.#live.values()) {
       live.closed = true;
       live.unsubscribe?.();
@@ -1524,6 +1530,8 @@ export class LiveSessions {
       live.runtime?.dispose();
     }
     this.#live.clear();
+    await Promise.allSettled([...this.#settling]);
+    this.#settling.clear();
   }
 
   async #boot(live: Live): Promise<void> {
@@ -1726,7 +1734,11 @@ export class LiveSessions {
       live.loggedRunError = undefined;
       this.#clearRunMarker(live);
       this.#setStatus(live, this.#reported(live));
-      void this.#routeSettledTurn(live, runtime);
+      // Tracked through the set async disposeAll waits on, and voided as before
+      // so a rejection it ends on is still reported rather than swallowed.
+      const settling = this.#routeSettledTurn(live, runtime);
+      this.#settling.add(settling);
+      void settling.finally(() => this.#settling.delete(settling));
     } else if (event.type === "turn_end") {
       // `settled` is the real end for pi; `turn_end` is kept because the other
       // adapters only emit that. Clear the manager guard only when the adapter

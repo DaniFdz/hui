@@ -1,6 +1,7 @@
 /**
  * Starting and stopping the gateway's backend: startup recovery (Durable sessions, interrupted runs, watchers,
- * subagents, triggers), the Durable store-failure hook, and the ordered shutdown that releases the store.
+ * subagents, triggers), the Durable store-failure hook, and the ordered shutdown that releases the store and leaves
+ * no write it started behind.
  */
 import { workers } from "./workers.ts";
 import type { Clock } from "./automation.ts";
@@ -12,7 +13,8 @@ import { stopAgentToolBridge } from "./agent-tools/bridge.ts";
 import { terminals } from "./terminals/terminals.ts";
 import { ensureConfigDir } from "./themes.ts";
 import { HEARTBEAT_INTERVAL_MS, removeLegacyHeartbeatRoutines } from "./heartbeat.ts";
-import { readRegistry, type SessionRecord } from "./sessions/sessions.ts";
+import { readRegistry, settleRegistryWrites, type SessionRecord } from "./sessions/sessions.ts";
+import { modelMetrics } from "./model-metrics.ts";
 import {
   automation,
   automationClockBinding,
@@ -266,10 +268,14 @@ export async function stopBackend(): Promise<void> {
     // Closed first: remote sessions then keep running on their hosts instead of
     // receiving a kill from the disposal below.
     workers.disconnectAll();
-    liveSessions.disposeAll();
+    await liveSessions.disposeAll();
   } finally {
     // Closing records no outcome: running Durable work resumes on the next start.
     // A failed step above must not leave the store locked.
     await durableHost().close();
+    // A stopped gateway leaves no write behind: a development server restart and
+    // the state directories a test removes both act the moment it returns.
+    await settleRegistryWrites();
+    await modelMetrics.flush();
   }
 }
