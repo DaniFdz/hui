@@ -842,6 +842,9 @@ export class HuiMenuItem extends LitElement {
   }
 }
 
+/** The panels already given the Escape listener, so a re-render does not stack another. */
+const escapeRoots = new WeakSet<Element>();
+
 /** The rows already given their own choice listener, so a re-render does not stack another. */
 const choiceRows = new WeakSet<Element>();
 
@@ -946,6 +949,18 @@ export class HuiMenu extends LitElement {
     this.#trigger ??= this.#hostTrigger();
     const live = this.#panel();
     if (!live) return;
+    // Escape inside the library's panel never reaches the host's own listener: the panel keeps the key. HUI hears it in
+    // capture, closes as it always did and gives focus back to the trigger, so the drawer behind it stays open.
+    if (live.kind === "sdk" && !escapeRoots.has(live.root)) {
+      escapeRoots.add(live.root);
+      live.root.addEventListener("keydown", (event) => {
+        if ((event as KeyboardEvent).key !== "Escape" || !this.open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.open = false;
+        this.#trigger?.focus();
+      }, true);
+    }
     // The rows first: a menu the panel opens on a state HUI already had must open with its rows in it, not empty.
     this.mirror();
     this.#transport.drew(live);
