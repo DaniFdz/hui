@@ -28,6 +28,7 @@ export type UiSdkEntry =
   | "select"
   | "tabs"
   | "tree"
+  | "command"
   | "dialog"
   | "drawer"
   | "menu"
@@ -50,6 +51,7 @@ export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
   select: () => import("@ui-sdk/web/select"),
   tabs: () => import("@ui-sdk/web/tabs"),
   tree: () => import("@ui-sdk/web/tree"),
+  command: () => import("@ui-sdk/web/command"),
   dialog: () => import("@ui-sdk/web/dialog"),
   drawer: () => import("@ui-sdk/web/drawer"),
   menu: () => import("@ui-sdk/web/menu"),
@@ -170,4 +172,16 @@ export function loadTabs(): Promise<unknown> {
 /** Registers `<ui-tree>` and its parts: an item, its label, its indicator, its checkbox and a group of children. */
 export function loadTree(): Promise<unknown> {
   return start("tree");
+}
+
+/**
+ * Registers `<ui-command>` and its parts: the field, the list, a group and its label, an item, the empty row and a
+ * shortcut.
+ *
+ * It is an inline listbox, not an overlay: the palette stays in the `<dialog>` HUI has always drawn it in, and the
+ * library owns the combobox roles, the highlight and the keys inside it. So it gates on the control floor, never on the
+ * Popover API.
+ */
+export function loadCommand(): Promise<unknown> {
+  return start("command");
 }
