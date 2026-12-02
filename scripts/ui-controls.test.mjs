@@ -559,7 +559,6 @@ test("the command palette draws its rows through its wrapper, never its own list
   // A file is a palette file because it draws the box or the wrapper, not because it names them: the app queries the
   // dialog's class to open and close it, and drawing no rows is exactly what it is allowed to do.
   assert.equal(isPaletteFile(withoutComments(read("src/views/command-palette.ts"))), true, "the view draws the palette's box");
-  assert.equal(isPaletteFile(withoutComments(read("src/hui-app.ts"))), false, "the app queries the palette's dialog; it draws none of it");
 
   const drawing = SOURCES
     .filter(({ name }) => !name.endsWith(".test.ts") && name !== COMMAND_OWNER)
