@@ -1,7 +1,7 @@
 /**
  * Starting and stopping the gateway's backend: startup recovery (Durable sessions, interrupted runs, watchers,
- * subagents, triggers), the Durable store-failure hook, and the ordered shutdown that releases the store and leaves
- * no write it started behind.
+ * subagents, triggers), the Durable store-failure hook, and the ordered shutdown that releases the store, then
+ * settles the registry queue this process fed and the model-metric lines its turns recorded.
  */
 import { workers } from "./workers.ts";
 import type { Clock } from "./automation.ts";
@@ -270,12 +270,19 @@ export async function stopBackend(): Promise<void> {
     workers.disconnectAll();
     await liveSessions.disposeAll();
   } finally {
-    // Closing records no outcome: running Durable work resumes on the next start.
-    // A failed step above must not leave the store locked.
-    await durableHost().close();
-    // A stopped gateway leaves no write behind: a development server restart and
-    // the state directories a test removes both act the moment it returns.
-    await settleRegistryWrites();
-    await modelMetrics.flush();
+    try {
+      // Closing records no outcome: running Durable work resumes on the next start.
+      // A failed step above must not leave the store locked.
+      await durableHost().close();
+    } finally {
+      // The registry queue this process fed and the model-metric lines its turns
+      // recorded are on disk once this returns: a development server restart and
+      // the state directory a test removes both act the moment it does. The startup
+      // stores (bots.migrate, bots.reconcileAccess, watchers, triggers) and the
+      // progress refresher write on their own and are not settled here; they did
+      // the same before this wait existed.
+      await settleRegistryWrites();
+      await modelMetrics.flush();
+    }
   }
 }

@@ -1063,6 +1063,36 @@ test("a turn that settles unwatched while a read is still being saved is marked 
   manager.disposeAll();
 });
 
+test("closing the gateway waits for a settle continuation that is still running", async () => {
+  const registry = lateRegistry();
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started), registry.update);
+  let release!: () => void;
+  const claim = new Promise<void>((resolve) => { release = resolve; });
+  manager.setGoalContinuation(async () => {
+    await claim;
+    return undefined;
+  });
+  const id = `settling-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  await manager.prompt(id, "finish in background");
+  started[0]!.emit({ type: "settled" });
+  // A settle continuation is the last writer of a settled turn: it marks the
+  // session unread and runs on after the runtimes are gone, so a disposal waits
+  // for it. This one is held open at the goal claim to prove that it does.
+  await waitForStored(manager, id, "the unread mark to reach the file", (record) => record?.unread === true);
+
+  let disposed = false;
+  const disposal = manager.disposeAll().then(() => { disposed = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(disposed, false, "the disposal waits for the continuation the test still holds");
+
+  release();
+  await disposal;
+  assert.equal(disposed, true, "the disposal finishes once the continuation has");
+});
+
 test("a primary failure before output retries once on the configured fallback", async () => {
   const started: FakeSession[] = [];
   let retried!: () => void;

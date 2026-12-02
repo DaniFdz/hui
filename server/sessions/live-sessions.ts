@@ -315,8 +315,9 @@ export class LiveSessions {
   #revisions = Date.now() * 1000;
   #statusSubscribers = new Set<StatusSubscriber>();
   #runEnds = new Set<(end: RunEnd) => void>();
-  /** Settle continuations still running. They write the unread and updated flags
-   * after the runtimes are gone, so a stopped gateway has to wait for them. */
+  /** Settle continuations still running: one writes its session's unread mark
+   * through `#save`, and a follow-up it drains writes that run's marker. They run
+   * on after the runtimes are gone, so a stopped gateway has to wait for them. */
   #settling = new Set<Promise<void>>();
   #autonomy = new Set<(id: string, on: boolean) => void>();
   /** Deleted ids stay tombstoned for this gateway lifetime so a request that
@@ -1519,9 +1520,10 @@ export class LiveSessions {
   }
 
   /** Called when the server closes, so the gateway does not orphan pi children.
-   * A settle continuation still running writes the unread and updated flags once
-   * the runtimes are gone, and a stopped gateway must speak for its writes, so
-   * this waits for the ones this process started before it returns. */
+   * A settle continuation still running writes its session's unread mark, and the
+   * run marker of a follow-up it drains, through `#save` once the runtimes are
+   * gone, and a stopped gateway has to speak for its writes, so this waits for
+   * the ones this process started before it returns. */
   async disposeAll(): Promise<void> {
     for (const live of this.#live.values()) {
       live.closed = true;
@@ -1530,8 +1532,8 @@ export class LiveSessions {
       live.runtime?.dispose();
     }
     this.#live.clear();
-    await Promise.allSettled([...this.#settling]);
-    this.#settling.clear();
+    // Re-read: a turn settling while this waits adds another continuation to wait for.
+    while (this.#settling.size) await Promise.allSettled([...this.#settling]);
   }
 
   async #boot(live: Live): Promise<void> {
