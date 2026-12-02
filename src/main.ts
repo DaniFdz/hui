@@ -51,19 +51,6 @@ import { keepReopenedSubmenuVisible, returnFocusFromClosedMenu } from "./lib/web
 
 // First, so failures while the app starts are reported too.
 installUiErrorReporting();
-// TEMPORARY Escape probe: writes to the page so an e2e failure dump carries it.
-const escapeProbe = document.createElement("pre");
-escapeProbe.id = "escape-debug";
-escapeProbe.style.cssText = "position:fixed;left:0;top:0;z-index:2147483647;background:#fff;color:#000;font:10px monospace;white-space:pre-wrap;max-width:100vw";
-document.body.append(escapeProbe);
-const probeLine = (phase: string, event: KeyboardEvent) => {
-  const target = event.target as HTMLElement | null;
-  const aside = document.querySelector<HTMLElement>(".sidebar");
-  const menus = [...document.querySelectorAll<HTMLElement & { open?: boolean }>("hui-menu")];
-  escapeProbe.textContent += `${phase} key=${event.key} target=${target?.localName ?? "?"}[${target?.getAttribute("aria-label") ?? ""}] prevented=${event.defaultPrevented} drawer=${aside?.dataset.open ?? "?"} menuOpen=${menus.some((menu) => menu.open === true)} groupMenu=${aside?.dataset.groupMenu ?? "?"}\n`;
-};
-window.addEventListener("keydown", (event) => probeLine("capture", event), true);
-window.addEventListener("keydown", (event) => probeLine("bubble", event));
 
 document.addEventListener("wa-after-show", returnFocusFromClosedMenu);
 const dropdownItem = customElements.get("wa-dropdown-item");
