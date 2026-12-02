@@ -81,6 +81,7 @@ export class ResizableDivider extends LitElement {
     window.addEventListener("pointerup", this.finish);
     window.addEventListener("pointercancel", this.finish);
     window.addEventListener("blur", this.finish);
+    window.addEventListener("keydown", this.escape, true);
     this.addEventListener("lostpointercapture", this.finish);
     event.preventDefault();
   };
@@ -108,6 +109,16 @@ export class ResizableDivider extends LitElement {
     this.stop();
   };
 
+  /** Escape cancels a drag in progress: the split goes back to where it started and nothing is committed, as the UI
+   * SDK's group reports it (`resize`, never `resize-end`). */
+  private escape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || this.pointerId === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.emit(this.startRatio);
+    this.stop();
+  };
+
   private stop() {
     const pointer = this.pointerId;
     this.pointerId = undefined;
@@ -121,6 +132,7 @@ export class ResizableDivider extends LitElement {
     window.removeEventListener("pointerup", this.finish);
     window.removeEventListener("pointercancel", this.finish);
     window.removeEventListener("blur", this.finish);
+    window.removeEventListener("keydown", this.escape, true);
   }
 
   private keydown = (event: KeyboardEvent) => {

@@ -39,8 +39,10 @@ const dividerStyle = (rect: PaneRect, insets: { start: number; end: number }) =>
   ...(insets.end ? { "--hui-divider-inset-end": `${insets.end}px` } : {}),
 });
 /**
- * How far a row divider's handle stops short of a column divider at either end: the column's own fourteen-pixel band
- * owns the crossing, so a press exactly where the two lines meet moves one divider, not both.
+ * How far a row divider's handle stops short of a column divider at either end: the row's fourteen-pixel band ends
+ * where the column's begins, four pixels inside the column's edge, so a press there is the column's alone. A coarse
+ * pointer needs more — `styles/ui-sdk-controls.css` stretches that inset for a finger, because the library reaches five
+ * pixels past a handle it was pressed inside.
  */
 const ROW_DIVIDER_CROSSING_INSET = 4;
 /**

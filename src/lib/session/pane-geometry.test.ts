@@ -49,6 +49,24 @@ test("beside an open Work pane each chat column keeps 420px when the room allows
   assert.equal(paneColumnMinimum(200, 1, 420), 200, "a single column narrower than the floor fills the row");
 });
 
+test("a pair whose tracks sit outside 15–85% reports the share it shows, inside a range that holds it", () => {
+  // Closing the middle column of three re-normalizes the survivors: 0.884/0.116, with no minimum binding.
+  const layout = { ...splitSessionPane(singleSessionLayout("a"), "p1", "b", "right"), columnWeights: [0.884, 0.116] };
+  const geometry = sessionPaneGeometry(layout, 3302, 600);
+  const divider = geometry.dividers.find(({ columnId }) => !columnId)!;
+  const before = geometry.panes.get("p1")!;
+  const after = geometry.panes.get("p2")!;
+  assert.ok(Math.abs(divider.ratio - 0.884) < 1e-9, `the share the tracks show, not the drag range: ${divider.ratio}`);
+  assert.ok(divider.minRatio <= divider.ratio && divider.ratio <= divider.maxRatio, "the range holds the share it reports");
+  assert.equal(divider.minRatio, 0.15, "the usual floor still bounds a drag");
+  assert.equal(divider.maxRatio, divider.ratio, "and the ceiling widens to the share, so the divider cannot be dragged past its own blade");
+  // The group a divider draws is placed from the share: at the pair's own edge, never past it and never short of it.
+  const group = { left: divider.left - divider.ratio * divider.extent, right: divider.left - divider.ratio * divider.extent + divider.extent };
+  assert.equal(divider.extent, before.width + after.width, "the group spans the two tracks");
+  assert.ok(Math.abs(group.left - before.left) < 1e-9, "the pair's first pixel is the group's first pixel");
+  assert.ok(group.right <= after.left + after.width + 1e-9, "and the group stops inside the pair, never past its last pane");
+});
+
 test("the chat splitter cannot drag a column below its minimum", () => {
   const layout = splitSessionPane(singleSessionLayout("a"), "p1", "b", "right");
   const beside = sessionPaneGeometry(layout, 1006, 600, 420).dividers.find(({ columnId }) => !columnId)!;

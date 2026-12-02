@@ -735,10 +735,23 @@ ui-tree:focus-visible {
  * The split divider (`components/ui-sdk/resizable.ts`): the library's group is a proxy laid over the two panes HUI's
  * layout actually draws. Its panels draw nothing and take no pointer events, and the group spans the pair — its own
  * `display: flex` direction and the panels' flex bases are the library's — so only the handle is visible: the divider's
- * old six pixels plus the four either side that the fallback's `:host::before` hit band gave it, fourteen in all.
+ * old six pixels plus the four either side that the fallback's `:host::before` hit band gave it, fourteen in all. A
+ * finger gets those same fourteen pixels: the library measures a coarse press five pixels past a handle, but only when
+ * the press landed inside an element the group holds, and nothing here holds it but the handle itself.
  */
 hui-resizable-divider {
   display: block;
+  /* A row divider's handle stops short of a column divider at either end, by the insets `session-multiplexer.ts` writes
+   * on the host, so the column's own band owns the crossing. A mouse needs the four pixels where the column's
+   * fourteen-pixel band begins; a finger needs ten, because the library reaches five pixels past a handle it was pressed
+   * inside and the column's band would otherwise meet the row's. */
+  --hui-divider-crossing-scale: 1;
+}
+
+@media (any-pointer: coarse) {
+  hui-resizable-divider {
+    --hui-divider-crossing-scale: 2.5;
+  }
 }
 
 hui-resizable-divider > ui-resizable,
@@ -747,9 +760,11 @@ hui-resizable-divider > ui-resizable > ui-resizable-panel {
 }
 
 /* `--hui-divider-before` is the before pane's share and `--hui-divider-extent` both panes together, in pixels, written
- * on the host by the wrapper. The group is exactly the pair its panels measure, so its panels carry the split in the
- * same pixels HUI's layout does; the handle is the one box out of that flow, four pixels into each pane either side of
- * the divider. Nothing overhangs the canvas, so the workspace gains no scroll range of its own. */
+ * on the host by the wrapper. The group is placed so that it spans those two tracks: its left edge is the before pane's
+ * first pixel and its width the room both panes have, so the handle — four pixels into each pane, either side of the
+ * divider — covers the divider's own six pixels. `ratio` is the share the tracks really show
+ * (`lib/session/pane-geometry.ts`), so the pair sits under the group at any split, with no part of the workspace's own
+ * scroll range. */
 hui-resizable-divider > ui-resizable[data-orientation="horizontal"] {
   position: absolute;
   top: 0;
@@ -783,22 +798,23 @@ hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizab
   height: 100%;
 }
 
-/* A row divider's handle stops short of a column divider at either end (the insets the multiplexer writes on the host),
- * so the column's own band owns the crossing; its line still spans the column through the pseudo-element below. */
+/* A row divider's handle stops short of a column divider at either end, stretched for a finger (see the scale above), so
+ * the column's own band owns the crossing; its line still spans the column through the pseudo-element below. */
 hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle {
   top: calc(var(--hui-divider-before, 0px) - 4px);
-  left: var(--hui-divider-inset-start, 0px);
+  left: calc(var(--hui-divider-inset-start, 0px) * var(--hui-divider-crossing-scale, 1));
   height: 14px;
-  width: calc(100% - var(--hui-divider-inset-start, 0px) - var(--hui-divider-inset-end, 0px));
+  width: calc(100% - (var(--hui-divider-inset-start, 0px) + var(--hui-divider-inset-end, 0px)) * var(--hui-divider-crossing-scale, 1));
   cursor: row-resize;
 }
 
-/* The line the fallback drew on its host: one pixel at rest, two while hovered, dragged or focused. */
+/* The line the fallback drew on its host: one pixel at rest, two while hovered, dragged or focused, in the theme's own
+ * divider colours and their fallbacks. */
 hui-resizable-divider ui-resizable-handle::after {
   content: "";
   position: absolute;
   pointer-events: none;
-  background: var(--border);
+  background: var(--resize-handle-rest-color, var(--border, #1e2028));
   transition:
     background 150ms ease-out,
     width 150ms ease-out,
@@ -815,8 +831,8 @@ hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizab
 
 hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle::after {
   top: 50%;
-  left: calc(-1 * var(--hui-divider-inset-start, 0px));
-  right: calc(-1 * var(--hui-divider-inset-end, 0px));
+  left: calc(-1 * var(--hui-divider-inset-start, 0px) * var(--hui-divider-crossing-scale, 1));
+  right: calc(-1 * var(--hui-divider-inset-end, 0px) * var(--hui-divider-crossing-scale, 1));
   height: 1px;
   transform: translateY(-50%);
 }
@@ -825,7 +841,7 @@ hui-resizable-divider ui-resizable-handle:hover::after,
 hui-resizable-divider ui-resizable-handle[data-hovering]::after,
 hui-resizable-divider ui-resizable-handle[data-dragging]::after,
 hui-resizable-divider ui-resizable-handle:focus-visible::after {
-  background: currentColor;
+  background: var(--resize-handle-active-color, currentColor);
 }
 
 hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle:hover::after,
@@ -866,6 +882,6 @@ hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizab
 hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle:focus-visible::before {
   top: 4px;
   height: 6px;
-  left: calc(-1 * var(--hui-divider-inset-start, 0px));
-  right: calc(-1 * var(--hui-divider-inset-end, 0px));
+  left: calc(-1 * var(--hui-divider-inset-start, 0px) * var(--hui-divider-crossing-scale, 1));
+  right: calc(-1 * var(--hui-divider-inset-end, 0px) * var(--hui-divider-crossing-scale, 1));
 }

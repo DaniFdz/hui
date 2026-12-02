@@ -81,13 +81,10 @@ hui-session-multiplexer {
 .chat-split-view.hui-pane-viewport { display: block; position: relative; }
 .hui-pane-canvas { position: relative; }
 .hui-pane-canvas > .chat-split-view__cell,
-.hui-pane-canvas > resizable-divider,
 .hui-pane-canvas > hui-resizable-divider { position: absolute; box-sizing: border-box; }
-.hui-pane-canvas > resizable-divider,
 .hui-pane-canvas > hui-resizable-divider { z-index: 2; }
-/* The divider wrapper is the divider's own rectangle; HUI's divider fills it on both paths, so a browser below the UI
- * SDK's floor and one above it lay the separator out over the same six pixels. */
-hui-resizable-divider { display: block; }
+/* The divider wrapper is the divider's own rectangle; HUI's own divider fills it, so a browser below the UI SDK's floor
+ * lays the separator out over the same six pixels the group's handle covers. */
 hui-resizable-divider > resizable-divider { display: block; width: 100%; height: 100%; }
 .hui-pane-canvas:has(> .chat-split-view__cell--active) > .chat-split-view__cell:not(.chat-split-view__cell--active) { filter: saturate(0.45); }
 .hui-pane-canvas:has(> .chat-split-view__cell--active) > .chat-split-view__cell:not(.chat-split-view__cell--active) .chat-pane__actions { display: none; }

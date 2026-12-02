@@ -1,9 +1,10 @@
 /**
- * A split divider is a real separator over real panes: it names the pane before it with `aria-controls`, a press exactly
- * where a row and a column divider cross resizes one of them, Escape puts a drag back, and moving off a divider leaves the
- * page's own cursor behind rather than a page-wide rule the UI SDK's resizable group installed while it was hovered.
- * The second test holds the group's own download: a divider is never swapped out from under a pointer, and a focused one
- * keeps the focus when the group takes over (SESS-084).
+ * A split divider is a real separator over real panes: it names the pane before it with `aria-controls`, a press inside
+ * the crossing where a row and a column divider meet resizes one of them, Escape puts a drag back, the pair it draws adds
+ * no sideways scroll to the workspace, and moving off a divider leaves the page's own cursor behind rather than a
+ * page-wide rule the UI SDK's resizable group installed while it was hovered.
+ * The second test holds the group's own download: a divider is never swapped out from under a pointer, the drag the
+ * fallback was carrying is still saved, and a focused one keeps the focus when the group takes over (SESS-084).
  */
 import { expect, type Locator } from "e2e";
 import { test } from "../../fixtures/hui.ts";
@@ -17,7 +18,12 @@ test("a divider names the pane before it, a crossing press moves one divider, Es
   const panes = screen.getByTestId("session-pane");
   const paneId = async (index: number) => (await panes.nth(index).getAttribute("data-session-pane"))!;
   const share = async (target: Locator) => Number(await target.getAttribute("aria-valuenow"));
-  const heights = async () => Promise.all([0, 1, 2].map(async (index) => Math.round((await panes.nth(index).boundingBox())!.height)));
+  const boxes = async () => Promise.all([0, 1, 2].map(async (index) => {
+    const box = (await panes.nth(index).boundingBox())!;
+    return { width: Math.round(box.width), height: Math.round(box.height) };
+  }));
+  const heights = async () => (await boxes()).map(({ height }) => height);
+  const widths = async () => (await boxes()).map(({ width }) => width);
   /** The one divider drawn in an orientation, whichever path draws it today. */
   const divider = async (orientation: "vertical" | "horizontal"): Promise<Locator> => {
     for (const candidate of await screen.getByTestId("pane-divider").all()) {
@@ -32,10 +38,11 @@ test("a divider names the pane before it, a crossing press moves one divider, Es
   const controlsOf = async (target: Locator, before: number) => {
     await target.focus();
     await expect(target).toBeFocused();
-    const controls = await target.getAttribute("aria-controls");
-    expect(controls).toBe(await panes.nth(before).getAttribute("id"));
-    expect(controls).toBe(`hui-pane-${await paneId(before)}`);
-    expect(await hui.drawn(`#${controls}`)).toBe(true);
+    // The group writes the attribute again after every layout of its own, so the read retries rather than racing it.
+    const cell = `hui-pane-${await paneId(before)}`;
+    await expect(target).toHaveAttribute("aria-controls", cell);
+    expect(await panes.nth(before).getAttribute("id")).toBe(cell);
+    expect(await hui.drawn(`#${cell}`)).toBe(true);
   };
   /** The library's page-wide cursor rule, as the page carries it right now (its own text drops the `*` on the pseudos). */
   const cursorRule = async () => (await hui.pageStyles()).filter((css) => /\*,\s*(?:\*)?::before,\s*(?:\*)?::after\s*\{[^}]*cursor\s*:/u.test(css));
@@ -48,10 +55,6 @@ test("a divider names the pane before it, a crossing press moves one divider, Es
   await hui.sessionList();
   await (await hui.sessionMenu("Crossing right")).getByText("Open in split pane", { visible: true }).tap();
   await expect(panes).toHaveCount(2);
-  // The group is laid out exactly over the pair: the divider adds no sideways scroll range to the workspace it sits in.
-  const workspace = await hui.textOverflow(".chat-split-view");
-  expect(workspace).not.toBeNull();
-  expect(workspace!.scrollWidth).toBe(workspace!.clientWidth);
 
   // A row under the first pane makes the crossing: the third session is dropped on that pane's bottom band.
   await hui.sessionList();
@@ -72,24 +75,34 @@ test("a divider names the pane before it, a crossing press moves one divider, Es
   await controlsOf(rowDivider, 0);
   await controlsOf(columnDivider, 2);
 
-  // A press exactly where the two lines cross moves the column divider only: the row's handle stops short of it.
-  const columnBox = (await columnDivider.boundingBox())!;
+  // A press two pixels inside the row handle's own end — where the column's band begins — is the row divider's alone:
+  // dragging it down leaves the column's share and the columns' widths exactly where they were.
   const rowBounds = (await rowDivider.boundingBox())!;
-  const crossing = { x: columnBox.x + columnBox.width / 2, y: rowBounds.y + rowBounds.height / 2 };
-  const before = { column: await share(columnDivider), row: await share(rowDivider), heights: await heights() };
-  await screen.swipe({ from: crossing, to: { x: crossing.x + 80, y: crossing.y } });
-  await expect.poll(() => share(columnDivider)).toBeGreaterThan(before.column);
-  expect(await share(rowDivider)).toBe(before.row);
-  expect(await heights()).toEqual(before.heights);
+  const crossing = { x: rowBounds.x + rowBounds.width - 2, y: rowBounds.y + rowBounds.height / 2 };
+  const before = { column: await share(columnDivider), row: await share(rowDivider), heights: await heights(), widths: await widths() };
+  await screen.swipe({ from: crossing, to: { x: crossing.x, y: crossing.y + 60 } });
+  await expect.poll(() => share(rowDivider)).toBeGreaterThan(before.row);
+  expect(await share(columnDivider)).toBe(before.column);
+  expect(await widths()).toEqual(before.widths);
+
+  // The group spans the pair it draws: once the SDK handle is on screen and a drag has moved it, the workspace has no
+  // sideways scroll range of its own.
+  await expect.poll(() => hui.drawn("ui-resizable-handle")).toBe(true);
+  expect(await hui.drawn("resizable-divider")).toBe(false);
+  const workspace = await hui.textOverflow(".chat-split-view");
+  expect(workspace).not.toBeNull();
+  expect(workspace!.scrollWidth).toBe(workspace!.clientWidth);
 
   // Escape during a drag puts the split back where it started, before the pointer even lifts.
+  const started = await share(rowDivider);
+  const startHeights = await heights();
   await hui.dragBy(rowDivider, { dx: 0, dy: 60 }, async () => {
-    await expect.poll(() => share(rowDivider)).toBeGreaterThan(before.row);
+    await expect.poll(() => share(rowDivider)).toBeGreaterThan(started);
     await hui.keyboard.down("Escape");
     await hui.keyboard.up("Escape");
   });
-  await expect.poll(() => share(rowDivider)).toBe(before.row);
-  expect(await heights()).toEqual(before.heights);
+  await expect.poll(() => share(rowDivider)).toBe(started);
+  expect(await heights()).toEqual(startHeights);
 
   // Hovering a divider is the library's page-wide cursor; leaving it puts the page's own cursor back, on the body and in
   // the transcript, and takes the rule out of the page with it. The drag ended on the row divider, whose hover still holds
@@ -140,4 +153,14 @@ test("a divider held by its download is never swapped under a pointer, and a foc
   await expect.poll(() => hui.drawn("ui-resizable-handle")).toBe(true);
   expect(await width()).toBeGreaterThan(before);
   await expect(divider).toBeFocused();
+
+  // The swap happened after the lift, so the drag the fallback was carrying still ended where it should: the split was
+  // saved, and the reload opens it again rather than the 50/50 it would show had `resize-end` been lost with the swap.
+  const dragged = await width();
+  const ratio = (await divider.getAttribute("aria-valuenow"))!;
+  expect(Number(ratio)).toBeGreaterThan(50);
+  await hui.reload();
+  const reloaded = screen.getByTestId("pane-divider").first();
+  await expect(reloaded).toHaveAttribute("aria-valuenow", ratio);
+  await expect.poll(width).toBe(dragged);
 });

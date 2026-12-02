@@ -4,24 +4,28 @@
  * same geometry.
  *
  * The contract is the one `<resizable-divider>` had: `splitRatio`, `minRatio`, `maxRatio`, `resizeExtent`, `orientation`
- * (the divider's own, never the group's) and `label`; the `resize` and `resize-end` events with `detail.splitRatio`; and a
- * `focus()` that reaches whichever path takes the keys. The pane layout and the ratio's persistence stay HUI's
- * (`lib/session/pane-geometry.ts`, `hui-app.ts`): this element only reports what the operator did, in the same events.
+ * (the divider's own, never the group's) and `label`; the `resize` and `resize-end` events with `detail.splitRatio`; the
+ * handle's `aria-controls`; Escape during a drag putting the split back where it started; and a `focus()` that reaches
+ * whichever path takes the keys. The pane layout and the ratio's persistence stay HUI's (`lib/session/pane-geometry.ts`,
+ * `hui-app.ts`): this element only reports what the operator did, in the same events.
  *
  * The group is a proxy. HUI's panes stay where they are and the host is the divider's own six-pixel rectangle from
- * `styles/app.css`; the group spans the pair — `left: -before - 4px`, `width: extent + 14px` — with its panels sized from
- * the split so the drag crosses the same pixels HUI's layout does. It takes no pointer events but its handle's fourteen
- * pixels, today's six plus the four either side that the fallback's `:host::before` gave it; a coarse pointer gets the
- * library's own 24-pixel band. Only `styles/ui-sdk-controls.css` sizes the library's parts.
+ * `styles/app.css`; the group spans the two panes' tracks — `left: -before` and `width: extent`, both written on the host
+ * by `#measure()` — with its panels sized from the split, so the drag crosses the same pixels HUI's layout does. The
+ * handle is out of that flow: absolutely placed over the host's own six pixels, fourteen wide, and the only part of the
+ * group that takes pointer events. Those fourteen pixels are the whole band: the library measures a coarse pointer five
+ * pixels past a handle, but only for a press whose target the group already holds, and nothing but the handle is.
  *
  * `beforePaneId` names the pane before the divider in the caller's layout, and the handle's `aria-controls` is that pane's
- * element while the page holds it, never the measurement panel the library points it at and never an id that is not in the
- * page. The library rewrites the attribute whenever its layout changes, so this element puts it right after every write
- * and observes the attribute for the next one.
+ * element while the page holds it, never the measurement panel the library points it at and never an id that is not in
+ * the page. Both paths write it: the library rewrites it whenever its layout changes, so this element puts it right after
+ * every write and observes the attribute for the next one.
  *
- * It upgrades only above the floor in `support.ts` and only once it is first seen (`first-view.ts`), never while a pointer
- * is down, so a drag in progress is never swapped out from under the pointer; a failed download leaves HUI's divider as
- * the divider and only a reload retries the import (see `loader.ts`).
+ * A press counts as down until a task after it lifts (`PointerHold`): the fallback's own end-of-drag listener, and the
+ * flush and `resize-end` it carries, are later listeners of the same dispatch, so a render in between would take the
+ * fallback out of the page with its turn untaken. It upgrades only above the floor in `support.ts` and only once it is
+ * first seen (`first-view.ts`); a failed download leaves HUI's divider as the divider and only a reload retries the import
+ * (see `loader.ts`).
  */
 import { LitElement, html, nothing } from "lit";
 import "../resizable-divider.ts";
@@ -48,6 +52,42 @@ const percent = (share: number): string => `${Math.round(share * 1e6) / 1e4}%`;
 
 /** The page's element for a pane: what the handle's `aria-controls` names. */
 export const paneElementId = (paneId: string): string => `hui-pane-${paneId}`;
+
+/**
+ * The pointers a divider is counting, and the moment one of them has really lifted.
+ *
+ * A listener cannot trust the event it is in. A `pointerup` reaches this element's window listener before
+ * `<resizable-divider>`'s own `finish` — the flush, the `resize-end` and the persist — and a render between the two
+ * disconnects the fallback, which drops that listener's turn: the drag would end with nothing saved. So a lift only counts
+ * once the dispatch is over, a task later, and until then the pointer is still down for anything that asks. An upgrade
+ * that resolves inside the same dispatch reads it and defers.
+ */
+export class PointerHold {
+  readonly #ids = new Set<number>();
+
+  /** How many pointers are counted, a lifted one included until its task runs. */
+  get size(): number {
+    return this.#ids.size;
+  }
+
+  /** Counts a press. */
+  down(pointerId: number): void {
+    this.#ids.add(pointerId);
+  }
+
+  /** Counts a lift a task later, and calls `lifted` when that was the last pointer down. */
+  up(pointerId: number, lifted: () => void): void {
+    setTimeout(() => {
+      if (!this.#ids.delete(pointerId) || this.#ids.size) return;
+      lifted();
+    }, 0);
+  }
+
+  /** Forgets every pointer, for a control that left the page mid-drag. */
+  clear(): void {
+    this.#ids.clear();
+  }
+}
 
 /**
  * The handle's `aria-controls` for the pane before a divider: that pane's element id while the page holds it, and nothing
@@ -106,7 +146,7 @@ export class HuiResizableDivider extends LitElement {
   /** The wait for this divider to be on screen, dropped when it leaves the page. */
   #view: FirstView | undefined;
   /** How many pointers are down on this divider: an upgrade never replaces the path a finger is dragging. */
-  #pointers = 0;
+  readonly #pointers = new PointerHold();
   /** True when the first view arrived mid-drag: the upgrade runs once the last pointer lifts. */
   #deferred = false;
   /** The focus the swap drops, put back once the library's handle joins the tab order. */
@@ -140,8 +180,11 @@ export class HuiResizableDivider extends LitElement {
     const view = this.ownerDocument?.defaultView;
     view?.addEventListener("pointerup", this.#pointerUp);
     view?.addEventListener("pointercancel", this.#pointerUp);
+    // A keyed move of the layout disconnects and reconnects this element without an update, so the handle is watched
+    // again here: the library rewrites its attributes like a new node's, whichever node the group kept.
+    if (this.upgraded) this.#observe(this.querySelector<HTMLElement>("ui-resizable-handle") ?? undefined);
     // Nothing is downloaded for a divider nobody can see yet, and a divider drawn mid-drag waits for the lift.
-    if (!this.upgraded) this.#view = onFirstView(this, () => this.#requestUpgrade());
+    else this.#view = onFirstView(this, () => this.#requestUpgrade());
   }
 
   override disconnectedCallback() {
@@ -149,7 +192,7 @@ export class HuiResizableDivider extends LitElement {
     this.#connected = false;
     this.#refocus = false;
     this.#deferred = false;
-    this.#pointers = 0;
+    this.#pointers.clear();
     this.#view?.stop();
     this.#view = undefined;
     this.removeEventListener("pointerdown", this.#pointerDown);
@@ -159,21 +202,30 @@ export class HuiResizableDivider extends LitElement {
     this.#stopObserving();
   }
 
-  /** No new render path while a pointer is down: the deferred upgrade runs when the last one lifts. */
-  #pointerDown = () => {
-    this.#pointers += 1;
+  /** A press counts as down until a task after it lifts, and puts the focus on the library's handle. */
+  #pointerDown = (event: PointerEvent) => {
+    if (event.button !== 0) return;
+    this.#pointers.down(event.pointerId);
+    // The library cancels the press at the document to start its drag, which stops the native focus a fallback gets:
+    // HUI's divider focused itself on the same press, so the group's handle takes it here instead.
+    if (this.upgraded) this.#separator()?.focus({ preventScroll: true });
   };
 
-  #pointerUp = () => {
-    this.#pointers = Math.max(0, this.#pointers - 1);
-    if (this.#pointers > 0 || !this.#deferred) return;
-    // The upgrade clears the flag once it actually swaps; a download still in flight picks the lift up in its `finally`.
+  /** The lift counts a task later: the fallback's own `finish` is a later listener of this same dispatch. */
+  #pointerUp = (event: PointerEvent) => {
+    this.#pointers.up(event.pointerId, this.#lifted);
+  };
+
+  /** The last pointer has been up for a task, so a deferred upgrade can replace the divider now. */
+  #lifted = () => {
+    if (!this.#connected || this.upgraded || !this.#deferred) return;
+    // The task this runs in is the macrotask that ended the dispatch: the swap is never inside a pointer event's own.
     void this.#upgrade();
   };
 
   #requestUpgrade(): void {
     this.#view = undefined;
-    if (this.#pointers > 0) {
+    if (this.#pointers.size > 0) {
       this.#deferred = true;
       return;
     }
@@ -192,7 +244,7 @@ export class HuiResizableDivider extends LitElement {
       await loadResizable();
       if (!this.#connected || this.upgraded) return;
       // A pointer that went down while the entry downloaded owns the fallback's drag: the swap waits for the lift.
-      if (this.#pointers > 0) {
+      if (this.#pointers.size > 0) {
         this.#deferred = true;
         return;
       }
@@ -209,7 +261,7 @@ export class HuiResizableDivider extends LitElement {
     } finally {
       this.#starting = false;
       // The lift may have come while the download was still in flight; nothing else knows the entry has landed now.
-      if (this.#connected && !this.upgraded && this.#deferred && this.#pointers === 0) void this.#upgrade();
+      if (this.#connected && !this.upgraded && this.#deferred && this.#pointers.size === 0) void this.#upgrade();
     }
   }
 
@@ -221,7 +273,11 @@ export class HuiResizableDivider extends LitElement {
 
   /** Moves focus to the separator, as calling `focus()` on `<resizable-divider>` did. */
   override focus(options?: FocusOptions): void {
-    this.#separator()?.focus(options);
+    const separator = this.#separator();
+    if (!separator) return;
+    // The group's handle joins the tab order once the library has measured its panels: remember a request made before.
+    this.#refocus = this.upgraded && separator.tabIndex < 0;
+    if (!this.#refocus) separator.focus(options);
   }
 
   /** The element that takes the keys in whichever control is drawn. */
@@ -234,6 +290,9 @@ export class HuiResizableDivider extends LitElement {
     const handle = this.querySelector<HTMLElement>("ui-resizable-handle");
     if (!this.#refocus || !handle || handle.tabIndex < 0) return;
     this.#refocus = false;
+    // The handle only joins the tab order once a measure reached it, and a first measure on a canvas that was hidden
+    // then told it nothing: the split HUI holds is written again for the group about to take the keys.
+    this.#tellLayout();
     handle.focus({ preventScroll: true });
   }
 
@@ -345,6 +404,7 @@ export class HuiResizableDivider extends LitElement {
   #fallback() {
     return html`<resizable-divider
       data-testid="pane-divider"
+      aria-controls=${this.#controls() ?? nothing}
       .splitRatio=${this.splitRatio}
       .minRatio=${this.minRatio}
       .maxRatio=${this.maxRatio}

@@ -474,10 +474,12 @@ test("a decision to keep a tab hand-rolled names the file, and the file still dr
 });
 
 /**
- * The split divider, the library's fourth behaviour. HUI draws a divider in one place — the `<hui-resizable-divider>`
- * wrapper — and its fallback is HUI's own `<resizable-divider>`, which nothing else may import: a second call site would
- * put a divider outside the seam and outside the floor check that keeps the library off a page below it. The library's
- * own parts are the seam's vocabulary, never a view's.
+ * The split divider, the library's fourth behaviour. The split workspace draws its dividers in one place — the
+ * `<hui-resizable-divider>` wrapper — and its fallback is HUI's own `<resizable-divider>`, which nothing outside that
+ * wrapper draws or imports: a second call site would put a divider outside the seam and outside the floor check that
+ * keeps the library off a page below it. The library's own parts are the seam's vocabulary, never a view's. The other
+ * separators HUI draws are not this control: the Work pane's resizer, the Files and Diff panel resizers, the bot panel's
+ * and the sidebar's draw their own and stay on HUI.
  */
 const RESIZABLE_SEAM = "src/components/ui-sdk/resizable.ts";
 const SDK_RESIZABLE_TAGS = ["ui-resizable", "ui-resizable-panel", "ui-resizable-handle"];
@@ -498,8 +500,13 @@ test("the split divider is drawn by its wrapper, and HUI's own divider is only t
   // The drawn surface first, so a surface that still reaches for the fallback fails here by name.
   const multiplexer = read("src/components/session-multiplexer.ts");
   assert.equal(drawsTag(multiplexer, "hui-resizable-divider"), true, "the split workspace draws its dividers with <hui-resizable-divider>");
-  assert.equal(drawsTag(multiplexer, "resizable-divider"), false, "and never reaches past the wrapper to the fallback itself");
   assert.ok(existsSync(new URL(RESIZABLE_SEAM, root)), `${RESIZABLE_SEAM} is the split divider's seam`);
+  // Neither the fallback's tag nor its module goes anywhere else, whatever module would draw or import it.
+  const drawn = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts") && name !== RESIZABLE_SEAM)
+    .filter(({ source }) => drawsTag(source, "resizable-divider"))
+    .map(({ name }) => name);
+  assert.deepEqual(drawn, [], "draw a divider with <hui-resizable-divider> (src/components/ui-sdk/resizable.ts)");
   const importers = SOURCES
     .filter(({ name }) => !name.endsWith(".test.ts"))
     .filter(({ source }) => importsFile("resizable-divider\\.ts").test(withoutComments(source)))

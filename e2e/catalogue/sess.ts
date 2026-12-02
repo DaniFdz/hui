@@ -813,7 +813,7 @@ const cases: UseCase[] = [
   {
     id: "SESS-084",
     title: "Resize a split from a divider that names the pane it moves",
-    behaviour: "A split divider names the pane before it: its aria-controls is that pane's own id and resolves to the cell, never an id the page does not hold or one of the group's measurement panels. A press exactly where a row and a column divider cross resizes only one of them, the split gains no sideways scroll range of its own, Escape during a drag puts the split back, and moving the pointer off a divider onto the conversation leaves the page's own cursor, with no page-wide cursor rule left behind. While its download is still in flight a divider is never replaced under a pointer, and a focused one keeps the focus when the download lands.",
+    behaviour: "A split divider names the pane before it with aria-controls, and that id is the pane's own cell in the page. A press inside the crossing where a row and a column divider meet resizes only one of them, the split's pair adds no sideways scroll range to the workspace, Escape during a drag puts the split back where it started, and moving the pointer off a divider onto the conversation leaves the page's own cursor, with no page-wide cursor rule left behind. A divider whose download is still in flight is never replaced under a pointer, the drag it was carrying is saved when the pointer lifts, and a focused divider keeps the focus when the download lands.",
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     journeys: ["session-multiplexing", "pane-reposition"],

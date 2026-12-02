@@ -7,9 +7,9 @@
  * tree, so a test reads the template's parts and calls the handlers bound to them, exactly as the slider's test does.
  */
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 
-import { HuiResizableDivider, dividerControls, dividerRatio, paneElementId } from "./resizable.ts";
+import { HuiResizableDivider, PointerHold, dividerControls, dividerRatio, paneElementId } from "./resizable.ts";
 import { pendingDownloads } from "./loader.ts";
 import { supportsUiSdkResizable } from "./support.ts";
 
@@ -132,6 +132,52 @@ test("the handle's aria-controls is the real pane while the page holds it, and n
   assert.equal(dividerControls("p9", existing), undefined, "a pane the page no longer holds leaves nothing to point at");
   assert.equal(dividerControls(undefined, existing), undefined, "a divider the caller gave no pane writes no attribute");
   assert.equal(paneElementId("p1"), "hui-pane-p1", "the pane's cell id is the one the multiplexer writes");
+});
+
+test("HUI's own divider names the same pane, so the contract is the same whichever path is drawn", () => {
+  const element = divider({ splitRatio: 0.4, beforePaneId: "p2" });
+  // The page's own lookup, handed to the element as its document: Node has no `getElementById` to ask.
+  Object.defineProperty(element, "ownerDocument", { value: { getElementById: (id: string) => (id === paneElementId("p2") ? { id } : null) } });
+  assert.deepEqual(bound(element.render(), "aria-controls="), ["hui-pane-p2"], "the fallback's separator controls the pane before it");
+  const gone = divider({ splitRatio: 0.4, beforePaneId: "p9" });
+  Object.defineProperty(gone, "ownerDocument", { value: { getElementById: (id: string) => (id === paneElementId("p2") ? { id } : null) } });
+  assert.equal(typeof bound(gone.render(), "aria-controls=")[0], "symbol", "a pane the page does not hold binds Lit's `nothing`, which writes no attribute");
+});
+
+test("a lift counts only after the dispatch it arrives in, so a swap never lands inside a drag's own pointerup", () => {
+  // The hold's own timer is the task that ends the dispatch, so the test drives that task rather than waiting for it.
+  vi.useFakeTimers();
+  try {
+    const hold = new PointerHold();
+    let lifts = 0;
+    // The fallback's `finish` is a later window listener of the same `pointerup`: a swap before it would drop its turn.
+    hold.down(7);
+    hold.up(7, () => { lifts += 1; });
+    assert.equal(hold.size, 1, "the pointer is still down for the rest of the dispatch");
+    assert.equal(lifts, 0, "and nothing is handed the lift until that dispatch is over");
+    vi.advanceTimersByTime(0);
+    assert.equal(hold.size, 0, "a task later the pointer is finally up");
+    assert.equal(lifts, 1, "and a deferred upgrade may start there");
+    // A second pointer down keeps the divider from being replaced under it.
+    hold.down(8);
+    hold.down(9);
+    hold.up(8, () => { lifts += 1; });
+    vi.advanceTimersByTime(0);
+    assert.equal(hold.size, 1, "the finger still down is still counted");
+    assert.equal(lifts, 1, "and the lift is not reported yet");
+    hold.up(9, () => { lifts += 1; });
+    vi.advanceTimersByTime(0);
+    assert.equal(lifts, 2, "the last pointer up is the lift");
+    // A pointer this control never counted, and a discarded control's pointers, hand nothing over.
+    hold.up(10, () => { lifts += 1; });
+    vi.advanceTimersByTime(0);
+    assert.equal(lifts, 2);
+    hold.down(11);
+    hold.clear();
+    assert.equal(hold.size, 0, "a control that left the page forgets the pointers it was counting");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("the library's layout is the before pane's share, narrowed to the range HUI holds", () => {
