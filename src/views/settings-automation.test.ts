@@ -223,6 +223,16 @@ test("the automation form's two choices are the shared picker, never a Web Aweso
   assert.equal(page.match(/<hui-select-picker\b/gu)?.length, 2, "the Session and Schedule rows draw the one choice control");
   assert.doesNotMatch(page, /<wa-select\b/u, "no Web Awesome select is left in the form");
   assert.doesNotMatch(page, /<wa-option\b/u, "and none of its options");
+
+  // The two rows show a schedule kind and a session, and a picker draws each option's value as its own native `title`:
+  // hovering would read "every", "at" or a raw session id. Both choices turn that off.
+  const source = readFileSync(new URL("./settings-automation.ts", import.meta.url), "utf8");
+  const calls = source.split("renderSettingsChoice({").slice(1).map((call) => call.slice(0, call.indexOf("}) }")));
+  assert.equal(calls.length, 2, "the form draws its two choices through the layout module");
+  for (const [index, call] of calls.entries()) {
+    assert.ok(call.length > 0, `choice ${index + 1} is one call the slice can read`);
+    assert.match(call, /showOptionTooltips: false,/u, `choice ${index + 1} keeps its option values out of a native title`);
+  }
 });
 
 test("automation keeps the original row-control and field-control containers separate", () => {

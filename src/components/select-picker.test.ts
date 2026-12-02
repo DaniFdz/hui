@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { nothing } from "lit";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 
 import { SelectPicker } from "./select-picker.ts";
 import type { PickerParams } from "../views/settings-picker.ts";
@@ -200,7 +200,36 @@ test("a choice with no value shows its placeholder and keeps its label as the ac
     "a picker without one keeps its label there");
 });
 
-test("a reset to no choice hands the library no value, so its placeholder comes back", async () => {
+test("an empty value one of the options names is the library's chosen key, not its placeholder", async () => {
+  // "Run on: Local" is the shape many pickers have: the empty string is a real choice, and it is the one a group's
+  // default worker holds, so the library has to receive it and draw that row.
+  const options = [{ value: "", label: "Local" }, { value: "worker-1", label: "Build box" }];
+  const sdk = picker({ label: "Run on", value: "", options }, true).render();
+  assert.deepEqual(bound(sdk, ".value="), [""], "the library receives the empty key, so it draws the Local row it names");
+  assert.deepEqual(bound(sdk, "default-value="), [""], "and a reset returns to that key, not to no value");
+  const fallback = markup(picker({ label: "Run on", value: "", options }).render());
+  assert.match(fallback, /aria-label=Run on: Local/u, "the trigger names the option the group chose");
+  assert.match(fallback, /class="picker-select__label">Local</u, "and shows its label instead of a placeholder");
+  assert.equal(fallback.match(/aria-selected=true/gu)?.length, 1, "only the Local row is marked as the chosen one");
+
+  // The reset write-back goes through the same rule: the empty key comes back to the library.
+  const reset = picker({ name: "worker", label: "Run on", value: "", options }, true);
+  const root = { value: "worker-1" as string | null };
+  Object.defineProperty(reset, "querySelector", { configurable: true, value: () => root });
+  Object.defineProperty(reset, "updateComplete", { configurable: true, get: () => Promise.resolve(true) });
+  (reset as unknown as { handleFormReset(): void }).handleFormReset();
+  await (reset as unknown as { updateComplete: Promise<boolean> }).updateComplete;
+  assert.equal(root.value, "", "a reset hands the library the empty option back, so the trigger keeps reading Local");
+
+  // A picker with no empty option still hands the library nothing there: `""` is no choice, not a key.
+  const placeholder = picker({ label: "Session", value: "", placeholder: "Choose a session" }, true).render();
+  assert.deepEqual(bound(placeholder, ".value="), [null], "no option names the empty string, so it is no value to the library");
+  assert.deepEqual(bound(placeholder, "default-value="), [nothing], "and no default is handed over either");
+  assert.match(markup(picker({ label: "Session", value: "", placeholder: "Choose a session" }).render()),
+    /class="picker-select__label">Choose a session</u, "while the fallback trigger keeps its placeholder");
+});
+
+test("a reset hands the library no value for an empty choice, so its placeholder comes back", async () => {
   // Node has no DOM: the library root the reset writes back, and the update it waits for, are this test's own.
   const reset = (element: SelectPicker, root: { value: string | null }) => {
     Object.defineProperty(element, "querySelector", { configurable: true, value: () => root });
@@ -231,8 +260,9 @@ test("a press on a fallback option cancels the label's activation and picks the 
     querySelector: () => null,
   });
   (element as unknown as { mode: string }).mode = "compact";
-  const [trigger, ...rows] = handlers(element.render(), "@click=");
+  const [trigger, menu, ...rows] = handlers(element.render(), "@click=");
   assert.ok(trigger, "the trigger's press is the first handler the template binds");
+  assert.ok(menu, "then the menu's own press, which every target but the search field cancels");
   assert.equal(rows.length, 3, "then one per option row");
   let prevented = 0;
   rows[1]?.({
@@ -240,6 +270,26 @@ test("a press on a fallback option cancels the label's activation and picks the 
   });
   assert.equal(prevented, 1, "a picker inside a `<label>` row must not let the label activate its trigger again");
   assert.deepEqual(heard, ["preference"], "and the row's pick still reaches the caller");
+});
+
+test("a press on the fallback menu itself is cancelled, while the search field keeps its press", () => {
+  // The menu's padding and its empty status row are not option rows, so only the menu's own handler can stop them from
+  // bubbling to the `<label>` row and pressing the trigger again. `HTMLInputElement` is Node's missing global.
+  class FakeInput {}
+  vi.stubGlobal("HTMLInputElement", FakeInput);
+  const element = picker({ value: "", searchable: true, options: [] });
+  (element as unknown as { mode: string }).mode = "search";
+  const drawn = markup(element.render());
+  assert.match(drawn, /<div class="picker-select__menu"/u, "the fallback's menu is what hears the press");
+  assert.match(drawn, /class="picker-select__search settings-input"/u, "and it holds the search field the press must reach");
+  const [trigger, menu] = handlers(element.render(), "@click=");
+  assert.ok(trigger && menu, "the trigger's press, then the menu's");
+  let prevented = 0;
+  const preventDefault = () => void (prevented += 1);
+  menu({ preventDefault, target: {} });
+  assert.equal(prevented, 1, "the menu's padding or its empty row must not activate the label's trigger");
+  menu({ preventDefault, target: new FakeInput() });
+  assert.equal(prevented, 1, "the search field keeps its press, so a click into it still focuses and places the caret");
 });
 
 test("a custom row is selectable like an option, and its value comes back", () => {

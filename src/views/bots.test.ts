@@ -313,13 +313,27 @@ test("the routine's once row is sized by the panel it sits in, on every pointer"
   assert.match(compact, /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
     "the segments take the panel's type on a touch screen too, where base.css forces 16px on every input");
   // The interval's number field is `.settings-input` too, so without this it keeps the 16px `.settings-input` type (and
-  // base.css's coarse floor) beside the 12px time field: one row at two sizes. The picker's own trigger already reads
-  // `--control-ui-text-sm` from the pinned sheet.
-  assert.match(compact, /\.bot-routine-form__when input\[type="number"\]\.settings-input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
-    "the whole schedule row reads at the panel's own type");
-  // The picker host carries an inline `width:100%`, so the wrapper beside the row's label is what the row sizes.
-  assert.match(css, /\.bot-routine-form__choice \{ display: block; flex: 0 0 auto; inline-size: 124px; min-width: 0; \}/u,
-    "the schedule choice's wrapper owns the width the row gives it, not the picker host's inline width");
+  // base.css's coarse floor) beside the 12px time field: one row at two sizes. The picker's trigger takes the same 16px
+  // from the unlayered rule above, so the container has to force both back to the panel's type.
+  assert.match(compact, /\.bot-routine-form__when :is\(\.picker-select__trigger, input\[type="number"\]\.settings-input\) \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
+    "the whole schedule row reads at the panel's own type, the picker's trigger and the interval's number field alike");
+  // Above the container the row reads at the control layer's own input size: the trigger leaves the pinned sheet's 12px
+  // for the 16px the number and time fields beside it read, so the row is one size either side of 400px.
+  assert.match(css, /\.bot-routine-form__when \.picker-select__trigger \{ font-size: var\(--control-ui-input-text-size\); \}/u,
+    "outside the panel's compact container the trigger reads at the fields' size");
+  // The picker host carries an inline `width:100%`, so the wrapper beside the row's label is what the row sizes; and it is
+  // as wide as the label its trigger has to draw. Above the container the trigger takes `--control-ui-input-text-size`
+  // (16px at the default text size), where “Wednesday” measures 88.6px and the compact 124px left it 78px: 140px leaves
+  // it 94px. Both widths follow the operator's text scale, because a fixed width truncates the longest weekday at the two
+  // larger sizes the interface supports.
+  const choiceAt = css.indexOf(".bot-routine-form__choice { display: block;");
+  assert.ok(choiceAt > 0 && choiceAt < compactAt, "the base width is the wrapper's own rule, outside the container");
+  assert.match(css, /\.bot-routine-form__choice \{ display: block; flex: 0 0 auto; inline-size: calc\(140px \* var\(--control-ui-text-scale\)\); min-width: 0; \}/u,
+    "the schedule choice's wrapper leaves the 16px trigger's label room for “Wednesday”, and follows the text scale");
+  // Inside the container that same trigger reads at the panel's 12px, so its longest day needs less: the wrapper keeps the
+  // 124px the browser screenshots proved at the 390px phone and the 344px panel, where the 16px wider base crowds the row.
+  assert.match(compact, /\.bot-routine-form__choice \{ inline-size: calc\(124px \* var\(--control-ui-text-scale\)\); \}/u,
+    "the compact panel keeps its own 124px width for the trigger's 12px there, and follows the text scale too");
   // The once row wraps at every width, not just inside the container: at 402px, where 16px type resumes, the row has
   // 2.84px of slack left for a wider face or a longer label.
   const wrapAt = css.search(/\.bot-routine-form__when--once \.bot-routine-form__inline \{[^}]*flex-wrap: wrap;[^}]*row-gap: 4px;/u);
@@ -331,10 +345,17 @@ test("the routine's once row is sized by the panel it sits in, on every pointer"
   // every cadence row) are named as well: a 16px label beside a 12px field is the same mixed row this test stops.
   assert.doesNotMatch(css, /@media[^{]*\{[^}]*\.bot-routine-form__(?:when|inline)[^}]*font-size/u,
     "no media query puts a different type back on the routine field or its label");
-  // Nor does any rule give the routine's fields or labels a size other than the container's compact token, inside a
-  // media query or out: a 16px floor, a 14px field or a `1rem` label beside the 12px field is the same mixed row.
-  assert.doesNotMatch(css, /\.bot-routine-form__(?:when|inline)[^{}]*\{[^}]*font-size:\s*(?!\s*var\(--control-ui-text-sm\))/u,
-    "no rule gives the routine field or its label a size other than the container's compact type");
+  // Nor does any rule give the routine's labels a size other than the container's compact token, inside a media query or
+  // out: a 16px label beside the row is the same mixed row this test stops.
+  assert.doesNotMatch(css, /\.bot-routine-form__inline[^{}]*\{[^}]*font-size:\s*(?!\s*var\(--control-ui-text-sm\))/u,
+    "no rule gives the routine's labels a size other than the container's compact type");
+  // A control in the row reads at one of the two sizes the row owns: the panel's compact token inside the container, and
+  // the control layer's own input size above it. A 16px floor, a 14px field or a `1rem` label is the same mixed row.
+  assert.doesNotMatch(css, /\.bot-routine-form__when[^{}]*\{[^}]*font-size:\s*(?!\s*var\(--(?:control-ui-text-sm|control-ui-input-text-size)\))/u,
+    "no rule gives a routine control a size the row does not own");
+  // Inside the panel's container every control in the row is the compact type, the trigger included: a 16px control
+  // beside a 12px time field is exactly what the container's rule is for.
+  assert.doesNotMatch(compact, /font-size:\s*var\(--control-ui-input-text-size\)/u, "the compact container sets no control at the input size, the trigger included");
   // This slice is the routine form's own section, from its block to its actions, so the ban stays on the form's rules
   // instead of widening to the rest of the sheet.
   const routine = css.slice(css.indexOf(".bot-routine-form {"), css.indexOf(".bot-routine-form__actions {"));

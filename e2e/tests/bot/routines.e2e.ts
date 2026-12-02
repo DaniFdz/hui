@@ -68,23 +68,25 @@ test("Add routine takes a name, a prompt and a cadence, refuses an empty name or
   await screen.getByPlaceholder("Inbox digest").fill("Weekly digest");
   await screen.getByPlaceholder("What should the bot do each time?").fill("Summarize the week.");
   await hui.flip(screen.getByText("Weekly", { exact: true }).first());
+  // A weekday other than the form's Monday default proves the picker's hidden field is what the routine reads.
   await hui.picker(screen, { prefix: "Day of the week" }).tap();
-  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "Monday", exact: true }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "Wednesday", exact: true }).tap();
   await typeSegments(screen, "Weekly time", [["hour", "09"], ["minute", "30"], ["AM/PM", "a"]]);
   await screen.getByRole("button", "Add routine").tap();
-  await expect(screen.getByText(/^Mondays at 09:30 · next /u)).toBeVisible();
+  await expect(screen.getByText(/^Wednesdays at 09:30 · next /u)).toBeVisible();
   expect((await tasks()).find((task) => task.name === "Weekly digest")!.schedule).
-    toEqual(expect.objectContaining({ kind: "cron", expression: "30 9 * * 1", timezone: zone }));
+    toEqual(expect.objectContaining({ kind: "cron", expression: "30 9 * * 3", timezone: zone }));
 
   await screen.getByPlaceholder("Inbox digest").fill("Interval digest");
   await screen.getByPlaceholder("What should the bot do each time?").fill("Summarize what changed.");
   await hui.flip(screen.getByText("Every", { exact: true }).first());
   await screen.getByLabel("Repeat every").fill("2");
+  // Minutes are not the form's hours default, so the schedule proves the unit picker's own field is read.
   await hui.picker(screen, { prefix: "Interval unit" }).tap();
-  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "hours", exact: true }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "minutes", exact: true }).tap();
   await screen.getByRole("button", "Add routine").tap();
   await expect(screen.getByText("Interval digest", { exact: true })).toBeVisible();
-  expect((await tasks()).find((task) => task.name === "Interval digest")!.schedule).toEqual(expect.objectContaining({ kind: "every", everyMs: 7_200_000 }));
+  expect((await tasks()).find((task) => task.name === "Interval digest")!.schedule).toEqual(expect.objectContaining({ kind: "every", everyMs: 120_000 }));
 
   await screen.getByPlaceholder("Inbox digest").fill("One-off digest");
   await screen.getByPlaceholder("What should the bot do each time?").fill("Summarize once.");

@@ -333,6 +333,7 @@ function renderTaskForm(props: AutomationProps) {
           value: editing?.sessionId ?? "",
           disabled: !targets.length,
           options: targets.map((session) => ({ value: session.id, label: sessionLabel(props, session.id) })),
+          showOptionTooltips: false,
         }) })}
         ${field({ title: "Schedule", control: renderSettingsChoice({
           label: "Schedule",
@@ -344,6 +345,7 @@ function renderTaskForm(props: AutomationProps) {
             { value: "at", label: "Once" },
           ],
           onChangeTarget: selectSchedule,
+          showOptionTooltips: false,
         }) })}
         ${field({ kind: "cron", title: "Cron expression", control: renderSettingsInput({ label: "Cron expression", name: "cronExpression", spellcheck: false, placeholder: "0 9 * * 1-5", value: scheduleValue(editing, "cron") }) })}
         ${field({ kind: "cron", title: "Cron timezone", control: renderSettingsInput({ label: "Cron timezone", name: "cronTimezone", spellcheck: false, value: editing?.schedule.kind === "cron" ? editing.schedule.timezone : localTimezone() }) })}

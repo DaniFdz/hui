@@ -791,14 +791,25 @@
 .bot-routine-form:has(input[name="cadence"][value="once"]:checked) .bot-routine-form__when--once { display: flex; }
 .bot-routine-form__inline { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--control-ui-text-sm); }
 /* A schedule choice's picker host carries an inline `width:100%` (settings-picker.ts), so the wrapper beside the row's
- * label owns the width the row gives the choice. */
-.bot-routine-form__choice { display: block; flex: 0 0 auto; inline-size: 124px; min-width: 0; }
+ * label owns the width the row gives the choice. That width follows the type the trigger inside it reads, because the
+ * label there has to fit: above the panel's compact container the trigger takes `--control-ui-input-text-size` (16px at
+ * the default text size), where “Wednesday” measures 88.6px, so 140px leaves the label 94px of room. Inside the
+ * container the trigger reads at the panel's 12px (the rule further down), so its longest day needs less and the
+ * container's own rule below returns this wrapper to the 124px the screenshots proved at the 390px phone and the 344px
+ * panel. Both widths follow the operator's text scale: a fixed one truncates the longest weekday at the two larger text
+ * sizes the interface supports. */
+.bot-routine-form__choice { display: block; flex: 0 0 auto; inline-size: calc(140px * var(--control-ui-text-scale)); min-width: 0; }
 /* The once row's label and field wrap under each other at every width, not only inside the container: at a 402px panel,
  * where the 16px type resumes, the row has 2.84px of slack left, and a wider face or a longer label would take it and
  * run over the card. */
 .bot-routine-form__when--once .bot-routine-form__inline { flex-wrap: wrap; row-gap: 4px; }
 .bot-routine-form__when .settings-input { width: auto; }
 .bot-routine-form__when input[type="number"].settings-input { width: 76px; }
+/* The schedule's picker trigger takes the pinned sheet's `--control-ui-text-sm` (12px at the default text size) while the
+ * number and time fields beside it are `--control-ui-input-text-size` (16px): one row read at two sizes. Above the
+ * panel's compact container the trigger takes the fields' size; the container's own rule below returns the whole row to
+ * the panel's type, so it is the container that decides, not this rule. */
+.bot-routine-form__when .picker-select__trigger { font-size: var(--control-ui-input-text-size); }
 /* A touch screen grows the date and time hosts to 44px (ui-sdk-controls.css, under `hover: none` and a coarse pointer),
  * while the pinned sheet leaves the picker's trigger and the number field at their own box: the schedule row's controls
  * would stand apart in height. They take the same touch height under the host's own media; a pointer with hover, or a
@@ -826,12 +837,17 @@
    * phone's 355px card keeps it. The viewport's `maximum-scale=1.0` already stops the zoom that floor guards against
    * (as `.bot-settings` and `.pi-install-form` say), so the segments take the panel's type too, on every pointer. */
   .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input input { font-size: var(--control-ui-text-sm) !important; }
-  /* The interval's number field is `.settings-input` too, so it keeps `--control-ui-input-text-size` (16px, and
-   * `!important` under base.css's coarse-pointer floor) beside a 12px time field: one schedule row would read at two
-   * sizes. The picker's own trigger already reads `--control-ui-text-sm` from the pinned sheet. The Name and Prompt
-   * fields sit outside `.bot-routine-form__when`, so this rule never reaches them: the Name keeps its 16px, and the
-   * Prompt keeps the pinned sheet's own size (12px on a fine pointer, 16px on touch, `textarea.settings-input`). */
-  .bot-routine-form__when input[type="number"].settings-input { font-size: var(--control-ui-text-sm) !important; }
+  /* The interval's number field is `.settings-input` too, so without this it keeps `--control-ui-input-text-size` (16px,
+   * and `!important` under base.css's coarse-pointer floor), and the picker's trigger keeps the 16px the unlayered rule
+   * above gives it: both would sit beside a 12px time field, one schedule row read at two sizes. So both take the panel's
+   * type here, forced as the field's own 16px is forced on it. The Name and Prompt fields sit outside
+   * `.bot-routine-form__when`, so this rule never reaches them: the Name keeps its 16px, and the Prompt keeps the pinned
+   * sheet's own size (12px on a fine pointer, 16px on touch, `textarea.settings-input`). */
+  .bot-routine-form__when :is(.picker-select__trigger, input[type="number"].settings-input) { font-size: var(--control-ui-text-sm) !important; }
+  /* The row's picker reads at the panel's 12px after the rule above, so its label fits in less than the base's 140px:
+   * 124px leaves “Wednesday” 78px of room, the width the screenshots proved at the 390px phone and the 344px panel,
+   * where the 16px wider base would only crowd the row. It follows the text scale for the reason the base rule gives. */
+  .bot-routine-form__choice { inline-size: calc(124px * var(--control-ui-text-scale)); }
 }
 /* The panel's own minimum (320px): its card is 295px wide and leaves the once row 269px, 3.56px less than the 272.56px
  * the label and the 12px field need on one line, so the field takes the row under its label. The 12px field fits that

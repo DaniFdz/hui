@@ -148,9 +148,11 @@ test("a choice is hui-select-picker, never a native or Web Awesome select", asyn
 });
 
 /**
- * The Bots panel is not a derived Settings page, so the rule above never scans it; its routine form draws the only two
- * choices outside Settings. The form is sliced out of `src/views/bots.ts` so the assertion is about it and not the rest
- * of the file, and the two choices are asserted first so an empty slice cannot pass the ban by finding nothing.
+ * The Bots panel is not a derived Settings page, so the rule above never scans it, and the routine form is where the two
+ * native selects the control layer replaced could come back unnoticed. The form is sliced out of `src/views/bots.ts` so
+ * the assertion is about it and not the rest of the file, and the two choices are asserted first so an empty slice cannot
+ * pass the ban by finding nothing. The ban is deliberately this form's own: other views outside Settings draw their
+ * choices through `renderPicker` too, and this rule neither speaks for them nor replaces the surface rule above.
  */
 test("the Bots routine form draws its schedule choices with hui-select-picker", async () => {
   const bots = await source("src/views/bots.ts");
@@ -165,8 +167,8 @@ test("the Bots routine form draws its schedule choices with hui-select-picker", 
       pattern.lastIndex = 0;
     }
   }
-  // The ban is reported first, so the clean base names the two selects it still draws; the two choices are asserted
-  // after it, so a slice that finds no markup cannot pass the ban by being empty.
+  // The ban is reported first, so it names any native select the form draws again; the two choices are asserted after
+  // it, so a slice that finds no markup cannot pass the ban by being empty.
   report(found, "draw the routine's unit and weekday with renderPicker from src/views/settings-picker.ts");
   assert.equal(form.match(/renderPicker\(\{/gu)?.length, 2, "the routine's unit and weekday are both renderPicker choices");
   assert.match(form, /name: "unit"/u);

@@ -38,6 +38,9 @@ test("a prompt can be scheduled as an automation task and survives a reload", { 
 
   await expect(screen.getByText("Scheduled prompt", { exact: true })).toBeVisible();
   await expect(screen.getByText(/^Cron \*\/5 \* \* \* \* \(/u)).toBeVisible();
+  // An accepted task clears the form: both choices go back to the rows the form opened on, never to a stale pick.
+  await expect(hui.picker(screen, "Session")).toContainText("Choose a session");
+  await expect(hui.picker(screen, { prefix: "Schedule" })).toContainText("Cron expression");
 
   await screen.getByPlaceholder("Nightly review").fill("One-off prompt");
   await screen.getByLabel("Session").first().tap();

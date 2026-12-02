@@ -232,12 +232,17 @@ export class SelectPicker<
   }
 
   /**
-   * An empty choice is no selection to the library: its `listOf("")` is one key, `[""]`, so a root handed `""` believes
-   * something is chosen, drops the placeholder from its value part and draws nothing there. Handing it `null`, its own
-   * "nothing chosen", is what makes it draw the placeholder again.
+   * The library's value. `""` is one of the caller's own options in many pickers — a group's "Run on: Local", a bot's
+   * "Use PI default", "Gateway default", "No default" — so it must arrive as that chosen key and draw that row.
+   *
+   * An empty string no option names is different: it is no selection at all, and the library's `listOf("")` is one key,
+   * `[""]`, so a root handed it believes something is chosen, drops the placeholder from its value part and draws nothing
+   * there. Handing it `null`, the library's own "nothing chosen", is what makes it draw the placeholder again.
    */
   private sdkValue(value: string | null | undefined): string | null {
-    return value === "" || value === null || value === undefined ? null : value;
+    if (value === null || value === undefined) return null;
+    if (value === "" && !this.params.options.some((option) => option.value === "")) return null;
+    return value;
   }
 
   private attachForm() {
@@ -275,6 +280,16 @@ export class SelectPicker<
     if (!(event.relatedTarget instanceof Node) || !this.contains(event.relatedTarget)) {
       this.closeMenu();
     }
+  };
+
+  /**
+   * A press anywhere in the fallback's menu belongs to the menu, not to the `<label>` row that wraps the picker: the
+   * popup's own padding and its empty status row have no option to cancel the press, so without this a miss would bubble
+   * to the label and press the trigger again, reopening the list it just closed. The search field is the one target that
+   * keeps the press, so a click into it still focuses it and places the caret.
+   */
+  private readonly handleMenuClick = (event: MouseEvent) => {
+    if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
   };
 
   /** The library's own change event: one pick, from the option the operator pressed or the keys chose. */
@@ -602,7 +617,7 @@ export class SelectPicker<
           <span class="picker-select__chevron" aria-hidden="true">${icons.chevronDown}</span>
         </button>
         <wa-popup ?active=${open}>
-          <div class="picker-select__menu">
+          <div class="picker-select__menu" @click=${this.handleMenuClick}>
             ${
               this.mode === "search"
                 ? html` <input
