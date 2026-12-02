@@ -477,6 +477,10 @@ test("a decision to keep a tab hand-rolled names the file, and the file still dr
  * signal a card was hand-rolled — the badge cards each promoted their own before the seam existed — so outside the
  * `menu-surface.ts` helper that writes the top layer the seam is the only module allowed to. The pinned OpenClaw runtime
  * keeps its own portal for now, so it is named here with why rather than exempted as a directory.
+ *
+ * This is a name-based guard, not a proof that no card is hand-rolled: it catches the files that call
+ * `promoteToPopoverTopLayer(` and nothing else, so a card that calls `showPopover()` itself, or one that is only
+ * `position: fixed` plus a `z-index`, passes it.
  */
 const CARD_SEAM = "src/components/ui-sdk/hover-card.ts";
 const PORTAL_OWNER = "src/components/openclaw/menu-surface.ts";

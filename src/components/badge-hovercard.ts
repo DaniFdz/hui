@@ -7,7 +7,8 @@
  * tap-to-open behavior only.
  *
  * Every timer, the touch gate, the pointer and focus holds and the content of the card stay here: the seam draws the box,
- * this controller decides when it is open and what is in it.
+ * this controller decides when it is open and what is in it, and it is what re-places the card as the page scrolls or
+ * resizes.
  */
 import { nothing, render, type TemplateResult } from "lit";
 import { openHoverCard, type HoverCardHandle } from "./ui-sdk/hover-card.ts";

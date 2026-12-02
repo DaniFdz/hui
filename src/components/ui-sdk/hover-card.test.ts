@@ -5,9 +5,10 @@
  * up replaces the one thing this module asks it for — the entry's download — and the floor it reads, both of which
  * `HoverCardEntry` takes from its caller. The card's own DOM is a browser's, so what is proven here is what HUI decides:
  * nothing downloads below the floor, the first open above it draws HUI's own card and starts one download, a failed
- * download leaves that card in place, and the two card surfaces draw the same box with the placement HUI's own geometry
- * gives. The templates are read the way `dialog.test.ts` reads its boxes, and the placement and `aria-describedby` maps are
- * driven with plain objects, so nothing in this file needs a DOM library or the library itself.
+ * download leaves that card in place, the two card surfaces draw the same box with the placement HUI's own geometry gives,
+ * and the library's card tells a close it started from one HUI started. The templates are read the way `dialog.test.ts`
+ * reads its boxes, and the placement and `aria-describedby` maps are driven with plain objects, so nothing in this file
+ * needs a DOM library or the library itself.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -21,6 +22,7 @@ import {
   hoverCardId,
   hoverCardMarkup,
   hoverCardPlan,
+  HoverCardDismissal,
   HoverCardEntry,
   placeFallback,
   type DescribedAnchor,
@@ -143,8 +145,14 @@ test("the library's card carries HUI's placement, and the same card box HUI's ow
   assert.ok(sdk.endsWith(`${card}</ui-hover-card-content> </ui-hover-card>`), sdk);
   assert.equal(markup("fallback"), card, "HUI's own surface is that same card, portaled by the caller");
 
-  // A card with no state of its own draws no `data-state`: Lit removes the attribute rather than writing an empty one.
-  assert.match(markup("sdk", { dataState: undefined }), /data-state=nothing/u);
+  // A card is one box on either surface: a state it has is written onto it, on both.
+  assert.ok(sdk.includes('data-state="merged"'), "the library's card with a state carries it");
+  assert.ok(markup("fallback").includes('data-state="merged"'), "and so does HUI's own");
+  // A card with no state of its own carries none: the binding is `nothing`, which Lit removes, so the rendered template
+  // holds no `data-state="…"` on either surface.
+  const stateless = markup("sdk", { dataState: undefined });
+  assert.equal(stateless.includes('data-state="'), false, "a stateless card draws no data-state");
+  assert.equal(markup("fallback", { dataState: undefined }).includes('data-state="'), false);
 });
 
 test("HUI's own card is placed by the geometry it has always had", () => {
@@ -183,6 +191,66 @@ test("the anchor describes itself by the card while it is open, and not after", 
 test("a card's id is its first class and a suffix, as every HUI card has had", () => {
   assert.match(hoverCardId("pr-hovercard jira-hovercard"), /^pr-hovercard-[a-z0-9]+$/u);
   assert.match(hoverCardId("hui-tooltip"), /^hui-tooltip-[a-z0-9]+$/u);
+});
+
+/**
+ * A dismissal and its two effects, counted: the teardown it runs, and the caller it tells. The library's card is the only
+ * thing that knows a close the library started from one HUI started, and it needs no DOM to say so.
+ */
+function countDismissal(onDismiss?: () => void) {
+  const calls = { removed: 0, dismissed: 0 };
+  const dismissal = new HoverCardDismissal({
+    remove: () => {
+      calls.removed += 1;
+    },
+    onDismiss: () => {
+      calls.dismissed += 1;
+      onDismiss?.();
+    },
+  });
+  return { dismissal, calls };
+}
+
+test("a close the library starts tells the caller once and takes the surface off the page once", () => {
+  const { dismissal, calls } = countDismissal();
+  assert.equal(dismissal.open, true, "HUI holds the card open");
+  assert.equal(dismissal.closed, false);
+  // `openchange` with `detail.value === false`: what `openSdkCard` hands the helper.
+  dismissal.dismissed();
+  assert.deepEqual(calls, { removed: 1, dismissed: 1 });
+  assert.equal(dismissal.open, false);
+  assert.equal(dismissal.closed, true);
+  // The library can fire its close more than once as the root lets go; only the first one is a dismissal.
+  dismissal.dismissed();
+  assert.deepEqual(calls, { removed: 1, dismissed: 1 });
+});
+
+test("a close HUI starts removes without dismissing, and the close the library hears after it is not one either", () => {
+  const { dismissal, calls } = countDismissal();
+  dismissal.close();
+  assert.deepEqual(calls, { removed: 1, dismissed: 0 }, "HUI is the one closing the card, so nothing is handed back");
+  assert.equal(dismissal.open, false);
+  assert.equal(dismissal.closed, true);
+  // Writing the root's own `open = false` makes the library fire the close it would have fired itself.
+  dismissal.dismissed();
+  assert.deepEqual(calls, { removed: 1, dismissed: 0 });
+});
+
+test("a second close of either kind is a no-op", () => {
+  const { dismissal, calls } = countDismissal();
+  dismissal.close();
+  dismissal.close();
+  dismissal.dismissed();
+  assert.deepEqual(calls, { removed: 1, dismissed: 0 }, "one surface, removed once, and no callback for a close HUI made");
+});
+
+test("a dismissal cannot re-enter through an onDismiss that closes the card again", () => {
+  let closeAgain: (() => void) | undefined;
+  const { dismissal, calls } = countDismissal(() => closeAgain?.());
+  closeAgain = () => dismissal.close();
+  dismissal.dismissed();
+  assert.deepEqual(calls, { removed: 1, dismissed: 1 }, "the callback's own close is a no-op, not a second teardown");
+  assert.equal(dismissal.closed, true);
 });
 
 /** The two sheets that draw the cards: HUI's own boxes, and the rules the library's surface is mapped back with. They are

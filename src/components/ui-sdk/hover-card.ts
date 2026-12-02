@@ -5,7 +5,9 @@
  *
  * Below the overlay floor in `support.ts` it is HUI's own card, moved here out of `badge-hovercard.ts` unchanged: a `div`
  * the caller fills and owns, appended to the containing `openclaw-modal-dialog` (or the body) and promoted to the top
- * layer with the Popover API, placed under the anchor by `hovercardPlacement()` and re-placed on scroll and resize.
+ * layer with the Popover API, placed under the anchor by `hovercardPlacement()` when it opens and again whenever its
+ * caller asks for it (`position()`). Following the page is the caller's: the controllers that own a card's timers and its
+ * anchor listen for scroll and resize, so the seam listens for neither.
  *
  * At or above the floor a card is drawn inside the library's `<ui-hover-card>` once its entry has downloaded
  * (`loader.ts`), never before: the first open draws HUI's own card and starts the download, so a page that never shows a
@@ -15,10 +17,10 @@
  *
  * Both paths draw the same `div`, and its class, id, role, `data-state` and markup are the caller's on either. HUI keeps
  * every timer and the open state: the library is given no trigger and no `delay`, so it never waits on a pointer or a
- * focused link of its own, and a close it still starts itself — an outside press, a window blur — reaches the caller as
- * `onDismiss`, so the state the caller holds goes with it. HUI also keeps the `data-side` the cards' gap bridge is drawn
- * from, mirrored off the library's own placement, and the anchor's `aria-describedby`. A download that fails leaves HUI's
- * own card in place; the next open asks again.
+ * focused link of its own, and a close it still starts itself — an outside press, a window blur or a focus-out — reaches
+ * the caller as `onDismiss`, so the state the caller holds goes with it. HUI also keeps the `data-side` the cards' gap
+ * bridge is drawn from, mirrored off the library's own placement, and the anchor's `aria-describedby`. A download that
+ * fails leaves HUI's own card in place; the next open asks again.
  */
 import { html, nothing, render, type TemplateResult } from "lit";
 
@@ -176,6 +178,66 @@ export function clearDescribed(anchor: DescribedAnchor, id: string): void {
   if (anchor.getAttribute("aria-describedby") === id) anchor.removeAttribute("aria-describedby");
 }
 
+/** What one close of the library's card runs: the caller's own, and the teardown that takes the surface off the page. */
+export type HoverCardDismissalParts = {
+  /** Takes the surface off the page: the observer, the listener, the root and the anchor's `aria-describedby`. */
+  remove: () => void;
+  /** A close the library started, so the caller clears the state it holds. */
+  onDismiss?: () => void;
+};
+
+/**
+ * The library's card as HUI holds it: whether it is still open, and what a close is worth.
+ *
+ * A close the library starts is a dismissal — the caller is told once, and the surface then goes. A close HUI starts is
+ * not one: `close()` removes without telling anyone. Neither is a second close of either kind, because both flags are set
+ * before anything a close runs, so a callback that closes the card again, or the `openchange` a library fires as it lets
+ * go, is a no-op rather than a second removal. This is HUI's own bookkeeping and no DOM, so a test drives it with two
+ * counters.
+ */
+export class HoverCardDismissal {
+  readonly #remove: () => void;
+  readonly #onDismiss: (() => void) | undefined;
+  #open = true;
+  #closed = false;
+
+  constructor(parts: HoverCardDismissalParts) {
+    this.#remove = parts.remove;
+    this.#onDismiss = parts.onDismiss;
+  }
+
+  /** Whether HUI still holds the card open: a close the library starts while it does is a dismissal. */
+  get open(): boolean {
+    return this.#open;
+  }
+
+  /** Whether the surface is gone: every close after the first is a no-op. */
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  /** The library closed a card HUI still held: the caller is told once, and then the surface goes. */
+  dismissed(): void {
+    if (this.#closed) return;
+    this.#end();
+    this.#onDismiss?.();
+    this.#remove();
+  }
+
+  /** HUI closes the card: the surface goes, and the caller is not told — it is the one closing it. */
+  close(): void {
+    if (this.#closed) return;
+    this.#end();
+    this.#remove();
+  }
+
+  /** The card's life ends before either close runs anything, so nothing it runs can close it a second time. */
+  #end(): void {
+    this.#open = false;
+    this.#closed = true;
+  }
+}
+
 /** The library's root as HUI drives it: its own `open` state, which is safe to write before the element upgrades. */
 type CardRoot = HTMLElement & { open?: boolean };
 
@@ -187,7 +249,8 @@ type CardContent = HTMLElement & { anchor?: HTMLElement | null };
 export type HoverCardHandle = {
   /** The card `div` the caller renders into and attaches its pointer listeners to, on either path. */
   element: HTMLDivElement;
-  /** Re-runs the placement: HUI's own below the floor, the library's side above it. */
+  /** Re-places HUI's own card below the floor, which measures it and runs `hovercardPlacement()` again. Above it the
+   * library places and follows its own content, so this only re-reads the library's `data-side` into the card's own. */
   position(): void;
   /** Takes the card off the page and the anchor's `aria-describedby` with it. */
   close(): void;
@@ -201,20 +264,20 @@ export type HoverCardOptions = {
   className: string;
   /** Always a tooltip: a preview beside its anchor is read as one, never as a dialog. */
   role: "tooltip";
-  /** The id to use, when the caller already has one. A card generates its own otherwise, as it always has. */
-  id?: string;
   /** The `data-state` the card draws its own ink from. */
   dataState?: string;
   /** Whether the card describes its anchor. Every card HUI draws today does; the anchor is what a screen reader names the
    * preview by, and the card is the description. */
   describe?: boolean;
-  /** A close the library started — an outside press, a window blur — so the caller clears the state it holds. */
+  /** A close the library started — an outside press, a window blur or a focus-out — so the caller clears the state it
+   * holds. */
   onDismiss?: () => void;
 };
 
 /** Opens one card on the surface this page gets, and hands back the box to fill. */
 export function openHoverCard(options: HoverCardOptions): HoverCardHandle {
-  const id = options.id ?? hoverCardId(options.className);
+  // The card always names itself: the id is HUI's to make, and no caller supplies one.
+  const id = hoverCardId(options.className);
   if (options.describe) describeAnchor(options.anchor, id);
   const plan = hoverCardEntry.plan();
   // A library that drew something other than its two parts leaves the card on HUI's own surface instead of on nothing.
@@ -246,15 +309,8 @@ function openFallbackCard(options: HoverCardOptions, id: string): HoverCardHandl
       { width: innerWidth, height: innerHeight },
     ));
   };
-  // Scrolling the card's own description must not re-measure the card.
-  const follow = (event: Event) => {
-    if (event.target instanceof Node && card.contains(event.target)) return;
-    place();
-  };
-  // The card's owner repositions it on the same two events, because it is also what closes a card whose anchor left the
-  // page; both calls write the numbers this one measurement gives, so the second is a repeated write, never a second box.
-  window.addEventListener("scroll", follow, true);
-  window.addEventListener("resize", follow);
+  // Placed once here, and then whenever the caller's `position()` asks: a controller that owns the card's anchor is what
+  // follows the page, and it is also what closes a card whose anchor left it.
   place();
   return {
     element: card,
@@ -262,8 +318,6 @@ function openFallbackCard(options: HoverCardOptions, id: string): HoverCardHandl
     close() {
       if (closed) return;
       closed = true;
-      window.removeEventListener("scroll", follow, true);
-      window.removeEventListener("resize", follow);
       card.remove();
       clearDescribed(anchor, id);
     },
@@ -288,8 +342,6 @@ function openSdkCard(options: HoverCardOptions, id: string): HoverCardHandle | u
   if (!root || !content || !card) return undefined;
   content.anchor = options.anchor;
   (options.anchor.closest("openclaw-modal-dialog") ?? document.body).append(root);
-  let open = true;
-  let closed = false;
   // The library writes the side it landed on after it places the content, so HUI's own `data-side` follows it: the cards'
   // gap bridge is drawn from it, and HUI never waits for the library's own open state to say where the card is.
   const mirror = () => {
@@ -298,30 +350,27 @@ function openSdkCard(options: HoverCardOptions, id: string): HoverCardHandle | u
   };
   const observer = new MutationObserver(mirror);
   observer.observe(content, { attributes: true, attributeFilter: ["data-side"] });
+  // The library's `openchange`: a `false` while HUI holds the card open is the library closing it, and what that close is
+  // worth — told once, then gone, or nothing at all — is the dismissal's to decide.
   const heard = (event: Event) => {
-    const detail = (event as CustomEvent<{ value?: boolean }>).detail;
-    if (detail?.value !== false || !open) return;
-    // The library closed a card HUI still held: the caller clears its timers, its badge and its aria, and the surface goes
-    // with them. A close HUI starts turns `open` off first, so it is not a dismissal and runs no second close path.
-    open = false;
-    options.onDismiss?.();
-    handle.close();
+    if ((event as CustomEvent<{ value?: boolean }>).detail?.value === false) dismissal.dismissed();
   };
-  const handle: HoverCardHandle = {
-    element: card,
-    position: mirror,
-    close() {
-      if (closed) return;
-      closed = true;
+  // The one teardown either close runs, so the surface leaves the page the same way whichever one it was: the observer
+  // and the listener go, the library's root lets go of the card, and the card and the anchor's `aria-describedby` with it.
+  const dismissal = new HoverCardDismissal({
+    onDismiss: options.onDismiss,
+    remove: () => {
       observer.disconnect();
       root.removeEventListener("openchange", heard);
-      if (open) {
-        open = false;
-        if (root.open) root.open = false;
-      }
+      if (root.open) root.open = false;
       root.remove();
       clearDescribed(options.anchor, id);
     },
+  });
+  const handle: HoverCardHandle = {
+    element: card,
+    position: mirror,
+    close: () => dismissal.close(),
   };
   root.addEventListener("openchange", heard);
   root.open = true;

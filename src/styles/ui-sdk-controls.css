@@ -773,3 +773,9 @@ ui-hover-card-content > .pr-hovercard {
   pointer-events: auto;
   max-height: min(480px, var(--hui-hovercard-available-height, calc(100vh - 24px)));
 }
+
+/* A tooltip is capped on the library's surface exactly as HUI's own card caps it below the floor: `.hui-tooltip` has no cap
+ * in `openclaw-shell.css` of its own, so without this a long tooltip loses the box the fallback's placement gave it. */
+ui-hover-card-content > .hui-tooltip {
+  max-height: min(480px, var(--hui-hovercard-available-height, calc(100vh - 24px)));
+}
