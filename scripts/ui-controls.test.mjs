@@ -11,7 +11,9 @@
  *
  * It also keeps each surface the library draws in one seam: an overlay, a tab strip, the sidebar tree, the command
  * palette and the split divider are drawn by `src/components/ui-sdk/` and by the surface that owns them, never
- * hand-rolled beside them.
+ * hand-rolled beside them. The two primitives HUI retired last — the switch and the progress bar — are HUI-owned:
+ * a page draws `<hui-switch>` or `<hui-progress>`, each wrapper paints HUI's own control first and upgrades in place to
+ * the library's, and the Web Awesome tags they replaced are drawn nowhere.
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -632,4 +634,66 @@ test("the card seam and the pinned runtime's own portal still promote their card
   }
   const files = CARD_PORTAL_BY_DECISION.map((decision) => decision.file);
   assert.equal(new Set(files).size, files.length, "one entry per file, so a reader sees every exception at once");
+});
+
+/**
+ * The switch and the progress bar (`src/components/ui-sdk/switch.ts`, `progress.ts`): HUI owns both outright. A page draws
+ * `<hui-switch>` and `<hui-progress>`, each wrapper paints HUI's own box first and upgrades in place to the library's, and
+ * the Web Awesome primitives they replaced — `wa-switch` and `wa-progress-bar` — are drawn nowhere. The library's parts
+ * are the wrappers' vocabulary too: only the wrapper may name the tag it hands its children to.
+ *
+ * The library's `<ui-progress-label>` and `<ui-progress-value>` are the one pair HUI draws nowhere: the bar shows the
+ * percent beside its track itself, so no page has to ask the library for one.
+ */
+const RETIRED_PRIMITIVES = ["wa-switch", "wa-progress-bar"];
+/** Each library tag and the wrapper allowed to draw it. */
+const PRIMITIVE_SEAMS = {
+  "ui-switch": "src/components/ui-sdk/switch.ts",
+  "ui-switch-thumb": "src/components/ui-sdk/switch.ts",
+  "ui-progress": "src/components/ui-sdk/progress.ts",
+  "ui-progress-track": "src/components/ui-sdk/progress.ts",
+  "ui-progress-indicator": "src/components/ui-sdk/progress.ts",
+  "ui-progress-label": "src/components/ui-sdk/progress.ts",
+  "ui-progress-value": "src/components/ui-sdk/progress.ts",
+};
+/** The two tags a page draws, and the wrapper that owns each one's fallback. */
+const PRIMITIVE_OWNERS = {
+  "hui-switch": "src/components/ui-sdk/switch.ts",
+  "hui-progress": "src/components/ui-sdk/progress.ts",
+};
+
+test("the switch and the progress bar are HUI's own, and no page draws a primitive HUI retired", () => {
+  // A test asserting a fallback is not the app drawing one, and a comment mentioning a tag is not a control: `drawsTag`
+  // strips comments, and the test files are not sources. An import is not a draw either, so `src/main.ts` only fails here
+  // if it still registers the Web Awesome element.
+  const found = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .flatMap(({ name, source }) => [
+      ...RETIRED_PRIMITIVES.filter((tag) => drawsTag(source, tag)).map((tag) => `${name} draws <${tag}>, which HUI retired`),
+      ...Object.entries(PRIMITIVE_SEAMS)
+        .filter(([tag, seam]) => name !== seam && drawsTag(source, tag))
+        .map(([tag, seam]) => `${name} draws <${tag}>; it belongs to ${seam}`),
+    ]);
+  assert.equal(
+    found.length,
+    0,
+    `${found.length} violation(s). Draw HUI's <hui-switch> or <hui-progress>: each wrapper paints HUI's own control and upgrades in place (src/components/ui-sdk/)\n${found.slice(0, 25).join("\n")}`,
+  );
+
+  // An empty scan would agree with everything: each wrapper exists and registers the tag a page draws, and it draws the
+  // library's parts itself. The two surfaces that used to draw the retired primitives draw HUI's control now.
+  for (const [tag, seam] of Object.entries(PRIMITIVE_OWNERS)) {
+    assert.ok(existsSync(new URL(seam, root)), `${seam} defines <${tag}>`);
+    assert.match(withoutComments(read(seam)), new RegExp(`customElements\\.define\\(\\s*"${tag}"`, "u"), `${seam} defines <${tag}>`);
+  }
+  for (const [tag, seam] of Object.entries(PRIMITIVE_SEAMS)) {
+    // A tag HUI never draws is still the wrapper's if it ever does; the ones it does draw are proven here.
+    assert.ok(existsSync(new URL(seam, root)), `${seam} owns <${tag}>`);
+  }
+  for (const tag of ["ui-switch", "ui-switch-thumb", "ui-progress", "ui-progress-track", "ui-progress-indicator"]) {
+    assert.equal(drawsTag(read(PRIMITIVE_SEAMS[tag]), tag), true, `${PRIMITIVE_SEAMS[tag]} draws <${tag}>`);
+  }
+  for (const [file, tag] of [["src/views/settings-toggle.ts", "hui-switch"], ["src/views/home.ts", "hui-progress"]]) {
+    assert.equal(drawsTag(withoutComments(read(file)), tag), true, `${file} draws <${tag}>`);
+  }
 });

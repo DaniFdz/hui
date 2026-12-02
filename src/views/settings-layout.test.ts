@@ -312,11 +312,13 @@ test("a choice a form reads through its name carries a placeholder and no callba
   assert.equal(settingsChoiceParams({ label: "Schedule", value: "cron", options: [], onChangeTarget }).onChangeTarget, onChangeTarget);
 });
 
-test("a boolean is the shared switch, with its label in the accessible slot", () => {
+test("a boolean is the shared switch, with its label as the control's own name", () => {
   const args = { label: "GitHub link previews", checked: true, onChange: () => {} } as const;
   assert.equal(text(renderSettingsSwitch(args)), text(renderSettingsToggle(args.label, args.checked, args.onChange)));
-  assert.match(text(renderSettingsSwitch(args)), /^<wa-switch class="settings-toggle" size="s"/u);
-  assert.match(text(renderSettingsSwitch(args)), /<span class="settings-control__sr-label">GitHub link previews<\/span>/u);
+  assert.match(text(renderSettingsSwitch(args)), /^<hui-switch class="settings-toggle" label=GitHub link previews/u);
+  // The label is the accessible name the wrapper hands whichever control it draws; no visually hidden span is drawn
+  // beside the switch, because neither path has a label slot to put one in.
+  assert.doesNotMatch(text(renderSettingsSwitch(args)), /settings-control__sr-label/u, "the name is the control's, not a span");
   assert.match(text(renderSettingsSwitch({ ...args, checked: false, disabled: true })), /\?disabled=true/u);
 });
 

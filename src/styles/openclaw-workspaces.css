@@ -380,10 +380,12 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--gateway-tone) 12%, transparent);
 }
 
-/* Touch sizing (settings.css) gives a switch a 44px host, but Web Awesome lays the host out as a column, so the label
-   that toggles it kept its ~18px height at the top and the rest of the target did nothing. The label takes whatever
-   minimum the host has, so the whole target toggles and the track sits centred in it, next to a status pill too. */
-wa-switch::part(base) { min-width: inherit; min-height: inherit; }
+/* Touch sizing (settings.css) gives a switch a 44px host on a coarse pointer or a narrow screen. HUI's own switch fills
+   that box with its hit area and keeps its 1.25em track centred in it, so the whole target toggles beside a status pill
+   (styles/ui-sdk-controls.css draws the track, the hit area and the state). */
+@media (pointer: coarse), (max-width: 640px) {
+  hui-switch.settings-toggle { min-width: 44px; min-height: 44px; }
+}
 
 .gateway-metric {
   color: var(--text);

@@ -96,6 +96,7 @@ import {
 } from "./local-path-menu.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import "../components/ui-sdk/menu.ts";
+import "../components/ui-sdk/progress.ts";
 
 loadViewAssets(() => import("../styles/openclaw-chat.css"), () => import("../styles/openclaw-launch.css"));
 
@@ -1502,11 +1503,10 @@ function renderTranscriptBody(props: HomeProps, rows: readonly ChatProjectionRow
         <span>${worktreeProgressLabel(props.worktreeProgress)}</span>
         ${props.worktreeProgress.percent !== undefined ? html`<strong>${props.worktreeProgress.percent}%</strong>` : nothing}
       </div>
-      <wa-progress-bar
+      <hui-progress
         label="Git worktree creation progress"
-        .value=${props.worktreeProgress.percent ?? 0}
-        ?indeterminate=${props.worktreeProgress.percent === undefined}
-      ></wa-progress-bar>
+        .value=${props.worktreeProgress.percent}
+      ></hui-progress>
     </div>`;
   }
   if (props.worktreeError) {
