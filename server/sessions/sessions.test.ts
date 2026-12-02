@@ -18,6 +18,7 @@ const {
   reorderSessionGroups,
   sessionRegistryWrites,
   SessionRegistryError,
+  settleRegistryWrites,
   updateRegistry,
   updateSessionGroup,
   upsert,
@@ -172,6 +173,22 @@ test("concurrent registry mutations are ordered and preserve each other's fields
   const stored = (await readRegistry()).find((session) => session.id === "ordered");
   assert.equal(stored?.title, "renamed");
   assert.equal(stored?.pinned, true);
+});
+
+test("a settle waits for a registry write that joins the queue while it waits", async () => {
+  await writeRegistry([record("settle-first")]);
+  const first = updateRegistry((sessions) => [...sessions, record("settle-second")]);
+  // The settle reads the queue's depth and suspends on it here. The write below
+  // joins while it is waiting, which is the case the settle's loop covers.
+  const settled = settleRegistryWrites();
+  const second = updateRegistry((sessions) => [...sessions, record("settle-third")]);
+  await settled;
+  assert.deepEqual(
+    (await readRegistry()).map((session) => session.id),
+    ["settle-first", "settle-second", "settle-third"],
+    "the settle resolves only once the write it never saw enqueue is on disk",
+  );
+  await Promise.all([first, second]);
 });
 
 test("group lifecycle preserves empty groups, defaults and member sessions atomically", async () => {
