@@ -730,3 +730,36 @@ ui-tree:focus-visible {
   outline: none;
 
 }
+
+/* The command palette's seam (`components/ui-sdk/command.ts`): the host is the block the palette's field and rows sit
+ * in, exactly as the field and the list did when `views/command-palette.ts` drew them itself. The library's field wrapper
+ * takes no box of its own either, so the field fills the palette's width before and after the elements upgrade — above
+ * the entry's download, `ui-command-input` is an unknown tag and would otherwise wrap the field in an inline box. */
+hui-command-palette,
+ui-command-list,
+ui-command-group {
+  display: block;
+}
+
+ui-command-input {
+  display: contents;
+}
+
+/* The row the keys or the pointer are on. Below the floor, and in the SDK path until the entry's parts are registered,
+ * the seam marks it with the palette's own `.cmd-palette__item--active` (styles/openclaw-reference/components.css); once
+ * the library's rows are live it marks the row itself with `data-highlighted`, which the pinned sheet never selects, so
+ * the same fill is drawn here. There is one marker at a time: the seam stops writing its class when the library takes the
+ * rows, so the two cannot disagree for a frame. */
+hui-command-palette ui-command-item[data-highlighted] {
+  background: var(--bg-hover);
+}
+
+/* The library moves the empty part's text out while rows match instead of hiding the part, so the part stays in the flow
+ * with nothing to say — and its padding would leave a band above the rows. It marks itself `data-empty` while it is
+ * empty, but only once its parts are registered, which is after the entry's download: before that, a cold palette with
+ * no matches would show a blank gap where `No results` belongs. So the seam writes its own marker, `data-hui-empty`,
+ * whenever the palette has no rows, and the part is hidden only while neither marker is there — the library's own rule
+ * for the same part in `select-picker.ts`, widened by the marker HUI can write before the entry lands. */
+hui-command-palette ui-command-empty:not([data-empty]):not([data-hui-empty]) {
+  display: none;
+}

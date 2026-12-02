@@ -31,6 +31,7 @@ import { afterEach, test, vi } from "vitest";
 import {
   ENTRIES,
   loadColorPicker,
+  loadCommand,
   loadDateInput,
   loadDatePicker,
   loadDialog,
@@ -63,6 +64,7 @@ const CONTROL_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[
   ["select", loadSelect],
   ["tabs", loadTabs],
   ["tree", loadTree],
+  ["command", loadCommand],
 ];
 /**
  * Every overlay entry: the dialogs, the drawer and the menus HUI draws, and the popover the Run-status panel may move
