@@ -43,7 +43,7 @@ test("a prompt can be scheduled as an automation task and survives a reload", { 
   await screen.getByLabel("Session").first().tap();
   await screen.getByText("Automation task", { exact: true }).last().tap();
   await screen.getByPlaceholder("What should the session do?").fill("Summarise once");
-  await screen.getByRole("combobox", "Schedule").tap();
+  await hui.picker(screen, { prefix: "Schedule" }).tap();
   await expect(screen.getByRole("listbox", "Schedule")).toBeVisible();
   // The picker's list is the listbox it names, so the option is found inside it.
   await screen.getByRole("listbox", "Schedule").getByRole("option", { name: "Once" }).tap();

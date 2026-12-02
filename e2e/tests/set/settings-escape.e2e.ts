@@ -24,7 +24,7 @@ test("Escape clears the search, then leaves Settings; it closes an open select, 
   await expect(title).toHaveText("Appearance");
 
   await hui.open("/settings/automation");
-  await screen.getByRole("combobox", "Schedule").tap();
+  await hui.picker(screen, { prefix: "Schedule" }).tap();
   const schedules = screen.getByRole("listbox", "Schedule");
   await expect(schedules).toBeVisible();
   await schedules.press("Escape");
