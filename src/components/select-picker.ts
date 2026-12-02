@@ -231,6 +231,15 @@ export class SelectPicker<
     });
   }
 
+  /**
+   * An empty choice is no selection to the library: its `listOf("")` is one key, `[""]`, so a root handed `""` believes
+   * something is chosen, drops the placeholder from its value part and draws nothing there. Handing it `null`, its own
+   * "nothing chosen", is what makes it draw the placeholder again.
+   */
+  private sdkValue(value: string | null | undefined): string | null {
+    return value === "" || value === null || value === undefined ? null : value;
+  }
+
   private attachForm() {
     const form = this.closest("form");
     if (form === this.form) return;
@@ -251,7 +260,8 @@ export class SelectPicker<
     // caller's value back once that has happened, so the face the operator sees and the entry they submit agree.
     void this.updateComplete.then(() => {
       const root = this.querySelector<UiSelectRoot & { value?: string | null }>("ui-select");
-      if (root && root.value !== this.chosen) root.value = this.chosen;
+      const value = this.sdkValue(this.chosen);
+      if (root && root.value !== value) root.value = value;
     });
   };
 
@@ -480,8 +490,8 @@ export class SelectPicker<
     return html`
       ${this.formValue()}
       <ui-select
-        .value=${this.chosen}
-        default-value=${this.paramValue ?? ""}
+        .value=${this.sdkValue(this.chosen)}
+        default-value=${this.sdkValue(this.paramValue) ?? nothing}
         ?disabled=${this.params.disabled}
         placeholder=${this.params.placeholder ?? this.params.label}
         aria-label=${this.params.label}

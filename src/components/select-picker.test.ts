@@ -7,6 +7,7 @@
  * `upgraded` state, the way `date-field.test.ts` reaches its SDK branch, so both templates are read without a browser.
  */
 import assert from "node:assert/strict";
+import { nothing } from "lit";
 import { test } from "vitest";
 
 import { SelectPicker } from "./select-picker.ts";
@@ -180,10 +181,43 @@ test("a choice with no value shows its placeholder and keeps its label as the ac
   const drawn = markup(picker({ label: "Session", value: "", placeholder: "Choose a session" }).render());
   assert.match(drawn, /class="picker-select__label">Choose a session</u, "the trigger shows the placeholder while nothing is chosen");
   assert.match(drawn, /aria-label=Session\b/u, "the label stays the name a screen reader reads");
-  const sdk = markup(picker({ label: "Session", value: "", placeholder: "Choose a session" }, true).render());
-  assert.match(sdk, /<ui-select[^>]*placeholder=Choose a session/u, "the library's select takes the same placeholder");
+  const sdk = picker({ label: "Session", value: "", placeholder: "Choose a session" }, true).render();
+  assert.match(markup(sdk), /<ui-select[^>]*placeholder=Choose a session/u, "the library's select takes the same placeholder");
+  assert.deepEqual(
+    bound(sdk, ".value="),
+    [null],
+    "an empty choice is no value to the library, which would otherwise read '' as a chosen key and drop its placeholder",
+  );
+  assert.deepEqual(
+    bound(sdk, "default-value="),
+    [nothing],
+    "and no default is handed over, so a reset has no empty key to return to either",
+  );
+  const chosen = picker({ label: "Session", value: "fact" }, true).render();
+  assert.deepEqual(bound(chosen, ".value="), ["fact"], "a real choice is still the library's value");
+  assert.deepEqual(bound(chosen, "default-value="), ["fact"], "and still the value a reset returns to");
   assert.match(markup(picker({ label: "Session", value: "" }, true).render()), /<ui-select[^>]*placeholder=Session/u,
     "a picker without one keeps its label there");
+});
+
+test("a reset to no choice hands the library no value, so its placeholder comes back", async () => {
+  // Node has no DOM: the library root the reset writes back, and the update it waits for, are this test's own.
+  const reset = (element: SelectPicker, root: { value: string | null }) => {
+    Object.defineProperty(element, "querySelector", { configurable: true, value: () => root });
+    Object.defineProperty(element, "updateComplete", { configurable: true, get: () => Promise.resolve(true) });
+    (element as unknown as { handleFormReset(): void }).handleFormReset();
+    return (element as unknown as { updateComplete: Promise<boolean> }).updateComplete;
+  };
+
+  const empty = picker({ name: "session", label: "Session", value: "", placeholder: "Choose a session" }, true);
+  const emptyRoot = { value: "fact" as string | null };
+  await reset(empty, emptyRoot);
+  assert.equal(emptyRoot.value, null, "an emptied choice clears the library's value, so it draws its placeholder again");
+
+  const chosen = picker({ name: "session", label: "Session", value: "fact" }, true);
+  const chosenRoot = { value: "preference" as string | null };
+  await reset(chosen, chosenRoot);
+  assert.equal(chosenRoot.value, "fact", "a reset to a real choice still writes that value back");
 });
 
 test("a press on a fallback option cancels the label's activation and picks the row", () => {
