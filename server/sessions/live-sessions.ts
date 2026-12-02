@@ -315,6 +315,10 @@ export class LiveSessions {
   #revisions = Date.now() * 1000;
   #statusSubscribers = new Set<StatusSubscriber>();
   #runEnds = new Set<(end: RunEnd) => void>();
+  /** Settle continuations still running: one writes its session's unread mark
+   * through `#save`, and a follow-up it drains writes that run's marker. They run
+   * on after the runtimes are gone, so a stopped gateway has to wait for them. */
+  #settling = new Set<Promise<void>>();
   #autonomy = new Set<(id: string, on: boolean) => void>();
   /** Deleted ids stay tombstoned for this gateway lifetime so a request that
    * read the old row before DELETE committed cannot start it afterwards. */
@@ -1515,8 +1519,12 @@ export class LiveSessions {
     this.#deletions.delete(id);
   }
 
-  /** Called when the server closes, so the gateway does not orphan pi children. */
-  disposeAll(): void {
+  /** Called when the server closes, so the gateway does not orphan pi children.
+   * A settle continuation still running writes its session's unread mark, and the
+   * run marker of a follow-up it drains, through `#save` once the runtimes are
+   * gone, and a stopped gateway has to speak for its writes, so this waits for
+   * the ones this process started before it returns. */
+  async disposeAll(): Promise<void> {
     for (const live of this.#live.values()) {
       live.closed = true;
       live.unsubscribe?.();
@@ -1524,6 +1532,8 @@ export class LiveSessions {
       live.runtime?.dispose();
     }
     this.#live.clear();
+    // Re-read: a turn settling while this waits adds another continuation to wait for.
+    while (this.#settling.size) await Promise.allSettled([...this.#settling]);
   }
 
   async #boot(live: Live): Promise<void> {
@@ -1726,7 +1736,11 @@ export class LiveSessions {
       live.loggedRunError = undefined;
       this.#clearRunMarker(live);
       this.#setStatus(live, this.#reported(live));
-      void this.#routeSettledTurn(live, runtime);
+      // Tracked through the set async disposeAll waits on, and voided as before
+      // so a rejection it ends on is still reported rather than swallowed.
+      const settling = this.#routeSettledTurn(live, runtime);
+      this.#settling.add(settling);
+      void settling.finally(() => this.#settling.delete(settling));
     } else if (event.type === "turn_end") {
       // `settled` is the real end for pi; `turn_end` is kept because the other
       // adapters only emit that. Clear the manager guard only when the adapter

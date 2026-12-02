@@ -583,6 +583,10 @@ export async function writeRegistry(sessions: readonly SessionRecord[]): Promise
  */
 let registryMutation = Promise.resolve();
 
+/** Registry writes enqueued in this process. A settle compares it across its wait:
+ * a write that joined the queue while it waited has to be waited for too. */
+let registryEnqueues = 0;
+
 export function updateRegistry(
   mutate: (sessions: readonly SessionRecord[]) => readonly SessionRecord[],
 ): Promise<SessionRecord[]> {
@@ -601,7 +605,27 @@ export function updateRegistry(
     () => undefined,
     () => undefined,
   );
+  registryEnqueues += 1;
   return operation;
+}
+
+/**
+ * Resolves once no registry write is in flight and none is waiting behind
+ * another. Callers of the queue above are fire-and-forget: a settle
+ * continuation writes the unread flag and a compaction writes activity without
+ * anyone awaiting them. Shutdown has to be able to say that no write it started
+ * is still in flight — a development server restart, and a test removing the
+ * state directory, both act the moment it returns — so this waits for the
+ * queue, and waits again whenever a write joined while it waited. The queue
+ * swallows failures, so this never rejects.
+ */
+export async function settleRegistryWrites(): Promise<void> {
+  let enqueued = registryEnqueues;
+  for (;;) {
+    await registryMutation;
+    if (registryEnqueues === enqueued) return;
+    enqueued = registryEnqueues;
+  }
 }
 
 function updateRegistryState(
@@ -622,6 +646,7 @@ function updateRegistryState(
     () => undefined,
     () => undefined,
   );
+  registryEnqueues += 1;
   return operation;
 }
 
