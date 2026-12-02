@@ -1,9 +1,24 @@
 /**
- * Getting a remote ready through nothing but its connect command. Every step
- * runs `<command> sh -s` with a POSIX script on stdin, which works the same for
- * `ssh host`, `docker exec -i box` or `kubectl exec -i pod --`: no quoting
- * survives two shells, nothing is assumed about the remote login shell, and no
- * secret ever travels in argv.
+ * Getting a remote ready through nothing but its connect command, whichever shell it answers with.
+ *
+ * A POSIX remote is every step's default: `<command> sh -s` with a POSIX script on stdin, which works the same for
+ * `ssh host`, `docker exec -i box` or `kubectl exec -i pod --`: no quoting survives two shells, nothing is assumed
+ * about the remote login shell, and no secret ever travels in argv.
+ *
+ * A Windows remote answers with `powershell.exe` (PowerShell 5.1, which every Windows 11 has; PowerShell 7's `pwsh` is
+ * a later option, not probed for). Every Windows script sets `[Console]::OutputEncoding` to UTF-8 before anything else,
+ * so the `HUI_*` markers reach `runScript`'s UTF-8 decode whatever the user's code page is, then sets
+ * `$ErrorActionPreference='Stop'`, ends with an explicit `exit`, and prints the same `HUI_*` markers the POSIX scripts
+ * print, so `markers()` reads both.
+ *
+ * Which shell a remote has is detected per connection (`detectShellKind`, used by `workers.ts`) and never written down:
+ * the scripts are built for a `ShellKind` handed in, never for the platform of the machine building them.
+ *
+ * A script travels in argv while the whole command line fits Windows' 32,767-character CreateProcess limit, as
+ * `-EncodedCommand` (base64 of its UTF-16LE bytes) so no shell in front of it can quote it wrong; nothing then touches
+ * stdin, which the connect step must leave to the bridge. A script too long for that — the release install, whose
+ * bundle is megabytes — travels on stdin through `-Command -`, which has no such bound. The connect step never falls
+ * back to stdin: it either fits in argv or it is an error.
  */
 import { spawn } from "node:child_process";
 import { releaseBundle, type WorkerRelease } from "./release.ts";
@@ -11,14 +26,38 @@ import { shellQuote } from "./workers.ts";
 
 export type ConnectCommand = readonly string[];
 
+/** Which shell a remote answers with. Detected on open and kept for that connection only. */
+export type ShellKind = "posix" | "windows";
+
+/** One script handed to a remote: what to spawn, and the script on stdin (`""` when it travelled in argv). */
+export type ScriptStep = { argv: string[]; stdin: string };
+
 export class BootstrapError extends Error {
   override name = "BootstrapError";
   readonly output: string;
-  constructor(message: string, output = "") {
+  /** Why the script failed: the remote answered and refused it (`shell`), never answered it (`timeout`), or could not be
+   * spawned at all (`spawn`). Shell detection retries PowerShell after any refusal, and never after a timeout or a spawn
+   * failure: a machine that will not answer in 90 seconds will not answer PowerShell either, and a command that cannot
+   * be started cannot be started twice. */
+  readonly reason: BootstrapFailure;
+  /** The exit status of the command that refused the script, when there was one: `undefined` for a `HUI_ERROR` marker,
+   * a timeout or a spawn failure. Shell detection no longer reads it — any refusal is retried — but it reaches the row's
+   * error text and it documents which case a failure was, so it stays. */
+  readonly code?: number;
+  /** The PowerShell attempt's own failure, when shell detection already failed once on this remote: its message plus
+   * the last lines of its stderr. The error a caller gets is the POSIX one, so this is what `workers.ts` sends to Logs
+   * and what a test asserts on. */
+  readonly attempts?: string;
+  constructor(message: string, output = "", reason: BootstrapFailure = "shell", code?: number, attempts?: string) {
     super(message);
     this.output = output;
+    this.reason = reason;
+    if (code !== undefined) this.code = code;
+    if (attempts !== undefined) this.attempts = attempts;
   }
 }
+
+export type BootstrapFailure = "timeout" | "spawn" | "shell";
 
 const PRELUDE = `D="\${XDG_DATA_HOME:-$HOME/.local/share}/hui-worker"
 hui_node() {
@@ -67,6 +106,10 @@ echo "HUI_NODE=$D/node/bin/node"
 
 const UNPACK = `const fs=require("fs"),path=require("path"),zlib=require("zlib");const root=path.resolve(process.argv[1]);for(const f of JSON.parse(zlib.gunzipSync(Buffer.from(fs.readFileSync(0,"utf8"),"base64")))){const p=path.resolve(root,f.path);if(!p.startsWith(root+path.sep))throw new Error("bad path");fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,Buffer.from(f.data,"base64"),{mode:f.mode});}`;
 
+/** The same unpacking, reading the bundle from the file named in `process.argv[2]`: on Windows nothing multi-megabyte
+ * crosses a pipe whose encoding PowerShell would choose. */
+const UNPACK_FILE = `const fs=require("fs"),path=require("path"),zlib=require("zlib");const root=path.resolve(process.argv[1]);for(const f of JSON.parse(zlib.gunzipSync(Buffer.from(fs.readFileSync(process.argv[2],"utf8"),"base64")))){const p=path.resolve(root,f.path);if(!p.startsWith(root+path.sep))throw new Error("bad path");fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,Buffer.from(f.data,"base64"),{mode:f.mode});}`;
+
 /** Unpacks the release and installs its npm dependencies, atomically. */
 export function releaseInstallScript(release: WorkerRelease, node: string): string {
   const bundle = releaseBundle(release).replace(/.{1,76}/gu, "$&\n");
@@ -99,6 +142,195 @@ export function connectScript(release: WorkerRelease, node: string): string {
   return `${PRELUDE}exec ${shellQuote(node)} "$D/releases/${release.id}/${release.entry}" connect\n`;
 }
 
+/** PowerShell 5.1, as `powershell.exe`: nothing here is interactive and nothing may read the user's profile, which
+ * could change what the script sees. */
+const POWERSHELL = "powershell.exe";
+const POWERSHELL_FLAGS = ["-NoLogo", "-NoProfile", "-NonInteractive"];
+/** Windows' own limit on a command line, in UTF-16 code units. */
+export const CREATE_PROCESS_LIMIT = 32_767;
+
+/** The first statement of every Windows script: PowerShell writes a pipe as UTF-16 by default and this process decodes
+ * stdout as UTF-8, so a non-ASCII character — in a path, above all — would corrupt the `HUI_*` lines it is read by.
+ * Setting it is best effort: with no console attached, as under sshd, PowerShell raises a non-terminating
+ * `IOException` ("The handle is invalid"), which `$ErrorActionPreference='Stop'` would then turn into a failed script. */
+const WINDOWS_UTF8 = "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }\n";
+
+/** Where a Windows remote keeps HUI's data, as the first lines of every Windows script: `%LOCALAPPDATA%\hui-worker`,
+ * this user's profile as the fallback. The XDG variables a POSIX remote honours mean nothing there. */
+const WINDOWS_DATA_DIR = `$D = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'hui-worker' } elseif ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'AppData\\Local\\hui-worker' } else { $null }
+if (-not $D) { Write-Output 'HUI_ERROR=HUI could not find the local application data directory of this Windows user'; exit 1 }
+`;
+
+/** The data directory plus `Find-HuiNode`, which answers what the POSIX prelude's `hui_node` answers: a Node 24 or
+ * newer with npm beside it. On Windows npm is not a sibling of `node.exe` but `node_modules\npm\bin\npm-cli.js`. */
+const WINDOWS_PRELUDE = `${WINDOWS_DATA_DIR}function Find-HuiNode {
+  $candidates = @(Join-Path $D 'node\\node.exe')
+  $onPath = Get-Command node.exe -ErrorAction SilentlyContinue
+  if ($onPath) { $candidates += $onPath.Source }
+  $roots = @($env:ProgramFiles, $env:ProgramW6432)
+  if ($env:LOCALAPPDATA) { $roots += (Join-Path $env:LOCALAPPDATA 'Programs') }
+  foreach ($root in $roots) { if ($root) { $candidates += (Join-Path (Join-Path $root 'nodejs') 'node.exe') } }
+  foreach ($n in $candidates) {
+    if (-not $n -or -not (Test-Path -LiteralPath $n)) { continue }
+    if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $n) 'node_modules\\npm\\bin\\npm-cli.js'))) { continue }
+    # A Node older than 24 says so on stderr, which a native command raises as a terminating error under 'Stop': the
+    # exit code is the answer, so the gate runs under 'Continue' and reads only that.
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $n -e "process.exit(parseInt(process.versions.node)>=24?0:1)" *> $null } finally { $ErrorActionPreference = $saved }
+    if ($LASTEXITCODE -eq 0) { return $n }
+  }
+  return $null
+}
+`;
+
+/** A path as base64, so it is ASCII whatever characters it holds: a script that travels on stdin is decoded by a
+ * Windows console with its own code page, and one non-ASCII character in `%LOCALAPPDATA%` would arrive as something
+ * else. `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(…))` puts it back byte for byte. */
+function asciiPath(value: string): string {
+  return Buffer.from(value, "utf8").toString("base64");
+}
+
+/** A PowerShell script as `-EncodedCommand` takes it: base64 of its UTF-16LE bytes, which survives any shell in front
+ * of it unquoted and unaltered. */
+export function encodedCommand(script: string): string {
+  return Buffer.from(script, "utf16le").toString("base64");
+}
+
+export function windowsProbeScript(release: WorkerRelease): string {
+  return `${WINDOWS_UTF8}$ErrorActionPreference='Stop'
+${WINDOWS_PRELUDE}$N = Find-HuiNode
+Write-Output "HUI_NODE=$N"
+Write-Output ("HUI_OS=Windows " + $env:PROCESSOR_ARCHITECTURE)
+if (Test-Path -LiteralPath (Join-Path $D 'releases\\${release.id}\\.ready')) { Write-Output 'HUI_RELEASE=ready' } else { Write-Output 'HUI_RELEASE=missing' }
+Write-Output "HUI_DIR=$D"
+exit 0
+`;
+}
+
+/** Installs the gateway's own Node version into the HUI data directory, from nodejs.org's Windows zip. */
+export function windowsNodeInstallScript(version: string): string {
+  return `${WINDOWS_UTF8}$ErrorActionPreference='Stop'
+${WINDOWS_DATA_DIR}# A 32-bit shell on a 64-bit Windows reports x86 and hides the real one in PROCESSOR_ARCHITEW6432.
+$cpu = if ($env:PROCESSOR_ARCHITECTURE -eq 'x86' -and $env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+$arch = switch ($cpu) { 'AMD64' { 'x64' } 'ARM64' { 'arm64' } default { '' } }
+if (-not $arch) { Write-Output ("HUI_ERROR=Unsupported CPU " + $cpu); exit 1 }
+$url = 'https://nodejs.org/dist/${version}/node-${version}-win-' + $arch + '.zip'
+New-Item -ItemType Directory -Force -Path $D | Out-Null
+$tmp = Join-Path $D ('.node.' + $PID)
+Remove-Item -Recurse -Force -LiteralPath $tmp -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+# Nothing here has a console to draw a progress bar on, and a 30 MB download draws many.
+$ProgressPreference = 'SilentlyContinue'
+try {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile (Join-Path $tmp 'node.zip')
+  Expand-Archive -LiteralPath (Join-Path $tmp 'node.zip') -DestinationPath (Join-Path $tmp 'unpacked') -Force
+  $node = Join-Path $D 'node'
+  Remove-Item -Recurse -Force -LiteralPath $node -ErrorAction SilentlyContinue
+  Move-Item -LiteralPath (Join-Path (Join-Path $tmp 'unpacked') ('node-${version}-win-' + $arch)) -Destination $node
+} catch {
+  Remove-Item -Recurse -Force -LiteralPath $tmp -ErrorAction SilentlyContinue
+  Write-Output ("HUI_ERROR=Could not install Node.js ${version}: " + $_.Exception.Message)
+  exit 1
+}
+Remove-Item -Recurse -Force -LiteralPath $tmp -ErrorAction SilentlyContinue
+Write-Output ('HUI_NODE=' + (Join-Path (Join-Path $D 'node') 'node.exe'))
+exit 0
+`;
+}
+
+/** Unpacks the release and installs its npm dependencies, atomically. The bundle rides in this script as one literal,
+ * so the script is far past the CreateProcess limit and travels on stdin; npm runs as `node npm-cli.js`, never as a
+ * `.cmd` shim. */
+export function windowsReleaseInstallScript(release: WorkerRelease, node: string): string {
+  return `${WINDOWS_UTF8}$ErrorActionPreference='Stop'
+${WINDOWS_PRELUDE}$N = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${asciiPath(node)}'))
+$npm = Join-Path (Split-Path -Parent $N) 'node_modules\\npm\\bin\\npm-cli.js'
+$R = Join-Path $D 'releases\\${release.id}'
+if (Test-Path -LiteralPath (Join-Path $R '.ready')) { Write-Output 'HUI_RELEASE=ready'; exit 0 }
+$T = Join-Path $D ('releases\\.${release.id}.' + $PID)
+try {
+  Remove-Item -Recurse -Force -LiteralPath $T -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force -Path $T | Out-Null
+  [IO.File]::WriteAllText((Join-Path $T '.bundle'), '${releaseBundle(release)}')
+  & $N -e '${UNPACK_FILE}' $T (Join-Path $T '.bundle')
+  if ($LASTEXITCODE -ne 0) { throw 'The release could not be unpacked.' }
+  Remove-Item -LiteralPath (Join-Path $T '.bundle') -Force
+  Push-Location -LiteralPath $T
+  try { & $N $npm install --omit=dev --no-audit --no-fund --loglevel=error } finally { Pop-Location }
+  if ($LASTEXITCODE -ne 0) { throw 'npm install failed.' }
+  New-Item -ItemType File -Force -Path (Join-Path $T '.ready') | Out-Null
+  if (Test-Path -LiteralPath (Join-Path $R '.ready')) { Remove-Item -Recurse -Force -LiteralPath $T }
+  else {
+    if (Test-Path -LiteralPath $R) { Remove-Item -Recurse -Force -LiteralPath $R }
+    Move-Item -LiteralPath $T -Destination $R
+  }
+} catch {
+  Remove-Item -Recurse -Force -LiteralPath $T -ErrorAction SilentlyContinue
+  Write-Output ('HUI_ERROR=Could not install HUI on the remote: ' + $_.Exception.Message)
+  exit 1
+}
+# Keep the three newest releases and the one the running host was started from. An empty file is not a release name:
+# Get-Content -Raw answers $null for it, and a Trim() on $null would stop this script after the swap.
+$current = ''
+$releaseFile = Join-Path $D 'state\\release'
+if (Test-Path -LiteralPath $releaseFile) { $raw = Get-Content -LiteralPath $releaseFile -Raw; if ($raw) { $current = $raw.Trim() } }
+$releases = Join-Path $D 'releases'
+if (Test-Path -LiteralPath $releases) {
+  Get-ChildItem -LiteralPath $releases -Directory | Where-Object { $_.Name -notlike '.*' -and $_.Name -ne $current } | Sort-Object LastWriteTime -Descending | Select-Object -Skip 3 | ForEach-Object { Remove-Item -Recurse -Force -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
+}
+Write-Output 'HUI_RELEASE=ready'
+exit 0
+`;
+}
+
+/** Hands the rest of stdin to the bridge, as the POSIX `exec` does: PowerShell cannot replace itself with a child, so
+ * it waits for it and reports its exit code. Nothing here reads stdin, which is why this travels in argv. */
+export function windowsConnectScript(release: WorkerRelease, node: string): string {
+  return `${WINDOWS_UTF8}$ErrorActionPreference='Stop'
+${WINDOWS_DATA_DIR}$N = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${asciiPath(node)}'))
+& $N (Join-Path $D 'releases\\${release.id}\\${release.entry.split("/").join("\\")}') connect
+exit $LASTEXITCODE
+`;
+}
+
+function posixStep(command: ConnectCommand, script: string): ScriptStep {
+  return { argv: [...command, "sh", "-s"], stdin: script };
+}
+
+/** How a Windows script reaches the remote: `argv` travels as `-EncodedCommand` and falls back to stdin when the line is
+ * too long, `argv-only` is the connect step, whose stdin belongs to the bridge and which is therefore an error when it
+ * does not fit, and `stdin` is the release install, whose bundle is megabytes. */
+type Transfer = "argv" | "argv-only" | "stdin";
+
+function windowsStep(command: ConnectCommand, script: string, transfer: Transfer): ScriptStep {
+  const viaStdin: ScriptStep = { argv: [...command, POWERSHELL, ...POWERSHELL_FLAGS, "-Command", "-"], stdin: script };
+  if (transfer === "stdin") return viaStdin;
+  const encoded = [...command, POWERSHELL, ...POWERSHELL_FLAGS, "-EncodedCommand", encodedCommand(script)];
+  if (encoded.join(" ").length <= CREATE_PROCESS_LIMIT) return { argv: encoded, stdin: "" };
+  if (transfer === "argv-only") {
+    throw new BootstrapError(`The Windows connect command is longer than the ${CREATE_PROCESS_LIMIT} characters Windows allows, and stdin of that command carries the session bridge. Shorten the worker's connect command.`);
+  }
+  return viaStdin;
+}
+
+export function probeStep(kind: ShellKind, command: ConnectCommand, release: WorkerRelease): ScriptStep {
+  return kind === "windows" ? windowsStep(command, windowsProbeScript(release), "argv") : posixStep(command, probeScript(release));
+}
+
+export function nodeInstallStep(kind: ShellKind, command: ConnectCommand, version: string): ScriptStep {
+  return kind === "windows" ? windowsStep(command, windowsNodeInstallScript(version), "argv") : posixStep(command, nodeInstallScript(version));
+}
+
+export function releaseInstallStep(kind: ShellKind, command: ConnectCommand, release: WorkerRelease, node: string): ScriptStep {
+  return kind === "windows" ? windowsStep(command, windowsReleaseInstallScript(release, node), "stdin") : posixStep(command, releaseInstallScript(release, node));
+}
+
+export function connectStep(kind: ShellKind, command: ConnectCommand, release: WorkerRelease, node: string): ScriptStep {
+  return kind === "windows" ? windowsStep(command, windowsConnectScript(release, node), "argv-only") : posixStep(command, connectScript(release, node));
+}
+
 export function markers(output: string): Record<string, string> {
   const result: Record<string, string> = {};
   for (const line of output.split("\n")) {
@@ -108,25 +340,79 @@ export function markers(output: string): Record<string, string> {
   return result;
 }
 
-/** Runs one script to completion through the connect command. */
-export function runScript(command: ConnectCommand, script: string, timeoutMs: number): Promise<{ stdout: string; stderr: string }> {
+/** A POSIX `sh` that runs on a Windows machine — Git Bash, MSYS, Cygwin, a common sshd `DefaultShell` — reports itself
+ * here, and that machine is Windows whatever shell answered. */
+const WINDOWS_KERNEL = /^(?:MINGW|MSYS|CYGWIN)/u;
+
+export type ShellDetection = { kind: ShellKind; probe: Record<string, string> };
+
+/** Which shell a remote answers with: the POSIX probe first, as every worker was one before Windows, and PowerShell
+ * whenever that probe is refused, since a Windows machine has no `sh -s` and the status a refusal carries does not say
+ * otherwise. A Windows sshd whose `DefaultShell` is PowerShell — the setting the guide's runbook uses — reports `1` for
+ * a missing `sh`, not the `127` or `9009` a POSIX shell or cmd.exe reports, and a status set is no way to tell those
+ * apart from a connect command that ran and failed. Retrying every refusal once is what keeps such a machine
+ * connectable; the cost is one extra attempt for a connect command that fails, such as a password prompt or a `false`
+ * command, which the row's error copy does not show because the POSIX attempt's text is the one thrown.
+ *
+ * A timeout or a spawn failure reaches no second attempt: a machine that never answered will not answer PowerShell
+ * either, and the user would wait twice for the same nothing.
+ *
+ * When PowerShell fails too, the POSIX error is thrown unchanged — the row's copy stays what it was — and the PowerShell
+ * attempt rides on it as `attempts` and is handed to `report`, so a caller can record it where the POSIX row cannot
+ * carry it.
+ *
+ * `ask` is handed in so this is testable without a remote: `workers.ts` runs the probe script, and a test answers. */
+export async function detectShellKind(
+  ask: (kind: ShellKind) => Promise<Record<string, string>>,
+  report?: (attempts: string) => void,
+): Promise<ShellDetection> {
+  let posix: Record<string, string>;
+  try {
+    posix = await ask("posix");
+  } catch (error) {
+    if (!(error instanceof BootstrapError) || error.reason !== "shell") throw error;
+    try {
+      return { kind: "windows", probe: await ask("windows") };
+    } catch (windowsError) {
+      if (!(windowsError instanceof BootstrapError)) throw windowsError;
+      const attempts = windowsAttempt(windowsError);
+      report?.(attempts);
+      throw new BootstrapError(error.message, error.output, error.reason, error.code, attempts);
+    }
+  }
+  // A POSIX shell on a Windows kernel is a Windows machine, and its install steps need PowerShell: asking again here is
+  // what keeps Git Bash from being set up the Linux way.
+  if (!WINDOWS_KERNEL.test(posix["OS"] ?? "")) return { kind: "posix", probe: posix };
+  return { kind: "windows", probe: await ask("windows") };
+}
+
+/** What a failed PowerShell attempt contributed, on one line: its message and the last of its stderr, as the row would
+ * have shown them. It is the one part of a both-shells failure the thrown POSIX error does not carry. */
+function windowsAttempt(error: BootstrapError): string {
+  const stderr = error.output.trim().split("\n").map((line) => line.trim()).filter(Boolean).slice(-3).join(" ");
+  return stderr ? `${error.message} ${stderr}` : error.message;
+}
+
+/** Runs one script to completion through the connect command. A script that travelled in argv leaves stdin alone; one
+ * that did not is written to it and closed. */
+export function runScript(step: ScriptStep, timeoutMs: number): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    if (!command.length) { reject(new BootstrapError("The worker has no connect command.")); return; }
-    const child = spawn(command[0]!, [...command.slice(1), "sh", "-s"], { stdio: ["pipe", "pipe", "pipe"] });
+    if (!step.argv.length) { reject(new BootstrapError("The worker has no connect command.")); return; }
+    const child = spawn(step.argv[0]!, step.argv.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    const timer = setTimeout(() => { child.kill(); reject(new BootstrapError("The remote did not answer in time.", stderr)); }, timeoutMs);
+    const timer = setTimeout(() => { child.kill(); reject(new BootstrapError("The remote did not answer in time.", stderr, "timeout")); }, timeoutMs);
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-16_384); });
-    child.on("error", (error) => { clearTimeout(timer); reject(new BootstrapError(`Could not run ${command[0]}: ${error.message}`)); });
+    child.on("error", (error) => { clearTimeout(timer); reject(new BootstrapError(`Could not run ${step.argv[0]}: ${error.message}`, "", "spawn")); });
     child.on("close", (code) => {
       clearTimeout(timer);
       const error = markers(stdout)["ERROR"];
       if (error) reject(new BootstrapError(error, stderr));
-      else if (code !== 0) reject(new BootstrapError(`${command[0]} exited with code ${code}.`, stderr));
+      else if (code !== 0) reject(new BootstrapError(`${step.argv[0]} exited with code ${code}.`, stderr, "shell", code ?? undefined));
       else resolve({ stdout, stderr });
     });
     child.stdin.on("error", () => undefined);
-    child.stdin.end(script);
+    child.stdin.end(step.stdin);
   });
 }

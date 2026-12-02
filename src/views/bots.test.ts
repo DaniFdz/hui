@@ -4,11 +4,31 @@ import { test } from "vitest";
 import { botCallsLabel, botModelLabel, botTaggingLabel } from "./bot-settings.ts";
 import { renderBotPanel, renderBotRoster, type BotPanelProps, type BotRosterProps } from "./bots.ts";
 import type { BotView } from "../lib/bots/bots.ts";
+import { botWorkQueue, botWorkQueues, EMPTY_WORK_QUEUE } from "../lib/bots/work-queue.ts";
+import type { SessionView } from "../api/sessions.ts";
 import type { AutomationRun } from "../api/schema/automation.ts";
 import { formatTimestamp } from "./settings-automation.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const between = (source: string, start: string, end: string) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+
+/** Every `@media` block in a stylesheet, with its prelude and its own balanced body: one block may hold several rules. */
+function mediaBlocks(css: string): Array<{ prelude: string; body: string }> {
+  const blocks: Array<{ prelude: string; body: string }> = [];
+  for (const match of css.matchAll(/@media([^{]+)\{/gu)) {
+    const prelude = match[1];
+    assert.ok(prelude, "a @media block names its media");
+    let depth = 1;
+    let end = match.index + match[0].length;
+    while (end < css.length && depth > 0) {
+      if (css[end] === "{") depth += 1;
+      else if (css[end] === "}") depth -= 1;
+      end += 1;
+    }
+    blocks.push({ prelude: prelude.trim(), body: css.slice(match.index + match[0].length, end - 1) });
+  }
+  return blocks;
+}
 
 function markup(value: unknown): string {
   if (Array.isArray(value)) return value.map(markup).join("");
@@ -37,6 +57,8 @@ test("routines and overview Activity explain retries and intervention without hi
     triggers: { state: { list: { triggers: [], runs: [] } } },
     settings: { models: [], call: { defaultVoice: "sol" } },
     usage: { botId: "", error: "" },
+    work: { queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} },
+    onOpenSession: () => {},
   } as unknown as BotPanelProps;
   for (const view of ["routines", "overview"] as const) {
     const retryPage = markup(renderBotPanel({ ...props, view }));
@@ -64,11 +86,14 @@ test("the overview totals a bot's cost, its memory summaries' included, and list
     triggers: { state: { list: { triggers: [], runs: [] } } },
     settings: { models: [], call: { defaultVoice: "sol" } },
     usage: { botId: "b1", error: "", usage: { sessions: 3, costUsd: 1.254, unavailable: [], models: [{ model: "openai/mini", tokens: 90, costUsd: 0.004 }, { model: "anthropic/opus", tokens: 9, costUsd: 1.25 }] } },
+    work: { queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} },
+    onOpenSession: () => {},
   } as unknown as BotPanelProps;
   const page = markup(renderBotPanel(props));
   assert.match(page, /<summary[^>]*>.*Total.*\$1\.75/su);
   assert.match(page, /anthropic\/opus.*\$1\.25.*openai\/mini.*<\$0\.01/su);
-  assert.match(page, /Memory summaries, since HUI started.*\$0\.50/su);
+  assert.match(page, />Memory summaries<.*\$0\.50/su);
+  assert.doesNotMatch(page, /Memory summaries, since HUI started/u);
   assert.match(page, /Includes 2 subagents/);
   const remote = markup(renderBotPanel({ ...props, bot: { ...props.bot, worker: { id: "w", name: "Box" } } }));
   assert.match(remote, /cost is kept on Box/);
@@ -198,7 +223,7 @@ test("+ creates a bot at once, without a name, and opens its chat, as in Grok Bo
 
 test("a bot chat offers a call whenever GPT-Live can run, and nothing of VoiceStudio", () => {
   const home = read("./home.ts");
-  assert.match(home, /renderCallButton\(\{ botName: props\.bot\.bot\.name, inCall: props\.call\.inCall, onCall: props\.call\.onCall \}\)/u, "the phone button");
+  assert.match(home, /renderCallButton\(\{ botName: props\.bot\.bot\.name, inCall: props\.call\.inCall, onCall: props\.call\.onCall, labelled: Boolean\(props\.mobileNavLayout\) \}\)/u, "the phone button, with its word beside the glyph");
   assert.doesNotMatch(home, /renderVoiceNoteButton|renderVoiceNoteStatus|renderReadAloud|chat-read-aloud|chat-voice-btn/u, "no microphone in the composer, no Read aloud under replies");
 });
 
@@ -253,8 +278,8 @@ test("the roster's Edit opens the bot's chat with its panel on Settings, docked 
 test("the panel opens on the bot's overview, whose rows open its pages with a way back; Ctrl+Shift+, toggles Settings", () => {
   const source = read("./bots.ts");
   const overview = between(source, "function renderOverview(", "function renderPanelView(");
-  const order = ["renderProfile(props)", "renderRoutinesSummary(props)", "renderTriggersSummary(props, now)", "renderActivity(props, now)", "renderSetup(props)"].map((part) => overview.indexOf(part));
-  assert.ok(order.every((at, index) => at > (order[index - 1] ?? -1)), "who it is, what it does on its own, then how it is set up");
+  const order = ["renderProfile(props)", "renderWorkSummary(props, now)", "renderRoutinesSummary(props)", "renderTriggersSummary(props, now)", "renderActivity(props, now)", "renderSetup(props)"].map((part) => overview.indexOf(part));
+  assert.ok(order.every((found, index) => found > (order[index - 1] ?? -1)), "who it is, what it started, what it does on its own, then how it is set up");
   assert.match(between(source, "function renderPanelHeader(", "/** The panel beside the bot's chat"), /bot-panel__back" aria-label=\$\{`Back to \$\{props\.bot\.name\}`\}/u, "every page has a way back");
   assert.doesNotMatch(between(source, "/* ── side panel", "/* ── archive confirmation"), /role="tab"|SOUL\.md/iu, "no tabs or Soul editor");
 });
@@ -262,6 +287,69 @@ test("the panel opens on the bot's overview, whose rows open its pages with a wa
 test("an expanded panel keeps the chat mounted underneath, and Escape brings the chat back instead of stopping its turn", () => {
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
   assert.match(css, /\.bot-workspace--expanded > \.bot-workspace__chat \{ position: absolute; inset: 0; visibility: hidden; pointer-events: none; \}/u, "hidden, never unmounted: its stream, draft and scroll survive");
+});
+
+test("the routine's once row is sized by the panel it sits in, on every pointer", () => {
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  const rule = (selector: string) => {
+    const start = css.indexOf(`${selector} {`);
+    assert.notEqual(start, -1, selector);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  // The panel is a 344px side panel on a 1440 screen, so a viewport media query never fires for it: its pages are keyed
+  // on the panel's own container. Without that container the field runs past the card on every desktop width.
+  assert.match(rule(".bot-panel"), /container-type: inline-size/u, "the panel is the container its pages are keyed on");
+  // Measured there, the 16px field is 325.81px wide — 32.81px wider than the 293px row — and the 13px one was 270.63px,
+  // 0.03px of slack that no other face promises, so the panel's own compact type (12px) is what keeps the row inline.
+  const compactAt = css.indexOf("@container (max-width: 400px) {");
+  const minimumAt = css.indexOf("@container (max-width: 340px) {");
+  assert.ok(compactAt > 0 && minimumAt > compactAt, "the panel's width, then its minimum");
+  const compact = css.slice(compactAt, minimumAt);
+  const minimum = css.slice(minimumAt, css.indexOf(".bot-routine-form__actions {"));
+  assert.match(compact, /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input \{ font-size: var\(--control-ui-text-sm\); \}/u,
+    "the panel's own compact type: the label and the field fit the default width inline");
+  // base.css's coarse-pointer floor is `input { font-size: … !important }`, which reaches the library's own segments:
+  // without this the field is 320.22px on a tablet and runs 14.22px past the card, whatever the host says.
+  assert.match(compact, /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
+    "the segments take the panel's type on a touch screen too, where base.css forces 16px on every input");
+  // The weekday and interval selects and the interval's number field are `.settings-input` too, so without this they keep
+  // the 16px `.settings-input` type (and base.css's coarse floor) beside the 12px time field: one row at two sizes.
+  assert.match(compact, /\.bot-routine-form__when :is\(select, input\[type="number"\]\)\.settings-input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
+    "the whole schedule row reads at the panel's own type");
+  // The once row wraps at every width, not just inside the container: at 402px, where 16px type resumes, the row has
+  // 2.84px of slack left for a wider face or a longer label.
+  const wrapAt = css.search(/\.bot-routine-form__when--once \.bot-routine-form__inline \{[^}]*flex-wrap: wrap;[^}]*row-gap: 4px;/u);
+  assert.ok(wrapAt > 0 && wrapAt < compactAt, "the field wraps under its label before, and so outside, the container's rules");
+  // The panel's 320px minimum: the field takes the row under its label, and the 12px field fits that card.
+  assert.match(minimum, /\.bot-routine-form__when--once \.bot-routine-form__inline > hui-date-field \{ flex: 1 1 100%; width: 100%; \}/u);
+  // The type comes from the panel's own container. This names the media-query shape the old override took; the value
+  // ban that follows stops that too, inside a media query or out. The row's labels (`.bot-routine-form__inline`, in
+  // every cadence row) are named as well: a 16px label beside a 12px field is the same mixed row this test stops.
+  assert.doesNotMatch(css, /@media[^{]*\{[^}]*\.bot-routine-form__(?:when|inline)[^}]*font-size/u,
+    "no media query puts a different type back on the routine field or its label");
+  // Nor does any rule give the routine's fields or labels a size other than the container's compact token, inside a
+  // media query or out: a 16px floor, a 14px field or a `1rem` label beside the 12px field is the same mixed row.
+  assert.doesNotMatch(css, /\.bot-routine-form__(?:when|inline)[^{}]*\{[^}]*font-size:\s*(?!\s*var\(--control-ui-text-sm\))/u,
+    "no rule gives the routine field or its label a size other than the container's compact type");
+  // This slice is the routine form's own section, from its block to its actions, so the ban stays on the form's rules
+  // instead of widening to the rest of the sheet.
+  const routine = css.slice(css.indexOf(".bot-routine-form {"), css.indexOf(".bot-routine-form__actions {"));
+  assert.doesNotMatch(routine, /@media \(max-width: 480px\)/u, "no viewport stack inside the routine form's own section beside the container's");
+  // A touch screen leaves the pinned sheet's select and number field at the sheet's own box while the date and time
+  // hosts grow to 44px, so the row's controls take the same touch height; the block must carry the host's own media,
+  // `hover: none` included, or a coarse pointer that still hovers splits the row.
+  const touchHeights = mediaBlocks(css).filter(({ body }) => body.includes(".bot-routine-form__when :is(select, input[type=\"number\"]).settings-input"));
+  assert.equal(touchHeights.length, 1, "the row's touch height lives in one media block");
+  const touchHeight = touchHeights[0];
+  assert.ok(touchHeight);
+  assert.equal(touchHeight.prelude, "(hover: none) and (pointer: coarse)", "the host's own touch media, so a coarse pointer that still hovers keeps the sheet's box");
+  assert.match(touchHeight.body, /\.bot-routine-form__when :is\(select, input\[type="number"\]\)\.settings-input \{[^}]*min-height: max\(var\(--settings-control-height\), 44px\);[^}]*\}/u,
+    "the row's select and number field take the 44px touch height beside the time host");
+  // The phone keeps the host's 44px height, which is the whole of what a coarse pointer changes here: that rule lives in
+  // the control layer's sheet and targets the host's own native `> input`, never the host the container keys on.
+  const controls = readFileSync(new URL("../styles/ui-sdk-controls.css", import.meta.url), "utf8");
+  assert.match(controls, /@media \(hover: none\) and \(pointer: coarse\) \{[^}]*hui-date-field\.settings-input,\s+hui-time-field\.settings-input \{\s+height: max\(var\(--settings-control-height\), 44px\);/u,
+    "the touch target keeps its height, in the coarse-pointer block that holds the date and time hosts");
 });
 
 test("the Settings page uses no fixed heights that could clip it", () => {
@@ -290,16 +378,20 @@ test("the roster's + is a menu, New bot (on Local or on each worker while a work
   const source = read("./bots.ts");
   const button = between(source, "export function renderNewBotButton(", "/** The menu item for this machine");
   assert.match(button, /if \(value === IMPORT_BOT\) props\.onImport\(\);\n\s+else if \(!props\.workers\.length\) props\.onNew\(\);/u, "without workers, New bot creates it here");
-  assert.match(button, /<span class="session-menu__text">New bot<\/span><\/wa-dropdown-item>/u);
-  assert.match(button, /<div class="session-menu__separator" role="separator"><\/div>\n\s+<wa-dropdown-item value=\$\{IMPORT_BOT\} class="session-menu__item">[^\n]*<span class="session-menu__text">Import bot…<\/span>/u, "Import bot… after a separator, always");
-  assert.match(button, /<wa-dropdown class="session-menu new-bot-menu" placement="bottom-end"/u);
+  assert.match(button, /<span class="session-menu__text">New bot<\/span><\/hui-menu-item>/u);
+  assert.match(button, /<div class="session-menu__separator" role="separator"><\/div>\n\s+<hui-menu-item value=\$\{IMPORT_BOT\} class="session-menu__item">[^\n]*<span class="session-menu__text">Import bot…<\/span>/u, "Import bot… after a separator, always");
+  assert.match(button, /<hui-menu class="session-menu new-bot-menu" placement="bottom-end"/u, "the menu is HUI's overlay seam, which draws the dropdown or the library's menu");
   assert.match(button, /<button slot="trigger" type="button" aria-label="New bot" title="New bot" data-new-bot-trigger /u, "the same + opens the menu");
   assert.match(button, /props\.onCreate\(value === NEW_BOT_LOCAL \? undefined : value\);/u, "a choice creates the bot there");
-  assert.match(button, /New bot on Local<\/span><\/wa-dropdown-item>/u);
+  assert.match(button, /New bot on Local<\/span><\/hui-menu-item>/u);
   assert.match(button, /New bot on \$\{worker\.name\}\$\{worker\.state === "connected"/u, "each worker, with its state while not connected");
   assert.match(button, /props\.onOpen\?\.\(\);/u, "opening it reads the workers again");
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
   assert.match(css, /\.sidebar-recent-sessions__toolbar \.new-bot-menu \{[^}]*text-transform: none;/u, "its items are not the toolbar's small caps");
+  assert.match(button, /<hui-menu class="session-menu new-bot-menu"[^>]*@keydown=\$\{closeDropdownOnEscape\}/u, "Escape is HUI's, on the seam's own host");
+  assert.match(button, /@wa-select=\$\{\(event: CustomEvent<\{ item: \{ value: string \} \}>\) => \{\n\s+const value = event\.detail\.item\.value;/u, "a choice still arrives as the row it was drawn for");
+  assert.doesNotMatch(source, /<wa-dropdown/u, "the roster's menus are the seam's, on both paths");
+  assert.match(source, /import "\.\.\/components\/ui-sdk\/menu\.ts";/u, "and the seam is what registers them");
   const shell = read("./shell.ts");
   assert.match(shell, /\$\{botsTab \? renderNewBotButton\(\{\n\s+workers: botsTab\.workers, onNew: botsTab\.onNew, onCreate: botsTab\.onCreate,/u);
 });
@@ -335,4 +427,131 @@ test("a bot on a worker shows the machine compactly in its roster row, its chat 
   const deleting = source.slice(source.indexOf("export function renderBotDeleteDialog("));
   assert.match(deleting, /its memory and its folder\$\{bot\.worker \? ` on \$\{bot\.worker\.name\}` : ""\} \(SOUL\.md and every file in it\) go/u, "its folder on the worker");
   assert.match(deleting, /bot\.status === "disconnected" \? `; HUI is not connected to \$\{bot\.worker\.name\} now, so those go there when it reconnects` : ""/u, "and when they go while the worker is offline");
+});
+
+/* ── a bot's own work ─────────────────────────────────────────────────────── */
+
+const at = (minute: number) => `2026-11-20T09:${String(minute).padStart(2, "0")}:00.000Z`;
+const NOW = Date.parse(at(10));
+
+function startedSession(id: string, title: string, overrides: Partial<SessionView> = {}): SessionView {
+  return {
+    id, title, group: "g", cwd: "/work", displayCwd: "/work", tool: "durable", status: "idle",
+    stage: "investigation", stageOrigin: "default", createdAt: at(0), updatedAt: at(0), ...overrides,
+  } as SessionView;
+}
+
+function botView(id: string, overrides: Partial<BotView> = {}): BotView {
+  return { id, handle: id, name: id, cwd: `/bots/${id}`, sessionId: `chat-${id}`, createdAt: at(0), updatedAt: at(0), status: "idle", soul: false, unread: false, routines: 0, ...overrides } as BotView;
+}
+
+/** Only the overview's Work section is under test here; the other pages' reads and actions are not invoked. */
+function overviewProps(work: BotPanelProps["work"]): BotPanelProps {
+  return {
+    id: "bot-panel", view: "overview", width: 400, timezone: "UTC",
+    bot: { id: "b1", name: "Ada", handle: "ada", sessionId: "chat-b1", cwd: "/bots/b1", status: "idle" },
+    routines: { automation: { scheduler: { enabled: true, activeRuns: 0 }, tasks: [], runs: [] } },
+    triggers: { state: { list: { triggers: [], runs: [] } } },
+    settings: { models: [], call: { defaultVoice: "sol" } },
+    usage: { botId: "", error: "" },
+    work,
+    onOpenSession: () => {},
+  } as unknown as BotPanelProps;
+}
+
+test("the roster's row counts the sessions it has in flight and, opened, lists its chat and the work it started", () => {
+  const boss = botView("boss", { name: "Boss", status: "running", updatedAt: at(1) });
+  const quiet = botView("quiet", { name: "Quiet", updatedAt: at(2) });
+  const work = botWorkQueues(new Map([["boss", [
+    startedSession("s-wait", "Answer the review", { status: "waiting", updatedAt: at(9) }),
+    startedSession("s-run", "Ship the rail", { status: "running", updatedAt: at(8) }),
+    startedSession("s-done", "Read the old logs", { updatedAt: at(5) }),
+  ]]]));
+  const render = (expandedSessions: ReadonlySet<string>) => markup(renderBotRoster({
+    bots: [boss, quiet], query: "", showHidden: false, showArchived: false, activeBotId: "", menuFor: "", pendingId: "", now: NOW,
+    work, expandedSessions, onToggleSessions: () => {},
+  } as unknown as BotRosterProps, { navigate: () => {}, dialog: () => {} }));
+  const collapsed = render(new Set());
+  // The count is in the accessible name, and in the row's top line; a row with nothing in flight carries neither.
+  assert.match(collapsed, /aria-label=Boss, working, 2 sessions in flight/u);
+  assert.match(collapsed, /aria-label=Quiet, sleeping/u);
+  assert.doesNotMatch(collapsed, /Quiet, sleeping, .*in flight/u);
+  assert.equal(collapsed.match(/class="bot-row__inflight" data-testid="bot-row-inflight" aria-hidden="true">2</gu)?.length, 1);
+  assert.doesNotMatch(collapsed, /bot-row-children/u, "a collapsed bot lists nothing");
+  assert.match(collapsed, /class="bot-row-expander" aria-expanded=false/u);
+  assert.match(collapsed, /aria-label=Expand sessions of Boss/u);
+  assert.doesNotMatch(collapsed, /Expand sessions of Quiet/u, "a bot with nothing started has nothing to open");
+
+  // Expanded: its own chat first, then what it started in lane order, each with its own time.
+  const expanded = render(new Set(["boss"]));
+  assert.match(expanded, /class="bot-row-expander" aria-expanded=true/u);
+  assert.match(expanded, /aria-label=Collapse sessions of Boss/u);
+  assert.match(expanded, /<ul class="bot-row-children" aria-label=Sessions Boss started>/u);
+  const order = ["Chat with Boss", "Answer the review", "Ship the rail", "Read the old logs"].map((title) => expanded.indexOf(title));
+  assert.ok(order.every((found, index) => found > (order[index - 1] ?? -1)), "the chat, then Needs you, Working and Recent");
+  assert.match(expanded, /datetime=2026-11-20T09:01:00.000Z>9m<\/time>/u, "the chat's own time");
+  assert.match(expanded, /datetime=2026-11-20T09:08:00.000Z>2m<\/time>/u, "a started session's time");
+  assert.equal(expanded.match(/class="bot-row-child(?: bot-row-child--chat)?"/gu)?.length, 4, "one row for the chat and each session");
+});
+
+test("a hidden bot offers no count and no sessions, even while it started some", () => {
+  const hidden = botView("boss", { name: "Boss", hidden: true, status: "running" });
+  const page = markup(renderBotRoster({
+    bots: [hidden], query: "", showHidden: true, showArchived: false, activeBotId: "", menuFor: "", pendingId: "", now: NOW,
+    work: botWorkQueues(new Map([["boss", [startedSession("s-run", "Ship the rail", { status: "running" })]]])),
+    expandedSessions: new Set(["boss"]), onToggleSessions: () => {},
+  } as unknown as BotRosterProps, { navigate: () => {}, dialog: () => {} }));
+  assert.match(page, /data-bot-id=boss/u);
+  assert.doesNotMatch(page, /bot-row__inflight|bot-row-expander|bot-row-children/u);
+});
+
+test("the overview draws Work first among what the bot does on its own: its counts, Needs you, Working and Recent in lane order, eight rows and Show more", () => {
+  // The panel reads its own clock, so the times are built against it: ten seconds past a whole minute keeps "2m"
+  // stable for the length of the test.
+  const recent = new Date(Date.now() - 2 * 60_000 - 10_000).toISOString();
+  const sessions = [
+    startedSession("s-wait", "Answer the review", { status: "waiting", updatedAt: at(9) }),
+    startedSession("s-run", "Ship the rail", { status: "running", updatedAt: recent }),
+    ...Array.from({ length: 7 }, (_, index) => startedSession(`s-done-${index}`, `Finished ${index}`, { updatedAt: at(index) })),
+  ];
+  const props = overviewProps({ queue: botWorkQueue(sessions), expanded: false, onToggle: () => {} });
+  const page = markup(renderBotPanel(props));
+  assert.ok(page.indexOf(">Work<") < page.indexOf(">Routines<"), "Work is the first section of what the bot does");
+  assert.match(page, /class="bot-overview__counts">1 needs you · 1 working · 7 recent</u);
+  const lanes = ["Needs you", "Working", "Recent"].map((label) => page.indexOf(`>${label}</h4>`));
+  assert.ok(lanes.every((found, index) => found > (lanes[index - 1] ?? -1)), "Needs you, Working, Recent");
+  assert.equal(page.match(/class="bot-overview__row bot-work__row"/gu)?.length, 8, "eight rows across the queue");
+  assert.match(page, />Show 1 more</u);
+  assert.match(page, /aria-expanded=false/u);
+  assert.match(page, /href=\/sessions\/s-run data-work-tone=busy/u, "a live turn's dot is busy");
+  assert.match(page, /href=\/sessions\/s-wait data-work-tone=question/u, "a waiting row's dot asks for an answer");
+  assert.ok(page.includes(`datetime=${recent}>2m</time>`), "a row says how long ago it last moved");
+
+  const expanded = markup(renderBotPanel({ ...props, work: { ...props.work, expanded: true } }));
+  assert.equal(expanded.match(/class="bot-overview__row bot-work__row"/gu)?.length, 9, "Show more draws the rest in place");
+  assert.match(expanded, />Show less</u);
+  assert.match(expanded, /aria-expanded=true/u);
+});
+
+test("a bot that started nothing says so in one calm hint", () => {
+  const page = markup(renderBotPanel(overviewProps({ queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} })));
+  assert.match(page, /class="bot-panel__hint">Nothing yet\. Sessions Ada starts show here\.</u);
+  assert.doesNotMatch(page, /bot-work__lane|bot-overview__counts/u);
+});
+
+test("a Work row draws an unreachable machine in the warn tone, not the muted dot of a finished one", () => {
+  const away = startedSession("s-away", "Lost the box", { status: "disconnected", worker: { id: "w1", name: "Box" } as SessionView["worker"] });
+  const page = markup(renderBotPanel(overviewProps({ queue: botWorkQueue([away]), expanded: false, onToggle: () => {} })));
+  assert.match(page, /href=\/sessions\/s-away data-work-tone=away/u);
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  assert.match(css, /\.bot-work__link\[data-work-tone="away"\] \.bot-work__dot \{ background: var\(--warn\); \}/u, "styled beside question, error and busy");
+});
+
+test("a bot's started-session rows close the navigation drawer without taking the link over", () => {
+  const source = read("./bots.ts");
+  const children = between(source, "function botStartedSessions(", "function archivedRow(");
+  assert.match(children, /function botStartedSessions\(bot: BotView, queue: WorkQueue, now: number, drawer: RosterDrawer\)/u);
+  assert.equal(children.match(/@click=\$\{\(event: MouseEvent\) => drawer\.navigate\(event\)\}/gu)?.length, 2, "the bot's own chat and each session it started");
+  assert.doesNotMatch(children, /preventDefault/u, "the shell's delegated listener still opens the link");
+  assert.match(source, /\$\{expanded && queue \? botStartedSessions\(bot, queue, props\.now, drawer\) : nothing\}/u);
 });

@@ -7,6 +7,9 @@
 import { html, nothing } from "lit";
 import { icons } from "../lib/icons.ts";
 import { THINKING_LABELS, isThinkingLevel, PI_THINKING_LEVELS, THINKING_LEVELS, type ThinkingLevel } from "../lib/thinking.ts";
+import type { SliderChange } from "../components/ui-sdk/slider.ts";
+// Registers `<hui-slider>`, HUI's slider: the SDK's where the browser supports it, HUI's own native range below it.
+import "../components/ui-sdk/slider.ts";
 
 /** The trigger's gauge arc: a 240° dial from the lower left to the lower right. */
 const GAUGE_ARC = "M3.34 17a10 10 0 1 1 17.32 0";
@@ -36,6 +39,8 @@ export type EffortSelectorOptions = {
   /** What the accessible name names after the colon; defaults to the raw level (Thinking: low). */
   ariaValue?: string;
   fast?: { on: boolean; onSelect: (fast: boolean) => void };
+  /** Autonomous mode: the session leads its own task and reports each stop to its chief of staff. */
+  autonomy?: { on: boolean; onSelect: (on: boolean) => void };
   /** The panel is light-dismissed (Settings), or stays until its trigger closes it (composer). */
   dismissable?: boolean;
   /** Close the panel after a selection (Settings) or leave it open for another adjustment (composer). */
@@ -129,6 +134,38 @@ function closePanel(element: Element): void {
   }
 }
 
+/**
+ * What the slider announces at each step: the effort word, so a screen reader reads "Ultra" and never the index 5. It is
+ * kept per list of levels, because the library would otherwise be handed a new format on every render of the panel.
+ */
+const effortTexts = new Map<string, (at: number) => string>();
+
+/**
+ * The format the panel hands its slider. A caller with no level of its own sits on the first stop while its header says
+ * the unset state (Settings' "PI default"), so that stop must be announced with the same words: a screen reader that
+ * heard "Off" there would read a level the operator never chose.
+ */
+function effortText(levels: readonly ThinkingLevel[], unset: string | undefined): (at: number) => string {
+  const key = `${unset ?? ""}|${levels.join("/")}`;
+  const known = effortTexts.get(key);
+  if (known) return known;
+  const text = (at: number) => {
+    const index = Math.round(at);
+    if (unset !== undefined && index === 0) return unset;
+    return THINKING_LABELS[levels[index] ?? levels.at(-1) ?? "off"];
+  };
+  effortTexts.set(key, text);
+  return text;
+}
+
+/**
+ * How far Page Up and Page Down move: one level, as the native range moved on a scale this short. The library's own ten
+ * would jump from Off to Ultra on the two to six levels a model offers.
+ */
+function effortLargeStep(levels: readonly ThinkingLevel[]): number {
+  return Math.max(1, Math.round((levels.length - 1) / 10));
+}
+
 export function renderEffortSelector(options: EffortSelectorOptions) {
   const state = effortState(options.level, options.levels);
   const unset = state.unset && Boolean(options.unset);
@@ -137,9 +174,9 @@ export function renderEffortSelector(options: EffortSelectorOptions) {
   const known = (options.levels ?? []).filter(isThinkingLevel);
   const levels: readonly ThinkingLevel[] = known.length ? known : PI_THINKING_LEVELS;
   const angle = -120 + state.fraction * 240;
-  const fast = options.fast;
-  const disabled = options.disabled || (levels.length < 2 && !fast);
-  const label = `${options.label}: ${ariaValue}${fast?.on ? ", fast" : ""}`;
+  const { fast, autonomy } = options;
+  const disabled = options.disabled || (levels.length < 2 && !fast && !autonomy);
+  const label = `${options.label}: ${ariaValue}${fast?.on ? ", fast" : ""}${autonomy?.on ? ", autonomous" : ""}`;
   const setValue = (at: number, element: Element) => {
     const next = levels[at] ?? state.level;
     options.onSelect(next);
@@ -175,36 +212,37 @@ export function renderEffortSelector(options: EffortSelectorOptions) {
           <div class="chat-controls__reasoning-dots" aria-hidden="true">
             ${levels.map((_, at) => html`<span class="chat-controls__reasoning-dot" data-state=${at < state.index ? "passed" : at === state.index ? "current" : "ahead"}></span>`)}
           </div>
-          <input
-            class="chat-controls__reasoning-range ${unset ? "chat-controls__reasoning-range--unset" : ""}"
-            type="range"
+          <hui-slider
+            class=${`chat-controls__reasoning-range ${unset ? "chat-controls__reasoning-range--unset" : ""}`}
             min="0"
-            max=${String(levels.length - 1)}
+            max=${levels.length - 1}
             step="1"
-            .value=${String(state.index)}
-            style=${`--effort-fill: ${state.fraction}`}
+            largeStep=${effortLargeStep(levels)}
+            .value=${state.index}
+            .fill=${state.fraction}
             data-effort-boost=${state.boost || nothing}
-            aria-label="Thinking effort"
-            aria-valuetext=${shown}
+            label="Thinking effort"
+            .valueText=${effortText(levels, unset ? options.unset!.label : undefined)}
             ?disabled=${options.disabled}
-            @input=${(event: Event) => {
-              const input = event.currentTarget as HTMLInputElement;
-              const at = Number(input.value);
+            @hui-input=${(event: CustomEvent<SliderChange>) => {
+              // A drag paints itself: the fill, the header's word, the dots and the glow follow the thumb without waiting
+              // for the re-render the commit's selection causes.
+              const slider = event.currentTarget as HTMLElement;
+              const at = Math.round(event.detail.value);
               const next = levels[at] ?? state.level;
               const fraction = levels.length > 1 ? at / (levels.length - 1) : 0;
-              input.style.setProperty("--effort-fill", String(fraction));
-              input.setAttribute("aria-valuetext", THINKING_LABELS[next]);
-              input.dataset["effortBoost"] = next === "ultra" ? "ultra" : at === levels.length - 1 && next !== "off" ? "max" : "";
-              const panel = input.closest(".chat-controls__reasoning-panel");
-              const slider = input.closest<HTMLElement>(".chat-controls__reasoning-slider");
-              if (slider) slider.style.setProperty("--effort-fill", String(fraction));
+              slider.style.setProperty("--effort-fill", String(fraction));
+              slider.dataset["effortBoost"] = next === "ultra" ? "ultra" : at === levels.length - 1 && next !== "off" ? "max" : "";
+              const panel = slider.closest(".chat-controls__reasoning-panel");
+              const rail = slider.closest<HTMLElement>(".chat-controls__reasoning-slider");
+              if (rail) rail.style.setProperty("--effort-fill", String(fraction));
               const value = panel?.querySelector(".chat-controls__effort-value");
               if (value) value.textContent = THINKING_LABELS[next];
               const dots = panel?.querySelectorAll(".chat-controls__reasoning-dot");
               dots?.forEach((dot, index) => dot.setAttribute("data-state", index < at ? "passed" : index === at ? "current" : "ahead"));
             }}
-            @change=${(event: Event) => setValue(Number((event.currentTarget as HTMLInputElement).value), event.currentTarget as HTMLInputElement)}
-          />
+            @hui-change=${(event: CustomEvent<SliderChange>) => setValue(Math.round(event.detail.value), event.currentTarget as Element)}
+          ></hui-slider>
         </div>
         <div class="chat-controls__effort-scale" aria-hidden="true"><span>Faster</span><span>Smarter</span></div>
         ${options.unset ? html`<div class="chat-controls__effort-default">
@@ -220,6 +258,14 @@ export function renderEffortSelector(options: EffortSelectorOptions) {
           ${([[false, "Standard"], [true, "Fast"]] as const).map(([value, text]) => html`<button type="button" role="radio"
             class="chat-controls__speed-option" aria-checked=${String(fast.on === value)} ?disabled=${options.disabled}
             @click=${() => { if (fast.on !== value) fast.onSelect(value); }}>${text}</button>`)}
+        </div>
+      </div>` : nothing}
+      ${autonomy ? html`<div class="chat-controls__speed-panel">
+        <span class="chat-controls__effort-heading">Autonomy</span>
+        <div class="chat-controls__speed-options" role="radiogroup" aria-label="Autonomy">
+          ${([[false, "Supervised"], [true, "Autonomous"]] as const).map(([value, text]) => html`<button type="button" role="radio"
+            class="chat-controls__speed-option" aria-checked=${String(autonomy.on === value)} ?disabled=${options.disabled}
+            @click=${() => { if (autonomy.on !== value) autonomy.onSelect(value); }}>${text}</button>`)}
         </div>
       </div>` : nothing}
     </div>

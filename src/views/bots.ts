@@ -22,6 +22,9 @@ import type { WorkerState } from "../api/schema/workers.ts";
 import type { UsageTotals } from "../api/schema/diagnostics.ts";
 import { rosterFaceState, type BotFaceSize, type BotFaceState } from "../lib/bots/face.ts";
 import "../components/bot-face.ts";
+// The routine form's two schedule fields: HUI's controls, the SDK's once they load (src/components/ui-sdk/).
+import "../components/ui-sdk/date-field.ts";
+import "../components/ui-sdk/time-field.ts";
 import type { AutomationRun, AutomationSnapshot, AutomationTask, AutomationTaskInput } from "../api/schema/automation.ts";
 import { automationRunLabel, automationRunRecoveryDetail } from "../lib/automation-recovery.ts";
 import {
@@ -42,6 +45,8 @@ import {
   type BotPanelView,
 } from "../lib/bots/roster.ts";
 import { botRecentRuns, botRoutineRuns, botRoutines, routineFacts, routineSchedule, RoutineFormError, ROUTINE_WEEKDAYS } from "../lib/bots/routines.ts";
+import { workLanes, workQueueHeadline, workQueueRows, type WorkQueue, type WorkRow } from "../lib/bots/work-queue.ts";
+import { sessionGlyph, sessionStatusLabel } from "../lib/session/labels.ts";
 import { botToolsOffLabel } from "../lib/bots/tools.ts";
 import { describeRoutineSchedule, formatTimestamp } from "./settings-automation.ts";
 import { renderSettingsToggle } from "./settings-toggle.ts";
@@ -49,6 +54,7 @@ import { botCallsLabel, botModelLabel, botTaggingLabel, renderBotSettings, type 
 import { renderBotToolsTab, type BotToolsProps } from "./bot-tools.ts";
 import { agoLabel, renderBotTriggers, TRIGGER_RUN_LABELS, type BotTriggersProps } from "./bot-triggers.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import "../components/ui-sdk/menu.ts";
 
 loadViewAssets(() => import("../styles/bots.css"));
 
@@ -98,6 +104,11 @@ export type BotRosterProps = {
   /** Pending Hide/Unhide, archive, restore or delete, so the row cannot be acted on twice. */
   pendingId: string;
   now: number;
+  /** What each bot started, by bot id, as the panel's lanes and the badge count it; absent where no row draws work. */
+  work?: ReadonlyMap<string, WorkQueue>;
+  /** The bots whose started sessions the operator opened under their row. */
+  expandedSessions?: ReadonlySet<string>;
+  onToggleSessions: (botId: string) => void;
   onSelect: (bot: BotView) => void;
   /** Creates a bot at once on this machine (the gateway calls it "New Bot") and opens its chat. */
   onNew: () => void;
@@ -134,11 +145,17 @@ function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
   const activity = botActivity(bot, active);
   const preview = activity === "summarizing" ? "Summarizing memory…" : activity === "waiting" ? "Waiting for your answer" : botPreview(bot);
   const unread = bot.unread && !active;
+  const queue = props.work?.get(bot.id);
+  // A hidden bot is out of sight and an archived one has no row to open: neither offers the work it started.
+  const offersWork = !bot.hidden && !bot.archived;
+  const inFlight = offersWork ? queue?.inFlight ?? 0 : 0;
+  const expandable = offersWork && Boolean(queue?.rows.length);
+  const expanded = expandable && (props.expandedSessions?.has(bot.id) ?? false);
   return html`<div
     class="session-row-wrap session-row-host sidebar-recent-session bot-row ${active ? "sidebar-recent-session--active" : ""} ${unread ? "sidebar-recent-session--unread" : ""} ${bot.hidden ? "bot-row--hidden" : ""} ${props.pendingId === bot.id ? "sidebar-recent-session--moving" : ""}"
-    data-bot-id=${bot.id} data-session-row-action-count="1">
+    data-bot-id=${bot.id} data-testid="bot-row" data-session-row-action-count="1">
     <a href=${navigationPath({ kind: "bot", id: bot.id })} class="session-row sidebar-recent-session__link bot-row__link" draggable="false"
-      aria-current=${active ? "true" : "false"} aria-label=${botAccessibleName(bot, active)}
+      aria-current=${active ? "true" : "false"} aria-label=${botAccessibleName(bot, active, inFlight)}
       @click=${(event: MouseEvent) => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
@@ -149,8 +166,9 @@ function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
       <span class="bot-row__text">
         <span class="bot-row__top">
           <span class="bot-row__name sidebar-recent-session__name">${bot.name}</span>
+          ${inFlight ? html`<span class="bot-row__inflight" data-testid="bot-row-inflight" aria-hidden="true">${inFlight}</span>` : nothing}
           ${bot.memory?.failing ? html`<span class="bot-row__warning" title=${`Memory summaries are failing: ${bot.memory.failing.error}`}>${icons.alertTriangle}</span>` : nothing}
-          <time class="bot-row__time" datetime=${at ? new Date(at).toISOString() : nothing} title=${at ? new Date(at).toLocaleString() : nothing}>${compactRelativeTime(at, props.now)}</time>
+          <time class="bot-row__time" data-testid="bot-row-time" datetime=${at ? new Date(at).toISOString() : nothing} title=${at ? new Date(at).toLocaleString() : nothing}>${compactRelativeTime(at, props.now)}</time>
         </span>
         <span class="bot-row__bottom">
           ${bot.worker ? html`<span class="bot-row__tag bot-row__machine" title=${`Runs on ${bot.worker.name}`}>${icons.globe}<span>${bot.worker.name}</span></span>` : nothing}
@@ -161,7 +179,7 @@ function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
     </a>
     <span class="sidebar-recent-session__aside session-row-aside">
       <span class="session-row-actions">
-        <wa-dropdown class="session-menu" placement="bottom-end" distance="4" .open=${open} id=${rosterMenuId(bot.id)}
+        <hui-menu class="session-menu" placement="bottom-end" distance="4" .open=${open} id=${rosterMenuId(bot.id)}
           @keydown=${closeDropdownOnEscape}
           @wa-show=${(event: Event) => { labelDropdown(event); if (!open) props.onToggleMenu(bot.id); }}
           @wa-hide=${() => { if (open) props.onCloseMenu(); }}
@@ -178,16 +196,43 @@ function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
           <button slot="trigger" type="button" class="session-action session-row__menu-btn" aria-label=${`Actions for ${bot.name}`} ?disabled=${props.pendingId === bot.id}>
             <span class="session-row__more-icon" aria-hidden="true">${icons.moreHorizontal}</span>
           </button>
-          <wa-dropdown-item value="edit" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Edit bot…</span></wa-dropdown-item>
-          <wa-dropdown-item value="hide" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.eye}</span><span class="session-menu__text">${bot.hidden ? "Unhide" : "Hide"}</span></wa-dropdown-item>
-          <wa-dropdown-item value="export" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.download}</span><span class="session-menu__text">Export…</span></wa-dropdown-item>
+          <hui-menu-item value="edit" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Edit bot…</span></hui-menu-item>
+          <hui-menu-item value="hide" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.eye}</span><span class="session-menu__text">${bot.hidden ? "Unhide" : "Hide"}</span></hui-menu-item>
+          <hui-menu-item value="export" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.download}</span><span class="session-menu__text">Export…</span></hui-menu-item>
           <div class="session-menu__separator" role="separator"></div>
-          <wa-dropdown-item value="archive" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive…</span></wa-dropdown-item>
-          <wa-dropdown-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span></wa-dropdown-item>
-        </wa-dropdown>
+          <hui-menu-item value="archive" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive…</span></hui-menu-item>
+          <hui-menu-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span></hui-menu-item>
+        </hui-menu>
       </span>
     </span>
-  </div>`;
+    ${expandable ? html`<button type="button" class="bot-row-expander" aria-expanded=${String(expanded)}
+      aria-label=${`${expanded ? "Collapse" : "Expand"} sessions of ${bot.name}`} @click=${() => props.onToggleSessions(bot.id)}>
+      <span class="bot-row-expander__chevron" aria-hidden="true">${icons.chevronDown}</span></button>` : nothing}
+  </div>
+  ${expanded && queue ? botStartedSessions(bot, queue, props.now, drawer) : nothing}`;
+}
+
+/** What a bot started, outside its row so the row's hover and focus styles cannot reach it: its own chat first, then
+ * the sessions it started, each with the time it last moved. One session is listed once. A plain click closes the
+ * navigation drawer first, then the shell's delegated listener opens the link, as every in-app row does on a phone. */
+function botStartedSessions(bot: BotView, queue: WorkQueue, now: number, drawer: RosterDrawer) {
+  const at = botActivityAt(bot);
+  const seen = new Set<string>([bot.sessionId]);
+  return html`<ul class="bot-row-children" aria-label=${`Sessions ${bot.name} started`}>
+    <li><a class="bot-row-child bot-row-child--chat" href=${navigationPath({ kind: "bot", id: bot.id })} @click=${(event: MouseEvent) => drawer.navigate(event)}>
+      <span class="bot-row-child__icon" aria-hidden="true">${icons.messageSquare}</span>
+      <span class="bot-row-child__title">Chat with ${bot.name}</span>
+      <time class="bot-row-child__time" datetime=${at ? new Date(at).toISOString() : nothing}>${compactRelativeTime(at, now)}</time>
+    </a></li>
+    ${queue.rows.flatMap(({ session }) => {
+      if (seen.has(session.id)) return [];
+      seen.add(session.id);
+      return [html`<li><a class="bot-row-child" href=${navigationPath({ kind: "session", id: session.id })} @click=${(event: MouseEvent) => drawer.navigate(event)}>
+        <span class="bot-row-child__title">${session.title}</span>
+        <time class="bot-row-child__time" datetime=${session.updatedAt}>${compactRelativeTime(Date.parse(session.updatedAt), now)}</time>
+      </a></li>`];
+    })}
+  </ul>`;
 }
 
 /** An archived bot keeps its chat and memory but has no chat to open until
@@ -288,7 +333,7 @@ export type NewBotButtonProps = {
  */
 export function renderNewBotButton(props: NewBotButtonProps) {
   const busy = Boolean(props.creating);
-  return html`<wa-dropdown class="session-menu new-bot-menu" placement="bottom-end" distance="4" @keydown=${closeDropdownOnEscape}
+  return html`<hui-menu class="session-menu new-bot-menu" placement="bottom-end" distance="4" @keydown=${closeDropdownOnEscape}
     @wa-show=${(event: Event) => { labelDropdown(event); props.onOpen?.(); }}
     @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
       const value = event.detail.item.value;
@@ -298,14 +343,14 @@ export function renderNewBotButton(props: NewBotButtonProps) {
       props.closeDrawer(event);
     }}>
     <button slot="trigger" type="button" aria-label="New bot" title="New bot" data-new-bot-trigger ?disabled=${busy} aria-busy=${busy ? "true" : "false"}>${icons.plus}</button>
-    ${props.workers.length ? html`<wa-dropdown-item value=${NEW_BOT_LOCAL} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.terminal}</span><span class="session-menu__text">New bot on Local</span></wa-dropdown-item>
-    ${props.workers.map((worker) => html`<wa-dropdown-item value=${worker.id} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.globe}</span><span class="session-menu__text">New bot on ${worker.name}${worker.state === "connected"
+    ${props.workers.length ? html`<hui-menu-item value=${NEW_BOT_LOCAL} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.terminal}</span><span class="session-menu__text">New bot on Local</span></hui-menu-item>
+    ${props.workers.map((worker) => html`<hui-menu-item value=${worker.id} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.globe}</span><span class="session-menu__text">New bot on ${worker.name}${worker.state === "connected"
       ? nothing
-      : html` <span class="settings-row__muted">· ${worker.state === "error" ? "offline" : worker.state}</span>`}</span></wa-dropdown-item>`)}`
-      : html`<wa-dropdown-item value=${NEW_BOT_LOCAL} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.plus}</span><span class="session-menu__text">New bot</span></wa-dropdown-item>`}
+      : html` <span class="settings-row__muted">· ${worker.state === "error" ? "offline" : worker.state}</span>`}</span></hui-menu-item>`)}`
+      : html`<hui-menu-item value=${NEW_BOT_LOCAL} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.plus}</span><span class="session-menu__text">New bot</span></hui-menu-item>`}
     <div class="session-menu__separator" role="separator"></div>
-    <wa-dropdown-item value=${IMPORT_BOT} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.fileText}</span><span class="session-menu__text">Import bot…</span></wa-dropdown-item>
-  </wa-dropdown>`;
+    <hui-menu-item value=${IMPORT_BOT} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.fileText}</span><span class="session-menu__text">Import bot…</span></hui-menu-item>
+  </hui-menu>`;
 }
 
 /** The menu item for this machine, and Import bot…; worker ids are UUIDs, so they never collide with either. */
@@ -359,6 +404,10 @@ export type BotPanelProps = {
   /** Its width beside the chat, as the operator left it. */
   width: number;
   timezone: string;
+  /** What the bot started, in the overview's Work lanes, and whether its rows past the cap are open. */
+  work: { queue: WorkQueue; expanded: boolean; onToggle: () => void };
+  /** A Work row's session: opens its chat in the app. */
+  onOpenSession: (sessionId: string) => void;
   /** The profile's Call (the chat header's own button), while the bot can be called: an expanded panel hides the
    * chat's header. */
   call?: TemplateResult;
@@ -496,16 +545,16 @@ function renderRoutineForm(props: BotPanelProps, open: boolean) {
           </select>
         </div>
         <div class="bot-routine-form__when bot-routine-form__when--daily">
-          <label class="bot-routine-form__inline"><span>At</span><input class="settings-input" name="dailyTime" type="time" value="08:00" aria-label="Daily time" /></label>
+          <label class="bot-routine-form__inline"><span>At</span><hui-time-field class="settings-input" name="dailyTime" value="08:00" default-value="08:00" label="Daily time"></hui-time-field></label>
         </div>
         <div class="bot-routine-form__when bot-routine-form__when--weekly">
           <select class="settings-input" name="weekday" aria-label="Day of the week">
             ${ROUTINE_WEEKDAYS.map((day, index) => html`<option value=${String(index)} ?selected=${index === 1}>${day}</option>`)}
           </select>
-          <label class="bot-routine-form__inline"><span>at</span><input class="settings-input" name="weeklyTime" type="time" value="09:00" aria-label="Weekly time" /></label>
+          <label class="bot-routine-form__inline"><span>at</span><hui-time-field class="settings-input" name="weeklyTime" value="09:00" default-value="09:00" label="Weekly time"></hui-time-field></label>
         </div>
         <div class="bot-routine-form__when bot-routine-form__when--once">
-          <label class="bot-routine-form__inline"><span>On</span><input class="settings-input" name="at" type="datetime-local" aria-label="Run once at" /></label>
+          <label class="bot-routine-form__inline"><span>On</span><hui-date-field class="settings-input" name="at" granularity="minute" label="Run once at"></hui-date-field></label>
         </div>
         <p class="bot-field__hint">Times are in ${props.timezone}.</p>
       </fieldset>
@@ -546,10 +595,11 @@ function renderRoutinesView(props: BotPanelProps) {
 
 /* ── the overview ── */
 
-/** A section of the overview: its heading, and a + that opens its page on the add form. */
-function overviewHead(props: BotPanelProps, section: string, title: string, add?: { label: string; view: BotPanelView }) {
+/** A section of the overview: its heading, what it counts, and a + that opens its page on the add form. */
+function overviewHead(props: BotPanelProps, section: string, title: string, add?: { label: string; view: BotPanelView }, note?: string) {
   return html`<div class="bot-overview__head">
     <h3 class="bot-panel__heading" id=${`${props.id}-overview-${section}`}>${title}</h3>
+    ${note ? html`<span class="bot-overview__counts">${note}</span>` : nothing}
     ${add ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-overview__add" data-panel-link=${`${section}-add`}
       aria-label=${add.label} title=${add.label} @click=${() => props.onView(add.view, `${section}-add`)}>${icons.plus}</button>` : nothing}
   </div>`;
@@ -577,6 +627,53 @@ function renderProfile(props: BotPanelProps) {
       <button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-profile__edit" data-panel-link="settings-profile"
         aria-label=${`Edit ${bot.name}`} title=${`Edit (${botSettingsShortcutLabel()})`} @click=${() => props.onView("settings", "settings-profile")}>${icons.edit}</button>
     </div>
+  </section>`;
+}
+
+/** A lane's dot takes the row's attention tone from the sidebar's own status owner (`sessionGlyph`), a live turn's
+ * busy mark while it works, and the quiet tone at rest. */
+function workDotTone(row: WorkRow): string {
+  return sessionGlyph(row.session).attention?.tone ?? (row.lane === "working" ? "busy" : "rest");
+}
+
+/** A session the bot started: its status, its title and the time it last moved. A plain click opens it in the app, as a
+ * session row's does; a key, Ctrl, ⌘, Shift or middle click keeps the link's own behaviour. */
+function renderWorkRow(props: BotPanelProps, row: WorkRow, now: number) {
+  const { session } = row;
+  return html`<li class="bot-overview__row bot-work__row" data-lane=${row.lane}>
+    <a class="bot-work__link" href=${navigationPath({ kind: "session", id: session.id })} data-work-tone=${workDotTone(row)}
+      @click=${(event: MouseEvent) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        props.onOpenSession(session.id);
+      }}>
+      <span class="bot-work__dot" aria-hidden="true"></span>
+      <span class="bot-work__title">${session.title}</span>
+      <span class="sr-only">${sessionStatusLabel(session)}</span>
+      <time class="bot-work__time" datetime=${session.updatedAt}>${compactRelativeTime(Date.parse(session.updatedAt), now)}</time>
+    </a>
+  </li>`;
+}
+
+/** What the bot started, first on the overview: what needs the operator, what is being worked on, then what finished,
+ * newest first, with the rest behind Show more. Nothing started says so in one line. */
+function renderWorkSummary(props: BotPanelProps, now: number) {
+  const { queue, expanded, onToggle } = props.work;
+  const { rows, more } = workQueueRows(queue, expanded);
+  const lanes = workLanes(rows);
+  return html`<section class="bot-overview__section" aria-labelledby=${`${props.id}-overview-work`}>
+    ${overviewHead(props, "work", "Work", undefined, workQueueHeadline(queue.counts))}
+    ${lanes.length
+      ? html`${lanes.map((group) => {
+          const labelId = `${props.id}-work-${group.lane}`;
+          return html`<div class="bot-work__lane">
+            <h4 class="bot-work__lane-label" id=${labelId}>${group.label}</h4>
+            <ul class="bot-overview__list" aria-labelledby=${labelId}>${group.rows.map((row) => renderWorkRow(props, row, now))}</ul>
+          </div>`;
+        })}
+        ${more ? html`<button type="button" class="btn btn--sm btn--ghost bot-work__more" aria-expanded=${String(expanded)}
+          @click=${onToggle}>${expanded ? "Show less" : `Show ${more} more`}<span class="bot-work__chevron" aria-hidden="true">${icons.chevronDown}</span></button>` : nothing}`
+      : html`<p class="bot-panel__hint">Nothing yet. Sessions ${props.bot.name} starts show here.</p>`}
   </section>`;
 }
 
@@ -654,7 +751,7 @@ function renderCost(props: BotPanelProps) {
   const reported = usage && (usage.costUsd !== null || memory > 0);
   const rows = [
     ...(usage?.models ?? []).map(({ model, costUsd }) => ({ name: model, cost: costUsd })).toSorted((a, b) => b.cost - a.cost),
-    ...(memory > 0 ? [{ name: "Memory summaries, since HUI started", cost: memory }] : []),
+    ...(memory > 0 ? [{ name: "Memory summaries", cost: memory }] : []),
   ];
   const subagents = Math.max(0, (usage?.sessions ?? 1) - 1);
   return html`<section class="bot-overview__section" aria-labelledby=${`${props.id}-overview-cost`}>
@@ -712,6 +809,7 @@ function renderOverview(props: BotPanelProps) {
   return html`<div class="bot-overview">
     ${renderProfile(props)}
     <div class="bot-overview__does">
+      ${renderWorkSummary(props, now)}
       ${renderRoutinesSummary(props)}
       ${renderTriggersSummary(props, now)}
       ${renderActivity(props, now)}

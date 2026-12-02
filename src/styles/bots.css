@@ -1,6 +1,6 @@
-/* Bots tab (PR "Bots tab UI"): the sidebar's Agents | Bots switch, the
- * roster and the bot view with its panel (the overview and its Routines, Triggers, Tools and Settings pages; Tools'
- * and Triggers' own rules are in bot-tools.css and bot-triggers.css).
+/* Bots tab (PR "Bots tab UI"): the sidebar's Agents | Bots switch, the roster (with what each bot started in flight
+ * and, opened, the sessions it started) and the bot view with its panel (the overview, Work first, and its Routines,
+ * Triggers, Tools and Settings pages; Tools' and Triggers' own rules are in bot-tools.css and bot-triggers.css).
  * Rows, menus, inputs and dialogs reuse the shell/session/settings classes;
  * only what bots add lives here, on the shared tokens. */
 
@@ -139,9 +139,9 @@
 .bot-avatar__badge svg { width: 10px; height: 10px; stroke-width: 2.2px; }
 
 /* ── roster rows (session row anatomy, two lines) ── */
-/* The Bots tab has no navigation above its list, so the list starts right under
- * the tab row, and its header lines up with the avatars, as Show archived and
- * the archived rows do, rather than with the Agents tab's nav labels. */
+/* The Bots list follows the same navigation as Agents, and its header lines up
+ * with the avatars, as Show archived and the archived rows do, rather than
+ * with the Agents tab's nav labels. */
 .app-shell .sidebar-sessions--bots { margin-top: 4px; }
 .app-shell .sidebar-sessions--bots > .sidebar-recent-sessions__toolbar { padding-inline-start: 14px; }
 /* The + menu (New bot on Local or a worker) sits in the toolbar: its items read as menu items, not as the toolbar's
@@ -228,6 +228,80 @@
   .app-shell .bot-row .bot-row__text,
   .app-shell .bot-row:is(:hover, :focus-within) .bot-row__text { padding-inline-end: 46px; }
   .app-shell .bot-row .bot-row__time { visibility: visible; }
+}
+/* The sessions a bot has in flight, in the row's top line: a count that never widens the row, because the name gives
+ * way and the time keeps its place. */
+.app-shell .bot-row__inflight {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: color-mix(in srgb, var(--accent) 70%, var(--text-strong));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  line-height: 1.6;
+}
+/* A bot's started sessions open from its row's trailing toggle, as a subagent tree does, so the actions aside moves
+ * aside for it; the list itself is a sibling of the row, never inside its hover and focus styles. */
+.app-shell .sidebar-recent-session:has(> .bot-row-expander) > .sidebar-recent-session__aside {
+  right: calc(var(--session-tree-toggle-width, 24px) + 2px);
+}
+.app-shell .bot-row-expander {
+  display: inline-flex;
+  flex: 0 0 var(--session-tree-toggle-width, 24px);
+  align-self: stretch;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .app-shell .bot-row-expander:hover { color: var(--text); background: var(--bg-hover); }
+}
+.app-shell .bot-row-expander:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.app-shell .bot-row-expander__chevron { display: flex; }
+.app-shell .bot-row-expander svg { width: 14px; height: 14px; transition: transform 120ms ease; }
+.app-shell .bot-row-expander[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.app-shell .bot-row-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.app-shell .bot-row-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 10px 4px 26px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: calc(12px * var(--control-ui-text-scale));
+  text-decoration: none;
+}
+.app-shell .bot-row-child--chat { color: var(--text); }
+.app-shell .bot-row-child__icon { display: flex; flex: none; }
+.app-shell .bot-row-child__icon svg { width: 13px; height: 13px; }
+.app-shell .bot-row-child__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-shell .bot-row-child__time { flex: none; font-variant-numeric: tabular-nums; }
+@media (hover: hover) {
+  .app-shell .bot-row-child:hover { color: var(--text); background: var(--bg-hover); }
+}
+.app-shell .bot-row-child:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ring) 80%, transparent); }
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .bot-row-expander svg { transition: none; }
+}
+@media (pointer: coarse) {
+  .app-shell .bot-row-expander,
+  .app-shell .bot-row-child { min-height: 44px; }
 }
 .app-shell .bot-roster__empty,
 .app-shell .bot-roster__state {
@@ -506,6 +580,16 @@
 .bot-overview__section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .bot-overview__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
 .bot-overview__head .bot-panel__heading { margin: 0; }
+/* What a section counts, at the head's far end: it shrinks before it would widen the panel. */
+.bot-overview__counts {
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--control-ui-text-xs);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .bot-overview__add svg { width: 15px; height: 15px; }
 /* One card per section, its rows divided like Settings rows. */
 .bot-overview__list {
@@ -563,6 +647,42 @@
 .bot-overview__setup .bot-overview__name { flex: none; }
 .bot-overview__value { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--control-ui-text-xs); text-align: end; text-overflow: ellipsis; white-space: nowrap; }
 .bot-overview__setup > svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
+
+/* ── Work: the sessions the bot started, Needs you first ── */
+.bot-work__lane { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bot-work__lane-label { margin: 0; padding-inline-start: 2px; color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 600; }
+.bot-work__row { padding-inline-end: 0; }
+/* A session's row: its dot, its title and when it last moved, never wider than the panel. */
+.bot-work__link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px;
+  color: inherit;
+  text-decoration: none;
+}
+.bot-work__link:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ring) 80%, transparent); }
+@media (hover: hover) {
+  .bot-work__link:hover { background: color-mix(in srgb, var(--bg-hover) 70%, transparent); }
+}
+.bot-work__dot { flex: none; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--muted); }
+.bot-work__link[data-work-tone="question"] .bot-work__dot { background: var(--warn); }
+.bot-work__link[data-work-tone="error"] .bot-work__dot { background: var(--danger); }
+.bot-work__link[data-work-tone="away"] .bot-work__dot { background: var(--warn); }
+.bot-work__link[data-work-tone="busy"] .bot-work__dot { background: var(--accent); animation: bot-work-pulse 1.4s ease-in-out infinite; }
+.bot-work__title { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.bot-work__time { flex: none; color: var(--muted); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; }
+.bot-work__more { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; color: var(--muted); }
+.bot-work__more .bot-work__chevron { display: flex; }
+.bot-work__more svg { width: 14px; height: 14px; transition: transform 120ms ease; }
+.bot-work__more[aria-expanded="true"] svg { transform: rotate(180deg); }
+@keyframes bot-work-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .bot-work__link[data-work-tone="busy"] .bot-work__dot { animation: none; }
+  .bot-work__more svg { transition: none; }
+}
 
 /* ── routines ── */
 .bot-routines,
@@ -670,8 +790,51 @@
 .bot-routine-form:has(input[name="cadence"][value="weekly"]:checked) .bot-routine-form__when--weekly,
 .bot-routine-form:has(input[name="cadence"][value="once"]:checked) .bot-routine-form__when--once { display: flex; }
 .bot-routine-form__inline { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--control-ui-text-sm); }
+/* The once row's label and field wrap under each other at every width, not only inside the container: at a 402px panel,
+ * where the 16px type resumes, the row has 2.84px of slack left, and a wider face or a longer label would take it and
+ * run over the card. */
+.bot-routine-form__when--once .bot-routine-form__inline { flex-wrap: wrap; row-gap: 4px; }
 .bot-routine-form__when .settings-input { width: auto; }
 .bot-routine-form__when input[type="number"].settings-input { width: 76px; }
+/* A touch screen grows the date and time hosts to 44px (ui-sdk-controls.css, under `hover: none` and a coarse pointer),
+ * while the pinned sheet leaves the select and the number field at its own box: the schedule row's controls would stand
+ * apart in height. They take the same touch height under the host's own media; a pointer with hover, or a fine pointer,
+ * keeps the sheet's own box. */
+@media (hover: none) and (pointer: coarse) {
+  .bot-routine-form__when :is(select, input[type="number"]).settings-input { min-height: max(var(--settings-control-height), 44px); }
+}
+/* The panel is a side panel the operator drags (`.bot-panel`, 344px by default), not the window: its pages are keyed on
+ * the panel's own width, because a viewport query never fires for it on a 1440 screen. At the default text size the
+ * panel's own compact type (12px) gives the once row's field a 250.22px width, so the “On” label plus its gap plus the
+ * field are 272.56px and stay inline from a 342px panel up (its 341px content box is past the 340px breakpoint); at the
+ * default 344px panel they leave 20.44px of the 293px row unused, and the field's right edge sits 33.44px inside the
+ * card's border, 20.44px inside its padding edge. At 16px the same field was 325.81px — 32.81px wider than that row —
+ * and ran 19.81px past the card's border at the default panel, 3.81px past at 360 and 43.81px past at 320; the 390
+ * phone's 329px row kept it inside, 3.19px short of the card's padding edge, and the segments' own 16px floor made a
+ * 320.22px field that row kept 8.78px short. It is the same on every pointer, touch included: `index.html` sets
+ * `maximum-scale=1.0`, so a browser does not zoom into a smaller field. The size does not cap the operator's text
+ * scale: a larger scale widens the field and can leave the card (at 1.25 it is 0.41px past the default card's border,
+ * at 1.4 34.88px past, with the panel's body scrolling 23px sideways). */
+@container (max-width: 400px) {
+  .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input { font-size: var(--control-ui-text-sm); }
+  /* base.css's coarse-pointer floor (`input { font-size: … !important }`) would set the library's own segments instead
+   * of the host they sit in: the field grew to 320.22px, 14.22px past the default panel's 319px card, while a 390
+   * phone's 355px card keeps it. The viewport's `maximum-scale=1.0` already stops the zoom that floor guards against
+   * (as `.bot-settings` and `.pi-install-form` say), so the segments take the panel's type too, on every pointer. */
+  .bot-routine-form__when :is(hui-date-field, hui-time-field).settings-input input { font-size: var(--control-ui-text-sm) !important; }
+  /* The weekday and interval selects and the interval's number field are `.settings-input` too, so they keep
+   * `--control-ui-input-text-size` (16px, and `!important` under base.css's coarse-pointer floor) beside a 12px time
+   * field: one schedule row would read at two sizes. The Name and Prompt fields sit outside `.bot-routine-form__when`,
+   * so this rule never reaches them: the Name keeps its 16px, and the Prompt keeps the pinned sheet's own size (12px on
+   * a fine pointer, 16px on touch, `textarea.settings-input`). */
+  .bot-routine-form__when :is(select, input[type="number"]).settings-input { font-size: var(--control-ui-text-sm) !important; }
+}
+/* The panel's own minimum (320px): its card is 295px wide and leaves the once row 269px, 3.56px less than the 272.56px
+ * the label and the 12px field need on one line, so the field takes the row under its label. The 12px field fits that
+ * card, and the 340px breakpoint leaves a wider face room to grow before it has to. */
+@container (max-width: 340px) {
+  .bot-routine-form__when--once .bot-routine-form__inline > hui-date-field { flex: 1 1 100%; width: 100%; }
+}
 .bot-routine-form__actions { display: flex; justify-content: flex-end; }
 
 /* ── Settings page: rows of HUI's Settings pages, compact for the panel ── */

@@ -122,10 +122,6 @@ hui-session-multiplexer {
 .hui-embedded-session > .transcript__head.chat-pane__header { padding-left: var(--hui-pane-chrome-inset, 12px); }
 .app-shell > .content--chat:has(> hui-session-multiplexer) { gap: 0; padding: 0; }
 .chat-pane__header { container-type: inline-size; }
-.chat-pane__actions > .chat-pane__split-menu { display: none; }
-@container (max-width: 800px) {
-  .chat-pane__actions > .chat-pane__split-menu { display: inline-flex; }
-}
 /* HUI merges its mobile shell navigation into the active pane header. Keep
    that route reachable when upstream sheds desktop split-header controls. */
 .app-shell.shell--mobile-nav .chat-split-view--narrow .chat-pane__header .chat-pane__nav-toggle {
@@ -186,10 +182,12 @@ hui-session-multiplexer {
     min-width: 44px;
   }
 }
-/* Stacked install rows hold one URL field and its submit button. The reference
-   :only-child rule would push this shrink-to-fit cluster to the right edge;
-   give the field the row width and keep the button at its natural size. */
-.settings-row--stacked > .settings-row__control.pi-install-form {
+/* Stacked rows mean the control takes the row's width. The reference's
+   `.settings-row > .settings-row__control:only-child` rule pushes a
+   control-only row's cluster to the right edge at its fit-content width, because
+   an auto margin defeats the stretch; this is where the anatomy helper puts a
+   wide cluster (the theme grid, the typography preview). */
+.settings-row--stacked > .settings-row__control:only-child {
   width: 100%;
   margin-left: 0;
 }
@@ -207,6 +205,33 @@ hui-session-multiplexer {
   }
 }
 .pi-install-form > .btn {
+  flex: 0 0 auto;
+}
+/* The ntfy relay's stacked rows: the field keeps a readable width and the
+   buttons that act on it wrap instead of squeezing it to a few characters. */
+.settings-ntfy .settings-row--stacked > .settings-row__control {
+  width: 100%;
+  margin-left: 0;
+  flex-wrap: wrap;
+}
+.settings-ntfy .settings-row--stacked > .settings-row__control > .settings-input {
+  flex: 1 1 16rem;
+  width: auto;
+}
+.settings-ntfy .settings-row--stacked > .settings-row__control > .btn {
+  flex: 0 0 auto;
+}
+/* Web Push's contact address: the field keeps a readable width beside its Save. */
+.settings-push .settings-row--stacked > .settings-row__control {
+  width: 100%;
+  margin-left: 0;
+  flex-wrap: wrap;
+}
+.settings-push .settings-row--stacked > .settings-row__control > .settings-input {
+  flex: 1 1 16rem;
+  width: auto;
+}
+.settings-push .settings-row--stacked > .settings-row__control > .btn {
   flex: 0 0 auto;
 }
 /* Settings list filter: rows it hides keep their own display rules otherwise. */
@@ -306,6 +331,15 @@ hui-session-multiplexer {
     color: var(--muted);
   }
 
+  /* The shell's own 20px menu glyph, so the two headers draw one icon rather than two sizes of it. */
+  .settings-mobile-topbar__icon svg {
+    width: 20px;
+    height: 20px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8px;
+  }
+
   .settings-mobile-topbar strong {
     overflow: hidden;
     color: var(--muted);
@@ -400,6 +434,8 @@ hui-session-multiplexer {
 .jira-settings__steps a svg { width: 12px; height: 12px; }
 .jira-settings__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .jira-settings__notice { margin: 0 0 12px; color: var(--ok); font-size: 13px; }
+/* The connection form's own note: the small muted line the anatomy gives a row description, in a paragraph. */
+.jira-settings__note { margin: 0; font-size: var(--control-ui-text-sm); line-height: 1.5; color: var(--muted); }
 .jira-settings__error { margin-bottom: 12px; }
 
 /* Settings → Datadog and its Add org dialog. */
@@ -434,3 +470,14 @@ hui-session-multiplexer {
 .jira-link__key { color: var(--jira-link-color); font: 600 12px var(--mono); white-space: nowrap; }
 .jira-link__summary { overflow: hidden; color: var(--text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .jira-link__meta { grid-column: 2; color: var(--muted); font-size: 11.5px; }
+
+/* The dialog wrapper, above the SDK's overlay floor: `<hui-dialog>` draws one of two boxes and owns no box itself —
+ * the native `<dialog>` below the floor, the SDK's `<ui-dialog-content>` above it, both carrying the caller's
+ * `.hui-modal-dialog` class. `ui-dialog` is the library's `display: contents` root that owns that content. */
+hui-dialog, ui-dialog { display: contents; }
+/* The SDK's box is a top-layer popover rather than a `<dialog>`: the library's reset takes it out of the user agent's
+ * centring, so the placement `.hui-modal-dialog` expects is put back — the box hugs its content and sits in the middle of
+ * the page, as a native `dialog` does — and an unopened box stays hidden: before the entry upgrades it, and while it is
+ * closed. `::backdrop` above is the top layer's own, which a popover has too. */
+ui-dialog-content.hui-modal-dialog { position: fixed; inset: 0; margin: auto; height: fit-content; }
+ui-dialog-content.hui-modal-dialog:not([data-open]) { display: none; }

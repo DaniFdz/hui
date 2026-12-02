@@ -63,6 +63,7 @@ test("the converter handles every supported schema keyword and cross-area refere
       tag: { const: "fixed", type: "string" },
       mode: { enum: ["a", "b", null] },
       values: { type: "array", items: { anyOf: [{ type: "null" }, { $ref: "#/$defs/Other" }] } },
+      bounded: { type: "array", items: { type: "number" }, maxItems: 50 },
       labels: Type.Record(Type.String(), Type.Boolean()),
       numbers: Type.Record(Type.Number(), Type.String()),
       integers: Type.Record(Type.Integer(), Type.String()),
@@ -76,7 +77,7 @@ test("the converter handles every supported schema keyword and cross-area refere
     $defs: { Fixture: fixture, Other: { type: "boolean" } },
     "x-hui-areas": { fixture: ["Fixture"], other: ["Other"] },
   });
-  assert.equal(generated["fixture"], '/** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */\nimport type { Other } from "./other.ts";\n\nexport type Fixture = { "label": string; "size"?: number; "count"?: number; "enabled"?: boolean; "tag"?: "fixed"; "mode"?: "a" | "b" | null; "values": Array<(null) | (Other)>; "labels"?: Record<string, boolean>; "numbers"?: Record<number, string>; "integers"?: Record<number, string>; "open"?: Record<string, unknown>; "extra"?: Record<string, boolean>; };\n');
+  assert.equal(generated["fixture"], '/** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */\nimport type { Other } from "./other.ts";\n\nexport type Fixture = { "label": string; "size"?: number; "count"?: number; "enabled"?: boolean; "tag"?: "fixed"; "mode"?: "a" | "b" | null; "values": Array<(null) | (Other)>; "bounded"?: Array<number>; "labels"?: Record<string, boolean>; "numbers"?: Record<number, string>; "integers"?: Record<number, string>; "open"?: Record<string, unknown>; "extra"?: Record<string, boolean>; };\n');
   assert.equal(generated["other"], "/** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */\n\nexport type Other = boolean;\n");
   assert.throws(() => schemaType({ type: "object", properties: { name: { type: "string", minLength: 1 } } }), /Unsupported keyword #\/properties\/name\/minLength/u);
   assert.throws(() => schemaType({ type: "object", patternProperties: { "^prefix": { type: "string" } } }), /Unsupported pattern at #\/patternProperties/u);

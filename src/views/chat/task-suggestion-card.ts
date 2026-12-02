@@ -9,6 +9,7 @@ import { brandIcons } from "../../lib/brand-icons.ts";
 import { icons } from "../../lib/icons.ts";
 import { renderMarkdown } from "../../lib/markdown/markdown.ts";
 import { clampSuggestionIndex, taskSuggestionLocation, taskSuggestionPreview, type TaskSuggestion, type TaskSuggestionStartMode } from "../../lib/task-suggestions.ts";
+import "../../components/ui-sdk/menu.ts";
 
 export type TaskSuggestionCardProps = {
   suggestions: readonly TaskSuggestion[];
@@ -79,15 +80,15 @@ export function renderTaskSuggestionCard(props: TaskSuggestionCardProps) {
           <button type="button" class="task-suggestion__start task-suggestion__start--primary task-suggestion__jira" ?disabled=${busy} @click=${() => props.onCreateJira(suggestion)}>
             <span class="task-suggestion__jira-icon" aria-hidden="true">${brandIcons.jira}</span>Create Jira task
           </button>
-          <wa-dropdown class="session-menu task-suggestion__start-menu task-suggestion__file-menu" placement="top-end" distance="4" @wa-select=${(event: CustomEvent<{ item: HTMLElement }>) => {
+          <hui-menu class="session-menu task-suggestion__start-menu task-suggestion__file-menu" placement="top-end" distance="4" @wa-select=${(event: CustomEvent<{ item: HTMLElement }>) => {
             const action = event.detail.item.getAttribute("value");
             if (action === "jira") queueMicrotask(() => props.onCreateJira(suggestion));
             else if (action === "backlog") queueMicrotask(() => props.onAddToBacklog(suggestion));
           }}>
             <button slot="trigger" type="button" class="task-suggestion__start task-suggestion__jira task-suggestion__start--options" aria-label="More filing options" title="More filing options" ?disabled=${busy}>${icons.chevronDown}</button>
-            <wa-dropdown-item value="jira" class="session-menu__item"><span class="session-menu__text">Create Jira task</span></wa-dropdown-item>
-            <wa-dropdown-item value="backlog" class="session-menu__item"><span class="session-menu__text">Add to backlog</span></wa-dropdown-item>
-          </wa-dropdown>
+            <hui-menu-item value="jira" class="session-menu__item"><span class="session-menu__text">Create Jira task</span></hui-menu-item>
+            <hui-menu-item value="backlog" class="session-menu__item"><span class="session-menu__text">Add to backlog</span></hui-menu-item>
+          </hui-menu>
         </span>` : html`<button type="button" class="task-suggestion__start task-suggestion__jira task-suggestion__backlog" ?disabled=${busy} @click=${() => props.onAddToBacklog(suggestion)}>
           ${backlogIcon}Add to backlog
         </button>`}
@@ -95,16 +96,16 @@ export function renderTaskSuggestionCard(props: TaskSuggestionCardProps) {
           <button type="button" class="task-suggestion__start task-suggestion__start--primary task-suggestion__start--run" ?disabled=${busy} @click=${() => props.onStart(suggestion, "session")}>
             ${busy ? html`<span class="hui-orbit" aria-hidden="true"><i></i><i></i><i></i></span>Starting…` : html`${playIcon}Start in a new session`}
           </button>
-          <wa-dropdown class="session-menu task-suggestion__start-menu" placement="top-end" distance="4" @wa-select=${(event: CustomEvent<{ item: HTMLElement }>) => {
+          <hui-menu class="session-menu task-suggestion__start-menu" placement="top-end" distance="4" @wa-select=${(event: CustomEvent<{ item: HTMLElement }>) => {
             const mode = event.detail.item.getAttribute("value");
             // Act after Web Awesome restores trigger focus, as the pane menu does.
             if (mode === "worktree" || mode === "current" || mode === "session") queueMicrotask(() => props.onStart(suggestion, mode));
           }}>
             <button slot="trigger" type="button" class="task-suggestion__start task-suggestion__start--options" aria-label="More start options" title="More start options" ?disabled=${busy}>${icons.chevronDown}</button>
-            <wa-dropdown-item value="session" class="session-menu__item"><span class="session-menu__text">Start in a new session</span></wa-dropdown-item>
-            <wa-dropdown-item value="worktree" class="session-menu__item"><span class="session-menu__text">Start in a new worktree</span></wa-dropdown-item>
-            <wa-dropdown-item value="current" class="session-menu__item"><span class="session-menu__text">Start in this session</span></wa-dropdown-item>
-          </wa-dropdown>
+            <hui-menu-item value="session" class="session-menu__item"><span class="session-menu__text">Start in a new session</span></hui-menu-item>
+            <hui-menu-item value="worktree" class="session-menu__item"><span class="session-menu__text">Start in a new worktree</span></hui-menu-item>
+            <hui-menu-item value="current" class="session-menu__item"><span class="session-menu__text">Start in this session</span></hui-menu-item>
+          </hui-menu>
         </span>
       </div>
     </article>
