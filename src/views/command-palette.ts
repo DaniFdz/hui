@@ -1,13 +1,21 @@
 /**
- * The Cmd/Ctrl+K palette: its shortcut, the search and ranking over pages, settings pages, bots and chats, keyboard
- * movement and the dialog. It keeps no state; the open flag, query and active index belong to the app.
+ * The Cmd/Ctrl+K palette: its shortcut, the search and ranking over pages, settings pages, bots and chats, the dialog it
+ * is drawn in, and the rows it hands the palette seam. It keeps no state; the open flag, query and active index belong to
+ * the app.
+ *
+ * The rows themselves — the listbox, the options, their classes and ARIA, and the keys that move between them — are
+ * `components/ui-sdk/command.ts`'s (`<hui-command-palette>`): HUI's own markup on a browser below the UI SDK's floor, and
+ * the library's `<ui-command>` tree above it. This module keeps what the palette says and does: the categories, their
+ * headings, the ranking and its cap, each row's icon and description, and the action a chosen row dispatches.
  */
-import { html, nothing, type TemplateResult } from "lit";
+import { html, type TemplateResult } from "lit";
 
 import type { BotView } from "../lib/bots/bots.ts";
 import { icons } from "../lib/icons.ts";
 import type { HuiPage } from "../lib/pages.ts";
 import type { SessionGroup, SessionView } from "../api/sessions.ts";
+import "../components/ui-sdk/command.ts";
+import type { CommandGroupView } from "../components/ui-sdk/command.ts";
 import { SETTINGS_PAGES, type SettingsPage } from "./settings.ts";
 
 export type CommandPaletteAction =
@@ -170,74 +178,38 @@ function itemIcon(item: CommandPaletteItem): TemplateResult {
 
 export function renderCommandPalette(props: CommandPaletteProps): TemplateResult {
   if (!props.open) return html``;
-  const matches = commandPaletteItems(props.pages, props.groups, props.query, props.bots);
-  const groups = [...new Set(matches.map((item) => item.category))]
-    .map((category) => ({ category, items: matches.filter((item) => item.category === category) }));
-  const items = groups.flatMap((group) => group.items);
-  const activeIndex = items.length === 0 ? 0 : Math.min(props.activeIndex, items.length - 1);
-  const select = (item: CommandPaletteItem) => props.onSelect(item.action);
+  const items = commandPaletteItems(props.pages, props.groups, props.query, props.bots);
+  const groups: CommandGroupView[] = [...new Set(items.map((item) => item.category))].map((category) => ({
+    label: CATEGORY_LABELS[category],
+    rows: items.filter((item) => item.category === category).map((item) => ({
+      id: item.id,
+      label: item.label,
+      description: item.description,
+      icon: itemIcon(item),
+    })),
+  }));
+  const byId = new Map(items.map((item) => [item.id, item]));
   return html`<dialog
     class="command-palette-dialog"
     aria-labelledby="command-palette-label"
     @cancel=${(event: Event) => { event.preventDefault(); props.onClose(); }}
     @click=${(event: MouseEvent) => { if (event.target === event.currentTarget) props.onClose(); }}
   >
-    <div
-      class="cmd-palette"
-      @keydown=${(event: KeyboardEvent) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          props.onClose();
-          return;
-        }
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          event.preventDefault();
-          props.onActiveIndex(nextCommandPaletteIndex(activeIndex, items.length, event.key));
-          requestAnimationFrame(() => document.querySelector(".cmd-palette__item--active")?.scrollIntoView({ block: "nearest" }));
-          return;
-        }
-        if (event.key === "Enter") {
-          event.preventDefault();
-          const item = items[activeIndex];
-          if (item) select(item);
-        }
-      }}
-    >
+    <div class="cmd-palette">
       <label id="command-palette-label" class="cmd-palette__label" for="command-palette-input">Search or jump to…</label>
-      <input
-        autofocus
-        id="command-palette-input"
-        class="cmd-palette__input"
-        role="combobox"
-        aria-autocomplete="list"
-        aria-controls="command-palette-listbox"
-        aria-activedescendant=${items[activeIndex] ? `command-palette-option-${activeIndex}` : nothing}
-        aria-expanded="true"
-        placeholder="Search or jump to…"
-        .value=${props.query}
-        @input=${(event: InputEvent) => props.onQuery((event.currentTarget as HTMLInputElement).value)}
-      />
-      <div id="command-palette-listbox" class="cmd-palette__results" role="listbox" data-testid="command-palette-results">
-        ${items.length === 0 ? html`<div class="cmd-palette__empty" role="status"><span class="nav-item__icon" style="opacity:0.3;width:20px;height:20px">${icons.search}</span><span>No results</span></div>` : groups.map((group) => html`
-          <div class="cmd-palette__group-label">${CATEGORY_LABELS[group.category]}</div>
-          ${group.items.map((item) => {
-            const index = items.indexOf(item);
-            const active = index === activeIndex;
-            return html`<div
-              id=${`command-palette-option-${index}`}
-              class="cmd-palette__item ${active ? "cmd-palette__item--active" : ""}"
-              role="option"
-              aria-selected=${String(active)}
-              @click=${() => select(item)}
-              @mouseenter=${() => props.onActiveIndex(index)}
-            >
-              <span class="nav-item__icon">${itemIcon(item)}</span>
-              <span>${item.label}</span>
-              <span class="cmd-palette__item-desc">${item.description}</span>
-            </div>`;
-          })}
-        `)}
-      </div>
+      <hui-command-palette
+        .groups=${groups}
+        .activeIndex=${props.activeIndex}
+        .query=${props.query}
+        .nextIndex=${nextCommandPaletteIndex}
+        .onQuery=${props.onQuery}
+        .onActiveIndex=${props.onActiveIndex}
+        .onChoose=${(id: string) => {
+          const item = byId.get(id);
+          if (item) props.onSelect(item.action);
+        }}
+        .onClose=${props.onClose}
+      ></hui-command-palette>
       <div class="cmd-palette__footer">
         <span><kbd>↑↓</kbd> Navigate</span>
         <span><kbd>↵</kbd> Select</span>

@@ -469,3 +469,38 @@ test("a decision to keep a tab hand-rolled names the file, and the file still dr
   assert.equal(TAB_ROLE.test(withoutComments(read(TAB_OWNER))), true, "the wrapper still owns the fallback tab");
 
 });
+
+/**
+ * The command palette (`src/views/command-palette.ts` + `src/components/ui-sdk/command.ts`). The view owns what the
+ * palette says — the ranking, the cap, the categories, the headings, each row's icon and action — and the wrapper owns
+ * the listbox the rows are: HUI's own markup below the control floor, and the library's `<ui-command>` tree above it.
+ * Both write the palette's listbox and option contract, so the palette's own surface may write neither, and the wrapper
+ * must write both.
+ *
+ * The surface is derived, not listed: the file that draws the palette's box (the `<dialog>` the view keeps) or its
+ * wrapper is a palette file, so a second module that starts drawing palette rows is found by the same rule. A listbox
+ * somewhere else — the picker's fallback, the slash menu, the directory pickers, a model list — is not a palette file
+ * and is never read by it.
+ */
+const COMMAND_OWNER = "src/components/ui-sdk/command.ts";
+/** The palette's box: its dialog, which the view keeps, or the wrapper its rows go through. */
+const isPaletteFile = (source) => /\bcommand-palette-dialog\b/u.test(source) || drawsTag(source, "hui-command-palette");
+/** The contract the rows are: the two roles HUI writes below the floor, and the library's parts above it. */
+const COMMAND_ROLE = /\brole\s*=\s*["']?(?:listbox|option)(?=["'\s/>])/u;
+const COMMAND_PARTS = ["ui-command", "ui-command-input", "ui-command-list", "ui-command-item", "ui-command-group", "ui-command-group-label", "ui-command-empty"];
+
+test("the command palette draws its rows through its wrapper, never its own listbox and options", () => {
+  const drawing = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts") && name !== COMMAND_OWNER)
+    .filter(({ source }) => {
+      const code = withoutComments(source);
+      return isPaletteFile(code) && (COMMAND_ROLE.test(code) || COMMAND_PARTS.some((tag) => drawsTag(code, tag)));
+    })
+    .map(({ name }) => name);
+  assert.deepEqual(drawing, [], `draw the palette's rows with <hui-command-palette> (${COMMAND_OWNER})`);
+
+  // An empty scan is not why the list above was empty: the wrapper draws the contract, on both of its paths.
+  const wrapper = withoutComments(read(COMMAND_OWNER));
+  assert.match(wrapper, COMMAND_ROLE, `${COMMAND_OWNER} draws the palette's listbox and its options`);
+  for (const tag of COMMAND_PARTS) assert.equal(drawsTag(wrapper, tag), true, `${COMMAND_OWNER} draws <${tag}>`);
+});
