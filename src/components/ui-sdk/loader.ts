@@ -28,6 +28,7 @@ export type UiSdkEntry =
   | "select"
   | "tabs"
   | "tree"
+  | "resizable"
   | "command"
   | "dialog"
   | "drawer"
@@ -51,6 +52,7 @@ export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
   select: () => import("@ui-sdk/web/select"),
   tabs: () => import("@ui-sdk/web/tabs"),
   tree: () => import("@ui-sdk/web/tree"),
+  resizable: () => import("@ui-sdk/web/resizable"),
   command: () => import("@ui-sdk/web/command"),
   dialog: () => import("@ui-sdk/web/dialog"),
   drawer: () => import("@ui-sdk/web/drawer"),
@@ -172,6 +174,16 @@ export function loadTabs(): Promise<unknown> {
 /** Registers `<ui-tree>` and its parts: an item, its label, its indicator, its checkbox and a group of children. */
 export function loadTree(): Promise<unknown> {
   return start("tree");
+}
+
+/**
+ * Registers `<ui-resizable>` and its parts: a panel and the handle that moves the split.
+ *
+ * The divider wrapper asks `supportsUiSdkResizable()` before calling this, because the group measures its panels and reads
+ * pointer types; the loader's own floor stays the one every control entry shares.
+ */
+export function loadResizable(): Promise<unknown> {
+  return start("resizable");
 }
 
 /**

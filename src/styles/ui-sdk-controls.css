@@ -731,6 +731,198 @@ ui-tree:focus-visible {
 
 }
 
+/*
+ * The split divider (`components/ui-sdk/resizable.ts`): the library's group is a proxy laid over the two panes HUI's
+ * layout actually draws. The group spans the pair — its own `display: flex` direction and the panels' flex bases are the
+ * library's — and it and its panels draw nothing, so they are hidden outright: `visibility: hidden` keeps their boxes for
+ * `getBoundingClientRect` and `ResizeObserver`, which is how the library measures and drags, while nothing but the handle
+ * is a hit target — not even for a node lookup that ignores `pointer-events`, which is how a browser tool finds what it is
+ * about to press. The handle is what the group owns: the divider's old six pixels plus the four either side that the
+ * fallback's `:host::before` hit band gave it, fourteen in all, on every pointer. The library adds five pixels to a
+ * handle it was pressed inside for a finger or a pen, so a row divider's handle stops short of a column divider by the
+ * fifteen pixels `session-multiplexer.ts` writes on the host, eleven clear of the column handle's own edge.
+ */
+hui-resizable-divider {
+  display: block;
+}
+
+/* The wrapper's own six pixels are not the divider once the group is drawn: the handle inside it is, and the wrapper is
+ * laid over its neighbours — a row divider after the first column overlaps the column divider before it, whose handle
+ * reaches four pixels into that column. A press on those pixels belongs to the column, never to a box that starts
+ * nothing. Below the floor HUI's own divider fills this host and keeps its own events. */
+hui-resizable-divider:has(> ui-resizable) {
+  pointer-events: none;
+}
+
+hui-resizable-divider > ui-resizable,
+hui-resizable-divider > ui-resizable > ui-resizable-panel {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* `--hui-divider-before` is the before pane's share and `--hui-divider-extent` both panes together, in pixels, written
+ * on the host by the wrapper. The group is placed so that it spans those two tracks: its left edge is the before pane's
+ * first pixel and its width the room both panes have, so the handle — four pixels into each pane, either side of the
+ * divider — covers the divider's own six pixels. `ratio` is the share the tracks really show
+ * (`lib/session/pane-geometry.ts`), so the pair sits under the group at any split, with no part of the workspace's own
+ * scroll range. */
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] {
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--hui-divider-before, 0px));
+  width: var(--hui-divider-extent, 0px);
+  height: 100%;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] {
+  position: absolute;
+  left: 0;
+  top: calc(-1 * var(--hui-divider-before, 0px));
+  height: var(--hui-divider-extent, 0px);
+  width: 100%;
+}
+
+/* The one part of the group the page draws and the one part it hits, so it takes its visibility back from the root. */
+hui-resizable-divider ui-resizable-handle {
+  position: absolute;
+  visibility: visible;
+  pointer-events: auto;
+  cursor: col-resize;
+}
+
+hui-resizable-divider ui-resizable-handle:focus {
+  outline: none;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle {
+  top: 0;
+  left: calc(var(--hui-divider-before, 0px) - 4px);
+  width: 14px;
+  height: 100%;
+}
+
+/* A row divider's handle stops short of a column divider at either end by the insets `session-multiplexer.ts` writes on
+ * the host, so the column's own band owns the crossing for every pointer; its line still spans the column through the
+ * pseudo-element below. */
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle {
+  top: calc(var(--hui-divider-before, 0px) - 4px);
+  left: var(--hui-divider-inset-start, 0px);
+  height: 14px;
+  width: calc(100% - var(--hui-divider-inset-start, 0px) - var(--hui-divider-inset-end, 0px));
+  cursor: row-resize;
+}
+
+/* The line the fallback drew on its host: one pixel at rest, two while hovered, dragged or focused, in the theme's own
+ * divider colours and their fallbacks. */
+hui-resizable-divider ui-resizable-handle::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  background: var(--resize-handle-rest-color, var(--border, #1e2028));
+  transition:
+    background 150ms ease-out,
+    width 150ms ease-out,
+    height 150ms ease-out;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle::after {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle::after {
+  top: 50%;
+  left: calc(-1 * var(--hui-divider-inset-start, 0px));
+  right: calc(-1 * var(--hui-divider-inset-end, 0px));
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+hui-resizable-divider ui-resizable-handle:hover::after,
+hui-resizable-divider ui-resizable-handle[data-hovering]::after,
+hui-resizable-divider ui-resizable-handle[data-dragging]::after,
+hui-resizable-divider ui-resizable-handle:focus-visible::after {
+  background: var(--resize-handle-active-color, currentColor);
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle:hover::after,
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle[data-hovering]::after,
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle[data-dragging]::after,
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle:focus-visible::after {
+  width: 2px;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle:hover::after,
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle[data-hovering]::after,
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle[data-dragging]::after,
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle:focus-visible::after {
+  height: 2px;
+}
+
+/* The focus ring the fallback drew around its six pixels, on the same six pixels inside the fourteen: two pixels of
+ * accent, two pixels clear. The row's ring spans the full line, insets included, because the line does. */
+hui-resizable-divider ui-resizable-handle::before {
+  content: none;
+  position: absolute;
+  pointer-events: none;
+}
+
+hui-resizable-divider ui-resizable-handle:focus-visible::before {
+  content: "";
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle:focus-visible::before {
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 6px;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle:focus-visible::before {
+  top: 4px;
+  height: 6px;
+  left: calc(-1 * var(--hui-divider-inset-start, 0px));
+  right: calc(-1 * var(--hui-divider-inset-end, 0px));
+}
+
+/* The command palette's seam (`components/ui-sdk/command.ts`): the host is the block the palette's field and rows sit
+ * in, exactly as the field and the list did when `views/command-palette.ts` drew them itself. The library's field wrapper
+ * takes no box of its own either, so the field fills the palette's width before and after the elements upgrade — above
+ * the entry's download, `ui-command-input` is an unknown tag and would otherwise wrap the field in an inline box. */
+hui-command-palette,
+ui-command-list,
+ui-command-group {
+  display: block;
+}
+
+ui-command-input {
+  display: contents;
+}
+
+/* The row the keys or the pointer are on. Below the floor, and in the SDK path until the entry's parts are registered,
+ * the seam marks it with the palette's own `.cmd-palette__item--active` (styles/openclaw-reference/components.css); once
+ * the library's rows are live it marks the row itself with `data-highlighted`, which the pinned sheet never selects, so
+ * the same fill is drawn here. There is one marker at a time: the seam stops writing its class when the library takes the
+ * rows, so the two cannot disagree for a frame. */
+hui-command-palette ui-command-item[data-highlighted] {
+  background: var(--bg-hover);
+}
+
+/* The library moves the empty part's text out while rows match instead of hiding the part, so the part stays in the flow
+ * with nothing to say — and its padding would leave a band above the rows. It marks itself `data-empty` while it is
+ * empty, but only once its parts are registered, which is after the entry's download: before that, a cold palette with
+ * no matches would show a blank gap where `No results` belongs. So the seam writes its own marker, `data-hui-empty`,
+ * whenever the palette has no rows, and the part is hidden only while neither marker is there — the library's own rule
+ * for the same part in `select-picker.ts`, widened by the marker HUI can write before the entry lands. */
+hui-command-palette ui-command-empty:not([data-empty]):not([data-hui-empty]) {
+  display: none;
+}
+
 /* The hover card seam (src/components/ui-sdk/hover-card.ts), above the overlay floor: HUI's card — a pull request's, a
  * Jira work item's, a GitHub embed's, a tooltip's — is drawn inside the library's `ui-hover-card-content`, a popover in the
  * top layer. The library clears the browser's popover box off that content itself, in its own `@layer ui-sdk` reset for
@@ -781,37 +973,4 @@ ui-hover-card-content > .pr-hovercard {
 ui-hover-card-content > .hui-tooltip {
   max-height: var(--hui-hovercard-available-height, calc(100vh - 24px));
   overflow: auto;
-}
-
-/* The command palette's seam (`components/ui-sdk/command.ts`): the host is the block the palette's field and rows sit
- * in, exactly as the field and the list did when `views/command-palette.ts` drew them itself. The library's field wrapper
- * takes no box of its own either, so the field fills the palette's width before and after the elements upgrade — above
- * the entry's download, `ui-command-input` is an unknown tag and would otherwise wrap the field in an inline box. */
-hui-command-palette,
-ui-command-list,
-ui-command-group {
-  display: block;
-}
-
-ui-command-input {
-  display: contents;
-}
-
-/* The row the keys or the pointer are on. Below the floor, and in the SDK path until the entry's parts are registered,
- * the seam marks it with the palette's own `.cmd-palette__item--active` (styles/openclaw-reference/components.css); once
- * the library's rows are live it marks the row itself with `data-highlighted`, which the pinned sheet never selects, so
- * the same fill is drawn here. There is one marker at a time: the seam stops writing its class when the library takes the
- * rows, so the two cannot disagree for a frame. */
-hui-command-palette ui-command-item[data-highlighted] {
-  background: var(--bg-hover);
-}
-
-/* The library moves the empty part's text out while rows match instead of hiding the part, so the part stays in the flow
- * with nothing to say — and its padding would leave a band above the rows. It marks itself `data-empty` while it is
- * empty, but only once its parts are registered, which is after the entry's download: before that, a cold palette with
- * no matches would show a blank gap where `No results` belongs. So the seam writes its own marker, `data-hui-empty`,
- * whenever the palette has no rows, and the part is hidden only while neither marker is there — the library's own rule
- * for the same part in `select-picker.ts`, widened by the marker HUI can write before the entry lands. */
-hui-command-palette ui-command-empty:not([data-empty]):not([data-hui-empty]) {
-  display: none;
 }

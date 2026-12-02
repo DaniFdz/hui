@@ -1,14 +1,17 @@
 /**
  * Keeps native browser controls out of the pages HUI draws with its own control layer, and the UI SDK out of the boot
  * path: no page draws a native date, time, colour or range input itself, no file under `src/` imports the library
- * statically, and nothing imports the library's stylesheet — in a module or in a stylesheet. One module portals a hover
- * card into the top layer, so every preview card is drawn on one surface.
+ * statically, and nothing imports the library's stylesheet — in a module or in a stylesheet.
  *
  * The patterns are semantic, not formatting: they forbid the attribute value a native control needs (`type=date`,
  * `type = 'date'`, `type="date"`) and the import form that puts the library in a chunk the first paint waits for,
  * whatever whitespace or quoting a file happens to use. A call site is proven by the tag it draws, never by a comment
  * that mentions it, and the Settings layout helper — which writes `type="${args.type}"` and draws no literal — is proven
  * by the wrapper each of its branches returns directly, and by the types it declares it accepts.
+ *
+ * It also keeps each surface the library draws in one seam: an overlay, a tab strip, the sidebar tree, the command
+ * palette and the split divider are drawn by `src/components/ui-sdk/` and by the surface that owns them, never
+ * hand-rolled beside them.
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -358,11 +361,11 @@ test("every decision to keep a native select or a hand-rolled listbox names why,
 });
 
 /**
- * The overlay surfaces (`src/components/ui-sdk/{dialog,drawer,hover-card,menu,popover,tooltip}.ts`) are the only place HUI
- * draws an overlay: a view draws its own markup and lets the seam put the box under it. Two halves prove that. The first
- * is a ban: the Web Awesome overlay markup a page used to write for itself is drawn by the seam alone, and a page that
- * reaches for it again fails here instead of quietly keeping a second overlay path alive. The second is the support side:
- * the library's own parts are the seam's vocabulary, never a view's.
+ * The overlay surfaces (`src/components/ui-sdk/{dialog,drawer,menu,popover,tooltip}.ts`) are the only place HUI draws an
+ * overlay: a view draws its own markup and lets the seam put the box under it. Two halves prove that. The first is a ban:
+ * the Web Awesome overlay markup a page used to write for itself is drawn by the seam alone, and a page that reaches for
+ * it again fails here instead of quietly keeping a second overlay path alive. The second is the support side: the
+ * library's own parts are the seam's vocabulary, never a view's.
  */
 const OVERLAY_SEAM = "src/components/ui-sdk/";
 /** The library's parts: only the seam that hands children to them names them. */
@@ -472,6 +475,126 @@ test("a decision to keep a tab hand-rolled names the file, and the file still dr
 });
 
 /**
+ * The split divider, the library's fifth behaviour. The split workspace draws its dividers in one place — the
+ * `<hui-resizable-divider>` wrapper — and its fallback is HUI's own `<resizable-divider>`, which nothing outside that
+ * wrapper draws or imports: a second call site would put a divider outside the seam and outside the floor check that
+ * keeps the library off a page below it. The library's own parts are the seam's vocabulary, never a view's. The other
+ * separators HUI draws are not this control: the Work pane's resizer, the Files and Diff panel resizers, the bot panel's
+ * and the sidebar's draw their own and stay on HUI.
+ */
+const RESIZABLE_SEAM = "src/components/ui-sdk/resizable.ts";
+const SDK_RESIZABLE_TAGS = ["ui-resizable", "ui-resizable-panel", "ui-resizable-handle"];
+/** A module's static import of a file, whatever path leads to it: the one edge that puts it in the boot graph. */
+const importsFile = (file) => new RegExp(`(?:^|[\\s;])(?:import|export)\\s*(?:[^;]*?\\bfrom\\s*)?["'\`][^"'\`]*${file}["'\`]`, "mu");
+
+test("the library's resizable parts are drawn by the divider wrapper alone", () => {
+  assert.ok(existsSync(new URL(RESIZABLE_SEAM, root)), `${RESIZABLE_SEAM} draws the library's resizable parts`);
+  const problems = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts") && name !== RESIZABLE_SEAM)
+    .flatMap(({ name, source }) => SDK_RESIZABLE_TAGS.filter((tag) => drawsTag(source, tag)).map((tag) => `${name} draws <${tag}>`));
+  assert.deepEqual(problems, [], `draw a divider with <hui-resizable-divider> (${RESIZABLE_SEAM})`);
+  // An empty scan would agree with everything: the wrapper does draw every part.
+  for (const tag of SDK_RESIZABLE_TAGS) assert.equal(drawsTag(read(RESIZABLE_SEAM), tag), true, `${RESIZABLE_SEAM} draws <${tag}>`);
+});
+
+test("the split divider is drawn by its wrapper, and HUI's own divider is only that wrapper's fallback", () => {
+  // The drawn surface first, so a surface that still reaches for the fallback fails here by name.
+  const multiplexer = read("src/components/session-multiplexer.ts");
+  assert.equal(drawsTag(multiplexer, "hui-resizable-divider"), true, "the split workspace draws its dividers with <hui-resizable-divider>");
+  assert.ok(existsSync(new URL(RESIZABLE_SEAM, root)), `${RESIZABLE_SEAM} is the split divider's seam`);
+  // Neither the fallback's tag nor its module goes anywhere else, whatever module would draw or import it.
+  const drawn = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts") && name !== RESIZABLE_SEAM)
+    .filter(({ source }) => drawsTag(source, "resizable-divider"))
+    .map(({ name }) => name);
+  assert.deepEqual(drawn, [], "draw a divider with <hui-resizable-divider> (src/components/ui-sdk/resizable.ts)");
+  const importers = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => importsFile("resizable-divider\\.ts").test(withoutComments(source)))
+    .map(({ name }) => name);
+  assert.deepEqual(importers, [RESIZABLE_SEAM], "HUI's own divider is imported by the wrapper that keeps it as its fallback");
+});
+
+/**
+ * The command palette (`src/views/command-palette.ts` + `src/components/ui-sdk/command.ts`), the library's fourth
+ * behaviour. The view owns what the palette says — the ranking, the cap, the categories, the headings, each row's icon
+ * and action — and the wrapper owns the listbox the rows are: HUI's own markup below the control floor, and the library's
+ * `<ui-command>` tree above it. Both write the palette's listbox and option contract, so the palette's own surface may
+ * write neither, and the wrapper must write both.
+ *
+ * The surface is derived, not listed: the file that draws the palette's box (the `<dialog>` the view keeps) or its
+ * wrapper is a palette file, so a second module that starts drawing palette rows is found by the same rule. A query for
+ * the box — `querySelector(".command-palette-dialog")`, which the app does to open and close the dialog — names it
+ * without drawing it, so `src/hui-app.ts` is not a palette file. A listbox somewhere else — the picker's fallback, the
+ * slash menu, the directory pickers, a model list — is not a palette file and is never read by it.
+ */
+const COMMAND_OWNER = "src/components/ui-sdk/command.ts";
+/** Every class attribute's value, however it is written: a quoted string, a template, or a binding. */
+const classValues = (source) => [...source.matchAll(/\bclass\s*=\s*(?:"([^"]*)"|`([^`]*)`|\$\{([^}]*)\})/gu)]
+  .map((match) => match[1] ?? match[2] ?? match[3] ?? "");
+/** The palette's box: the class the view draws on its `<dialog>`, or the wrapper its rows go through. */
+const isPaletteFile = (source) => classValues(source).some((value) => value.includes("command-palette-dialog"))
+  || drawsTag(source, "hui-command-palette");
+/**
+ * The contract the rows are: the two roles HUI writes below the floor, and the ARIA a hand-rolled row needs in their
+ * place, in every form a file writes an attribute — the authored value (`role="listbox"`, `aria-selected="true"`), a
+ * bound one (`role=${this.role}`), or `setAttribute("role", "option")`. A palette file that wrote any of them would own
+ * a second listbox however it spelled it.
+ */
+const commandRole = new RegExp(
+  String.raw`\brole\s*=\s*(?:["'\x60]?(?:listbox|option)(?=["'\x60\s/>])|\$\{)`
+  + String.raw`|\bsetAttribute\(\s*["'\x60]role["'\x60]\s*,\s*(?:["'\x60](?:listbox|option)(?=["'\x60])|\$\{)`,
+  "u",
+);
+const commandSelection = new RegExp(
+  String.raw`\baria-selected\s*=\s*|\baria-activedescendant\s*=\s*`
+  + String.raw`|\bsetAttribute\(\s*["'\x60]aria-(?:selected|activedescendant)["'\x60]`,
+  "u",
+);
+const COMMAND_PARTS = ["ui-command", "ui-command-input", "ui-command-list", "ui-command-item", "ui-command-group", "ui-command-group-label", "ui-command-empty"];
+
+test("the command palette draws its rows through its wrapper, never its own listbox and options", () => {
+  // A file is a palette file because it draws the box or the wrapper, not because it names them: the app queries the
+  // dialog's class to open and close it, and drawing no rows is exactly what it is allowed to do.
+  assert.equal(isPaletteFile(withoutComments(read("src/views/command-palette.ts"))), true, "the view draws the palette's box");
+  // Read from the scan this file already made, never opened as text here: a test does not re-read the app's source.
+  const app = SOURCES.find(({ name }) => name === "src/hui-app.ts");
+  assert.ok(app, "the app is one of the sources this file scans");
+  assert.equal(isPaletteFile(withoutComments(app.source)), false, "the app queries the palette's dialog; it draws none of it");
+
+  const drawing = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts") && name !== COMMAND_OWNER)
+    .filter(({ source }) => {
+      const code = withoutComments(source);
+      return isPaletteFile(code) && (commandRole.test(code) || commandSelection.test(code) || COMMAND_PARTS.some((tag) => drawsTag(code, tag)));
+    })
+    .map(({ name }) => name);
+  assert.deepEqual(drawing, [], `draw the palette's rows with <hui-command-palette> (${COMMAND_OWNER})`);
+
+  // An empty scan is not why the list above was empty: the wrapper draws the contract, on both of its paths.
+  const wrapper = withoutComments(read(COMMAND_OWNER));
+  assert.match(wrapper, commandRole, `${COMMAND_OWNER} draws the palette's listbox and its options`);
+  assert.match(wrapper, commandSelection, `${COMMAND_OWNER} marks the option the field points at`);
+  for (const tag of COMMAND_PARTS) assert.equal(drawsTag(wrapper, tag), true, `${COMMAND_OWNER} draws <${tag}>`);
+});
+
+test("the palette's listbox rule reads every form a hand-rolled listbox is written in", () => {
+  // The rule is proven on the shapes it exists for, so a palette file cannot hand-roll a listbox by spelling it
+  // differently: the authored attribute, a bound one, or a script writing it.
+  const roles = [`role="listbox"`, "role='option'", "role=`option`", "role=${this.role}", `setAttribute("role", "listbox")`, "setAttribute('role', 'option')"];
+  for (const form of roles) assert.equal(commandRole.test(form), true, `${form} draws a listbox or an option`);
+  assert.equal(commandRole.test(`setAttribute("role", "dialog")`), false, "another role is not the palette's listbox");
+
+  const selections = ["aria-selected=", "aria-selected=${String(highlighted)}", 'aria-activedescendant=${id}', `setAttribute("aria-selected", "true")`];
+  for (const form of selections) assert.equal(commandSelection.test(form), true, `${form} marks a row the listbox owns`);
+
+  // The box is a class the palette draws, never a query: the app opens the dialog without owning any of it.
+  assert.equal(isPaletteFile(`html\`<dialog class="command-palette-dialog">\``), true);
+  assert.equal(isPaletteFile(`html\`<hui-command-palette></hui-command-palette>\``), true);
+  assert.equal(isPaletteFile(`this.renderRoot.querySelector?.(".command-palette-dialog")`), false);
+});
+
+/**
  * One hover card surface (`src/components/ui-sdk/hover-card.ts`): below the overlay floor HUI's own card, portaled into the
  * top layer with `promoteToPopoverTopLayer()`, and above it the library's `ui-hover-card`. Promoting an element is the
  * signal a card was hand-rolled — the badge cards each promoted their own before the seam existed — so outside the
@@ -515,79 +638,4 @@ test("the card seam and the pinned runtime's own portal still promote their card
   }
   const files = CARD_PORTAL_BY_DECISION.map((decision) => decision.file);
   assert.equal(new Set(files).size, files.length, "one entry per file, so a reader sees every exception at once");
-});
-
-/**
- * The command palette (`src/views/command-palette.ts` + `src/components/ui-sdk/command.ts`). The view owns what the
- * palette says — the ranking, the cap, the categories, the headings, each row's icon and action — and the wrapper owns
- * the listbox the rows are: HUI's own markup below the control floor, and the library's `<ui-command>` tree above it.
- * Both write the palette's listbox and option contract, so the palette's own surface may write neither, and the wrapper
- * must write both.
- *
- * The surface is derived, not listed: the file that draws the palette's box (the `<dialog>` the view keeps) or its
- * wrapper is a palette file, so a second module that starts drawing palette rows is found by the same rule. A query for
- * the box — `querySelector(".command-palette-dialog")`, which the app does to open and close the dialog — names it
- * without drawing it, so `src/hui-app.ts` is not a palette file. A listbox somewhere else — the picker's fallback, the
- * slash menu, the directory pickers, a model list — is not a palette file and is never read by it.
- */
-const COMMAND_OWNER = "src/components/ui-sdk/command.ts";
-/** Every class attribute's value, however it is written: a quoted string, a template, or a binding. */
-const classValues = (source) => [...source.matchAll(/\bclass\s*=\s*(?:"([^"]*)"|`([^`]*)`|\$\{([^}]*)\})/gu)]
-  .map((match) => match[1] ?? match[2] ?? match[3] ?? "");
-/** The palette's box: the class the view draws on its `<dialog>`, or the wrapper its rows go through. */
-const isPaletteFile = (source) => classValues(source).some((value) => value.includes("command-palette-dialog"))
-  || drawsTag(source, "hui-command-palette");
-/**
- * The contract the rows are: the two roles HUI writes below the floor, and the ARIA a hand-rolled row needs in their
- * place, in every form a file writes an attribute — the authored value (`role="listbox"`, `aria-selected="true"`), a
- * bound one (`role=${this.role}`), or `setAttribute("role", "option")`. A palette file that wrote any of them would own
- * a second listbox however it spelled it.
- */
-const commandRole = new RegExp(
-  String.raw`\brole\s*=\s*(?:["'\x60]?(?:listbox|option)(?=["'\x60\s/>])|\$\{)`
-  + String.raw`|\bsetAttribute\(\s*["'\x60]role["'\x60]\s*,\s*(?:["'\x60](?:listbox|option)(?=["'\x60])|\$\{)`,
-  "u",
-);
-const commandSelection = new RegExp(
-  String.raw`\baria-selected\s*=\s*|\baria-activedescendant\s*=\s*`
-  + String.raw`|\bsetAttribute\(\s*["'\x60]aria-(?:selected|activedescendant)["'\x60]`,
-  "u",
-);
-const COMMAND_PARTS = ["ui-command", "ui-command-input", "ui-command-list", "ui-command-item", "ui-command-group", "ui-command-group-label", "ui-command-empty"];
-
-test("the command palette draws its rows through its wrapper, never its own listbox and options", () => {
-  // A file is a palette file because it draws the box or the wrapper, not because it names them: the app queries the
-  // dialog's class to open and close it, and drawing no rows is exactly what it is allowed to do.
-  assert.equal(isPaletteFile(withoutComments(read("src/views/command-palette.ts"))), true, "the view draws the palette's box");
-
-  const drawing = SOURCES
-    .filter(({ name }) => !name.endsWith(".test.ts") && name !== COMMAND_OWNER)
-    .filter(({ source }) => {
-      const code = withoutComments(source);
-      return isPaletteFile(code) && (commandRole.test(code) || commandSelection.test(code) || COMMAND_PARTS.some((tag) => drawsTag(code, tag)));
-    })
-    .map(({ name }) => name);
-  assert.deepEqual(drawing, [], `draw the palette's rows with <hui-command-palette> (${COMMAND_OWNER})`);
-
-  // An empty scan is not why the list above was empty: the wrapper draws the contract, on both of its paths.
-  const wrapper = withoutComments(read(COMMAND_OWNER));
-  assert.match(wrapper, commandRole, `${COMMAND_OWNER} draws the palette's listbox and its options`);
-  assert.match(wrapper, commandSelection, `${COMMAND_OWNER} marks the option the field points at`);
-  for (const tag of COMMAND_PARTS) assert.equal(drawsTag(wrapper, tag), true, `${COMMAND_OWNER} draws <${tag}>`);
-});
-
-test("the palette's listbox rule reads every form a hand-rolled listbox is written in", () => {
-  // The rule is proven on the shapes it exists for, so a palette file cannot hand-roll a listbox by spelling it
-  // differently: the authored attribute, a bound one, or a script writing it.
-  const roles = [`role="listbox"`, "role='option'", "role=`option`", "role=${this.role}", `setAttribute("role", "listbox")`, "setAttribute('role', 'option')"];
-  for (const form of roles) assert.equal(commandRole.test(form), true, `${form} draws a listbox or an option`);
-  assert.equal(commandRole.test(`setAttribute("role", "dialog")`), false, "another role is not the palette's listbox");
-
-  const selections = ["aria-selected=", "aria-selected=${String(highlighted)}", 'aria-activedescendant=${id}', `setAttribute("aria-selected", "true")`];
-  for (const form of selections) assert.equal(commandSelection.test(form), true, `${form} marks a row the listbox owns`);
-
-  // The box is a class the palette draws, never a query: the app opens the dialog without owning any of it.
-  assert.equal(isPaletteFile(`html\`<dialog class="command-palette-dialog">\``), true);
-  assert.equal(isPaletteFile(`html\`<hui-command-palette></hui-command-palette>\``), true);
-  assert.equal(isPaletteFile(`this.renderRoot.querySelector?.(".command-palette-dialog")`), false);
 });
