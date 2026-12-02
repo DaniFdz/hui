@@ -15,7 +15,9 @@
  * selector in one call (how each draws, how tall it is, what it says, and how many drawn parts it holds), the window's
  * size, Back and Forward, sideways overflow, whether a tap reaches a control, the command palette's chord and a frame's
  * own document
- * (an agent widget runs where only its sandbox can reach it, so a test reads and taps inside it there); and the steps
+ * (an agent widget runs where only its sandbox can reach it, so a test reads and taps inside it there); the page's
+ * computed cursor on a node and every page-level rule it carries, so a rule a library installed while hovering is proven
+ * gone; and the steps
  * that are the fixture's own rather than a platform's: a download the app saves itself (the browser's download event on
  * the web, and on the phone the file the shell wrote into `Downloads`), the other tabs the page asks for (the engine
  * drives one page, so a `window.open` or a `target="_blank"` press is recorded as the address it asked for instead of
@@ -229,6 +231,14 @@ export type Hui = {
   textOverflow(selector: string): Promise<{ clientWidth: number; scrollWidth: number } | null>;
   /** Whether a node draws at all, by CSS selector: `false` for one its own CSS hides, `display: none` or otherwise. */
   drawn(selector: string): Promise<boolean>;
+  /** A node's computed cursor by CSS selector, or null when the page has no such node. */
+  cursorOf(selector: string): Promise<string | null>;
+  /**
+   * Every page-level rule the document carries outside its own stylesheets: each adopted sheet's rules and each `<style>`
+   * element's text. A library that installs a page-wide rule while a control is hovered is proven to have taken it out
+   * again, rather than assumed to from what the pointer looks like.
+   */
+  pageStyles(): Promise<string[]>;
   /**
    * Every node a CSS selector matches, in document order, in one page read: whether it draws, its `offsetHeight`, its
    * own text, and how many drawn nodes inside it match each selector of `parts`, in the same order. `rect`,
@@ -1191,6 +1201,14 @@ function huiTest(offline: boolean) {
         const node = document.querySelector(query);
         return node ? node.getClientRects().length > 0 : false;
       }, selector),
+      cursorOf: (selector) => browser().evaluate((query) => {
+        const node = document.querySelector(query);
+        return node ? getComputedStyle(node).cursor : null;
+      }, selector),
+      pageStyles: () => browser().evaluate(() => [
+        ...document.adoptedStyleSheets.map((sheet) => [...sheet.cssRules].map((rule) => rule.cssText).join("\n")),
+        ...[...document.querySelectorAll("style")].map((style) => style.textContent ?? ""),
+      ]),
       measure: (selector, parts = []) => browser().evaluate(({ selector, parts }) => {
         const draws = (node: Element) => node.getClientRects().length > 0;
         return [...document.querySelectorAll(selector)].map((node) => ({

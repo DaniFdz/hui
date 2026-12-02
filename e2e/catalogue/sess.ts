@@ -810,6 +810,16 @@ const cases: UseCase[] = [
     web: "required",
     phone: { excluded: "Moving along the tree with the arrow keys and opening a row with Enter is a keyboard chord; a phone has no keyboard to press it.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
+  {
+    id: "SESS-084",
+    title: "Resize a split from a divider that names the pane it moves",
+    behaviour: "A split divider names the pane before it: its aria-controls is that pane's own id and resolves to the cell, never an id the page does not hold or one of the group's measurement panels. A press exactly where a row and a column divider cross resizes only one of them, the split gains no sideways scroll range of its own, Escape during a drag puts the split back, and moving the pointer off a divider onto the conversation leaves the page's own cursor, with no page-wide cursor rule left behind. While its download is still in flight a divider is never replaced under a pointer, and a focused one keeps the focus when the download lands.",
+    spec: ["SPEC.md#behaviour"],
+    surfaces: [],
+    journeys: ["session-multiplexing", "pane-reposition"],
+    web: "required",
+    phone: { excluded: "A row and a column divider crossing needs the wide split layout; \"Below 1100px only the active pane is visible\", and a phone has no hover to leave.", decision: "SPEC.md#behaviour" },
+  },
 ];
 
 export default cases;

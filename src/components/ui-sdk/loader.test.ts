@@ -37,6 +37,7 @@ import {
   loadDrawer,
   loadMenu,
   loadPopover,
+  loadResizable,
   loadSelect,
   loadSlider,
   loadTabs,
@@ -63,6 +64,7 @@ const CONTROL_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[
   ["select", loadSelect],
   ["tabs", loadTabs],
   ["tree", loadTree],
+  ["resizable", loadResizable],
 ];
 /**
  * Every overlay entry: the dialogs, the drawer and the menus HUI draws, and the popover the Run-status panel may move

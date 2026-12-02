@@ -8,6 +8,9 @@
  * whatever whitespace or quoting a file happens to use. A call site is proven by the tag it draws, never by a comment
  * that mentions it, and the Settings layout helper — which writes `type="${args.type}"` and draws no literal — is proven
  * by the wrapper each of its branches returns directly, and by the types it declares it accepts.
+ *
+ * It also keeps each surface the library draws in one seam: an overlay, a tab strip, the sidebar tree and the split
+ * divider are drawn by `src/components/ui-sdk/` and by the surface that owns them, never hand-rolled beside them.
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -468,4 +471,38 @@ test("a decision to keep a tab hand-rolled names the file, and the file still dr
   }
   assert.equal(TAB_ROLE.test(withoutComments(read(TAB_OWNER))), true, "the wrapper still owns the fallback tab");
 
+});
+
+/**
+ * The split divider, the library's fourth behaviour. HUI draws a divider in one place — the `<hui-resizable-divider>`
+ * wrapper — and its fallback is HUI's own `<resizable-divider>`, which nothing else may import: a second call site would
+ * put a divider outside the seam and outside the floor check that keeps the library off a page below it. The library's
+ * own parts are the seam's vocabulary, never a view's.
+ */
+const RESIZABLE_SEAM = "src/components/ui-sdk/resizable.ts";
+const SDK_RESIZABLE_TAGS = ["ui-resizable", "ui-resizable-panel", "ui-resizable-handle"];
+/** A module's static import of a file, whatever path leads to it: the one edge that puts it in the boot graph. */
+const importsFile = (file) => new RegExp(`(?:^|[\\s;])(?:import|export)\\s*(?:[^;]*?\\bfrom\\s*)?["'\`][^"'\`]*${file}["'\`]`, "mu");
+
+test("the library's resizable parts are drawn by the divider wrapper alone", () => {
+  assert.ok(existsSync(new URL(RESIZABLE_SEAM, root)), `${RESIZABLE_SEAM} draws the library's resizable parts`);
+  const problems = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts") && name !== RESIZABLE_SEAM)
+    .flatMap(({ name, source }) => SDK_RESIZABLE_TAGS.filter((tag) => drawsTag(source, tag)).map((tag) => `${name} draws <${tag}>`));
+  assert.deepEqual(problems, [], `draw a divider with <hui-resizable-divider> (${RESIZABLE_SEAM})`);
+  // An empty scan would agree with everything: the wrapper does draw every part.
+  for (const tag of SDK_RESIZABLE_TAGS) assert.equal(drawsTag(read(RESIZABLE_SEAM), tag), true, `${RESIZABLE_SEAM} draws <${tag}>`);
+});
+
+test("the split divider is drawn by its wrapper, and HUI's own divider is only that wrapper's fallback", () => {
+  // The drawn surface first, so a surface that still reaches for the fallback fails here by name.
+  const multiplexer = read("src/components/session-multiplexer.ts");
+  assert.equal(drawsTag(multiplexer, "hui-resizable-divider"), true, "the split workspace draws its dividers with <hui-resizable-divider>");
+  assert.equal(drawsTag(multiplexer, "resizable-divider"), false, "and never reaches past the wrapper to the fallback itself");
+  assert.ok(existsSync(new URL(RESIZABLE_SEAM, root)), `${RESIZABLE_SEAM} is the split divider's seam`);
+  const importers = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => importsFile("resizable-divider\\.ts").test(withoutComments(source)))
+    .map(({ name }) => name);
+  assert.deepEqual(importers, [RESIZABLE_SEAM], "HUI's own divider is imported by the wrapper that keeps it as its fallback");
 });

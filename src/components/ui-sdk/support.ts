@@ -47,3 +47,23 @@ export function supportsUiSdkOverlays(): boolean {
   const prototype = element?.prototype;
   return typeof prototype?.showPopover === "function" && typeof prototype?.togglePopover === "function";
 }
+
+/**
+ * Whether this browser can carry the split divider on the library's resizable group: the control floor above, plus the two
+ * things that group measures and hears itself.
+ *
+ * - `ResizeObserver`, which is how the library measures the space its panels share (and remeasures when the window or the
+ *   Work pane changes it): Chrome 64, Firefox 69, Safari 13.1.
+ * - `PointerEvent`, which is the drag it binds and the `pointerType` it reads to give a finger the wider hit band: Chrome
+ *   55, Firefox 59, Safari 13.
+ *
+ * Both sit below the form-association floor, so this check is the control floor with a guard, not a second, higher floor:
+ * a browser that has form-associated custom elements has both, and a page without either keeps HUI's own divider instead
+ * of a group that would never measure or hear it. Node and jsdom answer false through the control floor, so a test never
+ * imports the library.
+ */
+export function supportsUiSdkResizable(): boolean {
+  return supportsUiSdkControls()
+    && typeof globalThis.ResizeObserver === "function"
+    && typeof globalThis.PointerEvent === "function";
+}
