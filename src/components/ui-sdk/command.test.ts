@@ -11,8 +11,9 @@
  * reads as its label then its description with no `aria-label` of its own, the empty part carries HUI's own marker until
  * the library writes its own, the highlighted row has one marker at a time, a `valuechange` names the highlighted row's
  * place, `querychange` and `action` reach the caller, one press chooses one row, Escape closes before anything inside the
- * palette reacts, the keys are the library's only once its parts are registered, and the entry downloads only when a
- * palette is on screen — again after one that was discarded comes back.
+ * palette reacts, the keys are the library's only once its parts are registered, the field is handed the query typed
+ * before the entry landed exactly once, and the entry downloads only when a palette is on screen — again after one that
+ * was discarded comes back.
  */
 import assert from "node:assert/strict";
 import { html, nothing } from "lit";
@@ -21,6 +22,7 @@ import { test } from "vitest";
 import {
   commandActiveIndex,
   commandBody,
+  commandHandoverQuery,
   commandIndexById,
   commandKey,
   commandPressAnswers,
@@ -317,6 +319,47 @@ test("the keys are the library's only once its parts are registered, which the d
   assert.equal(transport.ownsKeys, false, "a download that landed with no parts on the page leaves the keys with HUI, so one press chooses one row");
   registered = true;
   assert.equal(transport.ownsKeys, true, "the library's parts are registered, so its own keys take over");
+});
+
+test("the field is handed the query once, on the render whose library owns it", async () => {
+  // The library draws the field from its own store, which starts at the empty query, so the render that hands it the
+  // field is the one that tells it what the operator typed while the entry downloaded — and no later render writes it.
+  const entry = pendingDownload();
+  let registered = false;
+  const transport = new CommandTransport({ aboveFloor: () => true, download: entry.download, registered: () => registered, refresh: () => undefined });
+  transport.shown();
+  assert.equal(transport.takeHandover(), false, "the entry has not landed: the field on the page is HUI's own");
+  entry.landing();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(transport.takeHandover(), false, "a download whose parts never registered owns no field to hand over");
+  registered = true;
+  assert.equal(transport.takeHandover(), true, "the first render the library owns the field writes the query");
+  assert.equal(transport.takeHandover(), false, "and no render after it writes again, so typing stays the field's and the library's");
+});
+
+test("a palette below the floor, or one whose entry never landed, hands no field over", async () => {
+  const belowFloor = new CommandTransport({ aboveFloor: () => false, download: () => { throw new Error("downloaded below the floor"); }, refresh: () => undefined });
+  belowFloor.shown();
+  assert.equal(belowFloor.takeHandover(), false, "the fallback field is HUI's, and HUI writes its value on every render");
+
+  const entry = pendingDownload();
+  const failed = new CommandTransport({ aboveFloor: () => true, download: entry.download, registered: () => true, refresh: () => undefined });
+  failed.shown();
+  entry.failing();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(failed.mode, "native", "the markup that replaced the library's is HUI's");
+  assert.equal(failed.takeHandover(), false);
+});
+
+test("the handover writes HUI's query only when the library's store does not already hold it", () => {
+  // The store arrives empty, so the text typed before the entry landed has to be told to it; the palette nobody typed
+  // into, and every warm palette whose library was on the page before the palette opened, needs no write at all.
+  assert.equal(commandHandoverQuery("zzzznothing", ""), "zzzznothing");
+  assert.equal(commandHandoverQuery("sess", undefined), "sess", "a library with no query to read does not already hold the text");
+  assert.equal(commandHandoverQuery("sess", "sess"), undefined, "a library that already holds it is left alone");
+  assert.equal(commandHandoverQuery("", ""), undefined, "nobody typed, so the field and the library already agree");
 });
 
 test("a palette that leaves the page and comes back asks for the entry again", async () => {

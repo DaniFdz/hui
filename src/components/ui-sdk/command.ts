@@ -23,14 +23,15 @@
  *
  * The cold-cache window is drawn as HUI's palette and nothing else: before the entry lands, above the floor, the rows on
  * the page are HUI's own markup with HUI's ids, classes and keys, and the field has not yet got the library's combobox
- * ARIA — it is a field whose arrows, Enter and Escape HUI answers until the library's parts are registered. The keys are
- * handed over on two facts and never one: the download resolved and the library's parts are on the page, measured with
- * `customElements.get`. The module defines its elements while it evaluates and the promise's `.then` runs in its own
- * microtask, so the two can be a microtask apart, and a handover that rested on `#loaded` alone would leave one
- * microtask in which HUI's press and the library's own `action` could both choose a row. From that point on the library
- * brings keys the palette did not have, and they exist above the floor only: PageUp and PageDown move the highlight ten
- * rows, and on a Mac Ctrl+N and Ctrl+P move it one row down and up. Neither the fallback nor a failed download widens
- * HUI's own arrows.
+ * ARIA — it is a field whose arrows, Enter and Escape HUI answers until the library's parts are registered. The handover
+ * also writes the one thing HUI still holds on that render: the query the field's text became, which the library's own
+ * store starts empty and draws the field from. The keys are handed over on two facts and never one: the download
+ * resolved and the library's parts are on the page, measured with `customElements.get`. The module defines its elements
+ * while it evaluates and the promise's `.then` runs in its own microtask, so the two can be a microtask apart, and a
+ * handover that rested on `#loaded` alone would leave one microtask in which HUI's press and the library's own `action`
+ * could both choose a row. From that point on the library brings keys the palette did not have, and they exist above
+ * the floor only: PageUp and PageDown move the highlight ten rows, and on a Mac Ctrl+N and Ctrl+P move it one row down
+ * and up. Neither the fallback nor a failed download widens HUI's own arrows.
  *
  * Escape is the one key that is always HUI's, in the capture phase: one press closes the palette, as it always has,
  * instead of the library first clearing the search under it.
@@ -61,7 +62,7 @@ export type CommandPaletteView = {
   groups: readonly CommandGroupView[];
   /** The highlighted row's place in the flat list, across groups. */
   activeIndex: number;
-  /** The search text, which the fallback field draws and the library's field keeps itself. */
+  /** The search text, which the fallback field draws and the library's field is told once, when it takes the field. */
   query: string;
 };
 
@@ -141,6 +142,17 @@ export function commandKey(
  */
 export function commandPressAnswers(id: string, ownsKeys: boolean): string | undefined {
   return ownsKeys ? undefined : id;
+}
+
+/**
+ * The query the handover writes into the library, or nothing when there is nothing to say. The field is drawn from the
+ * library's own store, which starts at the empty string, so the operator's text typed before the entry landed is only
+ * kept if that store is told it: one write, on the render that hands the field over. A library that already holds HUI's
+ * query — the palette nobody typed into, and every warm one where the entry was on the page before the palette opened —
+ * is left alone, so its state is never rewritten for a field that already agrees with it.
+ */
+export function commandHandoverQuery(query: string, libraryQuery: unknown): string | undefined {
+  return libraryQuery === query ? undefined : query;
 }
 
 /** A change event's value, as the library reports one: `detail.value`, and nothing for any other event. */
@@ -324,6 +336,8 @@ export class CommandTransport {
   #loading = false;
   /** False once the palette left the page: a download that lands later draws nothing and calls no one back. */
   #live = true;
+  /** False until the render that hands the field over has written the library's query. */
+  #handedOver = false;
 
   constructor(options: CommandTransportOptions) {
     this.#refresh = options.refresh;
@@ -374,6 +388,19 @@ export class CommandTransport {
     });
   }
 
+  /**
+   * Whether this render is the one that hands the field to the library: true once, on the first render after both facts
+   * of the handover hold, and never again. The library draws the field from its own store, which starts empty, so that
+   * render is the only one allowed to tell it HUI's query; afterwards the field is the operator's and the library's, and
+   * a later render writing it again could only fight what is being typed. A palette that never owns the field — below
+   * the floor, or after a download that failed — hands nothing over.
+   */
+  takeHandover(): boolean {
+    if (this.#handedOver || !this.ownsKeys) return false;
+    this.#handedOver = true;
+    return true;
+  }
+
   /** The palette left the page: whatever the download reports afterwards is nobody's. */
   discard(): void {
     this.#live = false;
@@ -410,7 +437,7 @@ export class HuiCommandPalette extends LitElement {
   declare groups: readonly CommandGroupView[];
   /** The highlighted row's place in the flat list. */
   declare activeIndex: number;
-  /** The search text: the fallback field draws it, the library's field keeps its own. */
+  /** The search text: the fallback field draws it, and the library's field is told it once, at the handover. */
   declare query: string;
   /** The caller's index arithmetic, so a palette has one wrap rule: `nextCommandPaletteIndex`. */
   declare nextIndex: CommandIndexStep;
@@ -465,8 +492,25 @@ export class HuiCommandPalette extends LitElement {
   }
 
   protected override updated(): void {
+    this.#handOver();
     // A path that replaced the field (a download that failed, a floor below the library's) takes focus with it.
     if (this.#hadFocus && !this.#hasFocus()) this.#input()?.focus();
+  }
+
+  /**
+   * Hands the field over once. The library's store starts at the empty query and its parts write the field's value from
+   * it, so the render that gives it the keyboard is also the one that tells it what the operator has already typed:
+   * without that, the entry landing under a query typed against HUI's own rows would clear the field and leave the rows
+   * HUI filtered by a text the field no longer shows. HUI's query is the text to hand over because it is the one the
+   * rows on the page were ranked from, and the field's own text is what became it on the way there. Nothing writes the
+   * library's query again, so typing after the handover stays between the field, the library and the caller's query.
+   */
+  #handOver(): void {
+    if (!this.#transport.takeHandover()) return;
+    const library = this.querySelector<HTMLElement & { query?: unknown }>("ui-command");
+    if (!library) return;
+    const query = commandHandoverQuery(this.query, library.query);
+    if (query !== undefined) library.query = query;
   }
 
   override render(): TemplateResult {
