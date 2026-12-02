@@ -318,7 +318,7 @@ test("the routine's once row is sized by the panel it sits in, on every pointer"
   assert.match(compact, /\.bot-routine-form__when input\[type="number"\]\.settings-input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
     "the whole schedule row reads at the panel's own type");
   // The picker host carries an inline `width:100%`, so the wrapper beside the row's label is what the row sizes.
-  assert.match(css, /\.bot-routine-form__choice \{ display: block; flex: 0 0 auto; inline-size: 104px; min-width: 0; \}/u,
+  assert.match(css, /\.bot-routine-form__choice \{ display: block; flex: 0 0 auto; inline-size: 124px; min-width: 0; \}/u,
     "the schedule choice's wrapper owns the width the row gives it, not the picker host's inline width");
   // The once row wraps at every width, not just inside the container: at 402px, where 16px type resumes, the row has
   // 2.84px of slack left for a wider face or a longer label.

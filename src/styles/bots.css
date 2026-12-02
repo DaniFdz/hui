@@ -792,7 +792,7 @@
 .bot-routine-form__inline { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--control-ui-text-sm); }
 /* A schedule choice's picker host carries an inline `width:100%` (settings-picker.ts), so the wrapper beside the row's
  * label owns the width the row gives the choice. */
-.bot-routine-form__choice { display: block; flex: 0 0 auto; inline-size: 104px; min-width: 0; }
+.bot-routine-form__choice { display: block; flex: 0 0 auto; inline-size: 124px; min-width: 0; }
 /* The once row's label and field wrap under each other at every width, not only inside the container: at a 402px panel,
  * where the 16px type resumes, the row has 2.84px of slack left, and a wider face or a longer label would take it and
  * run over the card. */
