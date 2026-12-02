@@ -774,8 +774,11 @@ ui-hover-card-content > .pr-hovercard {
   max-height: min(480px, var(--hui-hovercard-available-height, calc(100vh - 24px)));
 }
 
-/* A tooltip is capped on the library's surface exactly as HUI's own card caps it below the floor: `.hui-tooltip` has no cap
- * in `openclaw-shell.css` of its own, so without this a long tooltip loses the box the fallback's placement gave it. */
+/* A tooltip is capped on the library's surface at the room the library measured on the side it chose, matching the
+ * fallback: `.hui-tooltip` has no cap in `openclaw-shell.css` of its own, and the popover the fallback tooltip is placed
+ * in already clips it to that available height, so the `480px` floor HUI's own card uses would leave a long tooltip 88px
+ * short of it and painting past the box. The overflow scrolls inside the card instead. */
 ui-hover-card-content > .hui-tooltip {
-  max-height: min(480px, var(--hui-hovercard-available-height, calc(100vh - 24px)));
+  max-height: var(--hui-hovercard-available-height, calc(100vh - 24px));
+  overflow: auto;
 }

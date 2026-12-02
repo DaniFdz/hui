@@ -270,3 +270,21 @@ test("no hover card rule blurs what is behind it", () => {
     assert.deepEqual(card.filter((rule) => rule.body.includes("backdrop-filter")).map((rule) => rule.selector), []);
   }
 });
+
+/** The declarations a rule in `src/styles/ui-sdk-controls.css` sets, by its own selector. */
+const sdkRuleBody = (selector: string) => {
+  const sheet = withoutComments(readFileSync(new URL("../../styles/ui-sdk-controls.css", import.meta.url), "utf8"));
+  const rule = [...sheet.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
+    .find((match) => (match[1] ?? "").trim() === selector);
+  assert.ok(rule, `ui-sdk-controls.css draws ${selector}`);
+  return (rule[2] ?? "").replace(/\s+/gu, " ");
+};
+
+test("a tooltip on the library's surface caps at the measured room and scrolls inside the card", () => {
+  const body = sdkRuleBody("ui-hover-card-content > .hui-tooltip");
+  // Without the overflow a 1,736-char path painted 106.6px past the card, and the `480px` floor made the same tip 88px
+  // shorter than the fallback's own box, so the card jumped between the two surfaces.
+  assert.match(body, /(?<![-\w])overflow: auto;/u);
+  assert.match(body, /(?<![-\w])max-height: var\(--hui-hovercard-available-height,/u);
+  assert.doesNotMatch(body, /480px/u);
+});
