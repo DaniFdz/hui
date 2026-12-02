@@ -303,6 +303,15 @@ test("a choice is hui-select-picker, and its parameters keep the callback Notifi
   assert.doesNotMatch(choice, /<select/u);
 });
 
+test("a choice a form reads through its name carries a placeholder and no callback", () => {
+  const params = settingsChoiceParams({ label: "Session", value: "", placeholder: "Choose a session", options: [] });
+  assert.equal(params.placeholder, "Choose a session", "the text the trigger shows while nothing is chosen");
+  assert.equal(params.onChange, undefined, "a field read through `name` needs no callback");
+  // The target-only choice Notifications saves from is still the one it forwards.
+  const onChangeTarget = () => {};
+  assert.equal(settingsChoiceParams({ label: "Schedule", value: "cron", options: [], onChangeTarget }).onChangeTarget, onChangeTarget);
+});
+
 test("a boolean is the shared switch, with its label in the accessible slot", () => {
   const args = { label: "GitHub link previews", checked: true, onChange: () => {} } as const;
   assert.equal(text(renderSettingsSwitch(args)), text(renderSettingsToggle(args.label, args.checked, args.onChange)));

@@ -1,8 +1,9 @@
 /**
  * Enforces the Settings design contract: every Settings page draws its anatomy through `src/views/settings-layout.ts`,
- * a choice is `hui-select-picker` and never a native `<select>`, a boolean is the shared switch, a detail is HUI's
- * tooltip and never a native `title`, and a state is the one state slot. `src/styles/openclaw-reference/settings.css`
- * states the same anatomy in its own comment and points at a helper module for exactly this reason.
+ * a choice is `hui-select-picker` and never a native `<select>`, a Web Awesome `<wa-select>` or its `<wa-option>` rows,
+ * a boolean is the shared switch, a detail is HUI's tooltip and never a native `title`, and a state is the one state
+ * slot. `src/styles/openclaw-reference/settings.css` states the same anatomy in its own comment and points at a helper
+ * module for exactly this reason.
  *
  * The file set is derived, not listed: every `src/views/settings*.ts` module, every module under
  * `src/components/settings/` (recursively) and the list filter those pages render are scanned, so a new module is
@@ -39,8 +40,10 @@ const LAYOUT_CLASS = /\bclass=(["'`])(?:(?!\1).)*?\bsettings-(?:section|group|ro
 const LAYOUT_LITERAL = /(["'`])settings-(?:section|group|row|status|page__intro|page__note|input)(?:__[a-z0-9-]+)?\1/u;
 /** A page that queries one of them is reaching into the anatomy instead of its own content. */
 const LAYOUT_SELECTOR = /["'`]\.settings-(?:section|group|row|status|page__intro|page__note|input)/u;
-/** A choice is `hui-select-picker`; the native element is the divergence this contract exists to stop. */
+/** A choice is `hui-select-picker`; the native element and the Web Awesome one are the divergence this contract stops. */
 const NATIVE_SELECT = /<select\b/u;
+const WA_SELECT = /<wa-select\b/u;
+const WA_OPTION = /<wa-option\b/u;
 /** A detail is `data-hui-tooltip`; `title=` is the native one. The lookbehind keeps `data-page-title=` out. */
 const NATIVE_TITLE = /(?<![\w-])title=/u;
 /** The attribute slot must not become a way back to the native tooltip. */
@@ -139,8 +142,37 @@ test("a page does not query the anatomy it does not own", async () => {
   report(await offenders(LAYOUT_SELECTOR), "address your own element with a data attribute or an id instead of a .settings-* selector");
 });
 
-test("a choice is hui-select-picker, never a native select", async () => {
-  report(await offenders(NATIVE_SELECT), "use renderSettingsChoice from src/views/settings-layout.ts");
+test("a choice is hui-select-picker, never a native or Web Awesome select", async () => {
+  const found = [...await offenders(NATIVE_SELECT), ...await offenders(WA_SELECT), ...await offenders(WA_OPTION)];
+  report(found, "use renderSettingsChoice from src/views/settings-layout.ts: no <select>, <wa-select> or <wa-option>");
+});
+
+/**
+ * The Bots panel is not a derived Settings page, so the rule above never scans it, and the routine form is where the two
+ * native selects the control layer replaced could come back unnoticed. The form is sliced out of `src/views/bots.ts` so
+ * the assertion is about it and not the rest of the file, and the two choices are asserted first so an empty slice cannot
+ * pass the ban by finding nothing. The ban is deliberately this form's own: other views outside Settings draw their
+ * choices through `renderPicker` too, and this rule neither speaks for them nor replaces the surface rule above.
+ */
+test("the Bots routine form draws its schedule choices with hui-select-picker", async () => {
+  const bots = await source("src/views/bots.ts");
+  const start = bots.indexOf("function renderRoutineForm(");
+  assert.ok(start >= 0, "src/views/bots.ts draws the routine form");
+  const next = bots.indexOf("\nfunction ", start + 1);
+  const form = bots.slice(start, next === -1 ? undefined : next);
+  const found = [];
+  for (const pattern of [NATIVE_SELECT, WA_SELECT, WA_OPTION]) {
+    for (const code of lines(form)) {
+      if (pattern.test(code)) found.push(`src/views/bots.ts (renderRoutineForm): ${code.trim()}`);
+      pattern.lastIndex = 0;
+    }
+  }
+  // The ban is reported first, so it names any native select the form draws again; the two choices are asserted after
+  // it, so a slice that finds no markup cannot pass the ban by being empty.
+  report(found, "draw the routine's unit and weekday with renderPicker from src/views/settings-picker.ts");
+  assert.equal(form.match(/renderPicker\(\{/gu)?.length, 2, "the routine's unit and weekday are both renderPicker choices");
+  assert.match(form, /name: "unit"/u);
+  assert.match(form, /name: "weekday"/u);
 });
 
 test("a detail is HUI's tooltip, never a native title", async () => {

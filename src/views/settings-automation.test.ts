@@ -209,9 +209,30 @@ test("the automation region renders real controls instead of a pending placehold
   // Scheduler, the task form, Tasks and Run history: every one of them through the shared section.
   assert.equal(automation.match(/renderSettingsSection\(\{/gu)?.length, 4);
   assert.doesNotMatch(automation, /class="settings-section/u);
+  // Its two choices are the shared choice, so a page never draws the control itself.
+  assert.match(automation, /renderSettingsChoice\(\{[\s\S]*?name: "sessionId"/u);
+  assert.match(automation, /renderSettingsChoice\(\{[\s\S]*?name: "scheduleKind"/u);
+  assert.doesNotMatch(automation, /<wa-(?:select|option)\b/u);
   // Dropping it from the pending summaries is what stops the placeholder copy.
   assert.doesNotMatch(settings, /automation: "Scheduled jobs/);
   assert.match(settings, /Exclude<SettingsPage, "appearance" \| "notifications" \| "skills" \| "tools" \| "models" \| "automation" \| "security" \| "worktrees" \| "workers" \| "extensions">/);
+});
+
+test("the automation form's two choices are the shared picker, never a Web Awesome select", () => {
+  const page = readyPage();
+  assert.equal(page.match(/<hui-select-picker\b/gu)?.length, 2, "the Session and Schedule rows draw the one choice control");
+  assert.doesNotMatch(page, /<wa-select\b/u, "no Web Awesome select is left in the form");
+  assert.doesNotMatch(page, /<wa-option\b/u, "and none of its options");
+
+  // The two rows show a schedule kind and a session, and a picker draws each option's value as its own native `title`:
+  // hovering would read "every", "at" or a raw session id. Both choices turn that off.
+  const source = readFileSync(new URL("./settings-automation.ts", import.meta.url), "utf8");
+  const calls = source.split("renderSettingsChoice({").slice(1).map((call) => call.slice(0, call.indexOf("}) }")));
+  assert.equal(calls.length, 2, "the form draws its two choices through the layout module");
+  for (const [index, call] of calls.entries()) {
+    assert.ok(call.length > 0, `choice ${index + 1} is one call the slice can read`);
+    assert.match(call, /showOptionTooltips: false,/u, `choice ${index + 1} keeps its option values out of a native title`);
+  }
 });
 
 test("automation keeps the original row-control and field-control containers separate", () => {
@@ -230,8 +251,9 @@ test("the create form opens on the task's kind and shows only that kind's fields
 
   // The kind the form opens with reaches the form element itself, which is what the fallback CSS keys off.
   assert.match(source, /data: \{ id: "automation-task-form", "data-schedule": initialKind \}/u);
-  assert.match(source, /form\?\.setAttribute\("data-schedule", select\.value\)/);
-  assert.match(source, /syncScheduleVisibility\(form, select\.value\)/);
+  assert.match(source, /select\.closest\("form"\)/);
+  assert.match(source, /form\?\.setAttribute\("data-schedule", value\)/);
+  assert.match(source, /syncScheduleVisibility\(form, value\)/);
   assert.match(source, /field\.hidden =/);
   for (const kind of ["cron", "every", "at"]) {
     assert.match(
@@ -282,7 +304,9 @@ test("the create form only clears once the scheduler accepted the task", () => {
   assert.match(source, /if \(!created\) return;[\s\S]*?form\.reset\(\);/);
   assert.match(source, /timezone\.value = localTimezone\(\)/);
   assert.match(source, /timeout\.value = "900"/);
-  assert.match(source, /schedule\.value = "cron"/);
+  assert.doesNotMatch(source, /schedule\.value = "cron"/, "the picker's own reset restores the field; the page never writes the hidden input");
+  assert.match(source, /name: "scheduleKind"/);
+  assert.match(source, /onChangeTarget: selectSchedule/);
   assert.match(source, /form\.setAttribute\("data-schedule", "cron"\)/);
 });
 
