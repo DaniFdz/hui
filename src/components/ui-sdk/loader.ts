@@ -15,6 +15,10 @@
  * A download that fails is not remembered here, so the next control that asks starts the import again — but the browser
  * keeps a failed dynamic import in its own module map, so that retry may resolve only after a reload. Nothing waits on
  * it: the native control is still the control.
+ *
+ * Every entry here is one control's own: a switch and a slider as much as the `progress` bar an operator only watches,
+ * which upgrades on the control floor too so a page keeps all of HUI's own parts or all of the library's. Nothing is
+ * registered for a page that never draws the control.
  */
 import { supportsUiSdkControls, supportsUiSdkHoverCards, supportsUiSdkOverlays } from "./support.ts";
 
@@ -25,6 +29,8 @@ export type UiSdkEntry =
   | "time-input"
   | "color-picker"
   | "slider"
+  | "switch"
+  | "progress"
   | "select"
   | "tabs"
   | "tree"
@@ -49,6 +55,8 @@ export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
   "time-input": () => import("@ui-sdk/web/time-input"),
   "color-picker": () => import("@ui-sdk/web/color-picker"),
   slider: () => import("@ui-sdk/web/slider"),
+  switch: () => import("@ui-sdk/web/switch"),
+  progress: () => import("@ui-sdk/web/progress"),
   select: () => import("@ui-sdk/web/select"),
   tabs: () => import("@ui-sdk/web/tabs"),
   tree: () => import("@ui-sdk/web/tree"),
@@ -104,6 +112,21 @@ export function loadDatePicker(): Promise<unknown> {
 /** Registers `<ui-slider>` and the parts it needs: the control, the track, the indicator and the thumb. */
 export function loadSlider(): Promise<unknown> {
   return start("slider");
+}
+
+/** Registers `<ui-switch>` and its thumb: one boolean, drawn as a two-state switch. */
+export function loadSwitch(): Promise<unknown> {
+  return start("switch");
+}
+
+/**
+ * Registers `<ui-progress>` and its parts: the track, the indicator, the label and the value.
+ *
+ * It gates on the control floor like every other entry, though a bar takes no focus and submits nothing: HUI draws the
+ * whole bar below that floor, and a browser that keeps one control keeps all of them.
+ */
+export function loadProgress(): Promise<unknown> {
+  return start("progress");
 }
 
 /**

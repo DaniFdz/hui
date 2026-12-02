@@ -24,7 +24,7 @@ function header(title: string, subtitle: string) { return html`<header class="co
 function renderLabs(props: OwnedSurfaceProps) {
   const toggle = (key: keyof Settings["labs"], title: string, description: string) => html`
     <div class="settings-row settings-row--toggle" @click=${(event: Event) => {
-      if (!(event.target as Element).closest("wa-switch")) {
+      if (!(event.target as Element).closest("hui-switch")) {
         props.onSettings({ labs: { ...props.settings.labs, [key]: !props.settings.labs[key] } });
       }
     }}>

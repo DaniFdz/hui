@@ -219,6 +219,102 @@ hui-slider > input[type="range"] {
   }
 }
 
+/* A switch (`components/ui-sdk/switch.ts`): one 1.25em track, one thumb, and the host as the hit area. The library's root
+ * stands where HUI's own track does, so a control that upgrades never moves its row. Both paths keep their state on the
+ * host — `data-checked` and `data-disabled`, written by the wrapper either way — so one set of rules below paints them. An
+ * unchecked track is the page's own colour inside a `--muted` outline with a `--muted` thumb, so its edge and its thumb
+ * stay above 3:1 against the card in both themes; a checked one is the accent track with a `--bg-elevated` thumb. */
+hui-switch {
+  display: inline-flex;
+  position: relative;
+  flex: none;
+  justify-content: center;
+}
+
+hui-switch :is(.hui-switch__track, ui-switch) {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 2.1875em;
+  height: 1.25em;
+  border: 1px solid var(--muted);
+  border-radius: 999px;
+  background: var(--bg);
+  transition:
+    background-color 0.18s var(--ease-out),
+    border-color 0.18s var(--ease-out);
+}
+
+hui-switch[data-checked] :is(.hui-switch__track, ui-switch) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+hui-switch :is(.hui-switch__thumb, ui-switch-thumb) {
+  width: 0.75em;
+  height: 0.75em;
+  border-radius: 50%;
+  background: var(--muted);
+  translate: calc((2.1875em - 1.25em) / -2);
+  transition:
+    background-color 0.18s var(--ease-out),
+    translate 0.18s var(--ease-out);
+}
+
+hui-switch[data-checked] :is(.hui-switch__thumb, ui-switch-thumb) {
+  background: var(--bg-elevated);
+  translate: calc((2.1875em - 1.25em) / 2);
+}
+
+/* HUI's own box: the native checkbox is the interactive element and covers the whole host, so a press anywhere in the
+ * box toggles and the track beside it is only the drawing. */
+hui-switch > .hui-switch__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+/* HUI's focus ring on the track it draws: the native input is transparent over it, and the library's root is the box its
+ * own sheet would ring. */
+hui-switch > .hui-switch__input:focus-visible + .hui-switch__track,
+hui-switch ui-switch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+hui-switch[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* A row whose switch is disabled says so with its own cursor too: the whole row is the label, so the whole row is where
+ * the operator reads that it cannot press it. */
+.settings-row--toggle:has(hui-switch[disabled]) {
+  cursor: not-allowed;
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  /* A finger needs a 44px target. The host takes the box wherever a sheet sizes one (styles/openclaw-workspaces.css for
+   * Settings) and centres the track in it; the native input fills whatever box the host has, and the library's root — the
+   * track itself — carries the same 44px around its 1.25em draw: 13px above and below, 6.5 either side, which is exactly
+   * the host's box once the track is centred. The track never grows: only the target does. */
+  hui-switch ui-switch {
+    position: relative;
+  }
+
+  hui-switch ui-switch::before {
+    position: absolute;
+    inset: -13px -6.5px;
+    content: "";
+  }
+}
+
 /* A date or a time: HUI's native field below the SDK's floor, the library's segments above it, inside the caller's
  * `.settings-input`. The host is the control the page laid out — its border, its height, its focus ring — and the field
  * inside it fills that box without a second border, background or padding of its own. */

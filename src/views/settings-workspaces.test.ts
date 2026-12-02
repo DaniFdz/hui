@@ -12,6 +12,7 @@ const workspaceCss = readFileSync(
 );
 const settingsControlsCss = readFileSync(new URL("../styles/openclaw-reference/settings-controls.css", import.meta.url), "utf8");
 const settingsCss = readFileSync(new URL("../styles/openclaw-reference/settings.css", import.meta.url), "utf8");
+const controlsCss = readFileSync(new URL("../styles/ui-sdk-controls.css", import.meta.url), "utf8");
 const newSessionCss = readFileSync(new URL("../styles/openclaw-reference/new-session.css", import.meta.url), "utf8");
 const pluginsCss = readFileSync(new URL("../styles/openclaw-reference/plugins.css", import.meta.url), "utf8");
 
@@ -84,16 +85,18 @@ test("plugins settings can disable packages and direct extensions without removi
   assert.match(settingsSource, /aria-label=\$\{`Read \$\{resource\.label\}`\}/);
   assert.match(settingsSource, /\$\{icons\.eye\}/);
   assert.match(SETTINGS_COPY.intros.plugins, /exclude it from new HUI SDK runtimes without uninstalling it/);
+  // The plugin row's layout is the pinned sheet's, keyed on classes HUI still draws; the `wa-switch.settings-toggle` rule
+  // below the layout block is dead, because the switch in that row is `hui-switch` now (styles/ui-sdk-controls.css).
   assert.match(pluginsCss, /@media \(max-width: 768px\)[\s\S]*\.plugins-item > \.settings-row__control[\s\S]*width: auto;[\s\S]*margin-left: auto;[\s\S]*flex-wrap: nowrap;[\s\S]*justify-content: flex-end;/);
-  assert.match(pluginsCss, /@media \(pointer: coarse\), \(max-width: 640px\)[\s\S]*\.plugins-item wa-switch\.settings-toggle::part\(base\)[\s\S]*min-height: 44px;/);
 });
 
 test("a touch-sized switch toggles from its whole 44px target", () => {
-  // settings.css grows the host to 44px in touch contexts; the label inside it (part base) is what toggles.
-  assert.match(settingsCss, /@media \(pointer: coarse\), \(max-width: 640px\)[\s\S]*:is\(button, \.btn, summary, wa-switch, \.settings-segmented__btn\) \{\s*min-width: 44px;\s*min-height: 44px;/);
-  assert.match(settingsCss, /\.shell--embed-settings \{[\s\S]*:is\(button, \.btn, summary, wa-switch, \.settings-segmented__btn\) \{\s*min-width: 44px;\s*min-height: 44px;/);
-  // Every switch's label takes the host's minimum, wherever a context sizes the host.
-  assert.match(workspaceCss, /(^|\n)wa-switch::part\(base\) \{ min-width: inherit; min-height: inherit; \}/);
+  // The pinned sheets still size `wa-switch`, which no page draws any more, so their switch rules are dead: the live
+  // rules for the switch HUI draws are HUI's own. The host takes the 44px target, and the drawn control fills it — the
+  // native input over the whole host, and the library's root in a 44px band around its 1.25em track.
+  assert.match(workspaceCss, /@media \(pointer: coarse\), \(max-width: 640px\) \{\s*hui-switch\.settings-toggle \{ min-width: 44px; min-height: 44px; \}/);
+  assert.match(controlsCss, /hui-switch > \.hui-switch__input \{[^}]*position: absolute;[^}]*inset: 0;/);
+  assert.match(controlsCss, /hui-switch ui-switch::before \{[^}]*inset: -13px -6\.5px;/);
 });
 
 test("new-session styling keeps HUI submission markup inside the OpenClaw composition", () => {
@@ -131,7 +134,7 @@ test("New Session exposes explicit worktree creation and Settings owns its branc
   assert.doesNotMatch(homeSource, /list="launch-groups"/);
   assert.match(homeSource, /class="new-session-page__select new-session-page__checkout-popover/);
   assert.match(homeSource, /worktreeProgressLabel\(props\.worktreeProgress\)/);
-  assert.match(homeSource, /wa-progress-bar/);
+  assert.match(homeSource, /hui-progress/);
   assert.match(homeSource, /branchName: props\.workspaceBranch/);
   assert.match(homeSource, /baseRef: props\.workspaceBaseRef/);
   assert.match(homeSource, /worktree: true/);

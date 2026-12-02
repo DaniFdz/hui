@@ -26,12 +26,12 @@ const CONTROL = ".settings-row:not(.settings-row--stacked) > .settings-row__cont
 /**
  * The controls that take the sheets' shared control height — `--settings-control-height`, 32px on a desktop and 44px on
  * touch: the shared button, the shared single-line field, and the picker Settings owns. Two shapes are left out, and the
- * pinned `openclaw-reference/settings-controls.css` names both: a textarea keeps its natural height, and a switch is Web
- * Awesome's own track (`size="s"`, 18px) unless a coarse pointer raises every control to the touch height, which the
- * `wa-switch` group below still reads.
+ * pinned `openclaw-reference/settings-controls.css` names both: a textarea keeps its natural height, and a switch keeps
+ * the 1.25em track HUI draws, whose host still takes the 44px touch target a coarse pointer or a narrow screen gives
+ * every control — the `hui-switch` groups below compare those.
  */
 const SHARED_CONTROL = `${CONTROL} > :is(.btn, .settings-input:not(textarea), hui-select-picker)`;
-const SWITCH = `${CONTROL} > wa-switch`;
+const SWITCH = `${CONTROL} > hui-switch`;
 /** The page's own box, by the id the shell sets, so a page script cannot name its way past this read. */
 const PAGE = "[data-testid='settings-page']";
 
@@ -107,6 +107,14 @@ test("every Settings page keeps the same anatomy at a desktop width and at a pho
     await expectAnatomy(screen, hui, page, wide.width);
   }
 
+  // A switch selector that stopped matching would leave the height comparison above reading nothing, so one page that
+  // draws switches proves the anatomy reads them. Appearance holds the two link-preview switches.
+  await hui.open("/settings/appearance");
+  await expect.poll(
+    async () => (await hui.measure(SWITCH)).filter((node) => node.drawn && node.height > 0).length,
+    { message: "the anatomy reads the switches Appearance draws" },
+  ).toBeGreaterThan(0);
+
   // Appearance's Import card is the page's one disclosure: it reveals the form it names, at the caret in its field.
   const field = screen.getByPlaceholder("https://tweakcn.com/themes/...");
   await hui.open("/settings/appearance");
@@ -131,4 +139,24 @@ test("every Settings page keeps the same anatomy at a desktop width and at a pho
   await expect(screen.getByTestId("settings-page-title")).toHaveText("Memory");
   await expect(open).toBeVisible();
   await expectAnatomy(screen, hui, PAGES.find((page) => page.path === "memory")!, narrow.width);
+
+  // A phone's switch keeps both halves of the anatomy: the host takes the 44px target the touch rules give it, and the
+  // track drawn inside it stays 1.25em (17.5px at Settings' 14px text size), so the target grows and the control does not.
+  await hui.open("/settings/appearance");
+  await expect.poll(async () => {
+    const hosts = (await hui.measure(SWITCH)).filter((node) => node.drawn);
+    const tracks = (await hui.measure(`${SWITCH} :is(.hui-switch__track, ui-switch)`)).filter((node) => node.drawn);
+    return [
+      ...(hosts.length === 0 ? ["the anatomy reads no switch on Appearance"] : []),
+      ...(tracks.length === 0 ? ["the anatomy reads no track drawn by a switch on Appearance"] : []),
+      ...hosts
+        .map((node, index) => ({ node, index }))
+        .filter(({ node }) => node.height < 44)
+        .map(({ node, index }) => `switch ${index + 1} of ${hosts.length} is ${node.height}px tall in a phone's 44px target`),
+      ...tracks
+        .map((node, index) => ({ node, index }))
+        .filter(({ node }) => node.height > 20)
+        .map(({ node, index }) => `switch ${index + 1} of ${tracks.length} draws a ${node.height}px track, not its 1.25em`),
+    ];
+  }, { message: "a phone gives every switch a 44px target around its 1.25em track" }).toEqual([]);
 });

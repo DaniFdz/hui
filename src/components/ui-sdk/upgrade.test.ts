@@ -1,9 +1,11 @@
 /**
- * The upgrade HUI's controls run — five controls, all waiting on `onFirstView`, of which this file proves the slider and
- * the date range: the entry is downloaded, and only then is the focus read and the swap drawn and given the focus back —
- * the order that keeps a keyboard operator's focus across the swap. The date, time and colour fields prove the same two
- * orders of their own upgrade in `date-field.test.ts`, `time-field.test.ts` and `color-field.test.ts`, each with a render
- * its test resolves, so a restore put before the `updateComplete` await fails there too.
+ * The upgrade HUI's controls run — seven controls, all waiting on `onFirstView`, of which this file proves the slider, the
+ * date range, the switch and the progress bar: the entry is downloaded, and only then is the focus read and the swap drawn
+ * and given the focus back — the order that keeps a keyboard operator's focus across the swap. The date, time and colour
+ * fields prove the same two orders of their own upgrade in `date-field.test.ts`, `time-field.test.ts` and
+ * `color-field.test.ts`, each with a render its test resolves, so a restore put before the `updateComplete` await fails
+ * there too. The progress bar is the one entry with no focus to keep — nothing in it takes one — so its test here proves
+ * only that the swap comes after the download.
  *
  * The DOM here is the minimum that order needs: a control whose native range or fields exist only once the download has
  * landed, a document whose active element is one of them, and a render the test draws itself. A read before the download
@@ -21,15 +23,24 @@ const stage = vi.hoisted(() => ({ drawn: false }));
 vi.mock("./support.ts", () => ({ supportsUiSdkControls: () => true }));
 vi.mock("./loader.ts", () => ({
   loadSlider: async () => { stage.drawn = true; },
+  loadSwitch: async () => { stage.drawn = true; },
   loadDatePicker: async () => { stage.drawn = true; },
+  loadProgress: async () => { stage.drawn = true; },
 }));
 
 const { HuiSlider } = await import("./slider.ts");
+const { HuiSwitch } = await import("./switch.ts");
 const { HuiDateRange } = await import("./date-range.ts");
+const { HuiProgress } = await import("./progress.ts");
 
 beforeEach(() => {
   stage.drawn = false;
 });
+
+/** The static text a Lit render writes, without a DOM: enough to see which path's tags a control drew. */
+function tags(value: unknown): string {
+  return (value as { strings?: readonly string[] }).strings?.join("") ?? "";
+}
 
 /** One element that can take the focus, and the options it was given. */
 type Focusable = { focus: (options?: FocusOptions) => void; focused: (FocusOptions | undefined)[] };
@@ -82,6 +93,52 @@ test("the slider reads the focus after the download and puts it on the range the
   render.draw();
   await vi.waitFor(() => assert.deepEqual(swapped.focused, [{ preventScroll: true }], "the new range takes the focus back"));
   assert.deepEqual(replaced.focused, [], "the range that was replaced never takes it");
+});
+
+test("the switch reads the focus after the download and puts it on the box the swap drew", async () => {
+  const swapped = focusable();
+  const replaced = focusable();
+  const render = renderGate();
+  const element = withoutRender(new HuiSwitch(), render);
+  const host = element as unknown as {
+    querySelector: (selector: string) => unknown;
+    ownerDocument: { activeElement: unknown };
+    contains: (node: unknown) => boolean;
+    upgraded: boolean;
+  };
+  // The native checkbox exists once Lit has drawn it — after the download — and the operator's focus is in it. After the
+  // swap the same query reaches the library's root, which is where the focus has to go back.
+  host.querySelector = () => (host.upgraded ? swapped : stage.drawn ? replaced : null);
+  Object.defineProperty(host, "ownerDocument", { get: () => ({ activeElement: stage.drawn ? replaced : null }) });
+  host.contains = (node: unknown) => node === replaced;
+
+  element.connectedCallback();
+  await vi.waitFor(() => assert.equal(host.upgraded, true, "the swap asks the page for its render"));
+  assert.deepEqual(swapped.focused, [], "the focus is not put back before the render that draws the box it goes to");
+  render.draw();
+  await vi.waitFor(() => assert.deepEqual(swapped.focused, [{ preventScroll: true }], "the new box takes the focus back"));
+  assert.deepEqual(replaced.focused, [], "the checkbox that was replaced never takes it");
+});
+
+test("the progress bar draws HUI's own track until the download lands, and the library's parts after it", async () => {
+  // The shim has no DOM tree, so the render is neutralised as it is for the focus tests: this test reads the upgrade's
+  // order, and the templates both paths return, never a drawn page.
+  const element = withoutRender(new HuiProgress(), renderGate());
+  const host = element as unknown as { upgraded: boolean };
+  assert.match(tags(element.render()), /hui-progress__track/u, "HUI's track is the bar before anything is downloaded");
+  assert.equal(stage.drawn, false, "nothing is downloaded for a bar no page has drawn yet");
+
+  element.connectedCallback();
+  // The entry is asked for on connect, and the swap has not happened: an upgrade that did not await the download would
+  // already be the library's here. A bar has no focus to read or restore, so the order that matters is only this one.
+  assert.equal(stage.drawn, true, "a bar on screen downloads its entry");
+  assert.equal(host.upgraded, false, "the swap waits for that download");
+  await vi.waitFor(() => assert.equal(host.upgraded, true, "the library's parts replace HUI's track once it lands"));
+  assert.match(tags(element.render()), /<ui-progress/u, "the swapped bar is the library's");
+  assert.doesNotMatch(tags(element.render()), /hui-progress__track/u, "HUI's own track is gone");
+
+  element.disconnectedCallback();
+  assert.match(tags(element.render()), /<ui-progress/u, "a discarded bar keeps the path it upgraded to");
 });
 
 test("the date range reads the focused field after the download and restores that same end", async () => {

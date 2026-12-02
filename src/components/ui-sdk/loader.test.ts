@@ -39,9 +39,11 @@ import {
   loadHoverCard,
   loadMenu,
   loadPopover,
+  loadProgress,
   loadResizable,
   loadSelect,
   loadSlider,
+  loadSwitch,
   loadTabs,
   loadTimeInput,
   loadTree,
@@ -63,6 +65,8 @@ const CONTROL_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[
   ["time-input", loadTimeInput],
   ["color-picker", loadColorPicker],
   ["slider", loadSlider],
+  ["switch", loadSwitch],
+  ["progress", loadProgress],
   ["select", loadSelect],
   ["tabs", loadTabs],
   ["tree", loadTree],
@@ -163,7 +167,7 @@ test("two controls that upgrade together share one download, per entry", async (
     assert.deepEqual(await first, { entry }, `the ${entry} caller gets what the entry's download returned`);
     downloads.push(first);
   }
-  // One call per entry for two callers each: a loader that started its own download per caller would show ten here.
+  // One call per entry for two callers each: a loader that started its own download per caller would show twelve here.
   assert.deepEqual(calls.toSorted(), [...ENTRIES_NAMED].sort(), "one download per entry, never one per caller");
   // A date input and a time input are two entries even though the library ships them in one module: a page that only
   // draws a date must not register the time input.

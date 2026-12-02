@@ -42,8 +42,9 @@ a bot at once and **Edit bot…** opens the bot's Settings tab
 4. Browser-tool notes: in code mode the snapshot text does not reach the cell,
    so refs come from a labeled snapshot's `annotations` and actions use role
    selectors (`role=button[name='Create bot']`). The Settings switch is a
-   `wa-switch`; click its host (`wa-switch:has-text('Show the Bots tab')`),
-   whose inner input reports as covered.
+   `hui-switch`, whose inner control reports as covered; the host has no text
+   of its own, so reach it by role
+   (`role=switch[name='Show the Bots tab']`).
 
 ## Observed (1440×900 unless noted)
 

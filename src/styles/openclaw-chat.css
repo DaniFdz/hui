@@ -395,10 +395,22 @@
 .agent-chat__creating { gap: 12px; color: var(--text-strong); font-size: var(--control-ui-text-md); }
 .agent-chat__creating-copy { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; width: min(260px, 100%); }
 .agent-chat__creating-copy strong { color: var(--accent); font-variant-numeric: tabular-nums; }
-.agent-chat__creating wa-progress-bar { width: min(260px, 100%); --track-height: 4px; --track-color: color-mix(in srgb, var(--text-strong) 10%, transparent); --indicator-color: var(--accent); }
+.agent-chat__creating hui-progress { display: block; width: min(260px, 100%); }
+/* The track: HUI's own div below the UI SDK's floor, the library's part above it. Both are one 4px band in the panel's
+   own ink, and the part the value fills sits inside either one. */
+.agent-chat__creating hui-progress :is(.hui-progress__track, [data-slot="progress-track"]) { position: relative; display: flex; width: 100%; height: 4px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--text-strong) 10%, transparent); }
+.agent-chat__creating hui-progress ui-progress { display: block; width: 100%; }
+.agent-chat__creating hui-progress :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { background: var(--accent); transition: width 200ms var(--ease-out); }
+/* Nothing can say how far the work is: a half-track sweeps across it, as Web Awesome's own bar did, until a percent
+   arrives and the indicator becomes that share of the track. */
+.agent-chat__creating hui-progress[data-indeterminate] :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { position: absolute; inset-block: 0; inset-inline-start: -50%; width: 50%; animation: hui-progress-indeterminate 2.5s infinite cubic-bezier(0.37, 0, 0.63, 1); }
+@keyframes hui-progress-indeterminate {
+  0% { inset-inline-start: -50%; }
+  75%, 100% { inset-inline-start: 100%; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .agent-chat__creating wa-progress-bar::part(indicator) { transition-duration: 0ms; }
-  .agent-chat__creating wa-progress-bar[indeterminate]::part(indicator) { inset-inline-start: 0; width: 100%; animation: none; opacity: .45; }
+  .agent-chat__creating hui-progress :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { transition-duration: 0ms; }
+  .agent-chat__creating hui-progress[data-indeterminate] :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { inset-inline-start: 0; width: 100%; animation: none; opacity: .45; }
 }
 /* The transcript's place while a session opens or its runtime starts. The rows
    take the conversation's own width, so watcher and activity cards below stay
