@@ -73,3 +73,16 @@ export function supportsUiSdkResizable(): boolean {
     && typeof globalThis.ResizeObserver === "function"
     && typeof globalThis.PointerEvent === "function";
 }
+
+/**
+ * Whether this browser can be handed a hover card: the card's floor is the Popover API top layer.
+ *
+ * It is `supportsUiSdkOverlays()` and nothing more, on purpose. The library's `<ui-hover-card>` keeps its content in the
+ * top layer with `showPopover()` and `hidePopover()` and moves it out again the same way, so a browser without the Popover
+ * API has no card to draw there; a preview is also not a form control, and nothing in a card asks for the control floor.
+ * Read where a card decides its surface, never once at boot, so a page below it keeps HUI's own portaled card and a page
+ * below both floors downloads nothing.
+ */
+export function supportsUiSdkHoverCards(): boolean {
+  return supportsUiSdkOverlays();
+}

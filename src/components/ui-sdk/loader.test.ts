@@ -36,6 +36,7 @@ import {
   loadDatePicker,
   loadDialog,
   loadDrawer,
+  loadHoverCard,
   loadMenu,
   loadPopover,
   loadResizable,
@@ -48,7 +49,7 @@ import {
   shareDownload,
   type UiSdkEntry,
 } from "./loader.ts";
-import { supportsUiSdkControls, supportsUiSdkOverlays } from "./support.ts";
+import { supportsUiSdkControls, supportsUiSdkHoverCards, supportsUiSdkOverlays } from "./support.ts";
 
 
 /**
@@ -69,14 +70,15 @@ const CONTROL_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[
   ["command", loadCommand],
 ];
 /**
- * Every overlay entry: the dialogs, the drawer and the menus HUI draws, and the popover the Run-status panel may move
- * to. Their fallback is HUI's own markup, so they gate on the Popover API floor, never on the controls'.
+ * Every overlay entry: the dialogs, the drawer, the menus and the hover cards HUI draws, and the popover the Run-status
+ * panel may move to. Their fallback is HUI's own markup, so they gate on the Popover API floor, never on the controls'.
  */
 const OVERLAY_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[] = [
   ["dialog", loadDialog],
   ["drawer", loadDrawer],
   ["menu", loadMenu],
   ["popover", loadPopover],
+  ["hover-card", loadHoverCard],
 ];
 const LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[] = [...CONTROL_LOADERS, ...OVERLAY_LOADERS];
 const ENTRIES_NAMED = LOADERS.map(([entry]) => entry);
@@ -219,4 +221,21 @@ test("a browser below the overlay floor downloads no overlay entry, while the co
 
   for (const [entry, load] of CONTROL_LOADERS) assert.deepEqual(await load(), { entry }, `the ${entry} control still upgrades`);
   assert.deepEqual(calls.toSorted(), [...CONTROL_NAMES].sort(), "the control floor still admits every control");
+});
+
+test("the hover card's floor is the overlay floor: a card is a popover in the top layer", async () => {
+  // The two checks agree on both stubs, so a card is never downloaded on a browser that cannot draw it and never held back
+  // on one that can. Node is below both by itself, which is the third answer.
+  assert.equal(supportsUiSdkHoverCards(), false, "Node has no Popover API, so the card keeps HUI's own path");
+  stubPlatform({ popovers: false });
+  assert.equal(supportsUiSdkHoverCards(), false);
+  stubPlatform();
+  assert.equal(supportsUiSdkHoverCards(), true);
+  assert.equal(supportsUiSdkOverlays(), true);
+
+  // And the entry itself asks that check: above its floor the card's one download is shared like every other entry's.
+  substitute("hover-card");
+  assert.equal(loadHoverCard(), loadHoverCard(), "the second caller waits on the first caller's download");
+  assert.deepEqual(await loadHoverCard(), { entry: "hover-card" });
+  assert.deepEqual(calls, ["hover-card"]);
 });

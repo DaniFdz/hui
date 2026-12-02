@@ -9,13 +9,14 @@
  *
  * A browser below the floor in `support.ts` gets HUI's native control, so nothing loads for it. The overlay entries carry
  * a floor of their own (`supportsUiSdkOverlays()`): an overlay above the Popover API floor downloads, and one below it
- * keeps HUI's own path, whether or not that browser is above the control floor.
+ * keeps HUI's own path, whether or not that browser is above the control floor. The hover card's entry asks
+ * `supportsUiSdkHoverCards()`, which is that same Popover API floor: a card is a popover in the top layer.
  *
  * A download that fails is not remembered here, so the next control that asks starts the import again — but the browser
  * keeps a failed dynamic import in its own module map, so that retry may resolve only after a reload. Nothing waits on
  * it: the native control is still the control.
  */
-import { supportsUiSdkControls, supportsUiSdkOverlays } from "./support.ts";
+import { supportsUiSdkControls, supportsUiSdkHoverCards, supportsUiSdkOverlays } from "./support.ts";
 
 /** Every entry HUI may register, named after the loader that loads it. */
 export type UiSdkEntry =
@@ -32,7 +33,8 @@ export type UiSdkEntry =
   | "dialog"
   | "drawer"
   | "menu"
-  | "popover";
+  | "popover"
+  | "hover-card";
 
 /**
  * The registry of the entries: each is a function of no arguments that downloads it.
@@ -56,6 +58,7 @@ export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
   drawer: () => import("@ui-sdk/web/drawer"),
   menu: () => import("@ui-sdk/web/menu"),
   popover: () => import("@ui-sdk/web/popover"),
+  "hover-card": () => import("@ui-sdk/web/hover-card"),
 };
 
 /**
@@ -151,6 +154,16 @@ export function loadMenu(): Promise<unknown> {
 /** Registers `<ui-popover>` and the parts it needs. */
 export function loadPopover(): Promise<unknown> {
   return start("popover", supportsUiSdkOverlays);
+}
+
+/**
+ * Registers `<ui-hover-card>` and its parts: the trigger, the content and the arrow.
+ *
+ * It gates on `supportsUiSdkHoverCards()`, the card's own Popover API floor in `support.ts`: a card is a popover in the top
+ * layer, and a browser without one keeps HUI's own portaled card.
+ */
+export function loadHoverCard(): Promise<unknown> {
+  return start("hover-card", supportsUiSdkHoverCards);
 }
 
 /** Registers `<ui-tabs>` and its parts: the list, a tab, its icon and the panel. */

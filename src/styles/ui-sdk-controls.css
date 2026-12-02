@@ -922,3 +922,55 @@ hui-command-palette ui-command-item[data-highlighted] {
 hui-command-palette ui-command-empty:not([data-empty]):not([data-hui-empty]) {
   display: none;
 }
+
+/* The hover card seam (src/components/ui-sdk/hover-card.ts), above the overlay floor: HUI's card — a pull request's, a
+ * Jira work item's, a GitHub embed's, a tooltip's — is drawn inside the library's `ui-hover-card-content`, a popover in the
+ * top layer. The library clears the browser's popover box off that content itself, in its own `@layer ui-sdk` reset for
+ * `[data-slot="hover-card-content"][popover]` (no inset, border, padding, background or scroll), so the box the page sees
+ * is still HUI's card, drawn by `openclaw-shell.css`. The seam's two wrappers add no box of their own. */
+ui-hover-card,
+ui-hover-card-trigger {
+  display: contents;
+}
+
+/* The content is a bare positioned container: the card inside it is the box, so nothing here paints or takes a pointer of
+ * its own, and nothing here clips the bridge that reaches from the card over the gap. The library's own `@layer ui-sdk`
+ * reset says the same about this popover (`inset: auto`, no border, padding, background or scroll); HUI states it here so
+ * the card's frame belongs to the card whatever the library's layer does, which is also why the pointer is HUI's to leave
+ * through: a tooltip never took one. */
+ui-hover-card-content {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+  color: inherit;
+  pointer-events: none;
+  /* The room the library measured on the side it chose is published as `--available-height` on this element, registered
+   * non-inheriting, so this is the copy the card inside reads: a preview that would overflow the viewport scrolls its own
+   * body instead, exactly as it does below the floor. */
+  --hui-hovercard-available-height: var(--available-height);
+}
+
+/* HUI's card, on the library's surface: no longer the viewport's fixed box, because the content it sits in is what the
+ * library places, and still the containing block its pointer bridge is drawn from. */
+ui-hover-card-content > :is(.pr-hovercard, .hui-tooltip) {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+}
+
+/* A preview card keeps the pointer, so a long description can be scrolled; a tooltip has always let it through. */
+ui-hover-card-content > .pr-hovercard {
+  pointer-events: auto;
+  max-height: min(480px, var(--hui-hovercard-available-height, calc(100vh - 24px)));
+}
+
+/* A tooltip is capped on the library's surface at the room the library measured on the side it chose, matching the
+ * fallback: `.hui-tooltip` has no cap in `openclaw-shell.css` of its own, and the popover the fallback tooltip is placed
+ * in already clips it to that available height, so the `480px` floor HUI's own card uses would leave a long tooltip 88px
+ * short of it and painting past the box. The overflow scrolls inside the card instead. */
+ui-hover-card-content > .hui-tooltip {
+  max-height: var(--hui-hovercard-available-height, calc(100vh - 24px));
+  overflow: auto;
+}
