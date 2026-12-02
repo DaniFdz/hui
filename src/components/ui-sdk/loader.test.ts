@@ -38,6 +38,7 @@ import {
   loadDrawer,
   loadMenu,
   loadPopover,
+  loadResizable,
   loadSelect,
   loadSlider,
   loadTabs,
@@ -64,6 +65,7 @@ const CONTROL_LOADERS: readonly (readonly [UiSdkEntry, () => Promise<unknown>])[
   ["select", loadSelect],
   ["tabs", loadTabs],
   ["tree", loadTree],
+  ["resizable", loadResizable],
   ["command", loadCommand],
 ];
 /**

@@ -8,6 +8,10 @@
  * whatever whitespace or quoting a file happens to use. A call site is proven by the tag it draws, never by a comment
  * that mentions it, and the Settings layout helper — which writes `type="${args.type}"` and draws no literal — is proven
  * by the wrapper each of its branches returns directly, and by the types it declares it accepts.
+ *
+ * It also keeps each surface the library draws in one seam: an overlay, a tab strip, the sidebar tree, the command
+ * palette and the split divider are drawn by `src/components/ui-sdk/` and by the surface that owns them, never
+ * hand-rolled beside them.
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -471,11 +475,52 @@ test("a decision to keep a tab hand-rolled names the file, and the file still dr
 });
 
 /**
- * The command palette (`src/views/command-palette.ts` + `src/components/ui-sdk/command.ts`). The view owns what the
- * palette says — the ranking, the cap, the categories, the headings, each row's icon and action — and the wrapper owns
- * the listbox the rows are: HUI's own markup below the control floor, and the library's `<ui-command>` tree above it.
- * Both write the palette's listbox and option contract, so the palette's own surface may write neither, and the wrapper
- * must write both.
+ * The split divider, the library's fifth behaviour. The split workspace draws its dividers in one place — the
+ * `<hui-resizable-divider>` wrapper — and its fallback is HUI's own `<resizable-divider>`, which nothing outside that
+ * wrapper draws or imports: a second call site would put a divider outside the seam and outside the floor check that
+ * keeps the library off a page below it. The library's own parts are the seam's vocabulary, never a view's. The other
+ * separators HUI draws are not this control: the Work pane's resizer, the Files and Diff panel resizers, the bot panel's
+ * and the sidebar's draw their own and stay on HUI.
+ */
+const RESIZABLE_SEAM = "src/components/ui-sdk/resizable.ts";
+const SDK_RESIZABLE_TAGS = ["ui-resizable", "ui-resizable-panel", "ui-resizable-handle"];
+/** A module's static import of a file, whatever path leads to it: the one edge that puts it in the boot graph. */
+const importsFile = (file) => new RegExp(`(?:^|[\\s;])(?:import|export)\\s*(?:[^;]*?\\bfrom\\s*)?["'\`][^"'\`]*${file}["'\`]`, "mu");
+
+test("the library's resizable parts are drawn by the divider wrapper alone", () => {
+  assert.ok(existsSync(new URL(RESIZABLE_SEAM, root)), `${RESIZABLE_SEAM} draws the library's resizable parts`);
+  const problems = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts") && name !== RESIZABLE_SEAM)
+    .flatMap(({ name, source }) => SDK_RESIZABLE_TAGS.filter((tag) => drawsTag(source, tag)).map((tag) => `${name} draws <${tag}>`));
+  assert.deepEqual(problems, [], `draw a divider with <hui-resizable-divider> (${RESIZABLE_SEAM})`);
+  // An empty scan would agree with everything: the wrapper does draw every part.
+  for (const tag of SDK_RESIZABLE_TAGS) assert.equal(drawsTag(read(RESIZABLE_SEAM), tag), true, `${RESIZABLE_SEAM} draws <${tag}>`);
+});
+
+test("the split divider is drawn by its wrapper, and HUI's own divider is only that wrapper's fallback", () => {
+  // The drawn surface first, so a surface that still reaches for the fallback fails here by name.
+  const multiplexer = read("src/components/session-multiplexer.ts");
+  assert.equal(drawsTag(multiplexer, "hui-resizable-divider"), true, "the split workspace draws its dividers with <hui-resizable-divider>");
+  assert.ok(existsSync(new URL(RESIZABLE_SEAM, root)), `${RESIZABLE_SEAM} is the split divider's seam`);
+  // Neither the fallback's tag nor its module goes anywhere else, whatever module would draw or import it.
+  const drawn = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts") && name !== RESIZABLE_SEAM)
+    .filter(({ source }) => drawsTag(source, "resizable-divider"))
+    .map(({ name }) => name);
+  assert.deepEqual(drawn, [], "draw a divider with <hui-resizable-divider> (src/components/ui-sdk/resizable.ts)");
+  const importers = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => importsFile("resizable-divider\\.ts").test(withoutComments(source)))
+    .map(({ name }) => name);
+  assert.deepEqual(importers, [RESIZABLE_SEAM], "HUI's own divider is imported by the wrapper that keeps it as its fallback");
+});
+
+/**
+ * The command palette (`src/views/command-palette.ts` + `src/components/ui-sdk/command.ts`), the library's fourth
+ * behaviour. The view owns what the palette says — the ranking, the cap, the categories, the headings, each row's icon
+ * and action — and the wrapper owns the listbox the rows are: HUI's own markup below the control floor, and the library's
+ * `<ui-command>` tree above it. Both write the palette's listbox and option contract, so the palette's own surface may
+ * write neither, and the wrapper must write both.
  *
  * The surface is derived, not listed: the file that draws the palette's box (the `<dialog>` the view keeps) or its
  * wrapper is a palette file, so a second module that starts drawing palette rows is found by the same rule. A query for
@@ -512,7 +557,10 @@ test("the command palette draws its rows through its wrapper, never its own list
   // A file is a palette file because it draws the box or the wrapper, not because it names them: the app queries the
   // dialog's class to open and close it, and drawing no rows is exactly what it is allowed to do.
   assert.equal(isPaletteFile(withoutComments(read("src/views/command-palette.ts"))), true, "the view draws the palette's box");
-  assert.equal(isPaletteFile(withoutComments(read("src/hui-app.ts"))), false, "the app queries the palette's dialog; it draws none of it");
+  // Read from the scan this file already made, never opened as text here: a test does not re-read the app's source.
+  const app = SOURCES.find(({ name }) => name === "src/hui-app.ts");
+  assert.ok(app, "the app is one of the sources this file scans");
+  assert.equal(isPaletteFile(withoutComments(app.source)), false, "the app queries the palette's dialog; it draws none of it");
 
   const drawing = SOURCES
     .filter(({ name }) => !name.endsWith(".test.ts") && name !== COMMAND_OWNER)
