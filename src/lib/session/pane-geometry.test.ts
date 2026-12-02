@@ -49,6 +49,21 @@ test("beside an open Work pane each chat column keeps 420px when the room allows
   assert.equal(paneColumnMinimum(200, 1, 420), 200, "a single column narrower than the floor fills the row");
 });
 
+test("a pair the workspace has not measured yet divides in half, never into NaN", () => {
+  // The split workspace renders once before its viewport is measured, so both extents are zero and a column's share is 0/0.
+  let layout = splitSessionPane(singleSessionLayout("a"), "p1", "b", "right");
+  layout = splitSessionPane(layout, "p2", "c", "down");
+  const geometry = sessionPaneGeometry(layout, 0, 0);
+  assert.equal(geometry.dividers.length, 2, "a column divider and the row divider inside it");
+  for (const divider of geometry.dividers) {
+    assert.equal(divider.ratio, 0.5, `${divider.id} keeps the middle while it has no room`);
+    assert.ok(Number.isFinite(divider.minRatio) && Number.isFinite(divider.maxRatio), `${divider.id} has a finite drag range`);
+    assert.ok(divider.minRatio <= divider.ratio && divider.ratio <= divider.maxRatio, `${divider.id} reports a share inside its range`);
+  }
+  assert.equal(geometry.dividers.find(({ columnId }) => !columnId)?.extent, 0, "the columns have no room yet");
+  assert.equal(geometry.dividers.find(({ columnId }) => columnId)?.extent, 400, "the rows keep their two minimums, as they overflow rather than overlap");
+});
+
 test("a pair whose tracks sit outside 15–85% reports the share it shows, inside a range that holds it", () => {
   // Closing the middle column of three re-normalizes the survivors: 0.884/0.116, with no minimum binding.
   const layout = { ...splitSessionPane(singleSessionLayout("a"), "p1", "b", "right"), columnWeights: [0.884, 0.116] };

@@ -25,7 +25,9 @@ export function paneColumnMinimum(width: number, columns: number, preferred = PA
 
 /** A divider between two tracks spanning `extent` whose laid-out sizes give the first `share` of them: the range it may
  * be dragged across, keeping each track at `minimum` (within the divider's usual 15–85% limits; a pair too narrow for both
- * minimums stays at the middle), and the share those tracks really show.
+ * minimums stays at the middle), and the share those tracks really show. A pair nothing has measured yet — the first
+ * render of a workspace whose width and height are still zero — gives no share at all: 0/0 is not one, so it stays at
+ * the middle rather than handing `NaN` to every reader of the ratio.
  *
  * The share is reported as it is, never narrowed to the drag range: the tracks may sit outside 15–85% while no minimum
  * binds (closing a column re-normalizes the survivors' weights), and a control that draws the pair from the share has to
@@ -33,7 +35,8 @@ export function paneColumnMinimum(width: number, columns: number, preferred = PA
  * divider can still be dragged, back inside the usual limits when it sits outside them. */
 function dividerSplit(share: number, extent: number, minimum: number) {
   const edge = extent > 0 ? minimum / extent : 0.5;
-  const slot = Math.min(1, Math.max(0, share));
+  // `Math.max(0, NaN)` is still `NaN`, which a length and an `aria-valuenow` would both carry out of here.
+  const slot = Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0.5;
   const limit = Math.min(0.5, Math.max(0.15, edge));
   const other = Math.max(0.5, Math.min(0.85, 1 - edge));
   return { ratio: slot, extent, minRatio: Math.min(limit, slot), maxRatio: Math.max(other, slot) };

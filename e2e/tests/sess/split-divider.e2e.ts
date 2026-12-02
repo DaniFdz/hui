@@ -1,10 +1,11 @@
 /**
  * A split divider is a real separator over real panes: it names the pane before it with `aria-controls`, a press inside
- * the crossing where a row and a column divider meet resizes one of them, Escape puts a drag back, the pair it draws adds
- * no sideways scroll to the workspace, and moving off a divider leaves the page's own cursor behind rather than a
- * page-wide rule the UI SDK's resizable group installed while it was hovered.
+ * the crossing where a row and a column divider meet resizes one of them, Escape puts a drag back on either path, the pair
+ * it draws adds no sideways scroll to the workspace, and moving off a divider leaves the page's own cursor behind rather
+ * than a page-wide rule the UI SDK's resizable group installed while it was hovered.
  * The second test holds the group's own download: a divider is never swapped out from under a pointer, the drag the
- * fallback was carrying is still saved, and a focused one keeps the focus when the group takes over (SESS-084).
+ * fallback was carrying is still saved, Escape cancels one on HUI's own divider, and a focused one keeps the focus when
+ * the group takes over (SESS-084).
  */
 import { expect, type Locator } from "e2e";
 import { test } from "../../fixtures/hui.ts";
@@ -74,24 +75,33 @@ test("a divider names the pane before it, a crossing press moves one divider, Es
   await controlsOf(rowDivider, 0);
   await controlsOf(columnDivider, 2);
 
-  // A press two pixels inside the column divider's fourteen-pixel band is the column's alone, and that is what the row
-  // handle's four pixels of inset buy: on screen the row's handle ends exactly where the column's band begins. The drag
-  // moves both axes, so a row handle that took the press too would move the row's share as well; it must not.
-  // The point is read off the column handle, which the row's inset never moves. Measured from the row handle's own end
-  // instead, the press would slide right with the handle once the inset was gone, landing outside it and proving nothing.
+  // The crossing is the group's own band, so both boxes are read once the group is the divider on screen: HUI's fallback
+  // draws a six-pixel host inside a wider band of its own, which is another thing to press.
+  await expect.poll(() => hui.drawn("ui-resizable-handle")).toBe(true);
+  expect(await hui.drawn("resizable-divider")).toBe(false);
+
+  // A press on the column divider's fourteen-pixel band is the column's alone. The drag moves both axes, so a row handle
+  // that took the press too would move the row's share as well; it must not.
+  // The point is the band's first whole pixel, read off the column handle, which the row's inset never moves: a pointer
+  // coordinate is a whole pixel, so it is rounded up into the band rather than left of it. Measured from the row handle's
+  // own end instead, the press would slide right with the handle once the inset was gone, landing outside it and proving
+  // nothing.
   const columnBounds = (await columnDivider.boundingBox())!;
   const rowBounds = (await rowDivider.boundingBox())!;
-  const crossing = { x: columnBounds.x + 2, y: rowBounds.y + rowBounds.height / 2 };
+  const crossing = { x: Math.ceil(columnBounds.x), y: Math.round(rowBounds.y + rowBounds.height / 2) };
+  expect(crossing.x - columnBounds.x).toBeLessThan(1);
   const before = { column: await share(columnDivider), row: await share(rowDivider), heights: await heights() };
   await screen.swipe({ from: crossing, to: { x: crossing.x + 60, y: crossing.y + 60 } });
   await expect.poll(() => share(columnDivider)).toBeGreaterThan(before.column);
   expect(await share(rowDivider)).toBe(before.row);
   expect(await heights()).toEqual(before.heights);
+  // The same crossing for a pointer this target cannot press with: the library counts a handle's own edge as a hit, and
+  // adds five pixels either side of a handle for a finger or a pen, so the two handles must also stay more than ten
+  // pixels apart. The row handle's fifteen pixels of inset leave eleven.
+  expect(columnBounds.x - (rowBounds.x + rowBounds.width)).toBeGreaterThan(10);
 
   // The group spans the pair it draws: once the SDK handle is on screen and a drag has moved it, the workspace has no
   // sideways scroll range of its own.
-  await expect.poll(() => hui.drawn("ui-resizable-handle")).toBe(true);
-  expect(await hui.drawn("resizable-divider")).toBe(false);
   const workspace = await hui.textOverflow(".chat-split-view");
   expect(workspace).not.toBeNull();
   expect(workspace!.scrollWidth).toBe(workspace!.clientWidth);
@@ -149,6 +159,18 @@ test("a divider held by its download is never swapped under a pointer, and a foc
   // A keyboard operator reaches HUI's divider while the download is still in flight; the focus follows it to the handle.
   await divider.focus();
   await expect(divider).toBeFocused();
+  // Escape during a drag puts the split back on this path too, before the pointer even lifts, and commits nothing: the
+  // split is the one the drag began at. The chunk is still held, so nothing was swapped out from under the pointer.
+  const cancelled = await width();
+  const cancelledRatio = (await divider.getAttribute("aria-valuenow"))!;
+  await hui.dragBy(divider, { dx: 100, dy: 0 }, async () => {
+    await expect.poll(width).toBeGreaterThan(cancelled);
+    await hui.keyboard.down("Escape");
+    await hui.keyboard.up("Escape");
+    await expect.poll(width).toBe(cancelled);
+  });
+  await expect(divider).toHaveAttribute("aria-valuenow", cancelledRatio);
+  expect(await hui.drawn("ui-resizable-handle")).toBe(false);
   // A drag on it is not interrupted when the download lands: the swap waits for the pointer to lift.
   const started = await width();
   await hui.dragBy(divider, { dx: 120, dy: 0 }, async () => {

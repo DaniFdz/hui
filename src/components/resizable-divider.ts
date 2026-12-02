@@ -1,4 +1,5 @@
-// OpenClaw 2026.9.5 resizable-divider port (MIT, ec9c1a13).
+// OpenClaw 2026.9.5 resizable-divider port (MIT, ec9c1a13), plus HUI's own Escape cancel: a drag in progress goes back
+// to the split it started from and nothing is committed, as the UI SDK's group reports its own cancel.
 import { css, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 

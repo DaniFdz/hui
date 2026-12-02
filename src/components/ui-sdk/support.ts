@@ -58,9 +58,10 @@ export function supportsUiSdkOverlays(): boolean {
  *
  * - `ResizeObserver`, which is how the library measures the space its panels share (and remeasures when the window or the
  *   Work pane changes it): Chrome 64, Firefox 69, Safari 13.1.
- * - `PointerEvent`, which is the drag it binds: Chrome 55, Firefox 59, Safari 13. The group also widens the band it
- *   accepts a coarse pointer in, five pixels past its handle; HUI's handle is the fourteen pixels it draws, because a
- *   press outside the group's own elements never reaches it.
+ * - `PointerEvent`, which is the drag it binds: Chrome 55, Firefox 59, Safari 13. The group also reaches five pixels
+ *   past a handle it was pressed inside for a pointer that is not a mouse, which is why a row divider's handle stops
+ *   fifteen pixels short of a column divider; the handle itself is the fourteen pixels HUI draws, because the group's
+ *   root and panels are hidden from the page and a press outside the handle never reaches the group.
  *
  * Both sit below the form-association floor, so this check is the control floor with a guard, not a second, higher floor:
  * a browser that has form-associated custom elements has both, and a page without either keeps HUI's own divider instead

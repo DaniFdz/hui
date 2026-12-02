@@ -13,8 +13,12 @@
  * `styles/app.css`; the group spans the two panes' tracks — `left: -before` and `width: extent`, both written on the host
  * by `#measure()` — with its panels sized from the split, so the drag crosses the same pixels HUI's layout does. The
  * handle is out of that flow: absolutely placed over the host's own six pixels, fourteen wide, and the only part of the
- * group that takes pointer events. Those fourteen pixels are the whole band: the library measures a coarse pointer five
- * pixels past a handle, but only for a press whose target the group already holds, and nothing but the handle is.
+ * group the page draws or hits — the group and its panels are `visibility: hidden`, which keeps the boxes the library
+ * measures and drags by while a node lookup inside a pane still finds the pane's own control. Those fourteen pixels are
+ * the whole band: the library reaches five pixels past a handle for a pointer that is not a mouse, but only for a press
+ * whose target the group already holds, and nothing but the handle is. A row handle therefore stops fifteen pixels short
+ * of a column divider (`session-multiplexer.ts`), eleven pixels clear of the column's own handle, so no press can start
+ * both.
  *
  * `beforePaneId` names the pane before the divider in the caller's layout, and the handle's `aria-controls` is that pane's
  * element while the page holds it, never the measurement panel the library points it at and never an id that is not in
@@ -62,31 +66,49 @@ export const paneElementId = (paneId: string): string => `hui-pane-${paneId}`;
  * disconnects the fallback, which drops that listener's turn: the drag would end with nothing saved. So a lift only counts
  * once the dispatch is over, a task later, and until then the pointer is still down for anything that asks. An upgrade
  * that resolves inside the same dispatch reads it and defers.
+ *
+ * One pending lift per pointer, and a press of that pointer cancels it: the page can miss a `pointerup`, and the task a
+ * missed one scheduled would otherwise drop a press that started after it — the swap would land under a live drag. A
+ * window that loses the focus clears every pointer the same way, because the fallback ends its own drag there too.
  */
 export class PointerHold {
   readonly #ids = new Set<number>();
+  /** The lift each pointer has pending, at most one per pointer: the task that ends its dispatch. */
+  readonly #timers = new Map<number, ReturnType<typeof setTimeout>>();
 
   /** How many pointers are counted, a lifted one included until its task runs. */
   get size(): number {
     return this.#ids.size;
   }
 
-  /** Counts a press. */
+  /** Counts a press, and drops the lift still pending for this pointer from a press it never saw end. */
   down(pointerId: number): void {
+    this.#cancel(pointerId);
     this.#ids.add(pointerId);
   }
 
   /** Counts a lift a task later, and calls `lifted` when that was the last pointer down. */
   up(pointerId: number, lifted: () => void): void {
-    setTimeout(() => {
+    this.#cancel(pointerId);
+    this.#timers.set(pointerId, setTimeout(() => {
+      this.#timers.delete(pointerId);
       if (!this.#ids.delete(pointerId) || this.#ids.size) return;
       lifted();
-    }, 0);
+    }, 0));
   }
 
-  /** Forgets every pointer, for a control that left the page mid-drag. */
+  /** Forgets every pointer and every pending lift, for a control or a page that lost them. */
   clear(): void {
+    for (const pointerId of [...this.#timers.keys()]) this.#cancel(pointerId);
     this.#ids.clear();
+  }
+
+  /** Drops the lift pending for one pointer, if there is one. */
+  #cancel(pointerId: number): void {
+    const pending = this.#timers.get(pointerId);
+    if (pending === undefined) return;
+    clearTimeout(pending);
+    this.#timers.delete(pointerId);
   }
 }
 
@@ -181,6 +203,9 @@ export class HuiResizableDivider extends LitElement {
     const view = this.ownerDocument?.defaultView;
     view?.addEventListener("pointerup", this.#pointerUp);
     view?.addEventListener("pointercancel", this.#pointerUp);
+    // The window loses the pointer with the focus, and the fallback ends its drag on the same event: a `pointerup` the
+    // page never delivered must not leave this control counting a pointer for the rest of its life.
+    view?.addEventListener("blur", this.#lost);
     // A keyed move of the layout disconnects and reconnects this element without an update, so the handle is watched
     // again here: the library rewrites its attributes like a new node's, whichever node the group kept.
     if (this.upgraded) this.#observe(this.querySelector<HTMLElement>("ui-resizable-handle") ?? undefined);
@@ -200,12 +225,15 @@ export class HuiResizableDivider extends LitElement {
     const view = this.ownerDocument?.defaultView;
     view?.removeEventListener("pointerup", this.#pointerUp);
     view?.removeEventListener("pointercancel", this.#pointerUp);
+    view?.removeEventListener("blur", this.#lost);
     this.#stopObserving();
   }
 
   /** A press counts as down until a task after it lifts, and puts the focus on the library's handle. */
   #pointerDown = (event: PointerEvent) => {
-    if (event.button !== 0) return;
+    // What the library accepts as the start of a drag: the primary button of a primary pointer, nothing else — a right
+    // press or a second finger is neither a drag nor something this control holds the swap for.
+    if (event.button !== 0 || !event.isPrimary) return;
     this.#pointers.down(event.pointerId);
     // The library cancels the press at the document to start its drag, which stops the native focus a fallback gets:
     // HUI's divider focused itself on the same press, so the group's handle takes it here instead.
@@ -215,6 +243,14 @@ export class HuiResizableDivider extends LitElement {
   /** The lift counts a task later: the fallback's own `finish` is a later listener of this same dispatch. */
   #pointerUp = (event: PointerEvent) => {
     this.#pointers.up(event.pointerId, this.#lifted);
+  };
+
+  /** The window lost the pointer: nothing is held any more, and a swap the hold was deferring may run a task later. */
+  #lost = () => {
+    if (this.#pointers.size === 0) return;
+    this.#pointers.clear();
+    // The fallback's own `finish` is a later listener of this dispatch too, so the swap waits for its turn, as a lift does.
+    setTimeout(this.#lifted, 0);
   };
 
   /** The last pointer has been up for a task, so a deferred upgrade can replace the divider now. */

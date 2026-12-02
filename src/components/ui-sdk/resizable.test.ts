@@ -1,6 +1,8 @@
 /**
  * `<hui-resizable-divider>` in Node: HUI's own divider every browser below the resizable floor — and every test here —
- * draws, the group the upgrade swaps in, and the two rules the browser check depends on, as pure functions.
+ * draws, the group the upgrade swaps in, the helpers it keeps as functions Node can call — the pane the handle controls,
+ * the ratio a layout reports, and the pointers it holds as down until their dispatch is over — and the sheet rules that
+ * keep the library's invisible parts out of the page's hit targets.
  *
  * The library itself never loads in Node, so nothing below asserts the library's internals: the shape HUI hands it, the
  * events it reports back as HUI's own, the `aria-controls` resolver and the write of it that only a committed render can
@@ -8,6 +10,7 @@
  * bound to them, exactly as the slider's test does.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 
 import { HuiResizableDivider, PointerHold, dividerControls, dividerRatio, paneElementId } from "./resizable.ts";
@@ -219,6 +222,72 @@ test("a lift counts only after the dispatch it arrives in, so a swap never lands
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("a press the page never saw lift keeps its pointer down, so no swap lands under it", () => {
+  vi.useFakeTimers();
+  try {
+    const hold = new PointerHold();
+    let lifts = 0;
+    // A lift is scheduled and the same pointer presses again before its task runs: the page lost the first `pointerup`,
+    // and the timer that lift left behind must not drop the press that came after it.
+    hold.down(1);
+    hold.up(1, () => { lifts += 1; });
+    hold.down(1);
+    vi.advanceTimersByTime(0);
+    assert.equal(hold.size, 1, "the second press is still down");
+    assert.equal(lifts, 0, "and the lift scheduled before it was cancelled, not delivered");
+    hold.up(1, () => { lifts += 1; });
+    vi.advanceTimersByTime(0);
+    assert.equal(hold.size, 0, "the press that really lifted is up a task later");
+    assert.equal(lifts, 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a window blur is a lost pointer: the hold is cleared and its pending lift never lands", () => {
+  vi.useFakeTimers();
+  try {
+    // The hold's own rule, which the element's window `blur` listener calls: a cleared hold delivers no lift, so a
+    // `pointerup` the page never delivered cannot pin the divider down for the rest of the session.
+    const hold = new PointerHold();
+    let lifts = 0;
+    hold.down(3);
+    hold.up(3, () => { lifts += 1; });
+    hold.clear();
+    vi.advanceTimersByTime(0);
+    assert.equal(hold.size, 0, "the pointer is not held any more");
+    assert.equal(lifts, 0, "and the lift the missed pointerup scheduled never lands");
+    // The element listens for the window blur that ends the fallback's own drag, and stops listening when it leaves.
+    const listeners = new Set<string>();
+    const element = divider();
+    Object.defineProperty(element, "ownerDocument", { value: { defaultView: {
+      addEventListener: (type: string) => listeners.add(type),
+      removeEventListener: (type: string) => listeners.delete(type),
+    } } });
+    (element as unknown as { scheduleUpdate: () => void }).scheduleUpdate = () => {};
+    element.connectedCallback();
+    assert.equal(listeners.has("blur"), true, "a window that loses the focus drops the pointers it was holding");
+    element.disconnectedCallback();
+    assert.equal(listeners.has("blur"), false, "and a divider that left the page listens for nothing");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the group and its panels are painted nothing and hit nothing, and the handle takes both back", () => {
+  // This sheet is a boundary a browser's own node lookup reads: `DOM.getNodeForLocation` with `ignorePointerEventsNone`
+  // skips `pointer-events: none` but not `visibility: hidden`, which is how an invisible panel came to be reported as
+  // covering a control inside a split pane. The wrapper's own six pixels start nothing once the group is drawn, so the
+  // strip a row divider lays over the column divider before it belongs to the column.
+  const styles = readFileSync(new URL("../../styles/ui-sdk-controls.css", import.meta.url), "utf8");
+  assert.match(styles, /hui-resizable-divider:has\(> ui-resizable\)\s*\{\s*pointer-events: none;\s*\}/u,
+    "the wrapper takes no press where its handle gives way to a column divider");
+  assert.match(styles, /hui-resizable-divider > ui-resizable,\s*hui-resizable-divider > ui-resizable > ui-resizable-panel\s*\{\s*visibility: hidden;\s*pointer-events: none;\s*\}/u,
+    "the group and its panels are neither drawn nor hit, for a lookup that ignores pointer-events too");
+  assert.match(styles, /hui-resizable-divider ui-resizable-handle\s*\{\s*position: absolute;\s*visibility: visible;\s*pointer-events: auto;/u,
+    "and the handle is the one part the page draws and the pointer hits");
 });
 
 test("the library's layout is the before pane's share, narrowed to the range HUI holds", () => {

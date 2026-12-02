@@ -39,12 +39,14 @@ const dividerStyle = (rect: PaneRect, insets: { start: number; end: number }) =>
   ...(insets.end ? { "--hui-divider-inset-end": `${insets.end}px` } : {}),
 });
 /**
- * How far a row divider's handle stops short of a column divider at either end: the row's fourteen-pixel band ends
- * where the column's begins, four pixels inside the column's edge, so a press there is the column's alone. A coarse
- * pointer needs more — `styles/ui-sdk-controls.css` stretches that inset for a finger, because the library reaches five
- * pixels past a handle it was pressed inside.
+ * How far a row divider's handle stops short of a column divider at either end: fifteen pixels from the column's edge,
+ * which is eleven pixels clear of the column handle's own edge. The library adds five pixels to a handle it was pressed
+ * inside for a pointer that is not a mouse, so two handles eleven apart are never both within reach of one press — and
+ * a mouse, whose reach is the handle's own box, is not inside both either. One inset serves every pointer: a finger or
+ * a pen gets the same gap a mouse does, and the row's line and focus ring still span the full column through the
+ * negative insets `styles/ui-sdk-controls.css` draws.
  */
-const ROW_DIVIDER_CROSSING_INSET = 4;
+const ROW_DIVIDER_CROSSING_INSET = 15;
 /**
  * Where a pane drag may start from: the move handle, and a tab's own select control. The tabs are buttons now that the
  * strip is a UI SDK control (`components/ui-sdk/tabs.ts`), so a press on one is the tab's drag, not a control's.

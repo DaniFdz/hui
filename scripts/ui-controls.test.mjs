@@ -9,8 +9,9 @@
  * that mentions it, and the Settings layout helper — which writes `type="${args.type}"` and draws no literal — is proven
  * by the wrapper each of its branches returns directly, and by the types it declares it accepts.
  *
- * It also keeps each surface the library draws in one seam: an overlay, a tab strip, the sidebar tree and the split
- * divider are drawn by `src/components/ui-sdk/` and by the surface that owns them, never hand-rolled beside them.
+ * It also keeps each surface the library draws in one seam: an overlay, a tab strip, the sidebar tree, the command
+ * palette and the split divider are drawn by `src/components/ui-sdk/` and by the surface that owns them, never
+ * hand-rolled beside them.
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -474,7 +475,7 @@ test("a decision to keep a tab hand-rolled names the file, and the file still dr
 });
 
 /**
- * The split divider, the library's fourth behaviour. The split workspace draws its dividers in one place — the
+ * The split divider, the library's fifth behaviour. The split workspace draws its dividers in one place — the
  * `<hui-resizable-divider>` wrapper — and its fallback is HUI's own `<resizable-divider>`, which nothing outside that
  * wrapper draws or imports: a second call site would put a divider outside the seam and outside the floor check that
  * keeps the library off a page below it. The library's own parts are the seam's vocabulary, never a view's. The other
@@ -515,11 +516,11 @@ test("the split divider is drawn by its wrapper, and HUI's own divider is only t
 });
 
 /**
- * The command palette (`src/views/command-palette.ts` + `src/components/ui-sdk/command.ts`). The view owns what the
- * palette says — the ranking, the cap, the categories, the headings, each row's icon and action — and the wrapper owns
- * the listbox the rows are: HUI's own markup below the control floor, and the library's `<ui-command>` tree above it.
- * Both write the palette's listbox and option contract, so the palette's own surface may write neither, and the wrapper
- * must write both.
+ * The command palette (`src/views/command-palette.ts` + `src/components/ui-sdk/command.ts`), the library's fourth
+ * behaviour. The view owns what the palette says — the ranking, the cap, the categories, the headings, each row's icon
+ * and action — and the wrapper owns the listbox the rows are: HUI's own markup below the control floor, and the library's
+ * `<ui-command>` tree above it. Both write the palette's listbox and option contract, so the palette's own surface may
+ * write neither, and the wrapper must write both.
  *
  * The surface is derived, not listed: the file that draws the palette's box (the `<dialog>` the view keeps) or its
  * wrapper is a palette file, so a second module that starts drawing palette rows is found by the same rule. A query for
@@ -556,7 +557,10 @@ test("the command palette draws its rows through its wrapper, never its own list
   // A file is a palette file because it draws the box or the wrapper, not because it names them: the app queries the
   // dialog's class to open and close it, and drawing no rows is exactly what it is allowed to do.
   assert.equal(isPaletteFile(withoutComments(read("src/views/command-palette.ts"))), true, "the view draws the palette's box");
-  assert.equal(isPaletteFile(withoutComments(read("src/hui-app.ts"))), false, "the app queries the palette's dialog; it draws none of it");
+  // Read from the scan this file already made, never opened as text here: a test does not re-read the app's source.
+  const app = SOURCES.find(({ name }) => name === "src/hui-app.ts");
+  assert.ok(app, "the app is one of the sources this file scans");
+  assert.equal(isPaletteFile(withoutComments(app.source)), false, "the app queries the palette's dialog; it draws none of it");
 
   const drawing = SOURCES
     .filter(({ name }) => !name.endsWith(".test.ts") && name !== COMMAND_OWNER)
