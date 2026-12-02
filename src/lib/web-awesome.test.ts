@@ -3,9 +3,17 @@ import { test } from "vitest";
 import { closeDropdownOnEscape, hasOpenWebAwesomePopup, keepReopenedSubmenuVisible, returnFocusFromClosedMenu } from "./web-awesome.ts";
 
 test("an open shadow popup owns dismissal before the enclosing view", () => {
-  for (const localName of ["wa-select", "wa-dropdown"]) {
+  // The select and the dropdown HUI draws itself, and the two menus the overlay seam draws (components/ui-sdk/menu.ts).
+  for (const localName of ["wa-select", "wa-dropdown", "hui-menu", "ui-menu"]) {
     const event = { composedPath: () => [{ localName: "input" }, { localName, open: true }, {}] } as unknown as Event;
     assert.equal(hasOpenWebAwesomePopup(event), true);
+  }
+});
+
+test("a closed overlay menu leaves the press to the page, like a closed dropdown", () => {
+  for (const localName of ["hui-menu", "ui-menu"]) {
+    const event = { composedPath: () => [{ localName, open: false }, {}] } as unknown as Event;
+    assert.equal(hasOpenWebAwesomePopup(event), false, localName);
   }
 });
 
@@ -63,6 +71,12 @@ test("Escape closes only the inner popup and returns focus before an enclosing S
   assert.deepEqual(calls, ["prevent default", "stop propagation", "focus trigger"]);
 });
 
+test("Escape closes an overlay menu through the same open property, and returns focus to the trigger the view drew", () => {
+  const { event, calls } = escapeEvent("Escape", true);
+  closeDropdownOnEscape(event);
+  assert.deepEqual(calls, ["prevent default", "stop propagation", "focus trigger"], "the seam's host takes the write and holds the trigger");
+});
+
 test("Escape from an already-closed popup can reach the enclosing surface", () => {
   const { event, popup, calls } = escapeEvent("Escape", false);
   closeDropdownOnEscape(event);
@@ -71,7 +85,7 @@ test("Escape from an already-closed popup can reach the enclosing surface", () =
 });
 
 test("a dropdown that finishes opening after it closed hands focus back to its trigger, and open menus and other popups are left alone", () => {
-  for (const [localName, open, expected] of [["wa-dropdown", false, ["focus trigger"]], ["wa-dropdown", true, []], ["wa-select", false, []]] as const) {
+  for (const [localName, open, expected] of [["wa-dropdown", false, ["focus trigger"]], ["wa-dropdown", true, []], ["wa-select", false, []], ["hui-menu", false, ["focus trigger"]], ["hui-menu", true, []]] as const) {
     const calls: string[] = [];
     const shown = { localName, open, querySelector: () => ({ focus: () => calls.push("focus trigger") }) };
     returnFocusFromClosedMenu({ composedPath: () => [shown, {}] } as unknown as Event);

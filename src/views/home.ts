@@ -95,6 +95,7 @@ import {
   type LocalPathMenuProps,
 } from "./local-path-menu.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import "../components/ui-sdk/menu.ts";
 
 loadViewAssets(() => import("../styles/openclaw-chat.css"), () => import("../styles/openclaw-launch.css"));
 
@@ -1348,7 +1349,7 @@ function compactionRule(label: string, options: { metric?: string; glyph?: boole
 
 /** The bot header's ⋯ menu, like a roster row's: Edit bot…, Archive…, Delete… (both confirmed in a dialog). */
 function renderBotHeaderMenu(bot: HomeBot): TemplateResult {
-  return html`<wa-dropdown class="session-menu bot-header-menu" placement="bottom-end" distance="4"
+  return html`<hui-menu class="session-menu bot-header-menu" placement="bottom-end" distance="4"
     @keydown=${closeDropdownOnEscape}
     @wa-show=${labelDropdown}
     @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
@@ -1357,11 +1358,11 @@ function renderBotHeaderMenu(bot: HomeBot): TemplateResult {
       if (action === "edit" || action === "archive" || action === "delete") bot.onAction?.(action);
     }}>
     <button slot="trigger" type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-header-menu__trigger" aria-label=${`Actions for ${bot.bot.name}`} title="More">${icons.moreHorizontal}</button>
-    <wa-dropdown-item value="edit" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Edit bot…</span></wa-dropdown-item>
+    <hui-menu-item value="edit" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Edit bot…</span></hui-menu-item>
     <div class="session-menu__separator" role="separator"></div>
-    <wa-dropdown-item value="archive" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive…</span></wa-dropdown-item>
-    <wa-dropdown-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span></wa-dropdown-item>
-  </wa-dropdown>`;
+    <hui-menu-item value="archive" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive…</span></hui-menu-item>
+    <hui-menu-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span></hui-menu-item>
+  </hui-menu>`;
 }
 
 /** Where HUI started a new bot's first turn: a small centered note, never a bubble of the operator's. */

@@ -8,6 +8,7 @@ import { LitElement, html, nothing } from "lit";
 import { fallbackBranchName } from "../lib/backlog-start.ts";
 import { icons } from "../lib/icons.ts";
 import { ensureModal } from "../lib/modal-dialog.ts";
+import "./ui-sdk/dialog.ts";
 import { forkSession, loadGitCheckout, type GitCheckoutInfo, type SessionView } from "../api/sessions.ts";
 // The radio cards and hints are the backlog Start dialog's.
 import "../styles/kanban.css";
@@ -59,7 +60,7 @@ export class HuiForkDialog extends LitElement {
   }
 
   protected override updated() {
-    const dialog = this.querySelector("dialog");
+    const dialog = this.querySelector("hui-dialog");
     if (dialog) ensureModal(dialog);
   }
 
@@ -134,7 +135,10 @@ export class HuiForkDialog extends LitElement {
     const session = this.target?.session;
     if (!session) return nothing;
     const worktree = this.#canWorktree && this.#mode === "worktree";
-    return html`<dialog class="hui-modal-dialog group-action-dialog backlog-start-dialog fork-dialog" aria-labelledby="fork-dialog-title"
+    // Escape is refused while the fork runs, as the Cancel button is disabled: the dialog's own `cancel` guard below the
+    // SDK's overlay floor, said the way the SDK box reads it.
+    return html`<hui-dialog class="hui-modal-dialog group-action-dialog backlog-start-dialog fork-dialog" aria-labelledby="fork-dialog-title"
+      dismissible=${this.#forking ? "false" : nothing}
       @cancel=${(event: Event) => { event.preventDefault(); this.#close(); }}>
       <form class="exec-approval-card backlog-start" @submit=${this.#submit}>
         <div class="exec-approval-title" id="fork-dialog-title">Fork from here</div>
@@ -147,7 +151,7 @@ export class HuiForkDialog extends LitElement {
           <button type="button" class="btn" ?disabled=${this.#forking} @click=${this.#close}>Cancel</button>
         </div>
       </form>
-    </dialog>`;
+    </hui-dialog>`;
   }
 }
 

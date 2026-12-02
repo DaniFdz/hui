@@ -58,7 +58,9 @@ test("a card draws one state-colored chip per pull request and names its worker"
 
 test("every checkbox menu item hides the native checkmark so only one tick shows", () => {
   const source = readFileSync(new URL("./kanban.ts", import.meta.url), "utf8");
-  const items = source.match(/<wa-dropdown-item[^>]*type="checkbox"[^>]*>/gu) ?? [];
+  const items = source.match(/<hui-menu-item[^>]*type="checkbox"[^>]*>/gu) ?? [];
   assert.ok(items.length >= 2);
   for (const item of items) assert.match(item, /sidebar-session-sort-menu__item/u, item);
+  assert.doesNotMatch(source, /<wa-dropdown/u, "every board menu is the overlay seam's, on both paths");
+  assert.match(source, /import "\.\.\/components\/ui-sdk\/menu\.ts";/u, "and the seam is what registers them");
 });

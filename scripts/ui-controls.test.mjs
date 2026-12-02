@@ -250,6 +250,21 @@ test("the UI SDK is imported only dynamically, and only by its loader", () => {
   assert.deepEqual(loaders, ["src/components/ui-sdk/loader.ts"], "the loader is the only module that imports the library, at the point of use");
 });
 
+test("the menu seam draws the submenu the library's own renderer draws, tag for tag", () => {
+  // The seam builds the library's submenu by hand — its wrapper, the row that opens it and the panel it opens — because the
+  // library's elements take the view's children through HUI's own relocation. Nothing else checks those three tag names
+  // against the package, so a rename upstream would show up here rather than as a submenu that draws nothing.
+  const menu = read("src/components/ui-sdk/menu.ts");
+  const tags = [...menu.matchAll(/MENU_SUB = \{ root: "([^"]+)", trigger: "([^"]+)", content: "([^"]+)" \}/gu)];
+  assert.equal(tags.length, 1, "the seam names the library's submenu parts once");
+  const defined = readFileSync(new URL("node_modules/@ui-sdk/web/dist/menu.js", root), "utf8");
+  for (const tag of tags[0].slice(1)) {
+    assert.match(defined, new RegExp(`tag: "${tag}"`, "u"), `${tag} is a part the library defines`);
+  }
+  // `renderMenuItems`'s `type: "submenu"` case appends the trigger first, then the panel it opens.
+  assert.match(defined, /sub\.append\(trigger, content\)/u, "the wrapper holds the row, then its panel");
+});
+
 test("the library is never imported: not by a module, and not by a stylesheet", () => {
   const problems = SOURCES.filter(({ source }) => importsStylesheet("@ui-sdk/core/web.css").test(source)).map(({ name }) => name);
   assert.deepEqual(problems, [], "HUI styles them in styles/ui-sdk-controls.css");
@@ -342,6 +357,66 @@ test("every decision to keep a native select or a hand-rolled listbox names why,
 });
 
 /**
+ * The overlay surfaces (`src/components/ui-sdk/{dialog,drawer,menu,popover,tooltip}.ts`) are the only place HUI draws an
+ * overlay: a view draws its own markup and lets the seam put the box under it. Two halves prove that. The first is a ban:
+ * the Web Awesome overlay markup a page used to write for itself is drawn by the seam alone, and a page that reaches for
+ * it again fails here instead of quietly keeping a second overlay path alive. The second is the support side: the
+ * library's own parts are the seam's vocabulary, never a view's.
+ */
+const OVERLAY_SEAM = "src/components/ui-sdk/";
+/** The library's parts: only the seam that hands children to them names them. */
+const SDK_OVERLAY_TAGS = ["ui-menu", "ui-menu-item", "ui-menu-sub", "ui-dialog", "ui-dialog-content", "ui-drawer", "ui-drawer-content", "ui-popover", "ui-popover-content", "ui-tooltip", "ui-tooltip-content"];
+/** A drawn tag, never a mention: the opening tag a call site writes, `<wa-dropdown …` or `<wa-dropdown>`. */
+const drawsTag = (source, tag) => new RegExp(`<${tag}(?=[\\s>/])`, "u").test(withoutComments(source));
+
+test("one seam draws each overlay surface's Web Awesome markup, and no view draws its own", () => {
+  // `src/components/ui-sdk/menu.ts` is the menu seam: it draws Web Awesome's dropdown below the library's floor.
+  const allowed = {
+    menu: ["src/components/ui-sdk/menu.ts"],
+  };
+  for (const [surface, tags] of Object.entries({
+    menu: ["wa-dropdown", "wa-dropdown-item"],
+    dialog: ["wa-dialog"],
+    drawer: ["wa-drawer"],
+    tooltip: ["wa-tooltip"],
+  })) {
+    const names = [...new Set(SOURCES
+      .filter(({ name }) => !name.endsWith(".test.ts"))
+      .filter(({ source }) => tags.some((tag) => drawsTag(source, tag)))
+      .map(({ name }) => name))].sort();
+    assert.deepEqual(names, allowed[surface] ?? [], `${surface}: draw HUI's markup and let the seam put the box under it`);
+  }
+  // A native `<dialog>` is the four action dialogs' fallback, drawn by the seam alone; every other module that drew one
+  // moved onto `<hui-dialog>`.
+  const actionDialogs = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ name }) => /^src\/components\/[^/]+-dialog\.ts$/u.test(name))
+    .map(({ name }) => name)
+    .sort();
+  assert.ok(actionDialogs.length >= 4, "the scan finds the action dialogs it converts");
+  const native = SOURCES
+    .filter(({ name }) => actionDialogs.includes(name))
+    .filter(({ source }) => /<dialog[\s>]/u.test(withoutComments(source)))
+    .map(({ name }) => name);
+  assert.deepEqual(native, [], "an action dialog draws <hui-dialog>, so the seam owns the box on both paths");
+  const converted = SOURCES
+    .filter(({ name }) => actionDialogs.includes(name))
+    .filter(({ source }) => drawsTag(withoutComments(source), "hui-dialog"))
+    .map(({ name }) => name);
+  assert.deepEqual(converted, actionDialogs, "every action dialog draws the seam's <hui-dialog>");
+});
+
+test("the library's overlay parts are the seam's vocabulary, never a view's", () => {
+  const problems = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts") && !name.startsWith(OVERLAY_SEAM))
+    .flatMap(({ name, source }) => SDK_OVERLAY_TAGS.filter((tag) => drawsTag(source, tag)).map((tag) => `${name} draws <${tag}>`));
+  assert.deepEqual(problems, [], `draw HUI's markup and let ${OVERLAY_SEAM} place the library's parts`);
+  // An empty scan would agree with everything: the seam does draw them.
+  const seam = SOURCES.filter(({ name }) => name.startsWith(OVERLAY_SEAM)).filter(({ source }) => SDK_OVERLAY_TAGS.some((tag) => drawsTag(source, tag)));
+  assert.ok(seam.length >= 3, "the overlay seams draw the library's parts");
+});
+
+/**
  * The tab strips and the sidebar tree, the library's second and third behaviours. HUI draws a tab in one place — the
  * `<hui-tabs>` wrapper that keeps HUI's own roving focus as its fallback — and the sidebar's own two tabs are the one
  * named decision. The tree is not hand-rolled at all: the sidebar writes the library's own parts and they stay inert
@@ -392,4 +467,5 @@ test("a decision to keep a tab hand-rolled names the file, and the file still dr
     assert.equal(TAB_ROLE.test(withoutComments(read(decision.file))), true, `${decision.file} no longer draws a tab: drop its entry from TABS_BY_DECISION`);
   }
   assert.equal(TAB_ROLE.test(withoutComments(read(TAB_OWNER))), true, "the wrapper still owns the fallback tab");
+
 });

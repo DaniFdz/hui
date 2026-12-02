@@ -37,4 +37,12 @@ test("with Jira, Create Jira task is a split button whose menu adds Add to backl
   assert.doesNotMatch(card, /task-suggestion__backlog/u);
   // The start split button is unchanged.
   assert.match(card, /More start options/u);
+  assert.match(card, /<hui-menu class="session-menu task-suggestion__start-menu"/u, "both split menus are the overlay seam's");
+});
+
+test("the suggestion's menus carry their rows onto the seam, which draws the dropdown or the library's menu", () => {
+  const card = render(true);
+  assert.doesNotMatch(card, /<wa-dropdown/u);
+  assert.match(card, /<hui-menu-item value="session"/u);
+  assert.match(card, /<button slot="trigger"/u);
 });

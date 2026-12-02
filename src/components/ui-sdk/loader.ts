@@ -7,16 +7,30 @@
  * package barrel, and the library's own stylesheet (`@ui-sdk/core/web.css`) is never imported: HUI styles the parts it
  * draws in `styles/ui-sdk-controls.css`.
  *
- * A browser below the floor in `support.ts` gets HUI's native control, so nothing loads for it.
+ * A browser below the floor in `support.ts` gets HUI's native control, so nothing loads for it. The overlay entries carry
+ * a floor of their own (`supportsUiSdkOverlays()`): an overlay above the Popover API floor downloads, and one below it
+ * keeps HUI's own path, whether or not that browser is above the control floor.
  *
  * A download that fails is not remembered here, so the next control that asks starts the import again — but the browser
  * keeps a failed dynamic import in its own module map, so that retry may resolve only after a reload. Nothing waits on
  * it: the native control is still the control.
  */
-import { supportsUiSdkControls } from "./support.ts";
+import { supportsUiSdkControls, supportsUiSdkOverlays } from "./support.ts";
 
 /** Every entry HUI may register, named after the loader that loads it. */
-export type UiSdkEntry = "date-input" | "date-picker" | "time-input" | "color-picker" | "slider" | "select" | "tabs" | "tree";
+export type UiSdkEntry =
+  | "date-input"
+  | "date-picker"
+  | "time-input"
+  | "color-picker"
+  | "slider"
+  | "select"
+  | "tabs"
+  | "tree"
+  | "dialog"
+  | "drawer"
+  | "menu"
+  | "popover";
 
 /**
  * The registry of the entries: each is a function of no arguments that downloads it.
@@ -34,6 +48,10 @@ export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
   select: () => import("@ui-sdk/web/select"),
   tabs: () => import("@ui-sdk/web/tabs"),
   tree: () => import("@ui-sdk/web/tree"),
+  dialog: () => import("@ui-sdk/web/dialog"),
+  drawer: () => import("@ui-sdk/web/drawer"),
+  menu: () => import("@ui-sdk/web/menu"),
+  popover: () => import("@ui-sdk/web/popover"),
 };
 
 /**
@@ -43,8 +61,8 @@ export const ENTRIES: Record<UiSdkEntry, () => Promise<unknown>> = {
  */
 export const pendingDownloads = new Map<UiSdkEntry, Promise<unknown>>();
 
-function start(entry: UiSdkEntry): Promise<unknown> {
-  if (!supportsUiSdkControls()) return Promise.resolve(undefined);
+function start(entry: UiSdkEntry, floor: () => boolean = supportsUiSdkControls): Promise<unknown> {
+  if (!floor()) return Promise.resolve(undefined);
   return shareDownload(pendingDownloads, entry, () => ENTRIES[entry]());
 }
 
@@ -104,6 +122,31 @@ export function loadColorPicker(): Promise<unknown> {
 /** Registers `<ui-select>` and the parts HUI draws: the trigger, the value, the content, the list and the items. */
 export function loadSelect(): Promise<unknown> {
   return start("select");
+}
+
+/**
+ * Registers `<ui-dialog>` and the parts it needs.
+ *
+ * The overlay entries gate on `supportsUiSdkOverlays()`, the Popover API floor in `support.ts`, never on the control
+ * floor: an overlay is a top-layer surface, and a browser without the Popover API keeps HUI's own.
+ */
+export function loadDialog(): Promise<unknown> {
+  return start("dialog", supportsUiSdkOverlays);
+}
+
+/** Registers `<ui-drawer>` and the parts it needs. */
+export function loadDrawer(): Promise<unknown> {
+  return start("drawer", supportsUiSdkOverlays);
+}
+
+/** Registers `<ui-menu>` and the parts it needs. */
+export function loadMenu(): Promise<unknown> {
+  return start("menu", supportsUiSdkOverlays);
+}
+
+/** Registers `<ui-popover>` and the parts it needs. */
+export function loadPopover(): Promise<unknown> {
+  return start("popover", supportsUiSdkOverlays);
 }
 
 /** Registers `<ui-tabs>` and its parts: the list, a tab, its icon and the panel. */

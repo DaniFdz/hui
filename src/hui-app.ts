@@ -109,7 +109,7 @@ import { deleteCall, postCallDelegation, postCallHeartbeat, postCallLines, postC
 import { localTimezone, type AutomationProps } from "./views/settings-automation.ts";
 import { workerAction } from "./api/workers.ts";
 import { hasOpenWebAwesomePopup } from "./lib/web-awesome.ts";
-import { APP_SHELL_DRAWER_MEDIA, closeDrawerOnEscape, closeNavigationDrawerOnBack, renderMain, renderSidebar, toggleNavigationDrawer, type GroupDropTarget, type GroupMenuAction, type NavId, type SessionCopyAction, type SessionOpenAction, type ShellBotsProps } from "./views/shell.ts";
+import { APP_SHELL_DRAWER_MEDIA, closeDrawerOnEscape, closeNavigationDrawerOnBack, renderMain, renderSidebar, setNavigationDrawer, toggleNavigationDrawer, type GroupDropTarget, type GroupMenuAction, type NavId, type SessionCopyAction, type SessionOpenAction, type ShellBotsProps } from "./views/shell.ts";
 import { nativeShell } from "./lib/native-shell.ts";
 import { endDrawerEdgeTouch, holdDrawerEdgeDrag, startDrawerSwipe, trackDrawerEdgeTouch } from "./views/shell-drawer-swipe.ts";
 import { writeClipboardText } from "./lib/clipboard.ts";
@@ -467,6 +467,26 @@ export class HuiApp extends HuiElement {
     this.syncFromLocation();
   };
 
+  /**
+   * The phone's navigation drawer answers Escape before anything inside it does. The UI SDK's menu panel keeps Escape
+   * while its trigger holds focus — the item's own key handler calls preventDefault and stops the press — so once a group
+   * menu had closed, the drawer behind it never heard the second Escape. This runs in capture on the document, before
+   * that trigger, and takes the press only when no menu inside the drawer is open: the first Escape is still the menu's,
+   * the second is the drawer's.
+   */
+  private readonly onDrawerEscapeCapture = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (!this.mobileNavLayout) return;
+    const drawer = this.renderRoot.querySelector<HTMLElement>('.sidebar[data-open="true"]');
+    if (!drawer) return;
+    const menuOpen = [...drawer.querySelectorAll<HTMLElement & { open?: boolean }>("hui-menu, wa-dropdown")]
+      .some((menu) => menu.open === true);
+    if (menuOpen) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setNavigationDrawer(drawer, false, true);
+  };
+
   private readonly onGlobalKeyDown = (event: KeyboardEvent) => {
     if (this.embeddedPane) return;
     if (event.key === "Escape") {
@@ -599,6 +619,7 @@ export class HuiApp extends HuiElement {
       this.mobileNavMedia.addEventListener("change", this.onMobileNavChange);
       window.addEventListener("popstate", this.onPopState);
       document.addEventListener("keydown", this.onGlobalKeyDown);
+      document.addEventListener("keydown", this.onDrawerEscapeCapture, true);
       // A phone has no Escape key: the shell's back press closes the same overlays in the same order, and never stops a
       // running turn.
       this.stopNativeBack = nativeShell()?.onBack(() => this.handleSystemBack());
@@ -646,6 +667,7 @@ export class HuiApp extends HuiElement {
     this.removeEventListener("hui-extensions-changed", this.onExtensionsChanged);
     window.removeEventListener("pagehide", this.onPageHide);
     document.removeEventListener("keydown", this.onGlobalKeyDown);
+    document.removeEventListener("keydown", this.onDrawerEscapeCapture, true);
     this.stopNativeBack?.();
     this.stopNativeBack = undefined;
     this.stopInAppLinks?.();

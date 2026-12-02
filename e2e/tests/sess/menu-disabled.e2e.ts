@@ -21,5 +21,7 @@ test("a session menu disables the current group and Conversation as Markdown for
   await hui.sessionList();
   const own = await hui.sessionMenu("Open session");
   await own.getByText("Copy", { exact: true, visible: true }).tap();
-  await expect(own.getByTestId("session-copy-markdown")).toHaveAttribute("aria-disabled", "false");
+  // Web Awesome answers an enabled row with "false" and the library drops the attribute, so a row this session can copy
+  // is one that does not say it is disabled.
+  await expect(own.getByTestId("session-copy-markdown")).not.toHaveAttribute("aria-disabled", "true");
 });

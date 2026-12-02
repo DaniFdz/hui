@@ -17,6 +17,7 @@ import { routineCadenceSummary, routineFacts } from "../lib/bots/routines.ts";
 import { automationRunLabel, automationRunRecoveryDetail } from "../lib/automation-recovery.ts";
 import { icons } from "../lib/icons.ts";
 import { labelDropdown, closeDropdownOnEscape } from "../lib/web-awesome.ts";
+import "../components/ui-sdk/menu.ts";
 import {
   renderSettingsForm,
   renderSettingsInput,
@@ -196,16 +197,16 @@ function renderTask(props: AutomationProps, task: AutomationTask) {
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>
         </button>
         ${renderSettingsSwitch({ label: `Enable ${task.name}`, checked: task.enabled, onChange: (checked) => props.onSetAutomationEnabled(task, checked), disabled: props.automationPending })}
-        <wa-dropdown class="cron-job-menu" placement="bottom-end" @wa-show=${labelDropdown} @keydown=${closeDropdownOnEscape}
+        <hui-menu class="cron-job-menu" placement="bottom-end" @wa-show=${labelDropdown} @keydown=${closeDropdownOnEscape}
           @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
             if (props.automationPending) return;
             if (event.detail.item.value === "edit") props.onEditAutomationTask(task);
             if (event.detail.item.value === "delete") props.onDeleteAutomationTask(task);
           }}>
           <button slot="trigger" type="button" class="btn btn--sm btn--ghost cron-job-menu__trigger" aria-label=${`Actions for ${task.name}`}>${icons.moreHorizontal}</button>
-          <wa-dropdown-item value="edit" class="cron-job-menu__item" ?disabled=${props.automationPending}>Edit</wa-dropdown-item>
-          <wa-dropdown-item value="delete" class="cron-job-menu__item danger" ?disabled=${props.automationPending}>Delete</wa-dropdown-item>
-        </wa-dropdown>
+          <hui-menu-item value="edit" class="cron-job-menu__item" ?disabled=${props.automationPending}><span class="session-menu__text">Edit</span></hui-menu-item>
+          <hui-menu-item value="delete" class="cron-job-menu__item danger" ?disabled=${props.automationPending}><span class="session-menu__text">Delete</span></hui-menu-item>
+        </hui-menu>
       </span>
     </article>
   `;

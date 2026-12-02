@@ -124,7 +124,7 @@ export class SessionMultiplexer extends HuiElement {
     // dragstart's target is the draggable header, not necessarily the button
     // under the original pointer. Preserve ordinary header controls.
     this.dragFromControl = event.composedPath().some((node) => node instanceof Element
-      && node.matches("button,a,input,textarea,select,wa-dropdown,[contenteditable=true]")
+      && node.matches(`button,a,input,textarea,select,wa-dropdown,hui-menu,[contenteditable=true]`)
       && !node.matches(DRAG_HANDLES));
   };
 
@@ -134,7 +134,7 @@ export class SessionMultiplexer extends HuiElement {
     const header = tab ?? target?.closest(".chat-pane__header");
     if (!header) return;
     const cell = header.closest<HTMLElement>("[data-session-pane]");
-    const control = event.composedPath().find((node) => node instanceof Element && node.matches("button,a,input,textarea,select,wa-dropdown,[contenteditable=true]"));
+    const control = event.composedPath().find((node) => node instanceof Element && node.matches("button,a,input,textarea,select,wa-dropdown,hui-menu,[contenteditable=true]"));
     if (this.narrow || this.dragFromControl || !cell || !event.dataTransfer || sessionPanes(this.layout).length < 2
       || (control instanceof Element && !control.matches(DRAG_HANDLES))) {
       event.preventDefault();

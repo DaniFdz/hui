@@ -54,6 +54,7 @@ import { botCallsLabel, botModelLabel, botTaggingLabel, renderBotSettings, type 
 import { renderBotToolsTab, type BotToolsProps } from "./bot-tools.ts";
 import { agoLabel, renderBotTriggers, TRIGGER_RUN_LABELS, type BotTriggersProps } from "./bot-triggers.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import "../components/ui-sdk/menu.ts";
 
 loadViewAssets(() => import("../styles/bots.css"));
 
@@ -178,7 +179,7 @@ function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
     </a>
     <span class="sidebar-recent-session__aside session-row-aside">
       <span class="session-row-actions">
-        <wa-dropdown class="session-menu" placement="bottom-end" distance="4" .open=${open} id=${rosterMenuId(bot.id)}
+        <hui-menu class="session-menu" placement="bottom-end" distance="4" .open=${open} id=${rosterMenuId(bot.id)}
           @keydown=${closeDropdownOnEscape}
           @wa-show=${(event: Event) => { labelDropdown(event); if (!open) props.onToggleMenu(bot.id); }}
           @wa-hide=${() => { if (open) props.onCloseMenu(); }}
@@ -195,13 +196,13 @@ function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
           <button slot="trigger" type="button" class="session-action session-row__menu-btn" aria-label=${`Actions for ${bot.name}`} ?disabled=${props.pendingId === bot.id}>
             <span class="session-row__more-icon" aria-hidden="true">${icons.moreHorizontal}</span>
           </button>
-          <wa-dropdown-item value="edit" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Edit bot…</span></wa-dropdown-item>
-          <wa-dropdown-item value="hide" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.eye}</span><span class="session-menu__text">${bot.hidden ? "Unhide" : "Hide"}</span></wa-dropdown-item>
-          <wa-dropdown-item value="export" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.download}</span><span class="session-menu__text">Export…</span></wa-dropdown-item>
+          <hui-menu-item value="edit" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Edit bot…</span></hui-menu-item>
+          <hui-menu-item value="hide" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.eye}</span><span class="session-menu__text">${bot.hidden ? "Unhide" : "Hide"}</span></hui-menu-item>
+          <hui-menu-item value="export" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.download}</span><span class="session-menu__text">Export…</span></hui-menu-item>
           <div class="session-menu__separator" role="separator"></div>
-          <wa-dropdown-item value="archive" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive…</span></wa-dropdown-item>
-          <wa-dropdown-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span></wa-dropdown-item>
-        </wa-dropdown>
+          <hui-menu-item value="archive" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive…</span></hui-menu-item>
+          <hui-menu-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span></hui-menu-item>
+        </hui-menu>
       </span>
     </span>
     ${expandable ? html`<button type="button" class="bot-row-expander" aria-expanded=${String(expanded)}
@@ -332,7 +333,7 @@ export type NewBotButtonProps = {
  */
 export function renderNewBotButton(props: NewBotButtonProps) {
   const busy = Boolean(props.creating);
-  return html`<wa-dropdown class="session-menu new-bot-menu" placement="bottom-end" distance="4" @keydown=${closeDropdownOnEscape}
+  return html`<hui-menu class="session-menu new-bot-menu" placement="bottom-end" distance="4" @keydown=${closeDropdownOnEscape}
     @wa-show=${(event: Event) => { labelDropdown(event); props.onOpen?.(); }}
     @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
       const value = event.detail.item.value;
@@ -342,14 +343,14 @@ export function renderNewBotButton(props: NewBotButtonProps) {
       props.closeDrawer(event);
     }}>
     <button slot="trigger" type="button" aria-label="New bot" title="New bot" data-new-bot-trigger ?disabled=${busy} aria-busy=${busy ? "true" : "false"}>${icons.plus}</button>
-    ${props.workers.length ? html`<wa-dropdown-item value=${NEW_BOT_LOCAL} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.terminal}</span><span class="session-menu__text">New bot on Local</span></wa-dropdown-item>
-    ${props.workers.map((worker) => html`<wa-dropdown-item value=${worker.id} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.globe}</span><span class="session-menu__text">New bot on ${worker.name}${worker.state === "connected"
+    ${props.workers.length ? html`<hui-menu-item value=${NEW_BOT_LOCAL} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.terminal}</span><span class="session-menu__text">New bot on Local</span></hui-menu-item>
+    ${props.workers.map((worker) => html`<hui-menu-item value=${worker.id} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.globe}</span><span class="session-menu__text">New bot on ${worker.name}${worker.state === "connected"
       ? nothing
-      : html` <span class="settings-row__muted">· ${worker.state === "error" ? "offline" : worker.state}</span>`}</span></wa-dropdown-item>`)}`
-      : html`<wa-dropdown-item value=${NEW_BOT_LOCAL} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.plus}</span><span class="session-menu__text">New bot</span></wa-dropdown-item>`}
+      : html` <span class="settings-row__muted">· ${worker.state === "error" ? "offline" : worker.state}</span>`}</span></hui-menu-item>`)}`
+      : html`<hui-menu-item value=${NEW_BOT_LOCAL} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.plus}</span><span class="session-menu__text">New bot</span></hui-menu-item>`}
     <div class="session-menu__separator" role="separator"></div>
-    <wa-dropdown-item value=${IMPORT_BOT} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.fileText}</span><span class="session-menu__text">Import bot…</span></wa-dropdown-item>
-  </wa-dropdown>`;
+    <hui-menu-item value=${IMPORT_BOT} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.fileText}</span><span class="session-menu__text">Import bot…</span></hui-menu-item>
+  </hui-menu>`;
 }
 
 /** The menu item for this machine, and Import bot…; worker ids are UUIDs, so they never collide with either. */

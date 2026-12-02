@@ -1197,8 +1197,8 @@ test("session actions live in the sidebar instead of the chat header", () => {
   assert.doesNotMatch(homeSource, /chat-pane__desktop-actions/);
   assert.doesNotMatch(homeSource, /chat-pane__mobile-actions/);
   assert.doesNotMatch(homeSource, /aria-label="Session actions"/);
-  assert.match(shellSource, /<wa-dropdown-item value="rename"[\s\S]*?Rename/);
-  assert.match(shellSource, /<wa-dropdown-item value="delete"[\s\S]*?Delete/);
+  assert.match(shellSource, /<hui-menu-item value="rename"[\s\S]*?Rename/);
+  assert.match(shellSource, /<hui-menu-item value="delete"[\s\S]*?Delete/);
   // New sessions start from each group's +; the sidebar header has no New session button.
   assert.match(shellSource, /aria-label=\$\{`New session in /);
 });
