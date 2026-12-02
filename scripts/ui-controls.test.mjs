@@ -478,29 +478,70 @@ test("a decision to keep a tab hand-rolled names the file, and the file still dr
  * must write both.
  *
  * The surface is derived, not listed: the file that draws the palette's box (the `<dialog>` the view keeps) or its
- * wrapper is a palette file, so a second module that starts drawing palette rows is found by the same rule. A listbox
- * somewhere else — the picker's fallback, the slash menu, the directory pickers, a model list — is not a palette file
- * and is never read by it.
+ * wrapper is a palette file, so a second module that starts drawing palette rows is found by the same rule. A query for
+ * the box — `querySelector(".command-palette-dialog")`, which the app does to open and close the dialog — names it
+ * without drawing it, so `src/hui-app.ts` is not a palette file. A listbox somewhere else — the picker's fallback, the
+ * slash menu, the directory pickers, a model list — is not a palette file and is never read by it.
  */
 const COMMAND_OWNER = "src/components/ui-sdk/command.ts";
-/** The palette's box: its dialog, which the view keeps, or the wrapper its rows go through. */
-const isPaletteFile = (source) => /\bcommand-palette-dialog\b/u.test(source) || drawsTag(source, "hui-command-palette");
-/** The contract the rows are: the two roles HUI writes below the floor, and the library's parts above it. */
-const COMMAND_ROLE = /\brole\s*=\s*["']?(?:listbox|option)(?=["'\s/>])/u;
+/** Every class attribute's value, however it is written: a quoted string, a template, or a binding. */
+const classValues = (source) => [...source.matchAll(/\bclass\s*=\s*(?:"([^"]*)"|`([^`]*)`|\$\{([^}]*)\})/gu)]
+  .map((match) => match[1] ?? match[2] ?? match[3] ?? "");
+/** The palette's box: the class the view draws on its `<dialog>`, or the wrapper its rows go through. */
+const isPaletteFile = (source) => classValues(source).some((value) => value.includes("command-palette-dialog"))
+  || drawsTag(source, "hui-command-palette");
+/**
+ * The contract the rows are: the two roles HUI writes below the floor, and the ARIA a hand-rolled row needs in their
+ * place, in every form a file writes an attribute — the authored value (`role="listbox"`, `aria-selected="true"`), a
+ * bound one (`role=${this.role}`), or `setAttribute("role", "option")`. A palette file that wrote any of them would own
+ * a second listbox however it spelled it.
+ */
+const commandRole = new RegExp(
+  String.raw`\brole\s*=\s*(?:["'\x60]?(?:listbox|option)(?=["'\x60\s/>])|\$\{)`
+  + String.raw`|\bsetAttribute\(\s*["'\x60]role["'\x60]\s*,\s*(?:["'\x60](?:listbox|option)(?=["'\x60])|\$\{)`,
+  "u",
+);
+const commandSelection = new RegExp(
+  String.raw`\baria-selected\s*=\s*|\baria-activedescendant\s*=\s*`
+  + String.raw`|\bsetAttribute\(\s*["'\x60]aria-(?:selected|activedescendant)["'\x60]`,
+  "u",
+);
 const COMMAND_PARTS = ["ui-command", "ui-command-input", "ui-command-list", "ui-command-item", "ui-command-group", "ui-command-group-label", "ui-command-empty"];
 
 test("the command palette draws its rows through its wrapper, never its own listbox and options", () => {
+  // A file is a palette file because it draws the box or the wrapper, not because it names them: the app queries the
+  // dialog's class to open and close it, and drawing no rows is exactly what it is allowed to do.
+  assert.equal(isPaletteFile(withoutComments(read("src/views/command-palette.ts"))), true, "the view draws the palette's box");
+  assert.equal(isPaletteFile(withoutComments(read("src/hui-app.ts"))), false, "the app queries the palette's dialog; it draws none of it");
+
   const drawing = SOURCES
     .filter(({ name }) => !name.endsWith(".test.ts") && name !== COMMAND_OWNER)
     .filter(({ source }) => {
       const code = withoutComments(source);
-      return isPaletteFile(code) && (COMMAND_ROLE.test(code) || COMMAND_PARTS.some((tag) => drawsTag(code, tag)));
+      return isPaletteFile(code) && (commandRole.test(code) || commandSelection.test(code) || COMMAND_PARTS.some((tag) => drawsTag(code, tag)));
     })
     .map(({ name }) => name);
   assert.deepEqual(drawing, [], `draw the palette's rows with <hui-command-palette> (${COMMAND_OWNER})`);
 
   // An empty scan is not why the list above was empty: the wrapper draws the contract, on both of its paths.
   const wrapper = withoutComments(read(COMMAND_OWNER));
-  assert.match(wrapper, COMMAND_ROLE, `${COMMAND_OWNER} draws the palette's listbox and its options`);
+  assert.match(wrapper, commandRole, `${COMMAND_OWNER} draws the palette's listbox and its options`);
+  assert.match(wrapper, commandSelection, `${COMMAND_OWNER} marks the option the field points at`);
   for (const tag of COMMAND_PARTS) assert.equal(drawsTag(wrapper, tag), true, `${COMMAND_OWNER} draws <${tag}>`);
+});
+
+test("the palette's listbox rule reads every form a hand-rolled listbox is written in", () => {
+  // The rule is proven on the shapes it exists for, so a palette file cannot hand-roll a listbox by spelling it
+  // differently: the authored attribute, a bound one, or a script writing it.
+  const roles = [`role="listbox"`, "role='option'", "role=`option`", "role=${this.role}", `setAttribute("role", "listbox")`, "setAttribute('role', 'option')"];
+  for (const form of roles) assert.equal(commandRole.test(form), true, `${form} draws a listbox or an option`);
+  assert.equal(commandRole.test(`setAttribute("role", "dialog")`), false, "another role is not the palette's listbox");
+
+  const selections = ["aria-selected=", "aria-selected=${String(highlighted)}", 'aria-activedescendant=${id}', `setAttribute("aria-selected", "true")`];
+  for (const form of selections) assert.equal(commandSelection.test(form), true, `${form} marks a row the listbox owns`);
+
+  // The box is a class the palette draws, never a query: the app opens the dialog without owning any of it.
+  assert.equal(isPaletteFile(`html\`<dialog class="command-palette-dialog">\``), true);
+  assert.equal(isPaletteFile(`html\`<hui-command-palette></hui-command-palette>\``), true);
+  assert.equal(isPaletteFile(`this.renderRoot.querySelector?.(".command-palette-dialog")`), false);
 });

@@ -2,15 +2,17 @@
  * `<hui-command-palette>` in Node: the rows each path draws, what one library event means, and which key does what.
  *
  * The library never loads here — Node is below the control floor in `support.ts`, and a test that stands the library's
- * path up replaces the two things this module asks it for: the floor check and the entry's download. Everything else is
- * the module's own code, driven through the transport, the two templates and the key decision, so no test imports the
- * library and nothing here needs a DOM.
+ * path up replaces the three things this module asks it for: the floor check, the entry's download, and whether the
+ * entry's parts are registered. Everything else is the module's own code, driven through the transport, the two
+ * templates and the key decision, so no test imports the library and nothing here needs a DOM.
  *
  * That is enough to prove what HUI decides rather than what the library draws: the fallback paints the listbox and the
  * options HUI has always drawn, the library's path authors none of the ARIA the library writes for itself, an option
- * reads as its label then its description with no `aria-label` of its own, a `valuechange` names the highlighted row's
+ * reads as its label then its description with no `aria-label` of its own, the empty part carries HUI's own marker until
+ * the library writes its own, the highlighted row has one marker at a time, a `valuechange` names the highlighted row's
  * place, `querychange` and `action` reach the caller, one press chooses one row, Escape closes before anything inside the
- * palette reacts, and the entry downloads only when a palette is on screen.
+ * palette reacts, the keys are the library's only once its parts are registered, and the entry downloads only when a
+ * palette is on screen — again after one that was discarded comes back.
  */
 import assert from "node:assert/strict";
 import { html, nothing } from "lit";
@@ -33,7 +35,8 @@ import {
 /**
  * A rendered template as a page reads it. A value prints as the text or attribute value it would hold, a handler prints
  * as `fn`, and `nothing` prints as its own name: Lit removes the attribute it is bound to, which is a statement a test
- * can make and an empty string cannot.
+ * can make and an empty string cannot. A boolean attribute part (`?data-empty=${…}`) prints as Lit draws it: the
+ * attribute with an empty value when the binding is truthy, and nothing at all when it is not.
  */
 function view(value: unknown): string {
   if (value === nothing) return "nothing";
@@ -41,9 +44,16 @@ function view(value: unknown): string {
   if (Array.isArray(value)) return value.map(view).join("");
   if (value && typeof value === "object" && "strings" in value && "values" in value) {
     const template = value as { strings: readonly string[]; values: readonly unknown[] };
-    return template.strings.map((part, index) => part + view(template.values[index])).join("");
+    return template.strings.map((part, index) => binding(part, template.values[index])).join("");
   }
   return value === undefined || value === null ? "" : String(value);
+}
+
+/** One static part and the value Lit binds after it, as the page would hold them. */
+function binding(part: string, value: unknown): string {
+  const boolean = /\?([^\s=]+)=$/u.exec(part);
+  if (boolean) return `${part.slice(0, boolean.index)}${value ? `${boolean[1]}=""` : ""}`;
+  return part + view(value);
 }
 
 /** Every handler bound to a static part ending with `part`, such as `@valuechange=`, in drawing order. */
@@ -125,10 +135,19 @@ test("a palette with no matches says No results in one row, on either path", () 
 
   const sdk = markup(commandBody("sdk", empty, handlers));
   // The empty row is the library's part, outside the listbox it must not be inside, and it is drawn on every render.
-  assert.ok(sdk.includes(`<ui-command-empty class="cmd-palette__empty"><span class="nav-item__icon"`), sdk);
+  assert.ok(sdk.includes(`<ui-command-empty class="cmd-palette__empty" data-hui-empty=""><span class="nav-item__icon"`), sdk);
   assert.ok(sdk.includes("<span>No results</span>"), sdk);
   assert.ok(sdk.includes(`</ui-command-empty> <ui-command-list></ui-command-list>`), sdk);
   assert.equal(sdk.includes("ui-command-group"), false, "an empty palette draws no group to be rows");
+});
+
+test("the empty row shows above the floor before the library binds, because HUI marks it itself", () => {
+  const { handlers } = recorded();
+  // The library writes `data-empty` on the part, but only once its own elements are registered — after the entry's
+  // download. Until then the part must show whenever the palette has no rows, so the seam writes the marker the CSS
+  // reads beside the library's, and writes it on every render.
+  assert.ok(markup(commandBody("sdk", { groups: [], activeIndex: 0, query: "zzz" }, handlers)).includes("data-hui-empty=\"\""));
+  assert.equal(markup(commandBody("sdk", VIEW, handlers)).includes("data-hui-empty"), false, "a palette with rows writes no marker, so the part stays hidden");
 });
 
 test("above the floor the palette draws the library's tree and writes none of the ARIA the library writes itself", () => {
@@ -148,6 +167,20 @@ test("above the floor the palette draws the library's tree and writes none of th
   for (const authored of ["role=", "aria-selected=", "aria-activedescendant=", "aria-controls=", "aria-label=", "command-palette-listbox", `id="command-palette-option`]) {
     assert.equal(drawn.includes(authored), false, `the library writes ${authored}, not HUI`);
   }
+});
+
+test("the highlighted row has one marker: HUI's class until the library's rows are live, then its own", () => {
+  const { handlers } = recorded();
+  // Before the entry lands the rows are HUI's markup, so the highlight is HUI's class, which the pinned sheet paints.
+  assert.ok(markup(commandBody("sdk", VIEW, handlers)).includes(`<ui-command-item value=page:sessions class="cmd-palette__item cmd-palette__item--active"`));
+  // Once the library's parts are registered it marks the row it highlights itself, so HUI writes no class that could
+  // disagree with `data-highlighted` — and never writes that marker itself either.
+  const owned = markup(commandBody("sdk", VIEW, handlers, true));
+  assert.ok(owned.includes(`<ui-command-item value=page:sessions class="cmd-palette__item "`), owned);
+  assert.equal(owned.includes("cmd-palette__item--active"), false, "the library's data-highlighted is the only marker once it owns the rows");
+  assert.equal(owned.includes("data-highlighted"), false, "the marker is the library's to write");
+  // Below the floor there is no library to mark anything, so the class stays for every render.
+  assert.ok(markup(commandBody("native", VIEW, handlers, true)).includes(`class="cmd-palette__item cmd-palette__item--active"`));
 });
 test("an option reads as its label and then its description, with no aria-label of its own", () => {
   const { handlers } = recorded();
@@ -254,7 +287,7 @@ test("a browser below the floor draws the fallback and downloads nothing, howeve
 test("above the floor a palette on screen downloads the entry once, and its keys are HUI's until the entry lands", async () => {
   const refresh: number[] = [];
   const entry = pendingDownload();
-  const transport = new CommandTransport({ aboveFloor: () => true, download: entry.download, refresh: () => refresh.push(1) });
+  const transport = new CommandTransport({ aboveFloor: () => true, download: entry.download, registered: () => true, refresh: () => refresh.push(1) });
   assert.equal(transport.mode, "sdk", "the library's tree is drawn from the first render, inert until the entry lands");
   assert.equal(transport.loaded, false);
   assert.equal(transport.ownsKeys, false, "an unregistered tree answers no key, so the palette answers them itself");
@@ -270,6 +303,42 @@ test("above the floor a palette on screen downloads the entry once, and its keys
   assert.equal(transport.loaded, true);
   assert.equal(transport.ownsKeys, true, "the library's tree is live, so its own keys take over");
   assert.deepEqual(refresh, [1], "the element is drawn once more, with the registered tree");
+});
+
+test("the keys are the library's only once its parts are registered, which the download is measured against", async () => {
+  const entry = pendingDownload();
+  let registered = false;
+  const transport = new CommandTransport({ aboveFloor: () => true, download: entry.download, registered: () => registered, refresh: () => undefined });
+  transport.shown();
+  entry.landing();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(transport.loaded, true, "the entry's download resolved");
+  assert.equal(transport.ownsKeys, false, "a download that landed with no parts on the page leaves the keys with HUI, so one press chooses one row");
+  registered = true;
+  assert.equal(transport.ownsKeys, true, "the library's parts are registered, so its own keys take over");
+});
+
+test("a palette that leaves the page and comes back asks for the entry again", async () => {
+  const refresh: number[] = [];
+  const entry = pendingDownload();
+  const transport = new CommandTransport({ aboveFloor: () => true, download: entry.download, registered: () => true, refresh: () => refresh.push(1) });
+  // The first connect comes through the same call: a palette on screen wants its entry.
+  transport.reconnect();
+  assert.equal(entry.calls(), 1);
+  transport.discard();
+  entry.landing();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(refresh, [], "the download reported while the palette was away");
+
+  transport.reconnect();
+  assert.equal(entry.calls(), 2, "a re-parented palette is live again and loads the entry it gave up on");
+  entry.landing();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(transport.ownsKeys, true, "the entry that landed while it was on the page is the palette's");
+  assert.deepEqual(refresh, [1], "and the palette is drawn once more with the registered tree");
 });
 
 test("a download that never lands leaves the palette on HUI's own markup", async () => {

@@ -21,6 +21,17 @@
  * scroll-into-view on the arrows. A row press is the caller's until the library is on the page; from then on the
  * library's own press reports `action` and this element stays out of the way, so one press chooses one row.
  *
+ * The cold-cache window is drawn as HUI's palette and nothing else: before the entry lands, above the floor, the rows on
+ * the page are HUI's own markup with HUI's ids, classes and keys, and the field has not yet got the library's combobox
+ * ARIA — it is a field whose arrows, Enter and Escape HUI answers until the library's parts are registered. The keys are
+ * handed over on two facts and never one: the download resolved and the library's parts are on the page, measured with
+ * `customElements.get`. The module defines its elements while it evaluates and the promise's `.then` runs in its own
+ * microtask, so the two can be a microtask apart, and a handover that rested on `#loaded` alone would leave one
+ * microtask in which HUI's press and the library's own `action` could both choose a row. From that point on the library
+ * brings keys the palette did not have, and they exist above the floor only: PageUp and PageDown move the highlight ten
+ * rows, and on a Mac Ctrl+N and Ctrl+P move it one row down and up. Neither the fallback nor a failed download widens
+ * HUI's own arrows.
+ *
  * Escape is the one key that is always HUI's, in the capture phase: one press closes the palette, as it always has,
  * instead of the library first clearing the search under it.
  */
@@ -94,7 +105,7 @@ export function commandIndexById(rows: readonly CommandRow[], id: string | null 
   return rows.findIndex((row) => row.id === id);
 }
 
-/** The highlighted place, clamped to the rows the palette has: an index left over from a longer list points at nothing. */
+/** The highlighted place, clamped to the rows the palette has: an index left over from a longer list lands on the last row. */
 export function commandActiveIndex(activeIndex: number, length: number): number {
   return length === 0 ? 0 : Math.min(activeIndex, length - 1);
 }
@@ -169,14 +180,24 @@ function nativeRows(view: CommandPaletteView, rows: readonly CommandRow[], handl
   `)}`;
 }
 
-/** The rows of one group, as the library draws them: its parts, in HUI's boxes, in the caller's order. */
-function sdkRows(view: CommandPaletteView, rows: readonly CommandRow[], handlers: CommandHandlers): TemplateResult {
+/**
+ * The rows of one group, as the library draws them: its parts, in HUI's boxes, in the caller's order. The highlighted
+ * row carries HUI's own class only until the library's parts are registered: from then on the library marks the row it
+ * highlights with `data-highlighted`, of which there is one source of truth, and a class written from HUI's index could
+ * disagree with it.
+ */
+function sdkRows(
+  view: CommandPaletteView,
+  rows: readonly CommandRow[],
+  handlers: CommandHandlers,
+  libraryRows: boolean,
+): TemplateResult {
   const active = commandActiveIndex(view.activeIndex, rows.length);
   return html`${view.groups.map((group) => html`<ui-command-group>
     <ui-command-group-label class="cmd-palette__group-label">${group.label}</ui-command-group-label>
     ${group.rows.map((row) => html`<ui-command-item
       value=${row.id}
-      class="cmd-palette__item ${commandIndexById(rows, row.id) === active ? "cmd-palette__item--active" : ""}"
+      class="cmd-palette__item ${!libraryRows && commandIndexById(rows, row.id) === active ? "cmd-palette__item--active" : ""}"
       @click=${() => handlers.onPress(row.id)}
     >
       <span class="nav-item__icon">${row.icon}</span>
@@ -195,10 +216,25 @@ function sdkRows(view: CommandPaletteView, rows: readonly CommandRow[], handlers
  * listbox as the library needs it, inside the scroll box the palette has always had — the box the caller's test id and
  * its max height sit on. Both are drawn on every render, even when the palette has nothing to show: the library keeps
  * the list's own state and the empty part's text, and a list that is removed and re-made under it never settles, leaving
- * `No results` in a stash the operator cannot see. `styles/ui-sdk-controls.css` hides the empty part while there are rows.
+ * `No results` in a stash the operator cannot see.
+ *
+ * The empty part is hidden by two markers that describe one condition. The library sets `data-empty` on it while it is
+ * empty, but it writes nothing before its parts are registered, which is after the entry's download — a cold palette that
+ * matches nothing would show a blank gap where `No results` belongs. So this element writes its own marker on every
+ * render, `data-hui-empty`, exactly when the palette has no rows, and `styles/ui-sdk-controls.css` hides the part only
+ * when neither marker is there: before the entry lands the part shows whenever the palette is empty, and once the
+ * library binds the two agree and nothing changes.
+ *
+ * `libraryRows` says the library's parts are registered and it owns the rows: the highlighted row is then its own
+ * `data-highlighted` alone, so HUI stops writing `.cmd-palette__item--active` and the two cannot disagree for a frame.
  * Below the floor the box itself is the listbox, exactly as it was, and it holds the empty row or the rows.
  */
-export function commandBody(mode: CommandMode, view: CommandPaletteView, handlers: CommandHandlers): TemplateResult {
+export function commandBody(
+  mode: CommandMode,
+  view: CommandPaletteView,
+  handlers: CommandHandlers,
+  libraryRows = false,
+): TemplateResult {
   const rows = view.groups.flatMap((group) => group.rows);
   if (mode === "native") {
     return html`<input
@@ -246,10 +282,18 @@ export function commandBody(mode: CommandMode, view: CommandPaletteView, handler
       />
     </ui-command-input>
     <div class="cmd-palette__results" data-testid="command-palette-results">
-      <ui-command-empty class="cmd-palette__empty">${emptyRow()}</ui-command-empty>
-      <ui-command-list>${sdkRows(view, rows, handlers)}</ui-command-list>
+      <ui-command-empty class="cmd-palette__empty" ?data-hui-empty=${rows.length === 0}>${emptyRow()}</ui-command-empty>
+      <ui-command-list>${sdkRows(view, rows, handlers, libraryRows)}</ui-command-list>
     </div>
   </ui-command>`;
+}
+
+/**
+ * Whether the library's parts are registered: `@ui-sdk/web/command` defines `<ui-command-input>` with the rest of its
+ * elements, so its presence is registration. A page without `customElements` — Node — has none.
+ */
+function registeredInPage(): boolean {
+  return typeof customElements !== "undefined" && customElements.get("ui-command-input") !== undefined;
 }
 
 /** What a transport is handed, and what a test replaces to stand the library's path up without the library. */
@@ -260,6 +304,8 @@ export type CommandTransportOptions = {
   aboveFloor?: () => boolean;
   /** The entry's download, `loader.ts`'s own unless a test stands the library's path up in Node. */
   download?: () => Promise<unknown>;
+  /** Whether the entry's elements are registered, `customElements.get` unless a test stands the path up in Node. */
+  registered?: () => boolean;
 };
 
 /**
@@ -271,8 +317,9 @@ export class CommandTransport {
   readonly #refresh: () => void;
   readonly #aboveFloor: () => boolean;
   readonly #download: () => Promise<unknown>;
+  readonly #registered: () => boolean;
   #mode: CommandMode;
-  /** True once the entry's elements are registered, so the library's tree on the page is live. */
+  /** True once the entry's download resolved, so the library's tree on the page is live. */
   #loaded = false;
   #loading = false;
   /** False once the palette left the page: a download that lands later draws nothing and calls no one back. */
@@ -282,6 +329,7 @@ export class CommandTransport {
     this.#refresh = options.refresh;
     this.#aboveFloor = options.aboveFloor ?? supportsUiSdkControls;
     this.#download = options.download ?? loadCommand;
+    this.#registered = options.registered ?? registeredInPage;
     this.#mode = this.#aboveFloor() ? "sdk" : "native";
   }
 
@@ -290,17 +338,21 @@ export class CommandTransport {
     return this.#mode;
   }
 
-  /** Whether the library's elements are registered. */
+  /** Whether the entry's download has resolved. The library's own parts say whether they are registered: `ownsKeys`. */
   get loaded(): boolean {
     return this.#loaded;
   }
 
   /**
-   * Whether the keys belong to the library: its tree is on the page and its parts have bound, so it moves the highlight,
-   * runs the highlighted row and keeps `aria-activedescendant` current itself.
+   * Whether the keys belong to the library: its tree is on the page, the entry has landed, and its parts are registered,
+   * so it moves the highlight, runs the highlighted row and keeps `aria-activedescendant` current itself.
+   *
+   * Registration is measured and not assumed from the download: the module defines its elements while it evaluates and the
+   * promise's `.then` runs in its own microtask, so `#loaded` alone would leave one microtask in which HUI's press and the
+   * library's own `action` could both choose a row.
    */
   get ownsKeys(): boolean {
-    return this.#mode === "sdk" && this.#loaded;
+    return this.#mode === "sdk" && this.#loaded && this.#registered();
   }
 
   /** A palette is on screen: above the floor, the entry is asked for once, never before a palette is drawn. */
@@ -325,6 +377,16 @@ export class CommandTransport {
   /** The palette left the page: whatever the download reports afterwards is nobody's. */
   discard(): void {
     this.#live = false;
+  }
+
+  /**
+   * The palette is on the page again — re-parented rather than re-made — so it is live again and asks for the entry it
+   * may have given up on while it was away. The first connect comes through here too: a palette on screen wants its
+   * entry, and a palette that already has it (or is already waiting for it) asks for nothing.
+   */
+  reconnect(): void {
+    this.#live = true;
+    this.shown();
   }
 }
 
@@ -381,6 +443,9 @@ export class HuiCommandPalette extends LitElement {
     super.connectedCallback();
     // The capture phase, so Escape closes the palette before the library's field hears it and clears the search.
     this.addEventListener("keydown", this.#keydown, true);
+    // The palette is on screen: the entry downloads now, and a palette that comes back from a re-parenting is live
+    // again and asks for the entry it gave up on while it was away.
+    this.#transport.reconnect();
   }
 
   override disconnectedCallback(): void {
@@ -389,9 +454,8 @@ export class HuiCommandPalette extends LitElement {
     super.disconnectedCallback();
   }
 
-  /** The palette is on screen: above the floor the entry downloads now, and the field takes the focus it opens with. */
+  /** The field the palette opens with takes the focus. */
   protected override firstUpdated(): void {
-    this.#transport.shown();
     this.#input()?.focus();
   }
 
@@ -406,6 +470,8 @@ export class HuiCommandPalette extends LitElement {
   }
 
   override render(): TemplateResult {
+    // The library's parts are registered exactly while its tree owns the keys, and from then on it marks the row it
+    // highlights itself, so HUI writes no second marker of its own.
     return commandBody(this.#transport.mode, {
       groups: this.groups,
       activeIndex: this.activeIndex,
@@ -418,7 +484,7 @@ export class HuiCommandPalette extends LitElement {
         if (chosen !== undefined) this.onChoose?.(chosen);
       },
       onRun: (id) => this.onChoose?.(id),
-    });
+    }, this.#transport.ownsKeys);
   }
 
   /** The palette's keys, decided by `commandKey` and answered against the rows on the page. */

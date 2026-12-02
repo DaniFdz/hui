@@ -626,7 +626,7 @@ const cases: UseCase[] = [
     id: "SHELL-058",
     title: "See which command palette result the keyboard is on",
     behaviour:
-      "In the *Search or jump to…* palette the highlighted result is the option marked selected: `aria-selected` is true on the option the field's `aria-activedescendant` names, and false on the row it left, both after the arrow keys move the highlight and after typing a search changes it, with focus staying in the field.",
+      "In the *Search or jump to…* palette the highlighted result is the option the field points at: `aria-selected` is true on the option the field's `aria-activedescendant` names and false on the row the arrow keys left, and after typing a search the row that no longer matches is gone while the highlight follows the row the list now starts on, with focus staying in the field.",
     spec: [BEHAVIOUR],
     surfaces: [],
     journeys: ["visual-parity-2026-09-24", "shell-navigation"],

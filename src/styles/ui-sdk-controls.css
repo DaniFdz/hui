@@ -745,16 +745,21 @@ ui-command-input {
   display: contents;
 }
 
-/* The row the keys or the pointer are on. Below the floor, and until the library lands, the seam marks it with the
- * palette's own `.cmd-palette__item--active` (styles/openclaw-reference/components.css); above it the library marks it
- * `data-highlighted`, which the pinned sheet never selects, so the same fill is drawn here. */
+/* The row the keys or the pointer are on. Below the floor, and in the SDK path until the entry's parts are registered,
+ * the seam marks it with the palette's own `.cmd-palette__item--active` (styles/openclaw-reference/components.css); once
+ * the library's rows are live it marks the row itself with `data-highlighted`, which the pinned sheet never selects, so
+ * the same fill is drawn here. There is one marker at a time: the seam stops writing its class when the library takes the
+ * rows, so the two cannot disagree for a frame. */
 hui-command-palette ui-command-item[data-highlighted] {
   background: var(--bg-hover);
 }
 
 /* The library moves the empty part's text out while rows match instead of hiding the part, so the part stays in the flow
- * with nothing to say — and its padding would leave a band above the rows. Show it only while the library marks it empty
- * (`select-picker.ts`'s rule for the same part). */
-hui-command-palette ui-command-empty:not([data-empty]) {
+ * with nothing to say — and its padding would leave a band above the rows. It marks itself `data-empty` while it is
+ * empty, but only once its parts are registered, which is after the entry's download: before that, a cold palette with
+ * no matches would show a blank gap where `No results` belongs. So the seam writes its own marker, `data-hui-empty`,
+ * whenever the palette has no rows, and the part is hidden only while neither marker is there — the library's own rule
+ * for the same part in `select-picker.ts`, widened by the marker HUI can write before the entry lands. */
+hui-command-palette ui-command-empty:not([data-empty]):not([data-hui-empty]) {
   display: none;
 }
