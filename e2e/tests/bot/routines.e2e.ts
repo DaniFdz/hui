@@ -38,8 +38,11 @@ test("Add routine takes a name, a prompt and a cadence, refuses an empty name or
   for (const cadence of ["Every", "Daily", "Weekly", "Once"]) await expect(screen.getByText(cadence, { exact: true }).first()).toBeVisible();
   await hui.flip(screen.getByText("Every", { exact: true }).first());
   await expect(screen.getByLabel("Repeat every")).toBeVisible();
-  const units = await hui.textOf(screen.getByLabel("Interval unit"));
+  // The unit is a picker: its choices are the rows of the list it opens, never a closed native select's text.
+  await hui.picker(screen, { prefix: "Interval unit" }).tap();
+  const units = await hui.textOf(screen.getByTestId("picker-list", { visible: true }));
   for (const unit of ["minutes", "hours", "days"]) expect(units).toContain(unit);
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "hours", exact: true }).tap();
   const zone = await hui.zone();
   await expect(screen.getByText(`Times are in ${zone}.`)).toBeVisible();
 
@@ -65,7 +68,8 @@ test("Add routine takes a name, a prompt and a cadence, refuses an empty name or
   await screen.getByPlaceholder("Inbox digest").fill("Weekly digest");
   await screen.getByPlaceholder("What should the bot do each time?").fill("Summarize the week.");
   await hui.flip(screen.getByText("Weekly", { exact: true }).first());
-  await screen.getByLabel("Day of the week").selectOption({ label: "Monday" });
+  await hui.picker(screen, { prefix: "Day of the week" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "Monday", exact: true }).tap();
   await typeSegments(screen, "Weekly time", [["hour", "09"], ["minute", "30"], ["AM/PM", "a"]]);
   await screen.getByRole("button", "Add routine").tap();
   await expect(screen.getByText(/^Mondays at 09:30 · next /u)).toBeVisible();
@@ -76,7 +80,8 @@ test("Add routine takes a name, a prompt and a cadence, refuses an empty name or
   await screen.getByPlaceholder("What should the bot do each time?").fill("Summarize what changed.");
   await hui.flip(screen.getByText("Every", { exact: true }).first());
   await screen.getByLabel("Repeat every").fill("2");
-  await screen.getByLabel("Interval unit").selectOption({ label: "hours" });
+  await hui.picker(screen, { prefix: "Interval unit" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "hours", exact: true }).tap();
   await screen.getByRole("button", "Add routine").tap();
   await expect(screen.getByText("Interval digest", { exact: true })).toBeVisible();
   expect((await tasks()).find((task) => task.name === "Interval digest")!.schedule).toEqual(expect.objectContaining({ kind: "every", everyMs: 7_200_000 }));

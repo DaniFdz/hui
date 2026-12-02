@@ -8,6 +8,8 @@ export type PickerParams<Option extends PickerOption = PickerOption> = {
   name?: string;
   label: string;
   value: string | null;
+  /** The text the trigger shows while no option is chosen; the label stays the accessible name. */
+  placeholder?: string;
   options: readonly Option[];
   disabled?: boolean;
   className?: string;

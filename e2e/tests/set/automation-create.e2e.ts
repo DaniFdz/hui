@@ -45,9 +45,8 @@ test("a prompt can be scheduled as an automation task and survives a reload", { 
   await screen.getByPlaceholder("What should the session do?").fill("Summarise once");
   await screen.getByRole("combobox", "Schedule").tap();
   await expect(screen.getByRole("listbox", "Schedule")).toBeVisible();
-  // Found from the page, not from the listbox: `wa-select` exposes its options beside the listbox element, so a query
-  // scoped to the listbox finds none.
-  await screen.getByRole("option", { name: "Once" }).tap();
+  // The picker's list is the listbox it names, so the option is found inside it.
+  await screen.getByRole("listbox", "Schedule").getByRole("option", { name: "Once" }).tap();
   await tapTheRowLabel(screen);
   await typeOnceAt(screen);
   await screen.getByRole("button", "Create task").tap();

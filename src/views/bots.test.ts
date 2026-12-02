@@ -312,10 +312,14 @@ test("the routine's once row is sized by the panel it sits in, on every pointer"
   // without this the field is 320.22px on a tablet and runs 14.22px past the card, whatever the host says.
   assert.match(compact, /\.bot-routine-form__when :is\(hui-date-field, hui-time-field\)\.settings-input input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
     "the segments take the panel's type on a touch screen too, where base.css forces 16px on every input");
-  // The weekday and interval selects and the interval's number field are `.settings-input` too, so without this they keep
-  // the 16px `.settings-input` type (and base.css's coarse floor) beside the 12px time field: one row at two sizes.
-  assert.match(compact, /\.bot-routine-form__when :is\(select, input\[type="number"\]\)\.settings-input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
+  // The interval's number field is `.settings-input` too, so without this it keeps the 16px `.settings-input` type (and
+  // base.css's coarse floor) beside the 12px time field: one row at two sizes. The picker's own trigger already reads
+  // `--control-ui-text-sm` from the pinned sheet.
+  assert.match(compact, /\.bot-routine-form__when input\[type="number"\]\.settings-input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u,
     "the whole schedule row reads at the panel's own type");
+  // The picker host carries an inline `width:100%`, so the wrapper beside the row's label is what the row sizes.
+  assert.match(css, /\.bot-routine-form__choice \{ display: block; flex: 0 0 auto; inline-size: 104px; min-width: 0; \}/u,
+    "the schedule choice's wrapper owns the width the row gives it, not the picker host's inline width");
   // The once row wraps at every width, not just inside the container: at 402px, where 16px type resumes, the row has
   // 2.84px of slack left for a wider face or a longer label.
   const wrapAt = css.search(/\.bot-routine-form__when--once \.bot-routine-form__inline \{[^}]*flex-wrap: wrap;[^}]*row-gap: 4px;/u);
@@ -335,16 +339,18 @@ test("the routine's once row is sized by the panel it sits in, on every pointer"
   // instead of widening to the rest of the sheet.
   const routine = css.slice(css.indexOf(".bot-routine-form {"), css.indexOf(".bot-routine-form__actions {"));
   assert.doesNotMatch(routine, /@media \(max-width: 480px\)/u, "no viewport stack inside the routine form's own section beside the container's");
-  // A touch screen leaves the pinned sheet's select and number field at the sheet's own box while the date and time
-  // hosts grow to 44px, so the row's controls take the same touch height; the block must carry the host's own media,
-  // `hover: none` included, or a coarse pointer that still hovers splits the row.
-  const touchHeights = mediaBlocks(css).filter(({ body }) => body.includes(".bot-routine-form__when :is(select, input[type=\"number\"]).settings-input"));
+  // A touch screen leaves the pinned sheet's picker trigger and number field at the sheet's own box while the date and
+  // time hosts grow to 44px, so the row's controls take the same touch height; the block must carry the host's own
+  // media, `hover: none` included, or a coarse pointer that still hovers splits the row.
+  const touchHeights = mediaBlocks(css).filter(({ body }) => body.includes(".bot-routine-form__when .picker-select__trigger"));
   assert.equal(touchHeights.length, 1, "the row's touch height lives in one media block");
   const touchHeight = touchHeights[0];
   assert.ok(touchHeight);
   assert.equal(touchHeight.prelude, "(hover: none) and (pointer: coarse)", "the host's own touch media, so a coarse pointer that still hovers keeps the sheet's box");
-  assert.match(touchHeight.body, /\.bot-routine-form__when :is\(select, input\[type="number"\]\)\.settings-input \{[^}]*min-height: max\(var\(--settings-control-height\), 44px\);[^}]*\}/u,
-    "the row's select and number field take the 44px touch height beside the time host");
+  assert.match(touchHeight.body, /\.bot-routine-form__when \.picker-select__trigger \{[^}]*min-height: max\(var\(--settings-control-height\), 44px\);[^}]*\}/u,
+    "the row's picker trigger takes the 44px touch height beside the time host");
+  assert.match(touchHeight.body, /\.bot-routine-form__when input\[type="number"\]\.settings-input \{[^}]*min-height: max\(var\(--settings-control-height\), 44px\);[^}]*\}/u,
+    "and the interval's number field takes it too");
   // The phone keeps the host's 44px height, which is the whole of what a coarse pointer changes here: that rule lives in
   // the control layer's sheet and targets the host's own native `> input`, never the host the container keys on.
   const controls = readFileSync(new URL("../styles/ui-sdk-controls.css", import.meta.url), "utf8");

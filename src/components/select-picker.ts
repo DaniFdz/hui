@@ -483,7 +483,7 @@ export class SelectPicker<
         .value=${this.chosen}
         default-value=${this.paramValue ?? ""}
         ?disabled=${this.params.disabled}
-        placeholder=${this.params.label}
+        placeholder=${this.params.placeholder ?? this.params.label}
         aria-label=${this.params.label}
         .filter=${false}
         presentation="popover"
@@ -582,7 +582,7 @@ export class SelectPicker<
         >
           ${this.leading(selected)}
           <span class="picker-select__copy">
-            <span class="picker-select__label">${selected?.label ?? this.params.label}</span>
+            <span class="picker-select__label">${selected?.label ?? this.params.placeholder ?? this.params.label}</span>
             ${
               this.params.showSelectedDescription && selected?.description
                 ? html`<span class="picker-select__description">${selected.description}</span>`
@@ -645,7 +645,12 @@ export class SelectPicker<
                         this.activeValue = option.value;
                       }
                     }}
-                    @click=${() => this.commit(option.value)}
+                    @click=${(event: MouseEvent) => {
+                      // A picker inside a `<label>` row (the automation form) must not let the label's activation press
+                      // the trigger again and reopen the list it just closed.
+                      event.preventDefault();
+                      this.commit(option.value);
+                    }}
                   >
                     ${this.leading(option)} ${this.row(option)}
                   </div>

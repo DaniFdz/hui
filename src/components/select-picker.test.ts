@@ -176,6 +176,38 @@ test("a server query hears typing only while the list is open, never the empty q
   assert.deepEqual(queries, ["pref", ""], "an open list reports its search, including the clear");
 });
 
+test("a choice with no value shows its placeholder and keeps its label as the accessible name", () => {
+  const drawn = markup(picker({ label: "Session", value: "", placeholder: "Choose a session" }).render());
+  assert.match(drawn, /class="picker-select__label">Choose a session</u, "the trigger shows the placeholder while nothing is chosen");
+  assert.match(drawn, /aria-label=Session\b/u, "the label stays the name a screen reader reads");
+  const sdk = markup(picker({ label: "Session", value: "", placeholder: "Choose a session" }, true).render());
+  assert.match(sdk, /<ui-select[^>]*placeholder=Choose a session/u, "the library's select takes the same placeholder");
+  assert.match(markup(picker({ label: "Session", value: "" }, true).render()), /<ui-select[^>]*placeholder=Session/u,
+    "a picker without one keeps its label there");
+});
+
+test("a press on a fallback option cancels the label's activation and picks the row", () => {
+  const heard: string[] = [];
+  const element = picker({ value: "", onChange: (value) => void heard.push(value) });
+  // Node has no document to close the list against, so the close's three browser calls are all this test supplies; the
+  // handler, the row it names and the pick it reports are the picker's own.
+  Object.assign(element as unknown as Record<string, unknown>, {
+    ownerDocument: { removeEventListener: () => {} },
+    querySelectorAll: () => [],
+    querySelector: () => null,
+  });
+  (element as unknown as { mode: string }).mode = "compact";
+  const [trigger, ...rows] = handlers(element.render(), "@click=");
+  assert.ok(trigger, "the trigger's press is the first handler the template binds");
+  assert.equal(rows.length, 3, "then one per option row");
+  let prevented = 0;
+  rows[1]?.({
+    preventDefault: () => void (prevented += 1),
+  });
+  assert.equal(prevented, 1, "a picker inside a `<label>` row must not let the label activate its trigger again");
+  assert.deepEqual(heard, ["preference"], "and the row's pick still reaches the caller");
+});
+
 test("a custom row is selectable like an option, and its value comes back", () => {
   const heard: string[] = [];
   const element = picker({
