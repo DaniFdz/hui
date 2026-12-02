@@ -289,16 +289,10 @@ const selectTag = (source) => /<select(?=[\s>])/u.test(withoutComments(source));
 const listboxRole = (source) => /role\s*=\s*["'`]?listbox(?=["'`\s>])/u.test(withoutComments(source));
 const PICKER = "src/components/select-picker.ts";
 /**
- * The surfaces that still draw a native `<select>`. P2 converts Settings, the bot facts/import/trigger forms and the
- * filter surfaces; the routine schedule's two selects stay native in this phase (the same phone-first decision P1
- * recorded for the routine form), so the file is named here rather than skipped.
+ * The surfaces that still draw a native `<select>`. Empty since P2 moved the routine form's last two selects to
+ * `hui-select-picker`; the seam stays for a later surface, which names itself here with why it keeps the native one.
  */
-const NATIVE_SELECT_BY_DECISION = [
-  {
-    file: "src/views/bots.ts",
-    why: "P2: the bot routine schedule's unit and weekday stay native in this phase; the routine form was P1's phone-first decision and its selects move with a real-device check",
-  },
-];
+const NATIVE_SELECT_BY_DECISION = [];
 /**
  * The one hand-rolled listbox left: the picker's floor fallback for a browser below the SDK's floor. The SDK path draws
  * `ui-select-list`, and the library owns its role, keyboard and focus.

@@ -38,16 +38,18 @@ test("a prompt can be scheduled as an automation task and survives a reload", { 
 
   await expect(screen.getByText("Scheduled prompt", { exact: true })).toBeVisible();
   await expect(screen.getByText(/^Cron \*\/5 \* \* \* \* \(/u)).toBeVisible();
+  // An accepted task clears the form: both choices go back to the rows the form opened on, never to a stale pick.
+  await expect(hui.picker(screen, "Session")).toContainText("Choose a session");
+  await expect(hui.picker(screen, { prefix: "Schedule" })).toContainText("Cron expression");
 
   await screen.getByPlaceholder("Nightly review").fill("One-off prompt");
   await screen.getByLabel("Session").first().tap();
   await screen.getByText("Automation task", { exact: true }).last().tap();
   await screen.getByPlaceholder("What should the session do?").fill("Summarise once");
-  await screen.getByRole("combobox", "Schedule").tap();
+  await hui.picker(screen, { prefix: "Schedule" }).tap();
   await expect(screen.getByRole("listbox", "Schedule")).toBeVisible();
-  // Found from the page, not from the listbox: `wa-select` exposes its options beside the listbox element, so a query
-  // scoped to the listbox finds none.
-  await screen.getByRole("option", { name: "Once" }).tap();
+  // The picker's list is the listbox it names, so the option is found inside it.
+  await screen.getByRole("listbox", "Schedule").getByRole("option", { name: "Once" }).tap();
   await tapTheRowLabel(screen);
   await typeOnceAt(screen);
   await screen.getByRole("button", "Create task").tap();

@@ -75,7 +75,8 @@ test("a bot's chat and the subagents it spawns never appear in a session list, i
 
   // The scheduler's session picker offers the operator's session, never a bot chat.
   await hui.open("/settings/automation");
-  await expect(screen.getByLabel("Session", { visible: true })).toBeVisible();
+  // The picker's trigger is the one combobox: the display:contents library root also carries the field's name.
+  await expect(hui.picker(screen, "Session")).toBeVisible();
   await expect(screen.getByText(control, { exact: true })).toHaveCount(1);
   await expect(screen.getByText(chat.title, { exact: true })).toHaveCount(0);
 

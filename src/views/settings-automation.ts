@@ -19,6 +19,7 @@ import { icons } from "../lib/icons.ts";
 import { labelDropdown, closeDropdownOnEscape } from "../lib/web-awesome.ts";
 import "../components/ui-sdk/menu.ts";
 import {
+  renderSettingsChoice,
   renderSettingsForm,
   renderSettingsInput,
   renderSettingsIntro,
@@ -283,8 +284,6 @@ function renderTaskForm(props: AutomationProps) {
         if (timezone instanceof HTMLInputElement) timezone.value = localTimezone();
         const timeout = form.elements.namedItem("timeoutSeconds");
         if (timeout instanceof HTMLInputElement) timeout.value = "900";
-        const schedule = form.elements.namedItem("scheduleKind");
-        if (schedule && "value" in schedule) schedule.value = "cron";
         form.setAttribute("data-schedule", "cron");
         syncScheduleVisibility(form, "cron");
       });
@@ -295,11 +294,10 @@ function renderTaskForm(props: AutomationProps) {
     }
   };
   // Keep inactive fields hidden in the DOM as well as in the fallback CSS.
-  const selectSchedule = (event: Event) => {
-    const select = event.currentTarget as HTMLElement & { value: string };
+  const selectSchedule = (value: string, select: HTMLElement) => {
     const form = select.closest("form");
-    form?.setAttribute("data-schedule", select.value);
-    if (form) syncScheduleVisibility(form, select.value);
+    form?.setAttribute("data-schedule", value);
+    if (form) syncScheduleVisibility(form, value);
   };
   // One labelled row whose control is the form's own cluster: the row slot stays the row slot, and the kind
   // classes `syncScheduleVisibility` and the fallback CSS address stay on the row.
@@ -328,18 +326,27 @@ function renderTaskForm(props: AutomationProps) {
       body: html`
         ${field({ title: "Name", control: renderSettingsInput({ label: "Name", name: "name", maxLength: 200, placeholder: "Nightly review", value: editing?.name ?? "" }) })}
         ${field({ title: "Description", control: renderSettingsInput({ label: "Description", name: "description", maxLength: 500, placeholder: "Optional", value: editing?.description ?? "" }) })}
-        ${field({ title: "Session", control: html`<wa-select class="settings-select" size="s" placeholder="Choose a session" name="sessionId" ?disabled=${!targets.length} .value=${editing?.sessionId ?? ""}>
-            <span slot="label" class="settings-control__sr-label">Session</span>
-            ${targets.map(
-              (session) => html`<wa-option value=${session.id}>${sessionLabel(props, session.id)}</wa-option>`,
-            )}
-          </wa-select>` })}
-        ${field({ title: "Schedule", control: html`<wa-select class="settings-select" size="s" name="scheduleKind" .value=${initialKind} @change=${selectSchedule}>
-            <span slot="label" class="settings-control__sr-label">Schedule</span>
-            <wa-option value="cron">Cron expression</wa-option>
-            <wa-option value="every">Repeat interval</wa-option>
-            <wa-option value="at">Once</wa-option>
-          </wa-select>` })}
+        ${field({ title: "Session", control: renderSettingsChoice({
+          label: "Session",
+          name: "sessionId",
+          placeholder: "Choose a session",
+          value: editing?.sessionId ?? "",
+          disabled: !targets.length,
+          options: targets.map((session) => ({ value: session.id, label: sessionLabel(props, session.id) })),
+          showOptionTooltips: false,
+        }) })}
+        ${field({ title: "Schedule", control: renderSettingsChoice({
+          label: "Schedule",
+          name: "scheduleKind",
+          value: initialKind,
+          options: [
+            { value: "cron", label: "Cron expression" },
+            { value: "every", label: "Repeat interval" },
+            { value: "at", label: "Once" },
+          ],
+          onChangeTarget: selectSchedule,
+          showOptionTooltips: false,
+        }) })}
         ${field({ kind: "cron", title: "Cron expression", control: renderSettingsInput({ label: "Cron expression", name: "cronExpression", spellcheck: false, placeholder: "0 9 * * 1-5", value: scheduleValue(editing, "cron") }) })}
         ${field({ kind: "cron", title: "Cron timezone", control: renderSettingsInput({ label: "Cron timezone", name: "cronTimezone", spellcheck: false, value: editing?.schedule.kind === "cron" ? editing.schedule.timezone : localTimezone() }) })}
         ${field({ kind: "every", title: "Repeat every (minutes)", control: renderSettingsInput({ label: "Repeat every (minutes)", name: "everyMinutes", type: "number", min: 1, step: 1, placeholder: "60", value: scheduleValue(editing, "every") }) })}

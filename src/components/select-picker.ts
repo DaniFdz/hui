@@ -231,6 +231,20 @@ export class SelectPicker<
     });
   }
 
+  /**
+   * The library's value. `""` is one of the caller's own options in many pickers — a group's "Run on: Local", a bot's
+   * "Use PI default", "Gateway default", "No default" — so it must arrive as that chosen key and draw that row.
+   *
+   * An empty string no option names is different: it is no selection at all, and the library's `listOf("")` is one key,
+   * `[""]`, so a root handed it believes something is chosen, drops the placeholder from its value part and draws nothing
+   * there. Handing it `null`, the library's own "nothing chosen", is what makes it draw the placeholder again.
+   */
+  private sdkValue(value: string | null | undefined): string | null {
+    if (value === null || value === undefined) return null;
+    if (value === "" && !this.params.options.some((option) => option.value === "")) return null;
+    return value;
+  }
+
   private attachForm() {
     const form = this.closest("form");
     if (form === this.form) return;
@@ -251,7 +265,8 @@ export class SelectPicker<
     // caller's value back once that has happened, so the face the operator sees and the entry they submit agree.
     void this.updateComplete.then(() => {
       const root = this.querySelector<UiSelectRoot & { value?: string | null }>("ui-select");
-      if (root && root.value !== this.chosen) root.value = this.chosen;
+      const value = this.sdkValue(this.chosen);
+      if (root && root.value !== value) root.value = value;
     });
   };
 
@@ -265,6 +280,16 @@ export class SelectPicker<
     if (!(event.relatedTarget instanceof Node) || !this.contains(event.relatedTarget)) {
       this.closeMenu();
     }
+  };
+
+  /**
+   * A press anywhere in the fallback's menu belongs to the menu, not to the `<label>` row that wraps the picker: the
+   * popup's own padding and its empty status row have no option to cancel the press, so without this a miss would bubble
+   * to the label and press the trigger again, reopening the list it just closed. The search field is the one target that
+   * keeps the press, so a click into it still focuses it and places the caret.
+   */
+  private readonly handleMenuClick = (event: MouseEvent) => {
+    if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
   };
 
   /** The library's own change event: one pick, from the option the operator pressed or the keys chose. */
@@ -480,10 +505,10 @@ export class SelectPicker<
     return html`
       ${this.formValue()}
       <ui-select
-        .value=${this.chosen}
-        default-value=${this.paramValue ?? ""}
+        .value=${this.sdkValue(this.chosen)}
+        default-value=${this.sdkValue(this.paramValue) ?? nothing}
         ?disabled=${this.params.disabled}
-        placeholder=${this.params.label}
+        placeholder=${this.params.placeholder ?? this.params.label}
         aria-label=${this.params.label}
         .filter=${false}
         presentation="popover"
@@ -582,7 +607,7 @@ export class SelectPicker<
         >
           ${this.leading(selected)}
           <span class="picker-select__copy">
-            <span class="picker-select__label">${selected?.label ?? this.params.label}</span>
+            <span class="picker-select__label">${selected?.label ?? this.params.placeholder ?? this.params.label}</span>
             ${
               this.params.showSelectedDescription && selected?.description
                 ? html`<span class="picker-select__description">${selected.description}</span>`
@@ -592,7 +617,7 @@ export class SelectPicker<
           <span class="picker-select__chevron" aria-hidden="true">${icons.chevronDown}</span>
         </button>
         <wa-popup ?active=${open}>
-          <div class="picker-select__menu">
+          <div class="picker-select__menu" @click=${this.handleMenuClick}>
             ${
               this.mode === "search"
                 ? html` <input
@@ -645,7 +670,12 @@ export class SelectPicker<
                         this.activeValue = option.value;
                       }
                     }}
-                    @click=${() => this.commit(option.value)}
+                    @click=${(event: MouseEvent) => {
+                      // A picker inside a `<label>` row (the automation form) must not let the label's activation press
+                      // the trigger again and reopen the list it just closed.
+                      event.preventDefault();
+                      this.commit(option.value);
+                    }}
                   >
                     ${this.leading(option)} ${this.row(option)}
                   </div>

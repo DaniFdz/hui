@@ -49,6 +49,7 @@ import { workLanes, workQueueHeadline, workQueueRows, type WorkQueue, type WorkR
 import { sessionGlyph, sessionStatusLabel } from "../lib/session/labels.ts";
 import { botToolsOffLabel } from "../lib/bots/tools.ts";
 import { describeRoutineSchedule, formatTimestamp } from "./settings-automation.ts";
+import { renderPicker } from "./settings-picker.ts";
 import { renderSettingsToggle } from "./settings-toggle.ts";
 import { botCallsLabel, botModelLabel, botTaggingLabel, renderBotSettings, type BotSettingsProps } from "./bot-settings.ts";
 import { renderBotToolsTab, type BotToolsProps } from "./bot-tools.ts";
@@ -540,17 +541,29 @@ function renderRoutineForm(props: BotPanelProps, open: boolean) {
         </div>
         <div class="bot-routine-form__when bot-routine-form__when--every">
           <label class="bot-routine-form__inline"><span>Every</span><input class="settings-input" name="every" type="number" min="1" step="1" value="1" aria-label="Repeat every" /></label>
-          <select class="settings-input" name="unit" aria-label="Interval unit">
-            <option value="minutes">minutes</option><option value="hours" selected>hours</option><option value="days">days</option>
-          </select>
+          <span class="bot-routine-form__choice">${renderPicker({
+            label: "Interval unit",
+            name: "unit",
+            value: "hours",
+            options: [
+              { value: "minutes", label: "minutes" },
+              { value: "hours", label: "hours" },
+              { value: "days", label: "days" },
+            ],
+            showOptionTooltips: false,
+          })}</span>
         </div>
         <div class="bot-routine-form__when bot-routine-form__when--daily">
           <label class="bot-routine-form__inline"><span>At</span><hui-time-field class="settings-input" name="dailyTime" value="08:00" default-value="08:00" label="Daily time"></hui-time-field></label>
         </div>
         <div class="bot-routine-form__when bot-routine-form__when--weekly">
-          <select class="settings-input" name="weekday" aria-label="Day of the week">
-            ${ROUTINE_WEEKDAYS.map((day, index) => html`<option value=${String(index)} ?selected=${index === 1}>${day}</option>`)}
-          </select>
+          <span class="bot-routine-form__choice">${renderPicker({
+            label: "Day of the week",
+            name: "weekday",
+            value: "1",
+            options: ROUTINE_WEEKDAYS.map((day, index) => ({ value: String(index), label: day })),
+            showOptionTooltips: false,
+          })}</span>
           <label class="bot-routine-form__inline"><span>at</span><hui-time-field class="settings-input" name="weeklyTime" value="09:00" default-value="09:00" label="Weekly time"></hui-time-field></label>
         </div>
         <div class="bot-routine-form__when bot-routine-form__when--once">
