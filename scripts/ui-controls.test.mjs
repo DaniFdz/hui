@@ -1,7 +1,8 @@
 /**
  * Keeps native browser controls out of the pages HUI draws with its own control layer, and the UI SDK out of the boot
  * path: no page draws a native date, time, colour or range input itself, no file under `src/` imports the library
- * statically, and nothing imports the library's stylesheet — in a module or in a stylesheet.
+ * statically, and nothing imports the library's stylesheet — in a module or in a stylesheet. One module portals a hover
+ * card into the top layer, so every preview card is drawn on one surface.
  *
  * The patterns are semantic, not formatting: they forbid the attribute value a native control needs (`type=date`,
  * `type = 'date'`, `type="date"`) and the import form that puts the library in a chunk the first paint waits for,
@@ -357,15 +358,15 @@ test("every decision to keep a native select or a hand-rolled listbox names why,
 });
 
 /**
- * The overlay surfaces (`src/components/ui-sdk/{dialog,drawer,menu,popover,tooltip}.ts`) are the only place HUI draws an
- * overlay: a view draws its own markup and lets the seam put the box under it. Two halves prove that. The first is a ban:
- * the Web Awesome overlay markup a page used to write for itself is drawn by the seam alone, and a page that reaches for
- * it again fails here instead of quietly keeping a second overlay path alive. The second is the support side: the
- * library's own parts are the seam's vocabulary, never a view's.
+ * The overlay surfaces (`src/components/ui-sdk/{dialog,drawer,hover-card,menu,popover,tooltip}.ts`) are the only place HUI
+ * draws an overlay: a view draws its own markup and lets the seam put the box under it. Two halves prove that. The first
+ * is a ban: the Web Awesome overlay markup a page used to write for itself is drawn by the seam alone, and a page that
+ * reaches for it again fails here instead of quietly keeping a second overlay path alive. The second is the support side:
+ * the library's own parts are the seam's vocabulary, never a view's.
  */
 const OVERLAY_SEAM = "src/components/ui-sdk/";
 /** The library's parts: only the seam that hands children to them names them. */
-const SDK_OVERLAY_TAGS = ["ui-menu", "ui-menu-item", "ui-menu-sub", "ui-dialog", "ui-dialog-content", "ui-drawer", "ui-drawer-content", "ui-popover", "ui-popover-content", "ui-tooltip", "ui-tooltip-content"];
+const SDK_OVERLAY_TAGS = ["ui-menu", "ui-menu-item", "ui-menu-sub", "ui-dialog", "ui-dialog-content", "ui-drawer", "ui-drawer-content", "ui-popover", "ui-popover-content", "ui-tooltip", "ui-tooltip-content", "ui-hover-card", "ui-hover-card-content", "ui-hover-card-trigger"];
 /** A drawn tag, never a mention: the opening tag a call site writes, `<wa-dropdown …` or `<wa-dropdown>`. */
 const drawsTag = (source, tag) => new RegExp(`<${tag}(?=[\\s>/])`, "u").test(withoutComments(source));
 
@@ -468,4 +469,46 @@ test("a decision to keep a tab hand-rolled names the file, and the file still dr
   }
   assert.equal(TAB_ROLE.test(withoutComments(read(TAB_OWNER))), true, "the wrapper still owns the fallback tab");
 
+});
+
+/**
+ * One hover card surface (`src/components/ui-sdk/hover-card.ts`): below the overlay floor HUI's own card, portaled into the
+ * top layer with `promoteToPopoverTopLayer()`, and above it the library's `ui-hover-card`. Promoting an element is the
+ * signal a card was hand-rolled — the badge cards each promoted their own before the seam existed — so outside the
+ * `menu-surface.ts` helper that writes the top layer the seam is the only module allowed to. The pinned OpenClaw runtime
+ * keeps its own portal for now, so it is named here with why rather than exempted as a directory.
+ */
+const CARD_SEAM = "src/components/ui-sdk/hover-card.ts";
+const PORTAL_OWNER = "src/components/openclaw/menu-surface.ts";
+/** The pinned ports that still portal a card of their own, and why. */
+const CARD_PORTAL_BY_DECISION = [
+  {
+    file: "src/components/openclaw/portaled-hovercard.ts",
+    why: "P5a: the pinned OpenClaw runtime keeps its own portal until it is replaced by the seam, so this file still promotes the card it mounts",
+  },
+];
+/** The call, never the import: `promoteToPopoverTopLayer(element)` is what writes the top layer. */
+const promotesCard = (source) => /promoteToPopoverTopLayer\s*\(/u.test(withoutComments(source));
+
+test("one seam portals a hover card into the top layer, and the pinned runtime's own portal is a named decision", () => {
+  const promoting = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => promotesCard(source))
+    .map(({ name }) => name);
+  assert.deepEqual(
+    promoting.toSorted(),
+    [PORTAL_OWNER, CARD_SEAM, ...CARD_PORTAL_BY_DECISION.map((decision) => decision.file)].sort(),
+    "draw the preview card with <openHoverCard> (src/components/ui-sdk/hover-card.ts), or name the file in CARD_PORTAL_BY_DECISION with why it portals its own",
+  );
+});
+
+test("the card seam and the pinned runtime's own portal still promote their cards", () => {
+  assert.equal(promotesCard(read(CARD_SEAM)), true, `${CARD_SEAM} still portals HUI's own card below the floor`);
+  for (const decision of CARD_PORTAL_BY_DECISION) {
+    assert.ok(decision.why.trim().length > 0, decision.file);
+    assert.match(decision.why, /^P5a/u, `${decision.file} names the phase that owns the exception`);
+    assert.equal(promotesCard(read(decision.file)), true, `${decision.file} no longer portals a card: drop its entry`);
+  }
+  const files = CARD_PORTAL_BY_DECISION.map((decision) => decision.file);
+  assert.equal(new Set(files).size, files.length, "one entry per file, so a reader sees every exception at once");
 });

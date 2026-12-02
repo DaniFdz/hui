@@ -1,15 +1,16 @@
 /**
- * Delegated hover/focus preview cards for small marks in session rows (pull
- * requests, Jira work items). One controller serves every anchor matching its
- * selector. The anchor stays a plain link; the card opens on hover or keyboard
- * focus, portaled into the top layer so the sidebar cannot clip it. The pointer
- * may travel onto the card to scroll a long description: a transparent bridge
- * covers the gap and a short grace delay covers diagonal paths. Touch pointers
- * keep the native tap-to-open behavior only.
+ * Delegated hover/focus preview cards for small marks in session rows (pull requests, Jira work items, GitHub embeds,
+ * tooltips). One controller serves every anchor matching its selector. The anchor stays a plain link; the card opens on
+ * hover or keyboard focus, and the surface it is drawn on — portaled into the top layer so the sidebar cannot clip it — is
+ * `ui-sdk/hover-card.ts`'s on either path. The pointer may travel onto the card to scroll a long description: a
+ * transparent bridge covers the gap and a short grace delay covers diagonal paths. Touch pointers keep the native
+ * tap-to-open behavior only.
+ *
+ * Every timer, the touch gate, the pointer and focus holds and the content of the card stay here: the seam draws the box,
+ * this controller decides when it is open and what is in it.
  */
 import { nothing, render, type TemplateResult } from "lit";
-import { promoteToPopoverTopLayer } from "./openclaw/menu-surface.ts";
-import { hovercardPlacement } from "../lib/hovercard-placement.ts";
+import { openHoverCard, type HoverCardHandle } from "./ui-sdk/hover-card.ts";
 
 /** Closes the session hovercard; the provider already listens for it. */
 const SESSION_HOVERCARD_DISMISS_EVENT = "openclaw-session-menu-open";
@@ -50,6 +51,7 @@ export class BadgeHovercardController<Data> {
   }
 
   #card: HTMLDivElement | null = null;
+  #handle: HoverCardHandle | undefined;
   #badge: HTMLElement | null = null;
   #openTimer: number | null = null;
   #closeTimer: number | null = null;
@@ -180,41 +182,31 @@ export class BadgeHovercardController<Data> {
       this.close();
       return;
     }
-    const card = document.createElement("div");
-    card.className = this.#options.cardClass;
-    card.id = `${this.#options.cardClass.split(" ")[0]}-${Math.random().toString(36).slice(2)}`;
-    card.setAttribute("role", "tooltip");
-    const state = this.#options.state?.(data);
-    if (state) card.dataset.state = state;
-    render(this.#options.render(data), card);
+    // The surface decides its own path: HUI's own card below the overlay floor and until the library's entry has landed,
+    // the library's card after it. Either way this is the box the content is drawn in.
+    const handle = openHoverCard({
+      anchor: badge,
+      className: this.#options.cardClass,
+      role: "tooltip",
+      dataState: this.#options.state?.(data),
+      describe: true,
+      // A close the library started: the card is gone, so this controller's state goes with it.
+      onDismiss: () => this.close(),
+    });
+    render(this.#options.render(data), handle.element);
     // The badge already opens its target; keep description links
     // pointer-only so keyboard traversal does not wander into the card.
-    for (const link of card.querySelectorAll<HTMLElement>("a[href]")) link.tabIndex = -1;
-    card.addEventListener("pointerenter", this.#cardPointerEnter);
-    card.addEventListener("pointerleave", this.#cardPointerLeave);
-    // A modal navigation drawer makes body siblings inert; stay inside it.
-    (badge.closest("openclaw-modal-dialog") ?? document.body).append(card);
-    promoteToPopoverTopLayer(card);
-    badge.setAttribute("aria-describedby", card.id);
-    this.#card = card;
+    for (const link of handle.element.querySelectorAll<HTMLElement>("a[href]")) link.tabIndex = -1;
+    handle.element.addEventListener("pointerenter", this.#cardPointerEnter);
+    handle.element.addEventListener("pointerleave", this.#cardPointerLeave);
+    this.#card = handle.element;
+    this.#handle = handle;
     this.#recentlyOpen = true;
-    this.#position();
+    handle.position();
   }
 
   #position() {
-    const badge = this.#badge;
-    const card = this.#card;
-    if (!badge || !card) return;
-    card.style.maxHeight = "";
-    const placement = hovercardPlacement(
-      badge.getBoundingClientRect(),
-      { width: card.offsetWidth, height: card.offsetHeight },
-      { width: innerWidth, height: innerHeight },
-    );
-    card.dataset.side = placement.side;
-    card.style.left = `${placement.left}px`;
-    card.style.top = `${placement.top}px`;
-    if (placement.maxHeight !== undefined) card.style.maxHeight = `${placement.maxHeight}px`;
+    if (this.#badge && this.#card) this.#handle?.position();
   }
 
   close(resetSweep = true) {
@@ -223,11 +215,13 @@ export class BadgeHovercardController<Data> {
     this.#clearClose();
     this.#pointerOverBadge = false;
     this.#pointerOverCard = false;
-    this.#badge?.removeAttribute("aria-describedby");
     this.#badge = null;
     if (this.#card) {
       render(nothing, this.#card);
-      this.#card.remove();
+      // The seam owns the surface it drew: closing it takes the card off the page and the badge's `aria-describedby` with
+      // it, on both paths.
+      this.#handle?.close();
+      this.#handle = undefined;
       this.#card = null;
       if (resetSweep) window.setTimeout(() => { if (!this.#card) this.#recentlyOpen = false; }, 300);
     }

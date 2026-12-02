@@ -14,8 +14,8 @@
  * The answer is read where a control decides to upgrade itself, never once at boot: HUI's own native control stays the
  * fallback for any browser below that floor, and Node and jsdom answer false, so a test never imports the library.
  *
- * A second, higher floor covers the library's overlay surfaces — the tooltip today, dialogs, drawers, menus and popovers
- * next: `supportsUiSdkOverlays()` asks for the native Popover API, `HTMLElement.prototype.showPopover` and
+ * A second, higher floor covers the library's overlay surfaces — the tooltip today, dialogs, drawers, menus, popovers and
+ * hover cards next: `supportsUiSdkOverlays()` asks for the native Popover API, `HTMLElement.prototype.showPopover` and
  * `togglePopover` (Chrome 114, Firefox 125, Safari 17). It is a second floor rather than a raised first one: it sits above
  * the form-association floor above, and it may not raise it, because the library's overlays and its controls fail in
  * different ways. A page below the Popover API keeps HUI's own top-layer card and still upgrades its date, time, colour
@@ -46,4 +46,17 @@ export function supportsUiSdkOverlays(): boolean {
   const element = globalThis.HTMLElement as typeof HTMLElement | undefined;
   const prototype = element?.prototype;
   return typeof prototype?.showPopover === "function" && typeof prototype?.togglePopover === "function";
+}
+
+/**
+ * Whether this browser can be handed a hover card: the card's floor is the Popover API top layer.
+ *
+ * It is `supportsUiSdkOverlays()` and nothing more, on purpose. The library's `<ui-hover-card>` keeps its content in the
+ * top layer with `showPopover()` and `hidePopover()` and moves it out again the same way, so a browser without the Popover
+ * API has no card to draw there; a preview is also not a form control, and nothing in a card asks for the control floor.
+ * Read where a card decides its surface, never once at boot, so a page below it keeps HUI's own portaled card and a page
+ * below both floors downloads nothing.
+ */
+export function supportsUiSdkHoverCards(): boolean {
+  return supportsUiSdkOverlays();
 }
