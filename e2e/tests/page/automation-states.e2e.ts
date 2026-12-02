@@ -56,9 +56,8 @@ test(
         { exact: true },
       ),
     ).toBeVisible();
-    await expect(
-      screen.getByLabel("Session", { visible: true }),
-    ).toBeDisabled();
+    // The picker's trigger is the one combobox: its accessible name is the field's label, since nothing is chosen yet.
+    await expect(hui.picker(screen, "Session")).toBeDisabled();
     await expect(screen.getByRole("button", "Create task")).toBeDisabled();
     await expect(screen.getByText(bot.name, { exact: true })).toHaveCount(0);
   },

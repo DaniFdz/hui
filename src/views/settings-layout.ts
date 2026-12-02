@@ -435,9 +435,12 @@ export type SettingsChoiceArgs = {
   label: string;
   value: string | null;
   options: readonly { value: string; label: string; description?: string; style?: string; labelStyle?: string; disabled?: boolean }[];
-  onChange: (value: string) => void;
+  /** The pick. Omitted for a field a form reads through `name` instead. */
+  onChange?: (value: string) => void;
   /** The form field this choice submits under, when a page reads it with `FormData`. */
   name?: string;
+  /** The text the trigger shows while no option is chosen; the label stays the accessible name. */
+  placeholder?: string;
   /** Kept because Notifications saves its link from inside the picker's own display. */
   onChangeTarget?: PickerParams["onChangeTarget"];
   /** Offer the typed text as a row, for a picker whose value is not a fixed list (a font family). */
@@ -458,8 +461,9 @@ export function settingsChoiceParams(args: SettingsChoiceArgs): PickerParams {
     label: args.label,
     value: args.value,
     options: args.options.map(({ style, ...option }) => (style === undefined ? option : { ...option, labelStyle: style })),
-    onChange: args.onChange,
+    ...(args.onChange ? { onChange: args.onChange } : {}),
     ...(args.name !== undefined ? { name: args.name } : {}),
+    ...(args.placeholder !== undefined ? { placeholder: args.placeholder } : {}),
     ...(args.onChangeTarget ? { onChangeTarget: args.onChangeTarget } : {}),
     ...(args.customOption ? { customOption: args.customOption } : {}),
     ...(args.onQuery ? { onQuery: args.onQuery } : {}),
