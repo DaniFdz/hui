@@ -3,8 +3,9 @@
  * draws, the group the upgrade swaps in, and the two rules the browser check depends on, as pure functions.
  *
  * The library itself never loads in Node, so nothing below asserts the library's internals: the shape HUI hands it, the
- * events it reports back as HUI's own, and the `aria-controls` resolver are what is proven. The library shim has no DOM
- * tree, so a test reads the template's parts and calls the handlers bound to them, exactly as the slider's test does.
+ * events it reports back as HUI's own, the `aria-controls` resolver and the write of it that only a committed render can
+ * make are what is proven. The library shim has no DOM tree, so a test reads the template's parts and calls the handlers
+ * bound to them, exactly as the slider's test does.
  */
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
@@ -142,6 +143,46 @@ test("HUI's own divider names the same pane, so the contract is the same whichev
   const gone = divider({ splitRatio: 0.4, beforePaneId: "p9" });
   Object.defineProperty(gone, "ownerDocument", { value: { getElementById: (id: string) => (id === paneElementId("p2") ? { id } : null) } });
   assert.equal(typeof bound(gone.render(), "aria-controls=")[0], "symbol", "a pane the page does not hold binds Lit's `nothing`, which writes no attribute");
+});
+
+/** The fallback `<resizable-divider>` `updated()` finds, as the Node shim's tree: a child that remembers one attribute. */
+function withFallback(element: HuiResizableDivider): { getAttribute: (name: string) => string | null; isConnected: boolean } {
+  const attributes = new Map<string, string>();
+  const separator = {
+    isConnected: true,
+    getAttribute: (name: string) => attributes.get(name) ?? null,
+    setAttribute: (name: string, value: string) => void attributes.set(name, value),
+    removeAttribute: (name: string) => void attributes.delete(name),
+  };
+  (element as unknown as { querySelector: (selector: string) => unknown }).querySelector = (selector: string) =>
+    selector === "resizable-divider" ? separator : null;
+  return separator;
+}
+
+/** The host's style, which the Node shim does not have: only the custom properties `#measure()` writes. */
+function withStyle(element: HuiResizableDivider): void {
+  (element as unknown as { style: unknown }).style = { getPropertyValue: () => "", setProperty: () => undefined };
+}
+
+test("the fallback's separator names its pane after every commit, and drops an id the page no longer holds", () => {
+  // The attribute follows the live page, never the template that describes it: `updated()` writes it once this commit
+  // has landed, so the cell is looked up in the page as the operator now has it.
+  const element = divider({ splitRatio: 0.4, beforePaneId: "p2" });
+  const page = new Set([paneElementId("p2")]);
+  Object.defineProperty(element, "ownerDocument", { value: { getElementById: (id: string) => (page.has(id) ? { id } : null) } });
+  withStyle(element);
+  const separator = withFallback(element);
+  (element as unknown as { updated(): void }).updated();
+  assert.equal(separator.getAttribute("aria-controls"), "hui-pane-p2", "the committed fallback controls the pane drawn before it");
+  // A pane the page no longer holds takes the attribute with it, exactly as the library's handle is treated.
+  page.clear();
+  (element as unknown as { updated(): void }).updated();
+  assert.equal(separator.getAttribute("aria-controls"), null);
+  // A separator that already left the page is never written: the caller may have discarded this divider's whole tree.
+  page.add(paneElementId("p2"));
+  separator.isConnected = false;
+  (element as unknown as { updated(): void }).updated();
+  assert.equal(separator.getAttribute("aria-controls"), null);
 });
 
 test("a lift counts only after the dispatch it arrives in, so a swap never lands inside a drag's own pointerup", () => {

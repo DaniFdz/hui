@@ -19,7 +19,8 @@
  * `beforePaneId` names the pane before the divider in the caller's layout, and the handle's `aria-controls` is that pane's
  * element while the page holds it, never the measurement panel the library points it at and never an id that is not in
  * the page. Both paths write it: the library rewrites it whenever its layout changes, so this element puts it right after
- * every write and observes the attribute for the next one.
+ * every write and observes the attribute for the next one, and HUI's own separator gets it after every update, once that
+ * update's commit has landed, as the group's handle does.
  *
  * A press counts as down until a task after it lifts (`PointerHold`): the fallback's own end-of-drag listener, and the
  * flush and `resize-end` it carries, are later listeners of the same dispatch, so a render in between would take the
@@ -302,17 +303,27 @@ export class HuiResizableDivider extends LitElement {
     return dividerControls(this.beforePaneId, (id) => Boolean(document?.getElementById(id)));
   }
 
+  /**
+   * Writes `element`'s `aria-controls` from the page as it is now, so the library's panel id never stays and neither does
+   * an id the page no longer holds. The answer is the live page's, so this runs after a commit rather than inside the
+   * template that describes it.
+   */
+  #applyControls(element: HTMLElement | undefined): void {
+    if (!element || !element.isConnected) return;
+    const wanted = this.#controls();
+    const current = element.getAttribute("aria-controls");
+    if (wanted === undefined) {
+      if (current !== null) element.removeAttribute("aria-controls");
+    } else if (current !== wanted) {
+      element.setAttribute("aria-controls", wanted);
+    }
+  }
+
   /** Writes the handle's `aria-controls` from the page as it is now, so the library's panel id never stays. */
   #syncControls(): void {
     const handle = this.#handle;
     if (!handle || !handle.isConnected) return;
-    const wanted = this.#controls();
-    const current = handle.getAttribute("aria-controls");
-    if (wanted === undefined) {
-      if (current !== null) handle.removeAttribute("aria-controls");
-    } else if (current !== wanted) {
-      handle.setAttribute("aria-controls", wanted);
-    }
+    this.#applyControls(handle);
     this.#focusWhenReady();
   }
 
@@ -372,6 +383,9 @@ export class HuiResizableDivider extends LitElement {
     this.#measure();
     if (!this.upgraded) {
       this.#stopObserving();
+      // The template's own read of the page happens before its commit, so the fallback's attribute is written here too,
+      // once the commit has landed: the same post-commit write the group's handle gets.
+      this.#applyControls(this.querySelector<HTMLElement>("resizable-divider") ?? undefined);
       return;
     }
     this.#tellLayout();
