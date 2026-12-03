@@ -3389,6 +3389,28 @@ trusted local module can answer JSON routes on the gateway.
 
 ## Decisions
 
+### Dictation is the operator's microphone and a provider the gateway already holds (2026-12-03)
+
+The owner asked for dictation in the composer without a second service to sign up for and without audio leaving the
+gateway for a provider HUI does not already talk to. PI holds the keys, so the gateway transcribes with them and keeps
+the choice to itself.
+
+- **A provider the gateway already holds.** Provider choice reads PI's runtime: the first provider with a base URL and
+  configured auth, or the one `Settings.dictation.provider` names. A local model server and the AI gateway serve no
+  transcriptions, so they are never asked; the credential is read from PI's credential store for the one upstream call
+  and never reaches a browser, an answer or a log.
+- **The recording is the browser's; only the text comes back.** The browser decodes the microphone's audio, holds it
+  to 2 MB and posts canonical base64; the gateway keeps the bytes for one request, sends them as multipart to
+  `{baseUrl}/audio/transcriptions`, trims the answer and cuts it at 8,000 characters. Nothing is written down, and
+  the audio appears in no log and no error body.
+- **One protocol first, one retry later.** The gateway speaks `openai-compatible` first and says so in its status;
+  `whisper-cpp` — a local command — is the next provider behind the same payload, which is why
+  `Settings.dictation` already carries a `command` nothing reads. The gateway never retries: the browser owns the one
+  retry, so a gateway restart cannot double a dictation.
+- **The status is the contract, not an error.** `GET /__hui/transcriptions` answers what can transcribe, the decoded
+  cap and Whisper's language codes, and a sentence saying why nothing can, without calling a provider. The composer
+  decides whether to offer a microphone before it records anything.
+
 ### Gateway extensions are path-confined and payload-silent (2026-11-04)
 
 The owner asked how far HUI could open its harness to people, and chose the

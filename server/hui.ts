@@ -68,6 +68,7 @@ import {
   notificationRoutes,
   piRoutes,
   powerRoutes,
+  transcriptionRoutes,
   appRoutes,
   providerRoutes,
   sessionActionRoutes,
@@ -451,6 +452,7 @@ async function handleRequest(
   if (answered(response, path, await modelMetricRoutes.handle(routed))) return;
 
   if (answered(response, path, await powerRoutes.handle(routed))) return;
+  if (answered(response, path, await transcriptionRoutes.handle(routed))) return;
   if (answered(response, path, await notificationRoutes.handle(routed))) return;
 
   if (answered(response, path, await appRoutes.handle(routed))) return;

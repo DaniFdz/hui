@@ -1055,6 +1055,12 @@ Anything else normalizes to the default, `{ "voice": "cove" }`. A file saved whi
 HUI also had VoiceStudio may hold `calls.engine` and `voice.sendNotesImmediately`:
 neither is read, and the next `PUT` leaves them out.
 
+It also includes `dictation: { provider, model, language, command }`: which provider a
+recording goes to (`auto`, or one of PI's provider ids), the model (`""` for `whisper-1`), the language
+(`""` for whatever the provider detects, otherwise one of the codes the transcription status offers), and the
+local command a whisper.cpp provider would run, which nothing reads yet. Anything else normalizes to
+`{ "provider": "auto", "model": "", "language": "", "command": "" }`.
+
 ### `GET /__hui/health`
 
 Returns the gateway's `name`, its uptime, `HTTP + SSE`, the fixed `Full Access`
@@ -1107,6 +1113,43 @@ says what the browser or the address determined: an `https://` page refuses an
 that answers nothing says that `127.0.0.1` and `localhost` are the device
 running the app. The phone still remembers one connected address; its native
 saved-gateway chooser is separate from the page's origin-local list.
+
+### Dictation
+
+Dictation turns one recording into text on the gateway, with a provider PI already holds. The provider is the first
+one with a base URL and configured auth, or the one `Settings.dictation.provider` names; a local model server
+(`/__hui/local-providers`) and the AI gateway are never asked. The credential stays in the gateway: the gateway reads
+it from PI's credential store for its one upstream call, never sends it to the browser and never repeats it in an
+answer. The recording is never written to a file, and never appears in a log or an error body.
+
+### `GET /__hui/transcriptions`
+### `POST /__hui/transcriptions`
+
+`GET` answers `TranscriptionStatus`: `{ available, provider?, model?, reason, maxBytes, languages }`. `reason` is a
+sentence for the operator exactly when `available` is false, and never names a credential; `provider` is the
+protocol, today only `"openai-compatible"`; `model` is `Settings.dictation.model`, or `whisper-1`; `maxBytes` is
+the decoded recording cap, 2 MB; and `languages` is Whisper's codes, which a request may name. The route starts no
+process, calls no provider and reads no network, so a device can ask before it records anything.
+
+`POST` takes `TranscriptionRequest`: `audio: { mimeType, data }`, where `data` is canonical base64 of the recording
+and `mimeType` is one of `audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg` or `audio/wav`. An optional
+`language` comes from the status's `languages`, and an optional advisory `provider` names `auto` or the provider the
+status offered; it never chooses a different one. The answer is `TranscriptionResult`: `{ text, language?, durationMs? }`,
+the text trimmed and cut at 8,000 characters, and `durationMs` the audio's length when the provider reports one.
+
+- 400 for a body that is not JSON, audio that is missing or of an unlisted type, base64 that is not canonical, or a
+  language or provider the status did not offer.
+- 413 for a body past 3 MB, which is the base64 envelope of the 2 MB cap plus headroom; the route reads no further.
+  A decoded recording past 2 MB is a 400.
+- 409 when no provider can answer, carrying the status's own `reason`.
+- 502 when the provider refuses, answers without text, or does not answer within a minute. The message is the
+  provider's own, and nothing else — no header, no key, no audio.
+- Any other method is 405.
+
+One POST is at most one upstream request: `POST {baseUrl}/audio/transcriptions` with `file`, `model` and
+`language` as multipart form data, where the base URL is the provider's own from PI's configuration. The gateway does
+not retry; the browser owns the one retry (SPEC.md "Dictation is the operator's microphone and a provider the gateway
+already holds").
 
 ### macOS power
 

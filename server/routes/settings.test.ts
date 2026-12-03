@@ -54,6 +54,8 @@ type OriginalSettings = {
 
   calls: { voice: GptLiveVoice };
 
+  dictation: { provider: string; model: string; language: string; command: string };
+
   disabledSkills: readonly { name: string; path: string }[];
 
   disabledPlugins: readonly { id: string; name: string; kind: "package" | "extension" }[];
