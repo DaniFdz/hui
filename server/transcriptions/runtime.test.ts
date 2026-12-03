@@ -30,7 +30,7 @@ afterAll(async () => {
 });
 
 const KEY = "sk-from-models-json-9f3a";
-type Entry = { baseUrl: string; apiKey?: string };
+type Entry = { baseUrl: string; apiKey?: string; headers?: Record<string, string> };
 
 /** A PI agent directory holding the given models.json providers, and a HUI providers directory with no credentials. */
 async function directories(t: TestContext, providers: Record<string, Entry> | undefined) {
@@ -91,6 +91,11 @@ test("an edit or removal of models.json is noticed without a restart", async (t)
   const removed = await service.status();
   assert.equal(removed.available, false, "a removed models.json offers nothing");
   for (const surfaced of [withoutKey.reason, removed.reason]) assert.equal(String(surfaced).includes(KEY), false);
+});
+
+test("a provider whose header names the client session still transcribes, as no session carries one", async (t) => {
+  const { service } = await directories(t, { custom: { baseUrl: `${base}/v1`, apiKey: KEY, headers: { "x-client-session-id": "${PI_CLIENT_SESSION_ID}" } } });
+  assert.deepEqual(await service.transcribe(recording()), { text: "from models.json" });
 });
 
 test("an unchanged models.json keeps one runtime", async (t) => {

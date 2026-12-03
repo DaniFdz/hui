@@ -4,6 +4,7 @@
  * `Settings.dictation` — and never a local model server or the AI gateway. The status route starts no process, calls no
  * provider and reads no network; the recording never reaches a log, an error or a file.
  */
+import { randomUUID } from "node:crypto";
 import type { TranscriptionResult, TranscriptionStatus } from "../api/transcriptions.ts";
 import type { DictationSettings } from "../api/settings.ts";
 import { VOICE_LANGUAGE_CODES } from "../bots/voice-languages.ts";
@@ -46,7 +47,7 @@ export class TranscriptionUnavailableError extends Error {
 export type TranscriptionRuntime = {
   getProviders(): readonly { id: string; baseUrl?: string }[];
   hasConfiguredAuth(providerId: string): boolean;
-  getAuth(providerId: string): Promise<{ auth: { apiKey?: string; headers?: Record<string, string | null> } } | undefined>;
+  getAuth(providerId: string, overrides?: { env?: Record<string, string> }): Promise<{ auth: { apiKey?: string; headers?: Record<string, string | null> } } | undefined>;
 };
 
 export type TranscriptionServiceDeps = {
@@ -156,7 +157,9 @@ export class TranscriptionService {
     const resolved = await this.#provider(dictation);
     if ("reason" in resolved) throw new TranscriptionUnavailableError(resolved.reason);
     const runtime = await this.#runtime();
-    const auth = await runtime.getAuth(resolved.provider.id).catch(() => undefined);
+    // A models.json header may interpolate the client session id a session's environment carries; a dictation is no
+    // session, so it names itself with a fresh one instead of failing the header.
+    const auth = await runtime.getAuth(resolved.provider.id, { env: { PI_CLIENT_SESSION_ID: randomUUID() } }).catch(() => undefined);
     if (!auth) throw new TranscriptionUnavailableError(unusable(resolved.provider.id));
     const answer = await requestTranscription({
       baseUrl: resolved.provider.baseUrl,
