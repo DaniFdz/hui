@@ -3,7 +3,7 @@ import { expect, type Locator } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { openWork } from "./work-views.ts";
 
-const launchers = ["New terminal", "Browser", "Files", "VS Code", "Diff"];
+const launchers = ["New terminal", "Browser", "Screen", "Files", "VS Code", "Diff"];
 /** A + menu entry, found by the shortcut only that kind shows. */
 const item = (screen: Pick<Locator, "getByText">, key: string) => screen.getByText(new RegExp(`(?:⌥⇧⌘|Ctrl\\+Alt\\+Shift\\+|Alt\\+Shift\\+Ctrl\\+)${key}`, "u"));
 
@@ -221,7 +221,7 @@ test("on a narrow screen the Active panel selector lists the chat, the open view
   await expect(selector).toHaveAttribute("aria-label", /Chat/u);
   await selector.tap();
   await expect(screen.getByText("Chat").last()).toBeVisible();
-  await expect(chooser().getByText(/^Open$/u)).toHaveCount(5);
+  await expect(chooser().getByText(/^Open$/u)).toHaveCount(launchers.length);
   for (const name of launchers) await expect(screen.getByText(name).first()).toBeVisible();
   await screen.getByText("New terminal").first().tap();
 
@@ -234,7 +234,7 @@ test("on a narrow screen the Active panel selector lists the chat, the open view
 
   await selector.tap();
   await expect(chooser().getByText(/^Work$/u)).toHaveCount(1);
-  await expect(chooser().getByText(/^Open$/u)).toHaveCount(5);
+  await expect(chooser().getByText(/^Open$/u)).toHaveCount(launchers.length);
   await screen.getByText("Terminal 1").first().tap();
   await expect(pane.getByRole("tab", "Terminal 1")).toHaveAttribute("aria-selected", "true");
   await screen.getByRole("button", "Back to chat").tap();
@@ -244,15 +244,15 @@ test("on a narrow screen the Active panel selector lists the chat, the open view
   await expect(pane.getByRole("tab", "Browser")).toHaveAttribute("aria-selected", "true");
   await screen.getByRole("button", "Back to chat").tap();
   await selector.tap();
-  // The Browser's view is open, so its launcher is gone and four launchers remain.
+  // The Browser's view is open, so its launcher is gone and the rest remain.
   await expect(chooser().getByText(/^Work$/u)).toHaveCount(2);
-  await expect(chooser().getByText(/^Open$/u)).toHaveCount(4);
+  await expect(chooser().getByText(/^Open$/u)).toHaveCount(launchers.length - 1);
   await screen.getByText("VS Code").first().tap();
   await expect(pane.getByRole("tab", "VS Code")).toBeVisible();
   await screen.getByRole("button", "Back to chat").tap();
   await selector.tap();
   await expect(chooser().getByText(/^Work$/u)).toHaveCount(3);
-  await expect(chooser().getByText(/^Open$/u)).toHaveCount(3);
+  await expect(chooser().getByText(/^Open$/u)).toHaveCount(launchers.length - 2);
   await screen.getByText("Browser").last().tap();
   await pane.getByRole("button", "Close Browser").tap();
   await expect(pane.getByRole("tab", "VS Code")).toBeVisible();
