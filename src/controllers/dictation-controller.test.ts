@@ -11,7 +11,7 @@ import {
 } from "./dictation-controller.ts";
 
 const READY: TranscriptionStatus = { available: true, reason: null, maxBytes: MAX_AUDIO_BYTES, languages: [], provider: "openai-compatible", model: "whisper-1" };
-const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 type Pending = { request: TranscriptionRequest; signal: AbortSignal | undefined; resolve(result: TranscriptionResult): void; reject(error: unknown): void };
 
