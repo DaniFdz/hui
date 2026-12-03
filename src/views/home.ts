@@ -48,6 +48,7 @@ import { compactionBlocks, noteAnnouncement, type NoteLevel } from "../lib/sessi
 import { sessionStatusLabel } from "../lib/session/labels.ts";
 import { mountEditorAtEnd } from "../lib/composer/textarea.ts";
 import { composerEditorFor, mountComposerEditor, type ComposerControl, type ComposerEditor, type ComposerEditorOptions } from "../lib/composer/rich/editor.ts";
+import { micIcon } from "../lib/dictation/icon.ts";
 import { icons } from "../lib/icons.ts";
 import { renderEffortSelector } from "./effort-selector.ts";
 import { dismissRunStatusPanel, renderRunStatus, type GoalPanelState } from "./chat/run-status.ts";
@@ -1867,7 +1868,7 @@ export function renderDictateButton(dictation: DictationProps | undefined, locke
       @keyup=${onDictateKeyUp}
       @click=${(event: Event) => onDictateClick(dictation, event)}
       @contextmenu=${(event: Event) => event.preventDefault()}>
-      ${state.phase === "transcribing" ? html`<span class="btn__spinner"></span>` : icons.mic}
+      ${state.phase === "transcribing" ? html`<span class="btn__spinner"></span>` : micIcon}
     </button>
   </span>`;
 }
