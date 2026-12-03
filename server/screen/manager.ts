@@ -67,11 +67,12 @@ export class ScreenManager {
   #display: ScreenDisplay | undefined;
   #seq = 0;
   #lastDigest: string | undefined;
+  /** The frame the last send carried: a viewer that arrives on an unchanged screen is handed it rather than nothing. */
+  #lastFrame: ScreenViewFrame | undefined;
   #lastSentAt = Number.NEGATIVE_INFINITY;
   #pending: { digest: string; bytes: Uint8Array; size: ScreenDisplay | undefined } | undefined;
   #flush: (() => void) | undefined;
   #changedQueued = false;
-  #changedExcept: Viewer | undefined;
 
   constructor(deps: ScreenManagerDeps = {}) {
     this.#detection = deps.detection ?? (() => detectBackend());
@@ -125,7 +126,13 @@ export class ScreenManager {
     this.#viewers.add(viewer);
     this.#paused = false;
     this.#emit(viewer, () => listener.state(this.#snapshot()));
-    this.#changed(viewer);
+    // No "except this viewer": the state sent above is the one before the loop started, and the coalesced update below
+    // is the one that tells every viewer, this one included, that it is running. Skipping it would leave a fresh view
+    // reading "Ready" beside frames it is already drawing.
+    // A screen that is not changing still has a picture: a late viewer gets the newest one at once, then changes only.
+    const last = this.#lastFrame;
+    if (last) this.#emit(viewer, () => listener.frame(last));
+    this.#changed();
     this.#ensureLoop();
     return { close: () => this.#close(viewer) };
   }
@@ -164,19 +171,13 @@ export class ScreenManager {
     };
   }
 
-  /** Coalesces bursts of changes into one state per viewer, and never sends to the viewer that just received one. */
-  #changed(except?: Viewer): void {
-    if (except) this.#changedExcept = except;
+  /** Coalesces bursts of changes into one state per viewer. */
+  #changed(): void {
     if (this.#changedQueued) return;
     this.#changedQueued = true;
     queueMicrotask(() => {
       this.#changedQueued = false;
-      const skip = this.#changedExcept;
-      this.#changedExcept = undefined;
-      for (const viewer of [...this.#viewers]) {
-        if (viewer === skip) continue;
-        this.#emit(viewer, () => viewer.listener.state(this.#snapshot()));
-      }
+      for (const viewer of [...this.#viewers]) this.#emit(viewer, () => viewer.listener.state(this.#snapshot()));
     });
   }
 
@@ -300,6 +301,7 @@ export class ScreenManager {
     const frame: ScreenViewFrame = {
       width: pending.size?.width ?? MAX_WIDTH, height: pending.size?.height ?? 0, seq: this.#seq, image: pending.bytes,
     };
+    this.#lastFrame = frame;
     for (const viewer of [...this.#viewers]) this.#emit(viewer, () => viewer.listener.frame(frame));
   }
 }

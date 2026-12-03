@@ -36,6 +36,19 @@ test("the first viewer starts one capture, a second shares it, and the last clos
   assert.equal(capture.stops, 0);
 });
 
+test("a viewer is told the loop is running, not only that it was about to start", async () => {
+  const clock = testClock(1_000);
+  const capture = new FakeCapture();
+  const manager = new ScreenManager({ detection: available, start: () => capture.handle, clock: clock.clock });
+  const states: ScreenViewSnapshot[] = [];
+  manager.watch({ state: (state) => states.push(state), frame: () => undefined });
+  // The first state is the one before the loop; the coalesced one says it runs. A viewer that only ever saw the first
+  // would read "Ready" beside frames it is already drawing.
+  await waitFor("the running state", () => states.some((state) => state.capturing));
+  assert.deepEqual(states.map((state) => state.capturing), [false, true]);
+  manager.shutdown();
+});
+
 test("a viewer sees the state first, an unchanged screen costs nothing, and a change inside the floor waits for it", async () => {
   const clock = testClock(1_000);
   const capture = new FakeCapture();
@@ -51,7 +64,8 @@ test("a viewer sees the state first, an unchanged screen costs nothing, and a ch
   const first = fixtureJpeg(1_280, 800, 0x11);
   capture.emit(first);
   await waitFor("the first frame", () => frames.length === 1);
-  assert.deepEqual(order.slice(0, 2), ["state", "frame"]);
+  assert.equal(order[0], "state", "a viewer is told where it stands before it is handed a picture");
+  assert.equal(order.filter((entry) => entry === "frame").length, 1, "the picture follows the states, once");
   assert.equal(frames[0]!.seq, 1);
   assert.equal(frames[0]!.width, 1_280);
   assert.equal(frames[0]!.height, 800);
@@ -71,6 +85,24 @@ test("a viewer sees the state first, an unchanged screen costs nothing, and a ch
   assert.deepEqual(Buffer.from(frames[1]!.image), changed);
   assert.equal(frames.length, 2, "the unchanged picture never became a frame of its own");
   handle.close();
+});
+
+test("a viewer that arrives on an unchanged screen is handed the newest frame at once", async () => {
+  const clock = testClock(1_000);
+  const capture = new FakeCapture();
+  const manager = new ScreenManager({ detection: available, start: () => capture.handle, clock: clock.clock });
+  const first: ScreenViewFrame[] = [];
+  manager.watch({ state: () => undefined, frame: (frame) => first.push(frame) });
+  const image = fixtureJpeg(1_280, 800, 0x33);
+  capture.emit(image);
+  await waitFor("the first viewer's frame", () => first.length === 1);
+
+  // Nothing changes on the screen, so only the retained frame can reach the second viewer.
+  const second: ScreenViewFrame[] = [];
+  manager.watch({ state: () => undefined, frame: (frame) => second.push(frame) });
+  assert.deepEqual(second.map((frame) => frame.seq), [first[0]!.seq]);
+  assert.deepEqual(Buffer.from(second[0]!.image), image);
+  manager.shutdown();
 });
 
 test("a failing capture is reported once and retried after its backoff, never in a spin", async () => {

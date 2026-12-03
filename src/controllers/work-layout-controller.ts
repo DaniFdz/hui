@@ -26,6 +26,7 @@ import { browserWorkViewKind } from "../views/work/browser.ts";
 import { diffWorkViewKind } from "../views/work/diff.ts";
 import { extensionWorkViewKind } from "../views/work/extension.ts";
 import { filesViewToReveal, filesWorkViewKind, type FilesWorkViewRef } from "../views/work/files.ts";
+import { screenWorkViewKind } from "../views/work/screen.ts";
 import { sideChatWorkViewKind } from "../views/work/side-chat.ts";
 import { terminalWorkViewKind } from "../views/work/terminal.ts";
 import { vscodeWorkViewKind } from "../views/work/vscode.ts";
@@ -135,6 +136,7 @@ export class WorkLayoutController {
   start(): void {
     registerWorkViewKind(terminalWorkViewKind({ fontFamily: () => this.#deps.terminalFont() }));
     registerWorkViewKind(browserWorkViewKind({ enabled: () => this.#deps.browserEnabled() }));
+    registerWorkViewKind(screenWorkViewKind);
     registerWorkViewKind(filesWorkViewKind);
     registerWorkViewKind(vscodeWorkViewKind);
     registerWorkViewKind(diffWorkViewKind);
