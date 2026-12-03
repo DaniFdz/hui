@@ -6,11 +6,15 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "vitest";
+import type { Readable, Writable } from "node:stream";
+import { test, vi } from "vitest";
+import { CdpConnection } from "./cdp.ts";
+import { WebSocket } from "ws";
 import type { BrowserSettings } from "../hui-settings.ts";
 import { resolveBrowserExecutable } from "./executable.ts";
 import { browserLaunchArguments, BrowserToolError, ManagedBrowser, normalizeBrowserUrl, type BrowserPendingImport, type BrowserViewFrame } from "./manager.ts";
 import { BrowserStateFile } from "./mirror.ts";
+import { attachBrowserTransport, browserViewTicket } from "./transport.ts";
 import { EMPTY_BROWSER_STATE, type BrowserState, type StoredCookie } from "./state.ts";
 import type { BrowserViewAction, BrowserViewState } from "../api/browser.ts";
 
@@ -18,6 +22,12 @@ import type { BrowserViewAction, BrowserViewState } from "../api/browser.ts";
 const pageText = (text: string): string => {
   const match = /--- HUI_PAGE_CONTENT nonce=[0-9a-f]+ origin=\S* ---\n([\s\S]*?)\n--- END_HUI_PAGE_CONTENT nonce=[0-9a-f]+ ---/u.exec(text);
   return (match?.[1] ?? text).trimEnd();
+};
+
+const lease = (states: BrowserViewState[]) => {
+  const handoff = states.at(-1)?.handoff;
+  assert.ok(handoff, "expected an observed handoff");
+  return { since: handoff.since, by: handoff.by };
 };
 
 const noBrowser = { platform: "linux" as const, env: { PATH: "/nowhere" }, home: "/home/nobody", isExecutable: async () => false, readdir: async () => [] as string[] };
@@ -426,8 +436,12 @@ test("another Chromium process owning the profile is reported instead of a conne
     return true;
   });
 
-  squatter.kill("SIGKILL");
-  await once(squatter, "exit");
+  // Close the browser over its pipe: some executable wrappers do not forward signals to their child.
+  const squatterConnection = new CdpConnection(squatter.stdio[3] as Writable, squatter.stdio[4] as Readable);
+  const exited = once(squatter, "exit");
+  await squatterConnection.send("Browser.close").catch(() => undefined);
+  await exited;
+  squatterConnection.close();
   assert.match((await call({ action: "open", url: "about:blank" })).text, /^Opened tab t\d+\./u);
 });
 
@@ -477,7 +491,7 @@ test("the live view follows the agent's tab, streams frames only while watched a
   const opened = await call("alpha", { action: "open", url: `${origin}/form` });
   await until("the agent's tab to be watched", () => latest().watching === "t1");
   assert.deepEqual(latest(), {
-    running: true, mode: "headless", tabs: [{ id: "t1", title: "Browser form", url: `${origin}/form` }],
+    running: true, mode: "headless", tabs: [{ id: "t1", title: "Browser form", url: `${origin}/form`, quarantined: false }],
     current: "t1", watching: "t1", following: true, handoff: null,
   });
   await until("a first frame", () => frames.some((frame) => frame.tabId === "t1"));
@@ -589,13 +603,14 @@ test("a handoff hands one tab to the operator and returns a fresh snapshot", {
   await assert.rejects(call({ action: "act", kind: "click", ref: "e1" }), /operator has taken over t1/u);
 
   // Their click focuses the field, their keys type into it.
-  browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "down", x: 10, y: 110, button: "left" });
-  browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "up", x: 10, y: 110, button: "left" });
-  for (const key of ["a", "b", "c"]) browser.operator("alpha", { action: "key", tabId: "t1", key });
+  const identity = lease(states);
+  browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "down", x: 10, y: 110, button: "left" });
+  browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "up", x: 10, y: 110, button: "left" });
+  for (const key of ["a", "b", "c"]) browser.operator("alpha", { action: "key", ...identity, tabId: "t1", key });
   // Input for another conversation's view, or another tab, is ignored.
-  browser.operator("beta", { action: "continue", tabId: "t1" });
-  browser.operator("alpha", { action: "key", tabId: "t2", key: "x" });
-  browser.operator("alpha", { action: "continue", tabId: "t1" });
+  browser.operator("beta", { action: "continue", tabId: "t1", ...lease(states) });
+  browser.operator("alpha", { action: "key", ...identity, tabId: "t2", key: "x" });
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...lease(states) });
 
   const finished = await waiting;
   assert.equal(finished.details["outcome"], "continued");
@@ -653,9 +668,9 @@ test("the operator's click fires the page's handler, so the release carries its 
   const waiting = call({ action: "handoff", message: "Click Greet.", timeoutMs: 30_000 });
   await eventually(() => Promise.resolve(states.at(-1)), (state) => Boolean(state?.handoff));
   // Nothing focuses the name field: only the button's own click handler can set #out.
-  browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "down", x: at.x, y: at.y, button: "left" });
-  browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "up", x: at.x, y: at.y, button: "left" });
-  browser.operator("alpha", { action: "continue", tabId: "t1" });
+  const identity = lease(states);
+  browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "down", x: at.x, y: at.y, button: "left" });
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...identity });
   const finished = await waiting;
   assert.equal(finished.details["outcome"], "continued");
 
@@ -664,7 +679,14 @@ test("the operator's click fires the page's handler, so the release carries its 
     (text) => text.startsWith("Hello, "),
     3_000,
   );
-  assert.equal(rendered, "Hello, !", "the press and release pair became a click");
+  assert.equal(rendered, "Hello, !", "settlement released the held press and produced a click");
+
+  await call({ action: "reload" });
+  const timed = call({ action: "handoff", message: "Click Greet.", timeoutMs: 5_000 });
+  await eventually(() => Promise.resolve(states.at(-1)), (state) => Boolean(state?.handoff));
+  browser.operator("alpha", { action: "pointer", ...lease(states), tabId: "t1", kind: "down", ...at, button: "left" });
+  assert.equal((await timed).details["outcome"], "timeout");
+  assert.equal(pageText((await call({ action: "text", selector: "#out" })).text), "Hello, !", "timeout releases the held press before settling");
 });
 
 test("a pasted value reaches the focused element and never comes back in an action line", {
@@ -698,12 +720,12 @@ test("a pasted value reaches the focused element and never comes back in an acti
   const waiting = call({ action: "handoff", message: "Paste the code, then continue.", timeoutMs: 30_000 });
   await eventually(() => Promise.resolve(states.at(-1)), (state) => Boolean(state?.handoff));
   // A click puts the caret in the field; the paste then goes to the focused element.
-  browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "down", x: 10, y: 110, button: "left" });
-  browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "up", x: 10, y: 110, button: "left" });
+  const identity = lease(states);
+  browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "down", x: 10, y: 110, button: "left" });
+  browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "up", x: 10, y: 110, button: "left" });
   const pasted = "a long generated value 0f3a9c-11c5-4b0e-9f27-7d6a1e5b8c34";
-  browser.operator("alpha", { action: "insert", tabId: "t1", text: pasted });
-  await eventually(() => Promise.resolve(actions.map((action) => action.text)), (texts) => texts.includes("Inserted text into the page"));
-  browser.operator("alpha", { action: "continue", tabId: "t1" });
+  browser.operator("alpha", { action: "insert", ...identity, tabId: "t1", text: pasted });
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...identity });
   const finished = await waiting;
   assert.equal(finished.details["outcome"], "continued");
 
@@ -770,12 +792,13 @@ test("a takeover stops the agent's run once, and its tab survives for the operat
   assert.match((await call({ action: "tabs" })).text, /^t1/u, "the tab is still open");
 
   // Their input is accepted: the click focuses the field and their keys type into it.
-  browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "down", x: 10, y: 110, button: "left" });
-  browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "up", x: 10, y: 110, button: "left" });
-  for (const key of ["o", "k"]) browser.operator("alpha", { action: "key", tabId: "t1", key });
+  const identity = lease(states);
+  browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "down", x: 10, y: 110, button: "left" });
+  browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "up", x: 10, y: 110, button: "left" });
+  for (const key of ["o", "k"]) browser.operator("alpha", { action: "key", ...identity, tabId: "t1", key });
 
   // Continue releases the tab and stops nothing again; the agent has it back.
-  browser.operator("alpha", { action: "continue", tabId: "t1" });
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...lease(states) });
   await eventually(() => Promise.resolve(states.at(-1)), (state) => state?.handoff === null);
   assert.equal(states.at(-1)?.handoff, null);
   assert.deepEqual(stopped, ["alpha"]);
@@ -794,6 +817,221 @@ test("a takeover stops the agent's run once, and its tab survives for the operat
   await eventually(() => Promise.resolve(states.at(-1)), (state) => state?.handoff?.by === "operator");
   assert.deepEqual(stopped, ["alpha", "alpha"], "each takeover stops its own run once");
   for (const release of releases.splice(0)) release();
+});
+
+test("a disconnected stream releases only its own held pointer at its latest position", {
+  skip: !detected.executable,
+  timeout: 60_000,
+}, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-browser-disconnect-"));
+  const events: string[] = [];
+  const server = createServer((request, response) => {
+    if (request.url?.startsWith("/event?")) {
+      events.push(decodeURIComponent(request.url.slice(7)));
+      response.writeHead(204).end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><body style="margin:0;height:100vh">
+      <script>for (const name of ['mousedown', 'mousemove', 'mouseup']) addEventListener(name, e => {
+        fetch('/event?' + encodeURIComponent([name, e.clientX, e.clientY, e.button, e.buttons].join(',')));
+      });</script>`);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const settings: BrowserSettings = { enabled: true, headless: true, executablePath: "", mirrorState: false, allowedOrigins: [] };
+  const browser = new ManagedBrowser({ profileDir: join(dir, "profile"), readSettings: async () => settings });
+  let closedViews = 0;
+  const detach = attachBrowserTransport(server, {
+    watch(owner, listener) {
+      const view = browser.watch(owner, listener);
+      return { ...view, close: () => { view.close(); closedViews += 1; } };
+    },
+  }, new Set(["127.0.0.1"]));
+  t.onTestFinished(async () => {
+    detach();
+    await browser.stop();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(dir, { recursive: true, force: true });
+  });
+  await browser.tool("alpha", { action: "open", url: origin }, { cwd: dir });
+  const connect = async () => {
+    const states: BrowserViewState[] = [];
+    const ws = new WebSocket(origin.replace("http:", "ws:") + browserViewTicket("alpha") + "&proto=1", { origin });
+    ws.on("message", (data, binary) => {
+      if (!binary) {
+        const message = JSON.parse(data.toString());
+        if (message.type === "state") states.push(message);
+      }
+    });
+    await once(ws, "open");
+    return { ws, states };
+  };
+  const first = await connect();
+  const second = await connect();
+  first.ws.send(JSON.stringify({ action: "takeover", tabId: "t1" }));
+  await eventually(async () => first.states.at(-1), (state) => state?.handoff?.by === "operator");
+  const identity = lease(first.states);
+  const send = (ws: WebSocket, kind: string, x: number, y: number) => ws.send(JSON.stringify({
+    action: "pointer", tabId: "t1", ...identity, kind, x, y, button: "right", clickCount: 1,
+  }));
+  send(first.ws, "down", 30, 40);
+  send(first.ws, "move", 80, 90);
+  await eventually(async () => events, (value) => value.includes("mousemove,80,90,2,2"));
+  send(second.ws, "up", 60, 70);
+  second.ws.close();
+  await once(second.ws, "close");
+  await eventually(async () => closedViews, (count) => count === 1);
+  assert.ok(!events.some((event) => event.startsWith("mouseup,")), "another viewer cannot release the drag");
+  first.ws.close();
+  await once(first.ws, "close");
+  await eventually(async () => closedViews, (count) => count === 2);
+  await eventually(async () => events, (value) => value.includes("mouseup,80,90,2,0"));
+  const third = await connect();
+  await eventually(async () => third.states.at(-1), (state) => state?.handoff?.since === identity.since);
+  send(third.ws, "move", 100, 110);
+  await eventually(async () => events, (value) => value.includes("mousemove,100,110,2,0"));
+  third.ws.close();
+  await once(third.ws, "close");
+  assert.equal(events.filter((event) => event.startsWith("mouseup,")).length, 1);
+});
+
+test("stalled input is bounded, disconnect cancels queued input, and closure wins over Continue", {
+  skip: !detected.executable,
+  timeout: 60_000,
+}, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-browser-stalled-input-"));
+  const settings: BrowserSettings = { enabled: true, headless: true, executablePath: "", mirrorState: false, allowedOrigins: [] };
+  const browser = new ManagedBrowser({ profileDir: join(dir, "profile"), readSettings: async () => settings });
+  const states: BrowserViewState[] = [];
+  const actions: BrowserViewAction[] = [];
+  const view = browser.watch("alpha", { state: (state) => states.push(state), action: (action) => actions.push(action), frame: () => undefined });
+  t.onTestFinished(async () => { vi.restoreAllMocks(); view.close(); await browser.stop(); await rm(dir, { recursive: true, force: true }); });
+  await browser.tool("alpha", { action: "open", url: "about:blank" }, { cwd: dir });
+  const waiting = browser.tool("alpha", { action: "handoff", message: "Test", timeoutMs: 30_000 }, { cwd: dir });
+  await eventually(async () => states.at(-1), (state) => Boolean(state?.handoff));
+  const identity = lease(states);
+  let release!: () => void;
+  let entered!: () => void;
+  let gate = new Promise<void>((resolve) => { release = resolve; });
+  let started = new Promise<void>((resolve) => { entered = resolve; });
+  const original = CdpConnection.prototype.send;
+  const sent: string[] = [];
+  vi.spyOn(CdpConnection.prototype, "send").mockImplementation(function (this: CdpConnection, method, params, sessionId, timeoutMs) {
+    if (method === "Input.dispatchMouseEvent") {
+      sent.push(String(params?.["type"]));
+      if (params?.["type"] === "mousePressed") {
+        const result = original.call(this, method, params, sessionId, timeoutMs);
+        entered();
+        return result.then(async (value) => { await gate; return value; }) as ReturnType<typeof original>;
+      }
+    }
+    return original.call(this, method, params, sessionId, timeoutMs);
+  });
+  const pointer = (kind: "down" | "move") => view.operator({ action: "pointer", tabId: "t1", ...identity, kind, x: 10, y: 10, button: "left", clickCount: 1 });
+  pointer("down");
+  await started;
+  const admissions: Array<string | undefined> = [];
+  for (let i = 0; i < 200; i++) view.operator({ action: "pointer", tabId: "t1", ...identity, kind: "move", x: 10, y: 10, button: "left", clickCount: 1 }, undefined, (reason) => admissions.push(reason));
+  assert.equal(admissions.filter((reason) => reason === undefined).length, 126);
+  assert.equal(admissions.filter((reason) => reason === "congested").length, 74);
+  const rival = browser.watch("alpha", { state: () => undefined, action: () => undefined, frame: () => undefined });
+  let rivalReason: string | undefined;
+  rival.operator({ action: "pointer", tabId: "t1", ...identity, kind: "up", x: 10, y: 10, button: "left" }, undefined, (reason) => { rivalReason = reason; });
+  assert.equal(rivalReason, "congested");
+  rival.close();
+  let releaseReason: string | undefined = "not answered";
+  view.operator({ action: "pointer", tabId: "t1", ...identity, kind: "up", x: 10, y: 10, button: "left" }, undefined, (reason) => { releaseReason = reason; });
+  assert.equal(releaseReason, undefined, "the owning press retains its release slot at saturation");
+  assert.ok(actions.some((action) => JSON.stringify(action).includes("input was not sent")));
+  view.operator({ action: "continue", tabId: "t1", ...identity });
+  view.close();
+  release();
+  await eventually(async () => sent, (events) => events.includes("mouseReleased"));
+  assert.deepEqual(sent, ["mousePressed", "mouseReleased"], "disconnect cancels queued moves and releases the delivered press");
+  const resumed = browser.watch("alpha", { state: () => undefined, action: () => undefined, frame: () => undefined });
+  await eventually(async () => {
+    let reason: string | undefined = "not answered";
+    resumed.operator({ action: "continue", tabId: "t1", ...identity }, undefined, (refusal) => { reason = refusal; });
+    return reason;
+  }, (reason) => reason === undefined);
+  const result = await waiting;
+  assert.equal(result.details["outcome"], "continued");
+  resumed.close();
+
+  const secondStates: BrowserViewState[] = [];
+  const second = browser.watch("alpha", { state: (state) => secondStates.push(state), action: () => undefined, frame: () => undefined });
+  const waitingAgain = browser.tool("alpha", { action: "handoff", message: "Test again", timeoutMs: 30_000 }, { cwd: dir });
+  await eventually(async () => secondStates.at(-1), (state) => Boolean(state?.handoff));
+  const secondIdentity = lease(secondStates);
+  gate = new Promise<void>((resolve) => { release = resolve; });
+  started = new Promise<void>((resolve) => { entered = resolve; });
+  second.operator({ action: "pointer", tabId: "t1", ...secondIdentity, kind: "down", x: 10, y: 10, button: "left", clickCount: 1 });
+  await started;
+  second.operator({ action: "continue", tabId: "t1", ...secondIdentity });
+  browser.closeOwner("alpha");
+  release();
+  assert.equal((await waitingAgain).details["outcome"], "closed");
+  second.close();
+});
+
+test("a replacement lease on the same tab rejects stale input", {
+  skip: !detected.executable,
+  timeout: 60_000,
+}, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-browser-lease-"));
+  const server = createServer((request, response) => {
+    const page = PAGES[request.url ?? ""];
+    response.writeHead(page ? 200 : 404, { "content-type": "text/html" });
+    response.end(page ?? "missing");
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const settings: BrowserSettings = { enabled: true, headless: true, executablePath: "", mirrorState: false, allowedOrigins: [] };
+  const browser = new ManagedBrowser({ profileDir: join(dir, "profile"), readSettings: async () => settings });
+  t.onTestFinished(async () => {
+    await browser.stop();
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const call = (params: Record<string, unknown>) => browser.tool("alpha", params, { cwd: dir });
+  const states: BrowserViewState[] = [];
+  const actions: BrowserViewAction[] = [];
+  const view = browser.watch("alpha", { state: (state) => states.push(state), frame: () => {}, action: (action) => actions.push(action) });
+  t.onTestFinished(() => view.close());
+  await call({ action: "open", url: `http://127.0.0.1:${address.port}/handoff` });
+
+  browser.operator("alpha", { action: "takeover", tabId: "t1" });
+  await eventually(() => Promise.resolve(states.at(-1)), (state) => state?.handoff?.by === "operator");
+  const a = lease(states);
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...a });
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...a });
+  await eventually(() => Promise.resolve(states.at(-1)), (state) => state?.handoff === null);
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...a });
+  assert.equal(states.at(-1)?.handoff, null);
+  browser.operator("alpha", { action: "takeover", tabId: "t1" });
+  await eventually(() => Promise.resolve(states.at(-1)), (state) => state?.handoff?.by === "operator");
+  const b = lease(states);
+  assert.notEqual(a.since, b.since, "replacement leases have distinct identities");
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...a });
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...b, by: "agent" });
+
+  // Input already in flight from A must not drive B, even on the same tab.
+  browser.operator("alpha", { action: "insert", tabId: "t1", ...a, text: "stale" });
+  browser.operator("alpha", { action: "insert", tabId: "t1", ...b, by: "agent", text: "wrong-owner" });
+  browser.operator("alpha", { action: "insert", tabId: "t1", ...b, text: "fresh" });
+  await eventually(() => Promise.resolve(actions), (value) => value.some((action) => action.text === "Inserted text into the page"));
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...lease(states) });
+  await eventually(() => Promise.resolve(states.at(-1)), (state) => state?.handoff === null);
+  assert.equal(states.at(-1)?.handoff, null, "B can release its own lease");
+  const rendered = await eventually(
+    () => call({ action: "text", selector: "#out" }).then((result) => pageText(result.text)),
+    (text) => text.includes("fresh"),
+  );
+  assert.equal(rendered, "typed fresh", "only B's input reached the page");
 });
 
 test("a taken tab outlives the agent's idle clock until the operator continues", {
@@ -831,7 +1069,7 @@ test("a taken tab outlives the agent's idle clock until the operator continues",
   assert.equal(states.at(-1)?.tabs.length, 1, "the lease keeps the tab past the agent's idle clock");
 
   // Continue starts the ordinary clock again.
-  browser.operator("alpha", { action: "continue", tabId: "t1" });
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...lease(states) });
   await eventually(() => Promise.resolve(states.at(-1)?.tabs.length), (count) => count === 0, 4_000);
 });
 
@@ -861,19 +1099,20 @@ test("a pointer drag, double click and triple click select page text, and copy r
   const view = browser.watch("alpha", { state: (state) => states.push(state), frame: () => {}, action: () => {} });
   t.onTestFinished(() => view.close());
   const copy = () => new Promise<string>((resolve) => {
-    browser.operator("alpha", { action: "copy", tabId: "t1" }, resolve);
+    browser.operator("alpha", { action: "copy", ...identity, tabId: "t1" }, resolve);
   });
 
   assert.match((await call({ action: "open", url: `${origin}/selectable` })).text, /Opened tab t1/u);
   browser.operator("alpha", { action: "takeover", tabId: "t1" });
   await eventually(() => Promise.resolve(states.at(-1)), (state) => state?.handoff?.by === "operator");
 
+  const identity = lease(states);
   // A drag across the heading selects its text, not the field under a click.
-  browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "down", x: 40, y: 40, button: "left", clickCount: 1 });
+  browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "down", x: 40, y: 40, button: "left", clickCount: 1 });
   for (let x = 40; x <= 460; x += 40) {
-    browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "move", x, y: 40, button: "left", clickCount: 1 });
+    browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "move", x, y: 40, button: "left", clickCount: 1 });
   }
-  browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "up", x: 460, y: 40, button: "left", clickCount: 1 });
+  browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "up", x: 460, y: 40, button: "left", clickCount: 1 });
   // The copy is a separate CDP command; wait for the renderer to report the selection it made.
   const selectedText = (matches: (text: string) => boolean) => eventually(() => copy(), matches, 5_000);
   const dragged = await selectedText((text) => /HUI handoff fixture/u.test(text));
@@ -882,8 +1121,8 @@ test("a pointer drag, double click and triple click select page text, and copy r
   // A double click selects one word; a triple selects the line.
   for (const clickCount of [2, 3]) {
     for (let click = 1; click <= clickCount; click += 1) {
-      browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "down", x: 100, y: 40, button: "left", clickCount: click });
-      browser.operator("alpha", { action: "pointer", tabId: "t1", kind: "up", x: 100, y: 40, button: "left", clickCount: click });
+      browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "down", x: 100, y: 40, button: "left", clickCount: click });
+      browser.operator("alpha", { action: "pointer", ...identity, tabId: "t1", kind: "up", x: 100, y: 40, button: "left", clickCount: click });
     }
     const selected = await selectedText(clickCount === 2
       ? (text) => text.length > 0 && text.length < dragged.length
@@ -1148,16 +1387,17 @@ test("the operator's wheel scrolls the handed-over tab, and input waits for no h
   t.onTestFinished(() => view.close());
   const handling = call({ action: "handoff", message: "Scroll down, then continue.", timeoutMs: 30_000 });
   await eventually(() => Promise.resolve(states.at(-1)), (state) => Boolean(state?.handoff));
-  browser.operator("alpha", { action: "wheel", tabId: "t1", x: 200, y: 200, deltaX: 0, deltaY: 600 });
-  browser.operator("alpha", { action: "continue", tabId: "t1" });
+  const identity = lease(states);
+  browser.operator("alpha", { action: "wheel", ...identity, tabId: "t1", x: 200, y: 200, deltaX: 0, deltaY: 600 });
+  browser.operator("alpha", { action: "continue", tabId: "t1", ...lease(states) });
   await handling;
   const scrolled = await eventually(() => scrollY(), (value) => value > 0, 3_000);
   assert.ok(scrolled > 0, `the operator's wheel reached the page (scrollY ${scrolled})`);
 
   // Nothing waits now, so further operator input is ignored rather than scrolling the page.
   const settled = await scrollY();
-  browser.operator("alpha", { action: "wheel", tabId: "t1", x: 200, y: 200, deltaX: 0, deltaY: 600 });
-  browser.operator("alpha", { action: "key", tabId: "t1", key: "End" });
+  browser.operator("alpha", { action: "wheel", ...identity, tabId: "t1", x: 200, y: 200, deltaX: 0, deltaY: 600 });
+  browser.operator("alpha", { action: "key", ...identity, tabId: "t1", key: "End" });
   // Quiet: nothing waits on the page now, so no further operator input may scroll it.
   await quietWindow(300);
   assert.equal(await scrollY(), settled);
@@ -1559,7 +1799,7 @@ test("network captures a tab's requests and writes a HAR with credentials redact
   await call({ action: "open", url: `${origin}/page` });
   assert.match((await call({ action: "network", operation: "start" })).text, /Capturing requests in tab t1/u);
   await call({ action: "reload" });
-  const listed = await eventually(() => call({ action: "network", operation: "requests" }), (result) => /\/api/u.test(result.text) && /\/missing/u.test(result.text));
+  const listed = await eventually(() => call({ action: "network", operation: "requests" }), (result) => /GET 200 OK · Fetch · \d+ ms/u.test(result.text) && /GET 404 Not Found/u.test(result.text));
   assert.match(listed.text, /n\d+ · GET 200 OK · Fetch · \d+ ms/u);
   assert.match(listed.text, /GET 404 Not Found/u);
   assert.match(listed.text, /\/api\?token=%5Bredacted%5D/u);

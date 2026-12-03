@@ -4,22 +4,46 @@ import { createServer } from "node:http";
 import { test } from "vitest";
 import { WebSocket } from "ws";
 import { readFile } from "node:fs/promises";
-import { BrowserViewMessage, type BrowserViewControl } from "../api/browser.ts";
+import { BrowserViewMessage, BrowserViewControl } from "../api/browser.ts";
+import Value from "typebox/value";
 import { expectSchema } from "../test-support/api-schema.ts";
 import type { BrowserViewListener } from "./manager.ts";
 import { attachBrowserTransport, browserViewTicket, parseBrowserViewControl, type BrowserViewSource } from "./transport.ts";
 
+const identity = { since: "2026-09-28T07:00:00.000Z", by: "agent" as const };
+
 test("a takeover and a pasted value parse, and an empty or oversized paste is ignored", () => {
   assert.deepEqual(parseBrowserViewControl({ action: "takeover", tabId: "t1" }), { action: "takeover", tabId: "t1" });
   assert.equal(parseBrowserViewControl({ action: "takeover", tabId: "page" }), undefined);
-  assert.deepEqual(parseBrowserViewControl({ action: "insert", tabId: "t1", text: "a".repeat(1_024) }), { action: "insert", tabId: "t1", text: "a".repeat(1_024) });
+  assert.deepEqual(parseBrowserViewControl({ action: "insert", ...identity, tabId: "t1", text: "a".repeat(1_024) }), { action: "insert", ...identity, tabId: "t1", text: "a".repeat(1_024) });
+  for (const action of ["copy", "insert", "key", "wheel", "pointer", "continue"]) {
+    assert.equal(parseBrowserViewControl({ action, tabId: "t1" }), undefined);
+    assert.equal(parseBrowserViewControl({ action, tabId: "t1", since: identity.since, by: "other" }), undefined);
+  }
+  assert.deepEqual(parseBrowserViewControl({ action: "copy", tabId: "t1", ...identity }), { action: "copy", tabId: "t1", ...identity });
+  assert.deepEqual(parseBrowserViewControl({ action: "copy", tabId: "t1", ...identity, seq: 42 }), { action: "copy", tabId: "t1", ...identity, seq: 42 });
+  for (const seq of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, "1"]) assert.equal(parseBrowserViewControl({ action: "copy", tabId: "t1", ...identity, seq }), undefined);
   for (const insert of [
-    { action: "insert", tabId: "t1", text: "" },
-    { action: "insert", tabId: "t1", text: "a".repeat(1_025) },
-    { action: "insert", tabId: "t1" },
-    { action: "insert", tabId: "t1", text: 42 },
-    { action: "insert", tabId: "page", text: "x" },
+    { action: "insert", ...identity, tabId: "t1", text: "" },
+    { action: "insert", ...identity, tabId: "t1", text: "a".repeat(1_025) },
+    { action: "insert", ...identity, tabId: "t1" },
+    { action: "insert", ...identity, tabId: "t1", text: 42 },
+    { action: "insert", ...identity, tabId: "page", text: "x" },
   ]) assert.equal(parseBrowserViewControl(insert), undefined, JSON.stringify(insert));
+});
+
+test("the published sequence bounds agree with the control parser", () => {
+  for (const seq of [0, 1, Number.MAX_SAFE_INTEGER, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "1", null]) {
+    const control = { action: "copy", tabId: "t1", ...identity, seq };
+    const valid = typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0;
+    assert.equal(Value.Check(BrowserViewControl, control), valid, String(seq));
+    assert.equal(parseBrowserViewControl(control) !== undefined, valid, String(seq));
+  }
+  for (const action of ["select", "takeover"]) {
+    const control = { action, tabId: "t1", seq: 1 };
+    assert.equal(Value.Check(BrowserViewControl, control), false);
+    assert.equal(parseBrowserViewControl(control), undefined);
+  }
 });
 
 test("one-use, same-origin tickets bind a view-only stream to one conversation", { timeout: 20_000 }, async (t) => {
@@ -34,10 +58,7 @@ test("one-use, same-origin tickets bind a view-only stream to one conversation",
       listener = next;
       next.state({ running: true, mode: "headless", tabs: [{ id: "t1", title: "Fixture", url: "http://127.0.0.1/" }], current: "t1", watching: "t1", following: true, handoff: { tabId: "t1", message: "Finish the login.", since: "2026-09-28T07:00:00.000Z", by: "agent" } });
       next.frame({ tabId: "t1", width: 1280, height: 800, seq: 7, image: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
-      return { select: (tabId) => selected.push(tabId), close: () => { closed += 1; } };
-    },
-    operator(_owner, control) {
-      controls.push(control);
+      return { select: (tabId) => selected.push(tabId), operator: (control, _reply, admission) => { controls.push(control); if ("seq" in control) admission?.(control.seq === 11 ? "stale" : undefined); }, close: () => { closed += 1; } };
     },
   };
   const server = createServer((_request, response) => response.writeHead(404).end());
@@ -58,7 +79,16 @@ test("one-use, same-origin tickets bind a view-only stream to one conversation",
   await rejected("/__hui/browser-stream?ticket=invalid");
   const ticket = browserViewTicket("alpha");
   assert.match(ticket, /^\/__hui\/browser-stream\?ticket=[\w-]{43}$/u);
-  const ws = connect(ticket);
+  const old = connect(ticket);
+  const [code] = await once(old, "close");
+  assert.equal(code, 4406);
+  assert.deepEqual(watched, []);
+  for (const suffix of ["&proto=2", "&proto=1.0", "&proto=1&proto=1"]) {
+    const [mismatch] = await once(connect(browserViewTicket("alpha") + suffix), "close");
+    assert.equal(mismatch, 4406);
+    assert.deepEqual(watched, []);
+  }
+  const ws = connect(browserViewTicket("alpha") + "&proto=1");
   const messages: Array<{ text?: unknown; binary?: Buffer }> = [];
   ws.on("message", (data, binary) => messages.push(binary ? { binary: data as Buffer } : { text: JSON.parse(data.toString()) }));
   await once(ws, "open");
@@ -89,26 +119,48 @@ test("one-use, same-origin tickets bind a view-only stream to one conversation",
   ws.send(JSON.stringify({ action: "select", tabId: null }));
   ws.send("not json");
   ws.send(JSON.stringify({ action: "click", x: 1, y: 2 }));
-  ws.send(JSON.stringify({ action: "pointer", tabId: "t1", kind: "move", x: 12.5, y: -3, button: "left" }));
-  ws.send(JSON.stringify({ action: "key", tabId: "t1", key: "Enter" }));
-  ws.send(JSON.stringify({ action: "wheel", tabId: "t1", x: 10, y: 10, deltaX: 0, deltaY: 240 }));
-  ws.send(JSON.stringify({ action: "continue", tabId: "t1" }));
+  ws.send(JSON.stringify({ action: "pointer", ...identity, tabId: "t1", kind: "move", x: 12.5, y: -3, button: "left" }));
+  ws.send(JSON.stringify({ action: "key", ...identity, tabId: "t1", key: "Enter" }));
+  ws.send(JSON.stringify({ action: "wheel", ...identity, tabId: "t1", x: 10, y: 10, deltaX: 0, deltaY: 240 }));
+  ws.send(JSON.stringify({ action: "continue", tabId: "t1", ...identity }));
   ws.send(JSON.stringify({ action: "takeover", tabId: "t1" }));
-  ws.send(JSON.stringify({ action: "insert", tabId: "t1", text: "pasted sign-in code" }));
-  ws.send(JSON.stringify({ action: "insert", tabId: "t1", text: "" }));
-  ws.send(JSON.stringify({ action: "insert", tabId: "t1", text: "x".repeat(1_025) }));
-  ws.send(JSON.stringify({ action: "pointer", tabId: "t1", kind: "down", x: 1, y: 2 }));
-  ws.send(JSON.stringify({ action: "key", tabId: "t1", key: "" }));
+  ws.send(JSON.stringify({ action: "insert", ...identity, tabId: "t1", text: "pasted sign-in code" }));
+  ws.send(JSON.stringify({ action: "insert", ...identity, tabId: "t1", text: "" }));
+  ws.send(JSON.stringify({ action: "insert", ...identity, tabId: "t1", text: "x".repeat(1_025) }));
+  ws.send(JSON.stringify({ action: "pointer", ...identity, tabId: "t1", kind: "down", x: 1, y: 2 }));
+  ws.send(JSON.stringify({ action: "key", ...identity, tabId: "t1", key: "" }));
   await until(() => selected.length >= 2 && controls.length >= 6);
   assert.deepEqual(selected, ["t3", null]);
   assert.deepEqual(controls, [
-    { action: "pointer", tabId: "t1", kind: "move", x: 12.5, y: -3, button: "left", clickCount: 1 },
-    { action: "key", tabId: "t1", key: "Enter" },
-    { action: "wheel", tabId: "t1", x: 10, y: 10, deltaX: 0, deltaY: 240 },
-    { action: "continue", tabId: "t1" },
+    { action: "pointer", ...identity, tabId: "t1", kind: "move", x: 12.5, y: -3, button: "left", clickCount: 1 },
+    { action: "key", ...identity, tabId: "t1", key: "Enter" },
+    { action: "wheel", ...identity, tabId: "t1", x: 10, y: 10, deltaX: 0, deltaY: 240 },
+    { action: "continue", tabId: "t1", ...identity },
     { action: "takeover", tabId: "t1" },
-    { action: "insert", tabId: "t1", text: "pasted sign-in code" },
+    { action: "insert", ...identity, tabId: "t1", text: "pasted sign-in code" },
   ]);
+  ws.send(JSON.stringify({ action: "copy", tabId: "t1", ...identity, seq: 10 }));
+  ws.send(JSON.stringify({ action: "copy", tabId: "t1", ...identity, seq: 11 }));
+  await until(() => messages.filter((message) => (message.text as { type?: string })?.type === "input").length === 2);
+  const acknowledgements = messages.filter((message) => (message.text as { type?: string })?.type === "input").map((message) => message.text);
+  assert.deepEqual(acknowledgements, [{ type: "input", seq: 10, accepted: true }, { type: "input", seq: 11, accepted: false, reason: "stale" }]);
+  for (const acknowledgement of acknowledgements) expectSchema(BrowserViewMessage, acknowledgement);
+  const invalid = [
+    { action: "insert", tabId: "t1", ...identity, text: "", seq: 12 },
+    { action: "copy", tabId: "t1", seq: 13 },
+    { action: "select", tabId: "t1", seq: 14 },
+    { action: "takeover", tabId: "t1", seq: 15 },
+    { action: "unknown", seq: 16 },
+  ];
+  for (const control of invalid) ws.send(JSON.stringify(control));
+  // The valid final control is an ordered barrier, including for unacknowledgeable sequences.
+  for (const seq of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, "17"]) ws.send(JSON.stringify({ action: "copy", tabId: "t1", ...identity, seq }));
+  ws.send(JSON.stringify({ action: "copy", tabId: "t1", ...identity, seq: 18 }));
+  await until(() => messages.some((message) => (message.text as { seq?: number })?.seq === 18));
+  const after = messages.filter((message) => (message.text as { type?: string })?.type === "input").slice(2).map((message) => message.text);
+  assert.deepEqual(after, [...invalid.map(({ seq }) => ({ type: "input", seq, accepted: false, reason: "invalid" })), { type: "input", seq: 18, accepted: true }]);
+  for (const acknowledgement of after) expectSchema(BrowserViewMessage, acknowledgement);
+  assert.equal(controls.length, 9);
   await rejected(ticket, origin);
 
   ws.close();

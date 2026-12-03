@@ -12,7 +12,7 @@ import { isAbsolute } from "node:path";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import { BrowserCookieImportReport, BrowserError, BrowserPreview, BrowserSecrets, BrowserStatus, BrowserViewConnection } from "../api/browser.ts";
 export { routeSchemas } from "../api/browser.ts";
-import { browserViewTicket } from "../browser/transport.ts";
+import { BROWSER_STREAM_PROTO, browserViewTicket } from "../browser/transport.ts";
 import { CookieImportError, MAX_COOKIE_IMPORT_BYTES, cookieImportReport, parseCookieImport } from "../browser/cookie-import.ts";
 import { BrowserToolError, type ManagedBrowser } from "../browser/manager.ts";
 import { SiteSecretError, type SiteSecrets } from "../browser/secrets.ts";
@@ -92,7 +92,7 @@ export function createBrowserRoutes(deps: {
       if (request.method !== "POST") throw new BrowserToolError("Method not allowed.", 405);
       const owner = browserViewRoute[1]!;
       if (!(await deps.readRegistry()).some((record) => record.id === owner)) throw new BrowserToolError("Conversation not found.", 404);
-      return reply(BrowserViewConnection, { url: browserViewTicket(owner) });
+      return reply(BrowserViewConnection, { url: browserViewTicket(owner), protoMin: BROWSER_STREAM_PROTO, protoMax: BROWSER_STREAM_PROTO });
     } catch (error) {
       return reply(BrowserError, { error: error instanceof Error ? error.message : "Browser view request failed." }, error instanceof BrowserToolError ? error.status : 500);
     }

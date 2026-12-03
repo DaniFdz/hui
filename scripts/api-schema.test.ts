@@ -58,7 +58,7 @@ test("the converter handles every supported schema keyword and cross-area refere
     properties: {
       label: { type: "string" },
       size: { type: "number" },
-      count: { type: "integer" },
+      count: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
       enabled: { type: "boolean" },
       tag: { const: "fixed", type: "string" },
       mode: { enum: ["a", "b", null] },

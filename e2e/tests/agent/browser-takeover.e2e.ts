@@ -15,12 +15,12 @@ const chord = async (hui: Hui, key: string) => {
   await hui.keyboard.up("Control");
 };
 
-const taken = async (screen: Screen, hui: Hui) => {
+const taken = async (screen: Screen, hui: Hui, prompt = "E2E_BROWSER_TAKEOVER") => {
   const session = await hui.createSession({ title: "Take over the browser" });
   const pane = screen.getByLabel("Work pane");
   await hui.open(`/sessions/${session.id}`);
   await openWork(screen, "Browser");
-  await hui.prompt(session, "E2E_BROWSER_TAKEOVER");
+  await hui.prompt(session, prompt);
   const take = pane.getByRole("button", "Take control");
   await expect(take).toBeVisible({ timeout: 120_000 });
   await take.click();
@@ -54,6 +54,16 @@ test("the operator takes the agent's browser and drives the page as a device scr
   await expect(pane.getByRole("button", "Take control")).toBeVisible();
   await backToChat(screen);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible({ timeout: 120_000 });
+});
+
+test("two fingers scroll over a link without clicking it and one finger still selects text", { tags: ["AGENT-078"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const { pane, frame } = await taken(screen, hui, "E2E_BROWSER_TAKEOVER_SCROLL");
+  const picker = hui.picker(pane, { prefix: "Browser tab: " });
+  await expect(picker).toHaveAttribute("aria-label", /scroll 0 clicks 0 selected 0/u);
+  await hui.touchTranslate(frame, { fingers: 2, dx: 0, dy: -100 });
+  await expect(picker).toHaveAttribute("aria-label", /scroll [1-9]\d* clicks 0 selected 0/u);
+  await hui.touchTranslate(frame, { fingers: 1, dx: 100, dy: 0 });
+  await expect(picker).toHaveAttribute("aria-label", /scroll [1-9]\d* clicks 0 selected [1-9]\d*/u);
 });
 
 test("the operator copies page text and pastes it with the keyboard", { tags: ["AGENT-077"], platforms: ["web"] }, async ({ screen, hui }) => {

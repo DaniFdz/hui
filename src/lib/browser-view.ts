@@ -30,13 +30,14 @@ export function browserTabOptions(state: BrowserViewState): PickerOption[] {
 }
 
 /** `idle`: not connected on purpose (hidden, off screen or a finished snapshot). */
-export type BrowserViewConnection = "idle" | "connecting" | "live" | "reconnecting" | "disconnected";
+export type BrowserViewConnection = "idle" | "connecting" | "live" | "reconnecting" | "disconnected" | "incompatible";
 
 export function browserViewStatus(state: BrowserViewState | undefined, connection: BrowserViewConnection): string {
   if (connection === "idle") return "Paused";
   if (connection === "connecting") return "Connecting…";
   if (connection === "reconnecting") return "Reconnecting…";
   if (connection === "disconnected") return "Disconnected";
+  if (connection === "incompatible") return "Incompatible";
   if (!state?.running) return "Browser stopped";
   if (operatorDriving(state)) return state.handoff?.by === "operator" ? "You have control" : "Your turn";
   const mode = state.mode === "windowed" ? "visible window" : "headless";
@@ -47,6 +48,7 @@ export function browserViewEmptyMessage(state: BrowserViewState | undefined, con
   if (!enabled) return "The browser tool is off. Turn it on in Settings → Tools → Browser.";
   if (connection !== "live" || !state) {
     if (connection === "disconnected") return "The live view is disconnected.";
+    if (connection === "incompatible") return "The browser view is incompatible with the gateway.";
     return connection === "idle" ? "The live view is paused." : "Connecting to the browser…";
   }
   if (!state.running || state.tabs.length === 0) {
@@ -113,7 +115,7 @@ export function operatorDriving(state: BrowserViewState | undefined): boolean {
  * already holding it. The agent need not be running — an idle tab is theirs to take too.
  */
 export function takeoverAvailable(state: BrowserViewState | undefined, connection: BrowserViewConnection): boolean {
-  return connection === "live" && Boolean(state?.running && state.watching && !state.handoff);
+  return connection === "live" && Boolean(state?.running && state.watching && !state.handoff && !state.tabs.find((tab) => tab.id === state.watching)?.quarantined);
 }
 
 /**
@@ -160,6 +162,24 @@ export function operatorPoint(
     x: clamp(((event.clientX - rect.left) / rect.width) * frame.width, frame.width),
     y: clamp(((event.clientY - rect.top) / rect.height) * frame.height, frame.height),
   };
+}
+
+/** Touch movement is measured in screen CSS pixels, before scaling to the remote page. */
+export function touchMoved(start: { clientX: number; clientY: number }, at: { clientX: number; clientY: number }): boolean {
+  return Math.hypot(at.clientX - start.clientX, at.clientY - start.clientY) > 4;
+}
+
+/** Midpoint and page-pixel wheel displacement for a two-finger pan. */
+export function touchWheel(
+  before: readonly [{ clientX: number; clientY: number }, { clientX: number; clientY: number }],
+  after: readonly [{ clientX: number; clientY: number }, { clientX: number; clientY: number }],
+  rect: { left: number; top: number; width: number; height: number }, frame: Size,
+): { x: number; y: number; deltaX: number; deltaY: number } | undefined {
+  const midpoint = (pair: typeof before) => ({ clientX: (pair[0].clientX + pair[1].clientX) / 2, clientY: (pair[0].clientY + pair[1].clientY) / 2 });
+  const from = midpoint(before), to = midpoint(after);
+  const point = operatorPoint(to, rect, frame);
+  if (!point) return undefined;
+  return { ...point, deltaX: (from.clientX - to.clientX) * frame.width / rect.width, deltaY: (from.clientY - to.clientY) * frame.height / rect.height };
 }
 
 /** Keys a page never sees as a keystroke: modifiers alone, dead keys and IME in progress. */

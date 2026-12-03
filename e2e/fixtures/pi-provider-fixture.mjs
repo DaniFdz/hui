@@ -182,6 +182,29 @@ const HANDOFF_FIXTURE_PAGE = `<!doctype html>
 </body>
 </html>`;
 
+/** A scrollable takeover page: title markers expose what the remote page actually received. */
+const SCROLL_TAKEOVER_FIXTURE_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>scroll 0 clicks 0 selected 0</title>
+<style>
+  body { margin: 0; height: 4000px; font: 24px system-ui; }
+  #link, #selectable { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); white-space: nowrap; }
+  #selectable { visibility: hidden; margin: 0; }
+</style></head><body>
+<a id="link" href="#clicked">Scroll over this link</a>
+<p id="selectable">Select this fixture text with one finger</p>
+<script>
+  let clicks = 0;
+  const link = document.getElementById("link");
+  const selectable = document.getElementById("selectable");
+  function report() {
+    document.title = "scroll " + Math.round(scrollY) + " clicks " + clicks + " selected " + String(getSelection()).length;
+    location.hash = document.title.replace(/ /g, "-");
+  }
+  link.addEventListener("click", event => { event.preventDefault(); clicks++; report(); });
+  addEventListener("scroll", () => { if (scrollY > 0) { link.style.visibility = "hidden"; selectable.style.visibility = "visible"; } report(); });
+  document.addEventListener("selectionchange", report);
+</script></body></html>`;
+
 /** For a takeover check: a link at the top, a Name field at 40% and a Password field at 60% of the 1280x800
  * viewport. Every handler reports only a word and a length in the title and the status line, never the value. */
 const TAKEOVER_FIXTURE_PAGE = `<!doctype html>
@@ -337,6 +360,10 @@ const server = createServer(async (request, response) => {
   if (request.method === "GET" && url.pathname === "/browser-handoff-fixture") {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     return response.end(HANDOFF_FIXTURE_PAGE);
+  }
+  if (request.method === "GET" && url.pathname === "/browser-scroll-takeover-fixture") {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    return response.end(SCROLL_TAKEOVER_FIXTURE_PAGE);
   }
   if (request.method === "GET" && url.pathname === "/browser-takeover-fixture") {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -1120,7 +1147,7 @@ const server = createServer(async (request, response) => {
       return finish(response);
     }
     await browserPace(body);
-    toolUse(response, "tool-e2e-takeover-open", "browser", { action: "open", url: `http://127.0.0.1:${port}/browser-takeover-fixture` });
+    toolUse(response, "tool-e2e-takeover-open", "browser", { action: "open", url: `http://127.0.0.1:${port}/${source.includes("E2E_BROWSER_TAKEOVER_SCROLL") ? "browser-scroll-takeover-fixture" : "browser-takeover-fixture"}` });
     return finish(response, "tool_use");
   }
   if (latestToolResult?.id === "tool-e2e-takeover-open") {

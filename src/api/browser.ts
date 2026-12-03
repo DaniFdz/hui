@@ -25,7 +25,10 @@ const MAX_FRAME_HEADER = 4_096;
 
 function viewTab(value: unknown): BrowserViewTab | undefined {
   if (!isRecord(value) || typeof value["id"] !== "string" || !TAB_ID.test(value["id"])) return undefined;
-  return { id: value["id"], title: text(value["title"], 300), url: text(value["url"], 2_048) };
+  const outcome = value["inputOutcome"];
+  return { id: value["id"], title: text(value["title"], 300), url: text(value["url"], 2_048), ...(typeof value["quarantined"] === "boolean" ? { quarantined: value["quarantined"] } : {}),
+    ...(isRecord(outcome) && (outcome["cancelled"] === undefined || (Number.isSafeInteger(outcome["cancelled"]) && Number(outcome["cancelled"]) >= 0)) && Number.isSafeInteger(outcome["dropped"]) && Number(outcome["dropped"]) >= 0 && typeof outcome["uncertain"] === "boolean" && typeof outcome["releaseUnconfirmed"] === "boolean"
+      ? { inputOutcome: { cancelled: Number(outcome["cancelled"] ?? 0), dropped: Number(outcome["dropped"]), uncertain: outcome["uncertain"], releaseUnconfirmed: outcome["releaseUnconfirmed"] } } : {}) };
 }
 
 function tabRef(value: unknown): string | null {
@@ -38,7 +41,8 @@ function handoff(value: unknown): BrowserHandoff | null {
   const tabId = tabRef(value["tabId"]);
   const message = text(value["message"], 500).trim();
   if (!tabId || !message) return null;
-  return { tabId, message, since: text(value["since"], 64), by: value["by"] === "operator" ? "operator" : "agent" };
+  const inputDeadline = text(value["inputDeadline"], 64);
+  return { tabId, message, since: text(value["since"], 64), by: value["by"] === "operator" ? "operator" : "agent", ...(inputDeadline && Number.isFinite(Date.parse(inputDeadline)) ? { inputDeadline } : {}) };
 }
 
 
@@ -56,6 +60,11 @@ export function parseBrowserViewMessage(raw: unknown): BrowserViewMessage | unde
       following: raw["following"] !== false,
       handoff: handoff(raw["handoff"]),
     };
+  }
+  if (raw["type"] === "input" && typeof raw["seq"] === "number" && Number.isSafeInteger(raw["seq"]) && raw["seq"] >= 0 && typeof raw["accepted"] === "boolean") {
+    const reason = raw["reason"];
+    if (reason !== undefined && typeof reason !== "string") return undefined;
+    return { type: "input", seq: raw["seq"], accepted: raw["accepted"], ...(reason ? { reason } : {}) };
   }
   if (raw["type"] === "clipboard" && typeof raw["text"] === "string") {
     return { type: "clipboard", text: text(raw["text"], 64_000) };
@@ -119,6 +128,14 @@ export async function importBrowserCookies(path: string): Promise<BrowserCookieI
   });
 }
 
+export class BrowserProtocolIncompatible extends Error {}
+
+const BROWSER_STREAM_PROTO = 1;
+
+export function browserProtocolSupported(result: unknown): boolean {
+  return isRecord(result) && typeof result["protoMin"] === "number" && typeof result["protoMax"] === "number" && Number.isSafeInteger(result["protoMin"]) && Number.isSafeInteger(result["protoMax"]) && result["protoMin"] >= 1 && result["protoMin"] <= result["protoMax"] && BROWSER_STREAM_PROTO >= result["protoMin"] && BROWSER_STREAM_PROTO <= result["protoMax"];
+}
+
 /** One-use live view of a conversation's tabs: JSON state/actions and binary frames. */
 export async function connectBrowserView(sessionId: string): Promise<WebSocket> {
   const result = await fetchJson<BrowserViewConnection>(`/__hui/sessions/${encodeURIComponent(sessionId)}/browser/connect`, {
@@ -126,7 +143,10 @@ export async function connectBrowserView(sessionId: string): Promise<WebSocket> 
     headers: { "content-type": "application/json" },
     body: "{}",
   });
+  // Absence is an older gateway, not an invitation to use its unversioned stream.
+  if (!browserProtocolSupported(result)) throw new BrowserProtocolIncompatible("Browser stream protocol is incompatible.");
   const address = new URL(result.url, location.href);
+  address.searchParams.set("proto", String(BROWSER_STREAM_PROTO));
   address.protocol = address.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(address);
   socket.binaryType = "arraybuffer";

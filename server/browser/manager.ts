@@ -32,7 +32,7 @@ import type { Readable, Writable } from "node:stream";
 
 import type { BrowserStatus, BrowserViewAction, BrowserViewControl, BrowserViewState } from "../api/browser.ts";
 import type { BrowserSettings } from "../hui-settings.ts";
-import { CdpConnection, CdpError, type CdpEvent } from "./cdp.ts";
+import { CdpConnection, CdpError, CdpInputTimeoutError, type CdpEvent, type CdpLateSettlement } from "./cdp.ts";
 import { defaultExecutableProbe, resolveBrowserExecutable, type BrowserExecutable, type ExecutableProbe } from "./executable.ts";
 import { KeyParseError, parseKey, type KeyStroke } from "./keys.ts";
 import { buildHar, describeEntry, NetworkLog } from "./network.ts";
@@ -72,6 +72,8 @@ export type BrowserViewListener = {
 export type BrowserViewHandle = {
   /** Watch one of the conversation's tabs; null (or the agent's current tab) follows the agent. */
   select(tabId: string | null): void;
+  /** Input originating from this viewer, so its held pointer can be released on disconnect. */
+  operator(control: BrowserViewControl, reply?: (text: string) => void, admission?: (reason?: "congested" | "stale" | "closed") => void): void;
   close(): void;
 };
 
@@ -100,6 +102,8 @@ const IDLE_TAB_MS = 10 * 60_000;
 const DEFAULT_HANDOFF_MS = 10 * 60_000;
 const MAX_HANDOFF_MS = 30 * 60_000;
 const MIN_HANDOFF_MS = 5_000;
+/** Reserve time to drain delivered input without moving the handoff's hard deadline. */
+const HANDOFF_SETTLEMENT_MARGIN_MS = 500;
 /** What the operator sees when they take a tab: the agent's run stops and the tab stays for them. */
 const TAKEOVER_MESSAGE = "You took control. The agent is stopped.";
 /** A click that navigates starts doing so within a few frames. */
@@ -159,7 +163,44 @@ type Tab = {
   cookiesEnabled?: boolean;
 };
 
-type Viewer = { owner: string; listener: BrowserViewListener; pinned: string | null; watching: string | null; closed: boolean };
+/** Uncertain operator mutations retain exclusive ownership until Chrome answers or the tab is disposed. */
+export class BrowserQuarantine {
+  private readonly changed: (tabId: string) => void;
+  constructor(changed: (tabId: string) => void = () => {}) {
+    this.changed = changed;
+  }
+  readonly #tabs = new Map<string, { pending: Set<Promise<CdpLateSettlement>>; releases: Set<Promise<CdpLateSettlement>>; overflow: boolean }>();
+
+  hold(tabId: string, snapshot: { completions: readonly Promise<CdpLateSettlement>[]; releases?: readonly Promise<CdpLateSettlement>[]; overflow: boolean }): void {
+    if (!snapshot.completions.length && !snapshot.releases?.length && !snapshot.overflow) return;
+    let state = this.#tabs.get(tabId);
+    if (!state) {
+      state = { pending: new Set(), releases: new Set(), overflow: false };
+      this.#tabs.set(tabId, state);
+    }
+    state.overflow ||= snapshot.overflow;
+    const current = state;
+    for (const release of snapshot.releases ?? []) current.releases.add(release);
+    for (const completion of new Set([...snapshot.completions, ...(snapshot.releases ?? [])])) {
+      if (current.pending.has(completion)) continue;
+      current.pending.add(completion);
+      void completion.then((result) => {
+        if (this.#tabs.get(tabId) !== current) return;
+        if (current.releases.delete(completion) && result === "error") current.overflow = true;
+        current.pending.delete(completion);
+        if (!current.pending.size && !current.overflow) {
+          this.#tabs.delete(tabId);
+          this.changed(tabId);
+        }
+      });
+    }
+  }
+
+  has(tabId: string): boolean { return this.#tabs.has(tabId); }
+  dispose(tabId: string): void { this.#tabs.delete(tabId); }
+}
+
+type Viewer = { owner: string; listener: BrowserViewListener; pinned: string | null; watching: string | null; closed: boolean; queued: number; reserved: number };
 type Screencast = { viewers: number; ackedAt: number; timers: Set<ReturnType<typeof setTimeout>> };
 
 /** One tab held for its operator. `resolve` settles the agent's call; a takeover's lease settles nothing. */
@@ -172,8 +213,38 @@ type Handoff = {
   by: "agent" | "operator";
   /** Only an agent's wait expires; an operator's lease lasts until they continue. */
   timer?: ReturnType<typeof setTimeout>;
+  settlementTimer?: ReturnType<typeof setTimeout>;
+  /** Stop admitting input before queued cleanup so no later press can escape it. */
+  inputClosed?: boolean;
+  queue?: Promise<void>;
+  queuedInput?: number;
+  pendingInput?: Set<{ viewer?: Viewer; cancelled: boolean }>;
+  cancelled?: number;
+  inputDeadline?: string;
+  reservation?: { viewer?: Viewer; button: "left" | "right" };
+  inputRejected?: boolean;
+  inputFailed?: boolean;
+  outcome?: HandoffOutcome;
+  settling?: boolean;
+  continuePending?: boolean;
+  continueOwner?: { viewer?: Viewer };
+  drainTimer?: ReturnType<typeof setTimeout>;
+  retired?: boolean;
+  activeInput?: boolean;
+  activePress?: boolean;
+  dropped?: number;
+  uncertain?: boolean;
+  releaseUnconfirmed?: boolean;
+  /** Held input without a tracked release remains uncertain until disposal. */
+  untrackedRelease?: boolean;
+  releaseCompletions?: Set<Promise<CdpLateSettlement>>;
+  activeRelease?: "pointer" | "key";
+  activeReleaseTracked?: boolean;
+  keyHeld?: boolean;
   /** The mouse button the operator is holding down, for the moves between press and release. */
   button?: "left" | "right";
+  pointerViewer?: Viewer;
+  pointerPoint?: { x: number; y: number };
   /** The last press in page CSS pixels, so a paste can focus the field the operator clicked. */
   lastPoint?: { x: number; y: number };
 };
@@ -238,6 +309,8 @@ export type ManagedBrowserOptions = {
   env?: NodeJS.ProcessEnv;
   window?: { width: number; height: number };
   idleTabMs?: number;
+  drainClock?: { set(callback: () => void, ms: number): ReturnType<typeof setTimeout>; clear(timer: ReturnType<typeof setTimeout>): void };
+  drainTimeoutMs?: number;
   /** Stops a conversation's running turn when its operator takes a tab. The gateway passes one that keeps the
    * browser tabs open, so the tab the operator just took is not the first thing the stop closes. */
   stopRun?: (owner: string) => Promise<void>;
@@ -717,6 +790,8 @@ export class ManagedBrowser {
   readonly #mirror: BrowserStateMirror | undefined;
   readonly #pending: BrowserPendingImport | undefined;
   readonly #stopRun: ((owner: string) => Promise<void>) | undefined;
+  readonly #drainClock: NonNullable<ManagedBrowserOptions["drainClock"]>;
+  readonly #drainTimeoutMs: number;
   /** Every transaction on the pending import's file, one after another: a read, a merge and a write are one step. */
   #pendingQueue: Promise<unknown> = Promise.resolve();
   #mirrorTimer: ReturnType<typeof setInterval> | undefined;
@@ -743,6 +818,28 @@ export class ManagedBrowser {
   /** Each conversation's tab waiting for its operator; the agent's call waits with it, and a lease the
    * operator took holds it while the agent is stopped. */
   readonly #handoffs = new Map<string, Handoff>();
+  readonly #quarantine = new BrowserQuarantine((id) => {
+    const tab = this.#tabs.get(id);
+    this.#inputOutcomes.delete(id);
+    if (tab) this.#changed(tab.owner);
+  });
+  readonly #inputOutcomes = new Map<string, { cancelled: number; dropped: number; uncertain: boolean; releaseUnconfirmed: boolean }>();
+
+  /** Freeze a tab around all operator mutations still awaiting an actual CDP response. */
+  quarantineOperatorInput(owner: string, tabId: string): void {
+    const tab = this.#tabs.get(tabId);
+    const connection = this.#instance?.connection;
+    if (!tab || tab.owner !== owner || !connection) return;
+    this.#quarantine.hold(tab.id, connection.lateInputs(tab.session));
+    this.#changed(owner);
+  }
+  /** Distinct ISO timestamps even when leases are replaced within one millisecond. */
+  #lastHandoffTime = 0;
+
+  #handoffSince(): string {
+    this.#lastHandoffTime = Math.max(Date.now(), this.#lastHandoffTime + 1);
+    return new Date(this.#lastHandoffTime).toISOString();
+  }
   /** Settings → Tools → Browser's origin allowlist, refreshed by every call; empty is anywhere. */
   #origins: readonly string[] = [];
   readonly #secrets: BrowserSecretStore | undefined;
@@ -765,6 +862,8 @@ export class ManagedBrowser {
     this.#pending = options.pending;
     this.#secrets = options.secrets;
     this.#stopRun = options.stopRun;
+    this.#drainClock = options.drainClock ?? { set: (callback, ms) => setTimeout(callback, ms), clear: (timer) => clearTimeout(timer) };
+    this.#drainTimeoutMs = options.drainTimeoutMs ?? 5_000;
   }
 
   get running(): boolean {
@@ -784,7 +883,7 @@ export class ManagedBrowser {
    * watched tab's frames while it repaints, and each agent action. Viewing never
    * launches the browser or changes what the agent is doing. */
   watch(owner: string, listener: BrowserViewListener): BrowserViewHandle {
-    const viewer: Viewer = { owner, listener, pinned: null, watching: null, closed: false };
+    const viewer: Viewer = { owner, listener, pinned: null, watching: null, closed: false, queued: 0, reserved: 0 };
     this.#viewers.add(viewer);
     // A late viewer (a reload, a preview scrolled back into view) still learns
     // what the agent did last, before the page: a snapshot viewer leaves on
@@ -796,9 +895,28 @@ export class ManagedBrowser {
         viewer.pinned = typeof tabId === "string" && this.#tabs.get(tabId)?.owner === owner ? tabId : null;
         this.#syncViewer(viewer);
       },
+      operator: (control, reply, admission) => {
+        if (viewer.closed) { admission?.("closed"); return; }
+        this.#operator(owner, control, reply, viewer, admission);
+      },
       close: () => {
         if (viewer.closed) return;
         viewer.closed = true;
+        const handoff = this.#handoffs.get(owner);
+        if (handoff) this.#cancelPendingInput(handoff, viewer);
+        if (handoff?.continuePending && handoff.continueOwner?.viewer === viewer) {
+          handoff.continueOwner = undefined;
+          handoff.continuePending = false;
+          if (handoff.drainTimer !== undefined) this.#drainClock.clear(handoff.drainTimer);
+          handoff.drainTimer = undefined;
+        }
+        if (handoff?.reservation?.viewer === viewer) {
+          handoff.reservation = undefined;
+          viewer.reserved--;
+        }
+        if (handoff && !handoff.settling && handoff.pointerViewer === viewer) this.#enqueueHandoff(handoff, async () => {
+          if (handoff.pointerViewer === viewer) await this.#releaseHandoff(owner, handoff);
+        });
         this.#viewers.delete(viewer);
         this.#setWatching(viewer, null);
       },
@@ -808,54 +926,203 @@ export class ManagedBrowser {
   /** Operator input for a tab the agent handed over or the operator took. Anything outside that tab's lease is
    * ignored: viewing never gives a conversation control over the browser. */
   operator(owner: string, control: BrowserViewControl, reply?: (text: string) => void): void {
+    this.#operator(owner, control, reply);
+  }
+
+  #operator(owner: string, control: BrowserViewControl, reply?: (text: string) => void, viewer?: Viewer, admission?: (reason?: "congested" | "stale" | "closed") => void): void {
     if (control.action === "select") return;
     // A takeover comes before the lease: that is the request that creates it.
     if (control.action === "takeover") { this.#takeover(owner, control.tabId); return; }
     const handoff = this.#handoffs.get(owner);
     const instance = this.#instance;
-    if (!handoff || !instance || instance.connection.closed) return;
-    if (control.tabId !== handoff.tabId) return;
+    if (!instance || instance.connection.closed) { admission?.("closed"); return; }
+    if (!handoff || control.tabId !== handoff.tabId || handoff.settling || handoff.continuePending || control.since !== handoff.since || control.by !== handoff.by) { admission?.("stale"); return; }
     const tab = this.#tabs.get(handoff.tabId);
-    if (!tab || tab.owner !== owner) return;
-    if (control.action === "continue") { this.#settleHandoff(owner, "continued"); return; }
-    if (control.action === "key") { void this.#operatorKey(instance, tab, control.key); return; }
-    if (control.action === "copy") { void this.#copySelection(instance, tab, reply); return; }
-    if (control.action === "insert") {
-      // The operator pastes into the page: the text goes to the focused element and never
-      // comes back out, so neither the action line nor a log carries it.
-      if (!control.text) return;
-      void (async () => {
-        if (!await this.#focusEditable(instance, tab, handoff)) {
-          this.#emitAction(tab, "Click the page's field first");
-          return;
+    if (!tab || tab.owner !== owner) { admission?.("closed"); return; }
+    if (control.action === "continue") {
+      const request = { viewer };
+      handoff.continueOwner = request;
+      handoff.continuePending = true;
+      handoff.drainTimer = this.#drainClock.set(() => {
+        if (handoff.continueOwner === request) this.#retireHandoff(owner, handoff, handoff.outcome ?? "continued");
+      }, this.#drainTimeoutMs);
+      this.#enqueueHandoff(handoff, async () => {
+        if (handoff.continueOwner !== request) return;
+        handoff.continuePending = false;
+        if (!viewer?.closed && !handoff.settling && this.#handoffs.get(owner) === handoff) void this.#settleHandoff(owner, "continued");
+        else {
+          handoff.continueOwner = undefined;
+          if (handoff.drainTimer !== undefined) this.#drainClock.clear(handoff.drainTimer);
         }
-        await instance.connection.send("Input.insertText", { text: control.text }, tab.session, 5_000)
-          .then(() => this.#emitAction(tab, "Inserted text into the page"))
-          .catch(() => undefined);
-      })();
+      });
+      admission?.();
       return;
     }
-    if (control.action === "wheel") {
-      void instance.connection.send("Input.dispatchMouseEvent", {
-        type: "mouseWheel", x: control.x, y: control.y, deltaX: control.deltaX, deltaY: control.deltaY,
-      }, tab.session, 5_000).catch(() => undefined);
+    if (handoff.inputClosed) { admission?.("stale"); return; }
+    const down = control.action === "pointer" && control.kind === "down";
+    const up = control.action === "pointer" && control.kind === "up";
+    const reserved = handoff.reservation;
+    const releases = up && reserved && reserved.viewer === viewer && reserved.button === control.button;
+    const used = (handoff.queuedInput ?? 0) + (reserved ? 1 : 0);
+    const viewerUsed = viewer ? viewer.queued + viewer.reserved : used;
+    const cost = down ? 2 : releases ? 0 : 1;
+    if ((down && reserved) || (control.action === "pointer" && reserved && reserved.viewer !== viewer) || (up && reserved && !releases) || used + cost > 128 || viewerUsed + cost > 128) {
+      if (!handoff.inputRejected) {
+        handoff.inputRejected = true;
+        this.#emitAction(tab, "Browser input is busy; some input was not sent. Try again.");
+      }
+      admission?.("congested");
       return;
     }
-    // A press and a release name their button and the moves between them name what is held: Blink
-    // synthesizes the click from that pair, and a released "none" never becomes one.
-    const held = control.kind === "move" ? handoff.button : control.button;
-    const buttons = held === "left" ? 1 : held === "right" ? 2 : 0;
-    void instance.connection.send("Input.dispatchMouseEvent", {
-      type: control.kind === "down" ? "mousePressed" : control.kind === "up" ? "mouseReleased" : "mouseMoved",
-      x: control.x, y: control.y, button: control.button,
-      buttons: control.kind === "up" ? 0 : buttons,
-      clickCount: control.kind === "move" ? 0 : Math.min(3, Math.max(1, Math.round(control.clickCount ?? 1))),
-    }, tab.session, 5_000).catch(() => undefined);
-    // Only after the release is sent: the press is what the moves in between carry.
-    if (control.kind === "down") {
-      handoff.button = control.button;
-      handoff.lastPoint = { x: control.x, y: control.y };
-    } else if (control.kind === "up") handoff.button = undefined;
+    if (releases) { handoff.reservation = undefined; if (viewer) viewer.reserved--; }
+    if (down) { handoff.reservation = { viewer, button: control.button }; if (viewer) viewer.reserved++; }
+    handoff.queuedInput = (handoff.queuedInput ?? 0) + 1;
+    if (viewer) viewer.queued++;
+    const pending = { viewer, cancelled: false };
+    (handoff.pendingInput ??= new Set()).add(pending);
+    this.#enqueueHandoff(handoff, async () => {
+      if (pending.cancelled) return;
+      handoff.pendingInput?.delete(pending);
+      try {
+        if (handoff.retired || handoff.inputFailed || viewer?.closed || handoff.outcome === "closed" || handoff.outcome === "stopped") return;
+        handoff.activeInput = true;
+        handoff.activePress = control.action === "pointer" && control.kind === "down";
+      if (control.action === "key") { await this.#operatorKey(instance, tab, control.key, handoff); return; }
+      if (control.action === "copy") { await this.#copySelection(instance, tab, reply); return; }
+      if (control.action === "insert") {
+        // The operator pastes into the page: the text goes to the focused element and never
+        // comes back out, so neither the action line nor a log carries it.
+        if (!control.text) return;
+          if (!await this.#focusEditable(instance, tab, handoff)) {
+            this.#emitAction(tab, "Click the page's field first");
+            return;
+          }
+          if (handoff.retired || viewer?.closed || handoff.settling) return;
+          await instance.connection.send("Input.insertText", { text: control.text }, tab.session, 5_000);
+          this.#emitAction(tab, "Inserted text into the page");
+        return;
+      }
+      if (control.action === "wheel") {
+        await instance.connection.send("Input.dispatchMouseEvent", {
+          type: "mouseWheel", x: control.x, y: control.y, deltaX: control.deltaX, deltaY: control.deltaY,
+        }, tab.session, 5_000);
+        return;
+      }
+      // A different viewer cannot take over an in-progress drag or release its button.
+      if (handoff.button && handoff.pointerViewer !== viewer) return;
+      // A press and a release name their button and the moves between them name what is held: Blink
+      // synthesizes the click from that pair, and a released "none" never becomes one.
+      const held = control.kind === "move" ? handoff.button : control.button;
+      const buttons = held === "left" ? 1 : held === "right" ? 2 : 0;
+      const beforeRelease = control.kind === "up" ? new Set(instance.connection.lateInputs(tab.session).releases ?? []) : undefined;
+      if (control.kind === "up") handoff.activeRelease = "pointer";
+      const dispatch = instance.connection.send("Input.dispatchMouseEvent", {
+        type: control.kind === "down" ? "mousePressed" : control.kind === "up" ? "mouseReleased" : "mouseMoved",
+        x: control.x, y: control.y, button: control.button,
+        buttons: control.kind === "up" ? 0 : buttons,
+        clickCount: control.kind === "move" ? 0 : Math.min(3, Math.max(1, Math.round(control.clickCount ?? 1))),
+      }, tab.session, 5_000);
+      if (beforeRelease) handoff.activeReleaseTracked = (instance.connection.lateInputs(tab.session).releases ?? []).some((item) => !beforeRelease.has(item));
+      try {
+        await dispatch;
+      } catch (error) {
+        if (control.kind === "up") {
+          this.#unconfirmedRelease(handoff, error);
+          handoff.button = undefined;
+          handoff.pointerViewer = undefined;
+          handoff.pointerPoint = undefined;
+        }
+        throw error;
+      } finally {
+        handoff.activeRelease = undefined;
+        handoff.activeReleaseTracked = undefined;
+      }
+      if (handoff.retired) return;
+      // Only after the release is sent: the press is what the moves in between carry.
+      if (control.kind === "down") {
+        handoff.button = control.button;
+        handoff.pointerViewer = viewer;
+        handoff.lastPoint = { x: control.x, y: control.y };
+      } else if (control.kind === "up") {
+        handoff.button = undefined;
+        handoff.pointerViewer = undefined;
+        handoff.pointerPoint = undefined;
+      }
+      if (handoff.button) handoff.pointerPoint = { x: control.x, y: control.y };
+      } catch (error) {
+        if (handoff.activePress || handoff.keyHeld) {
+          handoff.releaseUnconfirmed = true;
+          handoff.untrackedRelease = true;
+        }
+        this.#inputFailure(tab, handoff);
+      } finally {
+        handoff.activeInput = false;
+        handoff.activePress = false;
+        handoff.queuedInput!--;
+        if (handoff.queuedInput! < 128) handoff.inputRejected = false;
+        if (viewer) viewer.queued--;
+        // A press can finish after its viewer disconnected. Release it before
+        // the next viewer's input, even when close saw no held button yet.
+        if (!handoff.retired && viewer?.closed && handoff.pointerViewer === viewer) await this.#releaseHandoff(owner, handoff);
+      }
+    });
+    admission?.();
+  }
+
+  /** Remove undispatched input immediately; already running CDP work is never counted as cancelled. */
+  #cancelPendingInput(handoff: Handoff, viewer?: Viewer, reason: "cancelled" | "dropped" = "cancelled"): void {
+    for (const pending of handoff.pendingInput ?? []) {
+      if (viewer && pending.viewer !== viewer) continue;
+      pending.cancelled = true;
+      handoff.pendingInput!.delete(pending);
+      handoff.queuedInput!--;
+      if (pending.viewer) pending.viewer.queued--;
+      handoff[reason] = (handoff[reason] ?? 0) + 1;
+    }
+    if ((handoff.queuedInput ?? 0) < 128) handoff.inputRejected = false;
+  }
+
+  #enqueueHandoff(handoff: Handoff, work: () => Promise<void>): Promise<void> {
+    const next = (handoff.queue ?? Promise.resolve()).then(work, work).catch(() => undefined);
+    handoff.queue = next;
+    return next;
+  }
+
+  #inputFailure(tab: Tab, handoff: Handoff): void {
+    if (handoff.inputFailed) return;
+    handoff.inputFailed = true;
+    handoff.inputClosed = true;
+    this.#cancelPendingInput(handoff, undefined, "dropped");
+    handoff.uncertain = true;
+    this.#emitAction(tab, "Browser input failed; its outcome is uncertain. Check the page before trying again.");
+  }
+
+  #unconfirmedRelease(handoff: Handoff, error: unknown): void {
+    handoff.releaseUnconfirmed = true;
+    if (error instanceof CdpInputTimeoutError && error.completion && !error.overflow) {
+      (handoff.releaseCompletions ??= new Set()).add(error.completion);
+    } else handoff.untrackedRelease = true;
+  }
+
+  async #releaseHandoff(owner: string, handoff: Handoff): Promise<void> {
+    const tab = this.#tabs.get(handoff.tabId), instance = this.#instance, point = handoff.pointerPoint;
+    if (handoff.button && point && tab?.owner === owner && instance && !instance.connection.closed) {
+      const before = new Set(instance.connection.lateInputs(tab.session).releases ?? []);
+      handoff.activeRelease = "pointer";
+      const release = instance.connection.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased", ...point, button: handoff.button, buttons: 0, clickCount: 1,
+      }, tab.session, 5_000);
+      handoff.activeReleaseTracked = (instance.connection.lateInputs(tab.session).releases ?? []).some((item) => !before.has(item));
+      await release.catch((error: unknown) => { this.#unconfirmedRelease(handoff, error); this.#inputFailure(tab, handoff); });
+      handoff.activeRelease = undefined;
+      handoff.activeReleaseTracked = undefined;
+    } else if (handoff.button) {
+      handoff.releaseUnconfirmed = true;
+      handoff.untrackedRelease = true;
+    }
+    handoff.button = undefined;
+    handoff.pointerViewer = undefined;
+    handoff.pointerPoint = undefined;
   }
 
   /** The selection the page holds: a field's selected text, or the document's selection. */
@@ -890,7 +1157,7 @@ export class ManagedBrowser {
         return false;
       })()`,
       returnByValue: true,
-    }, tab.session, 5_000).catch(() => undefined);
+    }, tab.session, 5_000, { trackSettlement: true });
     return Boolean(result && isRecord(result["result"]) && result["result"]["value"] === true);
   }
 
@@ -898,7 +1165,7 @@ export class ManagedBrowser {
    * click or paste lands. A tab already held, or a stop still running, is not taken twice. */
   #takeover(owner: string, tabId: string): void {
     const tab = this.#tabs.get(tabId);
-    if (!tab || tab.owner !== owner) return;
+    if (!tab || tab.owner !== owner || this.#quarantine.has(tab.id)) return;
     // Whatever already holds the tab keeps it: a takeover only makes sure the operator's view shows it.
     const held = this.#handoffs.get(owner);
     if (held) {
@@ -907,12 +1174,13 @@ export class ManagedBrowser {
       return;
     }
     const handoff: Handoff = {
-      tabId: tab.id, message: TAKEOVER_MESSAGE, since: new Date().toISOString(), resolve: () => {}, by: "operator",
+      tabId: tab.id, message: TAKEOVER_MESSAGE, since: this.#handoffSince(), resolve: () => {}, by: "operator",
     };
     // The lease exists before the run stops, so an agent call landing in between sees a tab the
     // operator holds instead of driving it. The agent's idle clock stops with it.
     clearTimeout(this.#idle.get(owner));
     this.#idle.delete(owner);
+    this.#inputOutcomes.delete(tab.id);
     this.#handoffs.set(owner, handoff);
     for (const viewer of this.#viewers) if (viewer.owner === owner) viewer.pinned = tab.id;
     this.#emitAction(tab, `You took control of tab ${tab.id}`);
@@ -968,6 +1236,7 @@ export class ManagedBrowser {
   async stop(): Promise<void> {
     this.#generation += 1;
     if (this.#starting) await this.#starting.catch(() => undefined);
+    if (this.#stopping) { await this.#stopping; return; }
     const instance = this.#instance;
     if (!instance) return;
     if (!this.#stopping) {
@@ -1043,14 +1312,17 @@ export class ManagedBrowser {
    * the browser unused closes them. */
   closeOwner(owner: string): void {
     this.#epochs.set(owner, this.#epoch(owner) + 1);
-    this.#settleHandoff(owner, "closed");
+    const settled = this.#settleHandoff(owner, "closed");
     clearTimeout(this.#idle.get(owner));
     this.#idle.delete(owner);
     const instance = this.#instance;
-    for (const tab of this.#ownerTabs(owner)) {
-      this.#drop(tab.targetId);
-      if (instance) void instance.connection.send("Target.closeTarget", { targetId: tab.targetId }).catch(() => undefined);
-    }
+    const tabs = this.#ownerTabs(owner);
+    void settled.then(() => {
+      for (const tab of tabs) {
+        this.#drop(tab.targetId);
+        if (instance) void instance.connection.send("Target.closeTarget", { targetId: tab.targetId }).catch(() => undefined);
+      }
+    });
     this.#current.delete(owner);
     this.#lastActions.delete(owner);
   }
@@ -1150,6 +1422,12 @@ export class ManagedBrowser {
     epoch: number,
   ): Promise<BrowserToolResult> {
     const name = action;
+    // Closing a tab disposes its CDP session; discovery and opening another tab remain safe.
+    if (name !== "status" && name !== "tabs" && name !== "open" && name !== "close") {
+      const raw = params["tabId"];
+      const tab = this.#tabs.get(typeof raw === "string" ? raw : this.#current.get(owner) ?? "");
+      if (tab?.owner === owner && this.#quarantine.has(tab.id)) throw new BrowserToolError(`Tab ${tab.id} is quarantined while operator input may still execute. Wait for it to settle or close the tab.`, 409);
+    }
     // A tab the operator is working in is theirs until they continue.
     if (name !== "status" && name !== "tabs" && name !== "handoff" && this.#handoffs.has(owner)) {
       const waiting = this.#handoffs.get(owner)!;
@@ -1280,13 +1558,38 @@ export class ManagedBrowser {
     this.#live();
     const message = requiredText(params, "message", 500);
     const timeoutMs = handoffTimeoutFrom(params["timeoutMs"]);
-    const since = new Date().toISOString();
+    const since = this.#handoffSince();
     // Whoever was watching follows the agent, which is now this tab; an explicit pin is theirs to keep.
     for (const viewer of this.#viewers) if (viewer.owner === owner) viewer.pinned = null;
+    let lease!: Handoff;
     const outcome = await new Promise<HandoffOutcome>((resolve) => {
-      const timer = setTimeout(() => this.#settleHandoff(owner, "timeout"), timeoutMs);
-      timer.unref();
-      const handoff: Handoff = { tabId: tab.id, message, since, resolve, by: "agent", timer };
+      const timer = this.#drainClock.set(() => {
+        const handoff = this.#handoffs.get(owner);
+        if (handoff?.since !== since) return;
+        if (handoff.settling || handoff.continuePending || handoff.activeInput || handoff.queuedInput || handoff.button || handoff.keyHeld || handoff.activeRelease) {
+          this.#retireHandoff(owner, handoff, handoff.outcome ?? (handoff.continuePending ? "continued" : "timeout"));
+        } else {
+          void this.#settleHandoff(owner, "timeout");
+        }
+      }, timeoutMs);
+      const settlementTimer = this.#drainClock.set(() => {
+        const handoff = this.#handoffs.get(owner);
+        if (handoff?.since !== since || handoff.settling || handoff.continuePending) return;
+        // Close admission synchronously: cleanup is ordered after every admitted input,
+        // and no new up can duplicate it or new down arrive after it.
+        handoff.inputClosed = true;
+        if (handoff.button || handoff.keyHeld || handoff.activeInput || handoff.queuedInput) {
+          void this.#enqueueHandoff(handoff, async () => {
+            if (!handoff.retired && !handoff.settling) await this.#releaseHandoff(owner, handoff);
+          });
+        }
+      }, timeoutMs - Math.min(HANDOFF_SETTLEMENT_MARGIN_MS, timeoutMs / 2));
+      timer.unref?.();
+      settlementTimer.unref?.();
+      const inputDeadline = new Date(Date.now() + timeoutMs - Math.min(HANDOFF_SETTLEMENT_MARGIN_MS, timeoutMs / 2)).toISOString();
+      const handoff: Handoff = { tabId: tab.id, message, since, resolve, by: "agent", timer, settlementTimer, inputDeadline };
+      lease = handoff;
+      this.#inputOutcomes.delete(tab.id);
       this.#handoffs.set(owner, handoff);
       this.#emitAction(tab, `Waiting for you in tab ${tab.id}: ${message}`);
       this.#changed(owner);
@@ -1295,7 +1598,13 @@ export class ManagedBrowser {
     let lines: string[];
     const live = this.#instance;
     const current = this.#tabs.get(tab.id);
-    if (outcome === "continued" && live && !live.connection.closed && current?.owner === owner) {
+    if (this.#quarantine.has(tab.id)) {
+      lines = [`Operator input is unconfirmed; ${lease.dropped ?? 0} queued input(s) were not dispatched. Tab ${tab.id} is quarantined. Wait for settlement or close the tab.`];
+    } else if (lease.inputFailed) {
+      lines = [`Browser input failed; its outcome is uncertain. Check the page before trying again.`];
+    } else if (lease.retired && lease.dropped) {
+      lines = [`Operator input drain expired; ${lease.dropped} queued input(s) were not dispatched. Tab ${tab.id} is back in your control.`];
+    } else if (outcome === "continued" && live && !live.connection.closed && current?.owner === owner) {
       await this.#refreshInfo(live, current);
       const snapshot = await this.#snapshot(live, current, { maxChars: PAGE_SNAPSHOT_CHARS });
       const blocked = this.#blockedLine(current);
@@ -1318,7 +1627,7 @@ export class ManagedBrowser {
     } else {
       lines = [`The managed browser stopped while the operator had tab ${tab.id}. Call open to start it again.`];
     }
-    return { text: lines.join("\n"), details: { action: "handoff", tab: this.#tabDetails(tab), outcome } };
+    return { text: lines.join("\n"), details: { action: "handoff", tab: this.#tabDetails(tab), outcome, quarantined: this.#quarantine.has(tab.id), cancelled: lease.cancelled ?? 0, dropped: lease.dropped ?? 0, uncertain: lease.uncertain ?? this.#quarantine.has(tab.id), releaseUnconfirmed: Boolean(lease.releaseUnconfirmed) } };
   }
 
   /** Type an operator's stored secret into a field on the origin it belongs to, without ever returning it. */
@@ -1394,6 +1703,7 @@ export class ManagedBrowser {
         throw new BrowserToolError(`${where} needs kind: ${BROWSER_ACT_KINDS.join(", ")}.${log.length ? ` Steps before it: ${log.join("; ")}.` : ""}`);
       }
       try {
+        if (this.#quarantine.has(tab.id)) throw new BrowserToolError(`Tab ${tab.id} is quarantined while operator input may still execute. Wait for it to settle or close the tab.`, 409);
         // One tab for the whole sequence: a step never retargets the call.
         const result = await this.#act(owner, { ...step, tabId: tab.id, ...(timeoutMs === undefined ? {} : { timeoutMs: step["timeoutMs"] ?? timeoutMs }) }, cwd);
         log.push(`${index + 1}. ${kind}: ${result.text.split("\n")[0] ?? kind}`);
@@ -1408,33 +1718,85 @@ export class ManagedBrowser {
     };
   }
 
-  /** Ends the wait exactly once: the call, the timer and a closing tab all take this path. */
-  #settleHandoff(owner: string, outcome: HandoffOutcome): void {
-    const handoff = this.#handoffs.get(owner);
-    if (!handoff) return;
-    if (handoff.timer) clearTimeout(handoff.timer);
+  /** Retire synchronously before releasing the lease; unconfirmed held input freezes the tab until disposal. */
+  #retireHandoff(owner: string, handoff: Handoff, outcome: HandoffOutcome): void {
+    if (handoff.retired || this.#handoffs.get(owner) !== handoff) return;
+    handoff.retired = true;
+    handoff.settling = true;
+    handoff.outcome = outcome;
+    if (handoff.timer) this.#drainClock.clear(handoff.timer);
+    if (handoff.settlementTimer) this.#drainClock.clear(handoff.settlementTimer);
+    if (handoff.drainTimer) this.#drainClock.clear(handoff.drainTimer);
+    if (outcome === "timeout" || outcome === "closed" || outcome === "stopped") this.#cancelPendingInput(handoff);
+    handoff.dropped = (handoff.dropped ?? 0) + Math.max(0, (handoff.queuedInput ?? 0) - (handoff.activeInput ? 1 : 0));
+    const tab = this.#tabs.get(handoff.tabId);
+    const snapshot = tab ? this.#instance?.connection.lateInputs(tab.session) : undefined;
+    handoff.uncertain = Boolean(handoff.uncertain || (snapshot && (snapshot.completions.length || snapshot.overflow)));
+    const heldWithoutRelease = Boolean(handoff.activePress || (handoff.button && handoff.activeRelease !== "pointer") || (handoff.keyHeld && handoff.activeRelease !== "key"));
+    handoff.releaseUnconfirmed = Boolean(handoff.releaseUnconfirmed || handoff.button || handoff.keyHeld || handoff.activePress);
+    handoff.untrackedRelease ||= heldWithoutRelease || Boolean(handoff.activeRelease && !handoff.activeReleaseTracked);
+    if (tab) this.#inputOutcomes.set(tab.id, { cancelled: handoff.cancelled ?? 0, dropped: handoff.dropped, uncertain: handoff.uncertain, releaseUnconfirmed: handoff.releaseUnconfirmed });
+    if (tab && tab.owner === owner && snapshot) {
+      this.#quarantine.hold(tab.id, { completions: snapshot.completions, releases: [...(snapshot.releases ?? []), ...(handoff.releaseCompletions ?? [])], overflow: snapshot.overflow || Boolean(handoff.untrackedRelease) });
+    }
     this.#handoffs.delete(owner);
     handoff.resolve(outcome);
-    // The conversation is idle again; its tabs keep the ordinary idle clock from here. A tab or
-    // browser that just went away has nothing to clock.
-    if (outcome !== "closed" && outcome !== "stopped") this.#armIdle(owner);
-    // The view's activity line stops claiming the tab is waiting, and a late
-    // viewer replays how the wait ended rather than the wait itself.
-    const tab = this.#tabs.get(handoff.tabId);
-    if (tab && tab.owner === owner && (outcome === "continued" || outcome === "timeout")) {
-      // A lease belongs to an agent that was stopped, so finishing it resumes nothing.
-      const finished = handoff.by === "operator" ? "You finished; the agent is stopped. Write in chat to continue." : "You finished; the agent is back in control";
-      this.#emitAction(tab, outcome === "continued" ? finished : "No answer; the agent has the tab back");
-    }
+    this.#armIdle(owner);
+    if (tab && tab.owner === owner && !handoff.inputFailed) this.#emitAction(tab, this.#quarantine.has(tab.id)
+      ? `Input drain expired; ${handoff.dropped} queued input(s) dropped. The tab is quarantined.`
+      : `Input drain expired; ${handoff.dropped} queued input(s) dropped.`);
     this.#changed(owner);
+  }
+
+  /** Ends the wait exactly once: the call, the timer and a closing tab all take this path. */
+  #settleHandoff(owner: string, outcome: HandoffOutcome): Promise<void> {
+    const handoff = this.#handoffs.get(owner);
+    if (!handoff) return Promise.resolve();
+    if (outcome === "closed" || outcome === "stopped") this.#cancelPendingInput(handoff);
+    if (handoff.settling) {
+      if (outcome === "closed" || outcome === "stopped") handoff.outcome = outcome;
+      return handoff.queue ?? Promise.resolve();
+    }
+    handoff.settling = true;
+    handoff.outcome = outcome;
+    if (handoff.settlementTimer) this.#drainClock.clear(handoff.settlementTimer);
+    return this.#enqueueHandoff(handoff, async () => {
+      await this.#releaseHandoff(owner, handoff);
+      if (handoff.retired) return;
+      if (handoff.timer) this.#drainClock.clear(handoff.timer);
+      if (handoff.drainTimer) this.#drainClock.clear(handoff.drainTimer);
+      const heldTab = this.#tabs.get(handoff.tabId);
+      const inputs = heldTab && this.#instance?.connection.lateInputs(heldTab.session);
+      if (heldTab && inputs) {
+        this.#quarantine.hold(heldTab.id, { completions: inputs.completions, releases: [...(inputs.releases ?? []), ...(handoff.releaseCompletions ?? [])], overflow: inputs.overflow || Boolean(handoff.untrackedRelease) });
+        if (this.#quarantine.has(heldTab.id) || handoff.inputFailed || handoff.cancelled) this.#inputOutcomes.set(heldTab.id, { cancelled: handoff.cancelled ?? 0, dropped: handoff.dropped ?? 0, uncertain: Boolean(handoff.uncertain || inputs.completions.length || inputs.overflow), releaseUnconfirmed: Boolean(handoff.releaseUnconfirmed) });
+      }
+      outcome = handoff.outcome ?? outcome;
+      if (this.#handoffs.get(owner) === handoff) this.#handoffs.delete(owner);
+      handoff.resolve(outcome);
+      // The conversation is idle again; its tabs keep the ordinary idle clock from here. A tab or
+      // browser that just went away has nothing to clock.
+      if (outcome !== "closed" && outcome !== "stopped") this.#armIdle(owner);
+      // The view's activity line stops claiming the tab is waiting, and a late
+      // viewer replays how the wait ended rather than the wait itself.
+      const tab = this.#tabs.get(handoff.tabId);
+      if (tab && tab.owner === owner && handoff.inputFailed && this.#quarantine.has(tab.id)) {
+        this.#emitAction(tab, "This tab is quarantined until input settles or the tab closes.");
+      } else if (tab && tab.owner === owner && !handoff.inputFailed && (outcome === "continued" || outcome === "timeout")) {
+        // A lease belongs to an agent that was stopped, so finishing it resumes nothing.
+        const finished = this.#quarantine.has(tab.id) ? "You finished; this tab is quarantined until input settles or the tab closes." : handoff.by === "operator" ? "You finished; the agent is stopped. Write in chat to continue." : "You finished; the agent is back in control";
+        this.#emitAction(tab, outcome === "continued" ? finished : this.#quarantine.has(tab.id) ? "No answer; this tab is quarantined until input settles or the tab closes." : "No answer; the agent has the tab back");
+      }
+      this.#changed(owner);
+    });
   }
 
   /** Their keys, through the same CDP input path the agent's actions use. Named keys and single letters
    * and digits arrive as key events; every other character is inserted as text. */
-  async #operatorKey(instance: Instance, tab: Tab, key: string): Promise<void> {
+  async #operatorKey(instance: Instance, tab: Tab, key: string, handoff: Handoff): Promise<void> {
     const characters = [...key];
     if (characters.length === 1 && !/^[a-z0-9]$/iu.test(key)) {
-      await instance.connection.send("Input.insertText", { text: key }, tab.session, 5_000).catch(() => undefined);
+      await instance.connection.send("Input.insertText", { text: key }, tab.session, 5_000);
       return;
     }
     let stroke: KeyStroke;
@@ -1448,10 +1810,26 @@ export class ManagedBrowser {
       key: stroke.key, code: stroke.code, modifiers: stroke.modifiers,
       ...(stroke.keyCode ? { windowsVirtualKeyCode: stroke.keyCode, nativeVirtualKeyCode: stroke.keyCode } : {}),
     };
+    handoff.keyHeld = true;
     await instance.connection.send("Input.dispatchKeyEvent", {
       type: stroke.text ? "keyDown" : "rawKeyDown", ...base, ...(stroke.text ? { text: stroke.text, unmodifiedText: stroke.text } : {}),
-    }, tab.session, 5_000).catch(() => undefined);
-    await instance.connection.send("Input.dispatchKeyEvent", { type: "keyUp", ...base }, tab.session, 5_000).catch(() => undefined);
+    }, tab.session, 5_000);
+    if (handoff.retired) return;
+    const before = new Set(instance.connection.lateInputs(tab.session).releases ?? []);
+    handoff.activeRelease = "key";
+    const release = instance.connection.send("Input.dispatchKeyEvent", { type: "keyUp", ...base }, tab.session, 5_000);
+    handoff.activeReleaseTracked = (instance.connection.lateInputs(tab.session).releases ?? []).some((item) => !before.has(item));
+    try {
+      await release;
+      if (!handoff.retired) handoff.keyHeld = false;
+    } catch (error) {
+      this.#unconfirmedRelease(handoff, error);
+      handoff.keyHeld = false;
+      throw error;
+    } finally {
+      handoff.activeRelease = undefined;
+      handoff.activeReleaseTracked = undefined;
+    }
   }
 
   /** Tells live viewers what the agent just did; act reports its own, with the pointer position. */
@@ -1707,6 +2085,7 @@ export class ManagedBrowser {
 
   async #shutdown(instance: Instance): Promise<void> {
     this.#stopMirrorClock();
+    await Promise.all([...this.#handoffs.keys()].map((owner) => this.#settleHandoff(owner, "stopped")));
     // What this profile holds is the last thing the mirror can learn from it.
     await Promise.all([...this.#tabs.values()].map((tab) => this.#capture(instance, tab, true)));
     if (this.#instance === instance) this.#instance = undefined;
@@ -1797,11 +2176,11 @@ export class ManagedBrowser {
     const state: BrowserViewState = {
       running: instance !== undefined,
       ...(instance ? { mode: instance.headless ? "headless" as const : "windowed" as const } : {}),
-      tabs: this.#ownerTabs(viewer.owner).map((tab) => ({ id: tab.id, title: clip(tab.title, 300), url: clip(tab.url, 2_048) })),
+      tabs: this.#ownerTabs(viewer.owner).map((tab) => ({ id: tab.id, title: clip(tab.title, 300), url: clip(tab.url, 2_048), quarantined: this.#quarantine.has(tab.id), ...(this.#inputOutcomes.has(tab.id) ? { inputOutcome: this.#inputOutcomes.get(tab.id)! } : {}) })),
       current,
       watching: viewer.watching,
       following: viewer.pinned === null,
-      handoff: handoff ? { tabId: handoff.tabId, message: handoff.message, since: handoff.since, by: handoff.by } : null,
+      handoff: handoff ? { tabId: handoff.tabId, message: handoff.message, since: handoff.since, by: handoff.by, ...(handoff.inputDeadline ? { inputDeadline: handoff.inputDeadline } : {}) } : null,
     };
     this.#notify(viewer, (listener) => listener.state(state));
     if (replay) this.#notify(viewer, (listener) => listener.action(replay));
@@ -2119,6 +2498,10 @@ export class ManagedBrowser {
   #drop(targetId: string): void {
     const tab = this.#byTarget.get(targetId);
     if (!tab) return;
+    // A locally discarded tab may never produce Target.detachedFromTarget.
+    this.#instance?.connection.disposeSession(tab.session);
+    this.#quarantine.dispose(tab.id);
+    this.#inputOutcomes.delete(tab.id);
     if (this.#handoffs.get(tab.owner)?.tabId === tab.id) this.#settleHandoff(tab.owner, "closed");
     this.#tabs.delete(tab.id);
     this.#byTarget.delete(targetId);

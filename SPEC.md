@@ -3389,6 +3389,14 @@ trusted local module can answer JSON routes on the gateway.
 
 ## Decisions
 
+### Touch gestures in browser takeover
+
+The browser pane and gateway negotiate an explicit live-view protocol before attaching a viewer. An incompatible or older gateway leaves input disabled and shows a reload notice instead of retrying; reload negotiates again. A refusal with an unknown reason is shown generically with its code.
+
+When the browser input connection falls behind, the handoff notice says input is paused and new input is refused until it catches up. Previously accepted input, including a held press's release, stays in order before Continue.
+
+A touch tap sends a page press and release on lift; movement over four screen CSS pixels starts a one-finger selection drag. A long press opens the page context menu. Two fingers pan the page with wheel input at their midpoint, coalesced once per animation frame, without starting a new page press. If the second finger lands after a remote press, HUI releases that press at its last sent position before scrolling; the page may activate a control or have already observed selection, neither of which can be undone. Resetting input when the view, owner or tab changes, or before the operator ends a handoff, releases a held press, which can activate a control. If a handoff ends externally before the view learns of it, the expired lease may prevent that release. A lost stream discards queued input immediately; it cannot deliver a release for a press the remote page already received, so that press may remain held after reconnecting.
+
 ### Gateway extensions are path-confined and payload-silent (2026-11-04)
 
 The owner asked how far HUI could open its harness to people, and chose the

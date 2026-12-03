@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { BrowserViewController, forgetRecentBrowserFrames } from "./browser-view-controller.ts";
+import { BrowserProtocolIncompatible } from "../api/browser.ts";
+
+test("an incompatible gateway stops retries and never accepts input", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let attempts = 0;
+    const host = { addController() {}, removeController() {}, requestUpdate() {}, updateComplete: Promise.resolve(true) };
+    const controller = new BrowserViewController(host, async () => { attempts++; throw new BrowserProtocolIncompatible(); });
+    controller.connect("legacy", "stream");
+    await settle();
+    assert.equal(controller.connection, "incompatible");
+    controller.send({ action: "takeover", tabId: "t1" });
+    vi.advanceTimersByTime(60_000);
+    await settle();
+    assert.equal(attempts, 1);
+    controller.connect("legacy", "stream");
+    await settle();
+    assert.equal(attempts, 1);
+    controller.disconnect();
+  } finally { vi.useRealTimers(); }
+});
 
 class FakeSocket {
   readyState = 1;
@@ -20,7 +41,7 @@ class FakeSocket {
   }
 }
 
-function harness() {
+function harness(onStreamLoss?: () => void) {
   const sockets: FakeSocket[] = [];
   const opened: string[] = [];
   const host = { addController() {}, removeController() {}, requestUpdate() {}, updateComplete: Promise.resolve(true) };
@@ -29,7 +50,7 @@ function harness() {
     const socket = new FakeSocket();
     sockets.push(socket);
     return socket as unknown as WebSocket;
-  });
+  }, onStreamLoss);
   return { controller, sockets, opened };
 }
 
@@ -37,6 +58,30 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 const state = (overrides: Record<string, unknown> = {}) => ({
   type: "state", running: true, mode: "headless", tabs: [{ id: "t1", title: "Fixture", url: "http://127.0.0.1/" }],
   current: "t1", watching: "t1", following: true, ...overrides,
+});
+
+test("sequenced input returns credit only for its own admission acknowledgement", async (t) => {
+  vi.stubGlobal("WebSocket", { OPEN: 1 });
+  t.onTestFinished(() => { vi.unstubAllGlobals(); });
+  const { controller, sockets } = harness();
+  const replies: unknown[] = [];
+  controller.onInput((accepted, reason) => replies.push([accepted, reason]));
+  controller.connect("credit", "stream");
+  await settle();
+  const socket = sockets[0]!;
+  socket.text(state());
+  const control = { action: "key", tabId: "t1", since: "one", by: "agent", key: "a" } as const;
+  for (let i = 0; i < 9; i++) controller.send(control);
+  assert.deepEqual(socket.sent.map((s) => JSON.parse(s).seq), [1, 2, 3, 4, 5, 6, 7, 8]);
+  socket.text({ type: "input", seq: 99, accepted: true });
+  socket.text({ type: "input", seq: 1, accepted: false, reason: "congested" });
+  socket.text({ type: "input", seq: 1, accepted: true });
+  assert.equal(controller.unacknowledgedInput, 7);
+  assert.deepEqual(replies, [[false, "congested"]]);
+  controller.send(control);
+  assert.equal(JSON.parse(socket.sent.at(-1)!).seq, 9);
+  controller.disconnect();
+  assert.equal(controller.unacknowledgedInput, 0);
 });
 
 test("a snapshot keeps one frame, disconnects and seeds later views of the conversation", async (t) => {
@@ -110,10 +155,12 @@ test("a stream follows state, actions and frames, marks clicks and releases repl
 test("a stream reconnects with backoff, gives up after repeated failures and restarts on connect", async (t) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   t.onTestFinished(() => { vi.useRealTimers(); });
-  const { controller, sockets, opened } = harness();
+  let losses = 0;
+  const { controller, sockets, opened } = harness(() => { losses += 1; });
   controller.connect("delta", "stream");
   await settle();
   sockets[0]!.onclose?.();
+  assert.equal(losses, 1, "stream loss is reported synchronously before reconnect");
   assert.equal(controller.connection, "reconnecting");
   vi.advanceTimersByTime(1_000);
   await settle();
