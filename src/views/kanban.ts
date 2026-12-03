@@ -25,7 +25,6 @@ import {
   kanbanDropMove,
   laneAccepts,
   kanbanBoard,
-  pullRequestSummary,
   kanbanStatus,
   KANBAN_STATUS_LABELS,
   normalizeKanbanOptions,
@@ -40,6 +39,7 @@ import { sessionGroupLabel, storedSessionGroup } from "../lib/session/sessions.t
 import { formatUpdated } from "./sessions.ts";
 import { taskSuggestionLocation, taskSuggestionPreview } from "../lib/task-suggestions.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import "../components/ui-sdk/menu.ts";
 
 loadViewAssets(
   () => import("../styles/kanban.css"),
@@ -94,10 +94,10 @@ const BACKLOG_DRAG_TYPE = "application/x-hui-kanban-backlog";
 
 function optionsMenu(options: KanbanOptions, onChange: (options: KanbanOptions) => void) {
   const item = (value: string, label: string, checked: boolean) => html`
-    <wa-dropdown-item class="session-menu__item sidebar-session-sort-menu__item" type="checkbox" .checked=${live(checked)} value=${value}>
+    <hui-menu-item class="session-menu__item sidebar-session-sort-menu__item" type="checkbox" .checked=${live(checked)} value=${value}>
       <span class="session-menu__text">${label}</span>
       <span slot="details" class="session-menu__check" aria-hidden="true">${checked ? icons.check : nothing}</span>
-    </wa-dropdown-item>`;
+    </hui-menu-item>`;
   const section = <K extends "groupBy" | "sortBy" | "archive" | "hideEmpty">(
     title: string, key: K, choices: readonly (readonly [KanbanOptions[K], string])[],
   ) => html`
@@ -105,7 +105,7 @@ function optionsMenu(options: KanbanOptions, onChange: (options: KanbanOptions) 
     ${choices.map(([value, label]) => item(`${key}:${value}`, label, options[key] === value))}`;
   const separator = html`<div class="session-menu__separator" role="separator"></div>`;
   return html`
-    <wa-dropdown class="session-menu sidebar-session-sort-menu kanban-options" placement="bottom-end" distance="8"
+    <hui-menu class="session-menu sidebar-session-sort-menu kanban-options" placement="bottom-end" distance="8"
       aria-label="Board options" @wa-show=${labelDropdown} @keydown=${closeDropdownOnEscape}
       @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
         const [key, value] = event.detail.item.value.split(":");
@@ -130,10 +130,10 @@ function optionsMenu(options: KanbanOptions, onChange: (options: KanbanOptions) 
       ${separator}
       ${section("Hide empty lanes", "hideEmpty", [["filtering", "When filtering"], ["always", "Always"], ["never", "Never"]])}
       ${separator}
-      <wa-dropdown-item class="session-menu__item" value="reset:all" ?disabled=${isDefaultKanbanOptions(options)}>
+      <hui-menu-item class="session-menu__item" value="reset:all" ?disabled=${isDefaultKanbanOptions(options)}>
         <span class="session-menu__text">Reset view</span>
-      </wa-dropdown-item>
-    </wa-dropdown>`;
+      </hui-menu-item>
+    </hui-menu>`;
 }
 
 function groupChoices(props: KanbanPageProps): string[] {
@@ -143,10 +143,10 @@ function groupChoices(props: KanbanPageProps): string[] {
 
 function groupItems(current: string, props: KanbanPageProps, disabled = false) {
   return html`${groupChoices(props).map((group) => html`
-    <wa-dropdown-item class="session-menu__item sidebar-session-sort-menu__item" type="checkbox" value=${`group:${group}`} .checked=${live(group === current)} ?disabled=${disabled || group === current}>
+    <hui-menu-item class="session-menu__item sidebar-session-sort-menu__item" type="checkbox" value=${`group:${group}`} .checked=${live(group === current)} ?disabled=${disabled || group === current}>
       <span class="session-menu__text">${sessionGroupLabel(group)}</span>
       <span slot="details" class="session-menu__check" aria-hidden="true">${group === current ? icons.check : nothing}</span>
-    </wa-dropdown-item>`)}`;
+    </hui-menu-item>`)}`;
 }
 
 const separator = html`<div class="session-menu__separator" role="separator"></div>`;
@@ -157,7 +157,7 @@ function sessionMenu(session: SessionView, props: KanbanPageProps) {
   const currentGroup = storedSessionGroup(session.group);
   const linked = session.jiraIssues?.at(-1);
   return html`
-    <wa-dropdown class="session-menu kanban-card__stage-menu" placement="bottom-end" distance="4"
+    <hui-menu class="session-menu kanban-card__stage-menu" placement="bottom-end" distance="4"
       aria-label=${`Options for ${session.title}`} @wa-show=${labelDropdown} @keydown=${closeDropdownOnEscape}
       @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
         const value = event.detail.item.value;
@@ -170,31 +170,31 @@ function sessionMenu(session: SessionView, props: KanbanPageProps) {
         title="Options">${icons.moreHorizontal}</button>
       <div class="sidebar-session-sort-menu__label">Move to</div>
       ${SESSION_STAGES.map((stage) => html`
-        <wa-dropdown-item class="session-menu__item sidebar-session-sort-menu__item" type="checkbox" value=${stage} .checked=${live(stage === current)} ?disabled=${stage === current && session.stageOrigin === "operator"}>
+        <hui-menu-item class="session-menu__item sidebar-session-sort-menu__item" type="checkbox" value=${stage} .checked=${live(stage === current)} ?disabled=${stage === current && session.stageOrigin === "operator"}>
           <span class="session-menu__text">${SESSION_STAGE_LABELS[stage]}</span>
           <span slot="details" class="session-menu__check" aria-hidden="true">${stage === current ? icons.check : nothing}</span>
-        </wa-dropdown-item>`)}
+        </hui-menu-item>`)}
       ${separator}
-      <wa-dropdown-item class="session-menu__item" value="auto" ?disabled=${session.stageOrigin !== "operator"}>
+      <hui-menu-item class="session-menu__item" value="auto" ?disabled=${session.stageOrigin !== "operator"}>
         <span class="session-menu__text">Let the agent decide</span>
-      </wa-dropdown-item>
+      </hui-menu-item>
       ${separator}
       <div class="sidebar-session-sort-menu__label">Move to group</div>
       ${groupItems(currentGroup, props)}
       ${separator}
       ${linked ? html`
-        <wa-dropdown-item class="session-menu__item" value="open:jira">${jiraMenuIcon}<span class="session-menu__text">Open in Jira · ${linked.key}</span></wa-dropdown-item>
-        <wa-dropdown-item class="session-menu__item" value="copy:jira"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.copy}</span><span class="session-menu__text">Copy Jira link</span></wa-dropdown-item>` : html`
-        <wa-dropdown-item class="session-menu__item" value="jira:create">${jiraMenuIcon}<span class="session-menu__text">Create Jira work item…</span></wa-dropdown-item>
-        <wa-dropdown-item class="session-menu__item" value="jira:link">${jiraMenuIcon}<span class="session-menu__text">Link Jira work item…</span></wa-dropdown-item>`}
-    </wa-dropdown>`;
+        <hui-menu-item class="session-menu__item" value="open:jira">${jiraMenuIcon}<span class="session-menu__text">Open in Jira · ${linked.key}</span></hui-menu-item>
+        <hui-menu-item class="session-menu__item" value="copy:jira"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.copy}</span><span class="session-menu__text">Copy Jira link</span></hui-menu-item>` : html`
+        <hui-menu-item class="session-menu__item" value="jira:create">${jiraMenuIcon}<span class="session-menu__text">Create Jira work item…</span></hui-menu-item>
+        <hui-menu-item class="session-menu__item" value="jira:link">${jiraMenuIcon}<span class="session-menu__text">Link Jira work item…</span></hui-menu-item>`}
+    </hui-menu>`;
 }
 
 function backlogMenu(item: BacklogItem, props: KanbanPageProps) {
   const pending = props.backlogPendingId === item.id;
   const local = item.kind === "local";
   return html`
-    <wa-dropdown class="session-menu kanban-card__stage-menu" placement="bottom-end" distance="4"
+    <hui-menu class="session-menu kanban-card__stage-menu" placement="bottom-end" distance="4"
       aria-label=${`Options for ${item.title}`} @wa-show=${labelDropdown} @keydown=${closeDropdownOnEscape}
       @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
         const value = event.detail.item.value;
@@ -205,18 +205,18 @@ function backlogMenu(item: BacklogItem, props: KanbanPageProps) {
       }}>
       <button slot="trigger" type="button" class="kanban-card__stage-trigger" ?disabled=${pending}
         aria-label=${`Options for ${item.title}`} title="Options">${icons.moreHorizontal}</button>
-      <wa-dropdown-item class="session-menu__item" value="start"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.messageSquare}</span><span class="session-menu__text">Start session…</span></wa-dropdown-item>
+      <hui-menu-item class="session-menu__item" value="start"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.messageSquare}</span><span class="session-menu__text">Start session…</span></hui-menu-item>
       ${separator}
       <div class="sidebar-session-sort-menu__label">Move to group</div>
       ${groupItems(item.group, props)}
       ${separator}
       ${local && !item.jira ? html`
-        <wa-dropdown-item class="session-menu__item" value="jira:create">${jiraMenuIcon}<span class="session-menu__text">Create Jira task…</span></wa-dropdown-item>
-        <wa-dropdown-item class="session-menu__item" value="jira:link">${jiraMenuIcon}<span class="session-menu__text">Link existing Jira work item…</span></wa-dropdown-item>` : nothing}
-      ${item.jira ? html`<wa-dropdown-item class="session-menu__item" value="open:jira">${jiraMenuIcon}<span class="session-menu__text">Open in Jira · ${item.jira.key}</span></wa-dropdown-item>` : nothing}
-      <wa-dropdown-item class="session-menu__item" value="copy"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.copy}</span><span class="session-menu__text">Copy</span></wa-dropdown-item>
-      ${local ? html`${separator}<wa-dropdown-item class="session-menu__item session-menu__item--destructive" variant="danger" value="remove"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Remove from backlog…</span></wa-dropdown-item>` : nothing}
-    </wa-dropdown>`;
+        <hui-menu-item class="session-menu__item" value="jira:create">${jiraMenuIcon}<span class="session-menu__text">Create Jira task…</span></hui-menu-item>
+        <hui-menu-item class="session-menu__item" value="jira:link">${jiraMenuIcon}<span class="session-menu__text">Link existing Jira work item…</span></hui-menu-item>` : nothing}
+      ${item.jira ? html`<hui-menu-item class="session-menu__item" value="open:jira">${jiraMenuIcon}<span class="session-menu__text">Open in Jira · ${item.jira.key}</span></hui-menu-item>` : nothing}
+      <hui-menu-item class="session-menu__item" value="copy"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.copy}</span><span class="session-menu__text">Copy</span></hui-menu-item>
+      ${local ? html`${separator}<hui-menu-item class="session-menu__item session-menu__item--destructive" variant="danger" value="remove"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Remove from backlog…</span></hui-menu-item>` : nothing}
+    </hui-menu>`;
 }
 
 const ORIGIN_LABELS = { operator: "Placed by you", agent: "Reported by the agent", pullRequest: "From pull requests", default: "Not placed yet" } as const;
@@ -228,25 +228,43 @@ function jiraChip(issues: readonly SessionJiraIssue[] | undefined) {
   const data: JiraBadgeData = { issue, others: (issues ?? []).slice(0, -1) };
   return html`<a class="kanban-card__jira session-jira-badge-anchor" href=${issue.url} target="_blank" rel="noopener noreferrer" draggable="false"
     aria-label=${jiraIssueAccessibleLabel(issue, issues?.length ?? 1)}>
-    <span class="session-jira-badge kanban-card__jira-mark" data-state=${issue.statusCategory ?? "unknown"} .jira=${data}>${brandIcons.jira}</span>
+    <span class="session-jira-badge kanban-card__jira-mark" data-testid="jira-mark" data-state=${issue.statusCategory ?? "unknown"} .jira=${data}>${brandIcons.jira}</span>
     <span class="kanban-card__jira-key">${issue.key}</span>
     <span class="kanban-card__jira-status" data-state=${issue.statusCategory ?? "unknown"}>${jiraStatusLabel(issue)}</span>
   </a>`;
 }
 
-function pullRequestChip(session: SessionView) {
-  const summary = pullRequestSummary(session.pullRequests);
-  if (!summary) return nothing;
-  const first = session.pullRequests!.length === 1 ? session.pullRequests![0]! : undefined;
-  const label = session.pullRequests!.map(pullRequestAccessibleLabel).join("; ");
-  return first
-    ? html`<a class="kanban-card__prs" data-state=${summary.dominant} href=${first.url} target="_blank" rel="noopener noreferrer" draggable="false"
-        aria-label=${label} title=${label}>${icons.gitBranch}<span>${summary.label}</span></a>`
-    : html`<span class="kanban-card__prs" data-state=${summary.dominant} title=${label} aria-label=${label}>${icons.gitBranch}<span>${summary.label}</span></span>`;
+/** The machine a session runs on, when it is a remote worker. */
+function workerChip(session: SessionView) {
+  const worker = session.worker;
+  if (!worker) return nothing;
+  return html`<span class="kanban-card__worker" data-hui-tooltip=${`Runs on ${worker.name}`}>
+    ${icons.globe}<span class="sr-only">Runs on </span><span class="kanban-card__worker-name">${worker.name}</span>
+  </span>`;
+}
+
+/** One chip per pull request the session created. The number carries the
+ * state's colour; the chip opens GitHub and feeds the shared hovercard. */
+function pullRequestChips(session: SessionView) {
+  const pullRequests = session.pullRequests ?? [];
+  if (!pullRequests.length) return nothing;
+  return html`<span class="kanban-card__prs" role="group"
+    aria-label=${`${pullRequests.length} pull request${pullRequests.length === 1 ? "" : "s"}`}>
+    ${pullRequests.map((pullRequest) => html`<a
+      class="session-pr-badge kanban-card__pr"
+      data-state=${pullRequest.state ?? "unknown"}
+      href=${pullRequest.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      draggable="false"
+      aria-label=${pullRequestAccessibleLabel(pullRequest)}
+      .pullRequest=${pullRequest}
+    ><span class="kanban-card__pr-number">#${pullRequest.number}</span></a>`)}
+  </span>`;
 }
 
 function isInteractive(event: MouseEvent): boolean {
-  return Boolean((event.target as Element).closest("a, button, wa-dropdown"));
+  return Boolean((event.target as Element).closest("a, button, hui-menu"));
 }
 
 function card(session: SessionView, props: KanbanPageProps): TemplateResult {
@@ -293,18 +311,19 @@ function card(session: SessionView, props: KanbanPageProps): TemplateResult {
           ${session.icon ? html`<span class="kanban-card__icon" aria-hidden="true">${session.icon}</span>` : nothing}
           <span class="kanban-card__title-text">${session.title}</span>
         </a>
+        <span class="kanban-card__updated kanban-card__updated--head" title=${`${ORIGIN_LABELS[session.stageOrigin ?? "default"]} · updated ${session.updatedAt}`}>
+          ${session.stageOrigin === "operator" ? html`<span class="kanban-card__pin" aria-label="Stage placed by you">${icons.pin}</span>` : nothing}
+          ${formatUpdated(session.updatedAt)}
+        </span>
         ${sessionMenu(session, props)}
       </div>
       <div class="kanban-card__meta">
         <span class="kanban-status kanban-status--${status}">
           <span class="kanban-status__dot" aria-hidden="true"></span>${KANBAN_STATUS_LABELS[status]}
         </span>
-        ${pullRequestChip(session)}
+        ${workerChip(session)}
+        ${pullRequestChips(session)}
         ${jiraChip(session.jiraIssues)}
-        <span class="kanban-card__updated" title=${`${ORIGIN_LABELS[session.stageOrigin ?? "default"]} · updated ${session.updatedAt}`}>
-          ${session.stageOrigin === "operator" ? html`<span class="kanban-card__pin" aria-label="Stage placed by you">${icons.pin}</span>` : nothing}
-          ${formatUpdated(session.updatedAt)}
-        </span>
       </div>
     </article>`;
 }

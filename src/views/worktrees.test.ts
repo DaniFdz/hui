@@ -127,3 +127,33 @@ test("the status line stays between two removals and shows no percentage before 
   assert.match(page, /<span role="status">Starting the next removal… 1 more queued\./u);
   assert.doesNotMatch(page, /<progress/u);
 });
+
+test("the page draws its intro, section and cards through the layout vocabulary", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("./worktrees.ts", import.meta.url), "utf8");
+  // The page writes no anatomy class of its own: the intro, the section, its cards and the row's status come from the
+  // module, so the pinned sheet's anatomy stays the only copy.
+  assert.doesNotMatch(source, /\bclass="[^"]*\bsettings-(?:section|group|row|status|page__intro|page__note|input)/u);
+  assert.match(source, /renderSettingsIntro\(SETTINGS_COPY\.intros\.worktrees\)/u);
+  assert.match(source, /renderSettingsStatus\(\{ tone: row\.dirty \? "warn" : "muted"/u);
+  // The section declines its card with a reason: the body is already cards, so a card around it would nest two.
+  assert.match(source, /card: "none",\s*\n\s*reason: "[^"]{20,}",/u);
+  // The cleanup confirm is the labelled region it was, now the group the module draws.
+  assert.match(source, /renderSettingsGroup\(\{\s*\n\s*className: "worktree-cleanup",\s*\n\s*data: \{ role: "region", "aria-label": "Confirm merged cleanup" \},/u);
+
+  const page = text(renderWorktreesPage({
+    inventory: {
+      worktrees: [row({ path: "/a", branch: "hui/merged", merged: true, pullRequests: [{ repository: "o/r", number: 7, url: "https://github.com/o/r/pull/7", state: "merged", title: "Fix drawer" }] })],
+      diagnostics: [],
+      pending: false,
+    },
+    loading: false, error: "", query: "", filter: "all", confirm: "merged", results: [],
+    removing: new Set<string>(), removalSizes: new Map<string, number>(),
+  } as unknown as WorktreesPageProps)).replace(/\s+/gu, " ");
+  // The count and the two facts stay the heading's own content.
+  assert.match(page, /class="settings-section__heading">Worktrees <span class="settings-count">1<\/span> <span class="sessions-heading-facts">/u);
+  assert.match(page, /<strong>1<\/strong> HUI/u);
+  assert.match(page, /<strong>1<\/strong> Ready to clean/u);
+  // Two surfaces, neither of them nested in a third: the cleanup confirm and the table's own group.
+  assert.equal(page.match(/class="settings-group/gu)?.length, 2);
+});

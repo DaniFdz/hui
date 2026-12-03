@@ -7,7 +7,7 @@ const between = (source: string, start: string, end: string) => source.slice(sou
 
 test("a roster row's ⋯ menu deletes any bot, active ones included, through the confirmation", () => {
   const row = between(read("./bots.ts"), "function botRow(", "/** An archived bot keeps its chat");
-  assert.match(row, /<wa-dropdown-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive">[^\n]*\$\{icons\.trash\}[^\n]*Delete…<\/span><\/wa-dropdown-item>/u);
+  assert.match(row, /<hui-menu-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive">[^\n]*\$\{icons\.trash\}[^\n]*Delete…<\/span><\/hui-menu-item>/u);
   assert.match(row, /if \(action === "delete"\) \{ drawer\.dialog\(event\); props\.onDelete\(bot\); \}/u, "the mobile drawer yields to the dialog");
   assert.match(between(read("./bots.ts"), "function archivedRow(", "/** Show hidden (N)"), /props\.onDelete\(bot\)/u, "Show archived keeps its trash icon");
 });
@@ -16,7 +16,7 @@ test("the bot's chat header has a ⋯ menu: Edit bot…, Archive… and Delete�
   const home = read("./home.ts");
   const menu = between(home, "function renderBotHeaderMenu(", "/** Where HUI started a new bot's first turn");
   for (const [value, label] of [["edit", "Edit bot…"], ["archive", "Archive…"], ["delete", "Delete…"]] as const) {
-    assert.match(menu, new RegExp(`<wa-dropdown-item value="${value}"[^\\n]*${label}<\\/span><\\/wa-dropdown-item>`, "u"), label);
+    assert.match(menu, new RegExp(`<hui-menu-item value="${value}"[^\\n]*${label}<\\/span><\\/hui-menu-item>`, "u"), label);
   }
   assert.match(menu, /aria-label=\$\{`Actions for \$\{bot\.bot\.name\}`\}/u);
   assert.match(home, /\$\{props\.bot\?\.onAction \? renderBotHeaderMenu\(props\.bot\) : nothing\}/u);
