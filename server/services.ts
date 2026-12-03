@@ -130,6 +130,8 @@ import { createExtensionRoutes } from "./routes/extensions.ts";
 import { createExtensionsService } from "./extensions/service.ts";
 import { createTerminalRoutes } from "./routes/terminals.ts";
 import { createBrowserRoutes } from "./routes/browser.ts";
+import { createScreenRoutes } from "./routes/screen.ts";
+import { ScreenManager } from "./screen/manager.ts";
 import { createVscodeRoutes } from "./routes/vscode.ts";
 import { createGitHubRoutes } from "./routes/github.ts";
 import { createDatadogRoutes } from "./routes/datadog.ts";
@@ -553,6 +555,10 @@ export const vscode = new VscodeService({
   }),
 });
 export const browserRoutes = createBrowserRoutes({ managedBrowser, secrets: siteSecrets, browserStatus, readRegistry });
+/** One screen capture loop for this gateway, started by the first viewer and stopped by the last (`screen/manager.ts`).
+ * Nothing about it is stored: frames live in one in-memory slot. */
+export const screenManager = new ScreenManager();
+export const screenRoutes = createScreenRoutes({ screen: screenManager });
 export const vscodeRoutes = createVscodeRoutes({ vscode, readRegistry });
 /** macOS sleep prevention lives and dies with this gateway process. */
 export const macPower = process.platform === "darwin" ? new MacPower() : undefined;

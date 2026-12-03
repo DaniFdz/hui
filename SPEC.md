@@ -3389,6 +3389,31 @@ trusted local module can answer JSON routes on the gateway.
 
 ## Decisions
 
+### Screen capture belongs to the gateway host, and it never persists (2026-12-03)
+
+HUI can show the machine that runs the gateway: what the operator sees there, and
+what an agent working on that machine cannot otherwise see. Capture is the
+gateway's, because the browser may not spawn a process and a page cannot capture a
+desktop. The view is read-only.
+
+- **The gateway's screen, not the operator's.** The capability sits beside the
+  managed browser: the machine that runs a session's tools runs its screen, and a
+  session whose tools run elsewhere shows nothing rather than a screen from the
+  wrong machine. A worker host streams its own screen only once a relay carries
+  frames, which is a separate decision.
+- **Capture only while someone watches.** The first viewer starts a loop and the
+  last one stops it. Frames live in memory, are never written to a file that
+  survives a frame, and never enter a conversation, a log or a transcript.
+- **A tool the operator turns on.** The agent's `screen` tool reads a still and
+  is offered only while Settings → Tools → Screen is on, off by default.
+- **Read-only means read-only.** No pointer, no keys, no clicking the desktop.
+  Input injection is a separate opt-in with its own permission model (macOS
+  Accessibility, `xdotool` or `ydotool` on Linux, `SendInput` on Windows) and
+  needs its own decision.
+- **No approval surface.** Viewing is inside the existing Full Access contract.
+  The only prompts are the operating system's own: Screen Recording on macOS, the
+  compositor's on Wayland.
+
 ### Gateway extensions are path-confined and payload-silent (2026-11-04)
 
 The owner asked how far HUI could open its harness to people, and chose the
