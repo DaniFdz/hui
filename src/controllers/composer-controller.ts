@@ -7,7 +7,7 @@
  * target, answering a question and requesting a fresh progress card; and the session's message queue, with the edit of one queued message and the
  * requests that edit, remove, move and steer queued messages, or send the steered ones now. The shell reads its
  * props, hands it the queue from the conversation's snapshots and events, and points it at the mounted rich editor
- * (`lib/composer/rich/editor.ts`), whose control is where a completion reads and writes the draft.
+ * (`lib/composer/editor.ts`), whose control is where a completion reads and writes the draft.
  */
 import type { LitElement, ReactiveControllerHost } from "lit";
 import { abortSession, answerQuestion as answerQuestionRequest, askSideQuestion, cancelCompaction, clearSession, compactSession, continueSession, followUpSession, loadCommands, mutateQueuedMessage, reloadSession, recomputeSessionProgress, rewindSession, sendPrompt, sendQueuedSteersNow, setSessionGoal, steerSession, type Attachment, type PromptMode, type QuestionResponse, type QueueSnapshot, type RewindTarget, type RuntimeCommand, type SessionSnapshot, type SessionStatus, type SessionView, type TranscriptAttachment } from "../api/sessions.ts";
@@ -23,7 +23,7 @@ import { botMentionSuggestions, completeLocalPath, type LocalPathQuery, type Loc
 import { isSelectedSession, shouldFlushLaunchPrompt, type NoteLevel } from "../lib/session/ui-state.ts";
 import { clearSideChat, settleSideChat, startSideChat } from "../lib/session/side-chat-store.ts";
 import { completeCommandReference, composerCommands, composerSendAction, filterSlashCommands, GOAL_USAGE, parseGoalCommand, slashCommandQuery, type CommandQuery, type ComposerCommand } from "../lib/composer/slash-commands.ts";
-import type { ComposerEditor } from "../lib/composer/rich/editor.ts";
+import type { ComposerEditor } from "../lib/composer/editor.ts";
 import { appendPendingUser, dropDuplicateSend, failPendingUser, localTranscriptId, settlePendingUser } from "../lib/transcript-state.ts";
 import type { GoalPanelState, HomeProps } from "../views/home.ts";
 import type { ConversationController } from "./conversation-controller.ts";

@@ -47,7 +47,7 @@ import { APPLE_PLATFORM } from "../lib/shortcut-binding.ts";
 import { compactionBlocks, noteAnnouncement, type NoteLevel } from "../lib/session/ui-state.ts";
 import { sessionStatusLabel } from "../lib/session/labels.ts";
 import { mountEditorAtEnd } from "../lib/composer/textarea.ts";
-import { composerEditorFor, mountComposerEditor, type ComposerControl, type ComposerEditor, type ComposerEditorOptions } from "../lib/composer/rich/editor.ts";
+import { composerEditorFor, mountComposerEditor, type ComposerControl, type ComposerEditor, type ComposerEditorOptions } from "../lib/composer/editor.ts";
 import { micIcon } from "../lib/dictation/icon.ts";
 import { icons } from "../lib/icons.ts";
 import { renderEffortSelector } from "./effort-selector.ts";
@@ -234,7 +234,7 @@ function composerEditorOptions(props: HomeProps, host: HTMLElement, surface: Com
       // hidden wire, which is fresher than the draft this render closed over.
       if (!chat) {
         const field = form.elements.namedItem("prompt");
-        if (field instanceof HTMLInputElement && field.value.trim()) form.requestSubmit();
+        if ((field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.value.trim()) form.requestSubmit();
         return;
       }
       submitPromptFromForm(props, form, mode);
@@ -1635,16 +1635,16 @@ function renderSubagentStatusIcon(status: string) {
 }
 
 function submitPromptFromForm(props: HomeProps, form: HTMLFormElement, mode: PromptMode) {
-  // The wire is the hidden field: an unedited draft sends its exact source, a rich or source edit sends what it wrote.
   const input = form.elements.namedItem("text");
-  const text = input instanceof HTMLInputElement ? input.value.trim() : "";
+  const text = input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement ? input.value.trim() : "";
   // An attachment alone is a valid prompt: the runtime hands the agent every attached file's absolute path, so it
   // opens and inspects the file with its own read tool.
   if (!promptHasContent(text, props.attachments)) return;
   // Where the send started, for the caret's way back once the post is over (see `syncComposerFocus`): a keyboard send
   // leaves the caret in the composer, and the locked composer the post sets takes it away. `sending` is the render
   // edge's, so a send only records the owner here.
-  const host = input instanceof HTMLInputElement ? input.closest<HTMLElement>("[data-composer-editor]") : null;
+  const host = (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement)
+    ? input.closest<HTMLElement>("[data-composer-editor]") : null;
   const editor = host ? composerEditorFor(host) : undefined;
   if (editor) {
     const active = document.activeElement;

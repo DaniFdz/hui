@@ -57,8 +57,8 @@ vi.mock("./api/sessions.ts", async (importOriginal) => ({
   loadGitCheckout: () => new Promise((resolve) => launchApi.checkouts.push(resolve)),
 }));
 
-vi.mock("./lib/composer/rich/editor.ts", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./lib/composer/rich/editor.ts")>(),
+vi.mock("./lib/composer/editor.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./lib/composer/editor.ts")>(),
   // A host finds the editor a render mounted there; the test registry decides which hosts have one.
   composerEditorFor: (host: { id: string }) => composers.byHost.get(host.id),
 }));
@@ -945,7 +945,7 @@ test("the composer editor follows its host: kept while it is the same, destroyed
       focus: () => {},
       caretAtEnd: () => {},
       control: { editable: () => true },
-    } as unknown as import("./lib/composer/rich/editor.ts").ComposerEditor);
+    } as unknown as import("./lib/composer/editor.ts").ComposerEditor);
     return { id, isConnected: true, closest: (selector: string) => selector === "hui-app" ? app : null } as unknown as HTMLElement;
   };
   app.renderRoot = { querySelector: (selector) => selector === "[data-composer-editor]" ? current : null };

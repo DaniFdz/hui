@@ -1,0 +1,86 @@
+/** ChatGPT-style plain Markdown composer: raw editable Markdown with no block traps, open-fence Enter, Markdown wrap shortcuts, paste-URL-on-selection, and rendered Markdown in sent prompts (CHAT-091, CHAT-092). */
+import { expect, type Locator, type Role } from "e2e";
+import { test } from "../../fixtures/hui.ts";
+
+const mark = (target: Locator, role: string) => target.getByRole(role as Role);
+
+test("plain Markdown stays editable with open-fence Enter and renders once sent", { tags: ["CHAT-091"] }, async ({ screen, hui }) => {
+  const message = screen.getByLabel("Message");
+  const transcript = screen.getByTestId("transcript", { visible: true });
+  const idle = screen.getByLabel("Session status: Idle");
+
+  const session = await hui.createSession({ title: "Markdown composer" });
+  await hui.open(`/sessions/${session.id}`);
+  await expect(idle).toBeVisible();
+
+  // Typing raw Markdown keeps markers visible in the box and plain Enter inside an unclosed ``` fence adds a newline
+  // instead of sending unfinished code; closing ``` restores Enter-to-send.
+  await message.pressSequentially("Check **auth.ts** and `parseToken()`:");
+  await message.press("Shift+Enter");
+  await message.pressSequentially("```ts");
+  await message.press("Enter");
+  await message.pressSequentially("const ok = true;");
+  await message.press("Enter");
+  await message.pressSequentially("```");
+  await expect(message).toHaveValue("Check **auth.ts** and `parseToken()`:\n```ts\nconst ok = true;\n```");
+
+  // Sending renders the Markdown cleanly in the chat bubble (bold, inline code, fenced code block).
+  await message.press("Enter");
+  await expect(mark(transcript, "strong")).toHaveText("auth.ts");
+  await expect(transcript.getByText("const ok = true;")).toBeVisible();
+  await expect(transcript.getByText("Fixture response.")).toBeVisible();
+  await expect(message).toHaveValue("");
+  await expect(idle).toBeVisible();
+
+  // Tables and quotes stay plain editable text in the composer and render on send.
+  const table = "| name | count |\n| --- | --- |\n| alpha | 1 |";
+  await message.fill(table);
+  await expect(message).toHaveValue(table);
+  await screen.getByRole("button", "Send message").tap();
+  await expect(transcript.getByRole("table")).toBeVisible();
+  await expect(transcript.getByRole("columnheader")).toHaveText(["name", "count"]);
+  await expect(idle).toBeVisible();
+});
+
+test("Markdown wrap shortcuts, paste-URL-on-selection, list Tab indent and undo work on keyboard", { tags: ["CHAT-092"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const message = screen.getByLabel("Message");
+  const idle = screen.getByLabel("Session status: Idle");
+
+  const session = await hui.createSession({ title: "Markdown shortcuts" });
+  await hui.open(`/sessions/${session.id}`);
+  await expect(idle).toBeVisible();
+
+  await message.fill("plain words");
+  await message.press("ControlOrMeta+a");
+  await message.press("ControlOrMeta+b");
+  await expect(message).toHaveValue("**plain words**");
+  await message.press("ControlOrMeta+b");
+  await expect(message).toHaveValue("plain words");
+
+  await message.press("ControlOrMeta+i");
+  await expect(message).toHaveValue("*plain words*");
+  await message.press("ControlOrMeta+z");
+  await expect(message).toHaveValue("plain words");
+
+  await message.press("ControlOrMeta+a");
+  await message.press("ControlOrMeta+e");
+  await expect(message).toHaveValue("`plain words`");
+
+  // Paste URL over selected text wraps it as a Markdown link.
+  await message.fill("read docs");
+  await message.press("ControlOrMeta+a");
+  await hui.paste("https://example.com/guide");
+  await expect(message).toHaveValue("[read docs](https://example.com/guide)");
+
+  // Tab indents a Markdown list item by two spaces and Shift+Tab outdents it; outside lists/fences Tab leaves the box.
+  await message.fill("- item");
+  await message.press("Tab");
+  await expect(message).toHaveValue("  - item");
+  await message.press("Shift+Tab");
+  await expect(message).toHaveValue("- item");
+
+  await message.fill("plain prose");
+  await expect(message).toBeFocused();
+  await message.press("Tab");
+  await expect(message).not.toBeFocused();
+});

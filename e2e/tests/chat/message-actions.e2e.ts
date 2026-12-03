@@ -121,7 +121,7 @@ async function replyTwice(screen: Screen, hui: Hui) {
   await expect(wire).toHaveValue(/^My draft\n\n> First line\n> Second line\n*$/u);
   await hui.messageActions(transcript.getByText("Fixture response."));
   await screen.getByRole("button", "Reply to message").last().tap();
-  await expect(wire).toHaveValue(/^My draft\n\n> First line\n> Second line\n\n\n\n> Fixture response\.\n*$/u);
+  await expect(wire).toHaveValue(/^My draft\n\n> First line\n> Second line\n\n> Fixture response\.\n*$/u);
   await expect(message).toBeFocused();
   return { message, wire, transcript };
 }
