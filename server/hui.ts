@@ -71,6 +71,7 @@ import {
   appRoutes,
   providerRoutes,
   sessionActionRoutes,
+  sessionLiveRoutes,
   sessionList,
   sessionRoutes,
   settingsRoutes,
@@ -488,6 +489,9 @@ async function handleRequest(
   }
 
   if (answered(response, path, await sessionRoutes.handle(routed))) return;
+
+  // `/__hui/sessions/:id/live…`: a conversation's own live session (`routes/sessions-live.ts`).
+  if (answered(response, path, await sessionLiveRoutes.handle(routed))) return;
 
   if (answered(response, path, await backlogRoutes.handle(routed))) return;
 

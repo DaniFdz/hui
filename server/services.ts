@@ -27,6 +27,7 @@ import { localBotSkills } from "./bots/skills.ts";
 import { durableBotConversations } from "./bots/conversations.ts";
 import { CallBroker, providerCallAccounts } from "./bots/calls.ts";
 import { createCallRoutes } from "./routes/calls.ts";
+import { createSessionLiveRoutes, writeSessionLiveRecord } from "./routes/sessions-live.ts";
 import { buildCallHandoff, buildCallRecord, callCompletion, callSettings, createCallDelegate, reportCall, utilityCandidates } from "./bots/call-helper.ts";
 import { optChatBotMemory } from "./bots/memory.ts";
 import { botHome, localBotFiles, operatorName as soulOperatorName } from "./bots/home.ts";
@@ -1012,6 +1013,29 @@ export const callRoutes = createCallRoutes({
     report: reportCall,
   }),
   settings: () => readHuiSettings(),
+  timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+});
+
+/** Live voice for a conversation that is not a bot's chat: its own broker, because its calls end in a session's
+ * transcript rather than in a bot's chat, and its own record writer. */
+const sessionCallBroker = new CallBroker({
+  accounts: providerCallAccounts(providerService.accounts),
+  report: ({ status, detail }) => recordDiagnosticEvent({
+    area: "runtime", level: "warning", action: "call_refused", summary: `ChatGPT refused a live session (${status})`, ...(detail ? { detail } : {}),
+  }),
+  onEnd: (call, endedAt) => void (async () => {
+    const record = (await readRegistry()).find((session) => session.id === call.botId);
+    if (record) await writeSessionLiveRecord(record, call, endedAt);
+  })().catch((error: unknown) => recordDiagnosticEvent({
+    area: "session", level: "warning", action: "call_record", summary: "A live session's record could not be written",
+    detail: error instanceof Error ? error.message : String(error),
+  })),
+});
+export const sessionLiveRoutes = createSessionLiveRoutes({
+  sessions: liveSessions,
+  broker: sessionCallBroker,
+  settings: () => readHuiSettings(),
+  readSessions: readRegistry,
   timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
 });
 
