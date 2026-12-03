@@ -4,6 +4,7 @@
  * local provider, executes its real read tool and persists its real JSONL. */
 import { appendFile, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { DICTATION_FIXTURE_KEY, DICTATION_FIXTURE_TEXT } from "./dictation-fixture.mjs";
 
 let port = Number(process.env.HUI_E2E_PROVIDER_PORT ?? 43127);
 
@@ -18,6 +19,8 @@ const workspace = process.env.HUI_E2E_WORKSPACE;
 const logFile = process.env.HUI_E2E_PROVIDER_LOG;
 if (!workspace || !logFile) throw new Error("HUI_E2E_WORKSPACE and HUI_E2E_PROVIDER_LOG are required");
 
+/** Dictation requests this provider has answered, and those that carried the models.json key as a bearer. */
+const dictation = { requests: 0, authorized: 0 };
 const replayWaiters = new Set();
 const replayReadyWaiters = new Set();
 /** Responses held so far, and who waits for a count of them: a resent request held again is told apart by count. */
@@ -481,6 +484,19 @@ const server = createServer(async (request, response) => {
     for (const release of replayWaiters) release();
     replayWaiters.clear();
     return json(response, 200, { ok: true });
+  }
+  if (request.method === "GET" && url.pathname === "/control/dictation") return json(response, 200, dictation);
+  // An OpenAI-compatible transcription: a multipart upload with a `file` part, answered with one fixed sentence.
+  if (request.method === "POST" && (url.pathname === "/audio/transcriptions" || url.pathname === "/v1/audio/transcriptions")) {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const upload = Buffer.concat(chunks);
+    dictation.requests += 1;
+    if (request.headers.authorization !== `Bearer ${DICTATION_FIXTURE_KEY}`) return json(response, 401, { error: { message: "fixture provider: wrong API key" } });
+    dictation.authorized += 1;
+    const multipart = String(request.headers["content-type"] ?? "").startsWith("multipart/form-data");
+    if (!multipart || !upload.includes('name="file"')) return json(response, 400, { error: { message: "fixture provider: a multipart upload with a file is required" } });
+    return json(response, 200, { text: DICTATION_FIXTURE_TEXT });
   }
   if (request.method !== "POST" || url.pathname !== "/v1/messages") {
     process.stderr.write(`HUI E2E provider rejected ${request.method} ${url.pathname}\n`);

@@ -8,8 +8,8 @@ import type { TranscriptionResult, TranscriptionStatus } from "../api/transcript
 import type { DictationSettings } from "../api/settings.ts";
 import { VOICE_LANGUAGE_CODES } from "../bots/voice-languages.ts";
 import { readLocalProviderConfigs } from "../pi/local-providers.ts";
-import { createHuiModelRuntime } from "../runtimes/hui-models.ts";
 import { requestTranscription } from "./openai-compatible.ts";
+import { transcriptionRuntimeSource } from "./runtime.ts";
 
 /** The decoded cap on one recording: the browser holds the microphone's bytes to the same number. */
 export const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
@@ -46,13 +46,13 @@ export class TranscriptionUnavailableError extends Error {
 export type TranscriptionRuntime = {
   getProviders(): readonly { id: string; baseUrl?: string }[];
   hasConfiguredAuth(providerId: string): boolean;
-  getAuth(providerId: string): Promise<{ auth: { headers?: Record<string, string | null> } } | undefined>;
+  getAuth(providerId: string): Promise<{ auth: { apiKey?: string; headers?: Record<string, string | null> } } | undefined>;
 };
 
 export type TranscriptionServiceDeps = {
   /** The operator's dictation settings (`hui-settings.ts`). */
   settings: () => Promise<DictationSettings | undefined>;
-  /** PI's runtime, cached across requests. Absent uses the gateway's own provider configuration. */
+  /** PI's runtime. Absent reads PI's models.json and HUI's credentials, rebuilt when either file changes. */
   runtime?: () => Promise<TranscriptionRuntime>;
   /** The providers HUI's local model servers own; those never transcribe. */
   localProviderIds?: () => Promise<ReadonlySet<string>>;
@@ -72,9 +72,13 @@ function modelOf(dictation: DictationSettings | undefined): string {
   return dictation?.model.trim() || DEFAULT_TRANSCRIPTION_MODEL;
 }
 
-/** The headers an auth result resolved, without the nulls a provider uses to withdraw one PI would add. */
-function authHeaders(held: Record<string, string | null> | undefined): Record<string, string> {
-  return Object.fromEntries(Object.entries(held ?? {}).flatMap(([name, value]) => (typeof value === "string" ? [[name, value] as const] : [])));
+/** The headers an auth result resolved, without the nulls a provider uses to withdraw one PI would add. PI hands an API
+ * key (models.json's, a stored one, a key command's) as `apiKey` and leaves the header to the provider that sends the
+ * request, so an OpenAI-compatible endpoint gets it as the bearer unless the auth named its own authorization. */
+function authHeaders(auth: { apiKey?: string; headers?: Record<string, string | null> }): Record<string, string> {
+  const held = Object.fromEntries(Object.entries(auth.headers ?? {}).flatMap(([name, value]) => (typeof value === "string" ? [[name, value] as const] : [])));
+  const named = Object.keys(held).some((name) => name.toLowerCase() === "authorization");
+  return auth.apiKey && !named ? { ...held, authorization: `Bearer ${auth.apiKey}` } : held;
 }
 
 function unusable(provider: string): string {
@@ -104,22 +108,12 @@ async function localModelProviderIds(): Promise<ReadonlySet<string>> {
 export class TranscriptionService {
   readonly #settings: () => Promise<DictationSettings | undefined>;
   readonly #localProviderIds: () => Promise<ReadonlySet<string>>;
-  readonly #injectedRuntime?: () => Promise<TranscriptionRuntime>;
-  #modelRuntime?: Promise<TranscriptionRuntime>;
+  readonly #runtime: () => Promise<TranscriptionRuntime>;
 
   constructor(deps: TranscriptionServiceDeps) {
     this.#settings = deps.settings;
     this.#localProviderIds = deps.localProviderIds ?? localModelProviderIds;
-    this.#injectedRuntime = deps.runtime;
-  }
-
-  /** One runtime per gateway, as `ProviderService` holds one: creating it rereads PI's configuration. */
-  #runtime(): Promise<TranscriptionRuntime> {
-    if (this.#injectedRuntime) return this.#injectedRuntime();
-    return this.#modelRuntime ??= createHuiModelRuntime().catch((error: unknown) => {
-      this.#modelRuntime = undefined;
-      throw error;
-    });
+    this.#runtime = deps.runtime ?? transcriptionRuntimeSource();
   }
 
   /** Every provider that can answer, in PI's own order: a base URL, configured auth, and neither exclusion. */
@@ -166,7 +160,7 @@ export class TranscriptionService {
     if (!auth) throw new TranscriptionUnavailableError(unusable(resolved.provider.id));
     const answer = await requestTranscription({
       baseUrl: resolved.provider.baseUrl,
-      headers: authHeaders(auth.auth.headers),
+      headers: authHeaders(auth.auth),
       model: modelOf(dictation),
       ...(input.language ? { language: input.language } : {}),
       audio: { mimeType: input.mimeType, extension: AUDIO_EXTENSIONS[input.mimeType] ?? "wav", data: input.bytes },
