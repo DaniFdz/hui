@@ -108,11 +108,15 @@ test("a group with no label draws its options straight into the listbox: the `@`
 test("each option's id is the one its caller composes for aria-activedescendant", () => {
   assert.equal(listboxOptionId(MENU, 3), "composer-slash-commands-3");
   assert.deepEqual(
-    [...list().matchAll(/id=(composer-slash-commands-\d+)/gu)].map((match) => match[1]),
+    [...list().matchAll(/id=(composer-slash-commands-\d+)(?=[\s>])/gu)].map((match) => match[1]),
     [0, 1, 2].map((index) => listboxOptionId(MENU, index)),
     "the drawn ids are the ranked indexes, the path group carrying on where the commands stopped",
   );
-  assert.doesNotMatch(list({ groups: [{ label: "Skills", options: [{ id: listboxOptionId(MENU, 0), label: "$bro", value: "bro" }] }] }), /id=composer-slash-commands-1/u);
+  assert.deepEqual(
+    [...list({ groups: [{ label: "Skills", options: [{ id: listboxOptionId(MENU, 0), label: "$bro", value: "bro" }] }] }).matchAll(/id=(composer-slash-commands-\d+)(?=[\s>])/gu)].map((match) => match[1]),
+    [listboxOptionId(MENU, 0)],
+    "a single-option list draws exactly the one id it ranked, never a suffixed or second one",
+  );
 });
 
 test("the option the caller's keyboard state names is the only one selected, highlighted and active", () => {
@@ -121,6 +125,12 @@ test("the option the caller's keyboard state names is the only one selected, hig
   assert.deepEqual([...drawn.matchAll(/data-highlighted=(true|nothing)/gu)].map((match) => match[1]), ["nothing", "true", "nothing"]);
   assert.equal([...drawn.matchAll(/slash-menu-item slash-menu-item--active"/gu)].length, 1, "one row carries the class the stylesheet paints");
   assert.match(drawn, /aria-selected=true class="slash-menu-item slash-menu-item--active"/u, "and it is the selected one");
+  // The active id, the selected state and the highlight are one row: a list that marked one row selected and highlighted
+  // another would leave the field's `aria-activedescendant` pointing at neither of the two it paints.
+  const activeRow = drawn.split("<button").slice(1).find((row) => row.includes(`id=${listboxOptionId(MENU, 1)} `));
+  assert.ok(activeRow, "the row the caller's active id names is drawn");
+  assert.match(activeRow!, /aria-selected=true/u, "and that same row is the one ARIA reports as selected");
+  assert.match(activeRow!, /data-highlighted=true/u, "which is also the row the highlight paints");
 });
 
 test("no option is a tab stop, and the seam neither focuses nor answers a key of its own", async () => {

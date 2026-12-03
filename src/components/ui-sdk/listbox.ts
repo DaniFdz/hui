@@ -2,9 +2,10 @@
  * The composer menus' listbox seam: the option list the slash palette and the `@` mention menu draw — each group's
  * label and status rows, and each option's icon, name, description, title and disabled state — in the caller's order.
  *
- * `@ui-sdk/core` beta.20's `createListbox` owns a real tab stop and moves focus, `createRovingFocus` moves focus, and
- * `createTypeahead` types where the editor owns the query, so this seam is markup only: it draws the option the
- * composer's own keyboard state names (`activeId`) and keeps no tab stop, no focus and no key handling of its own.
+ * The composer's editor owns the query, the ranking, the active index and every key, while `@ui-sdk/core` beta.20's
+ * `createListbox` — even with `focus: "virtual"`, which keeps focus where it is — owns its own active key, keyboard and
+ * filtering, so adopting it would create a second owner: this seam draws only the state the composer has already decided
+ * (`activeId`) and keeps no tab stop, no focus and no key handling of its own.
  *
  * The container is the `listbox` the composer's field points at with `aria-activedescendant`, so an option's id is the
  * seam's (`listboxOptionId`) and the caller composes the same id for that attribute. A group without a label draws its

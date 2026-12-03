@@ -299,14 +299,16 @@ const LISTBOX_ROLES = ["listbox", "option"];
  * The role a hand-rolled listbox is drawn with, in the forms a file writes it: authored — Lit writes `role="listbox"`,
  * `role='option'`, ``role=`option` `` and `role=listbox` alike — or written by script, `setAttribute("role", "listbox")`.
  * A role bound to an expression is read when the expression names the role it binds (`role=${isList ? "listbox" :
- * "grid"}`): HUI binds the roles it is not about the same way (`role=${failed ? "alert" : "status"}`,
- * `role=${props.tone}`), so a binding that never names a listbox is not evidence of one. The attribute is read whole, so
- * `data-role` is not it.
+ * "grid"}`, `role="${isList ? "option" : "grid"}"` and `setAttribute("role", isList ? "listbox" : "grid")`). That
+ * is the rule's name-based limit as well as its reach: HUI binds the roles it is not about the same way
+ * (`role=${failed ? "alert" : "status"}`, `role=${props.tone}`), so a binding that never names a listbox is not evidence
+ * of one, and a constant that holds a role (`role=${LISTBOX}`) is outside a rule that reads names. The attribute is read
+ * whole, so `data-role` is not it.
  */
 const listboxRolePattern = (roles) => new RegExp(
   String.raw`(?<![\w-])role\s*=\s*["\x60']?(?:${roles.join("|")})(?=["\x60'\s/>])`
-  + String.raw`|(?<![\w-])role\s*=\s*\$\{(?:[^{}]*?)["\x60'](?:${roles.join("|")})["\x60'][^{}]*\}`
-  + String.raw`|\bsetAttribute\(\s*["\x60']role["\x60']\s*,\s*["\x60'](?:${roles.join("|")})(?=["\x60'])`,
+  + String.raw`|(?<![\w-])role\s*=\s*["\x60']?\$\{[^{}]*["\x60'](?:${roles.join("|")})["\x60'][^{}]*\}`
+  + String.raw`|\bsetAttribute\(\s*["\x60']role["\x60']\s*,\s*(?:\$\{)?[^;{}]*["\x60'](?:${roles.join("|")})["\x60']`,
   "u",
 );
 /**
@@ -421,18 +423,21 @@ test("every decision names why and its lane, and still draws it", () => {
 });
 
 test("the listbox rule reads every form it exists for", () => {
-  // The rule is proven on the shapes a hand-rolled listbox is written in, so a file cannot draw one by spelling it
-  // differently: the four ways Lit writes an authored role, a bound one that names the role it binds, and a script
-  // writing it. A rule that read a comment or a query as a drawing would prove nothing about either.
+  // The rule is proven on the shapes a hand-rolled listbox is written in: the four ways Lit writes an authored role, a
+  // bound one that names the role it binds — quoted or not — and a script writing it literally or from an expression. Its
+  // false forms are the name-based limit it states, not an escape hatch: it reads the names in the source, so a binding
+  // that never names the role, or a constant that holds one, is outside it.
   const forms = [
     `role="listbox"`,
     "role='option'",
     "role=`option`",
     '<div role=listbox>',
     'role=${isList ? "listbox" : "grid"}',
+    'role="${isList ? "option" : "grid"}"',
     'role=${"option"}',
     `setAttribute("role", "listbox")`,
     "setAttribute('role', 'option')",
+    'setAttribute("role", isList ? "listbox" : "grid")',
   ];
   for (const form of forms) assert.equal(drawsListboxRole(form), true, `${form} draws a listbox or an option`);
   // A role a file asks the DOM for, a role it is not about, a binding it never names and a line it only talks about are
@@ -440,7 +445,9 @@ test("the listbox rule reads every form it exists for", () => {
   assert.equal(drawsListboxRole(`picker?.querySelector<HTMLButtonElement>('[role="option"]')`), false, "a selector query asks for an option; it draws none");
   assert.equal(drawsListboxRole(`input.closest(".new-session-page__directory-picker")?.querySelector('[role="option"]')`), false, "a query after a closest() call is still a query");
   assert.equal(drawsListboxRole('role=${this.role}'), false, "a bound role the file never names is not a drawing either side can claim");
+  assert.equal(drawsListboxRole('role="${this.role}"'), false, "and quoting that binding does not name a role either");
   assert.equal(drawsListboxRole('role=${failed ? "alert" : "status"}'), false, "another bound role is not the palette's listbox");
+  assert.equal(drawsListboxRole('setAttribute("role", isList ? "dialog" : "grid")'), false, "a bound role that names another role is not a listbox");
   assert.equal(drawsListboxRole('data-role="listbox"'), false, "a data-role is not the role attribute");
   assert.equal(drawsListboxRole('role="dialog"'), false, "another role is not a listbox");
   assert.equal(drawsListboxRole('setAttribute("role", "dialog")'), false, "another role is not a listbox");
