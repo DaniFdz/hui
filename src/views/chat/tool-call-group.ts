@@ -14,10 +14,11 @@ import {
   COMMAND_TOOLS, EDIT_TOOLS, FETCH_TOOLS, READ_TOOLS, SEARCH_TOOLS, WEB_SEARCH_TOOLS, WRITE_TOOLS,
   type ToolItem,
 } from "../../lib/tool-kinds.ts";
-import { readToolPresentation, commandToolPresentation, codemodeToolPresentation, toolFilePath } from "../../lib/tool-cards.ts";
+import { readToolPresentation, commandToolPresentation, codemodeToolPresentation, summarizePresentation, groupedCount, toolFilePath } from "../../lib/tool-cards.ts";
 import { renderReadToolBody, renderToolFileReference } from "./read-tool-card.ts";
 import { renderCommandToolBody } from "./command-tool-card.ts";
 import { renderCodemodeToolBody } from "./codemode-tool-card.ts";
+import { renderSummarizeToolBody } from "./summarize-tool-card.ts";
 import "../../components/session-ref.ts";
 
 export type { ToolItem };
@@ -71,6 +72,15 @@ export function toolCallLabel(item: ToolItem): { done: string; running: string }
     const pattern = stringArg(item, "pattern", "query", "glob", "expression");
     if (pattern) return { done: `Searched for ${clip(pattern, 44)}`, running: `Searching for ${clip(pattern, 44)}` };
   }
+  if (name === "summarize") {
+    const target = stringArg(item, "url");
+    let host = "";
+    try { host = target ? new URL(target).hostname.replace(/^www\./u, "") : ""; } catch { host = ""; }
+    const title = summarizePresentation(item)?.title;
+    return title
+      ? { done: `Read ${clip(title, 60)}`, running: `Reading ${host || "a link"}` }
+      : { done: `Read ${host || "a link"}`, running: `Reading ${host || "a link"}` };
+  }
   if (FETCH_TOOLS.has(name)) {
     const url = stringArg(item, "url", "href");
     const host = url ? new URL(url.startsWith("http") ? url : `https://${url}`).hostname.replace(/^www\./u, "") : "";
@@ -103,6 +113,10 @@ export function toolCallMeta(item: ToolItem): string | undefined {
   if (name === "codemode") {
     const view = codemodeToolPresentation(item);
     if (view?.calls.length) return `${view.calls.length} call${view.calls.length === 1 ? "" : "s"}`;
+  }
+  if (name === "summarize") {
+    const summary = summarizePresentation(item);
+    if (summary) return `${groupedCount(summary.wordCount)} words`;
   }
   const output = item.output?.trimEnd() ?? "";
   if (!output) return undefined;
@@ -185,7 +199,7 @@ export const TOOL_EMOJI: Record<string, string> = {
   terraform: "🏗️", aws: "☁️", gcloud: "☁️", ssh: "🔑", rsync: "🔄",
   read: "📄", edit: "✏️", write: "✏️", apply_patch: "✏️", search: "🔍",
   web_fetch: "🌐", web_search: "🌐", codemode: "⚡", browser: "🧭", task: "🤖", message_bot: "💬",
-  present_media: "🖼️", ask_user_question: "❓",
+  present_media: "🖼️", ask_user_question: "❓", summarize: "📝",
 };
 
 /** The program a shell command runs: leading `FOO=bar` assignments, wrappers and a path are stripped, and `npx foo`
@@ -397,6 +411,8 @@ export function renderToolCallGroup(items: readonly ToolItem[], options: ToolCal
 
 /** The tool's own body when it has one; otherwise the arguments and output as the generic card shows them. */
 export function renderToolBody(item: ToolItem, onCopy: (text: string, key: string) => void): TemplateResult {
+  const summary = summarizePresentation(item);
+  if (summary) return renderSummarizeToolBody(summary);
   if (readToolPresentation(item)) return renderReadToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
   if (commandToolPresentation(item)) return renderCommandToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
   if (codemodeToolPresentation(item)) return renderCodemodeToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });

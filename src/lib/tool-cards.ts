@@ -18,6 +18,84 @@ function toolArgs(item: Tool): Record<string, unknown> | null {
   return item.args && typeof item.args === "object" && !Array.isArray(item.args) ? item.args as Record<string, unknown> : null;
 }
 
+/** What the `summarize` tool read, as its chat card draws it. The extracted words stay in the tool result; the card
+ * carries the source, its measurements and the opening of the text. */
+export type SummarizeView = {
+  kind: "youtube" | "article" | "podcast" | "text";
+  title: string;
+  url: string;
+  author?: string;
+  publishedAt?: string;
+  durationSeconds?: number;
+  language?: string;
+  textSource: string;
+  wordCount: number;
+  totalChars: number;
+  truncated: boolean;
+  nextStartSeconds?: number;
+  chapters: { startSeconds: number; title: string }[];
+  preview: string;
+};
+
+const SUMMARIZE_KINDS = new Set(["youtube", "article", "podcast", "text"]);
+
+function textField(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function numberField(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** The summarize tool's details, or null for every other tool and for a transcript without them (a call still running). */
+export function summarizePresentation(item: Tool): SummarizeView | null {
+  if (item.name.trim().toLowerCase() !== "summarize") return null;
+  const details = item.details;
+  if (!details || typeof details !== "object" || Array.isArray(details)) return null;
+  const source = details as Record<string, unknown>;
+  const title = textField(source["title"]);
+  const url = textField(source["url"]);
+  const kind = typeof source["kind"] === "string" && SUMMARIZE_KINDS.has(source["kind"]) ? source["kind"] as SummarizeView["kind"] : "text";
+  if (!title || !url) return null;
+  return {
+    kind,
+    title,
+    url: textField(source["finalUrl"]) ?? url,
+    ...(textField(source["author"]) ? { author: textField(source["author"])! } : {}),
+    ...(textField(source["publishedAt"]) ? { publishedAt: textField(source["publishedAt"])! } : {}),
+    ...(numberField(source["durationSeconds"]) !== undefined ? { durationSeconds: numberField(source["durationSeconds"])! } : {}),
+    ...(textField(source["language"]) ? { language: textField(source["language"])! } : {}),
+    textSource: textField(source["textSource"]) ?? "",
+    wordCount: numberField(source["wordCount"]) ?? 0,
+    totalChars: numberField(source["totalChars"]) ?? 0,
+    truncated: source["truncated"] === true,
+    ...(numberField(source["nextStartSeconds"]) !== undefined ? { nextStartSeconds: numberField(source["nextStartSeconds"])! } : {}),
+    chapters: Array.isArray(source["chapters"])
+      ? source["chapters"].flatMap((chapter) => {
+        const entry = chapter as Record<string, unknown>;
+        const start = numberField(entry?.["startSeconds"]);
+        const label = textField(entry?.["title"]);
+        return start !== undefined && label ? [{ startSeconds: start, title: label }] : [];
+      })
+      : [],
+    preview: textField(source["preview"]) ?? "",
+  };
+}
+
+/** `2186` as `36:26`: the clock a video card shows for its length and chapter times. */
+export function clockDuration(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(whole / 3_600);
+  const minutes = Math.floor((whole % 3_600) / 60);
+  const rest = whole % 60;
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}` : `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+
+/** `5412` as `5,412`. */
+export function groupedCount(value: number): string {
+  return String(Math.max(0, Math.round(value))).replace(/\B(?=(\d{3})+(?!\d))/gu, ",");
+}
+
 /** The file a read, edit or write tool call names, as the agent passed it. */
 export function toolFilePath(item: Tool): string | undefined {
   if (!FILE_TOOLS.includes(item.name.trim().toLowerCase())) return undefined;

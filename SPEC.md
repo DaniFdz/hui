@@ -2263,6 +2263,32 @@ registry, so the goal route refuses there.
 `/goal` is a HUI command. The gateway refuses it as a prompt so a malformed
 variant never becomes a model turn.
 
+## Reading a link
+
+HUI gives agents and bots `summarize`: one http(s) link in, the source's own
+words out. It reads a YouTube video through its caption tracks (the requested
+language when the call names one, published captions before automatic ones), a
+web page through its article text and named metadata, a podcast feed through
+the transcript the feed itself publishes, and any other text response as it
+arrives. The gateway fetches under one 25-second deadline, at most 8 MB a
+response and five redirects, and hands back the title, author, date, length,
+the chapters a video's description lists, a word count and the opening of the
+text.
+
+The tool extracts; the conversation's own model writes the summary. Returned
+text is capped at 40,000 characters by default, 1,000 to 200,000 on request. A
+capped video transcript names the second to continue from (`startSeconds`), so
+a long recording is read in pages instead of one unbounded result; a capped
+page says how much the source held. Media is never transcribed: a video with no
+captions, an episode whose feed publishes no transcript, a PDF, or a page
+behind a login or JavaScript is refused with a sentence that says what is
+missing rather than guessed at.
+
+The chat draws an accepted call as a card: the source's kind and its title as a
+link, its author, length and word count, a video's chapters, and the opening of
+the text. The transcript itself is the tool result, so the card never draws a
+page of text, and it comes back with the conversation after a reload.
+
 ## Agent widgets
 
 An agent or bot shows something the user should see and use, not just read,

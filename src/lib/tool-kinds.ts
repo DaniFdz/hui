@@ -12,7 +12,7 @@ export const EDIT_TOOLS: ReadonlySet<string> = new Set(["edit", "edit_file", "ap
 export const WRITE_TOOLS: ReadonlySet<string> = new Set(["write", "write_file", "create_file", "file_write"]);
 export const SEARCH_TOOLS: ReadonlySet<string> = new Set(["grep", "glob", "find", "search", "code_search", "ripgrep", "rg", "search_chat"]);
 export const COMMAND_TOOLS: ReadonlySet<string> = new Set(["bash", "shell", "exec", "run_command", "run_terminal_cmd", "command", "terminal"]);
-export const FETCH_TOOLS: ReadonlySet<string> = new Set(["web_fetch", "webfetch", "fetch"]);
+export const FETCH_TOOLS: ReadonlySet<string> = new Set(["web_fetch", "webfetch", "fetch", "summarize"]);
 export const WEB_SEARCH_TOOLS: ReadonlySet<string> = new Set(["web_search", "websearch"]);
 
 /** The kind a trail counts: a web search is a search, a browse of a page a browser step, and a codemode script or an

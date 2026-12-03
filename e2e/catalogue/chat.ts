@@ -1202,6 +1202,16 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "CHAT-101",
+    title: "Summarize a link the agent read",
+    behaviour:
+      'When the agent calls `summarize` with a link, the call\'s card names the source\'s kind (**YouTube**, **Web page**, **Podcast** or **Text**), its title as a link, its author, length and word count, the chapters a video lists and the opening of the text it read. The transcript itself is not drawn, the card is back after a reload, and it fits a 390 px screen.',
+    spec: ["SPEC.md#reading-a-link"],
+    surfaces: ["tool:summarize", "item:tool"],
+    web: "required",
+    phone: "backlog",
+  },
 ];
 
 export default cases;

@@ -61,6 +61,30 @@ const questionOption = Type.Object({
 
 export default function agentToolsExtension(pi) {
   pi.registerTool({
+    name: "summarize",
+    label: "Read a link",
+    description: "Read a link's own words — a web page's article text, a YouTube video's captions, or the transcript a podcast feed publishes — titled, measured and capped, so you can summarize it. The gateway fetches the source; you write the summary. It does not transcribe audio.",
+    promptSnippet: "Read a link (web page, YouTube, podcast) before summarizing it",
+    promptGuidelines: [
+      "Call summarize whenever the operator shares a link — a YouTube video, an article, a podcast, a docs page — instead of curling it or loading it in the browser: it returns the source's own words with its title, author, length and chapters, and caps what a long transcript costs.",
+      "The tool reads; you summarize. Write the summary from what it returned and never paste the transcript back to the operator.",
+      "A truncated result names nextStartSeconds (video) or says to raise maxChars: continue from there instead of guessing at the missing part.",
+      "It cannot transcribe audio or read a PDF, and a page behind a login or JavaScript needs the browser tool instead. When it refuses, say what is missing rather than inventing content.",
+    ],
+    parameters: Type.Object({
+      url: Type.String({ minLength: 1, maxLength: 2_048, description: "The http(s) link to read: a page, a YouTube video, a podcast feed or an episode page." }),
+      language: Type.Optional(Type.String({ minLength: 1, maxLength: 20, description: "Preferred YouTube caption language, such as en or pt-BR." })),
+      startSeconds: Type.Optional(Type.Integer({ minimum: 0, maximum: 86_400, description: "Start this many seconds into a video's captions; use the nextStartSeconds a truncated result names." })),
+      maxChars: Type.Optional(Type.Integer({ minimum: 1_000, maximum: 200_000, description: "Cap on the characters returned. Default 40000." })),
+    }),
+    async execute(_toolCallId, params, signal) {
+      // Above the gateway's own 25-second read, so the read's failure, not the transport, is what the model sees.
+      const result = await invokeHuiBridge("summarize", params, { timeoutMs: 90_000, signal });
+      return { content: [{ type: "text", text: result.text }], details: result.details };
+    },
+  });
+
+  pi.registerTool({
     name: "ask_user_question",
     label: "Ask user question",
     description: `Ask the user one or more structured questions in a card in this HUI conversation and wait for the answers, or until the operator's question timeout ends the call. Use it to gather preferences or requirements, clarify ambiguous instructions, get decisions on implementation choices, or offer choices of direction.

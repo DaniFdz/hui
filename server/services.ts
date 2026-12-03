@@ -82,6 +82,7 @@ import {
 import { registerAgentToolHandler } from "./agent-tools/bridge.ts";
 import { SubagentService } from "./agent-tools/subagents.ts";
 import { presentMediaForSession } from "./agent-tools/presented-media.ts";
+import { summarizeLink } from "./agent-tools/summarize.ts";
 import { deliverDesktopNotification, notificationChatLink, notifyUser } from "./agent-tools/notifications.ts";
 import { createNotificationDelivery, notificationPushMessage, partialPushRecord } from "./notifications/delivery.ts";
 import { ntfyConfigured, ntfyMessage, publishNtfy } from "./notifications/ntfy.ts";
@@ -952,6 +953,10 @@ registerAgentToolHandler(async (invocation) => {
     const caller = (await readRegistry()).find(({ id }) => id === invocation.callerSessionId);
     if (!caller) throw new WatcherInputError("Conversation no longer exists.");
     return watchers.tool(caller.id, invocation.params, caller.cwd);
+  }
+  if (invocation.action === "summarize") {
+    // A read-only fetch of a public link; the bridge already fixed who is calling.
+    return summarizeLink(invocation.params, { signal: invocation.signal });
   }
   if (invocation.action === "terminal") {
     if (!(await readRegistry()).some(({ id }) => id === invocation.callerSessionId)) throw new TerminalError("Conversation no longer exists.", 404);

@@ -2524,3 +2524,19 @@ own toggle still closes it. */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* The summarize tool card (src/views/chat/summarize-tool-card.ts): the source the agent read, its measurements,
+ * a video's chapters and the opening of the text. It never draws the transcript itself, and every part of it wraps
+ * down to a phone's width. */
+.chat-summarize { display: grid; gap: var(--space-2); min-width: 0; }
+.chat-summarize__head { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.chat-summarize__kind { flex: none; border: 1px solid var(--border); border-radius: 999px; padding: 0 var(--space-2); color: var(--muted); font: var(--control-ui-text-xs, 11px)/1.6 var(--font-body); letter-spacing: 0.04em; text-transform: uppercase; }
+.chat-summarize__title { min-width: 0; color: var(--text-strong); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.chat-summarize__title:hover { text-decoration: underline; }
+.chat-summarize__facts { margin: 0; color: var(--muted); font: var(--control-ui-text-xs, 11px)/1.5 var(--font-body); overflow-wrap: anywhere; }
+.chat-summarize__chapters { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.chat-summarize__chapter { display: flex; gap: var(--space-2); min-width: 0; }
+.chat-summarize__chapter > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.chat-summarize__time { flex: none; color: var(--muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.chat-summarize__preview { margin: 0; color: var(--text); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+.chat-summarize__note { margin: 0; border-top: 1px solid var(--border); padding-top: var(--space-2); color: var(--muted); font-size: 12px; }
