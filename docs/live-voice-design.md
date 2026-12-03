@@ -118,7 +118,7 @@ needs its own decision before code.
   delegation becomes an ordinary turn in that session through the same
   `prompt`/`queue` path the composer uses (`docs/api.md`, session actions).
 - The platform's two bot-shaped capabilities, `delegate` and `waitTask`
-  (`src/lib/voice/live-call-platform.ts:416-418`), gain a session-shaped
+  (`src/lib/voice/live-call.ts:416-418`), gain a session-shaped
   implementation. The rest of the seam is already generic.
 - One live session at a time in the app stays the rule
   (`src/controllers/voice-controller.ts:1-6`), and starting one ends a bot call
