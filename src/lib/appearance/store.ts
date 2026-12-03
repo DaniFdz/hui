@@ -1,13 +1,25 @@
 /**
- * This device's appearance: the theme, the colour mode, the accent, the typefaces, the text size and the
+ * This device's appearance: the style, the theme, the colour mode, the accent, the typefaces, the text size and the
  * conversation preferences of the screen that shows them. They live in the page's localStorage rather than the
  * gateway's `settings.json`, because one gateway serves many screens and people, and a phone's WebView keeps its
  * own copy per app install. Nothing stored yet reaches these fields: a device starts from HUI's defaults.
  *
  * Reading never throws: absent, unreadable or stale storage reads as the defaults, and every value passes through
- * the validators the Appearance page already uses (`theme/appearance.ts`, `terminal/font.ts`, `theme/theme.ts`).
+ * the validators the Appearance page already uses (`theme/appearance.ts`, `terminal/font.ts`, `theme/theme.ts`). The
+ * style is additive: a record written before it existed names none and reads as HUI's own, so the key and the
+ * version stay as they were.
  */
-import { DEFAULT_APPEARANCE, applyAppearance, normalizeAccent, normalizeAppearance, type TextScaleStop, type TypefaceId } from "../theme/appearance.ts";
+import {
+  DEFAULT_APPEARANCE,
+  DEFAULT_STYLE,
+  applyAppearance,
+  normalizeAccent,
+  normalizeAppearance,
+  normalizeStyle,
+  type AppearanceStyle,
+  type TextScaleStop,
+  type TypefaceId,
+} from "../theme/appearance.ts";
 import { DEFAULT_TERMINAL_FONT, normalizeTerminalFont } from "../terminal/font.ts";
 import { normalizeThemeMode, type ThemeMode } from "../theme/theme.ts";
 
@@ -30,6 +42,8 @@ export type ChatAppearance = {
 };
 
 export type DeviceAppearance = {
+  /** A preset of type, geometry and label voice, never of colour. Only this device carries one: a settings file names none. */
+  style: AppearanceStyle;
   theme: string;
   themeMode: ThemeMode;
   accent: string;
@@ -49,6 +63,7 @@ export const DEFAULT_CHAT_APPEARANCE: ChatAppearance = {
 };
 
 export const DEFAULT_DEVICE_APPEARANCE: DeviceAppearance = {
+  style: DEFAULT_STYLE,
   theme: "claw",
   themeMode: "system",
   accent: "",
@@ -84,6 +99,7 @@ export function normalizeDeviceAppearance(value: unknown): DeviceAppearance {
   const source = isRecord(value) ? value : {};
   const appearance = normalizeAppearance(source["fontUi"], source["fontChat"], source["textScale"]);
   return {
+    style: normalizeStyle(source["style"]),
     theme: normalizeTheme(source["theme"]),
     themeMode: normalizeThemeMode(source["themeMode"]),
     accent: normalizeAccent(source["accent"]),
@@ -150,12 +166,14 @@ export function saveAppearance(
 }
 
 /**
- * Applies this device's typefaces, text size and conversation preferences, and tells HUI's desktop app the colour
- * mode its window chrome should follow. Colour mode and accent belong to `theme/theme-store.ts`, which applies
- * them against the theme's own tokens.
+ * Applies this device's style, typefaces, text size and conversation preferences, and tells HUI's desktop app the
+ * colour mode its window chrome should follow. The style is the `data-style` attribute `styles/style-presets.css`
+ * keys on; it moves type, geometry and label voice, and no colour. Colour mode and accent belong to
+ * `theme/theme-store.ts`, which applies them against the theme's own tokens.
  */
 export function applyDeviceAppearance(value: DeviceAppearance): void {
   const root = document.documentElement;
+  root.dataset["style"] = value.style;
   root.dataset["chatMessageWidth"] = value.chat.messageWidth;
   root.dataset["chatSendShortcut"] = value.chat.sendShortcut;
   applyAppearance(value);

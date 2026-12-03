@@ -5,7 +5,11 @@ import { test } from "vitest";
 import {
   applyAppearance,
   DEFAULT_APPEARANCE,
+  DEFAULT_STYLE,
   normalizeAppearance,
+  normalizeStyle,
+  STYLES,
+  styleChange,
   TEXT_SCALE_STOPS,
   TYPEFACES,
 } from "./appearance.ts";
@@ -109,5 +113,51 @@ test("applies separate CSS stacks and serif chat smoothing", () => {
   } finally {
     if (previous) Object.defineProperty(root, "document", previous);
     else Reflect.deleteProperty(root, "document");
+  }
+});
+
+test("a style is HUI's own unless it names one this build knows", () => {
+  assert.equal(DEFAULT_STYLE, "hui");
+  assert.deepEqual(STYLES.map(({ id }) => id), ["hui", "grok"]);
+  assert.deepEqual(STYLES.map(({ label }) => label), ["HUI", "Grok (POC)"]);
+  assert.equal(normalizeStyle("hui"), "hui");
+  assert.equal(normalizeStyle("grok"), "grok");
+  // A stored value is hand-editable and may come from a newer build: nothing else becomes a style.
+  for (const value of [undefined, null, "", "GROK", "Grok", " grok", "grok ", "paper", 0, 1, true, {}, [], ["grok"]]) {
+    assert.equal(normalizeStyle(value), "hui", JSON.stringify(value) ?? String(value));
+  }
+});
+
+test("choosing Grok writes its pairing through the two font settings, whatever the device held", () => {
+  const grok = { style: "grok", fontUi: "space-grotesk", fontChat: "geist" };
+  assert.deepEqual(styleChange("grok", DEFAULT_APPEARANCE), grok);
+  assert.deepEqual(styleChange("grok", { fontUi: "lora", fontChat: "fraunces" }), grok, "a face chosen before Grok is replaced");
+  assert.deepEqual(styleChange("grok", { style: "grok", fontUi: "lora", fontChat: "lora" }), grok, "choosing Grok again re-applies its pairing");
+});
+
+test("leaving Grok hands back only the fonts that still hold Grok's own value", () => {
+  const unchanged = { style: "grok", fontUi: "space-grotesk", fontChat: "geist" } as const;
+  const defaults = { style: "hui", fontUi: DEFAULT_APPEARANCE.fontUi, fontChat: DEFAULT_APPEARANCE.fontChat };
+  assert.deepEqual(styleChange("hui", unchanged), defaults);
+  assert.deepEqual(styleChange("hui", { fontUi: "space-grotesk", fontChat: "geist" }), defaults, "a caller that names no style is leaving Grok");
+  // A face the device changed since stays; only the one still on Grok's value goes back.
+  assert.deepEqual(styleChange("hui", { ...unchanged, fontUi: "lora" }), { ...defaults, fontUi: "lora" });
+  assert.deepEqual(styleChange("hui", { ...unchanged, fontChat: "dm-sans" }), { ...defaults, fontChat: "dm-sans" });
+  assert.deepEqual(styleChange("hui", { ...unchanged, fontUi: "lora", fontChat: "fraunces" }), { style: "hui", fontUi: "lora", fontChat: "fraunces" });
+});
+
+test("choosing HUI while on HUI leaves a font the device picked itself alone", () => {
+  // The picker names a row that is already chosen when it is pressed again; no Grok value is left to hand back.
+  assert.deepEqual(
+    styleChange("hui", { style: "hui", fontUi: "space-grotesk", fontChat: "geist" }),
+    { style: "hui", fontUi: "space-grotesk", fontChat: "geist" },
+  );
+  assert.deepEqual(styleChange("hui", { style: "hui", ...DEFAULT_APPEARANCE }), { style: "hui", fontUi: DEFAULT_APPEARANCE.fontUi, fontChat: DEFAULT_APPEARANCE.fontChat });
+});
+
+test("a style change writes the style and the two fonts and no other setting, so no color moves with it", () => {
+  const held = { style: "hui", fontUi: "lora", fontChat: "lora" } as const;
+  for (const next of STYLES.map(({ id }) => id)) {
+    assert.deepEqual(Object.keys(styleChange(next, held)).sort(), ["fontChat", "fontUi", "style"], next);
   }
 });

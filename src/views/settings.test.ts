@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { DEFAULT_SETTINGS, normalizeSettings, type Settings } from "../lib/settings/settings.ts";
-import { DEFAULT_DEVICE_APPEARANCE } from "../lib/appearance/store.ts";
+import { DEFAULT_DEVICE_APPEARANCE, type DeviceAppearance } from "../lib/appearance/store.ts";
+import { STYLES } from "../lib/theme/appearance.ts";
 import { SETTINGS_COPY, describePushDevices, describePushTest } from "../lib/settings/pages.ts";
 import { NTFY_LINK_FIELD, ntfyFrom, renderNotificationsPage, renderSettingsPage, savedNtfyLink, type SettingsProps } from "./settings.ts";
 import { readFileSync } from "node:fs";
@@ -213,4 +214,88 @@ test("a link the operator just picked wins over the value of the last render", (
   assert.deepEqual(ntfyFrom(fields, "phone", "web"), { server: "https://ntfy.sh", topic: "hui-e2e-topic", link: "phone" });
   assert.deepEqual(ntfyFrom(fields, undefined, "web"), { server: "https://ntfy.sh", topic: "hui-e2e-topic", link: "web" });
   assert.equal(NTFY_LINK_FIELD, "ntfyLink");
+});
+
+type PickerParams = {
+  id?: string;
+  label: string;
+  value: string | null;
+  options: readonly { value: string; label: string; description?: string }[];
+  onChange?: (value: string) => void;
+};
+
+/** The pickers a page draws, in render order: the params each `hui-select-picker` is handed. */
+function pickers(value: unknown, found: PickerParams[] = []): PickerParams[] {
+  if (Array.isArray(value)) {
+    value.forEach((item) => pickers(item, found));
+    return found;
+  }
+  if (!value || typeof value !== "object" || !("strings" in value && "values" in value)) return found;
+  const template = value as { strings: readonly string[]; values: readonly unknown[] };
+  template.strings.forEach((part, index) => {
+    const bound = template.values[index];
+    if (part.includes(".params=") && bound && typeof bound === "object" && "label" in bound) found.push(bound as PickerParams);
+    pickers(bound, found);
+  });
+  return found;
+}
+
+/** The Appearance page for a device, with the patches its controls hand to `onChangeAppearance` collected. */
+function appearancePage(appearance: DeviceAppearance = DEFAULT_DEVICE_APPEARANCE) {
+  const patches: Partial<DeviceAppearance>[] = [];
+  const page = renderSettingsPage({
+    page: "appearance",
+    settings: settings(),
+    appearance,
+    previews: [],
+    themeId: "claw",
+    variant: "dark",
+    appearanceSaveFailed: false,
+    importNote: "",
+    importFailed: false,
+    saveFailed: false,
+    onChangeAppearance: (patch: Partial<DeviceAppearance>) => patches.push(patch),
+  } as unknown as SettingsProps);
+  return { page, patches, markup: text(page) };
+}
+
+test("Appearance opens on its Style, before the Theme, and the picker shows HUI's own look until Grok is chosen", () => {
+  const { page, markup } = appearancePage();
+  const heading = (name: string) => markup.indexOf(`<h2 class="settings-section__heading">${name}</h2>`);
+  assert.ok(heading("Style") > markup.indexOf('<p class="settings-page__intro">'), "the intro still opens the page");
+  assert.ok(heading("Style") > 0 && heading("Style") < heading("Theme"), "Style is the first section, ahead of Theme");
+  assert.ok(heading("Theme") < heading("Accent") && heading("Accent") < heading("Typography"), "the sections after it keep their order");
+  assert.match(markup, /<span class="settings-row__title">Style<\/span><span class="settings-row__desc">Type, corners and label voice\. Colors, theme and accent stay as you set them\.<\/span>/u);
+
+  const [style, ...rest] = pickers(page);
+  assert.ok(style, "the page draws a Style picker");
+  assert.equal(style.label, "Style", "its accessible name is Style: and the chosen row");
+  assert.equal(style.id, "settings-style");
+  assert.equal(style.value, "hui");
+  assert.deepEqual(
+    style.options,
+    STYLES.map(({ id, label, note }) => ({ value: id, label, description: note })),
+    "one row per style, each with what it does",
+  );
+  assert.deepEqual(style.options.map(({ label }) => label), ["HUI", "Grok (POC)"]);
+  assert.ok(rest.every((picker) => picker.label !== "Style"), "and it is the only one");
+  assert.equal(pickers(page)[0], style, "it is the first picker on the page");
+});
+
+test("choosing Grok hands the page its patch, and choosing HUI again restores only the faces Grok set", () => {
+  const device = appearancePage();
+  const chooseOnDevice = (value: string) => pickers(device.page).find((picker) => picker.id === "settings-style")?.onChange?.(value);
+  chooseOnDevice("grok");
+  assert.deepEqual(device.patches, [{ style: "grok", fontUi: "space-grotesk", fontChat: "geist" }]);
+
+  const grok = appearancePage({ ...DEFAULT_DEVICE_APPEARANCE, style: "grok", fontUi: "space-grotesk", fontChat: "geist" });
+  const picker = pickers(grok.page).find((candidate) => candidate.id === "settings-style");
+  assert.equal(picker?.value, "grok", "a device on Grok shows Grok");
+  picker?.onChange?.("hui");
+  assert.deepEqual(grok.patches, [{ style: "hui", fontUi: "instrument-sans", fontChat: "instrument-sans" }]);
+
+  // A face the device changed on Grok stays when it leaves, and a value this build does not know is HUI's own.
+  const changed = appearancePage({ ...DEFAULT_DEVICE_APPEARANCE, style: "grok", fontUi: "lora", fontChat: "geist" });
+  pickers(changed.page).find((candidate) => candidate.id === "settings-style")?.onChange?.("paper");
+  assert.deepEqual(changed.patches, [{ style: "hui", fontUi: "lora", fontChat: "instrument-sans" }]);
 });

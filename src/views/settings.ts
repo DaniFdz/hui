@@ -7,7 +7,7 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { TERMINAL_FONTS, normalizeTerminalFont, terminalFontStack } from "../lib/terminal/font.ts";
-import { ACCENTS, TEXT_SCALE_STOPS, TYPEFACES } from "../lib/theme/appearance.ts";
+import { ACCENTS, STYLES, TEXT_SCALE_STOPS, TYPEFACES, normalizeStyle, styleChange } from "../lib/theme/appearance.ts";
 import { modeIsSelectable, THEME_MODES, type ThemeMode, type ThemeVariant } from "../lib/theme/theme.ts";
 import { QUESTION_TIMEOUTS, type Settings } from "../lib/settings/settings.ts";
 import { MESSAGE_WIDTHS, SEND_SHORTCUTS, type ChatAppearance, type DeviceAppearance } from "../lib/appearance/store.ts";
@@ -105,7 +105,7 @@ export type SettingsProps = AutomationProps & {
   onSelectPage: (page: SettingsPage) => void;
   previews: readonly ThemePreview[];
   settings: Settings;
-  /** This device's theme, accent, typefaces, text size and chat preferences: never the gateway's. */
+  /** This device's style, theme, accent, typefaces, text size and chat preferences: never the gateway's. */
   appearance: DeviceAppearance;
   /** The browser refused to store this device's appearance, so the change is gone after a reload. */
   appearanceSaveFailed: boolean;
@@ -238,6 +238,24 @@ function renderImportNote(props: SettingsProps) {
   return html`<p class="settings-theme-import__message settings-theme-import__message--${props.importFailed ? "error" : "success"}" role=${props.importFailed ? "alert" : "status"}>
     ${props.importNote}
   </p>`;
+}
+
+/** The device's style: type, corners and label voice. It never moves a colour, so the sections below keep theirs. */
+function renderStyleSection(props: SettingsProps) {
+  return renderSettingsSection({
+    heading: "Style",
+    body: renderSettingsRow({
+      title: "Style",
+      description: "Type, corners and label voice. Colors, theme and accent stay as you set them.",
+      control: renderSettingsChoice({
+        id: "settings-style",
+        label: "Style",
+        value: props.appearance.style,
+        options: STYLES.map((style) => ({ value: style.id, label: style.label, description: style.note })),
+        onChange: (style) => props.onChangeAppearance(styleChange(normalizeStyle(style), props.appearance)),
+      }),
+    }),
+  });
 }
 
 function renderThemeSection(props: SettingsProps) {
@@ -1235,7 +1253,7 @@ function renderNtfySection(props: SettingsProps) {
 function renderAppearancePage(props: SettingsProps) {
   return html`
     ${renderSettingsIntro(SETTINGS_COPY.intros.appearance)}
-    ${renderThemeSection(props)} ${renderAccentSection(props)} ${renderFontSection(props)}
+    ${renderStyleSection(props)} ${renderThemeSection(props)} ${renderAccentSection(props)} ${renderFontSection(props)}
     ${renderTextSizeSection(props)} ${renderChatSection(props)}
     ${renderSettingsState({
       kind: props.appearanceSaveFailed ? "error" : "notice",

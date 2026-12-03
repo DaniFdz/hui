@@ -1,8 +1,7 @@
 /**
- * Appearance preferences that are not themes: independent interface/chat
- * typefaces, the shared type scale and the accent preset validator. The font
- * catalogue and stacks mirror OpenClaw 2026.9.5; `appearance/store.ts` owns
- * persistence, on this device.
+ * Appearance preferences that are not themes: the style (a preset of type, geometry and label voice that never
+ * touches a colour), independent interface/chat typefaces, the shared type scale and the accent preset validator. The
+ * font catalogue and stacks mirror OpenClaw 2026.9.5; `appearance/store.ts` owns persistence, on this device.
  */
 
 const FALLBACK_STACKS = {
@@ -86,6 +85,26 @@ export const TYPEFACES = [
 
 export type TypefaceId = (typeof TYPEFACES)[number]["id"];
 
+/**
+ * The styles a device can wear. A style changes type, geometry and label voice, and never a colour: palettes, surfaces,
+ * the accent and the themes stay the device's own choice. `styles/style-presets.css` is the one sheet that draws a
+ * style, keyed by `data-style` on the document element (`appearance/store.ts` writes it); the Grok preset is a proof of
+ * concept.
+ */
+export const STYLES = [
+  { id: "hui", label: "HUI", note: "Today's look" },
+  { id: "grok", label: "Grok (POC)", note: "Space Grotesk and Geist, 4/7/10 corners, mono labels. Colors stay yours." },
+] as const;
+
+export type AppearanceStyle = (typeof STYLES)[number]["id"];
+
+export const DEFAULT_STYLE: AppearanceStyle = "hui";
+
+/** A stored or typed style, or HUI's own for anything this build does not know. */
+export function normalizeStyle(value: unknown): AppearanceStyle {
+  return STYLES.find((style) => style.id === value)?.id ?? DEFAULT_STYLE;
+}
+
 /** The accent presets: an empty value hands the accent back to the theme. */
 export const ACCENTS = [
   { id: "default", label: "Theme default", value: "" },
@@ -134,6 +153,36 @@ export function normalizeAppearance(fontUi: unknown, fontChat: unknown, textScal
     fontUi: normalizedUi,
     fontChat: fontChat === undefined ? normalizedUi : normalizeTypeface(fontChat),
     textScale: TEXT_SCALE_STOPS.find((stop) => stop === scale) ?? DEFAULT_APPEARANCE.textScale,
+  };
+}
+
+/** What choosing a style writes through the Appearance page: the style, and the two font settings it may move. */
+export type StyleChange = { style: AppearanceStyle; fontUi: TypefaceId; fontChat: TypefaceId };
+
+/** The pairing Grok brings: the interface in Space Grotesk and chat prose in Geist. */
+const GROK_FONTS = { fontUi: "space-grotesk", fontChat: "geist" } as const satisfies Pick<Appearance, "fontUi" | "fontChat">;
+
+/**
+ * The patch `onChangeAppearance` takes when a device chooses `next`, given what it holds now. A style cannot reach the
+ * typefaces from CSS: `applyAppearance` writes them as inline properties on the document element, which beat any
+ * stylesheet rule, so Grok writes its pairing through the same two font settings the Typography section edits.
+ *
+ * Leaving Grok hands a font back to HUI's default only while it still holds Grok's own value, so a face chosen since
+ * stays; nothing else is stored to remember what came before. A known limit of this proof of concept: a face chosen
+ * before Grok is not remembered, and choosing Grok replaces it. Choosing HUI while already on HUI leaves both fonts
+ * alone, because the picker names a row that is already chosen and no Grok value is then left to hand back; `current`
+ * without a `style` is treated as leaving Grok.
+ */
+export function styleChange(
+  next: AppearanceStyle,
+  current: Pick<Appearance, "fontUi" | "fontChat"> & { style?: AppearanceStyle },
+): StyleChange {
+  if (next === "grok") return { style: "grok", ...GROK_FONTS };
+  const leavingGrok = current.style !== "hui";
+  return {
+    style: "hui",
+    fontUi: leavingGrok && current.fontUi === GROK_FONTS.fontUi ? DEFAULT_APPEARANCE.fontUi : current.fontUi,
+    fontChat: leavingGrok && current.fontChat === GROK_FONTS.fontChat ? DEFAULT_APPEARANCE.fontChat : current.fontChat,
   };
 }
 
