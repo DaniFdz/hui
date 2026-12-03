@@ -23,10 +23,7 @@ export const NOT_UI: Readonly<Record<string, string>> = {
   "route:HEAD /__hui/media/:id/:name": "For probes and tools; the media players fetch with GET and byte ranges.",
   "route:POST /__hui/app/open": "Called by the page itself for a `?open=app` link, to bring the macOS desktop app forward; no screen shows or sets it, and the banner it falls back to is the only visible part (docs/guide.md#desktop-app-and-spotlight-macos).",
   "route:HEAD /__hui/widget-sandbox": "For probes and tools; the widget frame loads the page with GET.",
-  "setting:dictation.provider": "No screen reads it: the transcription routes do, and Settings has no Dictation group (SPEC.md, Decisions).",
-  "setting:dictation.model": "No screen reads it: it names the model a recording is transcribed with, empty for whisper-1.",
-  "setting:dictation.language": "No screen reads it: the language a recording is transcribed in, empty for the provider's own detection.",
-  "setting:dictation.command": "No screen reads it, and nothing else does yet: the command a local whisper.cpp provider would run.",
+  "setting:dictation.command": "No screen reads it, and nothing else does yet (Settings → Tools → Dictation draws no command until its slice): the command a local whisper.cpp provider would run.",
 };
 
 export const SPEC_EXEMPT: Readonly<Record<string, string>> = {

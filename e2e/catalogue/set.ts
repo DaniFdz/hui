@@ -999,6 +999,28 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "SET-104",
+    title: "Choose how dictation transcribes",
+    behaviour:
+      "Settings → Tools → Dictation says whether the microphone can transcribe now: “Dictation is available through the openai-compatible protocol, with the whisper-1 model.” when a provider PI already holds can, otherwise the gateway's own sentence saying why not. Its “Provider” field is blank for Automatic or takes a PI provider id, “Model” is blank for whisper-1, and “Language” is a picker that opens on “Detect automatically” and lists Whisper's languages by name (“Spanish”). Each choice is saved by the gateway and is still there after a reload. The group says the recording goes to that provider and its own retention applies, and it offers no command: a local command is not set here.",
+    spec: [
+      "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03",
+      "docs/api.md#get-__huitranscriptions",
+      "docs/api.md#dictation",
+    ],
+    surfaces: [
+      "settings-page:tools",
+      "setting:dictation.provider",
+      "setting:dictation.model",
+      "setting:dictation.language",
+      "route:GET /__hui/transcriptions",
+      "route:PUT /__hui/settings",
+    ],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;
