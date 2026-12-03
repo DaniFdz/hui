@@ -56,10 +56,10 @@
   letter-spacing: var(--display-tracking);
 }
 
-/* Label: what names a group or a section is set in the mono face. No element carries .sidebar-nav__label today
- * (openclaw-shell.css styles a nav group label the shell does not draw), so that entry matches nothing yet. */
+/* Label: what names a group or a section is set in the mono face: a session group, the empty chat's "Recent chats", the
+ * sidebar's session toolbar, a Settings section and a Settings sidebar group. */
 :root[data-style="grok"] .session-group__label,
-:root[data-style="grok"] .sidebar-nav__label,
+:root[data-style="grok"] .agent-chat__recents-title,
 :root[data-style="grok"] .sidebar-recent-sessions__toolbar,
 :root[data-style="grok"] .settings-section__heading,
 :root[data-style="grok"] .settings-sidebar__group-label {
