@@ -163,7 +163,7 @@ decisions that decide whether a workstream ships and how.
 | 8 | Does the `screen` tool let the agent see the operator's desktop without asking? | Yes under Full Access, behind a Settings toggle that is off by default, read-only, and only while a view or a tool call is open. |
 | 9 | Is input injection into the desktop ever acceptable, and behind which setting? | Not in this plan; a separate opt-in note if wanted. |
 | 10 | Is a per-bot Linux desktop (Xvfb plus x11vnc) a product direction? | No. It changes what a bot is; keep it out. |
-| 11 | Does a live session attach to any conversation, or only to a bot's chat as calls do today? | Any conversation, one live session at a time. |
+| 11 | Does a live session attach to any conversation, or only to a bot's chat as calls do today? | A bot's chat in slice 1; other conversations only if slice 3 is wanted, because the identity layer is the costly part, not the audio. |
 | 12 | Does starting a live session end a bot call already running? | Yes, one microphone means one session; say so before it starts. |
 | 13 | Is a ChatGPT-login-free live path worth building? | Not now: it needs a speech-out half HUI does not have. |
 
