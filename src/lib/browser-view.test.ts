@@ -85,6 +85,17 @@ test("the operator's view takes the tab only while its handoff waits", () => {
   for (const key of ["Shift", "Control", "Meta", "AltGraph", "Dead", "Unidentified"]) assert.equal(operatorKey({ key }), undefined);
 });
 
+test("composing keys are left to the input method, including copy chords", () => {
+  for (const event of [
+    { key: "a", isComposing: true },
+    { key: "Enter", isComposing: true },
+    { key: "c", ctrlKey: true, isComposing: true },
+    { key: "c", metaKey: true, isComposing: true },
+  ]) assert.equal(operatorKey(event), undefined);
+  assert.equal(operatorKey({ key: "a", isComposing: false }), "a");
+  assert.equal(operatorKey({ key: "c", ctrlKey: true, isComposing: false }), "Control+c");
+});
+
 test("a tab is the operator's to take, and each kind of wait has its own words", () => {
   const wait = { tabId: "t1", message: "Sign in.", since: "2026-09-28T09:00:00.000Z", by: "agent" as const };
   const lease = { ...wait, message: "You took control. The agent is stopped.", by: "operator" as const };

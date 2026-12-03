@@ -183,6 +183,8 @@ export class BrowserPane extends HuiElement {
   private key(event: KeyboardEvent) {
     const handoff = this.browser.view?.handoff;
     if (!handoff) return;
+    const key = operatorKey(event);
+    if (!key) return;
     if (event.ctrlKey || event.metaKey) {
       const chord = event.key.toLowerCase();
       // The browser's own paste event is what the page answers.
@@ -190,8 +192,6 @@ export class BrowserPane extends HuiElement {
       // Copy the page's selection to this device's clipboard, not the browser's.
       if (chord === "c") { event.preventDefault(); this.copy(); return; }
     }
-    const key = operatorKey(event);
-    if (!key) return;
     // The page gets Tab, Enter and the arrows; the app keeps none of them while the operator drives.
     event.preventDefault();
     this.browser.send({ action: "key", tabId: handoff.tabId, key });

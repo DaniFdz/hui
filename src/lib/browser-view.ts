@@ -172,9 +172,9 @@ const INVISIBLE_KEYS: ReadonlySet<string> = new Set([
  * when the pane should leave the key alone. Modified keys become the tool's
  * chord form ("Control+a"); Shift is already in a printable character.
  */
-export function operatorKey(event: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): string | undefined {
+export function operatorKey(event: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; isComposing?: boolean }): string | undefined {
   const { key } = event;
-  if (!key || INVISIBLE_KEYS.has(key)) return undefined;
+  if (event.isComposing || !key || INVISIBLE_KEYS.has(key)) return undefined;
   const modifier = event.ctrlKey ? "Control+" : event.metaKey ? "Meta+" : event.altKey ? "Alt+" : "";
   if (!modifier) return key;
   return key.length === 1 ? `${modifier}${key.toLowerCase()}` : `${modifier}${key}`;
