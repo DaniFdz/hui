@@ -274,7 +274,8 @@ const breakpoints = (request: ProviderRequest) => [...request.system ?? [], ...r
 const marks = (pieces: readonly Block[]) => pieces.map((piece) => [piece.text, piece.cache_control !== undefined]);
 
 test("a conversation without OptChat sends Durable's requests unchanged and is never offered zoom, date or search_chat", { timeout: 45_000 }, async (t) => {
-  const f = await fixture(t);
+  // A hosted model's window: this conversation is nowhere near a compaction, which is what "unchanged" means here.
+  const f = await fixture(t, { contextWindow: 200_000 });
   const host = f.host();
   const session = await startDurable({ cwd: f.cwd, huiSessionId: "plain" }, host);
   await turns(session, ["PLAIN_ONE first", "PLAIN_TWO second"]);

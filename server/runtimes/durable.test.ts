@@ -275,7 +275,7 @@ test("an image larger than the provider accepts reaches it shrunk, on every turn
 });
 
 test("a session the provider refuses for the size of its images carries fewer of them on the next turn", { timeout: 45_000 }, async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, { contextWindow: 200_000 });
   const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-image-size" }, f.host());
   const shots = Array.from({ length: 5 }, () => solidPng(2, 2).toString("base64"));
   await session.prompt("E2E_TOO_LONG look at these", shots.map((dataBase64, index) => ({ kind: "image" as const, mimeType: "image/png", dataBase64, name: `shot-${index}.png` })), { requestId: "too-long" });
@@ -288,7 +288,7 @@ test("a session the provider refuses for the size of its images carries fewer of
 });
 
 test("fast mode asks a Claude Opus model for speed: fast, while the session has it on", { timeout: 45_000 }, async (t) => {
-  const f = await fixture(t, { models: ["fixture", "claude-opus-5-5"] });
+  const f = await fixture(t, { models: ["fixture", "claude-opus-5-5"], contextWindow: 200_000 });
   const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-fast", model: "hui-e2e/claude-opus-5-5" }, f.host());
   assert.equal(session.currentModel()?.fast, true);
   assert.deepEqual(session.currentModel()?.thinkingLevels, ["off", "minimal", "low", "medium", "high", "ultra"]);
@@ -473,7 +473,7 @@ test("a bot's chat carries its group's project file, and a conversation without 
 });
 
 test("Durable runs a real tool turn and reopens the conversation from its store", { timeout: 45_000 }, async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, { contextWindow: 200_000 });
   const host = f.host();
   const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-rich" }, host);
   assert.match(session.sessionFile, /^durable:\d+$/u);
@@ -721,7 +721,7 @@ test("a gateway killed mid-tool resumes the run without replaying bash", { timeo
 });
 
 test("steering and follow-ups queue in the Durable inbox while a tool runs", { timeout: 45_000 }, async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, { contextWindow: 200_000 });
   const host = f.host();
   const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-queue" }, host);
   await session.prompt("E2E_COMMAND_RUNNING hold the command");
@@ -1175,7 +1175,8 @@ test("the meter's split counts the messages Durable sends, not a repeated tool r
 });
 
 test("a requested compaction with nothing old enough to summarize says so", { timeout: 45_000 }, async (t) => {
-  const f = await fixture(t);
+  // A budget far larger than the one turn: nothing is old enough to summarize, whatever a session's tools weigh.
+  const f = await fixture(t, { contextWindow: 200_000, settings: { compaction: { keepRecentTokens: 1_000_000 } } });
   const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-small" }, f.host());
   await turns(session, ["Only turn"]);
   const events = await compacted(session);
