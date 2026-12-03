@@ -583,7 +583,46 @@ test("a hidden pane keeps its note out of the shell's slot, and a visible one sh
   assert.deepEqual(port.shown, ["Retrying after a provider error.", "Retrying after a provider error."], "back on screen, the kept note returns");
 });
 
-test("a pane that leaves the page withdraws its note and keeps it for the pane that comes back", () => {
+test("a pane hidden while the slot showed its note keeps the words that notice was displaced with", () => {
+  // The real slot closes the notice a newer one takes the corner from, and tells its caller through `onClose` right
+  // then: whichever pane the shell renders first, the one that is hidden must not lose what it kept.
+  const surface = new ToastSurface({ addController: () => {}, removeController: () => {}, requestUpdate: () => {}, updateComplete: Promise.resolve(true) });
+  /** The words in the slot right now: a fresh read, because `assert.equal` narrows the property it compares. */
+  const showing = (): string | undefined => surface.notice?.message;
+  const pane = (visible: boolean): Shell & Notices => {
+    const app = shell();
+    quiet(app);
+    app.embeddedPane = true;
+    app.paneToast = surface;
+    app.paneVisible = visible;
+    return app as Shell & Notices;
+  };
+  // A is drawn before B, which is the order Lit updates them in.
+  const a = pane(false);
+  const b = pane(true);
+  a.showNote("Retrying after a provider error.", "warning");
+  assert.equal(showing(), undefined, "the hidden pane posts nothing into the visible pane's slot");
+  b.showNote("Moved repo.");
+  assert.equal(showing(), "Moved repo.");
+
+  // Switching to A: both panes take their new visibility in the same shell pass, then update in the order they are
+  // drawn, so A posts its kept note while B is already hidden.
+  a.paneVisible = true;
+  b.paneVisible = false;
+  a.willUpdate(new Map([["paneVisible", false]]));
+  b.willUpdate(new Map([["paneVisible", true]]));
+  assert.equal(showing(), "Retrying after a provider error.", "the pane that becomes visible shows the note it kept");
+  assert.equal(b.note, "Moved repo.", "and the pane that just hid keeps the words its notice was displaced with");
+
+  // Back to B: A withdraws the notice it showed, and B's kept words are shown again.
+  a.paneVisible = false;
+  b.paneVisible = true;
+  a.willUpdate(new Map([["paneVisible", true]]));
+  b.willUpdate(new Map([["paneVisible", false]]));
+  assert.equal(showing(), "Moved repo.", "the note the hidden pane kept shows again");
+});
+
+test("a pane that leaves the page withdraws its note and does not bring it back on reconnect", () => {
   vi.stubGlobal("window", { clearTimeout: () => {}, clearInterval: () => {}, addEventListener: () => {}, removeEventListener: () => {} });
   vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {}, removeEventListener: () => {} });
   const app = shell();
@@ -597,7 +636,7 @@ test("a pane that leaves the page withdraws its note and keeps it for the pane t
 
   app.disconnectedCallback();
   assert.deepEqual(port.dismissed, [posted], "the pane's note leaves the shell's slot with it");
-  assert.equal(notices.note, "Session ID copied.", "and the pane keeps the words, never a notice in another page's corner");
+  assert.equal(notices.note, "Session ID copied.", "the withdrawal leaves no notice in another page's corner, and nothing posts it again");
 });
 
 test("archiving a session leaves an outcome on screen: it waits behind the archive instead of being cleared", async () => {

@@ -163,6 +163,8 @@ function setup(settings: Settings = DEFAULT_SETTINGS, embeddedPane = false) {
   const shown = { botId: "", dialogs: new Map<string, FakeDialog>() };
   const toast = fakeToast();
   const notes: string[] = [];
+  /** The action notice the page's last report left in the slot: an empty report dismisses it, as `sessions.notify("")` does. */
+  let outcomeToast = 0;
   const navigations: string[] = [];
   let sessionRefreshes = 0;
   const host = {
@@ -179,10 +181,16 @@ function setup(settings: Settings = DEFAULT_SETTINGS, embeddedPane = false) {
     live: (bots) => bots.map((bot) => ({ ...bot, unread: true })),
     onFrame: () => frames.push(controller.list.map((bot) => bot.id).join()),
     // The page hands this to the sessions controller, which shows an outcome in the one slot: the harness posts it
-    // through the same port, so a test that reads the slot is testing what the page does.
+    // through the same port, so a test that reads the slot is testing what the page does. An empty message clears the
+    // notice the last report showed instead of drawing an empty one.
     notify: (message, failed) => {
       notes.push(failed ? `error: ${message}` : message);
-      toast.port.show({ kind: "action", level: failed ? "error" : message.endsWith("…") ? "info" : "success", message });
+      if (!message) {
+        toast.port.dismiss(outcomeToast);
+        outcomeToast = 0;
+        return;
+      }
+      outcomeToast = toast.port.show({ kind: "action", level: failed ? "error" : message.endsWith("…") ? "info" : "success", message });
     },
     navigate: (target, replace) => navigations.push(`${target.kind === "bot" ? `bot ${target.id}` : target.kind}${replace ? " (replace)" : ""}`),
     shownBotId: () => shown.botId,
@@ -347,12 +355,13 @@ test("each Settings change shows as saving at once and is one PATCH, sent in ord
 });
 
 test("+ creates one bot at a time, without a name, on the machine chosen, and opens its chat; a refusal shows as an error toast", async () => {
-  const { controller, notes, navigations, sessionRefreshes } = setup();
+  const { controller, notes, navigations, sessionRefreshes, toast } = setup();
   controller.create("w1");
   controller.create();
   assert.equal(controller.creating, true);
   assert.deepEqual(fake.calls.map(({ call, body }) => [call, body]), [["create", { worker: "w1" }]], "one at a time; the gateway names it New Bot");
   assert.deepEqual(notes, ["Creating a bot on Lab box…"], "a worker can take a moment: a toast says where");
+  const progress = toast.lastShown();
   fake.list = [{ ...ADA, id: "new" }];
   fake.calls[0]!.answer({ ...ADA, id: "new" });
   await settle();
@@ -365,6 +374,7 @@ test("+ creates one bot at a time, without a name, on the machine chosen, and op
   fake.calls[1]!.answer(new Error("That worker is offline."));
   await settle();
   assert.deepEqual(notes.slice(1), ["", "error: That worker is offline."]);
+  assert.deepEqual(toast.dismissed(), [{ showed: false, id: progress.id }], "the empty report closes the progress notice it replaced, as the page's does");
 });
 
 test("an imported bot's chat opens, as a new bot's does, and its warnings show", () => {

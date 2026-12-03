@@ -903,7 +903,11 @@ test("one app owns the visible slot, and every embedded app it draws is handed t
   const drawing = SOURCES
     .filter(({ name }) => !name.endsWith(".test.ts"))
     .flatMap(({ name, source }) => openingTags(source, "hui-app").map((tag) => ({ name, tag })));
-  assert.ok(drawing.length > 0, "the split pane and the bot workspace draw embedded apps");
+  assert.deepEqual(
+    drawing.map(({ name }) => name).sort(),
+    ["src/hui-app.ts", "src/views/session-pane.ts"],
+    "the split pane and the bot workspace draw embedded apps",
+  );
   assert.deepEqual(
     drawing.filter(({ tag }) => !bindsShellToast(tag)).map(({ name }) => name),
     [],

@@ -4,10 +4,10 @@
  * conversation, the composer, sessions, bots, the backlog, settings, automation, updates, launch and the work layout)
  * and passes props to the view render functions. It also owns the page's one notice: its own `ToastSurface` is created
  * lazily and drawn here, every embedded pane is handed this app's port (`paneToast`) so a pane's note, archive and
- * action outcome wait in the same slot, a pane that is hidden withdraws its chat note into its own state and shows it
- * again when its pane is back, and the launch form's failures stay in its own callout. Durable state lives
- * behind the gateway's `/__hui/` routes; the shell and its controllers mirror it and send requests through `api/`,
- * never reading files or running processes.
+ * action outcome wait in the same slot, a hidden pane keeps its chat note and shows it when its pane is visible again
+ * while a pane that leaves withdraws it and does not bring it back on reconnect, and the launch form's failures stay
+ * in its own callout. Durable state lives behind the gateway's `/__hui/` routes; the shell and its controllers mirror
+ * it and send requests through `api/`, never reading files or running processes.
  */
 import { renderPicker } from "./views/settings-picker.ts";
 import { renderDirectoryPicker } from "./views/directory-picker.ts";
@@ -626,8 +626,6 @@ export class HuiApp extends HuiElement {
     super.connectedCallback();
     if (this.embeddedPane) {
       if (this.paneSessionId) this.applyNavigation({ kind: "session", id: this.paneSessionId });
-      // A pane the shell puts back takes its kept note with it: the words outlive the box the shell dropped.
-      this.reshowNote();
     } else {
       this.offerApp(appHandoffUrl({ pathname: window.location.pathname, search: window.location.search, userAgent: navigator.userAgent }));
       this.work.start();
@@ -667,8 +665,9 @@ export class HuiApp extends HuiElement {
   override disconnectedCallback() {
     void this.composer.persistDraft();
     super.disconnectedCallback();
-    // A pane leaving the page withdraws its note from the shell's one slot and keeps the words for the pane that comes
-    // back; archive and action notices stay the shell's to keep, so this is only the chat note.
+    // A pane leaving the page withdraws its chat note from the shell's one slot, so no note lingers over a page its pane
+    // has left; a pane that comes back opens its session fresh, so this withdrawal is final. Archive and action notices
+    // stay the shell's to keep, so this is only the chat note.
     if (this.embeddedPane) this.withdrawNote();
     window.clearInterval(this.sessionProgressPoll);
     window.clearInterval(this.liveClockPoll);
@@ -809,7 +808,8 @@ export class HuiApp extends HuiElement {
 
   override willUpdate(changed: PropertyValues) {
     // A pane's note follows the pane the operator sees: hidden, the notice leaves the shell's slot and the words wait;
-    // visible again, the kept note takes the slot back when nothing newer holds it.
+    // visible again, the kept note returns as a new note and replaces whatever the slot shows, except an archive with an
+    // undo, which it waits behind.
     if (this.embeddedPane && changed.has("paneVisible")) {
       if (this.paneVisible) this.reshowNote();
       else this.withdrawNote();
@@ -2215,6 +2215,9 @@ export class HuiApp extends HuiElement {
       onClose: (closed) => {
         if (this.noteToast !== closed) return;
         this.noteToast = 0;
+        // Another pane's notice took the slot while this pane was hidden: the words stay for the pane that shows them
+        // again. A visible pane's dropped note is forgotten.
+        if (!this.noteSlotShown()) return;
         this.note = "";
         this.noteLevel = "info";
         this.recoveryNotice = "";
