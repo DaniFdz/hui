@@ -2135,13 +2135,16 @@ export class HuiApp extends HuiElement {
   }
 
   /**
-   * The shell's one chat notice. The New Session page still reads `note` for its inline launch feedback and the run
-   * narration keeps its level, while the page's toast seam draws and announces the same words. An empty message clears
-   * the notice this method showed, never a newer one an action has already replaced it with.
+   * The shell's one chat notice. The New Session page draws its own launch feedback (`renderLaunchFeedback`) in the page
+   * that started the session, so a note there only fills that callout and never takes the toast slot. Everywhere else
+   * the page's toast seam draws and announces the same words, and an empty message clears the notice this method showed,
+   * never a newer one an action has already replaced it with.
    */
   private showNote(message: string, level: NoteLevel = "info"): void {
     this.note = message;
     this.noteLevel = level;
+    // A launch that fails says so inline, beside the form that started it, and nowhere else.
+    if (this.view === "surface" && this.activePage?.id === "new-session") return;
     if (message) {
       this.noteToast = this.toast.show({ kind: "chat", level, message });
       return;

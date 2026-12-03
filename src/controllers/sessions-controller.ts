@@ -117,6 +117,9 @@ export class SessionsController {
   /** The archived session whose notice is on screen, with the id that notice was shown under: a restore only acts on
    * this one and only dismisses this id, so a newer notice is never mistaken for it. */
   #archived: { sessionId: string; title: string; toastId: number } | undefined;
+  /** The action notice on screen, with the id it was shown under: clearing it closes that one only, never an archive or
+   * a chat note that took the corner instead. */
+  #actionToast = 0;
   #worktreePoll: ReturnType<typeof setTimeout> | undefined;
   #worktreeRemovalQueue: Promise<unknown> = Promise.resolve();
   #listRetryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -285,14 +288,16 @@ export class SessionsController {
     this.#host.requestUpdate();
   }
 
-  /** Shows an action's outcome through the page's toast seam; an empty message clears the notice it shows. A success
-   * clears itself after 6 s, while a failure and a progress ("…") stay until replaced or dismissed. */
+  /** Shows an action's outcome through the page's toast seam; an empty message clears the notice it showed, and only
+   * that one. A success clears itself after 6 s, while a failure and a progress ("…") stay until replaced or dismissed. */
   notify(message: string, failed = false): void {
     if (!message) {
-      this.#deps.toast.dismiss();
+      // An id of 0 names no notice, so a caller with nothing to clear leaves whatever holds the corner alone.
+      this.#deps.toast.dismiss(this.#actionToast);
+      this.#actionToast = 0;
       return;
     }
-    this.#deps.toast.show({ kind: "action", level: failed ? "error" : message.endsWith("…") ? "info" : "success", message });
+    this.#actionToast = this.#deps.toast.show({ kind: "action", level: failed ? "error" : message.endsWith("…") ? "info" : "success", message });
   }
 
   showArchived(session: SessionView): void {

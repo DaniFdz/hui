@@ -212,8 +212,28 @@ test("an action's outcome becomes one notice whose kind, level and message say w
     { kind: "action", level: "info", message: "Moving repo…" },
     { kind: "action", level: "error", message: "Could not move it." },
   ], "a success, a progress and a failure are one kind of notice at their own levels");
+  const shown = toast.lastShown();
   sessions.notify("");
-  assert.deepEqual(toast.calls.at(-1), { showed: false }, "an empty message dismisses the notice it replaced");
+  assert.deepEqual(toast.calls.at(-1), { showed: false, id: shown.id }, "an empty message dismisses exactly the notice it replaced");
+});
+
+test("an empty notify clears only its own action notice, never an archive or a chat note", () => {
+  const { sessions, toast } = controller();
+  sessions.notify("Moved repo.");
+  const action = toast.lastShown().id;
+  sessions.notify("");
+  assert.deepEqual(toast.dismissed(), [{ showed: false, id: action }], "the id the seam answered for the notice it showed");
+  sessions.notify("");
+  assert.deepEqual(toast.dismissed().at(-1), { showed: false, id: 0 }, "with no notice of its own, it names no notice at all");
+});
+
+test("an empty notify while an archive holds the corner dismisses nothing", () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const archive = toast.lastShown();
+  sessions.notify("");
+  assert.deepEqual(toast.dismissed(), [{ showed: false, id: 0 }], "an id no notice can have is all it passes");
+  assert.equal(toast.port.notice?.id, archive.id, "the archive and its Restore stay on screen");
 });
 
 /** A page inside the phone shell: the bridge's plugins record what the web asks them, the shell's own activity signal

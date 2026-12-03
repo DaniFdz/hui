@@ -126,20 +126,25 @@ test("a level decides the message's role, and only a warning or an error marks i
   }
 });
 
-test("a notice wears its kind's box class, and an archive wears only the shell's", () => {
+test("a notice wears its kind's box class, and an archive wears the one its own glyph belongs to", () => {
   const box = (kind: "chat" | "action" | "archive" | undefined) => flat(renderToast({ id: 1, level: "info", message: "Notice.", ...(kind ? { kind } : {}) }, handlers));
   assert.match(box("chat"), /class="app-toast chat-operation-toast"/u);
   assert.match(box("action"), /class="app-toast action-toast"/u);
-  assert.match(box("archive"), /class="app-toast "/u);
-  assert.doesNotMatch(box("archive"), /chat-operation-toast|action-toast/u, "an archive notice adds no class of its own");
+  assert.match(box("archive"), /class="app-toast session-archive-toast"/u);
+  assert.doesNotMatch(box("archive"), /chat-operation-toast|action-toast/u, "an archive is neither a chat note nor an action outcome");
   assert.match(box("archive"), /data-level=info/u, "the box still says its level");
 });
 
 test("the dismiss button is named for what it dismisses, and an action is drawn and disabled by its caller", () => {
   const plain = renderToast({ id: 1, level: "info", message: "Notice." }, handlers);
   assert.match(flat(plain), /class="app-toast__dismiss" aria-label=Dismiss notification/u);
-  const archive = renderToast({ id: 2, level: "info", message: "Archived “Plan”." , dismissLabel: "Dismiss archive notification" }, handlers);
+  const archive = renderToast({ id: 2, kind: "archive", level: "info", message: "Archived “Plan”." , dismissLabel: "Dismiss archive notification" }, handlers);
   assert.match(flat(archive), /aria-label=Dismiss archive notification/u);
+  // The archive dismisses with the flat × its box always drew; a chat or action notice keeps the drawn glyph.
+  const dismissOn = (drawn: unknown) => flat(drawn).slice(flat(drawn).indexOf('class="app-toast__dismiss"'));
+  assert.match(dismissOn(archive), /<span aria-hidden="true">×<\/span><\/button>/u, "the archive's dismiss is the × glyph, not an SVG");
+  assert.doesNotMatch(dismissOn(archive), /<svg/u);
+  assert.match(dismissOn(plain), /<svg/u, "a chat notice's dismiss is the drawn close glyph");
   assert.doesNotMatch(flat(plain), /app-toast__action/u, "no action, no button");
 
   const chosen: string[] = [];
@@ -293,6 +298,31 @@ test("a dismissal that keeps the pending notice waits for the next notice to clo
   assert.equal(surface.notice?.id, waited, "then the notice that waited shows");
 });
 
+test("a notice waiting behind an archive closes by its own id and never appears", () => {
+  for (const kind of ["chat", "action"] as const) {
+    const { host, surface } = setup();
+    const archive = surface.show({ kind: "archive", level: "info", message: "Archived “Plan”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
+    const queued = surface.show({ kind, level: "info", message: "A note behind the archive." });
+    assert.equal(surface.notice?.id, archive, "the undo holds the corner while the newer notice waits");
+    const updates = host.updates;
+    surface.dismiss(queued);
+    assert.equal(surface.notice?.id, archive, `the archive is left alone when the waiting ${kind} notice closes`);
+    assert.ok(host.updates > updates, "the surface redraws for the notice it dropped");
+    surface.dismiss(archive);
+    assert.equal(surface.notice, undefined, `the ${kind} notice dismissed by its id never appears`);
+  }
+});
+
+test("a dismissal that names no waiting notice leaves the one that waits to appear", () => {
+  const { surface } = setup();
+  const archive = surface.show({ kind: "archive", level: "info", message: "Archived “Plan”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
+  const queued = surface.show({ kind: "action", level: "success", message: "Session ID copied." });
+  surface.dismiss(queued + 1);
+  assert.equal(surface.notice?.id, archive, "an id no notice has closes nothing");
+  surface.dismiss(archive);
+  assert.equal(surface.notice?.id, queued, "the notice that waited still shows after the archive closes");
+});
+
 test("the page going away clears the notice on screen and the one behind it", () => {
   const { clock, host, surface } = setup();
   surface.show({ kind: "archive", level: "info", message: "Archived “Plan”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
@@ -316,10 +346,19 @@ test("the surface draws one notice through renderToast and dismisses exactly it"
   assert.equal(markup(surface.render()), "");
 });
 
-test("the box's stylesheet carries the level's icon colour wherever a toast is drawn, and one dismiss glyph size", () => {
+test("the box's stylesheet colours each kind's icon and sizes each kind's dismiss glyph where it draws it", () => {
   const styles = readFileSync(new URL("../../styles/openclaw-chat.css", import.meta.url), "utf8");
-  // The archive notice is the one box with no kind class, so the level rules cannot hang off one.
-  assert.match(styles, /\.app-toast\[data-level="warning"\] \.app-toast__icon \{ color: var\(--warn\); \}/u);
-  assert.match(styles, /\.app-toast\[data-level="error"\] \.app-toast__icon \{ color: var\(--danger\); \}/u);
-  assert.match(styles, /\.app-toast \.app-toast__dismiss svg \{ width: 16px; height: 16px; \}/u);
+  const colours: [string, string][] = [
+    [".chat-operation-toast[data-level=\"warning\"] .app-toast__icon", "var(--warn)"],
+    [".chat-operation-toast[data-level=\"error\"] .app-toast__icon", "var(--danger)"],
+    [".action-toast[data-level=\"error\"] .app-toast__icon", "var(--danger)"],
+    [".session-archive-toast[data-level=\"warning\"] .app-toast__icon", "var(--warn)"],
+    [".session-archive-toast[data-level=\"error\"] .app-toast__icon", "var(--danger)"],
+  ];
+  for (const [selector, colour] of colours) assert.ok(styles.includes(`${selector} { color: ${colour}; }`), `${selector} wears its level's colour`);
+  for (const selector of [".chat-operation-toast .app-toast__dismiss svg", ".action-toast .app-toast__dismiss svg"]) {
+    assert.ok(styles.includes(`${selector} { width: 16px; height: 16px; }`), `${selector} is the shared 16px glyph`);
+  }
+  assert.doesNotMatch(styles, /\.app-toast\[data-level=/u, "no kindless level rule paints another notice's icon");
+  assert.doesNotMatch(styles, /\.app-toast \.app-toast__dismiss svg/u, "the archive's × is not sized as an SVG");
 });

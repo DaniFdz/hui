@@ -369,6 +369,34 @@ test("a shared link seeds New Session once and leaves the address canonical", ()
   assert.deepEqual(calls.map(({ key }) => key), [NEW_SESSION_DRAFT_KEY, NEW_SESSION_DRAFT_KEY, NEW_SESSION_DRAFT_KEY, NEW_SESSION_DRAFT_KEY]);
 });
 
+test("a failed launch on New Session says so in the page and takes no toast slot, while a chat notice still does", () => {
+  const app = shell();
+  const internals = app as unknown as Record<string, unknown>;
+  // No page to paint here: the assertion is the notice the surface holds, not its markup.
+  internals["requestUpdate"] = () => {};
+  const toast = () => (internals["toast"] as { notice: { message: string } | undefined }).notice;
+  const notes = app as unknown as {
+    view: string;
+    activePage: { id: string } | undefined;
+    note: string;
+    noteLevel: string;
+    showNote(message: string, level?: string): void;
+  };
+  const newSession = HUI_PAGES.find((page) => page.id === "new-session")!;
+
+  notes.view = "surface";
+  notes.activePage = newSession;
+  notes.showNote("Could not start that session.", "error");
+  assert.equal(notes.note, "Could not start that session.", "the page's inline callout reads the note");
+  assert.equal(notes.noteLevel, "error", "and its level, so the callout says a launch failed");
+  assert.equal(toast(), undefined, "the page that started the session is the only place it says so");
+
+  notes.view = "home";
+  notes.activePage = undefined;
+  notes.showNote("Session ID copied.", "success");
+  assert.equal(toast()?.message, "Session ID copied.", "every other page's note is still the shell's toast");
+});
+
 test("a launch submitted while the folder is inspected starts once the inspection answers", async () => {
   // Start session stays enabled while the folder's checkout is still being inspected, and the submit used to be
   // dropped in that window: the session never started. It waits for the inspection and starts with its answer.

@@ -4,8 +4,9 @@
  * It owns the whole notice, not a box: `ToastSurface` is the one visible slot and its timers (the 6 s a success clears
  * itself in, the 15 s an archive notice waits to be undone, the pause a pointer or focus inside it earns), and
  * `renderToast` is the markup either way — the level's role on the message, the triangle only where a level warns, and
- * the box classes the pages' stylesheets already select (`chat-operation-toast`, `action-toast`, and the bare app-toast
- * for an archive). It owns no placement: `styles/openclaw-chat.css` puts the box on screen.
+ * the box classes the pages' stylesheets already select (`chat-operation-toast`, `action-toast` and, for an archive,
+ * `session-archive-toast` with the flat × glyph its dismiss has always drawn). It owns no placement:
+ * `styles/openclaw-chat.css` puts the box on screen.
  *
  * `@ui-sdk/web`'s `createToaster` is not used: it stacks up to three toasts in a `role=region` and gives the message no
  * `role=status`/`alert` or `aria-atomic`, so HUI's single announced notice stays in this seam.
@@ -74,10 +75,11 @@ export function toastIcon(level: ToastLevel): boolean {
   return level === "warning" || level === "error";
 }
 
-/** What the notice is, as the one box class a page's stylesheet already selects; an archive wears none. */
+/** What the notice is, as the box class a page's stylesheet already selects; a notice of no kind wears none. */
 function toastKindClass(kind: ToastOptions["kind"]): string {
   if (kind === "chat") return "chat-operation-toast";
   if (kind === "action") return "action-toast";
+  if (kind === "archive") return "session-archive-toast";
   return "";
 }
 
@@ -105,7 +107,9 @@ export function renderToast(notice: ToastNotice, handlers: ToastHandlers): Templ
     ${action
       ? html`<button type="button" class="app-toast__action" ?disabled=${action.disabled === true} @click=${action.onSelect}>${action.label}</button>`
       : nothing}
-    <button type="button" class="app-toast__dismiss" aria-label=${notice.dismissLabel ?? "Dismiss notification"} @click=${handlers.onDismiss}>${icons.close}</button>
+    <button type="button" class="app-toast__dismiss" aria-label=${notice.dismissLabel ?? "Dismiss notification"} @click=${handlers.onDismiss}>${
+      notice.kind === "archive" ? html`<span aria-hidden="true">×</span>` : icons.close
+    }</button>
   </div>`;
 }
 
@@ -163,9 +167,18 @@ export class ToastSurface implements ReactiveController {
     return notice.id;
   }
 
-  /** Closes the visible notice — only this id when one is given — and promotes the pending notice unless told not to. */
+  /**
+   * Closes the visible notice — only this id when one is given — and promotes the pending notice unless told not to. An
+   * id that names the notice waiting behind the visible one closes that one instead, so a note cleared while an archive
+   * holds the corner never shows once the archive closes.
+   */
   dismiss(id?: number, options: { keepPending?: boolean } = {}): void {
     const visible = this.#visible;
+    if (id !== undefined && this.#pending?.id === id) {
+      this.#pending = undefined;
+      this.#host.requestUpdate();
+      return;
+    }
     if (!visible) return;
     if (id !== undefined && visible.id !== id) return;
     this.#clearTimer();
