@@ -828,6 +828,34 @@ const TOAST_OWNER = "src/hui-app.ts";
  * a file that only mentions the box in prose never satisfies it, and the test files are not product sources.
  */
 const namesToastBox = (source) => withoutComments(source).includes("app-toast");
+/**
+ * The opening tags a module draws for an element, from `<tag` through the `>` that ends it. A tag's bindings hold `${…}`
+ * expressions of their own — a callback's `=>` is not the tag's end — so braces are balanced while scanning.
+ */
+function openingTags(source, tag) {
+  const code = withoutComments(source);
+  const openings = [];
+  for (const match of code.matchAll(new RegExp(`<${tag}\\b`, "gu"))) {
+    let depth = 0;
+    let i = match.index + match[0].length;
+    for (; i < code.length; i += 1) {
+      const char = code[i];
+      if (depth > 0) {
+        if (char === "{") depth += 1;
+        else if (char === "}") depth -= 1;
+      } else if (code.startsWith("${", i)) {
+        depth = 1;
+        i += 1;
+      } else if (char === ">") {
+        break;
+      }
+    }
+    openings.push(code.slice(match.index, i + 1));
+  }
+  return openings;
+}
+/** Whether an `<hui-app>` opening tag hands its pane the shell's port, which is the only slot its notices may reach. */
+const bindsShellToast = (tag) => /\.paneToast\s*=\s*\$\{/u.test(tag);
 /** The forms a second toast could be written in: each one has to be caught by `namesToastBox`. */
 const TOAST_BOX_FORMS = [
   `<div class="app-toast">`,
@@ -858,7 +886,7 @@ test("one seam draws the shell's toast, and no page names an app-toast of its ow
   assert.equal(namesToastBox(`// the app-toast box lives in the seam\nconst x = 1;`), false, "a comment never draws a box");
 });
 
-test("one app owns the visible slot: only src/hui-app.ts constructs a ToastSurface", () => {
+test("one app owns the visible slot, and every embedded app it draws is handed that port", () => {
   const constructors = /\bnew\s+ToastSurface\s*\(/gu;
   const owners = SOURCES
     .filter(({ name }) => !name.endsWith(".test.ts"))
@@ -866,9 +894,24 @@ test("one app owns the visible slot: only src/hui-app.ts constructs a ToastSurfa
     .map(({ name }) => name)
     .sort();
   assert.deepEqual(owners, [TOAST_OWNER], "a pane posts its notices to the shell's port; it never makes a second surface");
-  const owner = withoutComments(read(TOAST_OWNER));
-  assert.equal([...owner.matchAll(constructors)].length, 1, `${TOAST_OWNER} makes exactly one surface, created lazily`);
-  assert.match(owner, /paneToast/u, `${TOAST_OWNER} hands every pane the port its notices go to`);
+  const owner = SOURCES.find(({ name }) => name === TOAST_OWNER);
+  assert.ok(owner, `${TOAST_OWNER} is a product source`);
+  assert.equal([...withoutComments(owner.source).matchAll(constructors)].length, 1, `${TOAST_OWNER} makes exactly one surface, created lazily`);
+
+  // Every <hui-app> a page draws is an embedded pane, and its own box would sit beside the shell's: the tag that draws it
+  // has to bind the shell's port, so the scan reads the binding out of each tag instead of trusting the file's prose.
+  const drawing = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .flatMap(({ name, source }) => openingTags(source, "hui-app").map((tag) => ({ name, tag })));
+  assert.ok(drawing.length > 0, "the split pane and the bot workspace draw embedded apps");
+  assert.deepEqual(
+    drawing.filter(({ tag }) => !bindsShellToast(tag)).map(({ name }) => name),
+    [],
+    "every <hui-app> binds .paneToast=${…}: the shell's one port, never a slot of its own",
+  );
+  // The scan is only as good as what it catches.
+  assert.equal(bindsShellToast("<hui-app embedded-pane .paneId=${pane.id}>"), false, "an embedded app without its port fails the scan");
+  assert.equal(bindsShellToast("<hui-app\n  .paneId=${pane.id}\n  .paneToast=${props.toast}\n>"), true, "and the binding is read from the tag itself");
 });
 
 test("the toast seam draws the announcement the library's toaster would drop, and only a warning or an error marks it", () => {

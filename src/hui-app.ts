@@ -4,7 +4,8 @@
  * conversation, the composer, sessions, bots, the backlog, settings, automation, updates, launch and the work layout)
  * and passes props to the view render functions. It also owns the page's one notice: its own `ToastSurface` is created
  * lazily and drawn here, every embedded pane is handed this app's port (`paneToast`) so a pane's note, archive and
- * action outcome wait in the same slot, and the launch form's failures stay in its own callout. Durable state lives
+ * action outcome wait in the same slot, a pane that is hidden withdraws its chat note into its own state and shows it
+ * again when its pane is back, and the launch form's failures stay in its own callout. Durable state lives
  * behind the gateway's `/__hui/` routes; the shell and its controllers mirror it and send requests through `api/`,
  * never reading files or running processes.
  */
@@ -625,6 +626,8 @@ export class HuiApp extends HuiElement {
     super.connectedCallback();
     if (this.embeddedPane) {
       if (this.paneSessionId) this.applyNavigation({ kind: "session", id: this.paneSessionId });
+      // A pane the shell puts back takes its kept note with it: the words outlive the box the shell dropped.
+      this.reshowNote();
     } else {
       this.offerApp(appHandoffUrl({ pathname: window.location.pathname, search: window.location.search, userAgent: navigator.userAgent }));
       this.work.start();
@@ -664,6 +667,9 @@ export class HuiApp extends HuiElement {
   override disconnectedCallback() {
     void this.composer.persistDraft();
     super.disconnectedCallback();
+    // A pane leaving the page withdraws its note from the shell's one slot and keeps the words for the pane that comes
+    // back; archive and action notices stay the shell's to keep, so this is only the chat note.
+    if (this.embeddedPane) this.withdrawNote();
     window.clearInterval(this.sessionProgressPoll);
     window.clearInterval(this.liveClockPoll);
     this.liveClockPoll = undefined;
@@ -802,6 +808,12 @@ export class HuiApp extends HuiElement {
   }
 
   override willUpdate(changed: PropertyValues) {
+    // A pane's note follows the pane the operator sees: hidden, the notice leaves the shell's slot and the words wait;
+    // visible again, the kept note takes the slot back when nothing newer holds it.
+    if (this.embeddedPane && changed.has("paneVisible")) {
+      if (this.paneVisible) this.reshowNote();
+      else this.withdrawNote();
+    }
     // Loading/navigation can remove the popover without an after-hide event: later closed pills retain no rows.
     if (this.conversation.opening || this.conversation.openError || this.conversation.selected?.status === "starting" || this.view !== "home") this.runStatusOpenFor = "";
     // Subagent trees follow the selection: moving elsewhere folds the old tree.
@@ -2167,6 +2179,13 @@ export class HuiApp extends HuiElement {
     return this.ownToast ??= new ToastSurface(this);
   }
 
+  /** Whether this app's chat note may take the page's one notice slot: the shell always, an embedded pane only while its
+   * own pane is the visible one. A hidden pane keeps the note and posts nothing, so a background session's notice can
+   * never replace the visible pane's or linger over a page the pane has left. */
+  private noteSlotShown(): boolean {
+    return !this.embeddedPane || this.paneVisible;
+  }
+
   /**
    * The shell's one chat notice, announced through the page's toast seam. An empty message clears the notice this method
    * showed, never a newer one an action has already replaced it with. A launch's own feedback never comes through here:
@@ -2176,17 +2195,22 @@ export class HuiApp extends HuiElement {
     this.note = message;
     this.noteLevel = level;
     if (!message) {
-      const cleared = this.noteToast;
-      this.noteToast = 0;
-      this.toast.dismiss(cleared);
+      this.withdrawNote();
       return;
     }
+    // A hidden pane keeps what it would say: the slot belongs to the visible pane, so this note waits for its own.
+    if (!this.noteSlotShown()) return;
+    this.postNote();
+  }
+
+  /** Puts this app's note in the page's one slot, replacing the notice it showed before. */
+  private postNote(): void {
     // The notice this replaces closes inside `show()`: forget the old id first, so that close cannot clear the new note.
     this.noteToast = 0;
     this.noteToast = this.toast.show({
       kind: "chat",
-      level,
-      message,
+      level: this.noteLevel,
+      message: this.note,
       // Dismissed, timed out, or dropped by a notice that needed the corner more: this note is gone with its notice.
       onClose: (closed) => {
         if (this.noteToast !== closed) return;
@@ -2198,6 +2222,22 @@ export class HuiApp extends HuiElement {
     });
   }
 
+  /** Takes this app's note out of the shared slot without forgetting it: the id is given up first, so the close it answers
+   * cannot clear the words a returning pane shows again. */
+  private withdrawNote(): void {
+    const cleared = this.noteToast;
+    this.noteToast = 0;
+    this.toast.dismiss(cleared);
+  }
+
+  /** Shows a kept note when this app is allowed the slot again: the pane is visible and holds words no notice draws. */
+  private reshowNote(): void {
+    if (!this.noteSlotShown() || !this.note || this.noteToast) return;
+    // An embedded pane has no box of its own: before the shell's port is a property there is no slot to show it in.
+    if (this.embeddedPane && !this.paneToast) return;
+    this.postNote();
+  }
+
   /**
    * What the launch form says beside itself. It is the page's own callout, never a toast: the form that started the
    * launch is on screen and says it once, in the one place the operator is looking.
@@ -2207,9 +2247,10 @@ export class HuiApp extends HuiElement {
     this.launchNoteLevel = level;
   }
 
-  /** Whether the launch form is the page on screen: the New Session page, or the home route with no session open. */
+  /** Whether the launch form is the page on screen: the New Session page, or the home route with no session open — and
+   * never while Settings covers it, where a failure written beside the form would be said where nobody can read it. */
   private launchFormShown(): boolean {
-    return (this.view === "surface" && this.activePage?.id === "new-session")
+    return (this.view === "surface" && this.activePage?.id === "new-session" && !this.settingsOpen)
       || (this.view === "home" && this.activePage === undefined && !this.settingsOpen && !this.conversation.selected);
   }
 

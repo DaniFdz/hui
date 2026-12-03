@@ -542,8 +542,13 @@ export class BotsController implements ReactiveController {
     if (!archived || this.pendingId) return;
     const { botId, toastId } = archived;
     this.#set({ pendingId: botId });
-    // The notice stays in place while the request runs: the same undo, disabled, and no countdown to lose it to.
-    this.#deps.toast.update(toastId, { level: "info", action: { label: "Restoring…", disabled: true, onSelect: this.restoreFromToast }, timeoutMs: undefined });
+    // The notice stays in place while the request runs: the same archive, its undo disabled and no countdown to lose it
+    // to. Its wording is built the way the archive built it, so a retry after a refusal never leaves the error text in
+    // the notice.
+    this.#deps.toast.update(toastId, {
+      ...this.#archiveOptions({ id: botId, name: archived.name }, { level: "info", action: { label: "Restoring…", disabled: true, onSelect: this.restoreFromToast } }),
+      timeoutMs: undefined,
+    });
     try {
       const restored = await restoreBot(botId);
       this.adopt(upsertBot(this.list, restored));

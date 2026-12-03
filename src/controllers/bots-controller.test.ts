@@ -178,7 +178,12 @@ function setup(settings: Settings = DEFAULT_SETTINGS, embeddedPane = false) {
     control,
     live: (bots) => bots.map((bot) => ({ ...bot, unread: true })),
     onFrame: () => frames.push(controller.list.map((bot) => bot.id).join()),
-    notify: (message, failed) => notes.push(failed ? `error: ${message}` : message),
+    // The page hands this to the sessions controller, which shows an outcome in the one slot: the harness posts it
+    // through the same port, so a test that reads the slot is testing what the page does.
+    notify: (message, failed) => {
+      notes.push(failed ? `error: ${message}` : message);
+      toast.port.show({ kind: "action", level: failed ? "error" : message.endsWith("…") ? "info" : "success", message });
+    },
     navigate: (target, replace) => navigations.push(`${target.kind === "bot" ? `bot ${target.id}` : target.kind}${replace ? " (replace)" : ""}`),
     shownBotId: () => shown.botId,
     refreshSessions: () => { sessionRefreshes += 1; },
@@ -478,7 +483,7 @@ test("the notice's Restore rewrites itself in place, then closes that archive an
   assert.equal(controller.pendingId, "");
   assert.equal(notes.at(-1), "Restored Ada. Its routines stay paused until you turn them on.");
   assert.equal(sessionRefreshes(), refreshes + 1, "the restored bot's chat is read back into the roster");
-  assert.equal(toast.shown().length, 1, "the progress state was a rewrite, not a second notice");
+  assert.equal(toast.shown().filter(({ kind }) => kind === "archive").length, 1, "the progress state was a rewrite, not a second archive notice");
 });
 
 test("a refused Restore keeps the error and an enabled Restore in its notice", async () => {
@@ -501,6 +506,31 @@ test("a refused Restore keeps the error and an enabled Restore in its notice", a
   assert.equal(toast.shown().length, 1, "a failure never shows a second notice");
 });
 
+test("a Retry after a refused Restore says what the notice is about, not the failure it is retrying", async () => {
+  const context = setup();
+  const { controller, toast } = context;
+  await archivedFromDialog(context);
+  const failed = controller.restoreFromToast();
+  fake.calls.find((call) => call.call === "restore ada")!.answer(new Error("Not now."));
+  await failed;
+  assert.equal(toast.port.notice?.message, "Not now.", "the failure is on screen, with its Restore");
+
+  // The notice's own undo again: the in-progress state returns the archive's wording instead of leaving the error text
+  // under a disabled button, which said the request had failed while it was running.
+  const retry = controller.restoreFromToast();
+  const restoring = toast.port.notice;
+  assert.deepEqual(
+    { kind: restoring?.kind, level: restoring?.level, message: restoring?.message, timeoutMs: restoring?.timeoutMs, label: restoring?.action?.label, disabled: restoring?.action?.disabled, dismissLabel: restoring?.dismissLabel },
+    { kind: "archive", level: "info", message: "Archived “Ada”. Its chat and memory are kept.", timeoutMs: undefined, label: "Restoring…", disabled: true, dismissLabel: "Dismiss archive notification" },
+    "the retry says what the notice is about, not the failure it is retrying",
+  );
+  assert.equal(restoring?.action?.onSelect, controller.restoreFromToast, "and its undo is still the same one");
+  fake.list = [ADA];
+  fake.calls.filter((call) => call.call === "restore ada").at(-1)!.answer(ADA);
+  await retry;
+  assert.equal(toast.port.notice?.message, "Restored Ada. Its routines stay paused until you turn them on.", "the retry's own answer replaces it");
+});
+
 test("a Restore that answers after another bot's archive replaced it reports the restore and closes no other notice", async () => {
   const context = setup();
   const { controller, toast, notes } = context;
@@ -516,7 +546,10 @@ test("a Restore that answers after another bot's archive replaced it reports the
   assert.equal(toast.dismissed().length, before, "a success for a bot whose notice is gone closes nothing");
   assert.equal(toast.port.notice?.id, other.id, "the other bot's archive and its Restore stay on screen");
   assert.equal(notes.at(-1), "Restored Ada. Its routines stay paused until you turn them on.", "the restore is still reported");
-  assert.equal(toast.lastShown().options.message, "Archived “Grace”. Its chat and memory are kept.", "the report waits behind the archive");
+  const report = toast.shown().at(-1)!;
+  assert.deepEqual({ kind: report.kind, level: report.level, message: report.message }, { kind: "action", level: "success", message: "Restored Ada. Its routines stay paused until you turn them on." }, "the report reaches the slot, behind the other bot's archive");
+  toast.port.dismiss(other.id);
+  assert.equal(toast.port.notice?.message, "Restored Ada. Its routines stay paused until you turn them on.", "and it is what the operator reads once the archive closes");
 });
 
 test("a dismissed archive's late restore failure neither comes back nor replaces another notice", async () => {

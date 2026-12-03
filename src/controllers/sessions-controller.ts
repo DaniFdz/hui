@@ -320,10 +320,12 @@ export class SessionsController {
   restoreArchivedSession = async () => {
     const archived = this.#archived;
     if (!archived) return;
-    const { sessionId, toastId } = archived;
-    // The notice stays in place while the request runs: the same undo, disabled, and no countdown to lose it to.
+    const { sessionId, title, toastId } = archived;
+    // The notice stays in place while the request runs: the same archive, its undo disabled and no countdown to lose it
+    // to. The archived wording returns, so a retry after a refusal never leaves the failure's text in the notice.
     this.#deps.toast.update(toastId, {
       level: "info",
+      message: `Archived “${title}”.`,
       action: { label: "Restoring…", disabled: true, onSelect: this.restoreArchivedSession },
       timeoutMs: undefined,
     });

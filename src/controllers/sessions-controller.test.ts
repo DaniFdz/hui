@@ -460,6 +460,29 @@ test("a refused Restore keeps the error and an enabled Restore in its notice", a
   assert.equal(toast.shown().length, 1, "a failure never shows a second notice");
 });
 
+test("a Retry after a refused Restore says what the notice is about, not the failure it is retrying", async () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const restore = sessions.restoreArchivedSession();
+  fake.renames[0]!.answer(new Error("The registry is read-only right now."));
+  await restore;
+  assert.equal(toast.port.notice?.message, "The registry is read-only right now.", "the failure is on screen, with its Restore");
+
+  // The notice's own undo again: the in-progress state returns to the archived wording instead of leaving the error text
+  // under a disabled button, which said the request had failed while it was running.
+  const retry = sessions.restoreArchivedSession();
+  const restoring = toast.port.notice;
+  assert.deepEqual(
+    { level: restoring?.level, message: restoring?.message, timeoutMs: restoring?.timeoutMs, label: restoring?.action?.label, disabled: restoring?.action?.disabled },
+    { level: "info", message: "Archived “Plan”.", timeoutMs: undefined, label: "Restoring…", disabled: true },
+    "the retry says what the notice is about, not the failure it is retrying",
+  );
+  assert.equal(restoring?.action?.onSelect, sessions.restoreArchivedSession, "and its undo is still the same one");
+  fake.renames[1]!.answer(session("a"));
+  await retry;
+  assert.equal(toast.port.notice?.message, "Session restored.", "the retry's own answer replaces it");
+});
+
 test("a Restore that answers for an archive another one replaced reports the restore and closes only its own notice", async () => {
   const { sessions, calls, toast } = controller();
   sessions.showArchived(session("a", { title: "First" }));

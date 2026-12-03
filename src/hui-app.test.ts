@@ -15,7 +15,7 @@ import { HUI_PAGES } from "./lib/pages.ts";
 import type { NavigationTarget } from "./lib/navigation.ts";
 import { sessionPanes, singleSessionLayout, splitSessionPane, type SessionPane } from "./lib/session/multiplexer.ts";
 import type { HomeProps, LaunchInput, LaunchIntent } from "./views/home.ts";
-import { ToastSurface, type ToastPort } from "./components/ui-sdk/toast.ts";
+import { ToastSurface, type ToastNotice, type ToastOptions, type ToastPort } from "./components/ui-sdk/toast.ts";
 import type { NoteLevel } from "./lib/session/ui-state.ts";
 import type { RuntimeEvent } from "./api/sessions.ts";
 import type { PowerNoticeProps } from "./views/power-notice.ts";
@@ -392,6 +392,7 @@ type Notices = {
   launchNoteLevel: NoteLevel;
   showNote(message: string, level?: NoteLevel): void;
   showLaunchNote(message: string, level?: NoteLevel): void;
+  showLaunchOrChatNote(message: string, level: NoteLevel): void;
   adoptRunEvent(event: RuntimeEvent): void;
 };
 
@@ -401,6 +402,27 @@ function quiet(app: ReturnType<typeof shell>): Notices {
   internals["requestUpdate"] = () => {};
   app.renderRoot = { querySelector: () => null };
   return app as unknown as Notices;
+}
+
+/** The shell's slot as a pane's relay sees it: the notices it was shown and the ids it was asked to close. */
+function recordingToast(): ToastPort & { shown: string[]; dismissed: number[]; notice: ToastNotice | undefined } {
+  const port = {
+    shown: [] as string[],
+    dismissed: [] as number[],
+    notice: undefined as ToastNotice | undefined,
+    show(options: ToastOptions) {
+      port.shown.push(options.message);
+      port.notice = { ...options, id: port.shown.length };
+      return port.notice.id;
+    },
+    update: () => false,
+    dismiss(id?: number) {
+      port.dismissed.push(id ?? 0);
+      if (id === undefined || port.notice?.id === id) port.notice = undefined;
+    },
+    has: (id: number) => port.notice?.id === id,
+  };
+  return port;
 }
 
 test("a launch that fails with no session open says so in its form and takes no toast slot", async () => {
@@ -415,6 +437,27 @@ test("a launch that fails with no session open says so in its form and takes no 
   assert.equal(notices.launchNote, "No such directory: /missing", "the form that started the launch says why");
   assert.equal(notices.launchNoteLevel, "error", "and with the level that marks it failed");
   assert.equal(notices.toast.notice, undefined, "the shell's slot is never given the same failure");
+});
+
+test("a launch note for the New Session page behind Settings goes to the toast, not beside the hidden form", () => {
+  const app = shell();
+  const notices = quiet(app);
+  const internals = app as unknown as Record<string, unknown>;
+  internals["loadLaunchPreferences"] = () => {};
+  const launcher = internals["launcher"] as { requestCheckout: () => void; loadWorkers: () => void };
+  launcher.requestCheckout = () => {};
+  launcher.loadWorkers = () => {};
+  app.applyNavigation({ kind: "page", page: HUI_PAGES.find((page) => page.id === "new-session")! });
+  notices.showLaunchOrChatNote("No such directory: /missing", "error");
+  assert.equal(notices.launchNote, "No such directory: /missing", "the form on screen says why");
+  const shownBesideTheForm = notices.toast.notice;
+  assert.equal(shownBesideTheForm, undefined, "and nothing is in the slot while the form is on screen");
+
+  // Settings covers the form: a callout drawn under it says nothing to the operator, so the failure is a notice.
+  app.settingsOpen = true;
+  notices.showLaunchOrChatNote("Could not start that session.", "error");
+  assert.equal(notices.launchNote, "No such directory: /missing", "a form the operator cannot see is not told");
+  assert.equal(notices.toast.notice?.message, "Could not start that session.", "the shell's slot says it instead");
 });
 
 test("a chat notice still takes the toast slot, and the launch form never reads it", () => {
@@ -512,6 +555,49 @@ test("an embedded pane posts its notes to the shell's one slot and draws no box 
   assert.equal(top.toast.notice?.message, "Session ID copied.");
   assert.ok(top.ownToast, "the shell makes its own surface the first time it has something to show");
   assert.match(text(topApp.render()), /app-toast chat-operation-toast/u, "and it is the one box on the page");
+});
+
+test("a hidden pane keeps its note out of the shell's slot, and a visible one shows it again", () => {
+  const app = shell();
+  const notices = quiet(app);
+  const port = recordingToast();
+  app.embeddedPane = true;
+  app.paneToast = port;
+  app.paneVisible = false;
+  notices.showNote("Retrying after a provider error.", "warning");
+  assert.deepEqual(port.shown, [], "a hidden pane posts nothing into the one slot the visible pane owns");
+  assert.equal(notices.note, "Retrying after a provider error.", "it keeps what it would say");
+
+  app.paneVisible = true;
+  app.willUpdate(new Map([["paneVisible", false]]));
+  assert.deepEqual(port.shown, ["Retrying after a provider error."], "the pane that becomes visible shows the kept note");
+  const posted = port.notice?.id;
+
+  app.paneVisible = false;
+  app.willUpdate(new Map([["paneVisible", true]]));
+  assert.deepEqual(port.dismissed, [posted], "and the pane that hides takes its notice out of the slot");
+  assert.equal(notices.note, "Retrying after a provider error.", "while keeping the words for when it is back");
+
+  app.paneVisible = true;
+  app.willUpdate(new Map([["paneVisible", false]]));
+  assert.deepEqual(port.shown, ["Retrying after a provider error.", "Retrying after a provider error."], "back on screen, the kept note returns");
+});
+
+test("a pane that leaves the page withdraws its note and keeps it for the pane that comes back", () => {
+  vi.stubGlobal("window", { clearTimeout: () => {}, clearInterval: () => {}, addEventListener: () => {}, removeEventListener: () => {} });
+  vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {}, removeEventListener: () => {} });
+  const app = shell();
+  const notices = quiet(app);
+  const port = recordingToast();
+  app.embeddedPane = true;
+  app.paneToast = port;
+  notices.showNote("Session ID copied.", "info");
+  const posted = port.notice?.id;
+  assert.deepEqual(port.shown, ["Session ID copied."]);
+
+  app.disconnectedCallback();
+  assert.deepEqual(port.dismissed, [posted], "the pane's note leaves the shell's slot with it");
+  assert.equal(notices.note, "Session ID copied.", "and the pane keeps the words, never a notice in another page's corner");
 });
 
 test("archiving a session leaves an outcome on screen: it waits behind the archive instead of being cleared", async () => {
