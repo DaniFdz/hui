@@ -4,6 +4,7 @@ import type { SessionGroup, SessionStatusUpdate, SessionView } from "../api/sess
 import { GatewayHttpError } from "../api/request.ts";
 import { nativeShell } from "../lib/native-shell.ts";
 import type { WorktreeInventory } from "../lib/worktrees.ts";
+import { ToastSurface, type ToastNotice, type ToastOptions, type ToastPort } from "../components/ui-sdk/toast.ts";
 import { SessionsController } from "./sessions-controller.ts";
 
 type Handlers = {
@@ -23,10 +24,13 @@ const fake = vi.hoisted(() => ({
   inventoryReads: 0,
   inventory: { worktrees: [] } as unknown as WorktreeInventory,
   removed: [] as string[][],
+  /** Runs while a worktree removal is still in flight: what the notice slot holds until it answers. */
+  duringRemoval: undefined as (() => void) | undefined,
   loadError: undefined as unknown,
   gate: undefined as Promise<void> | undefined,
   saved: async () => [] as SessionGroup[],
   loads: 0,
+  renames: [] as { id: string; patch: unknown; answer: (outcome: SessionView | Error) => void }[],
 }));
 vi.mock("../api/sessions.ts", () => ({
   loadSessions: async () => {
@@ -36,6 +40,9 @@ vi.mock("../api/sessions.ts", () => ({
     return fake.list;
   },
   deleteSession: async (id: string) => { fake.deleted.push(id); },
+  renameSession: (id: string, patch: unknown) => new Promise<SessionView>((resolve, reject) => {
+    fake.renames.push({ id, patch, answer: (outcome) => outcome instanceof Error ? reject(outcome) : resolve(outcome) });
+  }),
   subscribeSessionStatuses: (handlers: Handlers) => {
     const stream = { handlers, stopped: false };
     fake.streams.push(stream);
@@ -51,6 +58,7 @@ vi.mock("../api/worktrees.ts", () => ({
   loadWorktrees: async () => { fake.inventoryReads += 1; return fake.inventory; },
   removeWorktrees: async (paths: string[]) => {
     fake.removed.push(paths);
+    fake.duringRemoval?.();
     return { results: paths.map((path) => ({ path, label: path, removed: true, branchDeleted: true })), inventory: fake.inventory };
   },
 }));
@@ -64,22 +72,116 @@ beforeEach(() => {
   fake.inventoryReads = 0;
   fake.inventory = { worktrees: [] } as unknown as WorktreeInventory;
   fake.removed = [];
+  fake.duringRemoval = undefined;
   fake.loadError = undefined;
   fake.gate = undefined;
   fake.saved = async () => [];
   fake.loads = 0;
+  fake.renames = [];
 });
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 afterEach(() => { vi.useRealTimers(); });
 
+/** One thing the page's toast seam was asked to do, in order: show a notice, rewrite one that is still there, or
+ * dismiss one. */
+type ToastCall =
+  | { showed: true; id: number; options: ToastOptions }
+  | { updated: true; id: number; options: Partial<ToastOptions> }
+  | { showed: false; id?: number; keepPending?: boolean };
+
+/**
+ * The page's one toast, as a controller sees it: what it showed, rewrote and dismissed, with ids the seam would hand
+ * out. It models the one visible slot and the notice waiting behind it — the archive with an undo keeps the corner and a
+ * chat or action notice waits — so a controller that reads the waiting notice back is tested for what the seam does.
+ */
+function fakeToast(): {
+  port: ToastPort;
+  calls: ToastCall[];
+  shown: () => ToastOptions[];
+  dismissed: () => Extract<ToastCall, { showed: false }>[];
+  updated: () => Extract<ToastCall, { updated: true }>[];
+  lastShown: () => Extract<ToastCall, { showed: true }>;
+} {
+  const calls: ToastCall[] = [];
+  let visible: ToastNotice | undefined;
+  let waiting: ToastNotice | undefined;
+  let next = 0;
+  const shown = () => calls.flatMap((call) => "showed" in call && call.showed ? [call.options] : []);
+  const dismissed = () => calls.flatMap((call) => "showed" in call && !call.showed ? [call] : []);
+  const updated = () => calls.flatMap((call) => "updated" in call ? [call] : []);
+  // A notice leaving the surface leaves once: its caller hears about it exactly once, as the seam does.
+  const close = (notice: ToastNotice) => notice.onClose?.(notice.id);
+  const present = (notice: ToastNotice, displacedIsQueued = false) => {
+    const displaced = visible;
+    visible = notice;
+    if (displaced && displaced.id !== notice.id && !displacedIsQueued) close(displaced);
+  };
+  const queue = (notice: ToastNotice) => {
+    const displaced = waiting;
+    waiting = notice;
+    if (displaced && displaced.id !== notice.id) close(displaced);
+  };
+  return {
+    port: {
+      show(options) {
+        const id = ++next;
+        calls.push({ showed: true, id, options });
+        const notice = { ...options, id };
+        if (!visible) present(notice);
+        else if (notice.kind === "archive") {
+          // The action notice an archive displaces waits for it instead of closing.
+          const queuesItsPredecessor = visible.kind === "action";
+          if (queuesItsPredecessor) queue(visible);
+          present(notice, queuesItsPredecessor);
+        } else if (visible.kind === "archive" && visible.action) queue(notice);
+        else present(notice);
+        return id;
+      },
+      update(id, options) {
+        calls.push({ updated: true, id, options });
+        if (visible?.id === id) { visible = { ...visible, ...options, id }; return true; }
+        if (waiting?.id === id) { waiting = { ...waiting, ...options, id }; return true; }
+        return false;
+      },
+      dismiss(id, options) {
+        calls.push({ showed: false, ...(id === undefined ? {} : { id }), ...(options?.keepPending ? { keepPending: true } : {}) });
+        if (id !== undefined && waiting?.id === id) {
+          const closed = waiting;
+          waiting = undefined;
+          close(closed);
+          return;
+        }
+        if (!visible) return;
+        if (id !== undefined && visible.id !== id) return;
+        const closed = visible;
+        visible = undefined;
+        close(closed);
+        if (!options?.keepPending && waiting) {
+          const promoted = waiting;
+          waiting = undefined;
+          present(promoted);
+        }
+      },
+      has: (id) => visible?.id === id || waiting?.id === id,
+      get notice() { return visible; },
+    },
+    calls,
+    shown,
+    dismissed,
+    updated,
+    lastShown: () => calls.filter((call): call is Extract<ToastCall, { showed: true }> => "showed" in call && call.showed).at(-1)!,
+  };
+}
+
 const host = { addController: () => {}, removeController: () => {}, requestUpdate: () => {}, updateComplete: Promise.resolve(true), querySelector: () => null };
 const session = (id: string, extra: Partial<SessionView> = {}) => ({ id, title: id, status: "idle", ...extra }) as SessionView;
 const group = (...sessions: SessionView[]) => ({ label: "ungrouped", sessions }) as unknown as SessionGroup;
 
 function controller(presented = "", worktreesShown = true) {
-  const calls = { received: [] as string[][], settled: 0, statuses: [] as string[], deleted: [] as string[][], reported: [] as string[] };
+  const calls = { received: [] as string[][], settled: 0, statuses: [] as string[], deleted: [] as string[][], reported: [] as string[], refreshes: 0 };
+  const toast = fakeToast();
   const sessions = new SessionsController(host, {
     presented: (id) => id === presented,
     listReceived: (ids) => calls.received.push([...ids]),
@@ -87,11 +189,12 @@ function controller(presented = "", worktreesShown = true) {
     statusesApplied: () => calls.statuses.push("snapshot"),
     statusApplied: ({ id }) => calls.statuses.push(id),
     reportError: (_error, message) => calls.reported.push(message),
-    refreshSessions: async () => {},
+    refreshSessions: async () => { calls.refreshes += 1; },
     sessionsDeleted: (ids) => calls.deleted.push([...ids]),
     worktreesShown: () => worktreesShown,
+    toast: toast.port,
   });
-  return { sessions, calls };
+  return { sessions, calls, toast };
 }
 
 test("one status stream keeps the registry current until it stops", async () => {
@@ -157,18 +260,38 @@ test("collapsed groups are remembered in the browser", () => {
   assert.deepEqual(JSON.parse(localStorage.getItem("hui.collapsed-groups") ?? ""), []);
 });
 
-test("a success toast clears after 6 s, while failures and progress stay", () => {
-  vi.useFakeTimers();
-  const { sessions } = controller();
+test("an action's outcome becomes one notice whose kind, level and message say what happened", () => {
+  const { sessions, toast } = controller();
   sessions.notify("Moved repo.");
-  vi.advanceTimersByTime(6_000);
-  assert.equal(sessions.actionToast, undefined);
-  sessions.notify("Could not move it.", true);
-  vi.advanceTimersByTime(6_000);
-  assert.deepEqual(sessions.actionToast, { message: "Could not move it.", failed: true });
   sessions.notify("Moving repo…");
-  vi.advanceTimersByTime(6_000);
-  assert.deepEqual(sessions.actionToast, { message: "Moving repo…", failed: false });
+  sessions.notify("Could not move it.", true);
+  assert.deepEqual(toast.shown(), [
+    { kind: "action", level: "success", message: "Moved repo." },
+    { kind: "action", level: "info", message: "Moving repo…" },
+    { kind: "action", level: "error", message: "Could not move it." },
+  ], "a success, a progress and a failure are one kind of notice at their own levels");
+  const shown = toast.lastShown();
+  sessions.notify("");
+  assert.deepEqual(toast.calls.at(-1), { showed: false, id: shown.id }, "an empty message dismisses exactly the notice it replaced");
+});
+
+test("an empty notify clears only its own action notice, never an archive or a chat note", () => {
+  const { sessions, toast } = controller();
+  sessions.notify("Moved repo.");
+  const action = toast.lastShown().id;
+  sessions.notify("");
+  assert.deepEqual(toast.dismissed(), [{ showed: false, id: action }], "the id the seam answered for the notice it showed");
+  sessions.notify("");
+  assert.deepEqual(toast.dismissed().at(-1), { showed: false, id: 0 }, "with no notice of its own, it names no notice at all");
+});
+
+test("an empty notify while an archive holds the corner dismisses nothing", () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const archive = toast.lastShown();
+  sessions.notify("");
+  assert.deepEqual(toast.dismissed(), [{ showed: false, id: 0 }], "an id no notice can have is all it passes");
+  assert.equal(toast.port.notice?.id, archive.id, "the archive and its Restore stay on screen");
 });
 
 /** A page inside the phone shell: the bridge's plugins record what the web asks them, the shell's own activity signal
@@ -284,14 +407,160 @@ test("in a browser no status posts a notification", async () => {
   assert.equal(sessions.listed("a")?.status, "waiting", "the status still lands; only the notification is the shell's");
 });
 
-test("an archive toast dismisses itself after 15 s", () => {
-  vi.useFakeTimers();
-  const { sessions } = controller();
-  sessions.showArchived(session("a"));
-  vi.advanceTimersByTime(14_999);
-  assert.equal(sessions.archiveToast?.session.id, "a");
-  vi.advanceTimersByTime(1);
-  assert.equal(sessions.archiveToast, undefined);
+test("an archived session's notice offers its Restore, for 15 seconds, under the archive's own dismiss name", () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const [notice] = toast.shown();
+  assert.deepEqual(
+    { kind: notice?.kind, level: notice?.level, message: notice?.message, timeoutMs: notice?.timeoutMs, dismissLabel: notice?.dismissLabel },
+    { kind: "archive", level: "info", message: "Archived “Plan”.", timeoutMs: 15_000, dismissLabel: "Dismiss archive notification" },
+  );
+  assert.equal(notice?.action?.label, "Restore");
+  assert.equal(notice?.action?.onSelect, sessions.restoreArchivedSession, "the notice's own undo is the controller's");
+});
+
+test("the archive notice's Restore rewrites itself in place, then closes that archive and reports the session back", async () => {
+  const { sessions, calls, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const archive = toast.lastShown();
+  const restore = sessions.restoreArchivedSession();
+  assert.deepEqual(fake.renames.map(({ id, patch }) => [id, patch]), [["a", { archived: false }]]);
+  assert.deepEqual(toast.updated().map(({ id, options }) => [id, options.level, options.action?.label, options.action?.disabled, options.timeoutMs]), [
+    [archive.id, "info", "Restoring…", true, undefined],
+  ], "the same notice, its undo disabled and no countdown to lose it to");
+  const restoring = toast.port.notice;
+  assert.deepEqual(
+    { message: restoring?.message, level: restoring?.level, label: restoring?.action?.label, disabled: restoring?.action?.disabled, timeoutMs: restoring?.timeoutMs },
+    { message: "Archived “Plan”.", level: "info", label: "Restoring…", disabled: true, timeoutMs: undefined },
+  );
+
+  fake.renames[0]!.answer(session("a"));
+  await restore;
+  assert.deepEqual(toast.dismissed(), [{ showed: false, id: archive.id, keepPending: true }], "only the archive it showed closes, so a waited notice comes after the report");
+  assert.deepEqual(toast.lastShown().options, { kind: "action", level: "success", message: "Session restored." });
+  assert.equal(toast.shown().length, 2, "the progress state was a rewrite, not a second notice");
+  assert.equal(calls.refreshes, 1, "the restored session is read back into the list");
+});
+
+test("a refused Restore keeps the error and an enabled Restore in its notice", async () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const archive = toast.lastShown();
+  const restore = sessions.restoreArchivedSession();
+  fake.renames[0]!.answer(new Error("The registry is read-only right now."));
+  await restore;
+  assert.deepEqual(toast.updated().at(-1)?.id, archive.id, "the failure is written into the archive's own notice");
+  const failed = toast.port.notice;
+  assert.deepEqual(
+    { level: failed?.level, message: failed?.message, timeoutMs: failed?.timeoutMs, label: failed?.action?.label, disabled: failed?.action?.disabled, dismissLabel: failed?.dismissLabel },
+    { level: "error", message: "The registry is read-only right now.", timeoutMs: undefined, label: "Restore", disabled: undefined, dismissLabel: "Dismiss archive notification" },
+  );
+  assert.deepEqual(toast.dismissed(), [], "a failure keeps its own notice up for the retry");
+  assert.equal(toast.port.notice?.action?.onSelect, sessions.restoreArchivedSession, "the retry is the same undo");
+  assert.equal(toast.shown().length, 1, "a failure never shows a second notice");
+});
+
+test("a Retry after a refused Restore says what the notice is about, not the failure it is retrying", async () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const restore = sessions.restoreArchivedSession();
+  fake.renames[0]!.answer(new Error("The registry is read-only right now."));
+  await restore;
+  assert.equal(toast.port.notice?.message, "The registry is read-only right now.", "the failure is on screen, with its Restore");
+
+  // The notice's own undo again: the in-progress state returns to the archived wording instead of leaving the error text
+  // under a disabled button, which said the request had failed while it was running.
+  const retry = sessions.restoreArchivedSession();
+  const restoring = toast.port.notice;
+  assert.deepEqual(
+    { level: restoring?.level, message: restoring?.message, timeoutMs: restoring?.timeoutMs, label: restoring?.action?.label, disabled: restoring?.action?.disabled },
+    { level: "info", message: "Archived “Plan”.", timeoutMs: undefined, label: "Restoring…", disabled: true },
+    "the retry says what the notice is about, not the failure it is retrying",
+  );
+  assert.equal(restoring?.action?.onSelect, sessions.restoreArchivedSession, "and its undo is still the same one");
+  fake.renames[1]!.answer(session("a"));
+  await retry;
+  assert.equal(toast.port.notice?.message, "Session restored.", "the retry's own answer replaces it");
+});
+
+test("a Restore that answers for an archive another one replaced reports the restore and closes only its own notice", async () => {
+  const { sessions, calls, toast } = controller();
+  sessions.showArchived(session("a", { title: "First" }));
+  const first = sessions.restoreArchivedSession();
+  // Another archive takes the notice while the first request is still in flight.
+  sessions.showArchived(session("b", { title: "Second" }));
+  const other = toast.lastShown();
+  const beforeSuccess = toast.dismissed().length;
+  fake.renames[0]!.answer(session("a"));
+  await first;
+  assert.deepEqual(toast.dismissed(), toast.dismissed().slice(0, beforeSuccess), "the other archive's undo is never closed by a late answer");
+  assert.equal(toast.port.notice?.id, other.id, "and it stays on screen");
+  assert.deepEqual(toast.lastShown().options, { kind: "action", level: "success", message: "Session restored." }, "the restore is still reported");
+  assert.equal(calls.refreshes, 1, "and the registry is read back");
+
+  const second = sessions.restoreArchivedSession();
+  sessions.showArchived(session("c", { title: "Third" }));
+  const third = toast.lastShown();
+  const shownBefore = toast.shown().length;
+  fake.renames[1]!.answer(new Error("Too late."));
+  await second;
+  assert.equal(toast.shown().length, shownBefore, "a failure for an archive that is gone shows nothing");
+  assert.equal(toast.port.notice?.id, third.id, "another archive's failure never replaces the archive on screen");
+});
+
+test("a dismissed archive's late Restore answer neither re-shows the failure nor closes another notice", async () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const archive = toast.lastShown();
+  const restore = sessions.restoreArchivedSession();
+  // The operator closes the notice while the request runs: nothing about it comes back.
+  toast.port.dismiss(archive.id);
+  const shownBefore = toast.shown().length;
+  fake.renames[0]!.answer(new Error("The registry is read-only right now."));
+  await restore;
+  assert.equal(toast.shown().length, shownBefore, "a failure never re-shows a notice the operator dismissed");
+  assert.equal(toast.port.notice, undefined);
+});
+
+test("restoring from the Sessions page closes the archive notice first, so the report is what the operator reads", () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const archive = toast.lastShown();
+  sessions.notify("Moved repo.");
+  sessions.dismissArchivedSession("a");
+  assert.deepEqual(toast.dismissed(), [{ showed: false, id: archive.id, keepPending: true }], "the archive closes and the notice that waited stays behind it");
+
+  sessions.showArchived(session("b", { title: "Other" }));
+  const other = toast.lastShown();
+  sessions.dismissArchivedSession("a");
+  assert.equal(toast.port.notice?.id, other.id, "another session's archive is left alone");
+});
+
+test("a worktree removal reports even while its progress notice waits behind an archive", async () => {
+  fake.inventory = { worktrees: [{ path: "/wt/only", branch: "only", sessions: [{ id: "parent" }] }] } as unknown as WorktreeInventory;
+  const { sessions, toast } = controller();
+  sessions.receive(1, [group(session("parent"), session("other"))]);
+  sessions.selectSessions(["parent"], true);
+  // The archive's undo holds the corner while the delete runs: its progress notice waits behind it.
+  sessions.showArchived(session("archived", { title: "Plan" }));
+  const archive = toast.lastShown();
+  // What the slot holds while the removal is still running, read from inside the request itself.
+  let progress: number | undefined;
+  let waiting = false;
+  fake.duringRemoval = () => {
+    progress = toast.lastShown().id;
+    waiting = toast.port.has(progress);
+  };
+
+  await sessions.deleteSelected(["parent"], true);
+  assert.equal(toast.shown().at(-2)?.message, "Deleted 1 session. Removing 1 worktree…");
+  assert.ok(progress, "the progress notice was shown before the removal answered");
+  assert.equal(waiting, true, "and it waits behind the archive instead of being dropped");
+  assert.equal(toast.port.notice?.id, archive.id, "the archive kept the corner meanwhile");
+
+  assert.deepEqual(toast.shown().at(-1)?.message, "Deleted 1 session. Removed 1 worktree.", "the report is posted after the removal");
+  toast.port.dismiss(archive.id);
+  assert.equal(toast.port.notice?.message, "Deleted 1 session. Removed 1 worktree.", "the report replaces the progress notice and shows once the archive closes");
 });
 
 test("the worktree inventory polls every 1.5 s while its facts are pending and the page shows, until stopped", async () => {
@@ -317,7 +586,7 @@ test("deleting selected sessions removes their trees and the worktrees only they
     { path: "/wt/only", branch: "only", sessions: [{ id: "parent" }, { id: "child" }] },
     { path: "/wt/shared", branch: "shared", sessions: [{ id: "parent" }, { id: "other" }] },
   ] } as unknown as WorktreeInventory;
-  const { sessions, calls } = controller();
+  const { sessions, calls, toast } = controller();
   sessions.receive(1, [group(session("parent"), child, session("other"))]);
   sessions.selectSessions(["parent", "other"], true);
   sessions.selectSessions(["other"], false);
@@ -329,7 +598,7 @@ test("deleting selected sessions removes their trees and the worktrees only they
   assert.deepEqual(fake.removed, [["/wt/only"]]);
   assert.equal(sessions.pageSelected.size, 0);
   assert.equal(sessions.deleting, false);
-  assert.deepEqual(sessions.actionToast, { message: "Deleted 1 session. Removed 1 worktree.", failed: false });
+  assert.deepEqual(toast.lastShown().options, { kind: "action", level: "success", message: "Deleted 1 session. Removed 1 worktree." });
 });
 
 test("an unreachable gateway lists the saved conversations instead of an error", async () => {
@@ -499,4 +768,56 @@ test("a saved list that arrives after the live one never replaces it", async () 
   await settle();
   assert.ok(sessions.listed("live"));
   assert.equal(sessions.listed("saved"), undefined);
+});
+
+test("the real surface keeps this controller's archive, its progress and its report in the one slot", async () => {
+  // The fake port models the slot for every test above; this one runs the controller on the surface the product ships,
+  // where the notice that waits behind an archive is what the report has to replace.
+  fake.inventory = { worktrees: [{ path: "/wt/only", branch: "only", sessions: [{ id: "parent" }] }] } as unknown as WorktreeInventory;
+  const surface = new ToastSurface(host);
+  const sessions = new SessionsController(host, {
+    presented: () => false,
+    listReceived: () => {},
+    listSettled: () => {},
+    statusesApplied: () => {},
+    statusApplied: () => {},
+    reportError: () => {},
+    refreshSessions: async () => {},
+    sessionsDeleted: () => {},
+    worktreesShown: () => true,
+    toast: surface,
+  });
+  sessions.receive(1, [group(session("parent", { title: "Parent" }))]);
+  sessions.showArchived(session("archived", { title: "Plan" }));
+  const archive = surface.notice!.id;
+  // The id the controller showed the progress under: read from the real call, not assumed.
+  let progress = 0;
+  const notify = sessions.notify.bind(sessions);
+  sessions.notify = (message, failed) => {
+    const id = notify(message, failed);
+    if (message.endsWith("…")) progress = id;
+    return id;
+  };
+
+  // Read while the removal is still running: the progress notice is in the surface then, and the report replaces it.
+  let waiting = false;
+  fake.duringRemoval = () => { waiting = surface.has(progress); };
+  await sessions.deleteSelected(["parent"], true);
+  assert.equal(waiting, true, "the progress notice waits behind the archive");
+  assert.equal(surface.notice?.id, archive, "the archive with its Restore keeps the corner");
+  assert.equal(surface.has(progress), false, "the report replaced the progress notice it replaced");
+
+  surface.dismiss(archive);
+  assert.equal(surface.notice?.message, "Deleted 1 session. Removed 1 worktree.", "the report is what the operator reads once the archive closes");
+  assert.equal(surface.has(progress), false, "the progress notice is gone rather than left to stick");
+
+  // A restore rewrites its own archive notice in place and closes only that one, so nothing is shown twice.
+  sessions.showArchived(session("b", { title: "Second" }));
+  const second = surface.notice!.id;
+  const restore = sessions.restoreArchivedSession();
+  assert.equal(surface.notice?.id, second, "the in-progress state is the same notice");
+  assert.equal(surface.notice?.action?.label, "Restoring…");
+  fake.renames[0]!.answer(session("b"));
+  await restore;
+  assert.equal(surface.notice?.message, "Session restored.", "the report follows the archive it replaced");
 });

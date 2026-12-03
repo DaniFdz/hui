@@ -4,7 +4,8 @@
  * the stream. It also owns the sidebar's Agents | Bots choice, the bot panel's state with the browser-remembered open
  * state and width, which of a bot's started sessions the roster and the panel list in place, the Settings page's saves,
  * and the roster's actions: creating a bot, hiding, archiving (with its
- * confirmation and its Restore toast), restoring and deleting one, and whether GPT-Live calls can run. A top-level app
+ * confirmation and its Restore notice, shown through the page's toast seam), restoring and deleting one, and whether
+ * GPT-Live calls can run. A top-level app
  * only: an embedded pane never reads bots.
  */
 import type { ReactiveController, ReactiveControllerHost } from "lit";
@@ -18,6 +19,7 @@ import type { NavigationTarget } from "../lib/navigation.ts";
 import { applyBotsUpdate, botChangePatch, botSettingChange, isNewBotsFrame, upsertBot, type BotView } from "../lib/bots/bots.ts";
 import { archivedBotCount, hiddenBotCount, readBotPanel, readSidebarTab, writeBotPanel, writeSidebarTab, type BotPanelState, type BotPanelView, type SidebarTab } from "../lib/bots/roster.ts";
 import { NO_BOT_SETTINGS_SAVES, type BotSettingKey, type BotSettingsProps, type BotSettingsSaves, type BotSettingValue } from "../views/bot-settings.ts";
+import type { ToastLevel, ToastOptions, ToastPort } from "../components/ui-sdk/toast.ts";
 import type { SettingsController } from "./settings-controller.ts";
 
 type BotsHost = ReactiveControllerHost & { embeddedPane: boolean; renderRoot: ParentNode };
@@ -34,9 +36,13 @@ type BotsDeps = {
   shownBotId: () => string;
   refreshSessions: () => void;
   workers: () => readonly WorkerView[];
+  /** The page's one notice: this controller draws none of its own. */
+  toast: ToastPort;
 };
 
-type BotArchiveToast = { bot: BotView; restoring: boolean; error?: string };
+/** An archived bot's undo waits this long untouched, and the whole time again once a pointer or focus leaves it. */
+const ARCHIVE_TOAST_MS = 15_000;
+const DISMISS_ARCHIVE = "Dismiss archive notification";
 
 /** A bot's Settings page: a row's saves or refusals without that row's. */
 function withoutSetting<Value>(record: Partial<Record<BotSettingKey, Value>>, key: BotSettingKey): Partial<Record<BotSettingKey, Value>> {
@@ -86,8 +92,9 @@ export class BotsController implements ReactiveController {
   deleting: BotView | undefined;
   deletePending = false;
   deleteError = "";
-  archiveToast: BotArchiveToast | undefined;
-  #archiveToastTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The archived bot whose notice is on screen, with the id it was shown under: a restore only acts on this one and
+   * only updates or dismisses this id, so a newer notice is never mistaken for it. */
+  #archived: { botId: string; name: string; toastId: number } | undefined;
   /** The ChatGPT login GPT-Live calls use (`/__hui/calls`), read on a bot's page. */
   callsStatus: CallsStatus | undefined;
   #callsStatusLoading: Promise<void> | undefined;
@@ -106,7 +113,6 @@ export class BotsController implements ReactiveController {
   }
 
   hostDisconnected(): void {
-    if (this.#archiveToastTimer) clearTimeout(this.#archiveToastTimer);
     this.#streamStop?.();
     this.#streamStop = undefined;
     this.streamLive = false;
@@ -126,7 +132,7 @@ export class BotsController implements ReactiveController {
   }
 
   #set(next: Partial<Pick<BotsController, "list" | "loading" | "loaded" | "error" | "showHidden" | "showArchived" | "pendingId" | "creating"
-    | "archiving" | "archivePending" | "archiveError" | "deleting" | "deletePending" | "deleteError" | "archiveToast">>): void {
+    | "archiving" | "archivePending" | "archiveError" | "deleting" | "deletePending" | "deleteError">>): void {
     Object.assign(this, next);
     if (next.list) this.#pruneExpanded(next.list);
     this.#host.requestUpdate();
@@ -456,9 +462,9 @@ export class BotsController implements ReactiveController {
       .then((archived) => {
         this.closeArchive();
         this.adopt(upsertBot(this.list, archived));
-        this.#deps.notify("");
-        this.#set({ archiveToast: { bot: archived, restoring: false } });
-        this.scheduleToast();
+        // An outcome the operator just triggered stays on screen and waits behind the archive: archiving is not a
+        // reason to clear it.
+        this.#showArchived(archived, { level: "info", action: { label: "Restore", onSelect: this.restoreFromToast }, timeoutMs: ARCHIVE_TOAST_MS });
         if (this.#deps.shownBotId() === bot.id) this.#deps.navigate({ kind: "home" }, true);
         void this.refresh();
         this.#deps.refreshSessions();
@@ -493,7 +499,8 @@ export class BotsController implements ReactiveController {
         this.closeDelete();
         this.adopt(this.list.filter((each) => each.id !== bot.id));
         if (!archivedBotCount(this.list)) this.#set({ showArchived: false });
-        if (this.archiveToast?.bot.id === bot.id) this.dismissToast();
+        // A notice that waited behind the archive is the operator's, not this controller's to drop.
+        if (this.#archived?.botId === bot.id) this.#dismissArchived({ keepPending: true });
         this.#deps.notify(`Deleted ${bot.name}.`);
         // Its chat is gone: the open bot view goes with it, as after archiving.
         if (this.#deps.shownBotId() === bot.id) this.#deps.navigate({ kind: "home" }, true);
@@ -517,7 +524,8 @@ export class BotsController implements ReactiveController {
         this.adopt(upsertBot(this.list, restored));
         // With nothing archived any more, the next archived bot starts out of sight again.
         if (!archivedBotCount(this.list)) this.#set({ showArchived: false });
-        if (this.archiveToast?.bot.id === restored.id) this.dismissToast();
+        // A notice that waited behind the archive is the operator's, not this controller's to drop.
+        if (this.#archived?.botId === restored.id) this.#dismissArchived({ keepPending: true });
         this.#deps.notify(`Restored ${restored.name}. Its routines stay paused until you turn them on.`);
         void this.refresh();
       })
@@ -529,43 +537,70 @@ export class BotsController implements ReactiveController {
       });
   };
 
-  pauseToast = () => {
-    if (this.#archiveToastTimer) clearTimeout(this.#archiveToastTimer);
-    this.#archiveToastTimer = undefined;
-  };
-
-  dismissToast = () => {
-    this.pauseToast();
-    this.#set({ archiveToast: undefined });
-  };
-
-  /** Same lifetime as the session archive toast: 15 s without hover or focus. */
-  scheduleToast = () => {
-    this.pauseToast();
-    if (!this.archiveToast || this.archiveToast.restoring || this.archiveToast.error) return;
-    const element = this.#host.renderRoot.querySelector(".bot-archive-toast");
-    if (element?.matches(":hover") || element?.contains(document.activeElement)) return;
-    this.#archiveToastTimer = setTimeout(this.dismissToast, 15_000);
-  };
-
   restoreFromToast = async () => {
-    const toast = this.archiveToast;
-    if (!toast || toast.restoring || this.pendingId) return;
-    this.pauseToast();
-    this.#set({ archiveToast: { bot: toast.bot, restoring: true }, pendingId: toast.bot.id });
+    const archived = this.#archived;
+    if (!archived || this.pendingId) return;
+    const { botId, toastId } = archived;
+    this.#set({ pendingId: botId });
+    // The notice stays in place while the request runs: the same archive, its undo disabled and no countdown to lose it
+    // to. Its wording is built the way the archive built it, so a retry after a refusal never leaves the error text in
+    // the notice.
+    this.#deps.toast.update(toastId, {
+      ...this.#archiveOptions({ id: botId, name: archived.name }, { level: "info", action: { label: "Restoring…", disabled: true, onSelect: this.restoreFromToast } }),
+      timeoutMs: undefined,
+    });
     try {
-      const restored = await restoreBot(toast.bot.id);
+      const restored = await restoreBot(botId);
       this.adopt(upsertBot(this.list, restored));
-      if (this.archiveToast?.bot.id === toast.bot.id) this.dismissToast();
+      // Only this bot's own archive closes: another bot archived meanwhile keeps its undo, and the report waits behind
+      // it instead of pushing it out of the slot.
+      if (this.#archived?.toastId === toastId) this.#dismissArchived({ keepPending: true });
       this.#deps.notify(`Restored ${restored.name}. Its routines stay paused until you turn them on.`);
       void this.refresh();
       this.#deps.refreshSessions();
     } catch (error) {
-      if (this.archiveToast?.bot.id === toast.bot.id) {
-        this.#set({ archiveToast: { bot: toast.bot, restoring: false, error: error instanceof Error ? error.message : "Could not restore that bot." } });
-      }
+      // The failure belongs to the notice that asked for the restore: a notice that is gone (dismissed, or replaced by
+      // another archive) is not brought back by a late answer.
+      this.#deps.toast.update(toastId, {
+        level: "error",
+        message: error instanceof Error ? error.message : "Could not restore that bot.",
+        timeoutMs: undefined,
+        action: { label: "Restore", onSelect: this.restoreFromToast },
+      });
     } finally {
       this.#set({ pendingId: "" });
     }
   };
+
+  /** Shows an archived bot's notice and remembers it; the notice and the bot it is about are one. */
+  #showArchived(bot: { id: string; name: string }, notice: { level: ToastLevel; message?: string; action: NonNullable<ToastOptions["action"]>; timeoutMs?: number }): void {
+    const toastId = this.#deps.toast.show({
+      ...this.#archiveOptions(bot, notice),
+      // Dismissed, timed out or replaced by another archive: this controller keeps no record of a notice that is gone.
+      onClose: (closed) => {
+        if (this.#archived?.toastId === closed) this.#archived = undefined;
+      },
+    });
+    this.#archived = { botId: bot.id, name: bot.name, toastId };
+  }
+
+  /** Every state of an archived bot's notice, so showing one and rewriting it cannot drift apart. */
+  #archiveOptions(bot: { id: string; name: string }, notice: { level: ToastLevel; message?: string; action: NonNullable<ToastOptions["action"]>; timeoutMs?: number }): ToastOptions {
+    return {
+      level: notice.level,
+      message: notice.message ?? `Archived “${bot.name}”. Its chat and memory are kept.`,
+      action: notice.action,
+      ...(notice.timeoutMs === undefined ? {} : { timeoutMs: notice.timeoutMs }),
+      kind: "archive",
+      dismissLabel: DISMISS_ARCHIVE,
+    };
+  }
+
+  /** Closes the archive notice this controller showed, and lets anything that waited behind it show. */
+  #dismissArchived(options: { keepPending?: boolean } = {}): void {
+    const archived = this.#archived;
+    if (!archived) return;
+    this.#archived = undefined;
+    this.#deps.toast.dismiss(archived.toastId, options);
+  }
 }

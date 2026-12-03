@@ -1043,6 +1043,9 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 }
 .action-toast[data-level="error"] .app-toast__icon { color: var(--danger); }
 .action-toast .app-toast__dismiss svg { width: 16px; height: 16px; }
+/* The archive notice's dismiss is a flat × of its own, so only its triangle takes the level's colour. */
+.session-archive-toast[data-level="warning"] .app-toast__icon { color: var(--warn); }
+.session-archive-toast[data-level="error"] .app-toast__icon { color: var(--danger); }
 
 /* Suggested task card (OpenClaw task-suggestion port). HUI adds a secondary
    Jira action beside the primary start action instead of a split button.

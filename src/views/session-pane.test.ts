@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { SessionView } from "../api/sessions.ts";
+import type { ToastOptions, ToastPort } from "../components/ui-sdk/toast.ts";
 import { renderSessionPane, type SessionPaneProps } from "./session-pane.ts";
+
+/** The shell's port as a pane sees it: the pane draws nothing, so only the calls and the notice on screen are read. */
+const shellToast: ToastPort & { shown: ToastOptions[] } = {
+  shown: [],
+  show(options) { shellToast.shown.push(options); return shellToast.shown.length; },
+  update: () => false,
+  dismiss: () => {},
+  has: () => false,
+  notice: undefined,
+};
 
 function bindings(props: SessionPaneProps): Map<string, unknown> {
   const { strings, values } = renderSessionPane(props) as unknown as { strings: readonly string[]; values: unknown[] };
@@ -16,6 +27,7 @@ function props(overrides: Partial<SessionPaneProps> = {}): SessionPaneProps {
     session: undefined, listed: undefined, groups: undefined, mobileNav: false, bots: [],
     onClose: noop, onBrowser: noop, onNavigate: noop,
     onRegistryChange: async () => {}, onUpdate: () => false, onDraftChange: noop, onOpenBot: noop,
+    toast: shellToast,
     ...overrides,
   };
 }
@@ -45,4 +57,10 @@ test("embedded chat panes report draft presence to the shell that owns the sideb
   const report = bindings(props({ onDraftChange })).get(".onPaneDraftChange") as SessionPaneProps["onDraftChange"];
   report("s1", true);
   assert.deepEqual(reported, ["s1:true"]);
+});
+
+test("a pane posts its notices to the shell's slot instead of drawing one of its own", () => {
+  // A pane has no surface to show through: it is handed the shell's port, so its chat note, its archive and an
+  // action's outcome wait in the same one slot the shell's own notices do.
+  assert.equal(bindings(props({ toast: shellToast })).get(".paneToast"), shellToast);
 });

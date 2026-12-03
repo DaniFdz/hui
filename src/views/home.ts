@@ -367,11 +367,12 @@ export type HomeProps = {
   /** Files picked but not yet sent. */
   attachments: readonly Attachment[];
   launching: boolean;
+  /** The launch form's own feedback, drawn beside the form that started the session (`renderLaunchFeedback`): a chat
+   * notice reaches the page through the shell's toast instead, never here. */
   note: string;
   noteLevel: NoteLevel;
   /** The chat draws the inline side chat rail: it has no Work pane to put the Side chat view in (a bot's chat). */
   sideChatRail?: boolean;
-  onDismissNote: () => void;
   /** The composer status line under the editor: why the stream stopped, when it is not simply reconnecting. */
   connectionNote: string;
   savedCopy?: { savedAt: number; truncated: boolean };
@@ -529,21 +530,10 @@ function sessionControlId(props: HomeProps, suffix: string): string {
   return `${suffix}-${props.controlScope ? `${props.controlScope}-` : ""}${owner}`;
 }
 
-/** Every chat notification, runtime notices included, uses the shell toast in
- * the trailing top corner. Info toasts carry no icon, as upstream's do. */
-function renderNote(props: HomeProps) {
-  if (!props.note) {
-    return nothing;
-  }
-  return html`<div class="app-toast chat-operation-toast" data-level=${props.noteLevel} role=${noteAnnouncement(props.noteLevel)} aria-atomic="true">
-    ${props.noteLevel === "info" ? nothing : html`<span class="app-toast__icon" aria-hidden="true">${icons.alertTriangle}</span>`}
-    <span class="app-toast__message">${props.note}</span>
-    <button type="button" class="app-toast__dismiss" aria-label="Dismiss notification" @click=${props.onDismissNote}>${icons.close}</button>
-  </div>`;
-}
-
-/* ── new session ─────────────────────────────────────────────────────────── */
-
+/**
+ * The New Session page's own launch feedback: why a session could not start, in the page that started it. Every chat
+ * notice is the shell's toast (`components/ui-sdk/toast.ts`) and is drawn once for the page, never here.
+ */
 function renderLaunchFeedback(props: HomeProps) {
   if (!props.note) return nothing;
   const failed = props.noteLevel === "error";
@@ -2673,7 +2663,6 @@ function renderTranscript(props: HomeProps, session: SessionView) {
             <div class="chat-main">
               <div class="chat-main__conversation-column">
                 ${props.powerNotice ? renderPowerNotice({ ...props.powerNotice, inert: false }) : nothing}
-                ${renderNote(props)}
                 ${props.offlineSupported === false ? html`<p class="transcript__note" role="status">Offline reload needs HTTPS or localhost.</p>` : nothing}
                 ${session.status === "error" && !props.worktreeError
                   ? html`<div class="chat-error" role="alert"><div class="chat-error__content">The runtime could not start.</div><button type="button" class="btn btn--sm retry-session" @click=${props.onRetry}>Retry session</button></div>`

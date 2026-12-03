@@ -1,13 +1,14 @@
 /**
  * One chat pane of the split workspace: an embedded `<hui-app>` bound to its pane's session, presentation and the
- * shell callbacks it reports to (close, Work views, navigation, the session registry and drafts). Terminals and
- * the browser view live in the Work pane.
+ * shell callbacks it reports to (close, Work views, navigation, the session registry, drafts and the shell's one notice
+ * slot). Terminals and the browser view live in the Work pane.
  */
 import { html, type TemplateResult } from "lit";
 import type { Attachment, SessionGroup, SessionView } from "../api/sessions.ts";
 import type { BotView } from "../lib/bots/bots.ts";
 import type { SessionPane } from "../lib/session/multiplexer.ts";
 import type { PanePresentation } from "../components/session-multiplexer.ts";
+import type { ToastPort } from "../components/ui-sdk/toast.ts";
 import type { PowerNoticeProps } from "./power-notice.ts";
 
 export type SessionPaneProps = {
@@ -21,6 +22,8 @@ export type SessionPaneProps = {
   panelPicker?: TemplateResult;
   /** The sleep-prevention notice, handed to the one split pane the shell lets draw it. */
   powerNotice?: PowerNoticeProps;
+  /** The shell's notice port: the pane posts its notes to the one visible slot the shell draws, never its own. */
+  toast: ToastPort;
   bots: readonly BotView[];
   onClose: (() => void) | undefined;
   onBrowser: () => void;
@@ -48,6 +51,7 @@ export const renderSessionPane = (props: SessionPaneProps) => html`
       .paneMobileNav=${props.mobileNav}
       .panePanelPicker=${props.panelPicker}
       .panePowerNotice=${panePowerNotice(props)}
+      .paneToast=${props.toast}
       .onPaneClose=${props.onClose}
       .onPaneBrowser=${props.onBrowser}
       .onPaneNavigate=${props.onNavigate}

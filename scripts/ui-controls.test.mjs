@@ -11,9 +11,11 @@
  *
  * It also keeps each surface the library draws in one seam: an overlay, a tab strip, the sidebar tree, the command
  * palette, the composer menus' listbox and the split divider are drawn by `src/components/ui-sdk/` and by the surface
- * that owns them, never hand-rolled beside them. The two primitives HUI retired last — the switch and the progress
- * bar — are HUI-owned: a page draws `<hui-switch>` or `<hui-progress>`, each wrapper paints HUI's own control first
- * and upgrades in place to the library's, and the Web Awesome tags they replaced are drawn nowhere.
+ * that owns them, never hand-rolled beside them. The shell's toast is the same kind of seam, for a reason of its own:
+ * the library's toaster stacks three notices in a region and announces none of them, so HUI keeps its one announced
+ * notice in `toast.ts`. The two primitives HUI retired last — the switch and the progress bar — are HUI-owned:
+ * a page draws `<hui-switch>` or `<hui-progress>`, each wrapper paints HUI's own control first and upgrades in place to
+ * the library's, and the Web Awesome tags they replaced are drawn nowhere.
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -795,4 +797,146 @@ test("the switch and the progress bar are HUI's own, and no page draws a primiti
   for (const [file, tag] of [["src/views/settings-toggle.ts", "hui-switch"], ["src/views/home.ts", "hui-progress"]]) {
     assert.equal(drawsTag(withoutComments(read(file)), tag), true, `${file} draws <${tag}>`);
   }
+});
+
+/**
+ * The shell's notice (`src/components/ui-sdk/toast.ts`) is the last seam, and the one that is HUI's by decision rather
+ * than by floor: `@ui-sdk/web`'s `createToaster` stacks up to three notices in a `role=region` and gives the message
+ * neither `role=status`/`alert` nor `aria-atomic`, which is exactly what HUI's single notice has to say. So the seam
+ * draws the box and the rule is a ban: the name of the app-toast box appears in its source and nowhere else. The scan is
+ * on the literal string, not on a quoted class attribute, so `class='app-toast'`, `class=app-toast`, a constant and a
+ * `classList.add("app-toast")` are the same second toast. The seam's own announcement is pinned here too — the message
+ * carries its level's role and `aria-atomic`, and only a warning or an error shows the triangle — so a page that grows a
+ * second toast fails by name instead of quietly keeping one.
+ *
+ * One element owns the slot as well: `ToastSurface` is constructed once, in `src/hui-app.ts`, and a pane posts its
+ * notices to the shell's port instead of making a box of its own.
+ */
+const TOAST_SEAM = "src/components/ui-sdk/toast.ts";
+/** The one file that names the box, and why the library's toaster is not what draws it. */
+const TOAST_BY_DECISION = [
+  {
+    file: TOAST_SEAM,
+    why: "P6d: @ui-sdk/web's createToaster stacks up to three toasts in a role=region and gives the message no role=status/alert or aria-atomic, so HUI's single announced notice stays in the seam",
+  },
+];
+/** The one app that owns the visible slot: the shell constructs the surface every pane and the shell itself post to. */
+const TOAST_OWNER = "src/hui-app.ts";
+/**
+ * Whether a module names the toast box anywhere in its code: any `class="app-toast"`, `class='app-toast'`,
+ * `class=app-toast`, a constant holding it, a `className` or a `classList.add`. Comments are stripped before the scan, so
+ * a file that only mentions the box in prose never satisfies it, and the test files are not product sources.
+ */
+const namesToastBox = (source) => withoutComments(source).includes("app-toast");
+/**
+ * The opening tags a module draws for an element, from `<tag` through the `>` that ends it. A tag's bindings hold `${…}`
+ * expressions of their own — a callback's `=>` is not the tag's end — so braces are balanced while scanning.
+ */
+function openingTags(source, tag) {
+  const code = withoutComments(source);
+  const openings = [];
+  for (const match of code.matchAll(new RegExp(`<${tag}\\b`, "gu"))) {
+    let depth = 0;
+    let i = match.index + match[0].length;
+    for (; i < code.length; i += 1) {
+      const char = code[i];
+      if (depth > 0) {
+        if (char === "{") depth += 1;
+        else if (char === "}") depth -= 1;
+      } else if (code.startsWith("${", i)) {
+        depth = 1;
+        i += 1;
+      } else if (char === ">") {
+        break;
+      }
+    }
+    openings.push(code.slice(match.index, i + 1));
+  }
+  return openings;
+}
+/** Whether an `<hui-app>` opening tag hands its pane the shell's port, which is the only slot its notices may reach. */
+const bindsShellToast = (tag) => /\.paneToast\s*=\s*\$\{/u.test(tag);
+/** The forms a second toast could be written in: each one has to be caught by `namesToastBox`. */
+const TOAST_BOX_FORMS = [
+  `<div class="app-toast">`,
+  `<div class='app-toast chat-operation-toast'>`,
+  `<div class=app-toast>`,
+  `const BOX = "app-toast";`,
+  `element.className = "app-toast";`,
+  `element.classList.add("app-toast");`,
+  `element.setAttribute("class", "app-toast");`,
+];
+
+test("one seam draws the shell's toast, and no page names an app-toast of its own", () => {
+  const drawing = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => namesToastBox(source))
+    .map(({ name }) => name)
+    .sort();
+  assert.deepEqual(
+    drawing,
+    TOAST_BY_DECISION.map((decision) => decision.file).sort(),
+    "draw the shell's notice with renderToast (src/components/ui-sdk/toast.ts), or name the file in TOAST_BY_DECISION with why it draws its own",
+  );
+
+  // The scan is only as good as what it catches: every way of naming the box in code is a violation by itself, and prose
+  // (a comment) is not.
+  for (const form of TOAST_BOX_FORMS) assert.equal(namesToastBox(form), true, `the toast scan catches ${form}`);
+  assert.equal(namesToastBox(`const other = "panel";`), false, "a name that is not the toast is not a violation");
+  assert.equal(namesToastBox(`// the app-toast box lives in the seam\nconst x = 1;`), false, "a comment never draws a box");
+});
+
+test("one app owns the visible slot, and every embedded app it draws is handed that port", () => {
+  const constructors = /\bnew\s+ToastSurface\s*\(/gu;
+  const owners = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => new RegExp(constructors.source, "u").test(withoutComments(source)))
+    .map(({ name }) => name)
+    .sort();
+  assert.deepEqual(owners, [TOAST_OWNER], "a pane posts its notices to the shell's port; it never makes a second surface");
+  const owner = SOURCES.find(({ name }) => name === TOAST_OWNER);
+  assert.ok(owner, `${TOAST_OWNER} is a product source`);
+  assert.equal([...withoutComments(owner.source).matchAll(constructors)].length, 1, `${TOAST_OWNER} makes exactly one surface, created lazily`);
+
+  // Every <hui-app> a page draws is an embedded pane, and its own box would sit beside the shell's: the tag that draws it
+  // has to bind the shell's port, so the scan reads the binding out of each tag instead of trusting the file's prose.
+  const drawing = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .flatMap(({ name, source }) => openingTags(source, "hui-app").map((tag) => ({ name, tag })));
+  assert.deepEqual(
+    drawing.map(({ name }) => name).sort(),
+    ["src/hui-app.ts", "src/views/session-pane.ts"],
+    "the split pane and the bot workspace draw embedded apps",
+  );
+  assert.deepEqual(
+    drawing.filter(({ tag }) => !bindsShellToast(tag)).map(({ name }) => name),
+    [],
+    "every <hui-app> binds .paneToast=${…}: the shell's one port, never a slot of its own",
+  );
+  // The scan is only as good as what it catches.
+  assert.equal(bindsShellToast("<hui-app embedded-pane .paneId=${pane.id}>"), false, "an embedded app without its port fails the scan");
+  assert.equal(bindsShellToast("<hui-app\n  .paneId=${pane.id}\n  .paneToast=${props.toast}\n>"), true, "and the binding is read from the tag itself");
+});
+
+test("the toast seam draws the announcement the library's toaster would drop, and only a warning or an error marks it", () => {
+  assert.ok(existsSync(new URL(TOAST_SEAM, root)), `${TOAST_SEAM} draws the shell's notice`);
+  const source = withoutComments(read(TOAST_SEAM));
+  assert.equal(namesToastBox(source), true, `${TOAST_SEAM} draws the app-toast box`);
+  assert.match(source, /aria-atomic="true"/u, "the message is announced as one whole");
+  assert.match(source, /role=\$\{toastRole\(/u, "the message carries the role its level decides");
+  // The triangle is the seam's decision, not the box's: info and success are words alone.
+  const icon = source.match(/export function toastIcon\([^)]*\)[^{]*\{([^}]*)\}/u)?.[1] ?? "";
+  assert.ok(icon, `${TOAST_SEAM} decides which levels carry the triangle in toastIcon`);
+  assert.match(icon, /"warning"/u, "a warning carries the triangle");
+  assert.match(icon, /"error"/u, "an error carries the triangle");
+  assert.doesNotMatch(icon, /"info"|"success"/u, "info and success never carry the triangle");
+
+  for (const decision of TOAST_BY_DECISION) {
+    assert.ok(decision.why.trim().length > 0, decision.file);
+    assert.match(decision.why, /createToaster/u, `${decision.file} names the library entry it does not use`);
+    assert.match(decision.why, /role=region|role="region"/u, `${decision.file} says what the library's stack gives up`);
+    assert.match(decision.why, /aria-atomic/u, `${decision.file} says why the announcement stays here`);
+  }
+  const files = TOAST_BY_DECISION.map((decision) => decision.file);
+  assert.equal(new Set(files).size, files.length, "one entry per file, so a reader sees every exception at once");
 });
