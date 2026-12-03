@@ -49,6 +49,8 @@ export type DictationView = {
   error: string | undefined;
   /** Whether a press starts a dictation now. */
   available: boolean;
+  /** A keyboard toggle started the recording, so only another toggle ends it: letting go of a key is not how it stops. */
+  latched: boolean;
   /** The button can be pressed: it can start one, or stop or cancel the one in progress. */
   enabled: boolean;
   /** Why the button is disabled, when it is. */
@@ -114,6 +116,7 @@ export class DictationController {
       phase: this.#phase,
       error: this.#phase === "error" ? this.#error : undefined,
       available: availability.available,
+      latched: busy && this.#latched,
       enabled: busy || availability.available,
       reason: busy || availability.available ? undefined : availability.reason,
       status: typeof this.#status === "object" ? this.#status : undefined,

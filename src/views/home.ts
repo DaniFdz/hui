@@ -438,6 +438,8 @@ export type HomeProps = {
   onSelectFast: (fast: boolean) => void;
   onSelectAutonomous: (autonomous: boolean) => void;
   onAbort: () => void;
+  /** The composer's microphone, in the chat and on New Session. Absent where nothing can record. */
+  dictation?: DictationProps;
   onContinue: () => void;
   /** Rewind to before a user message, restoring its text and attachments to the composer. */
   onRewind: (target: RewindTarget, text: string, attachments?: readonly (string | TranscriptAttachment)[]) => void;
@@ -851,7 +853,8 @@ function renderLaunchForm(props: HomeProps) {
           ${renderCheckoutPicker(props)}
         </div>
         <div class="agent-chat__composer-shell new-session-page__composer" data-testid="new-session-composer-shell">
-          <div class="agent-chat__input agent-chat__input--mobile-toolbar" data-testid="new-session-composer" @click=${focusComposerFromSurface}>
+          <div class="agent-chat__input agent-chat__input--mobile-toolbar" data-testid="new-session-composer" @click=${focusComposerFromSurface} @keydown=${dictationEscape(props.dictation)}>
+            ${renderDictationStatus(props.dictation)}
             ${renderLocalPathMenu({ ...props.localPathMenu, id: sessionControlId(props, LOCAL_PATH_MENU_ID) })}
             ${renderSlashMenu({ ...props.commandMenu, id: sessionControlId(props, SLASH_MENU_ID), loading: false, error: "", streaming: false,
               commands: props.commandMenu.commands, browseSession: !props.launching && commandQuery?.start === 0,
@@ -891,6 +894,7 @@ function renderLaunchForm(props: HomeProps) {
                   })}
                 </div>
                 <div class="agent-chat__composer-actions">
+                  ${renderDictateButton(props.dictation, props.launching)}
                   <button type="submit" class="chat-send-btn chat-send-btn--send launch__submit" value="session" aria-label="Start session" ?disabled=${props.launching || props.gitCheckoutLoading || !props.draft.trim()}>
                     ${props.launching ? html`<span class="btn__spinner"></span>` : arrowUpIcon}
                   </button>
@@ -1802,6 +1806,128 @@ function renderAttachmentPicker(props: HomeProps, disabled: boolean) {
   </details>`;
 }
 
+/** What a composer's microphone draws and calls: plain state and callbacks, never the controller itself. */
+export type DictationProps = {
+  state: {
+    phase: "idle" | "requesting" | "recording" | "transcribing" | "error";
+    /** The sentence a failure shows; present in the `error` phase. */
+    error: string | undefined;
+    /** A keyboard toggle started the recording, so pressing again ends it. */
+    latched: boolean;
+    /** The button can be pressed: it can start a dictation, or end the one in progress. */
+    enabled: boolean;
+    /** Why the button is disabled, when it is. */
+    reason: string | undefined;
+  };
+  /** The pointer went down on the button. */
+  press: () => void;
+  /** The pointer came up or was cancelled, wherever it is. */
+  release: () => void;
+  /** Space or Enter on the button. */
+  toggle: () => void;
+  /** Escape in the composer: drops the recording and inserts nothing. */
+  cancel: () => void;
+};
+
+/** A pointer or key gesture that already acted, so the click that follows it does not act a second time. */
+const dictateGestures = new WeakMap<object, "pointer" | "key">();
+
+function dictateLabel(phase: DictationProps["state"]["phase"]): string {
+  if (phase === "requesting" || phase === "recording") return "Stop dictation";
+  return phase === "transcribing" ? "Transcribing" : "Dictate";
+}
+
+/** The sentence the composer shows while dictating, or after it failed; empty when there is nothing to say. */
+function dictationStatus(state: DictationProps["state"]): string {
+  switch (state.phase) {
+    case "requesting": return "Opening the microphone…";
+    case "recording": return state.latched ? "Recording… press again to transcribe" : "Recording… release to transcribe";
+    case "transcribing": return "Transcribing…";
+    case "error": return state.error ?? "";
+    default: return "";
+  }
+}
+
+/** The microphone in a composer's action row, drawn the same in the chat and on New Session. Hold it to talk; Space or
+ * Enter starts a recording that the next press ends. A disabled microphone says why in HUI's tooltip on its wrapper,
+ * because a disabled button receives no pointer events. `locked` is a send or a start in flight. */
+export function renderDictateButton(dictation: DictationProps | undefined, locked = false) {
+  if (!dictation) return nothing;
+  const { state } = dictation;
+  const recording = state.phase === "requesting" || state.phase === "recording";
+  const disabled = !state.enabled || state.phase === "transcribing" || (locked && !recording);
+  const reason = state.enabled ? undefined : state.reason;
+  return html`<span class="agent-chat__dictate" data-hui-tooltip=${reason ?? nothing}>
+    <button type="button" class="agent-chat__input-btn agent-chat__input-btn--dictate ${recording ? "agent-chat__input-btn--recording" : ""}"
+      data-testid="dictate-button" data-state=${state.phase} aria-label=${dictateLabel(state.phase)} ?disabled=${disabled}
+      @pointerdown=${(event: PointerEvent) => onDictatePointerDown(dictation, event)}
+      @pointerup=${() => dictation.release()}
+      @pointercancel=${() => dictation.release()}
+      @keydown=${(event: KeyboardEvent) => onDictateKeyDown(dictation, event)}
+      @keyup=${onDictateKeyUp}
+      @click=${(event: Event) => onDictateClick(dictation, event)}
+      @contextmenu=${(event: Event) => event.preventDefault()}>
+      ${state.phase === "transcribing" ? html`<span class="btn__spinner"></span>` : icons.mic}
+    </button>
+  </span>`;
+}
+
+function onDictatePointerDown(dictation: DictationProps, event: PointerEvent) {
+  // A mouse's secondary buttons do nothing; a touch or a pen reports button 0.
+  if (event.button !== 0) return;
+  const button = event.currentTarget;
+  if (button && typeof button === "object") dictateGestures.set(button, "pointer");
+  // Capture keeps the hold when the pointer slides off the button, which a thumb on a phone does.
+  (button as Partial<HTMLElement> | null)?.setPointerCapture?.(event.pointerId);
+  dictation.press();
+}
+
+function onDictateKeyDown(dictation: DictationProps, event: KeyboardEvent) {
+  if (event.key !== " " && event.key !== "Enter") return;
+  event.preventDefault();
+  if (event.repeat) return;
+  if (event.currentTarget && typeof event.currentTarget === "object") dictateGestures.set(event.currentTarget, "key");
+  dictation.toggle();
+}
+
+function onDictateKeyUp(event: KeyboardEvent) {
+  // Space activates a button on keyup; the keydown already acted.
+  if (event.key === " " || event.key === "Enter") event.preventDefault();
+}
+
+/** A click after a pointer or key gesture is that gesture's echo. One with neither is assistive technology activating
+ * the button, which toggles. */
+function onDictateClick(dictation: DictationProps, event: Event) {
+  event.preventDefault();
+  const button = event.currentTarget;
+  if (!button || typeof button !== "object") return;
+  const gesture = dictateGestures.get(button);
+  dictateGestures.delete(button);
+  if (!gesture) dictation.toggle();
+}
+
+/** Escape in the composer ends a dictation without inserting anything, before the editor reads the key. */
+function dictationEscape(dictation: DictationProps | undefined) {
+  return {
+    capture: true,
+    handleEvent(event: KeyboardEvent) {
+      if (!dictation || event.key !== "Escape" || dictation.state.phase === "idle") return;
+      event.preventDefault();
+      event.stopPropagation();
+      dictation.cancel();
+    },
+  };
+}
+
+/** The line that says what dictation is doing. It floats above the composer, so neither its text nor its absence moves
+ * anything, and it is always drawn so a screen reader hears the first change. */
+function renderDictationStatus(dictation: DictationProps | undefined) {
+  if (!dictation) return nothing;
+  const text = dictationStatus(dictation.state);
+  return html`<div class="agent-chat__dictation-status" role="status" data-testid="dictation-status"
+    data-tone=${dictation.state.phase === "error" ? "error" : "info"} ?data-empty=${text === ""}>${text}</div>`;
+}
+
 function renderAttachments(props: HomeProps) {
   if (props.attachments.length === 0) {
     return nothing;
@@ -1878,7 +2004,9 @@ function renderComposer(props: HomeProps) {
       ${renderQueue(props)}
       <form class="agent-chat__input agent-chat__input--chat agent-chat__input--mobile-toolbar ${disconnected ? "agent-chat__input--offline" : ""}"
         @submit=${onPromptSubmit(props)}
-        @click=${focusComposerFromSurface}>
+        @click=${focusComposerFromSurface}
+        @keydown=${dictationEscape(props.dictation)}>
+        ${renderDictationStatus(props.dictation)}
         ${renderLocalPathMenu({ ...props.localPathMenu, id: sessionControlId(props, LOCAL_PATH_MENU_ID) })}
         ${renderSlashMenu({ ...props.commandMenu, id: sessionControlId(props, SLASH_MENU_ID) })}
         <div class="agent-chat__composer-lede">${renderAttachments(props)}</div>
@@ -1918,6 +2046,7 @@ function renderComposer(props: HomeProps) {
           })}</div>
             </div>
             <div class="agent-chat__composer-actions">
+              ${renderDictateButton(props.dictation, booting || props.sending || disconnected)}
               <span class="chat-send-control chat-mobile-primary-action chat-desktop-primary-action">
                 ${showStop ? html`<button type="button" class="chat-send-btn chat-send-btn--stop" ?disabled=${props.stopping || disconnected} @click=${props.onAbort} aria-label="Stop">${props.stopping ? html`<span class="btn__spinner"></span>` : stopIcon}</button>` : html`<button type="submit" class="chat-send-btn chat-send-btn--send" ?disabled=${!canSend}
                   aria-label=${props.streaming ? "Steer message; touch and hold to enqueue" : "Send message"}

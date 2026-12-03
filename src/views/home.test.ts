@@ -233,7 +233,26 @@ test("the composer ports OpenClaw input interactions without unsupported control
   assert.match(styles, /\.agent-chat__composer-combobox > \.ProseMirror\[data-scroll-fade-top\]/);
   assert.match(styles, /\.chat\[data-attachment-drop-active\]/);
   assert.doesNotMatch(source, /Full Access/);
-  assert.doesNotMatch(source, /aria-label="Dictate"/);
+});
+
+test("the composer draws a microphone that says what it is doing", async () => {
+  const dictation = (phase: string, extra: Record<string, unknown> = {}) => ({
+    dictation: { state: { phase, error: undefined, latched: false, enabled: true, reason: undefined, ...extra },
+      press: () => {}, release: () => {}, toggle: () => {}, cancel: () => {} },
+  });
+  const idle = await renderWorkerSession("idle", dictation("idle"));
+  assert.match(idle, /<button type="button"[^>]*data-testid="dictate-button" data-state=idle aria-label=Dictate/u);
+  assert.match(idle, /role="status"/u);
+  const recording = await renderWorkerSession("idle", dictation("recording"));
+  assert.match(recording, /data-state=recording aria-label=Stop dictation/u);
+  assert.match(recording, /Recording… release to transcribe/u);
+  const transcribing = await renderWorkerSession("idle", dictation("transcribing"));
+  assert.match(transcribing, /aria-label=Transcribing \?disabled=true/u);
+  assert.match(transcribing, /btn__spinner/u);
+  const off = await renderWorkerSession("idle", dictation("idle", { enabled: false, reason: "No speech model" }));
+  assert.match(off, /data-hui-tooltip=No speech model/u);
+  assert.doesNotMatch(off, /dictate-button"[^>]*title=/u);
+  assert.doesNotMatch(await renderWorkerSession("idle"), /dictate-button/u, "without a dictation group nothing draws");
 });
 
 test("typing edits the composer without re-rendering the transcript behind it", () => {

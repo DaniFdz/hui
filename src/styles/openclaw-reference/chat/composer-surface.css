@@ -503,6 +503,71 @@
   }
 }
 
+/* The microphone shares the attach button's box; its wrapper carries the tooltip because a disabled button gets no
+   pointer events. Recording tints it with the accent and pulses a ring, which stills under reduced motion. */
+.agent-chat__dictate {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.agent-chat__input-btn--dictate {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.agent-chat__input .agent-chat__input-btn--recording {
+  background: var(--accent-subtle);
+  color: var(--accent);
+  animation: chat-dictate-pulse 1.4s ease-out infinite;
+}
+
+.agent-chat__input-btn--dictate[data-state="transcribing"] {
+  color: var(--muted);
+}
+
+@keyframes chat-dictate-pulse {
+  from {
+    box-shadow: 0 0 0 0 var(--accent-glow);
+  }
+
+  to {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-chat__input .agent-chat__input-btn--recording {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+}
+
+/* The status line floats above the composer, so its text never moves the rows around it. */
+.agent-chat__input:has(> .agent-chat__dictation-status) {
+  position: relative;
+}
+
+.agent-chat__dictation-status {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 12px;
+  right: 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.agent-chat__dictation-status[data-tone="error"] {
+  color: var(--danger);
+}
+
+.agent-chat__dictation-status[data-empty] {
+  visibility: hidden;
+}
+
 .agent-chat__control-label {
   display: none;
 }
