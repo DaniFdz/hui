@@ -1,6 +1,10 @@
 /**
- * Opening and closing native `<dialog>` elements as modals around Lit's rendering, so the top layer and
- * the page's inert state are always restored.
+ * Opening and closing a modal box around Lit's rendering, so the top layer and the page's inert state are always
+ * restored.
+ *
+ * The box is the native `<dialog>` below the SDK's overlay floor, and `components/ui-sdk/dialog.ts`'s `<hui-dialog>` above
+ * it: the wrapper offers the same three members on either path, so a caller promotes whichever box it has without asking
+ * which one it got, and reads `open` rather than writing it.
  */
 export type ModalDialog = Pick<HTMLDialogElement, "open" | "showModal" | "close">;
 

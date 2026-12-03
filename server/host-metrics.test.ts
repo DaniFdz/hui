@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
 import { test, vi } from "vitest";
 import {
+  collect,
   createGauge,
   createHostMetrics,
   metricsBetween,
@@ -13,6 +15,7 @@ import {
   parseVmStat,
   type RawSample,
 } from "./host-metrics.ts";
+import { CONFIG_DIR } from "./paths.ts";
 
 const NETSTAT = `Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll
 lo0        16384 <Link#1>                      28358242     0 66692630524 28358242     0 66692630524     0
@@ -74,6 +77,28 @@ test("the busiest GPU's utilization is reported", () => {
   assert.equal(parseIoregGpu("no accelerator"), null);
   assert.equal(parseNvidiaSmi("12\n87\n"), 87);
   assert.equal(parseNvidiaSmi(""), null);
+});
+
+test("a Windows host samples its CPU, memory and disk and reports no network, GPU or swap", async () => {
+  // collect() measures the disk HUI's configuration lives on, and this file's is a temporary folder nothing made yet.
+  await mkdir(CONFIG_DIR, { recursive: true });
+  const sample = await collect("win32");
+  assert.ok(sample.cores > 0, "CPU counters come from os.cpus(), on every platform");
+  // os.cpus() answers the time since the previous call, which another test may already have made: the invariant is what
+  // this can claim, not a positive total.
+  assert.ok(Number.isFinite(sample.cpu.total) && sample.cpu.total >= sample.cpu.idle);
+  assert.ok(sample.memory.totalBytes > 0 && sample.memory.usedBytes > 0, "and memory from os.totalmem() and os.freemem()");
+  assert.ok(sample.disk && sample.disk.totalBytes > 0, "and the disk the configuration lives on, from statfs");
+  assert.equal(sample.network, null, "Windows has neither /proc/net/dev nor netstat -ib: no rate, never a wrong one");
+  assert.equal(sample.gpuPercent, null, "and no GPU reader: one for Windows is a later option");
+  assert.equal(sample.memory.swapUsedBytes, undefined, "nor a swap reader");
+  // On a Windows host os.loadavg() is [0, 0, 0]; here it reports the machine running this test, so only its shape is
+  // this test's to claim.
+  assert.equal(sample.load.length, 3);
+  const metrics = metricsBetween(sample, { ...sample, at: sample.at + 1_000 }, "win32");
+  assert.equal(metrics.host.platform, "win32");
+  assert.equal(metrics.network, null);
+  assert.equal(metrics.gpu, null);
 });
 
 function raw(at: number, overrides: Partial<RawSample> = {}): RawSample {

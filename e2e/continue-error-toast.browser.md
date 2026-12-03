@@ -22,8 +22,9 @@ rejection. It does not prove a live PI rejection or successful continuation.
 ## Regression journey
 
 1. At 1440×1000, click the visible header **Continue** button.
-2. Assert `.chat-operation-toast` has `role="alert"`, contains the server error,
-   and has computed `position: fixed`. No `.launch__note.is-error` is present.
+2. Assert `.chat-operation-toast .app-toast__message` has `role="alert"` and
+   `aria-atomic="true"`, contains the server error, and the box has computed
+   `position: fixed`. No `.launch__note.is-error` is present.
 3. Check the toast fits the viewport. Observed bounds: x=900, y=64, width=520.
 4. At 390×844, click **Dismiss notification** and assert the toast disappears.
 5. Click header **Continue** again and assert the toast reappears. Its bounds are
