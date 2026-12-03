@@ -1,16 +1,19 @@
 /**
  * Dictation: which provider this gateway transcribes with, and one recording turned into text by it. The provider is
  * one PI already holds — the first with a base URL and configured auth, or the one the operator named in
- * `Settings.dictation` — and never a local model server or the AI gateway. The status route starts no process, calls no
- * provider and reads no network; the recording never reaches a log, an error or a file.
+ * `Settings.dictation` — and never a local model server or the AI gateway. Only `Settings.dictation.provider` set to
+ * `whisper-cpp` runs the operator's local command instead (`whisper-cpp.ts`). The status route starts no process, calls
+ * no provider and reads no network; the recording never reaches a log, an error or a file.
  */
 import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
 import type { TranscriptionResult, TranscriptionStatus } from "../api/transcriptions.ts";
 import type { DictationSettings } from "../api/settings.ts";
 import { VOICE_LANGUAGE_CODES } from "../bots/voice-languages.ts";
 import { readLocalProviderConfigs } from "../pi/local-providers.ts";
 import { requestTranscription } from "./openai-compatible.ts";
 import { transcriptionRuntimeSource } from "./runtime.ts";
+import { checkWhisperCppCommand, runWhisperCpp } from "./whisper-cpp.ts";
 
 /** The decoded cap on one recording: the browser holds the microphone's bytes to the same number. */
 export const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
@@ -30,6 +33,8 @@ const AUDIO_EXTENSIONS: Readonly<Record<string, string>> = {
 /** What a provider transcribes with when the operator named no model. */
 export const DEFAULT_TRANSCRIPTION_MODEL = "whisper-1";
 const DICTATION_PROVIDER = "openai-compatible";
+/** The one `Settings.dictation.provider` value that runs the operator's local command instead of a PI provider. */
+const WHISPER_CPP_PROVIDER = "whisper-cpp";
 const GATEWAY_HOST = "ai-gateway";
 const NO_PROVIDER = "No provider with an API key and a base URL can transcribe audio. Add one in Settings → Models.";
 
@@ -67,6 +72,11 @@ function isAiGateway(baseUrl: string): boolean {
   } catch {
     return baseUrl.includes(GATEWAY_HOST);
   }
+}
+
+/** Only an explicit `whisper-cpp` runs the local command; `auto` never does, and nothing is detected. */
+function isWhisperCpp(dictation: DictationSettings | undefined): boolean {
+  return dictation?.provider.trim().toLowerCase() === WHISPER_CPP_PROVIDER;
 }
 
 function modelOf(dictation: DictationSettings | undefined): string {
@@ -146,6 +156,11 @@ export class TranscriptionService {
   async status(): Promise<TranscriptionStatus> {
     const dictation = await this.#settings();
     const held = { maxBytes: MAX_AUDIO_BYTES, languages: [...VOICE_LANGUAGE_CODES] };
+    if (isWhisperCpp(dictation)) {
+      const checked = await checkWhisperCppCommand(dictation?.command ?? "");
+      if ("reason" in checked) return { ...held, available: false, provider: WHISPER_CPP_PROVIDER, reason: checked.reason };
+      return { ...held, available: true, provider: WHISPER_CPP_PROVIDER, model: basename(checked.command.argv[0] ?? ""), reason: null };
+    }
     const resolved = await this.#provider(dictation);
     if ("reason" in resolved) return { ...held, available: false, reason: resolved.reason };
     return { ...held, available: true, provider: DICTATION_PROVIDER, model: modelOf(dictation), reason: null };
@@ -154,6 +169,12 @@ export class TranscriptionService {
   async transcribe(input: { mimeType: string; bytes: Buffer; language?: string; signal: AbortSignal }): Promise<TranscriptionResult> {
     checkedAudio(input);
     const dictation = await this.#settings();
+    if (isWhisperCpp(dictation)) {
+      const checked = await checkWhisperCppCommand(dictation?.command ?? "");
+      if ("reason" in checked) throw new TranscriptionUnavailableError(checked.reason);
+      const answer = await runWhisperCpp({ command: checked.command, audio: { mimeType: input.mimeType, data: input.bytes }, signal: input.signal });
+      return { text: answer.text.slice(0, MAX_TRANSCRIPT_CHARS) };
+    }
     const resolved = await this.#provider(dictation);
     if ("reason" in resolved) throw new TranscriptionUnavailableError(resolved.reason);
     const runtime = await this.#runtime();

@@ -9,6 +9,7 @@ import type { RouteSchema } from "../api/index.ts";
 import { BodyTooLargeError, reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import { VOICE_LANGUAGE_EXAMPLES, voiceLanguage } from "../bots/voice-languages.ts";
 import { TranscriptionUpstreamError } from "../transcriptions/openai-compatible.ts";
+import { TranscriptionLocalError } from "../transcriptions/whisper-cpp.ts";
 import {
   AUDIO_MIME_TYPES, MAX_AUDIO_BYTES, MAX_REQUEST_BYTES, TranscriptionInputError, TranscriptionService,
   TranscriptionUnavailableError,
@@ -104,7 +105,7 @@ export function createTranscriptionRoutes(deps: { transcriptions: TranscriptionS
     } catch (error) {
       if (error instanceof TranscriptionInputError) return reply(TranscriptionError, { error: error.message }, 400);
       if (error instanceof TranscriptionUnavailableError) return reply(TranscriptionError, { error: error.message }, 409);
-      if (error instanceof TranscriptionUpstreamError) return reply(TranscriptionError, { error: error.message }, 502);
+      if (error instanceof TranscriptionUpstreamError || error instanceof TranscriptionLocalError) return reply(TranscriptionError, { error: error.message }, 502);
       throw error;
     }
   }
