@@ -66,3 +66,13 @@
 .agent-chat__dictation-status[data-empty] {
   visibility: hidden;
 }
+
+/* Settings → Tools → Dictation: the availability sentence is long, so it wraps beside its dot instead of running past the card. */
+.hui-dictation-settings .settings-status[data-dictation-available] {
+  white-space: normal;
+  align-items: flex-start;
+}
+
+.hui-dictation-settings .settings-status[data-dictation-available] .settings-status__dot {
+  margin-top: 0.45em;
+}
