@@ -135,6 +135,23 @@ export function sessionAppends(channel: "speakable" | "commentary", note: string
   return chunkUtf8(note).map((chunk) => ({ type: "session.context.append", channel, content: [{ type: "input_text", text: chunk }] }));
 }
 
+/** What ChatGPT's route takes for a user's own turn on the call: one bounded item, not a note cut into appends. */
+export type UserTurnEvent = {
+  type: "conversation.item.create";
+  item: { type: "message"; role: "user"; content: { type: "input_text"; text: string }[] };
+};
+
+/**
+ * The operator's typed words as their own turn on the call's data channel, so the live model hears what they type and a
+ * mixed sentence ("look at the third one") has something to refer to. Empty for text that is only whitespace.
+ */
+export function userTurnAppends(text: string): UserTurnEvent[] {
+  const said = text.replace(/\s+/gu, " ").trim();
+  return said
+    ? [{ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: boundText(said, CALL_LIMITS.line) }] } }]
+    : [];
+}
+
 /**
  * What asks GPT-Live for the call's first words. It names the bot, because a voice model left to itself opens as
  * ChatGPT; the bot's own instructions say who it is, and this cue says it again where it is certain to be read.
@@ -231,6 +248,7 @@ export type LiveCallEvent =
   | { type: "failed"; message: string }
   | { type: "closed"; reason: string }
   | { type: "turn"; role: "user" | "assistant"; text: string; done: boolean }
+  | { type: "typed"; text: string }
   | { type: "mic-activity"; active: boolean }
   | { type: "bot-audio"; active: boolean }
   | { type: "delegation"; running: boolean }
@@ -279,6 +297,10 @@ export function reduceLiveCall(state: LiveCallState, event: LiveCallEvent, now: 
       break;
     case "failed":
       return { ...next, phase: "failed", error: event.message, endedAt: now, botAudio: false, micActive: false, userTurn: false };
+    case "typed":
+      // What the operator typed is their newest turn; the live model's own events replace it when it hears them.
+      next.you = event.text;
+      break;
     case "closed": {
       const outcome = closedMessage(event.reason);
       if (outcome.error) return { ...next, phase: "failed", error: outcome.error, endedAt: now, botAudio: false };
@@ -477,6 +499,8 @@ export class LiveCall {
   #turnWaiters = new Map<string, () => void>();
   /** The task the latest progress note belongs to, and when the last one went. */
   #activeDelegation: string | undefined;
+  /** Typed turns recorded so far: their ids in the transcript. */
+  #typed = 0;
   #lastProgress = Number.NEGATIVE_INFINITY;
   #greeted = false;
   /** The data channel opened before `connect` resolved. */
@@ -564,6 +588,26 @@ export class LiveCall {
   setSpeakerMuted(muted: boolean): void {
     this.#connection?.setSpeakerMuted(muted);
     this.#dispatch({ type: "mute-speaker", muted });
+  }
+
+  /**
+   * The operator typed this into the conversation while the call runs: it goes to the live model as their own turn and
+   * into the record beside what is said, so one conversation keeps one transcript. False when the call is over or its
+   * channel is closed — nothing is recorded that the model never heard, and nothing is sent to an ended call.
+   */
+  say(text: string): boolean {
+    const connection = this.#connection;
+    const [event] = userTurnAppends(text);
+    // Only a call that is answered and still running has a channel to type on.
+    if (!connection || !event || !this.#state.connected || terminal(this.#state.phase)) return false;
+    if (!connection.send(event)) return false;
+    const said = event.item.content[0]!.text;
+    // Into the transcript, not around it: a line takes its place in the order the turns began, behind one still open.
+    this.#typed += 1;
+    this.#transcript.apply({ kind: "turn", phase: "done", id: `typed-${this.#typed}`, role: "user", text: said }, this.#platform.now());
+    this.#dispatch({ type: "typed", text: said });
+    this.#write();
+    return true;
   }
 
   /** Ends the session, writes the last lines, then hangs up in the gateway. A task still running finishes in the chat. */
