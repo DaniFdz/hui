@@ -105,7 +105,7 @@ async function main() {
     const result = await createAgentSessionFromServices({
       services, sessionManager: target.sessionManager, sessionStartEvent: target.sessionStartEvent,
       ...(model ? { model } : {}), ...(thinking ? { thinkingLevel: thinking } : {}),
-      customTools: launch.safeProbe ? [] : huiToolDefinitions({ browser: launch.browserTool !== false, screen: launch.screenTool === true }),
+      customTools: launch.safeProbe ? [] : huiToolDefinitions({ browser: launch.browserTool !== false, screen: launch.screenTool !== false }),
     });
     result.session.setSteeringMode("all");
     result.session.subscribe((event) => {
