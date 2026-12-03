@@ -125,6 +125,7 @@ export type SettingsProps = AutomationProps & {
   /** Resolves once the settings write lands, so the VS Code section can re-read status. */
   onChangeVscode: (next: Settings["vscode"]) => Promise<unknown> | void;
   onChangeCodemode: (next: Settings["codemode"]) => void;
+  onChangeScreen: (next: Settings["screen"]) => void;
   onChangeNotifications: (next: Settings["notifications"]) => void;
   /** Resolves once the saved ntfy relay lands, so the test button never reports the previous topic. */
   onSaveNtfy: (ntfy: Settings["notifications"]["ntfy"]) => Promise<boolean>;
@@ -645,6 +646,16 @@ function renderToolsPage(props: SettingsProps) {
   return html`
     ${renderSettingsIntro("HUI owns the tools, the managed browser, the VS Code server and the default prompt. Inspect the shipped catalog without opening a session, or inspect an already-running session.")}
     <hui-browser-settings .settings=${props.settings.browser} .onChange=${props.onChangeBrowser}></hui-browser-settings>
+    ${renderSettingsSection({
+      section: "screen",
+      heading: "Screen",
+      description: "Agents can look at this gateway's own desktop, read-only, the machine their commands run on. Nothing is stored and nothing can be clicked.",
+      body: renderSettingsRow({
+        title: "Screen tool",
+        description: "Offer the screen tool to every session, from its next request, so an agent can see what this machine shows. It reads one still or waits for the screen to change; a still stays in the conversation it was taken in, like any image it presents. Off by default.",
+        control: renderSettingsSwitch({ label: "Screen tool", checked: props.settings.screen.enabled, onChange: (enabled) => props.onChangeScreen({ enabled }) }),
+      }),
+    })}
     ${renderSettingsSection({
       section: "codemode",
       heading: "Codemode",

@@ -132,6 +132,7 @@ import { createTerminalRoutes } from "./routes/terminals.ts";
 import { createBrowserRoutes } from "./routes/browser.ts";
 import { createScreenRoutes } from "./routes/screen.ts";
 import { ScreenManager } from "./screen/manager.ts";
+import { ScreenToolError, screenTool } from "./agent-tools/screen.ts";
 import { createVscodeRoutes } from "./routes/vscode.ts";
 import { createGitHubRoutes } from "./routes/github.ts";
 import { createDatadogRoutes } from "./routes/datadog.ts";
@@ -962,6 +963,14 @@ registerAgentToolHandler(async (invocation) => {
   if (invocation.action === "terminal") {
     if (!(await readRegistry()).some(({ id }) => id === invocation.callerSessionId)) throw new TerminalError("Conversation no longer exists.", 404);
     return terminals.tool(invocation.callerSessionId, invocation.params);
+  }
+  if (invocation.action === "screen") {
+    // The screen belongs to the gateway host, so a conversation whose tools run elsewhere gets the sentence, never a
+    // picture of the wrong machine.
+    if (invocation.fromWorker) throw new ScreenToolError("This conversation runs on a worker; the screen tool shows the gateway's own machine.", 409);
+    if (!(await readRegistry()).some(({ id }) => id === invocation.callerSessionId)) throw new ScreenToolError("Conversation no longer exists.", 404);
+    const settings = await readHuiSettings();
+    return screenTool({ manager: screenManager }, invocation.params, { enabled: settings.screen.enabled === true });
   }
   if (invocation.action === "browser") {
     const caller = (await readRegistry()).find(({ id }) => id === invocation.callerSessionId);

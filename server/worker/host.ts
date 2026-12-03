@@ -530,6 +530,7 @@ export class WorkerHost {
         disabledPluginIds: strings(launch["disabledPluginIds"]),
         // Settings → Tools → Browser, as the gateway mirrored it: this host runs the browser.
         browserTool: launch.browserTool === true,
+        screenTool: launch.screenTool === true,
         fallbackAuth: join(this.paths.fallbackAgentDir, "auth.json"),
       },
     });

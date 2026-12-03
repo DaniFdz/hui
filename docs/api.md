@@ -5208,6 +5208,22 @@ panes saved before the Work pane may still include `terminalId` (or
 `browser: true`); they still parse, and loading moves them into their
 conversation's Work pane. No HUI registry or PI transcript format changes.
 
+### Screen tool
+
+A session looks at the gateway host's own display with HUI's `screen` tool, and
+only while Settings → Tools → Screen is on (`settings.screen.enabled`, off by
+default); a call that arrives while it is off fails with the sentence that says
+where to turn it on, and a conversation whose tools run on a worker is refused
+with the sentence naming that worker, because the picture would be the wrong
+machine's. `screen {}` returns one still; `screen { waitMs }` (100–30000) holds
+until the screen changes and answers the frame that differed, or the newest one
+and a note that nothing changed. A call is a viewer of the device-wide capture:
+it starts the loop when nothing else watches and the last one stops it, and a
+call that fails releases its viewer in a `finally`, so no capture outlives it.
+The result is one JPEG plus `{ width, height, seq, capturedAt, backend }`; the
+still stays in the conversation it was taken in, like any image the agent
+presents. Nothing is stored, and read-only means no pointer, key or click.
+
 ### Managed browser API and tool
 
 `settings.json` gains `browser: { enabled, headless, executablePath, mirrorState, allowedOrigins }`

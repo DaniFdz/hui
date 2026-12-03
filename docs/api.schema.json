@@ -11901,6 +11901,7 @@
         "browser",
         "codemode",
         "questions",
+        "screen",
         "vscode",
         "power",
         "notifications",
@@ -11970,6 +11971,17 @@
           "properties": {
             "timeoutMinutes": {
               "type": "number"
+            }
+          }
+        },
+        "screen": {
+          "type": "object",
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
             }
           }
         },
