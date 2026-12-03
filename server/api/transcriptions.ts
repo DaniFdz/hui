@@ -2,7 +2,7 @@
  * the browser sends, and the text it gets back. */
 import { Type, type Static } from "typebox";
 
-/** How a provider is spoken to. Only `openai-compatible` is served today; `whisper-cpp` is the next one HUI will run. */
+/** How a provider is spoken to: `openai-compatible` through a PI provider, or `whisper-cpp` through the operator's local command. */
 export const DictationProvider = Type.Union([Type.Literal("openai-compatible"), Type.Literal("whisper-cpp")], { $id: "DictationProvider" });
 export type DictationProvider = Static<typeof DictationProvider>;
 

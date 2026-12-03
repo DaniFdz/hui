@@ -3403,9 +3403,11 @@ the choice to itself.
   to 2 MB and posts canonical base64; the gateway keeps the bytes for one request, sends them as multipart to
   `{baseUrl}/audio/transcriptions`, trims the answer and cuts it at 8,000 characters. Nothing is written down, and
   the audio appears in no log and no error body.
-- **One protocol first, one retry later.** The gateway speaks `openai-compatible` first and says so in its status;
-  `whisper-cpp` — a local command — is the next provider behind the same payload, which is why
-  `Settings.dictation` already carries a `command` nothing reads. The gateway never retries: the browser owns the one
+- **Two providers, one retry.** The gateway speaks `openai-compatible` and says so in its status; `whisper-cpp` — a
+  local command the operator writes in `Settings.dictation.command`, run on the gateway machine with the recording on
+  its stdin and the text on its stdout — sits behind the same payload, and only an explicit provider of that name
+  runs it (`auto` never does and nothing is detected). The gateway converts no audio: the command reads the
+  recording's format itself, told its type in `HUI_AUDIO_MIME`. The gateway never retries: the browser owns the one
   retry, so a gateway restart cannot double a dictation.
 - **The status is the contract, not an error.** `GET /__hui/transcriptions` answers what can transcribe, the decoded
   cap and Whisper's language codes, and a sentence saying why nothing can, without calling a provider. The composer
