@@ -240,7 +240,7 @@ detecting a binary on a worker.
   currently ends at `CHAT-100`), `web: "required"` and `phone: "backlog"`. That
   phone status follows the microphone precedent honestly: the call microphone
   use cases are `web: "required"`, `phone: "backlog"`
-  (`e2e/catalogue/call.ts:30-48`, `CALL-003` and `CALL-004`), so no phone
+  (`e2e/catalogue/call.ts:29-48`, `CALL-003` and `CALL-004`), so no phone
   microphone journey is proven in a shared test yet. No entry is added by this
   pull request; the note proposes the ID so the slice does not collide.
 - **Shared test**: `e2e/tests/chat/dictation.e2e.ts`, tagged `CHAT-101`. The
