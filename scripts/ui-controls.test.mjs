@@ -10,10 +10,10 @@
  * by the wrapper each of its branches returns directly, and by the types it declares it accepts.
  *
  * It also keeps each surface the library draws in one seam: an overlay, a tab strip, the sidebar tree, the command
- * palette and the split divider are drawn by `src/components/ui-sdk/` and by the surface that owns them, never
- * hand-rolled beside them. The two primitives HUI retired last — the switch and the progress bar — are HUI-owned:
- * a page draws `<hui-switch>` or `<hui-progress>`, each wrapper paints HUI's own control first and upgrades in place to
- * the library's, and the Web Awesome tags they replaced are drawn nowhere.
+ * palette, the composer menus' listbox and the split divider are drawn by `src/components/ui-sdk/` and by the surface
+ * that owns them, never hand-rolled beside them. The two primitives HUI retired last — the switch and the progress
+ * bar — are HUI-owned: a page draws `<hui-switch>` or `<hui-progress>`, each wrapper paints HUI's own control first
+ * and upgrades in place to the library's, and the Web Awesome tags they replaced are drawn nowhere.
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -283,26 +283,78 @@ test("the library is never imported: not by a module, and not by a stylesheet", 
 
 
 /**
- * The native `<select>` a page could draw instead of HUI's picker, and the hand-rolled listbox the picker itself is
- * allowed to keep. Both are named one by one, with why: a file that draws one is a decision a reader sees, and a phase
- * only keeps the ones it names.
+ * The native `<select>` a page could draw instead of HUI's picker, and the hand-rolled listbox the whole app is allowed
+ * to draw. Both are named one by one, with why: a file that draws one is a decision a reader sees, and the lane named
+ * beside it only keeps the ones it names.
  */
 const selectTag = (source) => /<select(?=[\s>])/u.test(withoutComments(source));
-const listboxRole = (source) => /role\s*=\s*["'`]?listbox(?=["'`\s>])/u.test(withoutComments(source));
 const PICKER = "src/components/select-picker.ts";
+/** The one module that turns options into a list: every composer menu draws its list through it. */
+const LISTBOX_OWNER = "src/components/ui-sdk/listbox.ts";
+/** The composer's two views, which hand-rolled a listbox each before the seam: the guard proves they draw none now. */
+const COMPOSER_VIEWS = ["src/views/slash-menu.ts", "src/views/local-path-menu.ts"];
+/** The roles a hand-rolled listbox is: its container, and the rows it calls options. */
+const LISTBOX_ROLES = ["listbox", "option"];
+/**
+ * The role a hand-rolled listbox is drawn with, in the forms a file writes it: authored — Lit writes `role="listbox"`,
+ * `role='option'`, ``role=`option` `` and `role=listbox` alike — or written by script, `setAttribute("role", "listbox")`.
+ * A role bound to an expression is read when the expression names the role it binds (`role=${isList ? "listbox" :
+ * "grid"}`, `role="${isList ? "option" : "grid"}"` and `setAttribute("role", isList ? "listbox" : "grid")`). That
+ * is the rule's name-based limit as well as its reach: HUI binds the roles it is not about the same way
+ * (`role=${failed ? "alert" : "status"}`, `role=${props.tone}`), so a binding that never names a listbox is not evidence
+ * of one, and a constant that holds a role (`role=${LISTBOX}`) is outside a rule that reads names. The attribute is read
+ * whole, so `data-role` is not it.
+ */
+const listboxRolePattern = (roles) => new RegExp(
+  String.raw`(?<![\w-])role\s*=\s*["\x60']?(?:${roles.join("|")})(?=["\x60'\s/>])`
+  + String.raw`|(?<![\w-])role\s*=\s*["\x60']?\$\{[^{}]*["\x60'](?:${roles.join("|")})["\x60'][^{}]*\}`
+  + String.raw`|\bsetAttribute\(\s*["\x60']role["\x60']\s*,\s*(?:\$\{)?[^;{}]*["\x60'](?:${roles.join("|")})["\x60']`,
+  "u",
+);
+/**
+ * A selector query's own selector: `querySelector('[role="option"]')` asks the DOM for a row the file did not draw, so
+ * the first argument of the four query methods — with the generic a TypeScript call site writes before the `(` — is
+ * removed before a file is read, and only that argument, never the line it sits on.
+ */
+const SELECTOR_QUERY = /\b(?:querySelector|querySelectorAll|closest|matches)(?:\s*<[^<>]*>)?\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)/gu;
+const withoutSelectorQueries = (source) => source.replace(SELECTOR_QUERY, (query) => query.slice(0, query.indexOf("(") + 1));
+/** Whether a file draws one of `roles`: its comments and its selector queries are not drawings, so both go first. */
+const drawsListboxRole = (source, roles = LISTBOX_ROLES) => listboxRolePattern(roles).test(withoutSelectorQueries(withoutComments(source)));
 /**
  * The surfaces that still draw a native `<select>`. Empty since P2 moved the routine form's last two selects to
  * `hui-select-picker`; the seam stays for a later surface, which names itself here with why it keeps the native one.
  */
 const NATIVE_SELECT_BY_DECISION = [];
 /**
- * The one hand-rolled listbox left: the picker's floor fallback for a browser below the SDK's floor. The SDK path draws
- * `ui-select-list`, and the library owns its role, keyboard and focus.
+ * The hand-rolled listboxes HUI keeps, one per file, each with the lane that owns it. The composer's list is not one of
+ * them: it is `LISTBOX_OWNER`, and `COMPOSER_VIEWS` draw theirs through it. The command palette's wrapper is named by
+ * path because `COMMAND_OWNER`, in its own section below, is the same file.
  */
 const LISTBOX_BY_DECISION = [
   {
+    file: "src/components/jira-link-dialog.ts",
+    lane: "P3",
+    why: "P3: the Jira work-item search list owns its own focusable results",
+  },
+  {
+    file: "src/views/directory-picker.ts",
+    lane: "P3",
+    why: "P3: New Session's directory suggestions keep focus in the path field",
+  },
+  {
+    file: "src/views/home.ts",
+    lane: "P3",
+    why: "P3: New Session's branch suggestions and the chat's model list are not composer menus",
+  },
+  {
     file: PICKER,
+    lane: "P2",
     why: "P2: the picker's below-floor fallback (support.ts) keeps its own listbox until the library can be the control",
+  },
+  {
+    file: "src/components/ui-sdk/command.ts",
+    lane: "P4",
+    why: "P4: <ui-command> owns the palette's ARIA above the floor; this is its fallback below it",
   },
 ];
 
@@ -319,41 +371,88 @@ test("no page draws a native select outside the one the phase names", () => {
 });
 
 test("the only hand-rolled listbox on the select surface is the picker's floor fallback, and the SDK path draws the library's list", () => {
-  // The select surface: every module that draws the picker, or is the picker itself. Menus and palettes elsewhere have
-  // their own listboxes and their own phase (P3, P5); this rule keeps the choice control from growing a second one.
-  const pickerSurface = (source) => /renderPicker\(|renderSettingsChoice\(|hui-select-picker/u.test(withoutComments(source));
-  const drawing = SOURCES
-    .filter(({ name }) => !name.endsWith(".test.ts"))
-    .filter(({ source }) => pickerSurface(source) && listboxRole(source))
-    .map(({ name }) => name);
-  assert.deepEqual(
-    drawing,
-    LISTBOX_BY_DECISION.map((decision) => decision.file),
-    "the library draws the select listbox; only the floor fallback draws its own",
-  );
-
-  // The role is pinned to the fallback, so a new render path cannot quietly hand-roll a listbox beside the library's.
+  // Which files may draw one is the whole app's question, and the guard below answers it; this rule keeps the picker's
+  // own two paths apart, so a new render path cannot quietly hand-roll a listbox beside the library's.
   const source = withoutComments(read(PICKER));
   const fallback = source.slice(source.indexOf("private renderFallback()"));
   assert.ok(fallback.length > 0, `${PICKER} draws its fallback in one method`);
-  assert.equal(listboxRole(fallback), true, `${PICKER} draws its hand-rolled listbox in its fallback`);
-  assert.equal(listboxRole(source.slice(0, source.indexOf("private renderFallback()"))), false, "the SDK path never writes the listbox role itself");
+  assert.equal(drawsListboxRole(fallback), true, `${PICKER} draws its hand-rolled listbox in its fallback`);
+  assert.equal(drawsListboxRole(source.slice(0, source.indexOf("private renderFallback()"))), false, "the SDK path never writes the listbox role itself");
   assert.match(source, /<ui-select-list\b/u, "the SDK path draws the library's list");
 });
 
-test("every decision to keep a native select or a hand-rolled listbox names why, and still draws it", () => {
+test("one seam draws a hand-rolled listbox, and every other file is a named decision", () => {
+  const drawing = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => drawsListboxRole(source))
+    .map(({ name }) => name)
+    .toSorted();
+  assert.deepEqual(
+    drawing,
+    [LISTBOX_OWNER, ...LISTBOX_BY_DECISION.map((decision) => decision.file)].sort(),
+    [
+      `draw a list with renderListbox (${LISTBOX_OWNER}), or name the file in LISTBOX_BY_DECISION with why it keeps its own`,
+      `the composer's two views draw neither role: ${COMPOSER_VIEWS.join(", ")}`,
+      `files that draw a listbox or an option: ${drawing.join(", ") || "none"}`,
+    ].join("\n"),
+  );
+  // An empty scan would agree with everything: the seam draws both roles, and the two views it replaced draw neither.
+  const owner = read(LISTBOX_OWNER);
+  for (const role of LISTBOX_ROLES) assert.equal(drawsListboxRole(owner, [role]), true, `${LISTBOX_OWNER} draws role="${role}"`);
+  for (const file of COMPOSER_VIEWS) assert.equal(drawsListboxRole(read(file)), false, `${file} draws its list through ${LISTBOX_OWNER}`);
+});
+
+test("every decision to keep a native select names why, and still draws it", () => {
   for (const decision of NATIVE_SELECT_BY_DECISION) {
     assert.ok(decision.why.trim().length > 0, decision.file);
     assert.match(decision.why, /P2/u, `${decision.file} names the phase that owns the exception`);
     assert.equal(selectTag(read(decision.file)), true, `${decision.file} no longer draws a native select: drop its entry`);
   }
+  const files = NATIVE_SELECT_BY_DECISION.map((decision) => decision.file);
+  assert.equal(new Set(files).size, files.length, "one entry per file, so a reader sees every exception at once");
+});
+
+test("every decision names why and its lane, and still draws it", () => {
   for (const decision of LISTBOX_BY_DECISION) {
     assert.ok(decision.why.trim().length > 0, decision.file);
-    assert.match(decision.why, /P2/u, `${decision.file} names the phase that owns the exception`);
-    assert.equal(listboxRole(read(decision.file)), true, `${decision.file} no longer draws a hand-rolled listbox: drop its entry`);
+    assert.ok(decision.why.startsWith(decision.lane), `${decision.file} names the lane that owns the exception (${decision.lane})`);
+    assert.equal(drawsListboxRole(read(decision.file)), true, `${decision.file} no longer draws a hand-rolled listbox: drop its entry`);
   }
-  const files = [...NATIVE_SELECT_BY_DECISION, ...LISTBOX_BY_DECISION].map((decision) => decision.file);
+  const files = LISTBOX_BY_DECISION.map((decision) => decision.file);
   assert.equal(new Set(files).size, files.length, "one entry per file, so a reader sees every exception at once");
+});
+
+test("the listbox rule reads every form it exists for", () => {
+  // The rule is proven on the shapes a hand-rolled listbox is written in: the four ways Lit writes an authored role, a
+  // bound one that names the role it binds — quoted or not — and a script writing it literally or from an expression. Its
+  // false forms are the name-based limit it states, not an escape hatch: it reads the names in the source, so a binding
+  // that never names the role, or a constant that holds one, is outside it.
+  const forms = [
+    `role="listbox"`,
+    "role='option'",
+    "role=`option`",
+    '<div role=listbox>',
+    'role=${isList ? "listbox" : "grid"}',
+    'role="${isList ? "option" : "grid"}"',
+    'role=${"option"}',
+    `setAttribute("role", "listbox")`,
+    "setAttribute('role', 'option')",
+    'setAttribute("role", isList ? "listbox" : "grid")',
+  ];
+  for (const form of forms) assert.equal(drawsListboxRole(form), true, `${form} draws a listbox or an option`);
+  // A role a file asks the DOM for, a role it is not about, a binding it never names and a line it only talks about are
+  // not drawings: each one is named here, so the guard cannot widen into a rule that flags every page.
+  assert.equal(drawsListboxRole(`picker?.querySelector<HTMLButtonElement>('[role="option"]')`), false, "a selector query asks for an option; it draws none");
+  assert.equal(drawsListboxRole(`input.closest(".new-session-page__directory-picker")?.querySelector('[role="option"]')`), false, "a query after a closest() call is still a query");
+  assert.equal(drawsListboxRole('role=${this.role}'), false, "a bound role the file never names is not a drawing either side can claim");
+  assert.equal(drawsListboxRole('role="${this.role}"'), false, "and quoting that binding does not name a role either");
+  assert.equal(drawsListboxRole('role=${failed ? "alert" : "status"}'), false, "another bound role is not the palette's listbox");
+  assert.equal(drawsListboxRole('setAttribute("role", isList ? "dialog" : "grid")'), false, "a bound role that names another role is not a listbox");
+  assert.equal(drawsListboxRole('data-role="listbox"'), false, "a data-role is not the role attribute");
+  assert.equal(drawsListboxRole('role="dialog"'), false, "another role is not a listbox");
+  assert.equal(drawsListboxRole('setAttribute("role", "dialog")'), false, "another role is not a listbox");
+  assert.equal(drawsListboxRole("// the option of a listbox is the seam's to draw\n"), false, "a comment that names the role draws nothing");
+  assert.equal(drawsListboxRole('/* <div role="listbox"> */'), false, "a block comment that names the role draws nothing");
 });
 
 /**
