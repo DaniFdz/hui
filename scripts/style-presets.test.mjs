@@ -3,15 +3,17 @@
  * type, geometry and label voice, and never a color. Four rules hold it to that, and each violation this guard names
  * starts with the rule that found it:
  *
- *   no color      a rule declares only type and geometry properties, names no color, surface or palette token, and
- *                 reads no color in a value;
- *   no new token  a custom property the sheet sets is one base.css already declares at `:root` or one of the three the
- *                 preset owns, and each owned token is both set by the block and read by a `var()`;
+ *   no color      a rule declares only type and geometry properties, names no color, surface or palette token, reads no
+ *                 color in a value, and writes only a value of the whole-value shape (SHAPES) its property or token
+ *                 has, which no color keyword, color function, url() or palette `var()` can match;
+ *   no new token  a custom property the sheet sets is one of the five base.css tokens the preset may move (MOVABLE) or
+ *                 one of the three it owns, and each owned token is both set by the block and read by a `var()`;
  *   selectors     a rule is the one `:root[data-style="grok"]` block, or that block plus a selector named in NAMED, with
  *                 no at-rule and no `!important`, and every class a named selector writes is drawn by a module in src;
  *   file          the sheet exists, opens with a header comment, and tokens.css imports it once, after the fonts.
  *
- * A fifth check, `tables`, holds this guard's own lists to their cap, their reasons and their uniqueness.
+ * A fifth check, `tables`, holds this guard's own lists to their caps, their reasons and their uniqueness, and holds
+ * every value shape to admitting no color.
  *
  * The rules are pure functions over text (`checkPreset`, `checkImport`, `checkTables`), so the tests run each one twice:
  * on the real files, which must produce nothing, and on edited copies of the real sheet, each seeded with one violation
@@ -54,13 +56,13 @@ const BLOCK = ':root[data-style="grok"]';
 const MAX_NAMED = 12;
 const NAMED = [
   { selector: ".agent-chat__empty strong", reason: "the empty chat's title, in the editorial face, and the one line the preset sizes" },
-  { selector: ".bot-chat-empty span", reason: "the title line of a bot's empty chat, in the editorial face" },
+  { selector: ".bot-chat-empty strong + span", reason: "the title line of a bot's empty chat, the span after its name, in the editorial face; the avatar's own spans stay as they are" },
   { selector: ".bot-roster__empty-title", reason: "the title of an empty bot list, in the editorial face" },
   { selector: ".page-title", reason: "the name of a page: the display weight and tracking" },
   { selector: ".settings-sidebar__title", reason: "the name of Settings: the display weight and tracking" },
   { selector: ".bot-profile__name", reason: "the name of a bot: the display weight and tracking" },
   { selector: ".session-group__label", reason: "a session group's name in the sidebar, as a mono label" },
-  { selector: ".agent-chat__recents-title", reason: "the empty chat's \"Recent chats\" eyebrow, as a mono label (its pinned rule sets no face)" },
+  { selector: ".agent-chat__recents-title", reason: "the new-session page's \"Recent chats\" eyebrow, as a mono label (its pinned rule sets no face)" },
   { selector: ".sidebar-recent-sessions__toolbar", reason: "the sidebar's \"Sessions\" or \"Bots\" toolbar title, as a mono label" },
   { selector: ".settings-section__heading", reason: "a Settings section's heading, as a mono label" },
   { selector: ".settings-sidebar__group-label", reason: "a Settings sidebar group's label, as a mono label" },
@@ -75,6 +77,58 @@ const OWNED = [
   { token: "--font-editorial", reason: "the editorial face of an empty state's title; Fraunces is already vendored and imported, so no new font file" },
   { token: "--display-weight", reason: "the weight of the names of a page, of Settings and of a bot" },
   { token: "--display-tracking", reason: "the letter spacing of those same names" },
+];
+
+/** The owned tokens are capped like NAMED, for the same reason: a fourth is a design decision, not a line in a list. */
+const MAX_OWNED = 3;
+
+/**
+ * The only base.css tokens the block may set: an allowlist, not a denylist. A token base.css declares under a name with
+ * no color word can still hold a color (`--primary`, `--grid-line`, `--pr-merged`, `--select-chevron`), so a name that
+ * passes the color words proves nothing: every base token outside this list is refused, whatever it is called and
+ * whatever it is set to. Capped like NAMED.
+ */
+const MAX_MOVABLE = 5;
+const MOVABLE = [
+  { token: "--radius-sm", reason: "the small corner, 4px: the menu items, chips and small controls that read the token" },
+  { token: "--radius-md", reason: "the medium corner, 7px: the controls and cards that read the token" },
+  { token: "--radius-lg", reason: "the large corner, 10px: the panels that read the token" },
+  { token: "--radius", reason: "the default corner, 7px: the surfaces that read the bare token" },
+  { token: "--openclaw-corner-radius-scale", reason: "the multiplier of the corners base.css hardcodes on Chromium, so those follow the smaller corners too" },
+];
+
+/** A whole-value pattern: the alternation is grouped, so the anchors hold for every branch of it. */
+const whole = (source) => new RegExp(`^(?:${source})$`, "u");
+const LENGTH = String.raw`\d+(?:\.\d+)?px`;
+const FAMILY = String.raw`(?:"[^"\\]+"|Georgia|serif|sans-serif)`;
+/**
+ * What a value may be, whole, for each custom property the block may set (MOVABLE and OWNED) and each property a rule
+ * may declare (PROPERTIES). A color keyword (red, transparent, currentColor), a color function, a url(), a `var()` of a
+ * palette token or any composite of them cannot match one of these, so nothing the preset may set can carry a color;
+ * checkTables holds every shape to that. A name with no entry here has no value the preset may write.
+ */
+const SHAPES = {
+  "--radius-sm": whole(LENGTH),
+  "--radius-md": whole(LENGTH),
+  "--radius-lg": whole(LENGTH),
+  "--radius": whole(LENGTH),
+  "--openclaw-corner-radius-scale": whole(String.raw`\d*\.?\d+`),
+  "--font-editorial": whole(String.raw`${FAMILY}(?:\s*,\s*${FAMILY})*`),
+  "--display-weight": whole("[1-9]00"),
+  "--display-tracking": whole(String.raw`-?\d*\.?\d+em`),
+  "font-family": whole(String.raw`var\(--font-editorial\)|var\(--mono\)`),
+  "font-size": whole(String.raw`calc\(\s*\d+(?:\.\d+)?px\s*\*\s*var\(--control-ui-text-scale\)\s*\)`),
+  "font-weight": whole(String.raw`[1-9]00|var\(--display-weight\)`),
+  "letter-spacing": whole(String.raw`normal|var\(--display-tracking\)`),
+  "border-radius": whole(String.raw`${LENGTH}(?:\s+${LENGTH}){0,3}`),
+};
+
+/** What a color, a url or a global keyword could hand a token, alone and inside a longer value: no shape admits any. */
+const PROBES = [
+  "red", "transparent", "currentColor", "currentcolor", "inherit", "initial", "unset", "revert", "#fff", "#ff0000",
+  "rgb(0 0 0)", "light-dark(red, blue)", "color-mix(in srgb, red, blue)", "var(--accent)", "var(--text)", "var(--primary)",
+  "url(a)", 'url("data:image/svg+xml,%3Csvg fill=\'%23f00\'/%3E")', "url(a}b)", "1px red", "red 1px", "7px url(a)",
+  "7px; color: red", "7px, red", "7px !important", "7px var(--accent)", "calc(1px * red)", '"Fraunces", red',
 ];
 
 /** Base tokens the preset must leave as base.css has them: moving one would reach surfaces the preset does not name. */
@@ -177,15 +231,21 @@ function scan(text, from, stops) {
   return -1;
 }
 
-/** Index of the `}` closing the `{` at `open`, counting nested braces and skipping strings; -1 when it never closes. */
+/**
+ * Index of the `}` closing the `{` at `open`, counting nested braces and skipping strings and everything inside
+ * parentheses and brackets (an unquoted `url(a}b)` holds its brace as part of its value); -1 when it never closes.
+ */
 function blockEnd(text, open) {
   let depth = 0;
+  let nested = 0;
   for (let index = open; index < text.length; index += 1) {
     const char = text[index];
     if (char === '"' || char === "'") index = stringEnd(text, index);
     else if (char === "\\") index += 1;
-    else if (char === "{") depth += 1;
-    else if (char === "}") {
+    else if (char === "(" || char === "[") nested += 1;
+    else if (char === ")" || char === "]") nested = Math.max(0, nested - 1);
+    else if (nested === 0 && char === "{") depth += 1;
+    else if (nested === 0 && char === "}") {
       depth -= 1;
       if (depth === 0) return index;
     }
@@ -193,13 +253,38 @@ function blockEnd(text, open) {
   return -1;
 }
 
-/** A selector list as its selectors, split on the commas outside parentheses and strings, with whitespace collapsed. */
+/**
+ * A selector with one space around each combinator (`+`, `>`, `~`) outside strings, brackets and parentheses, and every
+ * run of whitespace collapsed to one space: `a+b` and `a  +\n  b` are `a + b`, because formatting is not a rule.
+ */
+function spaced(selector) {
+  let out = "";
+  let nested = 0;
+  for (let index = 0; index < selector.length; index += 1) {
+    const char = selector[index];
+    if (char === '"' || char === "'") {
+      const end = stringEnd(selector, index);
+      out += selector.slice(index, end + 1);
+      index = end;
+    } else if (char === "(" || char === "[") {
+      nested += 1;
+      out += char;
+    } else if (char === ")" || char === "]") {
+      nested = Math.max(0, nested - 1);
+      out += char;
+    } else if (nested === 0 && (char === "+" || char === ">" || char === "~")) out += ` ${char} `;
+    else out += char;
+  }
+  return out.replaceAll(/\s+/gu, " ").trim();
+}
+
+/** A selector list as its selectors, split on the commas outside parentheses and strings, each written with `spaced`. */
 function splitSelectors(prelude) {
   const found = [];
   let from = 0;
   for (;;) {
     const comma = scan(prelude, from, ",");
-    const piece = prelude.slice(from, comma === -1 ? undefined : comma).trim().replaceAll(/\s+/gu, " ");
+    const piece = spaced(prelude.slice(from, comma === -1 ? undefined : comma));
     if (piece) found.push(piece);
     if (comma === -1) return found;
     from = comma + 1;
@@ -305,7 +390,7 @@ const unquoted = (value) => value.replaceAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*
  * `rule: message` lines; empty when it holds none. `baseCss` is base.css and `sources` the text of every non-test
  * module under src. The tables default to the real ones and are a parameter only so a test can seed a table entry.
  */
-function checkPreset(css, baseCss, sources, { named = NAMED, owned = OWNED } = {}) {
+function checkPreset(css, baseCss, sources, { named = NAMED, owned = OWNED, movable = MOVABLE, shapes = SHAPES } = {}) {
   if (typeof css !== "string") return [`${FILE}: ${PRESET} does not exist`];
   const found = [];
   const add = (rule, message) => found.push(`${rule}: ${message}`);
@@ -331,7 +416,7 @@ function checkPreset(css, baseCss, sources, { named = NAMED, owned = OWNED } = {
   collectAtRules(sheet.children);
   for (const node of atRules) add(SELECTORS, `\`@${node.name}\` is not allowed: a preset is plain rules, with no at-rule`);
   const rules = rulesOf(sheet.children);
-  const permitted = new Map(named.map(({ selector }) => [`${BLOCK} ${selector}`, selector]));
+  const permitted = new Map(named.map(({ selector }) => [spaced(`${BLOCK} ${selector}`), selector]));
   const written = new Set();
   let blocks = 0;
   for (const rule of rules) {
@@ -346,6 +431,7 @@ function checkPreset(css, baseCss, sources, { named = NAMED, owned = OWNED } = {
   if (blocks !== 1) add(SELECTORS, `the block \`${BLOCK}\` must appear exactly once, found ${blocks}`);
   for (const { selector } of named) {
     if (!written.has(selector)) add(SELECTORS, `the named selector \`${selector}\` has no rule in the sheet`);
+    if (classesOf(selector).length === 0) add(SELECTORS, `the named selector \`${selector}\` writes no class, so nothing shows that a module draws it: name an element by its class`);
     for (const name of classesOf(selector)) {
       if (!new RegExp(`(?<![\\w-])${escaped(name)}(?![\\w-])`, "u").test(sources ?? "")) {
         add(SELECTORS, `\`.${name}\` in \`${selector}\` is drawn by no non-test src/**/*.ts module, so the rule styles nothing`);
@@ -355,6 +441,7 @@ function checkPreset(css, baseCss, sources, { named = NAMED, owned = OWNED } = {
 
   // Declarations: no color, no token that is not base.css's or the preset's own.
   const owners = new Set(owned.map(({ token }) => token));
+  const movers = new Set(movable.map(({ token }) => token));
   const readable = new Set([...owners, ...READABLE.map(({ token }) => token)]);
   const blockRules = rules.filter((rule) => rule.selectors.includes(BLOCK));
   const values = [];
@@ -369,10 +456,20 @@ function checkPreset(css, baseCss, sources, { named = NAMED, owned = OWNED } = {
         const unset = UNSET.find(({ token }) => token === name);
         if (unset) add(NO_TOKEN, `\`${name}\` must stay unset: ${unset.reason}`);
         else if (!baseTokens.has(name) && !owners.has(name)) add(NO_TOKEN, `\`${name}\` is declared at :root by neither base.css nor the preset: a preset adds no token`);
+        else if (!family && !owners.has(name) && !movers.has(name)) {
+          add(NO_TOKEN, `\`${name}\` is not one the preset may move: only ${[...movers].join(", ")}, and the preset's own`);
+        }
       } else if (!PROPERTIES.some(({ property }) => property === name)) {
         add(NO_COLOR, isColorProperty(name)
           ? `\`${name}\` is a color property: a preset never changes a color`
           : `\`${name}\` is not a property a preset may declare (${PROPERTIES.map(({ property }) => property).join(", ")}, and custom properties)`);
+      }
+      // Every value a movable token, an owned token or an allowed property may hold is of the shape its entry gives.
+      const shaped = name.startsWith("--") ? movers.has(name) || owners.has(name) : PROPERTIES.some(({ property }) => property === name);
+      if (shaped) {
+        const shape = Object.hasOwn(shapes, name) ? shapes[name] : undefined;
+        if (!(shape instanceof RegExp)) add(NO_COLOR, `\`${name}\` has no value shape, so \`${value}\` cannot be checked`);
+        else if (!shape.test(value.replaceAll(/\s+/gu, " "))) add(NO_COLOR, `\`${name}: ${value}\` is not a type or geometry value`);
       }
       const bare = unquoted(value);
       if (HEX_COLOR.test(bare)) add(NO_COLOR, `\`${name}: ${value}\` holds a hex color`);
@@ -391,6 +488,9 @@ function checkPreset(css, baseCss, sources, { named = NAMED, owned = OWNED } = {
       add(NO_TOKEN, `the owned \`${token}\` is read by no var() in the sheet: a token nobody reads is dead weight`);
     }
   }
+  // The tables stay true: a movable token is still one base.css declares at :root, and an owned token is not.
+  for (const token of movers) if (!baseTokens.has(token)) add(NO_TOKEN, `the movable \`${token}\` is declared at :root by no rule of ${BASE}: update MOVABLE`);
+  for (const token of owners) if (baseTokens.has(token)) add(NO_TOKEN, `the owned \`${token}\` is declared at :root in ${BASE}, so it is not the preset's own: drop it from OWNED`);
   return found;
 }
 
@@ -416,11 +516,13 @@ function checkImport(tokensCss) {
 /** Whether a table entry carries a reason: a sentence on one line. */
 const explained = (entry) => typeof entry.reason === "string" && entry.reason.trim().length >= 12 && !entry.reason.includes("\n");
 
-/** Every violation of the tables themselves: the cap, a missing reason, a duplicate. */
-function checkTables(named = NAMED, owned = OWNED) {
+/** Every violation of the tables themselves: a cap, a missing reason, a duplicate, a missing shape, a shape that admits a color. */
+function checkTables(named = NAMED, owned = OWNED, movable = MOVABLE, shapes = SHAPES) {
   const found = [];
   const add = (message) => found.push(`${TABLES}: ${message}`);
   if (named.length > MAX_NAMED) add(`${named.length} named selectors exceed the cap of ${MAX_NAMED}: the preset must not grow into a general override sheet`);
+  if (owned.length > MAX_OWNED) add(`${owned.length} owned tokens exceed the cap of ${MAX_OWNED}: a token the preset adds is a design decision`);
+  if (movable.length > MAX_MOVABLE) add(`${movable.length} movable tokens exceed the cap of ${MAX_MOVABLE}: a base token the preset moves is a design decision`);
   const check = (entries, key, kind) => {
     const seen = new Set();
     for (const entry of entries) {
@@ -432,7 +534,25 @@ function checkTables(named = NAMED, owned = OWNED) {
   };
   check(named, "selector", "named selector");
   check(owned, "token", "owned token");
+  check(movable, "token", "movable token");
   for (const { token } of owned) if (!token.startsWith("--")) add(`the owned \`${token}\` is not a custom property`);
+  for (const { token } of movable) if (!token.startsWith("--")) add(`the movable \`${token}\` is not a custom property`);
+  for (const { token } of owned) if (movable.some((entry) => entry.token === token)) add(`\`${token}\` is both owned and movable`);
+  const eligible = [...movable.map(({ token }) => token), ...owned.map(({ token }) => token), ...PROPERTIES.map(({ property }) => property)];
+  for (const name of eligible) if (!Object.hasOwn(shapes, name)) add(`\`${name}\` has no value shape: a value of it could not be checked`);
+  for (const [name, shape] of Object.entries(shapes)) {
+    if (!eligible.includes(name)) {
+      add(`the shape of \`${name}\` belongs to no movable token, owned token or allowed property`);
+      continue;
+    }
+    if (!(shape instanceof RegExp)) {
+      add(`the shape of \`${name}\` is not a pattern`);
+      continue;
+    }
+    if (shape.global || shape.sticky) add(`the shape of \`${name}\` is global or sticky, so a test of it remembers the last value`);
+    const admitted = PROBES.filter((probe) => new RegExp(shape.source, shape.flags.replaceAll(/[gy]/gu, "")).test(probe));
+    if (admitted.length > 0) add(`the shape of \`${name}\` admits ${admitted.map((probe) => `\`${probe}\``).join(", ")}: a color, a url or a global keyword could ride in on it`);
+  }
   return found;
 }
 
@@ -511,16 +631,25 @@ test("the named selectors stay within the cap, each with a reason and none twice
   assert.ok(NAMED.length <= MAX_NAMED, `NAMED holds ${NAMED.length} selectors; the cap of ${MAX_NAMED} keeps the preset from growing into a general override sheet`);
   for (const entry of NAMED) assert.ok(explained(entry), `the named selector ${entry.selector} needs a one-line reason`);
   assert.equal(new Set(NAMED.map(({ selector }) => selector)).size, NAMED.length, "a selector is named once");
-  report(checkTables(), "keep NAMED and OWNED within their cap, each entry explained and listed once");
+  report(checkTables(), "keep NAMED, OWNED and MOVABLE within their caps, each entry explained and listed once, each token with a shape that admits no color");
+});
+
+test("the base tokens the preset may move are the four corners and the corner scale, and the caps keep them so", () => {
+  assert.ok(MOVABLE.length <= MAX_MOVABLE, `MOVABLE holds ${MOVABLE.length} tokens; the cap of ${MAX_MOVABLE} keeps the preset from moving a palette token one line at a time`);
+  assert.ok(OWNED.length <= MAX_OWNED, `OWNED holds ${OWNED.length} tokens; the cap of ${MAX_OWNED} keeps the preset from adding a token one line at a time`);
+  for (const entry of [...MOVABLE, ...OWNED]) assert.ok(explained(entry), `the token ${entry.token} needs a one-line reason`);
+  // Widening the list is a design decision: it takes an edit here as well as to MOVABLE, so a review sees it.
+  assert.deepEqual(MOVABLE.map(({ token }) => token), ["--radius-sm", "--radius-md", "--radius-lg", "--radius", "--openclaw-corner-radius-scale"]);
 });
 
 test("every table names something real: its entries are explained and the tokens exist in base.css", () => {
   const found = [];
-  for (const [kind, entries, key] of [["allowed property", PROPERTIES, "property"], ["readable token", READABLE, "token"], ["unset token", UNSET, "token"]]) {
+  for (const [kind, entries, key] of [["allowed property", PROPERTIES, "property"], ["readable token", READABLE, "token"], ["unset token", UNSET, "token"], ["movable token", MOVABLE, "token"]]) {
     for (const entry of entries) if (!explained(entry)) found.push(`the ${kind} ${entry[key]} needs a one-line reason`);
   }
   const baseTokens = rootTokens(readSheet(baseCss, []).children);
-  for (const { token } of [...READABLE, ...UNSET]) if (!baseTokens.has(token)) found.push(`${token} is no longer declared at :root in ${BASE}: update the table`);
+  for (const { token } of [...READABLE, ...UNSET, ...MOVABLE]) if (!baseTokens.has(token)) found.push(`${token} is no longer declared at :root in ${BASE}: update the table`);
+  for (const { token } of MOVABLE) if (OWNED.some((entry) => entry.token === token) || UNSET.some((entry) => entry.token === token)) found.push(`${token} is movable and also owned or unset`);
   for (const { token } of OWNED) if (baseTokens.has(token)) found.push(`${token} is declared at :root in ${BASE}, so it is not the preset's own: drop it from OWNED`);
   report(found, "keep every literal at the top of this guard explained and true");
 });
@@ -575,13 +704,18 @@ const SEEDS = [
     edit: appended("/* color: #fff; background: rgb(0 0 0); @media (min-width: 1px) { .card { color: red !important } } --invented: 1px; */"),
   },
   {
+    // The family list lives only in the owned --font-editorial now: a named rule's font-family is exactly a var().
     name: "a string holding braces, a semicolon and a hex color is one value",
-    edit: appended(under(".page-title", 'font-family: "Odd; {Name} #fff", serif;')),
+    edit: replaced(/--font-editorial: [^;]+;/u, '--font-editorial: "Odd; {Name} #fff", serif;'),
   },
   {
     name: "a token holding a family word only inside a longer word, declared by base.css, is not a color token",
     edit: replaced(/font-weight: var\(--display-weight\);/u, "font-weight: var(--display-weight);\n  --okapi-size: 2px;"),
     base: (text) => `${text}\n:root { --okapi-size: 1px; }\n`,
+    tables: {
+      movable: [...MOVABLE, { token: "--okapi-size", reason: "a token the test table lets the preset move" }],
+      shapes: { ...SHAPES, "--okapi-size": SHAPES["--radius-sm"] },
+    },
   },
 
   { name: "border-radius, which the allowlist keeps although `border` is a color shorthand", edit: appended(under(".page-title", "border-radius: 3px;")) },
@@ -623,7 +757,10 @@ const SEEDS = [
     name: "the dropped --font-display: owned, set by the block, read by nothing",
     rule: NO_TOKEN,
     edit: replaced(/--radius: 7px;/u, '--radius: 7px;\n  --font-display: "Fraunces", serif;'),
-    tables: { owned: [...OWNED, { token: "--font-display", reason: "an editorial face for the names of a page" }] },
+    tables: {
+      owned: [...OWNED, { token: "--font-display", reason: "an editorial face for the names of a page" }],
+      shapes: { ...SHAPES, "--font-display": SHAPES["--font-editorial"] },
+    },
     expect: "the owned `--font-display` is read by no var()",
   },
 
@@ -662,6 +799,94 @@ const SEEDS = [
   { name: "a sheet that opens with a rule, not a header comment", rule: FILE, edit: prepended(under(".page-title", "font-weight: 600;")), expect: "must open with a header comment" },
   { name: "a block that never closes", rule: FILE, edit: appended(under(".page-title", "font-weight: 600;").slice(0, -2)), expect: "opens a block that never closes" },
   { name: "a sheet that does not exist", rule: FILE, edit: () => undefined, expect: `${PRESET} does not exist` },
+
+  // A color keyword, or worse, where a type or geometry value belongs. Each target is one the preset may set, so its
+  // value must match its shape, and none of these can: the name of the token or property says nothing about it.
+  ...[
+    ["--radius-md", "red", replaced(/--radius-md: 7px;/u, "--radius-md: red;")],
+    ["--radius-sm", "transparent", replaced(/--radius-sm: 4px;/u, "--radius-sm: transparent;")],
+    ["--radius", "currentColor", replaced(/--radius: 7px;/u, "--radius: currentColor;")],
+    ["--radius-lg", "rgb(0 0 0)", replaced(/--radius-lg: 10px;/u, "--radius-lg: rgb(0 0 0);")],
+    ["--openclaw-corner-radius-scale", "red", replaced(/--openclaw-corner-radius-scale: 0\.7;/u, "--openclaw-corner-radius-scale: red;")],
+    ["--font-editorial", "red", replaced(/--font-editorial: [^;]+;/u, "--font-editorial: red;")],
+    ["--display-weight", "currentColor", replaced(/--display-weight: 600;/u, "--display-weight: currentColor;")],
+    ["--display-tracking", "transparent", replaced(/--display-tracking: -0\.04em;/u, "--display-tracking: transparent;")],
+    ["font-weight", "currentColor", appended(under(".page-title", "font-weight: currentColor;"))],
+    ["font-family", "red", appended(under(".page-title", "font-family: red;"))],
+    ["font-family", "var(--mono), red", appended(under(".page-title", "font-family: var(--mono), red;"))],
+    ["letter-spacing", "var(--accent)", appended(under(".page-title", "letter-spacing: var(--accent);"))],
+    ["font-size", "red", appended(under(".page-title", "font-size: red;"))],
+    ["border-radius", "red", appended(under(".page-title", "border-radius: red;"))],
+  ].map(([target, value, edit]) => ({ name: `${target} given ${value}`, rule: NO_COLOR, edit, expect: `\`${target}: ${value}\` is not a type or geometry value` })),
+  ...[
+    ["a quoted data url that holds a color", `url("data:image/svg+xml,%3Csvg fill='%23f00'/%3E")`],
+    ["an unquoted url that holds a closing brace, which the block reader must not take for the end of the block", "url(a}b)"],
+  ].map(([label, value]) => ({
+    name: `--radius-md given ${label}`,
+    rule: NO_COLOR,
+    edit: replaced(/--radius-md: 7px;/u, `--radius-md: ${value};`),
+    expect: `\`--radius-md: ${value}\` is not a type or geometry value`,
+  })),
+
+  // A base.css token that holds a color under a name with no color word: not one of the five the preset may move.
+  ...["--primary", "--grid-line", "--pr-merged", "--select-chevron"].map((token) => ({
+    name: `${token}, a base.css token whose name holds no color word`,
+    rule: NO_TOKEN,
+    edit: appended(under(".page-title", `${token}: red;`)),
+    expect: `\`${token}\` is not one the preset may move`,
+  })),
+  {
+    name: "a movable token that base.css no longer declares",
+    rule: NO_TOKEN,
+    tables: {
+      movable: [...MOVABLE, { token: "--gone-token", reason: "a token the test table says the preset may move" }],
+      shapes: { ...SHAPES, "--gone-token": SHAPES["--radius-sm"] },
+    },
+    expect: "the movable `--gone-token` is declared at :root by no rule of",
+  },
+  {
+    name: "an owned token that base.css declares after all",
+    rule: NO_TOKEN,
+    base: (text) => `${text}\n:root { --display-weight: 400; }\n`,
+    expect: "the owned `--display-weight` is declared at :root in",
+  },
+  {
+    name: "a movable token with no value shape",
+    rule: NO_COLOR,
+    edit: appended(under(".page-title", "--okapi-size: 2px;")),
+    base: (text) => `${text}\n:root { --okapi-size: 1px; }\n`,
+    tables: { movable: [...MOVABLE, { token: "--okapi-size", reason: "a token the test table lets the preset move" }] },
+    expect: "`--okapi-size` has no value shape",
+  },
+
+  // The bot title is the span right after the bot's name: a combinator the table does not name, a bare span (which
+  // also reaches the avatar's own spans) or a selector with no class is refused, and spacing is formatting.
+  ...[
+    ["a bare span, which also reaches the avatar's own spans", ".bot-chat-empty span"],
+    ["a child combinator in place of the adjacent sibling one", ".bot-chat-empty strong > span"],
+    ["a general sibling combinator in place of the adjacent one", ".bot-chat-empty strong ~ span"],
+    ["the adjacent sibling pair with no parent class", "strong + span"],
+  ].map(([label, selector]) => ({
+    name: `${label}: ${selector}`,
+    rule: SELECTORS,
+    edit: replaced(/\.bot-chat-empty strong \+ span/u, selector),
+    expect: `\`${BLOCK} ${selector}\` is neither the block`,
+  })),
+  { name: "an adjacent sibling combinator written without spaces", edit: replaced(/\.bot-chat-empty strong \+ span/u, ".bot-chat-empty strong+span") },
+  { name: "an adjacent sibling combinator written across lines", edit: replaced(/\.bot-chat-empty strong \+ span/u, ".bot-chat-empty   strong\n    +\n    span") },
+  {
+    name: "a named selector that writes no class, so nothing shows it is drawn",
+    rule: SELECTORS,
+    edit: appended(under("strong", "font-weight: 400;")),
+    tables: { named: [...NAMED, { selector: "strong", reason: "every strong element, which no preset may restyle" }] },
+    expect: "the named selector `strong` writes no class",
+  },
+  {
+    name: "the class in a selector with a combinator that no module draws any more",
+    rule: SELECTORS,
+    source: (text) => text.replaceAll("bot-chat-empty", "bot-chat-renamed"),
+    expect: "`.bot-chat-empty` in `.bot-chat-empty strong + span` is drawn by no non-test src/**/*.ts module",
+  },
 ];
 
 test.each(SEEDS)("seeded: $name", ({ rule, expect, edit = (text) => text, base = (text) => text, source = (text) => text, tables }) => {
@@ -726,6 +951,20 @@ test.each([
   assert.ok(found.some((line) => line.includes(expect)), `expected a violation holding "${expect}", got:\n${found.join("\n") || "(none)"}`);
 });
 
+test("seeded: every token base.css declares at :root, apart from the five the preset may move, is refused whatever it is set to", () => {
+  const moved = new Set(MOVABLE.map(({ token }) => token));
+  const others = [...rootTokens(readSheet(baseCss, []).children)].filter((token) => !moved.has(token) && !OWNED.some((entry) => entry.token === token));
+  assert.ok(others.length > 50, "base.css declares many more tokens than the preset may move");
+  const found = withRule(others.map((token) => `${token}: red;`).join(" "));
+  const missed = others.filter((token) => !found.some((line) => line.includes(`\`${token}\``) && (line.startsWith(`${NO_TOKEN}: `) || line.startsWith(`${NO_COLOR}: `))));
+  assert.deepEqual(missed, [], "these base tokens were not refused");
+});
+
+test("seeded: a comment opener inside an unquoted url() is no way to hide a value from the guard", () => {
+  const found = checkPreset(replaced(/--radius-md: 7px;/u, "--radius-md: 7px url(a/*) red;\n  /**/")(css), baseCss, sources);
+  assert.ok(found.length > 0, "the sheet must be refused");
+});
+
 test.each([
   {
     name: "one named selector over the cap",
@@ -736,8 +975,30 @@ test.each([
   { name: "a named selector listed twice", named: [...NAMED, NAMED[0]], expect: `the named selector \`${NAMED[0].selector}\` is listed twice` },
   { name: "an owned token that is not a custom property", owned: [...OWNED, { token: "font-extra", reason: "a token that forgot its dashes" }], expect: "the owned `font-extra` is not a custom property" },
   { name: "exactly the cap, every entry explained", named: Array.from({ length: MAX_NAMED }, (_, index) => ({ selector: `.extra-${index}`, reason: "an element within the cap" })) },
-])("seeded: the tables with $name", ({ named = NAMED, owned = OWNED, expect }) => {
-  const found = checkTables(named, owned);
+  {
+    name: "an owned token over the cap",
+    owned: [...OWNED, { token: "--fourth-token", reason: "one more token the preset adds" }],
+    shapes: { ...SHAPES, "--fourth-token": SHAPES["--display-weight"] },
+    expect: `${MAX_OWNED + 1} owned tokens exceed the cap of ${MAX_OWNED}`,
+  },
+  {
+    name: "a movable token over the cap",
+    movable: [...MOVABLE, { token: "--sixth-token", reason: "one more base token the preset moves" }],
+    shapes: { ...SHAPES, "--sixth-token": SHAPES["--radius-sm"] },
+    expect: `${MAX_MOVABLE + 1} movable tokens exceed the cap of ${MAX_MOVABLE}`,
+  },
+  { name: "a movable token with no reason", movable: [...MOVABLE, { token: "--radius-xl", reason: "" }], expect: "the movable token `--radius-xl` needs a one-line reason" },
+  { name: "a movable token listed twice", movable: [...MOVABLE, MOVABLE[0]], expect: `the movable token \`${MOVABLE[0].token}\` is listed twice` },
+  { name: "a movable token that is not a custom property", movable: [...MOVABLE, { token: "radius", reason: "a token that forgot its dashes" }], expect: "the movable `radius` is not a custom property" },
+  { name: "a token that is both owned and movable", movable: [...MOVABLE, OWNED[0]], expect: `\`${OWNED[0].token}\` is both owned and movable` },
+  { name: "a movable token with no shape", movable: [...MOVABLE, { token: "--radius-xl", reason: "a token the table says is movable" }], expect: "`--radius-xl` has no value shape" },
+  { name: "a shape that admits a color keyword", shapes: { ...SHAPES, "--radius-md": /^\d+px$|^red$/u }, expect: "the shape of `--radius-md` admits `red`" },
+  { name: "an unanchored shape, which admits a color after a length", shapes: { ...SHAPES, "--radius-md": /\d+px/u }, expect: "the shape of `--radius-md` admits `1px red`" },
+  { name: "a shape for nothing", shapes: { ...SHAPES, "--orphan": /^x$/u }, expect: "the shape of `--orphan` belongs to no movable token" },
+  { name: "a shape that is not a pattern", shapes: { ...SHAPES, "--radius-md": "7px" }, expect: "the shape of `--radius-md` is not a pattern" },
+  { name: "a global shape", shapes: { ...SHAPES, "--radius-md": /^\d+px$/gu }, expect: "the shape of `--radius-md` is global or sticky" },
+])("seeded: the tables with $name", ({ named = NAMED, owned = OWNED, movable = MOVABLE, shapes = SHAPES, expect }) => {
+  const found = checkTables(named, owned, movable, shapes);
   if (expect === undefined) assert.deepEqual(found, [], "the cap itself is allowed");
   else assert.ok(found.some((line) => line.includes(expect)), `expected a violation holding "${expect}", got:\n${found.join("\n") || "(none)"}`);
 });

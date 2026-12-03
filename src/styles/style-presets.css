@@ -33,9 +33,11 @@
 }
 
 /* Editorial: the title lines of an empty state, in the editorial face at its regular weight. These three take the face,
- * weight and tracking only; the empty chat's title is the one that is also sized, in the rule after this one. */
+ * weight and tracking only; the empty chat's title is the one that is also sized, in the rule after this one. A bot's
+ * title is the span right after its name (`strong + span`), never a bare `span`: the avatar drawn before that name is
+ * made of spans too, and a title rule has no business with its glyph. */
 :root[data-style="grok"] .agent-chat__empty strong,
-:root[data-style="grok"] .bot-chat-empty span,
+:root[data-style="grok"] .bot-chat-empty strong + span,
 :root[data-style="grok"] .bot-roster__empty-title {
   font-family: var(--font-editorial);
   font-weight: 400;
@@ -56,8 +58,8 @@
   letter-spacing: var(--display-tracking);
 }
 
-/* Label: what names a group or a section is set in the mono face: a session group, the empty chat's "Recent chats", the
- * sidebar's session toolbar, a Settings section and a Settings sidebar group. */
+/* Label: what names a group or a section is set in the mono face: a session group, the new-session page's "Recent chats",
+ * the sidebar's session toolbar, a Settings section and a Settings sidebar group. */
 :root[data-style="grok"] .session-group__label,
 :root[data-style="grok"] .agent-chat__recents-title,
 :root[data-style="grok"] .sidebar-recent-sessions__toolbar,
