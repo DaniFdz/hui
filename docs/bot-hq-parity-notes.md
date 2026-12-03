@@ -148,7 +148,8 @@ order the note lists, each one shippable on its own:
 
 ## Decisions only the operator can make
 
-One line each. Every note repeats its own with a recommendation.
+One line each. The notes carry their own full lists; gathered here are the
+decisions that decide whether a workstream ships and how.
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
@@ -159,7 +160,7 @@ One line each. Every note repeats its own with a recommendation.
 | 5 | Does the browser pane's frame rate rise from about 10 fps to about 30 fps while the operator drives, on every link? | Yes, with the existing skip-to-newest fallback. |
 | 6 | Does the screen view capture the gateway host's screen (and no other machine), accepting that a session on a worker sees nothing? | Yes for the first slice; relays are a later note. |
 | 7 | Does a screen view belong to a conversation, or to the device (one view shared by every conversation)? | Device-wide, one stream, since the screen has no owner. |
-| 8 | Does the `screen` tool let the agent see the operator's desktop without asking, under Full Access? | Yes, read-only, and only while a view or a tool call is open. |
+| 8 | Does the `screen` tool let the agent see the operator's desktop without asking? | Yes under Full Access, behind a Settings toggle that is off by default, read-only, and only while a view or a tool call is open. |
 | 9 | Is input injection into the desktop ever acceptable, and behind which setting? | Not in this plan; a separate opt-in note if wanted. |
 | 10 | Is a per-bot Linux desktop (Xvfb plus x11vnc) a product direction? | No. It changes what a bot is; keep it out. |
 | 11 | Does a live session attach to any conversation, or only to a bot's chat as calls do today? | Any conversation, one live session at a time. |
