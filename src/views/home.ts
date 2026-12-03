@@ -85,16 +85,16 @@ import { renderCallCard } from "./chat-call.ts";
 import { botLook, previewLine, type BotView } from "../lib/bots/bots.ts";
 import { navigationPath } from "../lib/navigation.ts";
 import { slashCommandQuery, type CommandQuery } from "../lib/composer/slash-commands.ts";
-import { renderSlashMenu, SLASH_MENU_ID, slashOptionId, type SlashMenuProps } from "./slash-menu.ts";
+import { renderSlashMenu, SLASH_MENU_ID, type SlashMenuProps } from "./slash-menu.ts";
 import { localPathQuery, type LocalPathQuery } from "../lib/local-paths.ts";
 import { worktreeProgressLabel } from "../lib/worktree-progress.ts";
 import {
   LOCAL_PATH_MENU_ID,
-  localPathOptionId,
   renderLocalPathMenu,
   type LocalPathMenuProps,
 } from "./local-path-menu.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import { listboxOptionId } from "../components/ui-sdk/listbox.ts";
 import "../components/ui-sdk/menu.ts";
 import "../components/ui-sdk/progress.ts";
 
@@ -209,9 +209,9 @@ function composerEditorOptions(props: HomeProps, host: HTMLElement, surface: Com
       ? sessionControlId(props, LOCAL_PATH_MENU_ID)
       : props.commandMenu.open ? sessionControlId(props, SLASH_MENU_ID) : undefined,
     ariaActiveDescendant: props.localPathMenu.open && props.localPathMenu.paths.length
-      ? localPathOptionId(props.localPathMenu.activeIndex, sessionControlId(props, LOCAL_PATH_MENU_ID))
+      ? listboxOptionId(sessionControlId(props, LOCAL_PATH_MENU_ID), props.localPathMenu.activeIndex)
       : props.commandMenu.open && (props.commandMenu.commands.length || props.commandMenu.paths?.length)
-        ? slashOptionId(props.commandMenu.activeIndex, sessionControlId(props, SLASH_MENU_ID))
+        ? listboxOptionId(sessionControlId(props, SLASH_MENU_ID), props.commandMenu.activeIndex)
         : undefined,
     onChange: (markdown) => {
       props.onDraftInput(markdown);

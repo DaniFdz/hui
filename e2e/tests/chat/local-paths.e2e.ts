@@ -25,6 +25,12 @@ test("the composer lists the files and folders a typed path matches, opens a cho
   // `@` lists the workspace: its folders first, then its files, and never a hidden one.
   await message.fill("Review @");
   await expect(entry(screen, "sub/", "directory")).toBeVisible();
+  // The one selected row is the row the composer's field points at, so the `@` list is the same contract as the `/` one.
+  const selected = paths(screen).getByRole("option", { selected: true });
+  await expect(selected).toHaveCount(1);
+  const activeId = await selected.getAttribute("id");
+  expect(activeId, "the selected path has an id the field can point at").toBeTruthy();
+  expect(await message.getAttribute("aria-activedescendant")).toBe(activeId);
   await expect(entry(screen, "notes.txt", "file")).toBeVisible();
   await expect(entry(screen, ".git/", "directory")).toHaveCount(0);
   // Choosing a folder keeps the list open inside it, and the token becomes that folder.
