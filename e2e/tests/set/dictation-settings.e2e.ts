@@ -17,7 +17,7 @@ test("Dictation settings show the available provider and keep the chosen model a
   await expect(page.getByLabel("Dictation command", { exact: true })).toHaveCount(0);
 
   await language("Detect automatically").tap();
-  await screen.getByTestId("picker-list", { visible: true }).getByText("Spanish", { exact: true }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option").filter({ hasText: "Spanish" }).tap();
   await expect(language("Spanish")).toBeVisible();
   await expect.poll(saved).toMatchObject({ language: "es" });
 
