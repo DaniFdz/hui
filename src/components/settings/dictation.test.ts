@@ -24,8 +24,16 @@ test("availability names the provider and model, or says the gateway's reason", 
     { available: false, text: "No provider with a sign-in." });
 });
 
-test("the group says where the audio goes and keeps the command for its own slice", () => {
+test("a local command's availability says it runs on the gateway machine", () => {
+  const base = { reason: null, maxBytes: 2_000_000, languages: [] };
+  assert.deepEqual(dictationAvailability({ ...base, available: true, provider: "whisper-cpp", model: "whisper-cli" }),
+    { available: true, text: "Dictation is available through the local command whisper-cli, which runs on the gateway machine with the recording as its stdin." });
+  assert.deepEqual(dictationAvailability({ ...base, available: false, provider: "whisper-cpp", reason: "Set the whisper.cpp command in Settings → Tools → Dictation." }),
+    { available: false, text: "Set the whisper.cpp command in Settings → Tools → Dictation." });
+});
+
+test("the group says where the audio goes, and draws the Command row only for the whisper-cpp provider", () => {
   const source = readFileSync(new URL("./dictation.ts", import.meta.url), "utf8");
   assert.match(source, /The recording goes to the provider below, and that provider's own retention applies/u);
-  assert.doesNotMatch(source, /title: "Command"/u);
+  assert.match(source, /settings\.provider === "whisper-cpp" \? renderSettingsRow\(\{\s+title: "Command"/u);
 });

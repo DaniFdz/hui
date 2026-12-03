@@ -1003,7 +1003,7 @@ const cases: UseCase[] = [
     id: "SET-104",
     title: "Choose how dictation transcribes",
     behaviour:
-      "Settings → Tools → Dictation says whether the microphone can transcribe now: “Dictation is available through the openai-compatible protocol, with the whisper-1 model.” when a provider PI already holds can, otherwise the gateway's own sentence saying why not. Its “Provider” field is blank for Automatic or takes a PI provider id, “Model” is blank for whisper-1, and “Language” is a picker that opens on “Detect automatically” and lists Whisper's languages by name (“Spanish”). Each choice is saved by the gateway and is still there after a reload. The group says the recording goes to that provider and its own retention applies, and it offers no command: a local command is not set here.",
+      "Settings → Tools → Dictation says whether the microphone can transcribe now: “Dictation is available through the openai-compatible protocol, with the whisper-1 model.” when a provider PI already holds can, otherwise the gateway's own sentence saying why not. Its “Provider” field is blank for Automatic or takes a PI provider id, “Model” is blank for whisper-1, and “Language” is a picker that opens on “Detect automatically” and lists Whisper's languages by name (“Spanish”). Each choice is saved by the gateway and is still there after a reload. The group says the recording goes to that provider and its own retention applies, Typing “whisper-cpp” as the provider adds a “Command” field for the program the gateway runs with the recording as its stdin; the state line then says why it cannot run, such as that the command is not set or not found on the gateway machine, and the command is saved like the other choices.",
     spec: [
       "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03",
       "docs/api.md#get-__huitranscriptions",
@@ -1014,6 +1014,7 @@ const cases: UseCase[] = [
       "setting:dictation.provider",
       "setting:dictation.model",
       "setting:dictation.language",
+      "setting:dictation.command",
       "route:GET /__hui/transcriptions",
       "route:PUT /__hui/settings",
     ],

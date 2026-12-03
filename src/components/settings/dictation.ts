@@ -3,9 +3,9 @@
  * which language. The page passes the setting in and saves it; whether dictation can run now comes from
  * `/__hui/transcriptions`, which names the protocol and model and never a credential. The status exposes the provider's
  * protocol, not the list of PI's providers, so the provider is "Automatic" (blank) or a PI provider id typed by the
- * operator. The local command is a later slice and is not drawn here.
+ * operator, or `whisper-cpp`, which runs the command the page then asks for on the gateway machine.
  */
-import { LitElement, html, type PropertyValues } from "lit";
+import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { getTranscriptionStatus, type TranscriptionStatus } from "../../api/transcriptions.ts";
 import { voiceLanguage, voiceLanguageName } from "../../lib/voice/languages.ts";
 import { DEFAULT_DICTATION_SETTINGS, type DictationSettings } from "../../lib/settings/settings.ts";
@@ -29,6 +29,9 @@ export function dictationLanguageOptions(offered: readonly string[], saved: stri
 
 /** What the state slot says: the provider and model that will transcribe, or the gateway's reason it cannot. */
 export function dictationAvailability(status: TranscriptionStatus): { available: boolean; text: string } {
+  if (status.available && status.provider === "whisper-cpp") {
+    return { available: true, text: `Dictation is available through the local command ${status.model ?? "whisper-cpp"}, which runs on the gateway machine with the recording as its stdin.` };
+  }
   if (status.available) {
     const where = status.provider ? ` through the ${status.provider} protocol` : "";
     return { available: true, text: `Dictation is available${where}, with the ${status.model ?? "whisper-1"} model.` };
@@ -68,7 +71,7 @@ export class HuiDictationSettings extends LitElement {
   /** A saved provider or model changes what is available, so the page asks again once it changes. */
   override willUpdate(changed: PropertyValues<this>) {
     const before = changed.get("settings");
-    if (before && (before.provider !== this.settings.provider || before.model !== this.settings.model)) void this.#load();
+    if (before && (before.provider !== this.settings.provider || before.model !== this.settings.model || before.command !== this.settings.command)) void this.#load();
   }
 
   async #load() {
@@ -109,7 +112,7 @@ export class HuiDictationSettings extends LitElement {
         ${renderSettingsRow({ title: "Availability", description: "Whether dictation can transcribe right now, and with what.", control: this.#state() })}
         ${renderSettingsRow({
           title: "Provider",
-          description: "Blank is Automatic. Otherwise a PI provider id, such as openai.",
+          description: "Blank is Automatic. Otherwise a PI provider id, such as openai, or whisper-cpp to run a command on the gateway machine.",
           as: "label",
           control: renderSettingsInput({
             label: "Dictation provider",
@@ -121,6 +124,19 @@ export class HuiDictationSettings extends LitElement {
             onChange: (value) => this.#set({ provider: value.trim() === "" ? "auto" : value.trim().toLowerCase() }),
           }),
         })}
+        ${settings.provider === "whisper-cpp" ? renderSettingsRow({
+          title: "Command",
+          description: "The program the gateway runs, with its arguments, such as whisper-cli -m /path/ggml-base.en.bin -f - -nt. It is split on spaces, with quotes and backslashes to keep one argument together, and no shell runs it. The recording is its stdin and its stdout is the text. It must read the recording's format itself; the type is in HUI_AUDIO_MIME.",
+          as: "label",
+          control: renderSettingsInput({
+            label: "Dictation command",
+            value: settings.command,
+            placeholder: "whisper-cli -m /path/to/ggml-base.en.bin -f - -nt",
+            spellcheck: false,
+            autocomplete: "off",
+            onChange: (value) => this.#set({ command: value.trim() }),
+          }),
+        }) : nothing}
         ${renderSettingsRow({
           title: "Model",
           description: "Blank is whisper-1.",
