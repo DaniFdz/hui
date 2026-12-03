@@ -129,8 +129,8 @@ export function renderCallBar(props: CallViewProps & { floating: boolean }) {
         <span class="bot-call-bar__status">${callStatusLabel(state, props.summarizing, bot.name)}</span>
         <time class="bot-call-bar__time">${elapsed(props)}</time>
       </button>
-      <button type="button" class="bot-call-bar__button" aria-pressed=${String(state.micMuted)} aria-label="Mute microphone" title=${state.micMuted ? "Unmute" : "Mute"} @click=${props.onToggleMic}>
-        ${state.micMuted ? voiceIcons.micOff : voiceIcons.mic}</button>
+      ${state.phase === "failed" ? nothing : html`<button type="button" class="bot-call-bar__button" aria-pressed=${String(state.micMuted)} aria-label="Mute microphone" title=${state.micMuted ? "Unmute" : "Mute"} @click=${props.onToggleMic}>
+        ${state.micMuted ? voiceIcons.micOff : voiceIcons.mic}</button>`}
       <button type="button" class="bot-call-bar__button bot-call-bar__button--hangup" aria-label="Hang up" title="Hang up" @click=${props.onHangUp}>${voiceIcons.phoneOff}</button>
     </div>
     <p class="bot-call-bar__caption" data-empty=${String(!caption)} aria-live="polite">${caption ?? "Talk whenever you like; you can interrupt."}</p>

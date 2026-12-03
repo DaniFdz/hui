@@ -66,6 +66,9 @@ test("The minimized call is a strip with the bot's face, status, timer and newes
     await expect(strip.getByText("Call failed")).toBeVisible();
     await expect(strip.getByText("Sign in to ChatGPT in Settings → Models → OpenAI → ChatGPT account to call bots with GPT-Live.")).toBeVisible();
     await expect(strip.getByText("Talk whenever you like; you can interrupt.")).toHaveCount(0);
+    // A call that failed offers no microphone to mute; Hang up stays, and it dismisses the call.
+    await expect(strip.getByRole("button", "Mute microphone")).toHaveCount(0);
+    await expect(strip.getByRole("button", "Hang up")).toBeVisible();
 
     // Return opens the full view, where both sides' captions are, and the strip goes.
     await strip.getByRole("button", "Return to the call with Juno").tap();

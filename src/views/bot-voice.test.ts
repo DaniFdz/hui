@@ -140,4 +140,8 @@ test("the strip's caption falls back to the other side and stays empty before an
   assert.match(strip({ phase: "connecting", you: "", bot: "" }), /Talk whenever you like; you can interrupt\./u);
   assert.match(strip({ phase: "failed", you: "", bot: "", error: "The microphone was refused." }), /The microphone was refused\./u, "a failed call says why");
   assert.doesNotMatch(strip({ phase: "failed", you: "", bot: "" }), /Talk whenever you like/u);
+  // A call that failed offers no microphone to mute, only the way to hang it up.
+  assert.doesNotMatch(strip({ phase: "failed", you: "", bot: "", error: "The microphone was refused." }), /Mute microphone/u);
+  assert.match(strip({ phase: "failed", you: "", bot: "", error: "The microphone was refused." }), /Hang up/u);
+  assert.match(strip({ phase: "listening" }), /Mute microphone/u);
 });
