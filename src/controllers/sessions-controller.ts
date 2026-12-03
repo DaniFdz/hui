@@ -115,7 +115,7 @@ export class SessionsController {
    * that settles twice replaces its own notification, and two sessions can never land in one slot. */
   #notificationSlots = new Map<string, number>();
   /** The archived session whose notice is on screen, with the id that notice was shown under: a restore only acts on
-   * this one and only dismisses this id, so a newer notice is never mistaken for it. */
+   * this one and only updates or dismisses this id, so a newer notice is never mistaken for it. */
   #archived: { sessionId: string; title: string; toastId: number } | undefined;
   /** The action notice on screen, with the id it was shown under: clearing it closes that one only, never an archive or
    * a chat note that took the corner instead. */
@@ -288,16 +288,18 @@ export class SessionsController {
     this.#host.requestUpdate();
   }
 
-  /** Shows an action's outcome through the page's toast seam; an empty message clears the notice it showed, and only
-   * that one. A success clears itself after 6 s, while a failure and a progress ("…") stay until replaced or dismissed. */
-  notify(message: string, failed = false): void {
+  /** Shows an action's outcome through the page's toast seam, and answers the id it showed; an empty message clears
+   * the notice it showed, and only that one, and answers 0 because it drew nothing. A success clears itself after 6 s,
+   * while a failure and a progress ("…") stay until replaced or dismissed. */
+  notify(message: string, failed = false): number {
     if (!message) {
       // An id of 0 names no notice, so a caller with nothing to clear leaves whatever holds the corner alone.
       this.#deps.toast.dismiss(this.#actionToast);
       this.#actionToast = 0;
-      return;
+      return 0;
     }
     this.#actionToast = this.#deps.toast.show({ kind: "action", level: failed ? "error" : message.endsWith("…") ? "info" : "success", message });
+    return this.#actionToast;
   }
 
   showArchived(session: SessionView): void {
@@ -309,30 +311,36 @@ export class SessionsController {
     });
   }
 
+  /** Closes this session's archive notice, if it still has one, before the caller reports the restore itself: whatever
+   * waited behind the archive then follows the report instead of persisting it. */
+  dismissArchivedSession(sessionId: string): void {
+    if (this.#archived?.sessionId === sessionId) this.#dismissArchived({ keepPending: true });
+  }
+
   restoreArchivedSession = async () => {
     const archived = this.#archived;
     if (!archived) return;
-    const { sessionId, title } = archived;
+    const { sessionId, toastId } = archived;
     // The notice stays in place while the request runs: the same undo, disabled, and no countdown to lose it to.
-    this.#showArchived(sessionId, title, {
+    this.#deps.toast.update(toastId, {
       level: "info",
-      message: `Archived “${title}”.`,
       action: { label: "Restoring…", disabled: true, onSelect: this.restoreArchivedSession },
+      timeoutMs: undefined,
     });
     try {
       await renameSession(sessionId, { archived: false });
-      const toast = this.#archived;
-      if (toast?.sessionId !== sessionId) return;
-      this.#archived = undefined;
-      // A notice that waited behind the archive shows once it closes, so the restored report goes in front of it.
-      this.#deps.toast.dismiss(toast.toastId, { keepPending: true });
+      // Only this session's own archive closes. Another archive that took the slot meanwhile keeps its undo, and the
+      // report below waits behind it rather than pushing it out.
+      if (this.#archived?.toastId === toastId) this.#dismissArchived({ keepPending: true });
       this.notify("Session restored.");
       await this.#deps.refreshSessions();
     } catch (error) {
-      if (this.#archived?.sessionId !== sessionId) return;
-      this.#showArchived(sessionId, title, {
+      // The failure belongs to the notice that asked for the restore: a notice that is gone (dismissed, or replaced by
+      // another archive) is not brought back by a late answer.
+      this.#deps.toast.update(toastId, {
         level: "error",
         message: error instanceof Error ? error.message : "Could not restore that session.",
+        timeoutMs: undefined,
         action: { label: "Restore", onSelect: this.restoreArchivedSession },
       });
     }
@@ -340,8 +348,24 @@ export class SessionsController {
 
   /** Shows one state of an archived session's notice and remembers it; the notice and the session it is about are one. */
   #showArchived(sessionId: string, title: string, notice: { level: ToastLevel; message: string; action: NonNullable<ToastOptions["action"]>; timeoutMs?: number }): void {
-    const toastId = this.#deps.toast.show({ ...notice, kind: "archive", dismissLabel: DISMISS_ARCHIVE });
+    const toastId = this.#deps.toast.show({
+      ...notice,
+      kind: "archive",
+      dismissLabel: DISMISS_ARCHIVE,
+      // Dismissed, timed out or replaced by another archive: this controller keeps no record of a notice that is gone.
+      onClose: (closed) => {
+        if (this.#archived?.toastId === closed) this.#archived = undefined;
+      },
+    });
     this.#archived = { sessionId, title, toastId };
+  }
+
+  /** Closes the archive notice this controller showed, and lets anything that waited behind it show. */
+  #dismissArchived(options: { keepPending?: boolean } = {}): void {
+    const archived = this.#archived;
+    if (!archived) return;
+    this.#archived = undefined;
+    this.#deps.toast.dismiss(archived.toastId, options);
   }
 
   #set(next: Partial<Pick<SessionsController, "pageState" | "pageFilters" | "pageSelected" | "deleteConfirm" | "deleting"
@@ -528,14 +552,16 @@ export class SessionsController {
     const notice = `Deleted ${count} session${count === 1 ? "" : "s"}.${failures.length ? ` Failed: ${failures.join("; ")}` : ""}`;
     // A message ending in "…" stays until replaced.
     const shown = worktrees?.length ? `${notice} Removing ${worktrees.length} worktree${worktrees.length === 1 ? "" : "s"}…` : notice;
-    this.notify(shown, failures.length > 0);
+    const progress = this.notify(shown, failures.length > 0);
     this.#set({ pageSelected: new Set([...this.pageSelected].filter((id) => !deleted.has(id))), deleting: false });
     this.closeDeleteDialog();
     void this.#deps.refreshSessions();
     if (!worktrees) return;
 
     const results = await Promise.all(worktrees.map((path) => this.#requestWorktreeRemoval([path], "single").then(([result]) => result)));
-    if (this.#deps.toast.notice?.message !== shown) return; // Dismissed or replaced meanwhile.
+    // The report replaces the progress notice where it was shown or where it still waits behind an archive; once that
+    // notice is gone (dismissed, or replaced by an action's own outcome) the report has nowhere to go.
+    if (!this.#deps.toast.has(progress)) return;
     const removed = results.filter((result) => result?.removed).length;
     const kept = results.filter((result) => !result?.removed).map((result) => result?.label ?? "");
     this.notify(`${notice} Removed ${removed} worktree${removed === 1 ? "" : "s"}.${kept.length

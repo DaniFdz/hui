@@ -704,25 +704,46 @@ test("the switch and the progress bar are HUI's own, and no page draws a primiti
  * The shell's notice (`src/components/ui-sdk/toast.ts`) is the last seam, and the one that is HUI's by decision rather
  * than by floor: `@ui-sdk/web`'s `createToaster` stacks up to three notices in a `role=region` and gives the message
  * neither `role=status`/`alert` nor `aria-atomic`, which is exactly what HUI's single notice has to say. So the seam
- * draws the box and the rule is a ban: a class attribute naming the app-toast box belongs to it alone. The seam's own
- * announcement is pinned here too — the message carries its level's role and `aria-atomic`, and only a warning or an
- * error shows the triangle — so a page that grows a second toast fails by name instead of quietly keeping one.
+ * draws the box and the rule is a ban: the name of the app-toast box appears in its source and nowhere else. The scan is
+ * on the literal string, not on a quoted class attribute, so `class='app-toast'`, `class=app-toast`, a constant and a
+ * `classList.add("app-toast")` are the same second toast. The seam's own announcement is pinned here too — the message
+ * carries its level's role and `aria-atomic`, and only a warning or an error shows the triangle — so a page that grows a
+ * second toast fails by name instead of quietly keeping one.
+ *
+ * One element owns the slot as well: `ToastSurface` is constructed once, in `src/hui-app.ts`, and a pane posts its
+ * notices to the shell's port instead of making a box of its own.
  */
 const TOAST_SEAM = "src/components/ui-sdk/toast.ts";
-/** The seam is the one file that draws the box, and why the library's toaster is not what draws it. */
+/** The one file that names the box, and why the library's toaster is not what draws it. */
 const TOAST_BY_DECISION = [
   {
     file: TOAST_SEAM,
     why: "P6d: @ui-sdk/web's createToaster stacks up to three toasts in a role=region and gives the message no role=status/alert or aria-atomic, so HUI's single announced notice stays in the seam",
   },
 ];
-/** Whether a module draws the toast box: a class attribute whose value names app-toast, however it is written. */
-const drawsToast = (source) => classValues(source).some((value) => value.includes("app-toast"));
+/** The one app that owns the visible slot: the shell constructs the surface every pane and the shell itself post to. */
+const TOAST_OWNER = "src/hui-app.ts";
+/**
+ * Whether a module names the toast box anywhere in its code: any `class="app-toast"`, `class='app-toast'`,
+ * `class=app-toast`, a constant holding it, a `className` or a `classList.add`. Comments are stripped before the scan, so
+ * a file that only mentions the box in prose never satisfies it, and the test files are not product sources.
+ */
+const namesToastBox = (source) => withoutComments(source).includes("app-toast");
+/** The forms a second toast could be written in: each one has to be caught by `namesToastBox`. */
+const TOAST_BOX_FORMS = [
+  `<div class="app-toast">`,
+  `<div class='app-toast chat-operation-toast'>`,
+  `<div class=app-toast>`,
+  `const BOX = "app-toast";`,
+  `element.className = "app-toast";`,
+  `element.classList.add("app-toast");`,
+  `element.setAttribute("class", "app-toast");`,
+];
 
-test("one seam draws the shell's toast, and no page draws an app-toast of its own", () => {
+test("one seam draws the shell's toast, and no page names an app-toast of its own", () => {
   const drawing = SOURCES
     .filter(({ name }) => !name.endsWith(".test.ts"))
-    .filter(({ source }) => drawsToast(withoutComments(source)))
+    .filter(({ source }) => namesToastBox(source))
     .map(({ name }) => name)
     .sort();
   assert.deepEqual(
@@ -730,12 +751,31 @@ test("one seam draws the shell's toast, and no page draws an app-toast of its ow
     TOAST_BY_DECISION.map((decision) => decision.file).sort(),
     "draw the shell's notice with renderToast (src/components/ui-sdk/toast.ts), or name the file in TOAST_BY_DECISION with why it draws its own",
   );
+
+  // The scan is only as good as what it catches: every way of naming the box in code is a violation by itself, and prose
+  // (a comment) is not.
+  for (const form of TOAST_BOX_FORMS) assert.equal(namesToastBox(form), true, `the toast scan catches ${form}`);
+  assert.equal(namesToastBox(`const other = "panel";`), false, "a name that is not the toast is not a violation");
+  assert.equal(namesToastBox(`// the app-toast box lives in the seam\nconst x = 1;`), false, "a comment never draws a box");
+});
+
+test("one app owns the visible slot: only src/hui-app.ts constructs a ToastSurface", () => {
+  const constructors = /\bnew\s+ToastSurface\s*\(/gu;
+  const owners = SOURCES
+    .filter(({ name }) => !name.endsWith(".test.ts"))
+    .filter(({ source }) => new RegExp(constructors.source, "u").test(withoutComments(source)))
+    .map(({ name }) => name)
+    .sort();
+  assert.deepEqual(owners, [TOAST_OWNER], "a pane posts its notices to the shell's port; it never makes a second surface");
+  const owner = withoutComments(read(TOAST_OWNER));
+  assert.equal([...owner.matchAll(constructors)].length, 1, `${TOAST_OWNER} makes exactly one surface, created lazily`);
+  assert.match(owner, /paneToast/u, `${TOAST_OWNER} hands every pane the port its notices go to`);
 });
 
 test("the toast seam draws the announcement the library's toaster would drop, and only a warning or an error marks it", () => {
   assert.ok(existsSync(new URL(TOAST_SEAM, root)), `${TOAST_SEAM} draws the shell's notice`);
   const source = withoutComments(read(TOAST_SEAM));
-  assert.equal(drawsToast(source), true, `${TOAST_SEAM} draws the app-toast box`);
+  assert.equal(namesToastBox(source), true, `${TOAST_SEAM} draws the app-toast box`);
   assert.match(source, /aria-atomic="true"/u, "the message is announced as one whole");
   assert.match(source, /role=\$\{toastRole\(/u, "the message carries the role its level decides");
   // The triangle is the seam's decision, not the box's: info and success are words alone.

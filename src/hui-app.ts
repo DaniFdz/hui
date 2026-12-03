@@ -2,8 +2,11 @@
  * The root application element, also reused as the embedded chat pane inside splits and bot views. As the shell it
  * owns the route and the layout, hands each feature's state to its controller in `controllers/` (the open
  * conversation, the composer, sessions, bots, the backlog, settings, automation, updates, launch and the work layout)
- * and passes props to the view render functions. Durable state lives behind the gateway's `/__hui/` routes; the shell
- * and its controllers mirror it and send requests through `api/`, never reading files or running processes.
+ * and passes props to the view render functions. It also owns the page's one notice: its own `ToastSurface` is created
+ * lazily and drawn here, every embedded pane is handed this app's port (`paneToast`) so a pane's note, archive and
+ * action outcome wait in the same slot, and the launch form's failures stay in its own callout. Durable state lives
+ * behind the gateway's `/__hui/` routes; the shell and its controllers mirror it and send requests through `api/`,
+ * never reading files or running processes.
  */
 import { renderPicker } from "./views/settings-picker.ts";
 import { renderDirectoryPicker } from "./views/directory-picker.ts";
@@ -13,7 +16,7 @@ import { forgetConversation } from "./lib/session/offline-store.ts";
 import { isSubagentActive, latestSubagentBatch } from "./lib/subagent-activity.ts";
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import type { QuestionnaireCard } from "./components/questionnaire-card.ts";
-import { ToastSurface } from "./components/ui-sdk/toast.ts";
+import { ToastRelay, ToastSurface, type ToastPort } from "./components/ui-sdk/toast.ts";
 import { keyed } from "lit/directives/keyed.js";
 import { property, state } from "lit/decorators.js";
 import { HuiElement } from "./lit/hui-element.ts";
@@ -190,8 +193,11 @@ export class HuiApp extends HuiElement {
   @state() private extensionPages: readonly ExtensionPageLink[] = [];
   @state() private activeExtensionPageId = "";
   @state() private search = "";
-  /** The page's one notice, which the controllers show through and the shell draws once. */
-  private readonly toast = new ToastSurface(this);
+  /** The notices this app shows. A pane is handed the shell's port (`paneToast`), so its note, its archive and an
+   * action's outcome all wait in the shell's one slot; the top-level app's own surface is created the first time it has
+   * a notice to draw, and is the only box a page ever draws. */
+  private ownToast: ToastSurface | undefined;
+  private readonly toast = new ToastRelay(() => this.paneToast ?? this.ownToastSurface());
   private readonly sessions = new SessionsController(this, {
     presented: (id) => this.isSessionPresented(id),
     listReceived: (ids) => this.followSessionList(ids),
@@ -277,6 +283,10 @@ export class HuiApp extends HuiElement {
   @state() private noteLevel: NoteLevel = "info";
   /** The notice id the current note was shown under: clearing the note dismisses that one notice, never a newer one. */
   private noteToast = 0;
+  /** What the launch form says beside itself about the last launch, drawn in the page that started the session. It never
+   * takes the toast slot: a failed launch would otherwise say the same thing twice. */
+  @state() private launchNote = "";
+  @state() private launchNoteLevel: NoteLevel = "info";
   /** The runtime warning (provider retry, model fallback) the current run is narrating. */
   private recoveryNotice = "";
   @state() private importNote = "";
@@ -400,6 +410,9 @@ export class HuiApp extends HuiElement {
   @property({ attribute: false }) panePanelPicker?: TemplateResult;
   /** The sleep-prevention notice the shell hands the one pane that may draw it, so no pane reads the power state. */
   @property({ attribute: false }) panePowerNotice?: PowerNoticeProps;
+  /** The shell's notice port: the shell owns the one visible slot, so this pane's note, archive and action outcome are
+   * drawn there instead of in a box of their own. */
+  @property({ attribute: false }) paneToast: ToastPort | undefined;
   @property(paneCallback) onPaneClose: (() => void) | undefined;
   /** Opens this session's browser view in the Work pane: the larger live view beside the chat. */
   @property(paneCallback) onPaneBrowser: (() => void) | undefined;
@@ -1257,6 +1270,9 @@ export class HuiApp extends HuiElement {
       });
   };
 
+  /** A session's menu patch: an unread mark, an icon or its archive. The success message is the outcome the first two
+   * report; an archive speaks for itself through its Restore notice, and a restore made from the Sessions page closes
+   * that notice before it reports. */
   private setSessionMetadata = (
     session: SessionView,
     patch: { unread?: boolean; archived?: boolean; icon?: string },
@@ -1266,9 +1282,15 @@ export class HuiApp extends HuiElement {
     void renameSession(session.id, patch)
       .then((updated) => {
         if (this.conversation.selected?.id === updated.id) this.conversation.select(updated);
-        this.sessions.notify(patch.archived === true ? "" : success);
         if (patch.archived === true) {
+          // The archive notice says what happened, and an outcome the operator just triggered stays where it is and waits
+          // behind the archive: archiving is not a reason to clear it.
           this.sessions.showArchived(updated);
+        } else {
+          // A restore made from the Sessions page closes the archive notice it started from first, so the report is the
+          // notice that follows it rather than one that waits behind it.
+          if (patch.archived === false) this.sessions.dismissArchivedSession(updated.id);
+          this.sessions.notify(success);
         }
         const tree = sessionTreeIds(this.sessions.groups.flatMap((group) => group.sessions), updated.id);
         if (patch.archived === true && this.work.layout) {
@@ -1650,11 +1672,13 @@ export class HuiApp extends HuiElement {
 
   private adoptRunEvent(event: RuntimeEvent) {
     if (event.type === "queue_update") this.composer.adoptQueue(event.queue);
-    if (event.type === "notice" || event.type === "settled" || event.type === "error") {
-      const next = noteAfterEvent({ note: this.note, noteLevel: this.noteLevel, recoveryNotice: this.recoveryNotice }, event);
-      this.recoveryNotice = next.recoveryNotice;
-      this.showNote(next.note, next.noteLevel);
-    }
+    if (event.type !== "notice" && event.type !== "settled" && event.type !== "error") return;
+    const next = noteAfterEvent({ note: this.note, noteLevel: this.noteLevel, recoveryNotice: this.recoveryNotice }, event);
+    const changed = next.note !== this.note || next.noteLevel !== this.noteLevel || next.recoveryNotice !== this.recoveryNotice;
+    this.recoveryNotice = next.recoveryNotice;
+    // A settle with nothing to withdraw leaves the note (and the notice it is drawn in) exactly as the operator left it:
+    // re-showing it would undo a dismissal, and a new notice event re-shows the same words even when they did not change.
+    if (event.type === "notice" || changed) this.showNote(next.note, next.noteLevel);
   }
 
   private followConversationStatus(id: string, status: SessionStatus, interrupted: SessionView["interrupted"]) {
@@ -1709,7 +1733,7 @@ export class HuiApp extends HuiElement {
       } else await this.withSessionPane(refreshed, (app) => app.composer.updateDraft(draft));
       return true;
     } catch (error) {
-      this.showNote(error instanceof Error ? error.message : "Could not create the HUI update session.", "error");
+      this.showLaunchOrChatNote(error instanceof Error ? error.message : "Could not create the HUI update session.", "error");
       return false;
     } finally {
       this.updateSessionCreating = false;
@@ -1720,7 +1744,7 @@ export class HuiApp extends HuiElement {
     const command = parseUpdateCommand(text);
     if (!command) return false;
     if (command === "invalid" || attachments.length) {
-      this.showNote("Use /update or /update --check, without attachments. This command is handled by HUI, not the model.", "error");
+      this.showLaunchOrChatNote("Use /update or /update --check, without attachments. This command is handled by HUI, not the model.", "error");
       return true;
     }
     if (this.embeddedPane && this.onPaneUpdate) return this.onPaneUpdate(text, attachments);
@@ -2013,6 +2037,7 @@ export class HuiApp extends HuiElement {
     if (this.launching) return;
     this.launching = true;
     this.showNote("");
+    this.showLaunchNote("");
     const { prompt, commandDraft, ...sessionInput } = input;
     this.composer.pendingLaunchPrompt = prompt?.trim() ?? "";
     const launchAttachments = this.composer.attachments;
@@ -2063,7 +2088,8 @@ export class HuiApp extends HuiElement {
           this.composer.pendingLaunchPrompt = "";
           void this.composer.persistDraft();
         }
-        this.showNote(error instanceof Error ? error.message : "Could not start that session.", "error");
+        // The form that started this launch is still on screen and says why beside itself; the toast would say it again.
+        this.showLaunchNote(error instanceof Error ? error.message : "Could not start that session.", "error");
       })
       .finally(() => {
         this.launching = false;
@@ -2131,26 +2157,66 @@ export class HuiApp extends HuiElement {
     this.conversation.stopping = false;
     this.conversation.dropQuestion();
     this.showNote("");
+    this.showLaunchNote("");
     this.conversation.connectionNote = "";
   }
 
+  /** This app's own notice box, created when it first has something to show: a pane leaves it unmade, because it posts
+   * to the shell's surface instead, and that surface is the only one on the page. */
+  private ownToastSurface(): ToastSurface {
+    return this.ownToast ??= new ToastSurface(this);
+  }
+
   /**
-   * The shell's one chat notice. The New Session page draws its own launch feedback (`renderLaunchFeedback`) in the page
-   * that started the session, so a note there only fills that callout and never takes the toast slot. Everywhere else
-   * the page's toast seam draws and announces the same words, and an empty message clears the notice this method showed,
-   * never a newer one an action has already replaced it with.
+   * The shell's one chat notice, announced through the page's toast seam. An empty message clears the notice this method
+   * showed, never a newer one an action has already replaced it with. A launch's own feedback never comes through here:
+   * `showLaunchNote` fills the callout beside the launch form, so a failed launch is said once.
    */
   private showNote(message: string, level: NoteLevel = "info"): void {
     this.note = message;
     this.noteLevel = level;
-    // A launch that fails says so inline, beside the form that started it, and nowhere else.
-    if (this.view === "surface" && this.activePage?.id === "new-session") return;
-    if (message) {
-      this.noteToast = this.toast.show({ kind: "chat", level, message });
+    if (!message) {
+      const cleared = this.noteToast;
+      this.noteToast = 0;
+      this.toast.dismiss(cleared);
       return;
     }
-    this.toast.dismiss(this.noteToast);
+    // The notice this replaces closes inside `show()`: forget the old id first, so that close cannot clear the new note.
     this.noteToast = 0;
+    this.noteToast = this.toast.show({
+      kind: "chat",
+      level,
+      message,
+      // Dismissed, timed out, or dropped by a notice that needed the corner more: this note is gone with its notice.
+      onClose: (closed) => {
+        if (this.noteToast !== closed) return;
+        this.noteToast = 0;
+        this.note = "";
+        this.noteLevel = "info";
+        this.recoveryNotice = "";
+      },
+    });
+  }
+
+  /**
+   * What the launch form says beside itself. It is the page's own callout, never a toast: the form that started the
+   * launch is on screen and says it once, in the one place the operator is looking.
+   */
+  private showLaunchNote(message: string, level: NoteLevel = "info"): void {
+    this.launchNote = message;
+    this.launchNoteLevel = level;
+  }
+
+  /** Whether the launch form is the page on screen: the New Session page, or the home route with no session open. */
+  private launchFormShown(): boolean {
+    return (this.view === "surface" && this.activePage?.id === "new-session")
+      || (this.view === "home" && this.activePage === undefined && !this.settingsOpen && !this.conversation.selected);
+  }
+
+  /** A launch's failure goes in the form that started it when that form is on screen, and in the toast otherwise. */
+  private showLaunchOrChatNote(message: string, level: NoteLevel): void {
+    if (this.launchFormShown()) this.showLaunchNote(message, level);
+    else this.showNote(message, level);
   }
 
   private closeDeleteDialog() {
@@ -2533,6 +2599,7 @@ export class HuiApp extends HuiElement {
           .paneNarrow=${sheet}
           .paneMobileNav=${this.mobileNavLayout}
           .panePowerNotice=${this.powerNoticeState()}
+          .paneToast=${this.toast}
           .paneBot=${paneBot}
           .paneBotCost=${this.botCost()}
           .onPaneBotPanel=${this.toggleBotPanel}
@@ -3182,8 +3249,9 @@ export class HuiApp extends HuiElement {
       ...(this.embeddedPane && this.paneBotCost ? { botCost: this.paneBotCost } : {}),
       compaction: this.conversation.compaction,
       launching: this.launching,
-      note: this.note,
-      noteLevel: this.noteLevel,
+      // The launch form's own feedback, never a chat notice: the page that started the session says it once, in flow.
+      note: this.launchNote,
+      noteLevel: this.launchNoteLevel,
       connectionNote: this.conversation.connectionNote,
       savedCopy: this.conversation.savedCopy,
       offlineSupported: typeof window === "undefined" || (window.isSecureContext && "serviceWorker" in navigator),
@@ -3287,7 +3355,7 @@ export class HuiApp extends HuiElement {
         onDismiss: () => { this.appLinkDismissed = true; this.composerEditor?.focus(); },
       })}
       <div class="hui-workspace">${this.renderWorkspace()}</div>
-      ${this.toast.render()}
+      ${this.paneToast ? nothing : this.ownToast?.render() ?? nothing}
     </div>`;
   }
 
@@ -3304,6 +3372,7 @@ export class HuiApp extends HuiElement {
       // At most one split pane draws the sleep notice, and the shell hands it so panes never read the power state.
       powerNotice: pane.id === this.work.layout?.activePaneId ? this.powerNoticeState() : undefined,
       bots: this.mentionable(),
+      toast: this.toast,
       onClose: controls.close,
       onBrowser: () => this.work.openBrowser(pane),
       onNavigate: (id) => this.work.changePaneSession(pane.id, id),

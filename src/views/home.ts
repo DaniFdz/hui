@@ -367,6 +367,8 @@ export type HomeProps = {
   /** Files picked but not yet sent. */
   attachments: readonly Attachment[];
   launching: boolean;
+  /** The launch form's own feedback, drawn beside the form that started the session (`renderLaunchFeedback`): a chat
+   * notice reaches the page through the shell's toast instead, never here. */
   note: string;
   noteLevel: NoteLevel;
   /** The chat draws the inline side chat rail: it has no Work pane to put the Side chat view in (a bot's chat). */

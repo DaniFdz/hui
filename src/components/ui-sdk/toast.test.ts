@@ -1,8 +1,8 @@
 /**
- * The shell's notice seam in Node: the one visible slot, its countdown and the notice waiting behind it, read on a
- * clock this file owns instead of waiting out 6 or 15 real seconds. The markup is read as the template it is — there is
- * no page and no library here — so what is proven is the announcement a level draws, the box class a kind wears, and
- * the handler each button carries.
+ * The shell's notice seam in Node: the one visible slot, its countdown, the notice waiting behind it and the ids the
+ * controllers keep, read on a clock this file owns instead of waiting out 6 or 15 real seconds. The markup is read as
+ * the template it is — there is no page and no library here — so what is proven is the announcement a level draws, the
+ * box class a kind wears, and the handler each button carries.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -108,7 +108,7 @@ function bound(value: unknown, part: string, found: unknown[] = []): unknown[] {
   return found;
 }
 
-const handlers: ToastHandlers = { onDismiss: () => {}, onPause: () => {}, onResume: () => {} };
+const handlers: ToastHandlers = { onDismiss: () => {}, onPointerEnter: () => {}, onPointerLeave: () => {}, onFocusIn: () => {}, onFocusOut: () => {} };
 
 test("a level decides the message's role, and only a warning or an error marks it", () => {
   const roles: Record<ToastLevel, string> = { info: "status", success: "status", warning: "status", error: "alert" };
@@ -197,7 +197,7 @@ test("an explicit timeout replaces the level's own, in both directions", () => {
   assert.equal(surface.notice, undefined);
 });
 
-test("a pointer or focus inside the notice pauses it, and leaving starts its whole timeout again", () => {
+test("a pointer inside the notice pauses it, and leaving starts its whole timeout again", () => {
   const { clock, surface } = setup();
   surface.show({ level: "success", message: "Session ID copied." });
   // The handlers the box itself draws, so the test drives what a pointer or the keyboard reaches and nothing else.
@@ -206,8 +206,8 @@ test("a pointer or focus inside the notice pauses it, and leaving starts its who
   const pointerOut = bound(drawn, "@pointerleave=")[0] as () => void;
   const focusIn = bound(drawn, "@focusin=")[0] as () => void;
   const focusOut = bound(drawn, "@focusout=")[0] as () => void;
-  assert.equal(focusIn, pointerIn, "a focus inside holds the notice as a pointer does");
-  assert.equal(focusOut, pointerOut, "and leaving it starts the countdown again either way");
+  assert.notEqual(focusIn, pointerIn, "a pointer and a focus are held apart");
+  assert.notEqual(focusOut, pointerOut, "and each has its own leave");
 
   clock.advance(4_000);
   pointerIn();
@@ -220,6 +220,47 @@ test("a pointer or focus inside the notice pauses it, and leaving starts its who
   assert.ok(surface.notice);
   clock.advance(1);
   assert.equal(surface.notice, undefined);
+});
+
+test("a pointer and a focus inside the notice hold it together: it waits until both have left", () => {
+  const { clock, surface } = setup();
+  surface.show({ level: "success", message: "Session ID copied." });
+  const drawn = surface.render();
+  const pointerIn = bound(drawn, "@pointerenter=")[0] as () => void;
+  const pointerOut = bound(drawn, "@pointerleave=")[0] as () => void;
+  const focusIn = bound(drawn, "@focusin=")[0] as () => void;
+  const focusOut = bound(drawn, "@focusout=")[0] as () => void;
+
+  pointerIn();
+  focusIn();
+  clock.advance(30_000);
+  pointerOut();
+  assert.equal(clock.pendingDelay(), undefined, "the focus is still inside, so nothing is scheduled");
+  clock.advance(30_000);
+  assert.ok(surface.notice, "and the notice stays while the keyboard is on it");
+  focusOut();
+  assert.equal(clock.pendingDelay(), 6_000, "both gone: the whole 6 seconds again");
+  clock.advance(6_000);
+  assert.equal(surface.notice, undefined);
+});
+
+test("a notice presented while a pointer or a focus already holds the box does not start its countdown", () => {
+  const { clock, surface } = setup();
+  const id = surface.show({ level: "success", message: "Session ID copied." });
+  const drawn = surface.render();
+  const pointerIn = bound(drawn, "@pointerenter=")[0] as () => void;
+  const pointerOut = bound(drawn, "@pointerleave=")[0] as () => void;
+
+  pointerIn();
+  // The box stays under the pointer, so neither an update nor a replacement may start a countdown behind it.
+  surface.update(id, { message: "Copied the session ID." });
+  assert.equal(clock.pendingDelay(), undefined, "an update that keeps the notice schedules nothing while it is held");
+  surface.show({ level: "success", message: "Copied the session link." });
+  assert.equal(clock.pendingDelay(), undefined, "a notice shown under the pointer waits too");
+  clock.advance(60_000);
+  assert.ok(surface.notice, "and it never times out while the pointer is inside");
+  pointerOut();
+  assert.equal(clock.pendingDelay(), 6_000, "the pointer leaving gives the notice its whole timeout");
 });
 
 test("an archive notice keeps its undo for its 15 seconds, and a new notice replaces the one before it", () => {
@@ -263,7 +304,7 @@ test("an archive arrives while an action notice is up: the archive wins and the 
   assert.equal(clock.pendingDelay(), 6_000, "and it starts its whole timeout on the way back");
 });
 
-test("a chat notice that arrives behind an archive is dropped by the next archive, and only the newest one waits", () => {
+test("a chat note that arrives behind an archive waits, and a newer one replaces it instead of queueing a third", () => {
   const { surface } = setup();
   surface.show({ kind: "archive", level: "info", message: "Archived “One”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
   const older = surface.show({ kind: "chat", level: "info", message: "First note." });
@@ -272,6 +313,102 @@ test("a chat notice that arrives behind an archive is dropped by the next archiv
   surface.dismiss();
   assert.equal(surface.notice?.id, newer, "a newer pending notice replaces the older");
   assert.notEqual(surface.notice?.id, older);
+});
+
+test("an archive takes the corner from a chat note and drops it: a note has nothing to come back for", () => {
+  const { surface } = setup();
+  const closed: number[] = [];
+  const note = surface.show({ kind: "chat", level: "info", message: "Session ID copied.", onClose: (id) => closed.push(id) });
+  const archive = surface.show({ kind: "archive", level: "info", message: "Archived “Plan”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
+  assert.equal(surface.notice?.id, archive, "the archive with its undo takes the corner");
+  assert.deepEqual(closed, [note], "the chat note it displaced is closed, not queued");
+  surface.dismiss(archive);
+  assert.equal(surface.notice, undefined, "and it never comes back once the archive closes");
+});
+
+test("an archive that replaces another keeps the notice waiting behind it, and shows it once it closes", () => {
+  const { clock, surface } = setup();
+  const closed: number[] = [];
+  surface.show({ kind: "archive", level: "info", message: "Archived “One”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
+  const note = surface.show({ kind: "chat", level: "info", message: "A note behind the first.", onClose: (id) => closed.push(id) });
+  assert.equal(surface.has(note), true, "the note waits behind the archive");
+
+  const second = surface.show({ kind: "archive", level: "info", message: "Archived “Two”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
+  assert.equal(surface.notice?.id, second, "the newest archive takes the corner");
+  assert.equal(surface.has(note), true, "the note that waited is still there, behind the newer archive");
+  assert.deepEqual(closed, [], "and its caller has not been told it is gone");
+  assert.equal(clock.pendingDelay(), 15_000, "the newest archive starts its own countdown");
+  surface.dismiss(second);
+  assert.equal(surface.notice?.id, note, "the note that waited behind the first archive follows the second");
+});
+
+test("an action notice an archive displaced is not closed: it is still there to come back", () => {
+  const { surface } = setup();
+  const closed: number[] = [];
+  const action = surface.show({ kind: "action", level: "success", message: "Moved repo.", onClose: (id) => closed.push(id) });
+  const archive = surface.show({ kind: "archive", level: "info", message: "Archived “Plan”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
+  assert.deepEqual(closed, [], "the action notice was displaced into the waiting slot, not closed");
+  assert.equal(surface.has(action), true);
+  surface.dismiss(archive);
+  assert.equal(surface.notice?.id, action);
+  assert.deepEqual(closed, [], "and it is the same notice it always was");
+});
+
+test("has names the notice on screen and the one waiting behind it, and no other id", () => {
+  const { surface } = setup();
+  const archive = surface.show({ kind: "archive", level: "info", message: "Archived “Plan”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
+  const waiting = surface.show({ kind: "action", level: "info", message: "Removing 1 worktree…" });
+  assert.deepEqual([surface.has(archive), surface.has(waiting), surface.has(waiting + 1)], [true, true, false]);
+  surface.dismiss(archive);
+  assert.deepEqual([surface.has(archive), surface.has(waiting)], [false, true], "a notice that was closed is no longer the surface's");
+});
+
+test("update rewrites only the notice its id names, and answers whether it found it", () => {
+  const { clock, surface } = setup();
+  const first = surface.show({ level: "info", message: "Waiting for the worker…", timeoutMs: 60_000 });
+  assert.equal(surface.update(first, { message: "Still waiting for the worker…" }), true, "an update of the notice on screen lands");
+  assert.equal(surface.notice?.message, "Still waiting for the worker…");
+  assert.equal(clock.pendingDelay(), 60_000, "and its countdown is the updated one");
+  assert.equal(surface.update(first + 1, { message: "Never seen." }), false, "an id no notice has changes nothing");
+  assert.equal(surface.notice?.message, "Still waiting for the worker…");
+
+  const archive = surface.show({ kind: "archive", level: "info", message: "Archived “Plan”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
+  const waiting = surface.show({ kind: "chat", level: "info", message: "A note behind the archive." });
+  assert.equal(surface.update(waiting, { message: "The note, rewritten." }), true, "a notice that waits can be rewritten too");
+  assert.equal(surface.notice?.id, archive, "without taking the corner from the archive");
+  surface.dismiss(archive);
+  assert.equal(surface.notice?.message, "The note, rewritten.", "and it shows the words it was given while it waited");
+});
+
+test("a notice tells its caller it is gone once, whether it was dismissed or timed out", () => {
+  const { clock, surface } = setup();
+  const closed: number[] = [];
+  const dismissed = surface.show({ level: "info", message: "Copied.", onClose: (id) => closed.push(id) });
+  surface.dismiss(dismissed);
+  surface.dismiss(dismissed);
+  assert.deepEqual(closed, [dismissed], "a dismissal tells the caller, and a repeated one has nothing left to close");
+
+  const timedOut = surface.show({ level: "success", message: "Copied.", onClose: (id) => closed.push(id) });
+  clock.advance(6_000);
+  assert.deepEqual(closed, [dismissed, timedOut], "its own timeout closes it once");
+  clock.advance(60_000);
+  assert.deepEqual(closed, [dismissed, timedOut], "and never twice");
+
+  const waiting = surface.show({ kind: "archive", level: "info", message: "Archived “Plan”.", action: { label: "Restore", onSelect: () => {} }, timeoutMs: 15_000 });
+  const queued = surface.show({ kind: "chat", level: "info", message: "A note behind the archive.", onClose: (id) => closed.push(id) });
+  surface.dismiss(queued);
+  assert.deepEqual(closed, [dismissed, timedOut, queued], "a notice closed while it waited tells its caller too");
+  surface.dismiss(waiting);
+});
+
+test("an update that keeps the same notice tells its caller nothing: the notice never left", () => {
+  const { surface } = setup();
+  const closed: number[] = [];
+  const id = surface.show({ level: "info", message: "Removing 2 worktrees…", onClose: (closedId) => closed.push(closedId) });
+  surface.update(id, { message: "Removing the last worktree…" });
+  surface.update(id, { level: "error", message: "Could not remove /wt/one." });
+  assert.deepEqual(closed, [], "the same notice is still on screen");
+  assert.equal(surface.notice?.message, "Could not remove /wt/one.");
 });
 
 test("a dismiss names the notice it closes, so a newer one is never closed by an old id", () => {

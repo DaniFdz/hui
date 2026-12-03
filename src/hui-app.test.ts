@@ -14,21 +14,29 @@ import { NEW_SESSION_DRAFT_KEY, sessionDraftKey } from "./lib/composer/drafts.ts
 import { HUI_PAGES } from "./lib/pages.ts";
 import type { NavigationTarget } from "./lib/navigation.ts";
 import { sessionPanes, singleSessionLayout, splitSessionPane, type SessionPane } from "./lib/session/multiplexer.ts";
-import type { HomeProps, LaunchIntent } from "./views/home.ts";
+import type { HomeProps, LaunchInput, LaunchIntent } from "./views/home.ts";
+import { ToastSurface, type ToastPort } from "./components/ui-sdk/toast.ts";
+import type { NoteLevel } from "./lib/session/ui-state.ts";
+import type { RuntimeEvent } from "./api/sessions.ts";
 import type { PowerNoticeProps } from "./views/power-notice.ts";
 import { closeDrawerOnEscape } from "./views/shell.ts";
 import { HuiApp } from "./hui-app.ts";
 
-const api = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+const api = vi.hoisted(() => ({ calls: [] as unknown[][], renameAnswers: [] as ((view: unknown) => void)[] }));
 const composers = vi.hoisted(() => ({ destroyed: [] as string[], byHost: new Map<string, { destroy: () => void }>() }));
 const powerApi = vi.hoisted(() => ({ lidAwake: [] as boolean[] }));
-const launchApi = vi.hoisted(() => ({ created: [] as Record<string, unknown>[], checkouts: [] as ((checkout: unknown) => void)[] }));
+const launchApi = vi.hoisted(() => ({
+  created: [] as Record<string, unknown>[],
+  checkouts: [] as ((checkout: unknown) => void)[],
+  /** What the gateway answers a launch with, when a test needs it to refuse. */
+  failure: undefined as unknown,
+}));
 
 vi.mock("./api/sessions.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api/sessions.ts")>(),
-  renameSession: async (...args: unknown[]) => {
+  renameSession: (...args: unknown[]) => {
     api.calls.push(["renameSession", ...args]);
-    return new Promise(() => {});
+    return new Promise((resolve) => api.renameAnswers.push(resolve));
   },
   resumeSession: async (...args: unknown[]) => {
     api.calls.push(["resumeSession", ...args]);
@@ -36,6 +44,7 @@ vi.mock("./api/sessions.ts", async (importOriginal) => ({
   },
   createSession: async (input: Record<string, unknown>) => {
     launchApi.created.push(input);
+    if (launchApi.failure) throw launchApi.failure;
     // A worktree session is unlisted until the gateway makes its checkout, which keeps the follow-up in memory.
     return { id: "s-new", status: "idle", creating: { label: "Creating the checkout" } } as unknown as SessionView;
   },
@@ -63,6 +72,7 @@ type Shell = {
   paneSession: SessionView | undefined;
   paneSessionId: string;
   panePowerNotice: PowerNoticeProps | undefined;
+  paneToast: ToastPort | undefined;
   paneMobileNav: boolean;
   paneActive: boolean;
   onPaneDraftChange: ((sessionId: string, hasDraft: boolean) => void) | undefined;
@@ -80,6 +90,7 @@ type Shell = {
   work: WorkLayoutController;
   launcher: LaunchController;
   launching: boolean;
+  launch: (input: LaunchInput) => void;
   requestLaunch: (intent: LaunchIntent, form: HTMLFormElement) => void;
   connectedCallback: () => void;
   disconnectedCallback: () => void;
@@ -91,6 +102,7 @@ type Shell = {
   renderSessionMultiplex: () => unknown;
   renderGroupActionDialog: () => unknown;
   homeProps: () => HomeProps;
+  setSessionMetadata: (session: SessionView, patch: { unread?: boolean; archived?: boolean; icon?: string }, success: string) => void;
   navigate: (target: NavigationTarget, replace?: boolean) => void;
   syncFromLocation: () => void;
   applyNavigation: (target: NavigationTarget) => void;
@@ -144,11 +156,13 @@ function escape() {
 
 beforeEach(() => {
   api.calls = [];
+  api.renameAnswers = [];
   composers.destroyed = [];
   composers.byHost = new Map();
   powerApi.lidAwake = [];
   launchApi.created = [];
   launchApi.checkouts = [];
+  launchApi.failure = undefined;
   vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [] });
   vi.stubGlobal("HTMLDialogElement", class {});
 });
@@ -369,32 +383,164 @@ test("a shared link seeds New Session once and leaves the address canonical", ()
   assert.deepEqual(calls.map(({ key }) => key), [NEW_SESSION_DRAFT_KEY, NEW_SESSION_DRAFT_KEY, NEW_SESSION_DRAFT_KEY, NEW_SESSION_DRAFT_KEY]);
 });
 
-test("a failed launch on New Session says so in the page and takes no toast slot, while a chat notice still does", () => {
-  const app = shell();
+/** The app's notice plumbing as these tests drive it: the state the shell keeps and the methods it uses to show it. */
+type Notices = {
+  toast: ToastPort;
+  ownToast: ToastSurface | undefined;
+  note: string;
+  launchNote: string;
+  launchNoteLevel: NoteLevel;
+  showNote(message: string, level?: NoteLevel): void;
+  showLaunchNote(message: string, level?: NoteLevel): void;
+  adoptRunEvent(event: RuntimeEvent): void;
+};
+
+/** An app with no page to paint: the assertions read the state the surfaces hold, not their markup. */
+function quiet(app: ReturnType<typeof shell>): Notices {
   const internals = app as unknown as Record<string, unknown>;
-  // No page to paint here: the assertion is the notice the surface holds, not its markup.
   internals["requestUpdate"] = () => {};
-  const toast = () => (internals["toast"] as { notice: { message: string } | undefined }).notice;
-  const notes = app as unknown as {
-    view: string;
-    activePage: { id: string } | undefined;
-    note: string;
-    noteLevel: string;
-    showNote(message: string, level?: string): void;
+  app.renderRoot = { querySelector: () => null };
+  return app as unknown as Notices;
+}
+
+test("a launch that fails with no session open says so in its form and takes no toast slot", async () => {
+  // `/` with nothing open is the launch form: it says why beside itself, and the shell's slot stays untouched instead of
+  // saying the same words a second time.
+  const app = shell();
+  const notices = quiet(app);
+  app.conversation.clear();
+  launchApi.failure = new Error("No such directory: /missing");
+  app.launch({ cwd: "/missing", prompt: "" });
+  await settle();
+  assert.equal(notices.launchNote, "No such directory: /missing", "the form that started the launch says why");
+  assert.equal(notices.launchNoteLevel, "error", "and with the level that marks it failed");
+  assert.equal(notices.toast.notice, undefined, "the shell's slot is never given the same failure");
+});
+
+test("a chat notice still takes the toast slot, and the launch form never reads it", () => {
+  const app = shell();
+  const notices = quiet(app);
+  // Home with no session open is a launch form too: a chat note there belongs in the toast, not beside the form.
+  app.conversation.clear();
+  notices.showNote("Session ID copied.", "info");
+  assert.equal(notices.toast.notice?.message, "Session ID copied.", "every chat note is still the shell's toast");
+  assert.equal(app.homeProps().note, "", "and the launch form's feedback is its own state, which it never filled");
+
+  notices.showLaunchNote("No such directory: /missing", "error");
+  assert.equal(notices.toast.notice?.message, "Session ID copied.", "launch feedback never touches the toast");
+  assert.deepEqual({ note: app.homeProps().note, level: app.homeProps().noteLevel }, { note: "No such directory: /missing", level: "error" });
+});
+
+test("a chat note the operator dismisses stays gone when the run settles", () => {
+  const app = shell();
+  const notices = quiet(app);
+  notices.adoptRunEvent({ type: "notice", message: "Retrying after a provider error.", level: "warning", recovery: true });
+  assert.equal(notices.toast.notice?.message, "Retrying after a provider error.");
+  notices.toast.dismiss(notices.toast.notice?.id);
+  assert.equal(notices.note, "", "dismissing the notice forgets the note it said");
+
+  notices.adoptRunEvent({ type: "settled" });
+  assert.equal(notices.toast.notice, undefined, "a settle never brings a dismissed note back");
+});
+
+test("a settle that leaves the note as it was does not announce it again", () => {
+  const app = shell();
+  const notices = quiet(app);
+  // A refusal is not a recovery notice, so the settle after it withdraws nothing: the same notice stays on screen.
+  notices.adoptRunEvent({ type: "notice", message: "Skill “review” is disabled for HUI sessions.", level: "warning" });
+  const shown = notices.toast.notice;
+  notices.adoptRunEvent({ type: "settled" });
+  assert.equal(notices.toast.notice?.id, shown?.id, "the same notice, not the same words shown as a new one");
+  assert.equal(notices.toast.notice?.message, "Skill “review” is disabled for HUI sessions.");
+});
+
+test("a notice the operator dismissed is not shown again by a settle that leaves the note as it was", () => {
+  const app = shell();
+  const notices = quiet(app);
+  notices.adoptRunEvent({ type: "notice", message: "Skill “review” is disabled for HUI sessions.", level: "warning" });
+  notices.toast.dismiss(notices.toast.notice?.id);
+  assert.equal(notices.note, "", "dismissing the notice forgets the note it said");
+  notices.adoptRunEvent({ type: "settled" });
+  assert.equal(notices.toast.notice, undefined, "and the settle leaves it dismissed");
+});
+
+test("a notice event shows its words again even when they did not change", () => {
+  const app = shell();
+  const notices = quiet(app);
+  const event = { type: "notice", message: "Retrying after a provider error.", level: "warning", recovery: true } as const;
+  notices.adoptRunEvent(event);
+  const first = notices.toast.notice?.id;
+  notices.toast.dismiss(first);
+  notices.adoptRunEvent({ ...event });
+  assert.notEqual(notices.toast.notice?.id, first, "a new notice event is a new notice, not a stale id");
+  assert.equal(notices.toast.notice?.message, "Retrying after a provider error.");
+});
+
+test("a note an action notice displaced does not come back on the next settle", () => {
+  const app = shell();
+  const notices = quiet(app);
+  notices.adoptRunEvent({ type: "notice", message: "Retrying after a provider error.", level: "warning", recovery: true });
+  // The action's outcome takes the corner; a chat note is dropped rather than queued behind it.
+  app.sessions.notify("Moved repo.");
+  assert.equal(notices.toast.notice?.message, "Moved repo.");
+  notices.adoptRunEvent({ type: "settled" });
+  assert.equal(notices.toast.notice?.message, "Moved repo.", "the dropped note is not shown again over the action's outcome");
+  assert.equal(notices.note, "");
+});
+
+test("an embedded pane posts its notes to the shell's one slot and draws no box of its own", () => {
+  const app = shell();
+  const notices = quiet(app);
+  const shellToast: ToastPort & { shown: string[] } = {
+    shown: [],
+    show(options) { shellToast.shown.push(options.message); return 7; },
+    update: () => false,
+    dismiss: () => {},
+    has: () => false,
+    notice: undefined,
   };
-  const newSession = HUI_PAGES.find((page) => page.id === "new-session")!;
+  app.paneToast = shellToast;
+  notices.showNote("Session ID copied.", "info");
+  assert.deepEqual(shellToast.shown, ["Session ID copied."], "the pane's note reached the shell's port");
+  assert.equal(notices.ownToast, undefined, "and the pane never made a surface of its own");
+  assert.doesNotMatch(text(app.render()), /app-toast/u, "so it draws no second box");
 
-  notes.view = "surface";
-  notes.activePage = newSession;
-  notes.showNote("Could not start that session.", "error");
-  assert.equal(notes.note, "Could not start that session.", "the page's inline callout reads the note");
-  assert.equal(notes.noteLevel, "error", "and its level, so the callout says a launch failed");
-  assert.equal(toast(), undefined, "the page that started the session is the only place it says so");
+  // The same app without a shell port is the shell: its own surface holds the note, and it is the only box on the page.
+  const top = quiet(shell());
+  const topApp = top as unknown as ReturnType<typeof shell>;
+  top.showNote("Session ID copied.", "info");
+  assert.equal(top.toast.notice?.message, "Session ID copied.");
+  assert.ok(top.ownToast, "the shell makes its own surface the first time it has something to show");
+  assert.match(text(topApp.render()), /app-toast chat-operation-toast/u, "and it is the one box on the page");
+});
 
-  notes.view = "home";
-  notes.activePage = undefined;
-  notes.showNote("Session ID copied.", "success");
-  assert.equal(toast()?.message, "Session ID copied.", "every other page's note is still the shell's toast");
+test("archiving a session leaves an outcome on screen: it waits behind the archive instead of being cleared", async () => {
+  const app = shell();
+  const notices = quiet(app);
+  app.sessions.groups = [{ label: "", sessions: [session("s1", { title: "Plan" })] } as unknown as SessionGroup];
+  // An outcome is on screen when the archive is confirmed.
+  app.sessions.notify("Marked as read.");
+  assert.equal(notices.toast.notice?.message, "Marked as read.");
+  app.setSessionMetadata(session("s1", { title: "Plan" }), { archived: true }, "Session archived.");
+  api.renameAnswers.shift()?.(session("s1", { title: "Plan", archived: true }));
+  await settle();
+  assert.equal(notices.toast.notice?.kind, "archive", "the archive with its undo holds the corner");
+  const archive = notices.toast.notice?.id;
+  assert.equal(notices.toast.notice?.message, "Archived “Plan”.");
+  notices.toast.dismiss(archive);
+  assert.equal(notices.toast.notice?.message, "Marked as read.", "and the outcome waited behind it instead of being cleared");
+});
+
+test("archiving with nothing else on screen leaves only the archive: no stale outcome comes back", async () => {
+  const app = shell();
+  const notices = quiet(app);
+  app.sessions.groups = [{ label: "", sessions: [session("s1", { title: "Plan" })] } as unknown as SessionGroup];
+  app.setSessionMetadata(session("s1", { title: "Plan" }), { archived: true }, "Session archived.");
+  api.renameAnswers.shift()?.(session("s1", { title: "Plan", archived: true }));
+  await settle();
+  const archive = notices.toast.notice?.id;
+  notices.toast.dismiss(archive);
+  assert.equal(notices.toast.notice, undefined, "nothing waited behind the archive, so nothing follows it");
 });
 
 test("a launch submitted while the folder is inspected starts once the inspection answers", async () => {

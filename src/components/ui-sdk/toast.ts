@@ -1,20 +1,25 @@
 /**
  * The shell's toast seam: one announced notice at a time, drawn in HUI's own app-toast box.
  *
- * It owns the whole notice, not a box: `ToastSurface` is the one visible slot and its timers (the 6 s a success clears
- * itself in, the 15 s an archive notice waits to be undone, the pause a pointer or focus inside it earns), and
- * `renderToast` is the markup either way — the level's role on the message, the triangle only where a level warns, and
- * the box classes the pages' stylesheets already select (`chat-operation-toast`, `action-toast` and, for an archive,
- * `session-archive-toast` with the flat × glyph its dismiss has always drawn). It owns no placement:
- * `styles/openclaw-chat.css` puts the box on screen.
+ * It owns the whole notice, not a box: `ToastSurface` is the one visible slot and its timers — a success clears itself
+ * in 6 s, a caller that passes `timeoutMs` (the archive's 15 s to be undone) decides its own, and a pointer or focus
+ * inside the box holds the countdown — and `renderToast` is the markup either way: the level's role on the message, the
+ * triangle only where a level warns, and the box classes the pages' stylesheets already select
+ * (`chat-operation-toast`, `action-toast` and, for an archive, `session-archive-toast` with the flat × glyph its dismiss
+ * has always drawn). It owns no placement: `styles/openclaw-chat.css` puts the box on screen.
  *
  * `@ui-sdk/web`'s `createToaster` is not used: it stacks up to three toasts in a `role=region` and gives the message no
  * `role=status`/`alert` or `aria-atomic`, so HUI's single announced notice stays in this seam.
  *
- * A caller keeps no copy of the notice it showed: `show()` answers the id, `dismiss(id)` only closes that one, and the
- * surface's `notice` is what a longer action reads back before it replaces the text it is still working on. Two notices
- * do not share the corner, which is why the surface has a pending slot: an archive notice with its Restore keeps the
- * slot while the newer notice waits, and the notice it displaced comes back when the archive closes.
+ * A caller keeps no copy of the notice it showed: `show()` answers the id, `update(id)` rewrites that one, `dismiss(id)`
+ * only closes it, and `onClose` tells the caller its notice is gone so the record it kept can go too. Two notices do not
+ * share the corner, which is why the surface has a pending slot: an archive notice with its Restore keeps the slot while
+ * a chat or action notice waits behind it, and an action notice it displaced comes back when the archive closes. A chat
+ * note has nothing to act on, so a newer notice drops it instead of queueing it.
+ *
+ * One app draws the slot: the shell's own surface is the only box on the page, and an embedded pane posts through
+ * `ToastRelay` to it, so a pane's chat note and an archive the shell shows wait in the same queue instead of stacking
+ * two boxes in one corner.
  */
 import { html, nothing, type ReactiveController, type ReactiveControllerHost, type TemplateResult } from "lit";
 import { icons } from "../../lib/icons.ts";
@@ -32,6 +37,12 @@ export type ToastOptions = {
   dismissLabel?: string;
   /** What the notice is about: the box class it wears, and how it gives way to another notice. */
   kind?: "chat" | "action" | "archive";
+  /**
+   * What the caller does once this notice is gone: dismissed, cleared by its timeout, replaced or dropped by another
+   * notice. It runs exactly once, and never for an `update` that keeps the same notice, so a caller can forget the id it
+   * kept without a newer notice losing its own record.
+   */
+  onClose?: (id: number) => void;
 };
 
 export type ToastNotice = ToastOptions & { id: number };
@@ -39,9 +50,47 @@ export type ToastNotice = ToastOptions & { id: number };
 /** What a controller keeps instead of its own toast: the one page-wide surface, and the id it answered. */
 export type ToastPort = {
   show(options: ToastOptions): number;
+  /** Rewrites the notice `id` names — visible or waiting behind the one that is — and answers whether it found it. */
+  update(id: number, options: Partial<ToastOptions>): boolean;
   dismiss(id?: number, options?: { keepPending?: boolean }): void;
+  /** Whether this notice is on screen or waiting behind the one that is. */
+  has(id: number): boolean;
   readonly notice: ToastNotice | undefined;
 };
+
+/**
+ * The port an app's controllers post through when the visible slot belongs to someone else: a pane's note, archive and
+ * action outcome reach the shell's one surface instead of a second box beside it. What it talks to is resolved at every
+ * call — the shell's surface when one was handed in, this app's own until then — so a controller keeps one stable port
+ * from construction and nothing has to be wired again when a property lands.
+ */
+export class ToastRelay implements ToastPort {
+  readonly #target: () => ToastPort;
+
+  constructor(target: () => ToastPort) {
+    this.#target = target;
+  }
+
+  show(options: ToastOptions): number {
+    return this.#target().show(options);
+  }
+
+  update(id: number, options: Partial<ToastOptions>): boolean {
+    return this.#target().update(id, options);
+  }
+
+  dismiss(id?: number, options?: { keepPending?: boolean }): void {
+    this.#target().dismiss(id, options);
+  }
+
+  has(id: number): boolean {
+    return this.#target().has(id);
+  }
+
+  get notice(): ToastNotice | undefined {
+    return this.#target().notice;
+  }
+}
 
 /** The timers a surface schedules with, so a test (or the E2E page clock) owns time instead of waiting it out. */
 export type ToastClock = {
@@ -49,10 +98,16 @@ export type ToastClock = {
   clearTimeout(id: number): void;
 };
 
+/**
+ * What the box reports. A pointer and a focus are held apart: the countdown stays paused while either is inside, and
+ * only the second one leaving starts it again.
+ */
 export type ToastHandlers = {
   onDismiss(): void;
-  onPause(): void;
-  onResume(): void;
+  onPointerEnter(): void;
+  onPointerLeave(): void;
+  onFocusIn(): void;
+  onFocusOut(): void;
 };
 
 /**
@@ -97,10 +152,10 @@ export function renderToast(notice: ToastNotice, handlers: ToastHandlers): Templ
   return html`<div
     class="app-toast ${toastKindClass(notice.kind)}"
     data-level=${notice.level}
-    @pointerenter=${handlers.onPause}
-    @pointerleave=${handlers.onResume}
-    @focusin=${handlers.onPause}
-    @focusout=${handlers.onResume}
+    @pointerenter=${handlers.onPointerEnter}
+    @pointerleave=${handlers.onPointerLeave}
+    @focusin=${handlers.onFocusIn}
+    @focusout=${handlers.onFocusOut}
   >
     ${toastIcon(notice.level) ? html`<span class="app-toast__icon" aria-hidden="true">${icons.alertTriangle}</span>` : nothing}
     <span class="app-toast__message" role=${toastRole(notice.level)} aria-atomic="true">${notice.message}</span>
@@ -120,12 +175,18 @@ export function renderToast(notice: ToastNotice, handlers: ToastHandlers): Templ
  * carries the only undo an operator gets, so it takes the slot from an action notice (which waits in the pending slot)
  * and keeps it while a chat or action notice arrives behind it. A notice promoted from pending starts its own timeout
  * then, never what was left of one it had before.
+ *
+ * Every notice that leaves the surface — dismissed, timed out, replaced or dropped — tells its caller through `onClose`
+ * exactly once, so a controller that keeps the id it was answered can forget it without guessing which notice went.
  */
 export class ToastSurface implements ReactiveController {
   #visible: ToastNotice | undefined;
   #pending: ToastNotice | undefined;
   #nextId = 0;
   #timer: number | undefined;
+  /** A pointer inside the box, and focus inside it: either holds the countdown, and only both leaving frees it. */
+  #hovered = false;
+  #focused = false;
   readonly #host: ReactiveControllerHost;
   readonly #clock: ToastClock;
 
@@ -140,7 +201,12 @@ export class ToastSurface implements ReactiveController {
     return this.#visible;
   }
 
-  /** Shows a notice and answers the id `dismiss()` takes; the newest notice is the one that is drawn. */
+  /** Whether this notice is on screen or waiting behind the one that is. */
+  has(id: number): boolean {
+    return this.#visible?.id === id || this.#pending?.id === id;
+  }
+
+  /** Shows a notice and answers the id `update()` and `dismiss()` take; the newest notice is the one that is drawn. */
   show(options: ToastOptions): number {
     const notice: ToastNotice = { ...options, id: ++this.#nextId };
     const visible = this.#visible;
@@ -150,21 +216,42 @@ export class ToastSurface implements ReactiveController {
     }
     if (notice.kind === "archive") {
       // The undo is the newest one: an action notice it displaces waits, and a chat note is dropped.
-      if (visible.kind === "archive") {
-        this.#present(notice);
-      } else {
-        if (visible.kind === "action") this.#pending = visible;
-        this.#present(notice);
-      }
+      const queuesItsPredecessor = visible.kind === "action";
+      if (queuesItsPredecessor) this.#queue(visible);
+      this.#present(notice, queuesItsPredecessor);
       return notice.id;
     }
     // An archive with an undo holds the corner until it is dismissed: the newer notice waits its turn.
     if (visible.kind === "archive" && visible.action) {
-      this.#pending = notice;
+      this.#queue(notice);
       return notice.id;
     }
     this.#present(notice);
     return notice.id;
+  }
+
+  /**
+   * Rewrites the notice `id` names — on screen or waiting behind the one that is — and answers whether it found it. A
+   * notice that keeps its id is never closed, so a long action can narrate itself without losing the caller's record; an
+   * id no notice has changes nothing, which is how a late answer to a notice that is gone stops at the surface.
+   */
+  update(id: number, options: Partial<ToastOptions>): boolean {
+    const visible = this.#visible;
+    if (visible?.id === id) {
+      const notice: ToastNotice = { ...visible, ...options, id };
+      this.#visible = notice;
+      this.#clearTimer();
+      this.#schedule(notice);
+      this.#host.requestUpdate();
+      return true;
+    }
+    const pending = this.#pending;
+    if (pending?.id === id) {
+      this.#pending = { ...pending, ...options, id };
+      this.#host.requestUpdate();
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -175,7 +262,9 @@ export class ToastSurface implements ReactiveController {
   dismiss(id?: number, options: { keepPending?: boolean } = {}): void {
     const visible = this.#visible;
     if (id !== undefined && this.#pending?.id === id) {
+      const queued = this.#pending;
       this.#pending = undefined;
+      this.#close(queued);
       this.#host.requestUpdate();
       return;
     }
@@ -183,26 +272,41 @@ export class ToastSurface implements ReactiveController {
     if (id !== undefined && visible.id !== id) return;
     this.#clearTimer();
     this.#visible = undefined;
+    this.#close(visible);
     if (!options.keepPending && this.#pending) {
       const pending = this.#pending;
       this.#pending = undefined;
+      // The box stays on screen with the notice that waited, so a pointer or focus inside it still holds it.
       this.#present(pending);
       return;
     }
+    // Nothing is drawn any more: no pointer or focus can still be inside a box that is gone.
+    this.#release();
     this.#host.requestUpdate();
   }
 
-  /** A pointer or focus inside the visible notice: its countdown stops where it is. */
-  pause = (): void => {
+  /** A pointer arrived inside the visible notice: its countdown stops where it is. */
+  onPointerEnter = (): void => {
+    this.#hovered = true;
     this.#clearTimer();
   };
 
-  /** The pointer or focus left: the notice gets its whole timeout again, not what was left of it. */
-  resume = (): void => {
-    const visible = this.#visible;
-    if (!visible) return;
+  /** The pointer left: the notice gets its whole timeout again once nothing else holds it. */
+  onPointerLeave = (): void => {
+    this.#hovered = false;
+    this.#resume();
+  };
+
+  /** Focus arrived inside the visible notice: the countdown stops where it is, as for a pointer. */
+  onFocusIn = (): void => {
+    this.#focused = true;
     this.#clearTimer();
-    this.#schedule(visible);
+  };
+
+  /** Focus left: the notice gets its whole timeout again once neither a pointer nor a focus holds it. */
+  onFocusOut = (): void => {
+    this.#focused = false;
+    this.#resume();
   };
 
   /** The page that drew the notice is gone: nothing it held outlives it. */
@@ -210,23 +314,61 @@ export class ToastSurface implements ReactiveController {
     this.#clearTimer();
     this.#visible = undefined;
     this.#pending = undefined;
+    this.#release();
   }
 
   render(): TemplateResult | typeof nothing {
     const visible = this.#visible;
     if (!visible) return nothing;
-    return renderToast(visible, { onDismiss: () => this.dismiss(visible.id), onPause: this.pause, onResume: this.resume });
+    return renderToast(visible, {
+      onDismiss: () => this.dismiss(visible.id),
+      onPointerEnter: this.onPointerEnter,
+      onPointerLeave: this.onPointerLeave,
+      onFocusIn: this.onFocusIn,
+      onFocusOut: this.onFocusOut,
+    });
   }
 
-  /** Puts a notice in the visible slot, with its own timer. */
-  #present(notice: ToastNotice): void {
+  /** Puts a notice in the visible slot, with its own timer, and closes the notice it replaces — unless that one was
+   * moved to the waiting slot instead, where it is still the operator's to read. */
+  #present(notice: ToastNotice, displacedIsQueued = false): void {
+    const displaced = this.#visible;
     this.#clearTimer();
     this.#visible = notice;
+    if (displaced && displaced.id !== notice.id && !displacedIsQueued) this.#close(displaced);
     this.#schedule(notice);
     this.#host.requestUpdate();
   }
 
+  /** Puts a notice in the waiting slot, closing whatever waited there before it. */
+  #queue(notice: ToastNotice): void {
+    const displaced = this.#pending;
+    this.#pending = notice;
+    if (displaced && displaced.id !== notice.id) this.#close(displaced);
+  }
+
+  /** Tells the caller its notice is gone. Each notice leaves the surface once, so this runs once. */
+  #close(notice: ToastNotice): void {
+    notice.onClose?.(notice.id);
+  }
+
+  /** A pointer or focus left: the visible notice gets its whole timeout again, unless the other one still holds it. */
+  #resume(): void {
+    if (this.#hovered || this.#focused) return;
+    const visible = this.#visible;
+    if (!visible) return;
+    this.#clearTimer();
+    this.#schedule(visible);
+  }
+
+  #release(): void {
+    this.#hovered = false;
+    this.#focused = false;
+  }
+
   #schedule(notice: ToastNotice): void {
+    // A notice presented while a pointer or focus is already inside the box is held from the start.
+    if (this.#hovered || this.#focused) return;
     const timeout = notice.timeoutMs ?? defaultTimeout(notice.level);
     if (timeout === undefined) return;
     this.#timer = this.#clock.setTimeout(() => {
