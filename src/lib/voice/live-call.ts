@@ -45,6 +45,18 @@ export function callStatusLabel(state: Pick<CallView, "phase" | "micMuted" | "to
   }
 }
 
+/**
+ * The newest thing said on the call, for its strip: the operator's words while the call hears them, the bot's
+ * otherwise, each falling back to the other while one side has said nothing yet. Undefined before anything is said.
+ */
+export function newestCaption(state: Pick<CallView, "phase" | "you" | "bot">): { speaker: "you" | "bot"; text: string } | undefined {
+  const you = state.you.trim();
+  const bot = state.bot.trim();
+  if (state.phase === "hearing" && you) return { speaker: "you", text: you };
+  if (bot) return { speaker: "bot", text: bot };
+  return you ? { speaker: "you", text: you } : undefined;
+}
+
 /* ── what the data channel says ───────────────────────────────────────── */
 
 /** The events of ChatGPT's GPT-Live route the call acts on; everything else is `ignored`. */

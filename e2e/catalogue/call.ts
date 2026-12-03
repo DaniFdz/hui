@@ -262,6 +262,15 @@ const cases: UseCase[] = [
     web: "backlog",
     phone: "backlog",
   },
+  {
+    id: "CALL-031",
+    title: "Read the call's newest words in its strip",
+    behaviour: "A running call, minimized, is a strip above the chat: its first line keeps the bot's face, its name, the call's status and the timer, and its second line is the newest thing said — the bot's line while it speaks, the caller's while the caller does, and *Talk whenever you like; you can interrupt.* before anything is said. The strip takes a band of its own, so the chat under it stays readable and its composer takes a message while the call runs, and *Return to the call with <bot>* opens the full view with both sides' captions as it had them; a call that failed says why on the strip's second line instead of inviting a conversation.",
+    spec: ["SPEC.md#bots", CALLS],
+    surfaces: [],
+    web: "required",
+    phone: "backlog",
+  },
 ];
 
 export default cases;
