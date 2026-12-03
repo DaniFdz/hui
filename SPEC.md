@@ -3410,6 +3410,9 @@ the choice to itself.
 - **The status is the contract, not an error.** `GET /__hui/transcriptions` answers what can transcribe, the decoded
   cap and Whisper's language codes, and a sentence saying why nothing can, without calling a provider. The composer
   decides whether to offer a microphone before it records anything.
+- **The phone is excluded from the shared proof, not from the feature.** The phone app grants the microphone itself,
+  and the headless phone targets (`android`'s WebView, `webkit-phone`) have no capture device to grant, so no hold and
+  transcript can be driven there. The web proves them with Chromium's fake microphone; the phone shows the same button.
 
 ### Gateway extensions are path-confined and payload-silent (2026-11-04)
 
