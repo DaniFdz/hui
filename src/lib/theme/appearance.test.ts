@@ -119,7 +119,7 @@ test("applies separate CSS stacks and serif chat smoothing", () => {
 test("a style is HUI's own unless it names one this build knows", () => {
   assert.equal(DEFAULT_STYLE, "hui");
   assert.deepEqual(STYLES.map(({ id }) => id), ["hui", "grok"]);
-  assert.deepEqual(STYLES.map(({ label }) => label), ["HUI", "Grok (POC)"]);
+  assert.deepEqual(STYLES.map(({ label }) => label), ["HUI", "Grok"]);
   assert.equal(normalizeStyle("hui"), "hui");
   assert.equal(normalizeStyle("grok"), "grok");
   // A stored value is hand-editable and may come from a newer build: nothing else becomes a style.

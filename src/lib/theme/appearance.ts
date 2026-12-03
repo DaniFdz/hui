@@ -93,7 +93,7 @@ export type TypefaceId = (typeof TYPEFACES)[number]["id"];
  */
 export const STYLES = [
   { id: "hui", label: "HUI", note: "Today's look" },
-  { id: "grok", label: "Grok (POC)", note: "Space Grotesk and Geist, 4/7/10 corners, mono labels. Colors stay yours." },
+  { id: "grok", label: "Grok", note: "Space Grotesk and Geist, 4/7/10 corners, mono labels. Colors stay yours." },
 ] as const;
 
 export type AppearanceStyle = (typeof STYLES)[number]["id"];

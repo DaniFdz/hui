@@ -57,7 +57,7 @@ test("Grok changes the corners, the display and label type and the two fonts and
   expect(await stored()).toEqual([undefined, undefined, undefined]);
 
   // Grok: the picker names it, the page wears it, and the two fonts it pairs are written as the Font settings.
-  await chooseStyle(screen, hui, "HUI", "Grok (POC)");
+  await chooseStyle(screen, hui, "HUI", "Grok");
   await expect(hui.picker(screen, "Style: HUI")).toBeHidden();
   await wears("grok");
   await expect.poll(stored).toEqual(["grok", "space-grotesk", "geist"]);
@@ -72,15 +72,15 @@ test("Grok changes the corners, the display and label type and the two fonts and
   expect((await hui.api<Record<string, unknown>>("GET", "/__hui/settings"))["style"]).toBeUndefined();
 
   await hui.reload();
-  await expect(hui.picker(screen, "Style: Grok (POC)")).toBeVisible();
+  await expect(hui.picker(screen, "Style: Grok")).toBeVisible();
   await wears("grok");
   expect(await stored()).toEqual(["grok", "space-grotesk", "geist"]);
   await expect(hui.picker(screen, "Interface font: Space Grotesk")).toBeVisible();
   await expect(hui.picker(screen, "Chat prose font: Geist")).toBeVisible();
 
   // HUI again: today's corners, type and colors come back, and both fonts return to Instrument Sans.
-  await chooseStyle(screen, hui, "Grok (POC)", "HUI");
-  await expect(hui.picker(screen, "Style: Grok (POC)")).toBeHidden();
+  await chooseStyle(screen, hui, "Grok", "HUI");
+  await expect(hui.picker(screen, "Style: Grok")).toBeHidden();
   await wears("hui");
   await expect.poll(stored).toEqual(["hui", "instrument-sans", "instrument-sans"]);
   await hui.scrollTo(screen.getByTestId("settings-page"), hui.picker(screen, "Interface font: Instrument Sans"));
@@ -101,7 +101,7 @@ test("a stored style this build does not know reads as HUI", { tags: ["SET-104"]
 
   // Grok first, so that HUI's corners coming back is a change the page makes rather than the state it started in.
   await hui.open("/settings/appearance");
-  await chooseStyle(screen, hui, "HUI", "Grok (POC)");
+  await chooseStyle(screen, hui, "HUI", "Grok");
   await expect.poll(() => hui.appearanceStyle()).toBe("grok");
   await expect.poll(() => radiusOf(hui, ".settings-typography-preview")).toBe("7px");
 

@@ -7,7 +7,7 @@
  * scripts/style-presets.test.mjs guards this file.
  */
 
-/* Grok (POC): corners of 4, 7 and 10px, an editorial face for empty states, a lighter display voice, mono labels. */
+/* Grok: corners of 4, 7 and 10px, an editorial face for empty states, a lighter display voice, mono labels. */
 :root[data-style="grok"] {
   /* Corners. --radius-xl and --radius-full are left alone on purpose: xl feeds the large panels and the message
    * surfaces, and full is the pill, which a smaller corner would only flatten. */

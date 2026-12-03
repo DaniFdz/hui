@@ -277,7 +277,7 @@ test("Appearance opens on its Style, before the Theme, and the picker shows HUI'
     STYLES.map(({ id, label, note }) => ({ value: id, label, description: note })),
     "one row per style, each with what it does",
   );
-  assert.deepEqual(style.options.map(({ label }) => label), ["HUI", "Grok (POC)"]);
+  assert.deepEqual(style.options.map(({ label }) => label), ["HUI", "Grok"]);
   assert.ok(rest.every((picker) => picker.label !== "Style"), "and it is the only one");
   assert.equal(pickers(page)[0], style, "it is the first picker on the page");
 });
