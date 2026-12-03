@@ -19,6 +19,12 @@ import {
   type WorktreeRow,
 } from "../lib/worktrees.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import {
+  renderSettingsGroup,
+  renderSettingsIntro,
+  renderSettingsSection,
+  renderSettingsStatus,
+} from "./settings-layout.ts";
 
 loadViewAssets(() => import("../styles/openclaw-workspaces.css"));
 
@@ -119,9 +125,8 @@ function renderPullRequests(row: WorktreeRow) {
 
 function renderChanges(row: WorktreeRow) {
   if (row.dirty === undefined) return pending(row, "dirty", "Local change state");
-  return html`<span class="settings-status ${row.dirty ? "settings-status--warn" : ""}">
-    <span class="settings-status__dot" aria-hidden="true"></span><span>${row.dirty ? "changes" : "clean"}</span>
-  </span>`;
+  // A cell's own fact, not a live region: the row already reads as one line.
+  return renderSettingsStatus({ tone: row.dirty ? "warn" : "muted", label: row.dirty ? "changes" : "clean", role: "note" });
 }
 
 const RISK_COPY: Record<WorktreeRisk, { label: string; detail: string }> = {
@@ -249,20 +254,24 @@ function body(props: WorktreesPageProps): TemplateResult {
 
 function renderCleanupConfirm(props: WorktreesPageProps, candidates: readonly WorktreeRow[]) {
   const bytes = candidates.reduce((sum, row) => sum + (row.bytes ?? 0), 0);
-  return html`<div class="settings-group worktree-cleanup" role="region" aria-label="Confirm merged cleanup">
-    <div class="worktree-cleanup__copy">
-      <strong>Remove ${candidates.length} merged worktree${candidates.length === 1 ? "" : "s"}?</strong>
-      <span class="muted">Frees about ${formatBytes(bytes)}. Only worktrees HUI created with a merged pull request, no active session and no local changes; nothing is forced. Their local branches are deleted when the merged head matches. Remove any other worktree from its row.</span>
-      <ul class="worktree-cleanup__list">
-        ${candidates.map((row) => html`<li><span class="mono">${row.branch}</span> <span class="muted">${formatBytes(row.bytes)}</span></li>`)}
-      </ul>
-    </div>
-    <div class="worktree-cleanup__actions">
-      <button type="button" class="btn btn--sm" @click=${props.onCancel}>Cancel</button>
-      <button type="button" class="btn btn--sm danger"
-        @click=${() => props.onConfirmCleanup(candidates.map((row) => row.path))}>Remove ${candidates.length}</button>
-    </div>
-  </div>`;
+  return renderSettingsGroup({
+    className: "worktree-cleanup",
+    data: { role: "region", "aria-label": "Confirm merged cleanup" },
+    body: html`
+      <div class="worktree-cleanup__copy">
+        <strong>Remove ${candidates.length} merged worktree${candidates.length === 1 ? "" : "s"}?</strong>
+        <span class="muted">Frees about ${formatBytes(bytes)}. Only worktrees HUI created with a merged pull request, no active session and no local changes; nothing is forced. Their local branches are deleted when the merged head matches. Remove any other worktree from its row.</span>
+        <ul class="worktree-cleanup__list">
+          ${candidates.map((row) => html`<li><span class="mono">${row.branch}</span> <span class="muted">${formatBytes(row.bytes)}</span></li>`)}
+        </ul>
+      </div>
+      <div class="worktree-cleanup__actions">
+        <button type="button" class="btn btn--sm" @click=${props.onCancel}>Cancel</button>
+        <button type="button" class="btn btn--sm danger"
+          @click=${() => props.onConfirmCleanup(candidates.map((row) => row.path))}>Remove ${candidates.length}</button>
+      </div>
+    `,
+  });
 }
 
 function plural(count: number, one: string, many = `${one}s`) {
@@ -335,64 +344,64 @@ export function renderWorktreesPage(props: WorktreesPageProps): TemplateResult {
   const candidates = rows.filter((row) => isMergedCleanupCandidate(row) && !removalState(props, row));
   const managed = rows.filter((row) => row.managed).length;
   return html`
-    <p class="settings-page__intro">${SETTINGS_COPY.intros.worktrees}</p>
-          <section class="settings-section worktrees-section">
-            <div class="settings-section__header">
-              <div class="settings-section__copy">
-                <h2 class="settings-section__heading">
-                  Worktrees <span class="settings-count">${rows.length}</span>
-                  <span class="sessions-heading-facts">
-                    <span class="sessions-heading-fact"><strong>${managed}</strong> HUI</span>
-                    <span class="sessions-heading-fact__separator" aria-hidden="true">·</span>
-                    <span class="sessions-heading-fact"><strong>${candidates.length}</strong> Ready to clean</span>
-                  </span>
-                </h2>
-              </div>
-              <div class="settings-section__actions">
-                <button type="button" class="btn btn--sm" ?disabled=${props.loading} @click=${props.onRefresh}>${icons.refresh} Refresh</button>
-                <span class="worktree-tooltip-wrap" data-hui-tooltip=${candidates.length ? "Remove HUI worktrees with a merged PR, no active session and no local changes" : "No HUI worktree has a merged PR, no active session and no local changes"}>
-                  <button type="button" class="btn btn--sm" data-worktree-cleanup
-                    ?disabled=${candidates.length === 0}
-                    @click=${props.onRequestCleanup}>${icons.trash} Clean up merged${candidates.length ? ` (${candidates.length})` : ""}</button>
-                </span>
-              </div>
-            </div>
-            ${props.confirm === "merged" && candidates.length ? renderCleanupConfirm(props, candidates) : nothing}
-            ${renderProgress(props, rows)}
-            ${renderResults(props)}
-            ${renderRemoveDialog(props)}
-            ${props.error && props.inventory ? html`<div class="callout warning" role="alert">${props.error}</div>` : nothing}
-            ${props.inventory?.diagnostics.map((note) => html`<div class="callout warning">${note}</div>`)}
-            <div class="settings-group">
-              <div class="sessions-toolbar sessions-filter-bar" aria-label="Worktree filters">
-                <label class="data-table-search sessions-toolbar__search">
-                  ${icons.search}
-                  <input type="search" aria-label="Filter worktrees" placeholder="Filter by branch, path, session, PR…"
-                    .value=${props.query} @input=${(event: Event) => props.onQuery((event.target as HTMLInputElement).value)} />
-                </label>
-                <div class="settings-segmented sessions-view-segment" role="group" aria-label="Worktree scope">
-                  ${([["all", "All"], ["hui", "HUI"], ["merged", "Merged"]] as const).map(([filter, label]) => html`
-                    <button type="button" class="settings-segmented__btn ${props.filter === filter ? "settings-segmented__btn--active" : ""}"
-                      aria-pressed=${String(props.filter === filter)} @click=${() => props.onFilter(filter)}>${label}</button>
-                  `)}
-                </div>
-              </div>
-              <div class="data-table-container">
-                <table class="data-table sessions-table worktrees-table">
-                  <thead>
-                    <tr>
-                      <th class="data-table-key-col">Worktree</th>
-                      <th class="worktree-sessions-col">Session</th>
-                      <th>Pull requests</th>
-                      <th class="session-status-col">Changes</th>
-                      <th>Size</th>
-                      <th class="session-actions-col"><span class="sr-only">Actions</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>${body(props)}</tbody>
-                </table>
+    ${renderSettingsIntro(SETTINGS_COPY.intros.worktrees)}
+    ${renderSettingsSection({
+      className: "worktrees-section",
+      // The body carries its own surfaces: the cleanup confirm, the table's group and the callouts between them.
+      card: "none",
+      reason: "its body draws the cleanup card, the table's own group and the callouts between them",
+      heading: html`Worktrees <span class="settings-count">${rows.length}</span>
+        <span class="sessions-heading-facts">
+          <span class="sessions-heading-fact"><strong>${managed}</strong> HUI</span>
+          <span class="sessions-heading-fact__separator" aria-hidden="true">·</span>
+          <span class="sessions-heading-fact"><strong>${candidates.length}</strong> Ready to clean</span>
+        </span>`,
+      actions: html`
+        <button type="button" class="btn btn--sm" ?disabled=${props.loading} @click=${props.onRefresh}>${icons.refresh} Refresh</button>
+        <span class="worktree-tooltip-wrap" data-hui-tooltip=${candidates.length ? "Remove HUI worktrees with a merged PR, no active session and no local changes" : "No HUI worktree has a merged PR, no active session and no local changes"}>
+          <button type="button" class="btn btn--sm" data-worktree-cleanup
+            ?disabled=${candidates.length === 0}
+            @click=${props.onRequestCleanup}>${icons.trash} Clean up merged${candidates.length ? ` (${candidates.length})` : ""}</button>
+        </span>`,
+      body: html`
+        ${props.confirm === "merged" && candidates.length ? renderCleanupConfirm(props, candidates) : nothing}
+        ${renderProgress(props, rows)}
+        ${renderResults(props)}
+        ${renderRemoveDialog(props)}
+        ${props.error && props.inventory ? html`<div class="callout warning" role="alert">${props.error}</div>` : nothing}
+        ${props.inventory?.diagnostics.map((note) => html`<div class="callout warning">${note}</div>`)}
+        ${renderSettingsGroup({
+          body: html`
+            <div class="sessions-toolbar sessions-filter-bar" aria-label="Worktree filters">
+              <label class="data-table-search sessions-toolbar__search">
+                ${icons.search}
+                <input type="search" aria-label="Filter worktrees" placeholder="Filter by branch, path, session, PR…"
+                  .value=${props.query} @input=${(event: Event) => props.onQuery((event.target as HTMLInputElement).value)} />
+              </label>
+              <div class="settings-segmented sessions-view-segment" role="group" aria-label="Worktree scope">
+                ${([["all", "All"], ["hui", "HUI"], ["merged", "Merged"]] as const).map(([filter, label]) => html`
+                  <button type="button" class="settings-segmented__btn ${props.filter === filter ? "settings-segmented__btn--active" : ""}"
+                    aria-pressed=${String(props.filter === filter)} @click=${() => props.onFilter(filter)}>${label}</button>
+                `)}
               </div>
             </div>
-          </section>
+            <div class="data-table-container">
+              <table class="data-table sessions-table worktrees-table">
+                <thead>
+                  <tr>
+                    <th class="data-table-key-col">Worktree</th>
+                    <th class="worktree-sessions-col">Session</th>
+                    <th>Pull requests</th>
+                    <th class="session-status-col">Changes</th>
+                    <th>Size</th>
+                    <th class="session-actions-col"><span class="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>${body(props)}</tbody>
+              </table>
+            </div>`,
+        })}
+      `,
+    })}
   `;
 }
