@@ -16,15 +16,18 @@ function readStyles(path: string): string {
   return source.replace(/@import "([^"]+)";/g, (_, child: string) => readStyles(new URL(child, url).href));
 }
 
-test("chat notifications of every level render as the shell toast, not an inline paragraph", () => {
+test("home draws the launch feedback itself and leaves every chat notice to the shell's toast", async () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
-  const note = source.slice(source.indexOf("function renderNote("), source.indexOf("function renderLaunchFeedback("));
-  assert.match(note, /class="app-toast chat-operation-toast" data-level=\$\{props\.noteLevel\} role=\$\{noteAnnouncement\(props\.noteLevel\)\}/);
-  assert.match(note, /aria-label="Dismiss notification" @click=\$\{props\.onDismissNote\}/);
-  assert.doesNotMatch(note, /launch__note/);
-  const styles = readStyles("../styles/openclaw-chat.css");
-  assert.match(styles, /\.chat-operation-toast\[data-level="warning"\] \.app-toast__icon \{ color: var\(--warn\); \}/);
-  assert.match(styles, /\.chat-operation-toast\[data-level="error"\] \.app-toast__icon \{ color: var\(--danger\); \}/);
+  assert.doesNotMatch(source, /app-toast/u, "the shell's toast is drawn once, by components/ui-sdk/toast.ts");
+  assert.doesNotMatch(source, /onDismissNote/u, "the page dismisses no notice of its own");
+  const failed = await renderWorkerSession("idle", {
+    session: undefined, workers: [], directorySuggestions: [], launchModels: [], groups: [],
+    note: "Could not start that session.", noteLevel: "error",
+  });
+  assert.match(failed, /id="launch-feedback" data-testid="launch-feedback"/u, "the New Session page still says why its launch failed");
+  assert.match(failed, /role=alert aria-atomic="true"/u, "the launch feedback is announced where it is drawn");
+  assert.match(failed, /Could not start that session\./u);
+  assert.doesNotMatch(failed, /app-toast/u, "no toast is drawn inside the page");
 });
 
 test("the open chat draws the sleep notice in flow between its header and its transcript, and only when handed one", async () => {

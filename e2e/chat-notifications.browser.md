@@ -14,8 +14,9 @@ Info toasts carry no icon; warnings and errors show the triangle in `--warn` or
 1. At 1440×900, create a session in the receipt workspace with
    `E2E_RICH check the workspace` and wait for `Tool complete`.
 2. Send `/clear`. Assert `.chat-operation-toast` reads `Session context
-   cleared.`, has `data-level="info"`, `role="status"`, no `.app-toast__icon`,
-   computed `position: fixed` and a 16×16 dismiss glyph. No `.launch__note`
+   cleared.`, has `data-level="info"`, no `.app-toast__icon`, computed
+   `position: fixed` and a 16×16 dismiss glyph; its `.app-toast__message`
+   carries `role="status"` and `aria-atomic="true"`. No `.launch__note`
    exists. Observed bounds: x=1198, y=64.
 3. Click **Dismiss notification** and assert the toast is gone.
 4. Send `E2E_ERROR please`. While the run retries, assert the toast reads

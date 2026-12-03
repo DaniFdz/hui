@@ -12,8 +12,8 @@ import { sessionTreeIds } from "./lib/session/tree.ts";
 import { forgetConversation } from "./lib/session/offline-store.ts";
 import { isSubagentActive, latestSubagentBatch } from "./lib/subagent-activity.ts";
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
-import { icons } from "./lib/icons.ts";
 import type { QuestionnaireCard } from "./components/questionnaire-card.ts";
+import { ToastSurface } from "./components/ui-sdk/toast.ts";
 import { keyed } from "lit/directives/keyed.js";
 import { property, state } from "lit/decorators.js";
 import { HuiElement } from "./lit/hui-element.ts";
@@ -190,6 +190,8 @@ export class HuiApp extends HuiElement {
   @state() private extensionPages: readonly ExtensionPageLink[] = [];
   @state() private activeExtensionPageId = "";
   @state() private search = "";
+  /** The page's one notice, which the controllers show through and the shell draws once. */
+  private readonly toast = new ToastSurface(this);
   private readonly sessions = new SessionsController(this, {
     presented: (id) => this.isSessionPresented(id),
     listReceived: (ids) => this.followSessionList(ids),
@@ -203,19 +205,18 @@ export class HuiApp extends HuiElement {
     refreshSessions: () => this.refreshSessions(),
     sessionsDeleted: (ids) => { if (this.conversation.selected && ids.has(this.conversation.selected.id)) this.clearSessionState(); },
     worktreesShown: () => this.settingsOpen && this.settingsPage === "worktrees",
+    toast: this.toast,
   });
   private readonly conversation = new ConversationController(this, {
     showError: (message) => {
-      this.note = message;
-      this.noteLevel = "error";
+      this.showNote(message, "error");
     },
     refreshSessions: () => this.refreshSessions(),
     paneCreating: () => Boolean(this.paneCreating),
     paneCreationFailed: () => Boolean(this.paneCreationError),
     resetSession: () => {
       this.backlog.clearSession();
-      this.note = "";
-      this.noteLevel = "info";
+      this.showNote("");
       this.composer.resetCommands();
     },
     connectionLost: () => this.composer.resetCommands(),
@@ -230,8 +231,7 @@ export class HuiApp extends HuiElement {
   private readonly composer = new ComposerController(this, {
     conversation: this.conversation,
     showNote: (message, level) => {
-      this.note = message;
-      if (level) this.noteLevel = level;
+      this.showNote(message, level ?? this.noteLevel);
     },
     handleUpdateCommand: (text, attachments) => this.handleUpdateCommand(text, attachments),
     embeddedPane: () => this.embeddedPane,
@@ -253,7 +253,7 @@ export class HuiApp extends HuiElement {
   @state() private sessionMovePendingId = "";
   private readonly backlog = new BacklogController(this, {
     notify: (message, failed) => this.sessions.notify(message, failed),
-    showNote: (message, level) => { this.note = message; this.noteLevel = level; },
+    showNote: (message, level) => this.showNote(message, level),
     refreshSessions: () => this.refreshSessions(true),
     paneRegistryChanged: () => void this.onPaneRegistryChange?.(),
     selected: () => this.conversation.selected,
@@ -275,6 +275,8 @@ export class HuiApp extends HuiElement {
   private unlistedLaunch: { id: string; open: (app: HuiApp) => void } | undefined;
   @state() private note = "";
   @state() private noteLevel: NoteLevel = "info";
+  /** The notice id the current note was shown under: clearing the note dismisses that one notice, never a newer one. */
+  private noteToast = 0;
   /** The runtime warning (provider retry, model fallback) the current run is narrating. */
   private recoveryNotice = "";
   @state() private importNote = "";
@@ -299,8 +301,7 @@ export class HuiApp extends HuiElement {
   private readonly control = new SettingsController(this, {
     piLoaded: (snapshot) => this.launcher.seedPreferences(snapshot, this.control.settings.models.primary, this.control.settings.models.thinking),
     copyFailed: (message) => {
-      this.note = message;
-      this.noteLevel = "error";
+      this.showNote(message, "error");
     },
     notified: (message, failed) => this.sessions.notify(message, failed),
   });
@@ -349,6 +350,7 @@ export class HuiApp extends HuiElement {
     shownBotId: () => this.view === "bot" ? this.activeBotId : "",
     refreshSessions: () => void this.refreshSessions(true),
     workers: () => this.launcher.workers,
+    toast: this.toast,
   });
   @state() private botSearch = "";
   @state() private botMenuFor = "";
@@ -647,7 +649,6 @@ export class HuiApp extends HuiElement {
   }
 
   override disconnectedCallback() {
-    this.sessions.pauseArchiveToast();
     void this.composer.persistDraft();
     super.disconnectedCallback();
     window.clearInterval(this.sessionProgressPoll);
@@ -1650,7 +1651,9 @@ export class HuiApp extends HuiElement {
   private adoptRunEvent(event: RuntimeEvent) {
     if (event.type === "queue_update") this.composer.adoptQueue(event.queue);
     if (event.type === "notice" || event.type === "settled" || event.type === "error") {
-      ({ note: this.note, noteLevel: this.noteLevel, recoveryNotice: this.recoveryNotice } = noteAfterEvent({ note: this.note, noteLevel: this.noteLevel, recoveryNotice: this.recoveryNotice }, event));
+      const next = noteAfterEvent({ note: this.note, noteLevel: this.noteLevel, recoveryNotice: this.recoveryNotice }, event);
+      this.recoveryNotice = next.recoveryNotice;
+      this.showNote(next.note, next.noteLevel);
     }
   }
 
@@ -1706,8 +1709,7 @@ export class HuiApp extends HuiElement {
       } else await this.withSessionPane(refreshed, (app) => app.composer.updateDraft(draft));
       return true;
     } catch (error) {
-      this.note = error instanceof Error ? error.message : "Could not create the HUI update session.";
-      this.noteLevel = "error";
+      this.showNote(error instanceof Error ? error.message : "Could not create the HUI update session.", "error");
       return false;
     } finally {
       this.updateSessionCreating = false;
@@ -1718,13 +1720,11 @@ export class HuiApp extends HuiElement {
     const command = parseUpdateCommand(text);
     if (!command) return false;
     if (command === "invalid" || attachments.length) {
-      this.note = "Use /update or /update --check, without attachments. This command is handled by HUI, not the model.";
-      this.noteLevel = "error";
+      this.showNote("Use /update or /update --check, without attachments. This command is handled by HUI, not the model.", "error");
       return true;
     }
     if (this.embeddedPane && this.onPaneUpdate) return this.onPaneUpdate(text, attachments);
-    this.note = "";
-    this.noteLevel = "info";
+    this.showNote("");
     this.composer.closeCommands();
     this.updates.review(this.composerFocusTarget(), command === "check", () => this.openUpdateSession(command));
     return true;
@@ -1782,13 +1782,11 @@ export class HuiApp extends HuiElement {
     const session = this.conversation.selected;
     if (!session || this.conversation.connection !== "live" || this.conversation.streaming || this.conversation.opening || this.continuing) return;
     this.continuing = true;
-    this.note = "";
-    this.noteLevel = "info";
+    this.showNote("");
     void resumeSession(session.id)
       .catch((error: unknown) => {
         if (!isSelectedSession(session.id, this.conversation.selected?.id)) return;
-        this.note = error instanceof Error ? error.message : "Could not continue that session.";
-        this.noteLevel = "error";
+        this.showNote(error instanceof Error ? error.message : "Could not continue that session.", "error");
       })
       .finally(() => {
         if (isSelectedSession(session.id, this.conversation.selected?.id)) this.continuing = false;
@@ -2006,8 +2004,7 @@ export class HuiApp extends HuiElement {
     const worker = this.conversation.selected?.worker;
     if (!worker) return;
     void workerAction(worker.id, "connect").catch((error: unknown) => {
-      this.note = error instanceof Error ? error.message : `Could not reconnect to ${worker.name}.`;
-      this.noteLevel = "error";
+      this.showNote(error instanceof Error ? error.message : `Could not reconnect to ${worker.name}.`, "error");
     });
   };
 
@@ -2015,8 +2012,7 @@ export class HuiApp extends HuiElement {
     if (input.prompt && this.handleUpdateCommand(input.prompt)) return;
     if (this.launching) return;
     this.launching = true;
-    this.note = "";
-    this.noteLevel = "info";
+    this.showNote("");
     const { prompt, commandDraft, ...sessionInput } = input;
     this.composer.pendingLaunchPrompt = prompt?.trim() ?? "";
     const launchAttachments = this.composer.attachments;
@@ -2067,8 +2063,7 @@ export class HuiApp extends HuiElement {
           this.composer.pendingLaunchPrompt = "";
           void this.composer.persistDraft();
         }
-        this.note = error instanceof Error ? error.message : "Could not start that session.";
-        this.noteLevel = "error";
+        this.showNote(error instanceof Error ? error.message : "Could not start that session.", "error");
       })
       .finally(() => {
         this.launching = false;
@@ -2118,8 +2113,7 @@ export class HuiApp extends HuiElement {
     this.composer.clearSession();
     this.backlog.clearSession();
     const empty = emptySessionPresentation();
-    this.note = empty.note;
-    this.noteLevel = empty.noteLevel;
+    this.showNote(empty.note, empty.noteLevel);
     this.continuing = false;
     this.showScrollToBottom = false;
     this.autoFollow = true;
@@ -2136,9 +2130,24 @@ export class HuiApp extends HuiElement {
     this.deleteNeedsFocus = false;
     this.conversation.stopping = false;
     this.conversation.dropQuestion();
-    this.note = "";
-    this.noteLevel = "info";
+    this.showNote("");
     this.conversation.connectionNote = "";
+  }
+
+  /**
+   * The shell's one chat notice. The New Session page still reads `note` for its inline launch feedback and the run
+   * narration keeps its level, while the page's toast seam draws and announces the same words. An empty message clears
+   * the notice this method showed, never a newer one an action has already replaced it with.
+   */
+  private showNote(message: string, level: NoteLevel = "info"): void {
+    this.note = message;
+    this.noteLevel = level;
+    if (message) {
+      this.noteToast = this.toast.show({ kind: "chat", level, message });
+      return;
+    }
+    this.toast.dismiss(this.noteToast);
+    this.noteToast = 0;
   }
 
   private closeDeleteDialog() {
@@ -3172,7 +3181,6 @@ export class HuiApp extends HuiElement {
       launching: this.launching,
       note: this.note,
       noteLevel: this.noteLevel,
-      onDismissNote: () => { this.note = ""; this.noteLevel = "info"; },
       connectionNote: this.conversation.connectionNote,
       savedCopy: this.conversation.savedCopy,
       offlineSupported: typeof window === "undefined" || (window.isSecureContext && "serviceWorker" in navigator),
@@ -3276,33 +3284,7 @@ export class HuiApp extends HuiElement {
         onDismiss: () => { this.appLinkDismissed = true; this.composerEditor?.focus(); },
       })}
       <div class="hui-workspace">${this.renderWorkspace()}</div>
-      ${this.sessions.actionToast ? html`<div class="app-toast action-toast" data-level=${this.sessions.actionToast.failed ? "error" : "info"}>
-        ${this.sessions.actionToast.failed ? html`<span class="app-toast__icon" aria-hidden="true">${icons.alertTriangle}</span>` : nothing}
-        <span class="app-toast__message" role=${this.sessions.actionToast.failed ? "alert" : "status"}>${this.sessions.actionToast.message}</span>
-        <button type="button" class="app-toast__dismiss" aria-label="Dismiss notification" @click=${() => this.sessions.notify("")}>${icons.close}</button>
-      </div>` : null}
-      ${this.sessions.archiveToast ? html`<div class="app-toast session-archive-toast"
-        @pointerenter=${this.sessions.pauseArchiveToast} @pointerleave=${this.sessions.scheduleArchiveToast}
-        @focusin=${this.sessions.pauseArchiveToast} @focusout=${this.sessions.scheduleArchiveToast}>
-        <span class="app-toast__message" role=${this.sessions.archiveToast.error ? "alert" : "status"}>
-          ${this.sessions.archiveToast.error ?? `Archived “${this.sessions.archiveToast.session.title}”.`}
-        </span>
-        <button type="button" class="app-toast__action" ?disabled=${this.sessions.archiveToast.restoring}
-          @click=${this.sessions.restoreArchivedSession}>${this.sessions.archiveToast.restoring ? "Restoring…" : "Restore"}</button>
-        <button type="button" class="app-toast__dismiss" aria-label="Dismiss archive notification"
-          @click=${this.sessions.dismissArchiveToast}><span aria-hidden="true">×</span></button>
-      </div>` : null}
-      ${this.bots.archiveToast ? html`<div class="app-toast session-archive-toast bot-archive-toast"
-        @pointerenter=${this.bots.pauseToast} @pointerleave=${this.bots.scheduleToast}
-        @focusin=${this.bots.pauseToast} @focusout=${this.bots.scheduleToast}>
-        <span class="app-toast__message" role=${this.bots.archiveToast.error ? "alert" : "status"}>
-          ${this.bots.archiveToast.error ?? `Archived “${this.bots.archiveToast.bot.name}”. Its chat and memory are kept.`}
-        </span>
-        <button type="button" class="app-toast__action" ?disabled=${this.bots.archiveToast.restoring}
-          @click=${this.bots.restoreFromToast}>${this.bots.archiveToast.restoring ? "Restoring…" : "Restore"}</button>
-        <button type="button" class="app-toast__dismiss" aria-label="Dismiss archive notification"
-          @click=${this.bots.dismissToast}><span aria-hidden="true">×</span></button>
-      </div>` : null}
+      ${this.toast.render()}
     </div>`;
   }
 

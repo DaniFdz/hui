@@ -4,6 +4,7 @@ import type { SessionGroup, SessionStatusUpdate, SessionView } from "../api/sess
 import { GatewayHttpError } from "../api/request.ts";
 import { nativeShell } from "../lib/native-shell.ts";
 import type { WorktreeInventory } from "../lib/worktrees.ts";
+import type { ToastNotice, ToastOptions, ToastPort } from "../components/ui-sdk/toast.ts";
 import { SessionsController } from "./sessions-controller.ts";
 
 type Handlers = {
@@ -27,6 +28,7 @@ const fake = vi.hoisted(() => ({
   gate: undefined as Promise<void> | undefined,
   saved: async () => [] as SessionGroup[],
   loads: 0,
+  renames: [] as { id: string; patch: unknown; answer: (outcome: SessionView | Error) => void }[],
 }));
 vi.mock("../api/sessions.ts", () => ({
   loadSessions: async () => {
@@ -36,6 +38,9 @@ vi.mock("../api/sessions.ts", () => ({
     return fake.list;
   },
   deleteSession: async (id: string) => { fake.deleted.push(id); },
+  renameSession: (id: string, patch: unknown) => new Promise<SessionView>((resolve, reject) => {
+    fake.renames.push({ id, patch, answer: (outcome) => outcome instanceof Error ? reject(outcome) : resolve(outcome) });
+  }),
   subscribeSessionStatuses: (handlers: Handlers) => {
     const stream = { handlers, stopped: false };
     fake.streams.push(stream);
@@ -68,18 +73,57 @@ beforeEach(() => {
   fake.gate = undefined;
   fake.saved = async () => [];
   fake.loads = 0;
+  fake.renames = [];
 });
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 afterEach(() => { vi.useRealTimers(); });
 
+/** One notice the page's toast seam was asked for, or the dismissal it was asked for. */
+type ToastCall = { showed: true; id: number; options: ToastOptions } | { showed: false; id?: number; keepPending?: boolean };
+
+/** The page's one toast, as a controller sees it: what it showed and what it dismissed, with ids the seam would hand out. */
+function fakeToast(): {
+  port: ToastPort;
+  calls: ToastCall[];
+  shown: () => ToastOptions[];
+  dismissed: () => Extract<ToastCall, { showed: false }>[];
+  lastShown: () => Extract<ToastCall, { showed: true }>;
+} {
+  const calls: ToastCall[] = [];
+  let notice: ToastNotice | undefined;
+  let next = 0;
+  const shown = () => calls.flatMap((call) => call.showed ? [call.options] : []);
+  const dismissed = () => calls.flatMap((call) => call.showed ? [] : [call]);
+  return {
+    port: {
+      show(options) {
+        const id = ++next;
+        calls.push({ showed: true, id, options });
+        notice = { ...options, id };
+        return id;
+      },
+      dismiss(id, options) {
+        calls.push({ showed: false, ...(id === undefined ? {} : { id }), ...(options?.keepPending ? { keepPending: true } : {}) });
+        if (id === undefined || notice?.id === id) notice = undefined;
+      },
+      get notice() { return notice; },
+    },
+    calls,
+    shown,
+    dismissed,
+    lastShown: () => calls.filter((call) => call.showed).at(-1) as Extract<ToastCall, { showed: true }>,
+  };
+}
+
 const host = { addController: () => {}, removeController: () => {}, requestUpdate: () => {}, updateComplete: Promise.resolve(true), querySelector: () => null };
 const session = (id: string, extra: Partial<SessionView> = {}) => ({ id, title: id, status: "idle", ...extra }) as SessionView;
 const group = (...sessions: SessionView[]) => ({ label: "ungrouped", sessions }) as unknown as SessionGroup;
 
 function controller(presented = "", worktreesShown = true) {
-  const calls = { received: [] as string[][], settled: 0, statuses: [] as string[], deleted: [] as string[][], reported: [] as string[] };
+  const calls = { received: [] as string[][], settled: 0, statuses: [] as string[], deleted: [] as string[][], reported: [] as string[], refreshes: 0 };
+  const toast = fakeToast();
   const sessions = new SessionsController(host, {
     presented: (id) => id === presented,
     listReceived: (ids) => calls.received.push([...ids]),
@@ -87,11 +131,12 @@ function controller(presented = "", worktreesShown = true) {
     statusesApplied: () => calls.statuses.push("snapshot"),
     statusApplied: ({ id }) => calls.statuses.push(id),
     reportError: (_error, message) => calls.reported.push(message),
-    refreshSessions: async () => {},
+    refreshSessions: async () => { calls.refreshes += 1; },
     sessionsDeleted: (ids) => calls.deleted.push([...ids]),
     worktreesShown: () => worktreesShown,
+    toast: toast.port,
   });
-  return { sessions, calls };
+  return { sessions, calls, toast };
 }
 
 test("one status stream keeps the registry current until it stops", async () => {
@@ -157,18 +202,18 @@ test("collapsed groups are remembered in the browser", () => {
   assert.deepEqual(JSON.parse(localStorage.getItem("hui.collapsed-groups") ?? ""), []);
 });
 
-test("a success toast clears after 6 s, while failures and progress stay", () => {
-  vi.useFakeTimers();
-  const { sessions } = controller();
+test("an action's outcome becomes one notice whose kind, level and message say what happened", () => {
+  const { sessions, toast } = controller();
   sessions.notify("Moved repo.");
-  vi.advanceTimersByTime(6_000);
-  assert.equal(sessions.actionToast, undefined);
-  sessions.notify("Could not move it.", true);
-  vi.advanceTimersByTime(6_000);
-  assert.deepEqual(sessions.actionToast, { message: "Could not move it.", failed: true });
   sessions.notify("Moving repo…");
-  vi.advanceTimersByTime(6_000);
-  assert.deepEqual(sessions.actionToast, { message: "Moving repo…", failed: false });
+  sessions.notify("Could not move it.", true);
+  assert.deepEqual(toast.shown(), [
+    { kind: "action", level: "success", message: "Moved repo." },
+    { kind: "action", level: "info", message: "Moving repo…" },
+    { kind: "action", level: "error", message: "Could not move it." },
+  ], "a success, a progress and a failure are one kind of notice at their own levels");
+  sessions.notify("");
+  assert.deepEqual(toast.calls.at(-1), { showed: false }, "an empty message dismisses the notice it replaced");
 });
 
 /** A page inside the phone shell: the bridge's plugins record what the web asks them, the shell's own activity signal
@@ -284,14 +329,70 @@ test("in a browser no status posts a notification", async () => {
   assert.equal(sessions.listed("a")?.status, "waiting", "the status still lands; only the notification is the shell's");
 });
 
-test("an archive toast dismisses itself after 15 s", () => {
-  vi.useFakeTimers();
-  const { sessions } = controller();
-  sessions.showArchived(session("a"));
-  vi.advanceTimersByTime(14_999);
-  assert.equal(sessions.archiveToast?.session.id, "a");
-  vi.advanceTimersByTime(1);
-  assert.equal(sessions.archiveToast, undefined);
+test("an archived session's notice offers its Restore, for 15 seconds, under the archive's own dismiss name", () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const [notice] = toast.shown();
+  assert.deepEqual(
+    { kind: notice?.kind, level: notice?.level, message: notice?.message, timeoutMs: notice?.timeoutMs, dismissLabel: notice?.dismissLabel },
+    { kind: "archive", level: "info", message: "Archived “Plan”.", timeoutMs: 15_000, dismissLabel: "Dismiss archive notification" },
+  );
+  assert.equal(notice?.action?.label, "Restore");
+  assert.equal(notice?.action?.onSelect, sessions.restoreArchivedSession, "the notice's own undo is the controller's");
+});
+
+test("the archive notice's Restore shows itself disabled in place, then dismisses the archive and reports the session back", async () => {
+  const { sessions, calls, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const restore = sessions.restoreArchivedSession();
+  assert.deepEqual(fake.renames.map(({ id, patch }) => [id, patch]), [["a", { archived: false }]]);
+  const restoring = toast.lastShown();
+  assert.deepEqual(
+    { message: restoring.options.message, level: restoring.options.level, label: restoring.options.action?.label, disabled: restoring.options.action?.disabled, timeoutMs: restoring.options.timeoutMs },
+    { message: "Archived “Plan”.", level: "info", label: "Restoring…", disabled: true, timeoutMs: undefined },
+    "the same notice, its undo disabled and no countdown to lose it to",
+  );
+
+  fake.renames[0]!.answer(session("a"));
+  await restore;
+  assert.deepEqual(toast.dismissed(), [{ showed: false, id: restoring.id, keepPending: true }], "only the archive it showed closes, so a waited notice comes after the report");
+  assert.deepEqual(toast.lastShown().options, { kind: "action", level: "success", message: "Session restored." });
+  assert.equal(calls.refreshes, 1, "the restored session is read back into the list");
+});
+
+test("a refused Restore keeps the error and an enabled Restore in its notice", async () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "Plan" }));
+  const restore = sessions.restoreArchivedSession();
+  fake.renames[0]!.answer(new Error("The registry is read-only right now."));
+  await restore;
+  const failed = toast.lastShown().options;
+  assert.deepEqual(
+    { level: failed.level, message: failed.message, timeoutMs: failed.timeoutMs, label: failed.action?.label, disabled: failed.action?.disabled, dismissLabel: failed.dismissLabel },
+    { level: "error", message: "The registry is read-only right now.", timeoutMs: undefined, label: "Restore", disabled: undefined, dismissLabel: "Dismiss archive notification" },
+  );
+  assert.deepEqual(toast.dismissed(), [], "a failure keeps its own notice up for the retry");
+  assert.equal(toast.lastShown().options.action?.onSelect, sessions.restoreArchivedSession, "the retry is the same undo");
+});
+
+test("a Restore that answers for a notice already replaced changes nothing", async () => {
+  const { sessions, toast } = controller();
+  sessions.showArchived(session("a", { title: "First" }));
+  const first = sessions.restoreArchivedSession();
+  // Another archive takes the notice while the first request is still in flight.
+  sessions.showArchived(session("b", { title: "Second" }));
+  const beforeSuccess = toast.calls.length;
+  fake.renames[0]!.answer(session("a"));
+  await first;
+  assert.equal(toast.calls.length, beforeSuccess, "a success for a session whose notice is gone reports nothing");
+
+  const second = sessions.restoreArchivedSession();
+  sessions.showArchived(session("c", { title: "Third" }));
+  const beforeFailure = toast.calls.length;
+  fake.renames[1]!.answer(new Error("Too late."));
+  await second;
+  assert.equal(toast.calls.length, beforeFailure, "and neither does its failure");
+  assert.equal(toast.lastShown().options.message, "Archived “Third”.");
 });
 
 test("the worktree inventory polls every 1.5 s while its facts are pending and the page shows, until stopped", async () => {
@@ -317,7 +418,7 @@ test("deleting selected sessions removes their trees and the worktrees only they
     { path: "/wt/only", branch: "only", sessions: [{ id: "parent" }, { id: "child" }] },
     { path: "/wt/shared", branch: "shared", sessions: [{ id: "parent" }, { id: "other" }] },
   ] } as unknown as WorktreeInventory;
-  const { sessions, calls } = controller();
+  const { sessions, calls, toast } = controller();
   sessions.receive(1, [group(session("parent"), child, session("other"))]);
   sessions.selectSessions(["parent", "other"], true);
   sessions.selectSessions(["other"], false);
@@ -329,7 +430,7 @@ test("deleting selected sessions removes their trees and the worktrees only they
   assert.deepEqual(fake.removed, [["/wt/only"]]);
   assert.equal(sessions.pageSelected.size, 0);
   assert.equal(sessions.deleting, false);
-  assert.deepEqual(sessions.actionToast, { message: "Deleted 1 session. Removed 1 worktree.", failed: false });
+  assert.deepEqual(toast.lastShown().options, { kind: "action", level: "success", message: "Deleted 1 session. Removed 1 worktree." });
 });
 
 test("an unreachable gateway lists the saved conversations instead of an error", async () => {
