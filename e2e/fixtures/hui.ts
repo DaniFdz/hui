@@ -4,7 +4,7 @@
  * requests a test holds, rejects, answers or delivers while dropping the answer, disposable chiefs and Git repositories, cleanup
  * of the backlog tasks a test created, searches of the gateway's state and secret directories, and every step whose
  * gesture or reading would differ per platform, kept in one table per target that the web fills: opening, reloading
- * and clearing the app, taps, holds, drags held mid-way, context menus, a message's actions (a hover reveals its
+ * and clearing the app, taps, holds (one kept open until a test lets go), drags held mid-way, context menus, a message's actions (a hover reveals its
  * footer), switches (a Web Awesome switch draws its track over its input, so the web taps the point), attachments,
  * sideways scrolling, downloads, the clipboard, the statuses a page shows and replaces within one render (a rich embed's
  * "Rendering diagram…"), the Work pane's launcher (the + menu writes each shortcut on its entry
@@ -201,6 +201,12 @@ export type Hui = {
   clipboardSpy(): Promise<void>;
   clipboardWrites(): Promise<string[]>;
   hold(target: Locator, until: Locator): Promise<void>;
+  /**
+   * Puts a pointer down on a target and keeps it there until `release()` lets go, so a test can act on the page (move the
+   * clock, press a key, read what a hold draws) while the control is held. `hold` is the same gesture for a control that
+   * shows its menu at once; this one is for a control whose hold lasts as long as the test needs it.
+   */
+  holdOpen(target: Locator): Promise<{ release(): Promise<void> }>;
   /**
    * Prompts a session for one tool call and holds it while it runs, so a test can read the row and the working indicator
    * in flight: the tool answers only when the returned `release` runs. `name` is any tool the fixture's disposable
@@ -1100,6 +1106,13 @@ function huiTest(offline: boolean) {
         await browser().evaluate(touch, { ...point, type: "pointerdown" });
         await expect(until).toBeVisible();
         await browser().evaluate(touch, { ...point, type: "pointerup" });
+      },
+      holdOpen: async (target) => {
+        const box = await target.boundingBox();
+        if (!box) throw new Error("holdOpen: the target is not on screen");
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        await browser().evaluate(touch, { ...point, type: "pointerdown" });
+        return { release: async () => { await browser().evaluate(touch, { ...point, type: "pointerup" }); } };
       },
       drag: async (target, onto, whileOver) => {
         const centre = async (locator: Locator) => {
