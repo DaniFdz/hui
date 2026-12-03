@@ -5,7 +5,7 @@
  * protocol, not the list of PI's providers, so the provider is "Automatic" (blank) or a PI provider id typed by the
  * operator, or `whisper-cpp`, which runs the command the page then asks for on the gateway machine.
  */
-import { LitElement, html, nothing, type PropertyValues } from "lit";
+import { LitElement, html, nothing } from "lit";
 import { getTranscriptionStatus, type TranscriptionStatus } from "../../api/transcriptions.ts";
 import { voiceLanguage, voiceLanguageName } from "../../lib/voice/languages.ts";
 import { DEFAULT_DICTATION_SETTINGS, type DictationSettings } from "../../lib/settings/settings.ts";
@@ -68,12 +68,6 @@ export class HuiDictationSettings extends LitElement {
     this.#request++;
   }
 
-  /** A saved provider or model changes what is available, so the page asks again once it changes. */
-  override willUpdate(changed: PropertyValues<this>) {
-    const before = changed.get("settings");
-    if (before && (before.provider !== this.settings.provider || before.model !== this.settings.model || before.command !== this.settings.command)) void this.#load();
-  }
-
   async #load() {
     const request = ++this.#request;
     try {
@@ -88,8 +82,10 @@ export class HuiDictationSettings extends LitElement {
     this.requestUpdate();
   }
 
+  /** A saved provider, model or command changes what is available, so the page asks again once the gateway has the
+   * change: a read made while the save is still on its way would answer for the old setting. */
   #set(next: Partial<DictationSettings>) {
-    void this.onChange({ ...this.settings, ...next });
+    void Promise.resolve(this.onChange({ ...this.settings, ...next })).then(() => this.#load());
   }
 
   #state() {
