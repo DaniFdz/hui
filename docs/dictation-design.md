@@ -1,9 +1,9 @@
 # Dictation: a microphone in the composer
 
-Plan only. Nothing in this note is built. Checked against `main` at `9eebc764`
+Designed, not built: nothing in this note exists yet. Checked against `main` at `9eebc764`
 on 2026-12-03.
 
-Part of [the Bot HQ parity plan](bot-hq-parity-plan.md).
+Part of [the Bot HQ parity notes](bot-hq-parity-notes.md).
 
 ## What the operator asked and why
 
@@ -112,7 +112,7 @@ a recording behind.
 - Hold the microphone: `pointerdown` asks for the microphone, records, and
   `pointerup` stops and transcribes. A press shorter than 300 ms is discarded,
   which is also what keeps a tap free for the live mode in
-  [live-voice-plan.md](live-voice-plan.md).
+  [live-voice-design.md](live-voice-design.md).
 - Escape, navigating away or a send while recording cancels and drops the audio.
 - While a GPT-Live call runs, the microphone is the call's
   (`src/controllers/voice-controller.ts:1-6`, one call, one platform); the
@@ -289,7 +289,7 @@ Only these are the operator's to make.
 
 1. **Gesture.** Hold to talk, or tap to start and stop? *Recommendation: hold to
    talk, because it needs no second control and it leaves tap free for the live
-   mode in [live-voice-plan.md](live-voice-plan.md).*
+   mode in [live-voice-design.md](live-voice-design.md).*
 2. **Local binary.** Provider only, or also `whisper.cpp` when it is installed?
    *Recommendation: both, provider first and local opt-in, since the local path
    is the only one that keeps audio on the machine.*

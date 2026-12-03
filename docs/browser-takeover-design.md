@@ -1,14 +1,14 @@
 # Browser takeover: what remains
 
-Plan only. Nothing in this note is built. Checked against `main` at `9eebc764`
+Designed, not built: nothing in this note exists yet. Checked against `main` at `9eebc764`
 on 2026-12-03.
 
-Part of [the Bot HQ parity plan](bot-hq-parity-plan.md).
+Part of [the Bot HQ parity notes](bot-hq-parity-notes.md).
 
 Takeover ships. This note exists because the Bot HQ comparison described a
 view-only browser pane that HUI no longer has, and because three gaps survive a
 close reading of what does ship. If the operator reads the gaps and decides none
-of them matter, this workstream is dropped and the plan's other three notes are
+of them matter, this workstream is dropped and the other three notes are
 unaffected.
 
 ## What the operator asked and why

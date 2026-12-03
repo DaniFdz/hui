@@ -1,15 +1,20 @@
-# Bot HQ parity: plan and four design notes
+# Bot HQ parity: four design notes
 
-Plan only. Nothing here is built, and no code is promised by opening this
+Designed, not built: nothing here exists yet, and no code is promised by opening this
 document. Every claim was checked against `main` at `9eebc764` on 2026-12-03
 (`git log --oneline -1 origin/main`).
 
 The four notes are
-[dictation](dictation-plan.md),
-[browser takeover](browser-takeover-plan.md),
-[desktop screen view](desktop-screen-view-plan.md) and
-[live voice](live-voice-plan.md). Each one proposes a `SPEC.md` decision and a
+[dictation](dictation-design.md),
+[browser takeover](browser-takeover-design.md),
+[desktop screen view](desktop-screen-view-design.md) and
+[live voice](live-voice-design.md). Each one proposes a `SPEC.md` decision and a
 `docs/api.md` delta as quoted text inside the note. Neither is applied here.
+
+They are design notes rather than a run plan, on purpose: a plan document is
+never committed (`AGENTS.md`, "Repository state rules and what enforces them",
+checked by `scripts/repository-docs.test.mjs`). What they carry is a contract
+awaiting approval, not a ledger of work in flight.
 
 ## What the operator asked
 
@@ -20,7 +25,7 @@ desktop inside HUI, and an ambient live-voice mode beside the text composer.
 The wanted shape of each is in its note. This document sequences them, states
 the rules they all obey, and lists what only the operator can decide.
 
-## A correction this plan records
+## A correction these notes record
 
 The comparison was written against a stale checkout (`e793aecc`, 1548 commits
 behind `main`). Two premises did not survive contact with `9eebc764`:
@@ -30,7 +35,7 @@ behind `main`). Two premises did not survive contact with `9eebc764`:
 | The browser pane is view-only; the only client message is `select`. | Takeover, hand back, pointer, wheel, key, paste and copy all ship. `BrowserViewControl` in `server/api/browser.ts` carries `takeover`, `pointer`, `wheel`, `key`, `insert`, `copy` and `continue`; `server/browser/transport.ts:7-11` says so in its header, `server/browser/manager.ts:899` hands the tab over, and `docs/api.md` §`WS /__hui/browser-stream` (line 5290) documents the whole contract. |
 | Nothing exists for a composer microphone. | Still true. `getUserMedia` appears only in `src/lib/voice/live-call-platform.ts:52`, inside calls. |
 
-So [the browser note](browser-takeover-plan.md) is not a build note. It is a
+So [the browser note](browser-takeover-design.md) is not a build note. It is a
 short list of what is provably still missing, and it may end with no work at
 all. The other three notes stand.
 
@@ -43,10 +48,10 @@ the takeover note would fix.
 
 | Note | Thesis in one line | Today | Slices |
 | --- | --- | --- | --- |
-| [Dictation](dictation-plan.md) | A microphone in the composer records, the gateway transcribes through a provider it already holds, and the text lands at the caret. | Nothing. No `MediaRecorder`, no transcription route. | 4 |
-| [Browser takeover](browser-takeover-plan.md) | Takeover already ships; what remains is a phone's way to scroll the page, a faster frame while the operator drives, and an IME guard. | Shipped and documented, with three measurable gaps. | 3 |
-| [Desktop screen view](desktop-screen-view-plan.md) | Read-only capture of the gateway host's screen, streamed into a Work-pane view over the browser pane's own ticket and socket pattern. | No capture of any kind anywhere: `screencapture`, `x11grab`, `gdigrab`, `ScreenCaptureKit` and `getDisplayMedia` are all absent. | 4 |
-| [Live voice](live-voice-plan.md) | Start a live session from the composer's mic, keep a compact strip with the bot's face and captions, mix typing with talking. | Calls exist and are full-duplex; they are bot-only, one at a time, behind a ChatGPT login, and reachable only from a bot's chat. | 3 |
+| [Dictation](dictation-design.md) | A microphone in the composer records, the gateway transcribes through a provider it already holds, and the text lands at the caret. | Nothing. No `MediaRecorder`, no transcription route. | 4 |
+| [Browser takeover](browser-takeover-design.md) | Takeover already ships; what remains is a phone's way to scroll the page, a faster frame while the operator drives, and an IME guard. | Shipped and documented, with three measurable gaps. | 3 |
+| [Desktop screen view](desktop-screen-view-design.md) | Read-only capture of the gateway host's screen, streamed into a Work-pane view over the browser pane's own ticket and socket pattern. | No capture of any kind anywhere: `screencapture`, `x11grab`, `gdigrab`, `ScreenCaptureKit` and `getDisplayMedia` are all absent. | 4 |
+| [Live voice](live-voice-design.md) | Start a live session from the composer's mic, keep a compact strip with the bot's face and captions, mix typing with talking. | Calls exist and are full-duplex; they are bot-only, one at a time, behind a ChatGPT login, and reachable only from a bot's chat. | 3 |
 
 ## Sequencing and why
 

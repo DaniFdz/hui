@@ -1,9 +1,9 @@
 # Desktop screen view: read-only capture in a Work pane
 
-Plan only. Nothing in this note is built. Checked against `main` at `9eebc764`
+Designed, not built: nothing in this note exists yet. Checked against `main` at `9eebc764`
 on 2026-12-03.
 
-Part of [the Bot HQ parity plan](bot-hq-parity-plan.md).
+Part of [the Bot HQ parity notes](bot-hq-parity-notes.md).
 
 ## What the operator asked and why
 
@@ -290,7 +290,7 @@ session whose commands run elsewhere, would be a lie with a screenshot attached.
 
 Closing that gap needs a new frame and control op on the worker protocol, the
 same work the browser live view needs for its own worker case
-([browser-takeover-plan.md](browser-takeover-plan.md), worker parity). Both
+([browser-takeover-design.md](browser-takeover-design.md), worker parity). Both
 should be one later note, not two.
 
 ## Permissions, privacy and Full Access

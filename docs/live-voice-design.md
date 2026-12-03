@@ -1,9 +1,9 @@
 # Live voice: an ambient live mode beside the composer
 
-Plan only. Nothing in this note is built. Checked against `main` at `9eebc764`
+Designed, not built: nothing in this note exists yet. Checked against `main` at `9eebc764`
 on 2026-12-03.
 
-Part of [the Bot HQ parity plan](bot-hq-parity-plan.md).
+Part of [the Bot HQ parity notes](bot-hq-parity-notes.md).
 
 ## What the operator asked and why
 
@@ -78,7 +78,7 @@ login. Sign in to ChatGPT again in Settings → Models." (`:262`). The model is
 ## Proposed design
 
 **The gesture.** One microphone in the composer: hold to dictate
-([dictation-plan.md](dictation-plan.md)), tap to go live. A tap is a second
+([dictation-design.md](dictation-design.md)), tap to go live. A tap is a second
 meaning only where a live session exists.
 
 **Slice 1: the composer starts the call, and the bar becomes a strip.**
@@ -252,7 +252,7 @@ Two shapes, both real work:
    a second delegation bridge. The part that carries over is everything except
    the transport.
 2. **A pipeline: transcribe, run a turn, speak.** HUI has the first step after
-   [dictation-plan.md](dictation-plan.md) lands, and the middle step already
+   [dictation-design.md](dictation-design.md) lands, and the middle step already
    exists. The last step does not exist at all: no `speechSynthesis`, no TTS
    provider, no audio-out path besides the call's remote stream. On top of that,
    barge-in would have to be built (voice activity plus cancelling playback
