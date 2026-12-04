@@ -14,6 +14,7 @@
 @import url("/fonts/lora.css");
 @import url("/fonts/space-grotesk.css");
 @import url("/fonts/symbols-nerd-font-mono.css");
+@import "./style-presets.css";
 
 /* custom-theme-import.ts uses a 16px glow in both modes (base light is 12px).
  * The ring itself is already mode-dependent in the original base stylesheet. */

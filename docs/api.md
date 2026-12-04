@@ -4914,7 +4914,7 @@ fields unchanged. Mapping and contrast adjustment happen when HUI applies the th
 
 Returns the normalized HUI `Settings` document, including `BrowserSettings`
 and `VscodeSettings`. Missing or malformed saved settings use the defaults. The
-document holds only what the gateway owns: it carries no theme, color mode,
+document holds only what the gateway owns: it carries no style, theme, color mode,
 accent, typeface, text size or chat preference, because those belong to the
 device that shows them (see [HUI-owned presentation state](#hui-owned-presentation-state)).
 
@@ -5079,7 +5079,7 @@ one `chat` object holding a tool's own mark and icon file per CLI or tool name
 (`toolMarks`, `toolIcons`; the icon files live in the gateway's config directory,
 so every device reads the same maps).
 
-Appearance is not there. A theme, color mode, accent, interface, chat-prose or
+Appearance is not there. A style, theme, color mode, accent, interface, chat-prose or
 terminal typeface, text size and the chat preferences (`messageWidth`,
 `sendShortcut`, `githubEmbeds`, `datadogEmbeds`) belong to
 the client that shows them, and are kept in that client's own storage under the
@@ -5097,6 +5097,15 @@ HUI's desktop app hands that seed to its page, which applies it only to a device
 that stored no appearance of its own and then marks it consumed; nothing is
 written when the look is only HUI's defaults. The seed is written on the
 gateway's machine, so a desktop app running elsewhere takes the file by hand.
+
+The style is `"hui"` (the default: today's look) or `"grok"`, and the page applies it as
+`data-style` on the document element. It changes type, geometry and label voice and
+no color. A record written before it existed has none, and a stored value this build
+does not know reads as `"hui"`, so the key and the version are unchanged. Choosing
+`"grok"` also writes the interface and chat-prose typefaces it pairs (`space-grotesk`
+and `geist`) into the same record, and leaving it for `"hui"` returns a typeface to
+HUI's default (`instrument-sans`) only if it still holds that value. A settings file
+never carries a style: the look `hui doctor` exports names none.
 
 These values affect HUI only. They never change PI configuration, provider
 identity, runtime permissions or transcripts.

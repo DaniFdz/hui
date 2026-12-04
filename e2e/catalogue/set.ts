@@ -1001,6 +1001,17 @@ const cases: UseCase[] = [
   },
   {
     id: "SET-104",
+    title: "Choose a style",
+    behaviour:
+      "Settings → Appearance opens on a Style section whose one row is a picker named “Style: HUI”, offering “HUI” — today's look, and the default — and “Grok”. Choosing “Grok” changes the corners (the Typography preview's 10px become 7px, and a group's corners draw smaller), the display and label type (the page title takes a lighter display weight and the section headings the mono face) and the two fonts, which then read “Interface font: Space Grotesk” and “Chat prose font: Geist” — and no color: the page title, a group's surface and the preview's caption keep the colors the theme and accent gave them. The choice is this device's, kept in its own storage and never in the gateway's settings, so the picker reads “Style: Grok” again after a reload; choosing “HUI” again restores today's corners and hands both fonts back to Instrument Sans, and the picker keeps reading “Style: HUI” after a reload. A stored style this build doesn't know reads as “Style: HUI”.",
+    spec: ["SPEC.md#appearance-belongs-to-the-device-that-shows-it-2026-11-16", "docs/api.md#hui-owned-presentation-state"],
+    surfaces: ["appearance:style"],
+    journeys: ["shell-navigation", "visual-parity-2026-09-24"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "SET-105",
     title: "Choose how dictation transcribes",
     behaviour:
       "Settings → Tools → Dictation says whether the microphone can transcribe now: “Dictation is available through the openai-compatible protocol, with the whisper-1 model.” when a provider PI already holds can, otherwise the gateway's own sentence saying why not. Its “Provider” field is blank for Automatic or takes a PI provider id, “Model” is blank for whisper-1, and “Language” is a picker that opens on “Detect automatically” and lists Whisper's languages by name (“Spanish”). Each choice is saved by the gateway and is still there after a reload. The group says the recording goes to that provider and its own retention applies, Typing “whisper-cpp” as the provider adds a “Command” field for the program the gateway runs with the recording as its stdin; the state line then says why it cannot run, such as that the command is not set or not found on the gateway machine, and the command is saved like the other choices.",

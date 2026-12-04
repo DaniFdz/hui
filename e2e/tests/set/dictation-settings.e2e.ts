@@ -1,9 +1,9 @@
-/** Settings → Tools → Dictation says whether dictation can transcribe, and keeps the model and language chosen (SET-104). */
+/** Settings → Tools → Dictation says whether dictation can transcribe, and keeps the model and language chosen (SET-105). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import type { Settings } from "../../../src/api/schema/settings.ts";
 
-test("Dictation settings show the available provider and keep the chosen model and language after a reload", { tags: ["SET-104"] }, async ({ screen, hui }) => {
+test("Dictation settings show the available provider and keep the chosen model and language after a reload", { tags: ["SET-105"] }, async ({ screen, hui }) => {
   const page = screen.getByTestId("settings-page");
   const model = page.getByLabel("Dictation model", { exact: true });
   const language = (name: string) => hui.picker(page, `Dictation language: ${name}`);

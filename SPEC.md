@@ -898,8 +898,8 @@ gateway…** opens that same dialog in place.
 ### Appearance belongs to the device that shows it (2026-11-16)
 
 Every control on the Appearance page is kept by the client, not the gateway: the
-theme, the color mode, the accent, the interface, chat-prose and terminal fonts,
-the text size and the chat preferences (message width,
+style, the theme, the color mode, the accent, the interface, chat-prose and
+terminal fonts, the text size and the chat preferences (message width,
 the send shortcut and the two link-preview switches). They live under one
 versioned `localStorage` key on the web and in the desktop app's page, which is
 the same store, and a phone's WebView keeps its own per app install, so a phone
@@ -909,6 +909,18 @@ once. The desktop app's native window chrome follows the mode this device chose:
 the page reports it and the shell keeps the last one in its own `userData`,
 because the window's background is painted before the page loads. Nothing asks
 the gateway what appearance to use.
+
+The **style** is the page's first choice: HUI, today's look and the default, or
+Grok, a proof of concept. A style changes type, geometry and label voice and
+never a color, so the palette, surfaces, accent and theme stay as the device set
+them. It is device-only like the rest: a stored record without one, or with a
+style this build does not know, reads as HUI, and the key and version are
+unchanged. Choosing Grok also writes the two font settings it pairs, Space
+Grotesk for the interface and Geist for chat prose, because the typefaces are
+inline properties no stylesheet can set; leaving Grok for HUI hands a font back
+to HUI's default only if it still holds Grok's value, so a face chosen since
+stays, and a face chosen before Grok is not remembered. A settings file never carries a
+style, so the look `hui doctor` exports names none.
 
 The reason is the same one that keeps Text size off the iPhone: one gateway
 serves many screens and people, and a preference about how a screen looks is the
