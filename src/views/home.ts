@@ -1463,7 +1463,7 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
               ${tools.length ? renderToolMarks(tools, { marks: props.chatPreferences.toolMarks, icons: props.chatPreferences.toolIcons }) : nothing}
               ${chips.length ? html`<span class="chat-activity-trail__chips" @click=${(event: Event) => event.stopPropagation()}>${chips}</span>` : nothing}
             </summary>
-            ${open ? html`<div class="chat-activity-group__body" tabindex="0" ${ref(scrollTrailToEnd)}>${renderActivityTrailItems(props, row.items, expansionId)}</div>` : nothing}
+            ${open ? html`<div class="chat-activity-group__body" role="group" aria-label="Activity trail" tabindex="0" ${ref(scrollTrailToEnd)}>${renderActivityTrailItems(props, row.items, expansionId)}</div>` : nothing}
           </details>
           ${browserPreview?.index === rowIndex ? renderBrowserPreview(props, browserPreview) : nothing}
         </div>

@@ -996,7 +996,7 @@ test("one activity disclosure holds a stretch, closed until the user asks to ins
   assert.match(folded, /font-size: inherit;/u, "folded reasoning reads at the body's scale");
   assert.doesNotMatch(folded, /font:/u, "and never shadows the font its own rule sets");
   // A closed trail is its summary alone; every item waits for the open.
-  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body" tabindex="0" \$\{ref\(scrollTrailToEnd\)\}>\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
+  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body" role="group" aria-label="Activity trail" tabindex="0" \$\{ref\(scrollTrailToEnd\)\}>\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
   // The summary is the one place the chips are drawn, and only the trail's own body runs the tool card.
   assert.match(source, /<span class="chat-activity-trail__chips" @click=\$\{\(event: Event\) => event\.stopPropagation\(\)\}>\$\{chips\}<\/span>/);
   assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body"[^>]*>[\s\S]*?renderActivityTrailItems/u);
