@@ -5,13 +5,17 @@
  * `name="prompt"` on New Session, `data-testid="composer-markdown"`), with auto-grow and scroll fades from
  * `textarea.ts`. Markdown stays raw editable text while typing so the operator can never be trapped inside a block,
  * while sent prompts render as Markdown in the transcript. Plain Enter inside an unclosed fenced code block inserts a
- * newline instead of sending half-written code; `Shift+Enter` always inserts a newline; `Mod+Enter` always sends or
- * queues; and `Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, `Mod+K`, paste-URL-on-selection, and list/fence `Tab` work as
- * plain Markdown edits with native browser undo.
+ * newline instead of sending half-written code; inside a list it continues the list and on an empty item it ends it;
+ * Shift+Enter adds a line inside a list item or a quote, and on a block's empty last line it leaves the fence or the
+ * quote. `Mod+Enter` always sends or queues. `Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, `Mod+K`,
+ * paste-URL-on-selection, and list/fence `Tab` work as plain Markdown edits with native browser undo.
  */
 import type { PromptMode } from "../../api/sessions.ts";
 import { APPLE_PLATFORM } from "../shortcut-binding.ts";
 import {
+  continueBlockOnShiftEnter,
+  continueListOnEnter,
+  exitBlockOnShiftEnter,
   indentMarkdownLines,
   isHttpUrl,
   isInsideOpenCodeFence,
@@ -322,6 +326,44 @@ class MarkdownTextareaEditor implements ComposerEditor {
 
     if (event.key !== "Enter" || event.altKey) return;
 
+    if (event.key !== "Enter" || event.altKey) return;
+
+    const submits = event.metaKey || event.ctrlKey;
+    const activeOffset = el.selectionDirection === "backward" ? start : end;
+    const collapsed = start === end;
+
+    // Shift+Enter on a block's empty last line leaves it, the way a rich composer's block escape does.
+    if (event.shiftKey && !submits && collapsed) {
+      const exit = exitBlockOnShiftEnter(el.value, start);
+      if (exit) {
+        event.preventDefault();
+        this.#applyEdit(exit);
+        return;
+      }
+    }
+
+    // Unfinished fenced code: Enter and Shift+Enter are content, never a send.
+    if (!submits && isInsideOpenCodeFence(el.value, activeOffset)) return;
+
+    if (event.shiftKey && !submits && collapsed) {
+      const continuation = continueBlockOnShiftEnter(el.value, start);
+      if (continuation) {
+        event.preventDefault();
+        this.#applyEdit(continuation);
+        return;
+      }
+    }
+
+    // Enter on a list item continues the list; on an item holding no text it ends the list.
+    if (!event.shiftKey && !submits && collapsed) {
+      const next = continueListOnEnter(el.value, start);
+      if (next) {
+        event.preventDefault();
+        this.#applyEdit(next);
+        return;
+      }
+    }
+
     const mode = composerEnterMode({
       streaming: this.#options.streaming,
       shiftKey: event.shiftKey,
@@ -332,13 +374,6 @@ class MarkdownTextareaEditor implements ComposerEditor {
       sendShortcut: this.#options.sendShortcut,
     });
     if (!mode || mode === "newline") return;
-
-    // Plain Enter inside an unclosed ``` code fence adds a newline instead of sending unfinished code;
-    // Mod+Enter still sends/queues unconditionally.
-    const activeOffset = el.selectionDirection === "backward" ? start : end;
-    if (!event.metaKey && !event.ctrlKey && isInsideOpenCodeFence(el.value, activeOffset)) {
-      return;
-    }
 
     event.preventDefault();
     this.#options.onSubmit(mode);

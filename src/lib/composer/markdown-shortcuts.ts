@@ -1,14 +1,16 @@
 /**
  * Pure plain-Markdown helpers for the ChatGPT-style composer textarea: detecting an unclosed fenced code block
- * (including inside quotes and lists) so plain Enter inserts a newline instead of sending unfinished code,
- * wrapping/unwrapping Markdown syntax on formatting chords (`Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, `Mod+K`),
- * paste-URL-onto-selection, and list/fence Tab indent.
+ * (including inside quotes and lists) so plain Enter inserts a newline instead of sending unfinished code; entering and
+ * leaving lists, quotes and fences with Enter and Shift+Enter; wrapping/unwrapping Markdown syntax on formatting chords
+ * (`Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, `Mod+K`); paste-URL-onto-selection; and list/fence Tab indent.
  */
 
 const HTTP_URL_RE = /^https?:\/\/[^\s<>]+$/iu;
 const BLOCK_CONTAINER_PREFIX_RE = /^(?:[ ]*(?:> ?|[-*+] |\d+[.)] ))*[ ]*/u;
 const FENCE_OPEN_RE = /^(`{3,}|~{3,})([^\n]*)$/u;
 const LIST_LINE_RE = /^[ ]*(?:[-*+]|\d+[.)])\s/u;
+const LIST_ITEM_RE = /^(\s*)([-*+]|(\d+)([.)]))(\s+)(.*)$/u;
+const QUOTE_LINE_RE = /^(\s*(?:> ?)+)(.*)$/u;
 
 export function isHttpUrl(value: string): boolean {
   const trimmed = value.trim();
@@ -21,38 +23,124 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
+/** The line `offset` sits on: its bounds, and its text without the trailing newline. */
+function lineBounds(text: string, offset: number): { start: number; end: number; line: string } {
+  const at = Math.max(0, Math.min(offset, text.length));
+  const start = at === 0 ? 0 : text.lastIndexOf("\n", at - 1) + 1;
+  const breakIndex = text.indexOf("\n", at);
+  const end = breakIndex === -1 ? text.length : breakIndex;
+  return { start, end, line: text.slice(start, end) };
+}
+
+/** The container markers a line carries before its content (`> `, `- `, `  `), as Markdown nests them. */
+function containerPrefixOf(line: string): string {
+  return BLOCK_CONTAINER_PREFIX_RE.exec(line)?.[0] ?? "";
+}
+
+/** An unclosed fence the caret sits in: its character, its opening run's length, and the markers of the line it opened on. */
+export type OpenFence = { char: "`" | "~"; length: number };
+
+/**
+ * The fence still open at `caret`, if any: top-level, quoted, or list-nested. Its opening markers are matched by a
+ * closing run of the same character and at least the same length.
+ */
+export function openFenceAt(text: string, caret: number): OpenFence | undefined {
+  const prefix = text.slice(0, Math.max(0, Math.min(caret, text.length)));
+  let fence: OpenFence | undefined;
+  for (const rawLine of prefix.split("\n")) {
+    const line = rawLine.slice(containerPrefixOf(rawLine).length);
+    if (!fence) {
+      const open = FENCE_OPEN_RE.exec(line);
+      if (!open) continue;
+      const marker = open[1]!;
+      // Backtick fences cannot contain backticks in their info string (CommonMark 4.5).
+      if (marker[0] === "`" && (open[2] ?? "").includes("`")) continue;
+      fence = { char: marker[0] as "`" | "~", length: marker.length };
+    } else {
+      const closeRe = fence.char === "`" ? /^(`{3,})[ \t]*$/u : /^(~{3,})[ \t]*$/u;
+      const close = closeRe.exec(line);
+      if (close && close[1]!.length >= fence.length) fence = undefined;
+    }
+  }
+  return fence;
+}
+
 /**
  * Whether `caret` sits inside an unclosed Markdown code fence (including top-level, quoted, or list-nested fences, and
  * at the end of the opening fence line itself such as ```` ```ts| ````). Plain Enter inside an open fence inserts a
  * newline instead of sending half-written code; closing the fence restores normal Enter-to-send.
  */
 export function isInsideOpenCodeFence(text: string, caret: number): boolean {
-  const prefix = text.slice(0, Math.max(0, Math.min(caret, text.length)));
-  const lines = prefix.split("\n");
-  let fenceChar: "`" | "~" | null = null;
-  let fenceLen = 0;
+  return openFenceAt(text, caret) !== undefined;
+}
 
-  for (const rawLine of lines) {
-    const line = rawLine.replace(BLOCK_CONTAINER_PREFIX_RE, "");
-    if (fenceChar === null) {
-      const open = FENCE_OPEN_RE.exec(line);
-      if (!open) continue;
-      const marker = open[1]!;
-      const info = open[2] ?? "";
-      // Backtick fences cannot contain backticks in their info string (CommonMark 4.5).
-      if (marker[0] === "`" && info.includes("`")) continue;
-      fenceChar = marker[0] as "`" | "~";
-      fenceLen = marker.length;
-    } else {
-      const closeRe = fenceChar === "`" ? /^(`{3,})[ \t]*$/u : /^(~{3,})[ \t]*$/u;
-      const close = closeRe.exec(line);
-      if (close && close[1]!.length >= fenceLen) {
-        fenceChar = null;
-        fenceLen = 0;
-      }
-    }
+/**
+ * Shift+Enter on a block's empty last line leaves that block, the way a rich editor's block escape does: an open fence
+ * gets its closing run on that line and the caret steps into a new paragraph below it, and an empty quote line loses its
+ * `>` markers. `undefined` everywhere else, so Shift+Enter stays a plain line break.
+ */
+export function exitBlockOnShiftEnter(text: string, caret: number): TextEdit | undefined {
+  const { start, end, line } = lineBounds(text, caret);
+  if (caret !== end) return undefined;
+  const containerPrefix = containerPrefixOf(line);
+  const content = line.slice(containerPrefix.length);
+  const fence = openFenceAt(text, caret);
+  const lineEnd = end < text.length ? end + 1 : end;
+
+  if (fence) {
+    // The fence's own opening line carries markers, so only an empty line inside it is the way out.
+    if (content.trim() !== "") return undefined;
+    const closing = `${containerPrefix}${fence.char.repeat(fence.length)}`;
+    const caretAt = start + closing.length + 1;
+    return { text: text.slice(0, start) + closing + "\n" + text.slice(lineEnd), start: caretAt, end: caretAt };
   }
-  return fenceChar !== null;
+
+  // An empty quote line (`>` or `> `) stops being a quote line, which ends the quote there.
+  if (!/^\s*(?:>\s?)+$/u.test(line)) return undefined;
+  return { text: text.slice(0, start) + text.slice(lineEnd), start, end: start };
+}
+
+/**
+ * Enter on a list item continues the list: the next item carries the same marker, with an ordered item's number one
+ * higher. Enter on an item that holds no text drops its marker instead, which ends the list. `undefined` elsewhere.
+ */
+export function continueListOnEnter(text: string, caret: number): TextEdit | undefined {
+  const { start, end, line } = lineBounds(text, caret);
+  if (caret !== end) return undefined;
+  const match = LIST_ITEM_RE.exec(line);
+  if (!match) return undefined;
+  const indent = match[1] ?? "";
+  const marker = match[2] ?? "-";
+  const number = match[3];
+  const delimiter = match[4] ?? ".";
+  const content = match[6] ?? "";
+  if (content.trim() === "") {
+    return { text: text.slice(0, start) + text.slice(end), start, end: start };
+  }
+  const next = number ? `${Number(number) + 1}${delimiter}` : marker;
+  const insert = `\n${indent}${next} `;
+  const caretAt = caret + insert.length;
+  return { text: text.slice(0, caret) + insert + text.slice(caret), start: caretAt, end: caretAt };
+}
+
+/**
+ * Shift+Enter inside a list item or a quote adds a line that stays in it: a list item's continuation is indented to its
+ * content column, and a quote's carries its `>` markers. `undefined` elsewhere, and on the empty lines the exit owns.
+ */
+export function continueBlockOnShiftEnter(text: string, caret: number): TextEdit | undefined {
+  const { end, line } = lineBounds(text, caret);
+  if (caret !== end) return undefined;
+  const item = LIST_ITEM_RE.exec(line);
+  if (item) {
+    const indent = `${item[1] ?? ""}${" ".repeat((item[2] ?? "-").length + 1)}`;
+    const caretAt = caret + 1 + indent.length;
+    return { text: `${text.slice(0, caret)}\n${indent}${text.slice(caret)}`, start: caretAt, end: caretAt };
+  }
+  const quote = QUOTE_LINE_RE.exec(line);
+  if (!quote || (quote[2] ?? "").trim() === "") return undefined;
+  const prefix = quote[1] ?? "> ";
+  const caretAt = caret + 1 + prefix.length;
+  return { text: `${text.slice(0, caret)}\n${prefix}${text.slice(caret)}`, start: caretAt, end: caretAt };
 }
 
 export type TextEdit = {

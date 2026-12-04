@@ -1931,10 +1931,15 @@ prompt renders as Markdown in the transcript. Prompts HUI writes for routines an
 triggers stay plain text.
 
 Enter sends (or steers while running) on a keyboard with the default Enter preference,
-except when the caret sits inside an unclosed fenced code block (```` ``` ```` or
-`~~~`), where plain Enter inserts a newline instead of sending unfinished code; once
-the closing fence line is typed, plain Enter sends again. Shift+Enter always inserts a
-newline, Cmd/Ctrl+Enter always sends or queues from anywhere, and touch devices or the
+except inside a Markdown block. In an unclosed fenced code block (```` ``` ```` or
+`~~~`, quoted or list-nested included) Enter inserts a newline instead of sending
+unfinished code, and once the closing fence line is typed, Enter sends again. On a list
+item Enter continues the list with the same marker, and an ordered item's number is one
+higher; on an item holding no text Enter drops the marker and ends the list. Shift+Enter
+adds a line inside the fence, the list item or the quote, and on a block's empty last line
+it leaves that block the way a rich editor's escape does: the fence is closed on that line
+with the caret in a new paragraph below it, and an empty quote line loses its `>` markers.
+Cmd/Ctrl+Enter always sends or queues from anywhere, and touch devices or the
 modifier-Enter preference keep plain Enter as a newline. Cmd/Ctrl+B, I, E, Shift+X and
 K wrap or unwrap the selection with Markdown syntax (`**`, `*`, `` ` ``, `~~`, `[](url)`),
 pasting an HTTP(S) URL over selected text creates `[text](url)`, and Tab / Shift+Tab

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
+  continueBlockOnShiftEnter,
+  continueListOnEnter,
+  exitBlockOnShiftEnter,
   indentMarkdownLines,
   isHttpUrl,
   isInsideOpenCodeFence,
@@ -23,8 +26,7 @@ test("isInsideOpenCodeFence tracks top-level, quoted and list-nested fences accu
   // Caret before the fence is not inside it.
   assert.equal(isInsideOpenCodeFence("before\n```ts\ncode", 6), false);
   // Nested fences inside quotes and lists open and close accurately.
-  assert.equal(isInsideOpenCodeFence("> ```js\n> foo()", 15), true);
-  assert.equal(isInsideOpenCodeFence("> ```js\n> foo()\n> ```", 21), false);
+  assert.equal(isInsideOpenCodeFence("> ```js\n> foo()", 15), true);  assert.equal(isInsideOpenCodeFence("> ```js\n> foo()\n> ```", 21), false);
   assert.equal(isInsideOpenCodeFence("- ```\n  x", 9), true);
   assert.equal(isInsideOpenCodeFence("- ```\n  x\n  ```", 15), false);
   assert.equal(isInsideOpenCodeFence("- item\n\n    ```js\n    foo()", 27), true);
@@ -80,6 +82,67 @@ test("wrapSelectionAsLink handles paste-URL, Mod+K, parenthesized destinations a
     wrapSelectionAsLink("read ", 5, 5),
     { text: "read []()", start: 6, end: 6 },
   );
+});
+
+test("Shift+Enter on a block's empty last line closes the fence or leaves the quote", () => {
+  // Inside a fence, an empty last line closes it and steps into a paragraph below.
+  const fence = "```ts\nconst a = 1;\n";
+  assert.deepEqual(exitBlockOnShiftEnter(fence, fence.length), {
+    text: "```ts\nconst a = 1;\n```\n",
+    start: 23,
+    end: 23,
+  });
+  // The opening fence line is content, so Shift+Enter there is still a newline.
+  assert.equal(exitBlockOnShiftEnter("```ts", 5), undefined);
+  assert.equal(exitBlockOnShiftEnter("```ts\nconst a = 1;", 18), undefined);
+  // A quoted fence closes with its own `> ` prefix and leaves the quote too.
+  const quoted = "> ```js\n> f()\n> ";
+  assert.deepEqual(exitBlockOnShiftEnter(quoted, quoted.length), {
+    text: "> ```js\n> f()\n> ```\n",
+    start: 20,
+    end: 20,
+  });
+  // An empty quote line loses its markers and ends the quote.
+  const quote = "> hello\n> ";
+  assert.deepEqual(exitBlockOnShiftEnter(quote, quote.length), { text: "> hello\n", start: 8, end: 8 });
+  // A quote line holding text is a line break, not an exit.
+  assert.equal(exitBlockOnShiftEnter("> hello", 7), undefined);
+  // Prose is never a block to leave.
+  assert.equal(exitBlockOnShiftEnter("plain", 5), undefined);
+});
+
+test("Enter continues a list, numbers it, and ends it on an empty item", () => {
+  assert.deepEqual(continueListOnEnter("- item", 6), {
+    text: "- item\n- ", start: 9, end: 9,
+  });
+  assert.deepEqual(continueListOnEnter("1. first", 8), {
+    text: "1. first\n2. ", start: 12, end: 12,
+  });
+  assert.deepEqual(continueListOnEnter("  * nested", 10), {
+    text: "  * nested\n  * ", start: 15, end: 15,
+  });
+  assert.deepEqual(continueListOnEnter("9) nine", 7), {
+    text: "9) nine\n10) ", start: 12, end: 12,
+  });
+  // An item holding no text loses its marker, which ends the list.
+  assert.deepEqual(continueListOnEnter("- done\n- ", 9), { text: "- done\n", start: 7, end: 7 });
+  assert.equal(continueListOnEnter("prose", 5), undefined);
+  assert.equal(continueListOnEnter("a * b", 5), undefined);
+});
+
+test("Shift+Enter inside a list or a quote keeps the line in it", () => {
+  assert.deepEqual(continueBlockOnShiftEnter("- item", 6), {
+    text: "- item\n  ", start: 9, end: 9,
+  });
+  assert.deepEqual(continueBlockOnShiftEnter("1. item", 7), {
+    text: "1. item\n   ", start: 11, end: 11,
+  });
+  assert.deepEqual(continueBlockOnShiftEnter("> hello", 7), {
+    text: "> hello\n> ", start: 10, end: 10,
+  });
+  // The exit owns the empty lines, and prose keeps the plain line break.
+  assert.equal(continueBlockOnShiftEnter("", 0), undefined);
+  assert.equal(continueBlockOnShiftEnter("plain", 5), undefined);
 });
 
 test("indentMarkdownLines respects leading newline, exclusive selection end, lists and open fences", () => {

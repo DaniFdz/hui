@@ -84,3 +84,58 @@ test("Markdown wrap shortcuts, paste-URL-on-selection, list Tab indent and undo 
   await message.press("Tab");
   await expect(message).not.toBeFocused();
 });
+
+test("Shift+Enter leaves a fence or a quote, and Enter continues and ends a list", { tags: ["CHAT-091", "CHAT-092"] }, async ({ screen, hui }) => {
+  const message = screen.getByLabel("Message");
+  const transcript = screen.getByTestId("transcript", { visible: true });
+  const idle = screen.getByLabel("Session status: Idle");
+
+  const session = await hui.createSession({ title: "Markdown blocks" });
+  await hui.open(`/sessions/${session.id}`);
+  await expect(idle).toBeVisible();
+
+  // Inside a fence, Enter is a line and never a send; Shift+Enter on the empty last line closes the fence below the code.
+  await message.pressSequentially("```");
+  await message.press("Enter");
+  await message.pressSequentially("code");
+  await message.press("Enter");
+  await expect(message).toHaveValue("```\ncode\n");
+  await message.press("Shift+Enter");
+  await expect(message).toHaveValue("```\ncode\n```\n");
+  await message.pressSequentially("after the block");
+  await expect(message).toHaveValue("```\ncode\n```\nafter the block");
+
+  // Shift+Enter continues a quote with its own marker, and on the empty quoted line it leaves the quote.
+  await message.fill("> quoted");
+  await message.press("Shift+Enter");
+  await expect(message).toHaveValue("> quoted\n> ");
+  await message.press("Shift+Enter");
+  await expect(message).toHaveValue("> quoted\n");
+  await message.pressSequentially("plain words");
+  await expect(message).toHaveValue("> quoted\nplain words");
+
+  // Enter continues a bullet list, keeps an ordered list's numbering, and ends the list on an empty item.
+  await message.fill("- one");
+  await message.press("Enter");
+  await expect(message).toHaveValue("- one\n- ");
+  await message.pressSequentially("two");
+  await message.press("Enter");
+  await expect(message).toHaveValue("- one\n- two\n- ");
+  await message.press("Enter");
+  await expect(message).toHaveValue("- one\n- two\n");
+  await message.pressSequentially("outside the list");
+  await expect(message).toHaveValue("- one\n- two\noutside the list");
+
+  await message.fill("1. first");
+  await message.press("Enter");
+  await expect(message).toHaveValue("1. first\n2. ");
+
+  // The whole draft, block markers and all, is one send: it renders as a fence, a quote and lists in the transcript.
+  await message.fill("- one\n- two\n\n> quoted");
+  await message.press("Enter");
+  await expect(transcript.getByText("one")).toBeVisible();
+  await expect(transcript.getByText("quoted")).toBeVisible();
+  await expect(transcript.getByText("Fixture response.")).toBeVisible();
+  await expect(message).toHaveValue("");
+  await expect(idle).toBeVisible();
+});
