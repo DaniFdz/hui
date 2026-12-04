@@ -991,6 +991,10 @@ test("one activity disclosure holds a stretch, closed until the user asks to ins
   assert.match(trailBody ?? "", /overscroll-behavior: contain;/u, "the body keeps its own scroll, never the transcript's");
   assert.match(trailBody ?? "", /font-size: calc\(var\(--control-ui-text-sm\) \+ 2px\);/u, "the body carries the call rows' scale");
   assert.doesNotMatch(trailBody ?? "", /max-height/u, "the body keeps the cap it already had");
+  // Folded reasoning takes that scale and its quieter colour, and keeps the reading face its own rule gives it.
+  const folded = styles.match(/\.chat-activity-group__body \.chat-activity-message \{([^}]*)\}/u)?.[1] ?? "";
+  assert.match(folded, /font-size: inherit;/u, "folded reasoning reads at the body's scale");
+  assert.doesNotMatch(folded, /font:/u, "and never shadows the font its own rule sets");
   // A closed trail is its summary alone; every item waits for the open.
   assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body" tabindex="0" \$\{ref\(scrollTrailToEnd\)\}>\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
   // The summary is the one place the chips are drawn, and only the trail's own body runs the tool card.

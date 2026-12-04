@@ -2032,8 +2032,11 @@ so reasoning and calls read as one list rather than two type sizes. */
   outline-offset: -2px;
 }
 
+/* Folded reasoning keeps the reading face its own rule gives it (`--font-chat`) and takes only the trail's scale and
+   its quieter colour: the one body declares the size, never a second family. */
 .chat-activity-group__body .chat-activity-message {
-  font: inherit;
+  font-size: inherit;
+  line-height: inherit;
   color: color-mix(in srgb, var(--text) 88%, transparent);
 }
 
