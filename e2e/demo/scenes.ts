@@ -815,17 +815,21 @@ export const scenes: Scene[] = [
       await d.type("Tidy the orders export, check the tests and open the pull request");
       await d.press("Enter");
       // While the turn runs the summary is a clock: two readings seconds apart, a second further on in each reading.
-      // The summary mounts while the turn is still thinking — when its label reads `Thinking…` — so the clock is what the
-      // wait looks for, never the element: the label is read only once it counts.
-      await d.waitFor({ css: label, contains: "Working for" }, 60_000);
-      const live = await textOf(d, label);
-      if (!/^Working for \d+s/u.test(live)) throw new Error(`The running turn's trail is not counting: ${JSON.stringify(live)}`);
+      // The summary mounts while the turn is still thinking — when its label reads `Thinking…` — so the label is waited
+      // for first and then its clock, which is what both readings below prove.
+      await d.waitFor({ css: label }, 60_000);
+      let live = await textOf(d, label);
+      for (let waited = 0; !/ · \d+s(?: ·|$)/u.test(live); waited += 100) {
+        if (waited > 60_000) throw new Error(`The running turn's trail never showed its clock: ${JSON.stringify(live)}.`);
+        await new Promise((done) => setTimeout(done, 100));
+        live = await textOf(d, label);
+      }
       await d.zoom(trail, 1.35);
       await cameraRested(d);
       await d.pause(2_000);
       const later = await textOf(d, label);
-      // A settled `Worked for …` is not the clock moving: the second reading must still be the live count.
-      if (!/^Working for \d+s/u.test(later)) throw new Error(`The trail stopped counting while the turn runs: ${JSON.stringify(later)}`);
+      // A settled `Worked for …` is not the clock moving: the second reading must still count, and read further on.
+      if (!/ · \d+s(?: ·|$)/u.test(later)) throw new Error(`The trail stopped counting while the turn runs: ${JSON.stringify(later)}`);
       if (later === live) throw new Error(`The live trail's clock never moved on from ${JSON.stringify(live)}.`);
       await d.caption("A clock while it runs");
       await d.pause(3_000);
