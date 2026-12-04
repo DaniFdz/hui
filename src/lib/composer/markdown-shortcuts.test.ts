@@ -7,7 +7,6 @@ import {
   indentMarkdownLines,
   isHttpUrl,
   isInsideOpenCodeFence,
-  toggleMarkdownWrap,
   wrapSelectionAsLink,
 } from "./markdown-shortcuts.ts";
 
@@ -31,31 +30,6 @@ test("isInsideOpenCodeFence tracks top-level, quoted and list-nested fences accu
   assert.equal(isInsideOpenCodeFence("- ```\n  x\n  ```", 15), false);
   assert.equal(isInsideOpenCodeFence("- item\n\n    ```js\n    foo()", 27), true);
   assert.equal(isInsideOpenCodeFence("- item\n\n    ```js\n    foo()\n    ```", 35), false);
-});
-
-test("toggleMarkdownWrap wraps, unwraps, preserves bold when italicizing, trims edge spaces and widens backticks", () => {
-  const bolded = toggleMarkdownWrap("hello world", 6, 11, "**");
-  assert.deepEqual(bolded, { text: "hello **world**", start: 8, end: 13 });
-  const unbolded = toggleMarkdownWrap(bolded.text, bolded.start, bolded.end, "**");
-  assert.deepEqual(unbolded, { text: "hello world", start: 6, end: 11 });
-
-  // Italicizing bold text adds `*` around it instead of stripping `**`.
-  const boldAndItalic = toggleMarkdownWrap("**bold**", 2, 6, "*");
-  assert.deepEqual(boldAndItalic, { text: "***bold***", start: 3, end: 7 });
-  const backToBold = toggleMarkdownWrap(boldAndItalic.text, boldAndItalic.start, boldAndItalic.end, "*");
-  assert.deepEqual(backToBold, { text: "**bold**", start: 2, end: 6 });
-
-  // Edge spaces stay outside emphasis markers.
-  assert.deepEqual(toggleMarkdownWrap("say a ", 4, 6, "**"), { text: "say **a** ", start: 6, end: 7 });
-
-  // Inline code containing backticks widens its fence cleanly.
-  assert.deepEqual(toggleMarkdownWrap("hello`world", 0, 11, "`"), { text: "``hello`world``", start: 2, end: 13 });
-
-  const unwrappedIncludingMarkers = toggleMarkdownWrap("hello **world**", 6, 15, "**");
-  assert.deepEqual(unwrappedIncludingMarkers, { text: "hello world", start: 6, end: 11 });
-
-  const emptyCaret = toggleMarkdownWrap("say ", 4, 4, "`");
-  assert.deepEqual(emptyCaret, { text: "say ``", start: 5, end: 5 });
 });
 
 test("wrapSelectionAsLink handles paste-URL, Mod+K, parenthesized destinations and bracket labels", () => {

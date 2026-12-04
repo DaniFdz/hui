@@ -48,6 +48,7 @@ import { compactionBlocks, noteAnnouncement, type NoteLevel } from "../lib/sessi
 import { sessionStatusLabel } from "../lib/session/labels.ts";
 import { mountEditorAtEnd } from "../lib/composer/textarea.ts";
 import { composerEditorFor, mountComposerEditor, type ComposerControl, type ComposerEditor, type ComposerEditorOptions } from "../lib/composer/editor.ts";
+import { markdownToSlack, slackToMarkdown } from "../lib/composer/slack-markdown.ts";
 import { micIcon } from "../lib/dictation/icon.ts";
 import { icons } from "../lib/icons.ts";
 import { renderEffortSelector } from "./effort-selector.ts";
@@ -566,6 +567,7 @@ type LaunchPicks = Pick<HomeProps, "launchModel" | "launchThinking" | "launchFas
 export function launchInput(intent: LaunchIntent, props: LaunchPicks): LaunchInput {
   return {
     ...intent,
+    ...(intent.prompt ? { prompt: slackToMarkdown(intent.prompt) } : {}),
     ...(props.launchModel ? { model: modelValue(props.launchModel) } : {}),
     ...(props.launchThinking ? { thinking: props.launchThinking } : {}),
     ...(props.launchFast && props.launchModel?.fast ? { fast: true } : {}),
@@ -1028,7 +1030,7 @@ function replyToMessage(event: Event, props: HomeProps, text: string) {
   // wire instead of the one this click handler closed over.
   const host = root.querySelector<HTMLElement>("[data-composer-editor]");
   const editor = host ? composerEditorFor(host) : undefined;
-  props.onDraftChange(replyDraft(editor?.control.markdown() ?? props.draft, text));
+  props.onDraftChange(replyDraft(editor?.control.markdown() ?? props.draft, markdownToSlack(text)));
   requestAnimationFrame(() => {
     editor?.focus();
     editor?.caretAtEnd();

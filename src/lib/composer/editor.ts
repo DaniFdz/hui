@@ -19,10 +19,10 @@ import {
   indentMarkdownLines,
   isHttpUrl,
   isInsideOpenCodeFence,
-  toggleMarkdownWrap,
   wrapSelectionAsLink,
   type TextEdit,
 } from "./markdown-shortcuts.ts";
+import { toggleSlackMark } from "./slack-markdown.ts";
 import { composerEnterMode } from "./state.ts";
 import {
   adjustTextareaHeight,
@@ -306,14 +306,14 @@ class MarkdownTextareaEditor implements ComposerEditor {
     const end = el.selectionEnd ?? start;
 
     if (mod && !event.altKey && !event.shiftKey) {
-      if (key === "b") { event.preventDefault(); this.#applyEdit(toggleMarkdownWrap(el.value, start, end, "**")); return; }
-      if (key === "i") { event.preventDefault(); this.#applyEdit(toggleMarkdownWrap(el.value, start, end, "*")); return; }
-      if (key === "e") { event.preventDefault(); this.#applyEdit(toggleMarkdownWrap(el.value, start, end, "`")); return; }
+      if (key === "b") { event.preventDefault(); this.#applyEdit(toggleSlackMark(el.value, start, end, "bold")); return; }
+      if (key === "i") { event.preventDefault(); this.#applyEdit(toggleSlackMark(el.value, start, end, "italic")); return; }
+      if (key === "e") { event.preventDefault(); this.#applyEdit(toggleSlackMark(el.value, start, end, "code")); return; }
       if (key === "k") { event.preventDefault(); this.#applyEdit(wrapSelectionAsLink(el.value, start, end)); return; }
     }
     if (mod && event.shiftKey && !event.altKey && key === "x") {
       event.preventDefault();
-      this.#applyEdit(toggleMarkdownWrap(el.value, start, end, "~~"));
+      this.#applyEdit(toggleSlackMark(el.value, start, end, "strike"));
       return;
     }
 

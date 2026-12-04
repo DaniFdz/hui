@@ -260,7 +260,7 @@ test("typing edits the composer without re-rendering the transcript behind it", 
   // Typing itself renders only when the composer starts or stops holding text (composer-controller.test.ts).
   // The wire the editor wrote is what the draft becomes, and a reply quotes that live wire, not a draft rendered earlier.
   assert.match(home, /props\.onDraftInput\(markdown\)/u);
-  assert.match(home, /props\.onDraftChange\(replyDraft\(editor\?\.control\.markdown\(\) \?\? props\.draft, text\)\)/u);
+  assert.match(home, /props\.onDraftChange\(replyDraft\(editor\?\.control\.markdown\(\) \?\? props\.draft, markdownToSlack\(text\)\)\)/u);
 });
 
 test("chat and New Session expose cursor-aware local path completion", () => {

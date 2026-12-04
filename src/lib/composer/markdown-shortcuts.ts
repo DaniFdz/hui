@@ -152,96 +152,15 @@ export type TextEdit = {
   end: number;
 };
 
-/** Checks whether `marker` sits cleanly around `[from, to)` without mistaking `**` (bold) for `*` (italic). */
-function hasExactOuterMarker(text: string, from: number, to: number, marker: string): boolean {
-  const len = marker.length;
-  if (from < len || text.slice(from - len, from) !== marker || text.slice(to, to + len) !== marker) {
-    return false;
-  }
-  if (marker === "*") {
-    let leftStars = 0;
-    while (from - 1 - leftStars >= 0 && text[from - 1 - leftStars] === "*") leftStars += 1;
-    let rightStars = 0;
-    while (to + rightStars < text.length && text[to + rightStars] === "*") rightStars += 1;
-    // Odd star runs (1 = italic, 3 = bold+italic) carry italic; an even run like `**` is bold alone.
-    return leftStars % 2 === 1 && rightStars % 2 === 1;
-  }
-  return true;
-}
-
-function wrapInlineCodeFence(inner: string): { open: string; close: string } {
-  let maxRun = 0;
-  let run = 0;
-  for (const ch of inner) {
-    if (ch === "`") {
-      run += 1;
-      if (run > maxRun) maxRun = run;
-    } else {
-      run = 0;
-    }
-  }
-  const fence = "`".repeat(maxRun + 1);
-  const pad = inner.startsWith("`") || inner.endsWith("`") ? " " : "";
-  return { open: `${fence}${pad}`, close: `${pad}${fence}` };
-}
-
-/**
- * Wraps or unwraps `[start, end)` in a Markdown inline delimiter (`**`, `*`, `` ` ``, `~~`).
- * Keeps leading/trailing spaces outside emphasis delimiters, widens backticks when code contains backticks, and never
- * strips bold `**` when toggling italic `*`.
- */
-export function toggleMarkdownWrap(text: string, start: number, end: number, marker: string): TextEdit {
-  let from = Math.max(0, Math.min(start, end));
-  let to = Math.max(from, Math.min(Math.max(start, end), text.length));
-  const len = marker.length;
-
-  // Keep edge whitespace outside emphasis/strike markers so `**a **` never becomes invalid CommonMark.
-  if (marker !== "`" && to > from) {
-    const selected = text.slice(from, to);
-    const lead = /^[ \t]+/.exec(selected)?.[0].length ?? 0;
-    const trail = /[ \t]+$/.exec(selected)?.[0].length ?? 0;
-    if (lead + trail < selected.length) {
-      from += lead;
-      to -= trail;
-    }
-  }
-
-  if (hasExactOuterMarker(text, from, to, marker)) {
-    return {
-      text: text.slice(0, from - len) + text.slice(from, to) + text.slice(to + len),
-      start: from - len,
-      end: to - len,
-    };
-  }
-
+/** Selection bounds with leading and trailing spaces kept outside an inline marker. */
+export function withoutEdgeSpaces(text: string, start: number, end: number): { from: number; to: number } {
+  const from = Math.max(0, Math.min(start, end));
+  const to = Math.max(from, Math.min(Math.max(start, end), text.length));
+  if (to === from) return { from, to };
   const selected = text.slice(from, to);
-  if (selected.length >= len * 2 && selected.startsWith(marker) && selected.endsWith(marker)) {
-    const inner = selected.slice(len, selected.length - len);
-    const isBoldConfusedWithItalic = marker === "*" && selected.startsWith("**") && selected.endsWith("**")
-      && !(selected.startsWith("***") && selected.endsWith("***"));
-    if (!isBoldConfusedWithItalic) {
-      return {
-        text: text.slice(0, from) + inner + text.slice(to),
-        start: from,
-        end: from + inner.length,
-      };
-    }
-  }
-
-  if (marker === "`" && selected.includes("`")) {
-    const { open, close } = wrapInlineCodeFence(selected);
-    return {
-      text: text.slice(0, from) + open + selected + close + text.slice(to),
-      start: from + open.length,
-      end: to + open.length,
-    };
-  }
-
-  return {
-    text: text.slice(0, from) + marker + selected + marker + text.slice(to),
-    start: from + len,
-    end: to + len,
-  };
+  const lead = /^[ \t]+/u.exec(selected)?.[0].length ?? 0;
+  const trail = /[ \t]+$/u.exec(selected)?.[0].length ?? 0;
+  return lead + trail < selected.length ? { from: from + lead, to: to - trail } : { from, to };
 }
 
 function formatLinkDestination(url: string): string {

@@ -1090,7 +1090,7 @@ const cases: UseCase[] = [
     id: "CHAT-091",
     title: "Write plain Markdown in the composer and see it rendered once sent",
     behaviour:
-      "Both the active chat composer and New Session are clean plain-Markdown textareas (ChatGPT-style) with no formatting header and no WYSIWYG block traps: typing `**bold**`, `*italic*`, `` `code` ``, bullet/numbered lists, quotes, tables, and fenced code blocks keeps the raw Markdown text editable in the box, while sending renders the operator's prompt as Markdown in the transcript (routines and triggers stay plain text). Enter inside an unclosed ``` code fence adds a line instead of sending unfinished code; on a list item Enter continues the list (same marker, ordered number one higher) and on an item holding no text it ends the list. Shift+Enter adds a line inside the fence, the list item or the quote, and on a block's empty last line it leaves the block: the fence is closed on that line with the caret in a new paragraph below, and an empty quote line becomes the blank line that ends the quote, so the prose typed next is its own paragraph. Cmd/Ctrl+Enter always sends or queues.",
+      "Both the active chat composer and New Session are clean plain-Markdown textareas (ChatGPT-style) with no formatting header and no WYSIWYG block traps: typing `**bold**`, `*italic*`, `` `code` ``, bullet/numbered lists, quotes, tables, and fenced code blocks keeps the raw Markdown text editable in the box, at send the Slack markers become the Markdown they mean (`**bold**`, `*italic*`, `***both***`, `~~strike~~`), so the agent and the operator's own bubble read the same words (routines and triggers stay plain text). Enter inside an unclosed ``` code fence adds a line instead of sending unfinished code; on a list item Enter continues the list (same marker, ordered number one higher) and on an item holding no text it ends the list. Shift+Enter adds a line inside the fence, the list item or the quote, and on a block's empty last line it leaves the block: the fence is closed on that line with the caret in a new paragraph below, and an empty quote line becomes the blank line that ends the quote, so the prose typed next is its own paragraph. Cmd/Ctrl+Enter always sends or queues.",
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     journeys: ["chat-composer"],
@@ -1101,7 +1101,7 @@ const cases: UseCase[] = [
     id: "CHAT-092",
     title: "Wrap Markdown and indent lists or code fences from the composer keyboard",
     behaviour:
-      "On a keyboard, Cmd/Ctrl+B, I, E, Shift+X and K wrap or unwrap the selection with `**`, `*`, `` ` ``, `~~` and `[](url)` Markdown syntax, pasting an HTTP(S) URL over selected text creates `[text](url)`, Tab and Shift+Tab indent or outdent by two spaces inside an open code fence or on a Markdown list line while moving focus elsewhere, and Cmd/Ctrl+Z undoes cleanly.",
+      "On a keyboard, Cmd/Ctrl+B, I, E, Shift+X and K wrap or unwrap the selection with Slack's `*`, `_`, `` ` ``, `~` markers and `[](url)` links, pasting an HTTP(S) URL over selected text creates `[text](url)`, Tab and Shift+Tab indent or outdent by two spaces inside an open code fence or on a Markdown list line while moving focus elsewhere, and Cmd/Ctrl+Z undoes cleanly.",
     spec: ["SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21"],
     surfaces: [],
     journeys: ["chat-composer"],

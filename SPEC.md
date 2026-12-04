@@ -1923,12 +1923,20 @@ following OpenClaw's durable-draft model. Text and attachments survive navigatio
 between chats; a successful send retires only that session's draft, while a
 rejected send restores its exact payload ahead of any newer draft.
 
-The composer in both places it appears (a chat and New Session) is a ChatGPT-style
-plain-Markdown textarea with no formatting header and no WYSIWYG block traps: raw
-Markdown (`**bold**`, `*italic*`, `` `code` ``, lists, quotes, tables, fenced code
-blocks) stays directly editable as plain text while typing, and the sent operator
-prompt renders as Markdown in the transcript. Prompts HUI writes for routines and
-triggers stay plain text.
+The composer in both places it appears (a chat and New Session) is a plain-text box
+with no formatting header and no WYSIWYG block traps: what the operator types stays
+directly editable, and the sent prompt renders as Markdown in the transcript. It writes
+Slack's markers, because that is where the operator's habits come from: `*bold*`,
+`_italic_`, `*_both_*` and `~strike~`. A prompt crosses the boundary once, when it is
+sent: the composer's Slack markers become the Markdown they mean (`**bold**`, `*italic*`,
+`***both***`, `~~strike~~`), so the agent, the transcript and every Markdown reader get
+the same words. Text returning to the composer is converted back (`**bold**` to `*bold*`),
+for a rewound message, a quoted reply and a restored prompt, so the box always reads as
+Slack. Markdown already typed or carried over (`**bold**`, `__bold__`, `~~strike~~`,
+`` `code` ``) keeps its meaning, and fenced and inline code are never rewritten.
+`read_text_file`, `2 * 3 * 4`, `a * b` and a `* bullet` stay literal, as they do in
+Slack. Lists, quotes, tables and fenced code blocks pass through as themselves.
+Prompts HUI writes for routines and triggers stay plain text.
 
 Enter sends (or steers while running) on a keyboard with the default Enter preference,
 except inside a Markdown block. In an unclosed fenced code block (```` ``` ```` or
@@ -1943,7 +1951,7 @@ quote line becomes the blank line that ends the quote. In both cases the prose t
 is its own paragraph, not the block's lazy continuation.
 Cmd/Ctrl+Enter always sends or queues from anywhere, and touch devices or the
 modifier-Enter preference keep plain Enter as a newline. Cmd/Ctrl+B, I, E, Shift+X and
-K wrap or unwrap the selection with Markdown syntax (`**`, `*`, `` ` ``, `~~`, `[](url)`),
+K wrap or unwrap the selection with the Slack markers (`*`, `_`, `` ` ``, `~`, `[](url)`),
 pasting an HTTP(S) URL over selected text creates `[text](url)`, and Tab / Shift+Tab
 indent or outdent by two spaces inside an open code fence or on a Markdown list line
 while leaving focus movement unchanged elsewhere. Pasted images and very long text

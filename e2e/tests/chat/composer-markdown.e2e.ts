@@ -32,6 +32,19 @@ test("plain Markdown stays editable with open-fence Enter and renders once sent"
   await expect(message).toHaveValue("");
   await expect(idle).toBeVisible();
 
+  // Slack's markers are what the box writes: `*bold*`, `_italic_` and `*_both_*` reach the agent as the Markdown they
+  // mean, and the operator's own bubble draws them bold, italic and both.
+  await message.fill("Slack says *bold*, _italic_ and *_both_*.");
+  await message.press("Enter");
+  await expect(transcript.getByText("Slack says", { exact: false })).toBeVisible();
+  await expect(mark(transcript, "strong").nth(1)).toHaveText("bold");
+  await expect(mark(transcript, "emphasis").first()).toHaveText("italic");
+  await expect(transcript.getByText("both", { exact: true })).toBeVisible();
+  for (const marker of ["*bold*", "_italic_", "*_both_*", "**bold**", "*italic*"]) {
+    await expect(transcript.getByText(marker, { exact: false })).toHaveCount(0, { timeout: 1000 });
+  }
+  await expect(idle).toBeVisible();
+
   // Tables and quotes stay plain editable text in the composer and render on send.
   const table = "| name | count |\n| --- | --- |\n| alpha | 1 |";
   await message.fill(table);
@@ -42,7 +55,7 @@ test("plain Markdown stays editable with open-fence Enter and renders once sent"
   await expect(idle).toBeVisible();
 });
 
-test("Markdown wrap shortcuts, paste-URL-on-selection, list Tab indent and undo work on keyboard", { tags: ["CHAT-092"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Slack wrap shortcuts, paste-URL-on-selection, list Tab indent and undo work on keyboard", { tags: ["CHAT-092"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
   const idle = screen.getByLabel("Session status: Idle");
 
@@ -50,15 +63,17 @@ test("Markdown wrap shortcuts, paste-URL-on-selection, list Tab indent and undo 
   await hui.open(`/sessions/${session.id}`);
   await expect(idle).toBeVisible();
 
+  // The box writes Slack's markers: ⌘B is `*bold*`, ⌘I is `_italic_`, ⌘E is a code span, and each toggles back.
   await message.fill("plain words");
   await message.press("ControlOrMeta+a");
   await message.press("ControlOrMeta+b");
-  await expect(message).toHaveValue("**plain words**");
+  await expect(message).toHaveValue("*plain words*");
   await message.press("ControlOrMeta+b");
   await expect(message).toHaveValue("plain words");
 
+  await message.press("ControlOrMeta+a");
   await message.press("ControlOrMeta+i");
-  await expect(message).toHaveValue("*plain words*");
+  await expect(message).toHaveValue("_plain words_");
   await message.press("ControlOrMeta+z");
   await expect(message).toHaveValue("plain words");
 
