@@ -105,14 +105,14 @@ test("Shift+Enter leaves a fence or a quote, and Enter continues and ends a list
   await message.pressSequentially("after the block");
   await expect(message).toHaveValue("```\ncode\n```\nafter the block");
 
-  // Shift+Enter continues a quote with its own marker, and on the empty quoted line it leaves the quote.
+  // Shift+Enter continues a quote with its own marker; on the empty quoted line it ends the quote one blank line below.
   await message.fill("> quoted");
   await message.press("Shift+Enter");
   await expect(message).toHaveValue("> quoted\n> ");
   await message.press("Shift+Enter");
-  await expect(message).toHaveValue("> quoted\n");
+  await expect(message).toHaveValue("> quoted\n\n");
   await message.pressSequentially("plain words");
-  await expect(message).toHaveValue("> quoted\nplain words");
+  await expect(message).toHaveValue("> quoted\n\nplain words");
 
   // Enter continues a bullet list, keeps an ordered list's numbering, and ends the list on an empty item.
   await message.fill("- one");
@@ -122,19 +122,21 @@ test("Shift+Enter leaves a fence or a quote, and Enter continues and ends a list
   await message.press("Enter");
   await expect(message).toHaveValue("- one\n- two\n- ");
   await message.press("Enter");
-  await expect(message).toHaveValue("- one\n- two\n");
+  await expect(message).toHaveValue("- one\n- two\n\n");
   await message.pressSequentially("outside the list");
-  await expect(message).toHaveValue("- one\n- two\noutside the list");
+  await expect(message).toHaveValue("- one\n- two\n\noutside the list");
 
   await message.fill("1. first");
   await message.press("Enter");
   await expect(message).toHaveValue("1. first\n2. ");
 
-  // The whole draft, block markers and all, is one send: it renders as a fence, a quote and lists in the transcript.
-  await message.fill("- one\n- two\n\n> quoted");
+  // The whole draft, block markers and all, is one send: it renders as lists and a quote, the prose after each one
+  // outside it.
+  await message.fill("- one\n- two\n\n> quoted\n\nplain after");
   await message.press("Enter");
   await expect(transcript.getByText("one")).toBeVisible();
   await expect(transcript.getByText("quoted")).toBeVisible();
+  await expect(transcript.getByText("plain after")).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
   await expect(message).toHaveValue("");
   await expect(idle).toBeVisible();

@@ -102,9 +102,9 @@ test("Shift+Enter on a block's empty last line closes the fence or leaves the qu
     start: 20,
     end: 20,
   });
-  // An empty quote line loses its markers and ends the quote.
+  // An empty quote line loses its markers and the blank line under it ends the quote.
   const quote = "> hello\n> ";
-  assert.deepEqual(exitBlockOnShiftEnter(quote, quote.length), { text: "> hello\n", start: 8, end: 8 });
+  assert.deepEqual(exitBlockOnShiftEnter(quote, quote.length), { text: "> hello\n\n", start: 9, end: 9 });
   // A quote line holding text is a line break, not an exit.
   assert.equal(exitBlockOnShiftEnter("> hello", 7), undefined);
   // Prose is never a block to leave.
@@ -124,8 +124,8 @@ test("Enter continues a list, numbers it, and ends it on an empty item", () => {
   assert.deepEqual(continueListOnEnter("9) nine", 7), {
     text: "9) nine\n10) ", start: 12, end: 12,
   });
-  // An item holding no text loses its marker, which ends the list.
-  assert.deepEqual(continueListOnEnter("- done\n- ", 9), { text: "- done\n", start: 7, end: 7 });
+  // An item holding no text loses its marker, and the blank line under it ends the list.
+  assert.deepEqual(continueListOnEnter("- done\n- ", 9), { text: "- done\n\n", start: 8, end: 8 });
   assert.equal(continueListOnEnter("prose", 5), undefined);
   assert.equal(continueListOnEnter("a * b", 5), undefined);
 });

@@ -1935,10 +1935,12 @@ except inside a Markdown block. In an unclosed fenced code block (```` ``` ```` 
 `~~~`, quoted or list-nested included) Enter inserts a newline instead of sending
 unfinished code, and once the closing fence line is typed, Enter sends again. On a list
 item Enter continues the list with the same marker, and an ordered item's number is one
-higher; on an item holding no text Enter drops the marker and ends the list. Shift+Enter
-adds a line inside the fence, the list item or the quote, and on a block's empty last line
-it leaves that block the way a rich editor's escape does: the fence is closed on that line
-with the caret in a new paragraph below it, and an empty quote line loses its `>` markers.
+higher; on an item holding no text Enter drops the marker and leaves the blank line that
+ends the list. Shift+Enter adds a line inside the fence, the list item or the quote, and
+on a block's empty last line it leaves that block the way a rich editor's escape does:
+the fence is closed on that line with the caret in a new paragraph below it, and an empty
+quote line becomes the blank line that ends the quote. In both cases the prose typed next
+is its own paragraph, not the block's lazy continuation.
 Cmd/Ctrl+Enter always sends or queues from anywhere, and touch devices or the
 modifier-Enter preference keep plain Enter as a newline. Cmd/Ctrl+B, I, E, Shift+X and
 K wrap or unwrap the selection with Markdown syntax (`**`, `*`, `` ` ``, `~~`, `[](url)`),

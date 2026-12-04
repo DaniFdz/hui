@@ -76,8 +76,8 @@ export function isInsideOpenCodeFence(text: string, caret: number): boolean {
 
 /**
  * Shift+Enter on a block's empty last line leaves that block, the way a rich editor's block escape does: an open fence
- * gets its closing run on that line and the caret steps into a new paragraph below it, and an empty quote line loses its
- * `>` markers. `undefined` everywhere else, so Shift+Enter stays a plain line break.
+ * gets its closing run on that line and the caret steps into a new paragraph below it, and an empty quote line becomes
+ * the blank line that ends the quote. `undefined` everywhere else, so Shift+Enter stays a plain line break.
  */
 export function exitBlockOnShiftEnter(text: string, caret: number): TextEdit | undefined {
   const { start, end, line } = lineBounds(text, caret);
@@ -95,14 +95,16 @@ export function exitBlockOnShiftEnter(text: string, caret: number): TextEdit | u
     return { text: text.slice(0, start) + closing + "\n" + text.slice(lineEnd), start: caretAt, end: caretAt };
   }
 
-  // An empty quote line (`>` or `> `) stops being a quote line, which ends the quote there.
+  // An empty quote line (`>` or `> `) stops being a quote line, which ends the quote there. The blank line it leaves
+  // keeps the prose typed next out of the quote: a line directly under a quote is its lazy continuation.
   if (!/^\s*(?:>\s?)+$/u.test(line)) return undefined;
-  return { text: text.slice(0, start) + text.slice(lineEnd), start, end: start };
+  return { text: `${text.slice(0, start)}\n${text.slice(lineEnd)}`, start: start + 1, end: start + 1 };
 }
 
 /**
  * Enter on a list item continues the list: the next item carries the same marker, with an ordered item's number one
- * higher. Enter on an item that holds no text drops its marker instead, which ends the list. `undefined` elsewhere.
+ * higher. Enter on an item that holds no text drops its marker and leaves the blank line that ends the list.
+ * `undefined` elsewhere.
  */
 export function continueListOnEnter(text: string, caret: number): TextEdit | undefined {
   const { start, end, line } = lineBounds(text, caret);
@@ -115,7 +117,8 @@ export function continueListOnEnter(text: string, caret: number): TextEdit | und
   const delimiter = match[4] ?? ".";
   const content = match[6] ?? "";
   if (content.trim() === "") {
-    return { text: text.slice(0, start) + text.slice(end), start, end: start };
+    // The blank line it leaves keeps the prose typed next out of the list: a line directly under an item continues it.
+    return { text: `${text.slice(0, start)}\n${text.slice(end)}`, start: start + 1, end: start + 1 };
   }
   const next = number ? `${Number(number) + 1}${delimiter}` : marker;
   const insert = `\n${indent}${next} `;
