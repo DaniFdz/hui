@@ -1,0 +1,49 @@
+/*
+ * The composer's live call: the primary round button beside the microphone.
+ *
+ * It reuses the composer's own input-button box (openclaw-reference/chat/composer-surface.css) for its size, radius and
+ * hit area, and overrides only the fill. Those rules are scoped under `.agent-chat__input` at two classes, so every
+ * rule here is scoped there too and carries the modifier class as well: a bare `.agent-chat__input-btn--live` lost the
+ * icon colour to `.agent-chat__input .agent-chat__input-btn` (the 65% secondary mix), which put a muted waveform on a
+ * near-black circle at about 2:1.
+ *
+ * The pair is the page's strongest: `--bg` on `--text`, which is the send button's own contrast and well past 4.5:1 in
+ * both themes. Hover keeps that pair and only steps the fill toward the background, so the icon never fades out.
+ */
+.agent-chat__input .agent-chat__input-btn.agent-chat__input-btn--live {
+  background: var(--text);
+  color: var(--bg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-chat__input .agent-chat__input-btn.agent-chat__input-btn--live:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text) 88%, var(--bg));
+    color: var(--bg);
+  }
+}
+
+.agent-chat__input .agent-chat__input-btn.agent-chat__input-btn--live:focus-visible {
+  color: var(--bg);
+}
+
+/* A call is up and this returns to it: the filled circle gains the call's own live dot, the one the strip wears. */
+.agent-chat__input .agent-chat__input-btn--live-on::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.agent-chat__input .agent-chat__input-btn--live-on {
+  position: relative;
+}
+
+/* A disabled button is not an active control: it stays readable without competing with the ones that work. */
+.agent-chat__input .agent-chat__input-btn.agent-chat__input-btn--live:disabled {
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+  color: var(--muted);
+}

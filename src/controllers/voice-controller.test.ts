@@ -40,7 +40,7 @@ function harness(options: { microphone?: () => Promise<never> } = {}) {
 const scout = { id: "bot-scout", sessionId: "session-scout", name: "Scout" };
 const ledger = { id: "bot-ledger", sessionId: "session-ledger", name: "Ledger" };
 
-test("one call at a time, on GPT-Live: the same bot brings it back, another bot waits", async () => {
+test("one live session at a time, on GPT-Live: the same target brings it back, another is refused", async () => {
   const { voice, released, opened, sent, open, say, ticking } = harness();
   assert.equal(voice.startCall(scout), true);
   await settle();
@@ -54,10 +54,21 @@ test("one call at a time, on GPT-Live: the same bot brings it back, another bot 
   assert.equal(ticking(), true, "the call's timer runs");
   voice.minimize();
   assert.equal(voice.call?.minimized, true);
-  assert.equal(voice.startCall(ledger), false);
+  assert.equal(voice.startCall(ledger), false, "another target waits: the header's Call refuses");
   assert.equal(voice.call?.bot.id, "bot-scout");
   assert.equal(voice.startCall(scout), true);
-  assert.equal(voice.call?.minimized, false, "calling the same bot returns to its call");
+  assert.equal(voice.call?.minimized, false, "calling the same target returns to its call");
+  // Asked to replace it — the composer's conversation button does — a second start ends the first and says so.
+  voice.minimize();
+  assert.equal(voice.startCall(ledger, { replace: true }), true);
+  assert.equal(voice.call?.bot.id, "bot-ledger");
+  assert.match(voice.call?.state.notice ?? "", /The call with Scout ended: there is one live session at a time/u);
+  await settle();
+  assert.equal(released.microphone, 1, "the first call released the microphone");
+  assert.equal(released.ended, 1, "and told the gateway it ended");
+  assert.equal(voice.startCall(scout, { replace: true }), true);
+  assert.equal(voice.call?.bot.id, "bot-scout");
+  assert.equal(voice.call?.state.phase, "connecting");
   voice.toggleMic();
   assert.equal(voice.call?.state.micMuted, true);
   voice.toggleSpeaker();
@@ -65,11 +76,11 @@ test("one call at a time, on GPT-Live: the same bot brings it back, another bot 
   voice.hangUp();
   assert.equal(voice.call, undefined, "hanging up returns to the chat");
   assert.equal(ticking(), false);
-  assert.equal(released.microphone, 1);
+  assert.equal(released.microphone, 2);
   assert.deepEqual(sent.at(-1), { type: "session.close" }, "GPT-Live is asked to close the session");
   await settle();
-  assert.equal(released.ended, 1, "and the gateway to end the call");
-  assert.equal(voice.startCall(ledger), true, "now another bot can be called");
+  assert.equal(released.ended, 2, "and the gateway to end the call");
+  assert.equal(voice.startCall(ledger), true, "now another target can be called");
   voice.dispose();
 });
 

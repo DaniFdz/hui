@@ -281,7 +281,7 @@ test("a bot offers calls once the gateway reports a ChatGPT login, and a call al
   app["bots"].callsStatus = { model: "live", voices: [], active: 0, limit: 1, chatgpt: { signedIn: true } };
   assert.deepEqual(binding(workspace(app).template, ".paneCall"), { botId: BOT.id, inCall: false });
   app["bots"].callsStatus = { model: "live", voices: [], active: 0, limit: 1, chatgpt: { signedIn: false } };
-  Object.defineProperty(app["voice"], "call", { get: () => ({ bot: BOT, minimized: true, state: { phase: "listening" } }) });
+  Object.defineProperty(app["voice"], "call", { get: () => ({ bot: BOT, minimized: true, state: { phase: "listening", startedAt: 0, micMuted: false, speakerMuted: false, delegating: 0, you: "", bot: "" } }) });
   assert.deepEqual(binding(workspace(app).template, ".paneCall"), { botId: BOT.id, inCall: true });
 });
 

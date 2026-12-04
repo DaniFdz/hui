@@ -45,6 +45,18 @@ export function callStatusLabel(state: Pick<CallView, "phase" | "micMuted" | "to
   }
 }
 
+/**
+ * The newest thing said on the call, for its strip: the operator's words while the call hears them, the bot's
+ * otherwise, each falling back to the other while one side has said nothing yet. Undefined before anything is said.
+ */
+export function newestCaption(state: Pick<CallView, "phase" | "you" | "bot">): { speaker: "you" | "bot"; text: string } | undefined {
+  const you = state.you.trim();
+  const bot = state.bot.trim();
+  if (state.phase === "hearing" && you) return { speaker: "you", text: you };
+  if (bot) return { speaker: "bot", text: bot };
+  return you ? { speaker: "you", text: you } : undefined;
+}
+
 /* ── what the data channel says ───────────────────────────────────────── */
 
 /** The events of ChatGPT's GPT-Live route the call acts on; everything else is `ignored`. */
@@ -121,6 +133,23 @@ export function delegationAppends(delegationId: string, channel: "speakable" | "
 /** Context for the session without a delegation: the greeting cue, say. */
 export function sessionAppends(channel: "speakable" | "commentary", note: string): object[] {
   return chunkUtf8(note).map((chunk) => ({ type: "session.context.append", channel, content: [{ type: "input_text", text: chunk }] }));
+}
+
+/** What ChatGPT's route takes for a user's own turn on the call: one bounded item, not a note cut into appends. */
+export type UserTurnEvent = {
+  type: "conversation.item.create";
+  item: { type: "message"; role: "user"; content: { type: "input_text"; text: string }[] };
+};
+
+/**
+ * The operator's typed words as their own turn on the call's data channel, so the live model hears what they type and a
+ * mixed sentence ("look at the third one") has something to refer to. Empty for text that is only whitespace.
+ */
+export function userTurnAppends(text: string): UserTurnEvent[] {
+  const said = text.replace(/\s+/gu, " ").trim();
+  return said
+    ? [{ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: boundText(said, CALL_LIMITS.line) }] } }]
+    : [];
 }
 
 /**
@@ -219,6 +248,7 @@ export type LiveCallEvent =
   | { type: "failed"; message: string }
   | { type: "closed"; reason: string }
   | { type: "turn"; role: "user" | "assistant"; text: string; done: boolean }
+  | { type: "typed"; text: string }
   | { type: "mic-activity"; active: boolean }
   | { type: "bot-audio"; active: boolean }
   | { type: "delegation"; running: boolean }
@@ -267,6 +297,10 @@ export function reduceLiveCall(state: LiveCallState, event: LiveCallEvent, now: 
       break;
     case "failed":
       return { ...next, phase: "failed", error: event.message, endedAt: now, botAudio: false, micActive: false, userTurn: false };
+    case "typed":
+      // What the operator typed is their newest turn; the live model's own events replace it when it hears them.
+      next.you = event.text;
+      break;
     case "closed": {
       const outcome = closedMessage(event.reason);
       if (outcome.error) return { ...next, phase: "failed", error: outcome.error, endedAt: now, botAudio: false };
@@ -429,6 +463,8 @@ export type LiveCallPlatform = {
 
 export type LiveCallOptions = {
   botName: string;
+  /** A sentence the call opens with, such as why another one ended. */
+  notice?: string;
   /** How long a task's request may wait for the end of the user's turn that asked it. */
   requestWaitMs?: number;
   /** Level sampling period, for activity and faces. */
@@ -465,6 +501,8 @@ export class LiveCall {
   #turnWaiters = new Map<string, () => void>();
   /** The task the latest progress note belongs to, and when the last one went. */
   #activeDelegation: string | undefined;
+  /** Typed turns recorded so far: their ids in the transcript. */
+  #typed = 0;
   #lastProgress = Number.NEGATIVE_INFINITY;
   #greeted = false;
   /** The data channel opened before `connect` resolved. */
@@ -475,7 +513,7 @@ export class LiveCall {
   constructor(platform: LiveCallPlatform, options: LiveCallOptions) {
     this.#platform = platform;
     this.#options = options;
-    this.#state = initialLiveCallState(platform.now());
+    this.#state = { ...initialLiveCallState(platform.now()), ...(options.notice ? { notice: options.notice } : {}) };
   }
 
   get state(): LiveCallState { return this.#state; }
@@ -552,6 +590,26 @@ export class LiveCall {
   setSpeakerMuted(muted: boolean): void {
     this.#connection?.setSpeakerMuted(muted);
     this.#dispatch({ type: "mute-speaker", muted });
+  }
+
+  /**
+   * The operator typed this into the conversation while the call runs: it goes to the live model as their own turn and
+   * into the record beside what is said, so one conversation keeps one transcript. False when the call is over or its
+   * channel is closed — nothing is recorded that the model never heard, and nothing is sent to an ended call.
+   */
+  say(text: string): boolean {
+    const connection = this.#connection;
+    const [event] = userTurnAppends(text);
+    // Only a call that is answered and still running has a channel to type on.
+    if (!connection || !event || !this.#state.connected || terminal(this.#state.phase)) return false;
+    if (!connection.send(event)) return false;
+    const said = event.item.content[0]!.text;
+    // Into the transcript, not around it: a line takes its place in the order the turns began, behind one still open.
+    this.#typed += 1;
+    this.#transcript.apply({ kind: "turn", phase: "done", id: `typed-${this.#typed}`, role: "user", text: said }, this.#platform.now());
+    this.#dispatch({ type: "typed", text: said });
+    this.#write();
+    return true;
   }
 
   /** Ends the session, writes the last lines, then hangs up in the gateway. A task still running finishes in the chat. */

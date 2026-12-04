@@ -4,7 +4,7 @@ import { test } from "vitest";
 import { CALL_LIMITS } from "./calls.ts";
 import type { CallDelegationResult, CallLine, CallTaskResult } from "../../api/schema/calls.ts";
 import {
-  ActivityGate, CallTranscript, callStatusLabel, delegationAppends, GREETING_FALLBACK_MS, greetingCue, initialLiveCallState, LiveCall, livePhaseOf, MIC_GATE, parseLiveEvent, reduceLiveCall, sessionAppends, VOICE_GATE,
+  ActivityGate, CallTranscript, callStatusLabel, delegationAppends, GREETING_FALLBACK_MS, greetingCue, initialLiveCallState, LiveCall, livePhaseOf, MIC_GATE, parseLiveEvent, reduceLiveCall, sessionAppends, userTurnAppends, VOICE_GATE,
   type LiveCallPlatform, type LiveConnectionHandlers, type LiveEvent,
 } from "./live-call.ts";
 
@@ -614,4 +614,44 @@ test("a platform without audio places the call without a ringback", async () => 
   p.open();
   assert.equal(call.state.phase, "listening", "the call works without a tone");
   assert.equal(p.log.some((line) => line.startsWith("ring")), false);
+});
+
+test("what the operator types reaches the live model as their own turn, and the record keeps both sides in order", async () => {
+  const p = platform();
+  const call = new LiveCall(p.live, { botName: "Juno" });
+  await call.start();
+  assert.equal(call.say("look at the third one"), false, "nothing is sent before the call is answered");
+  assert.deepEqual(userTurnAppends("   "), [], "nothing worth a turn");
+  assert.deepEqual(userTurnAppends("  look   at the third one "), [
+    { type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: "look at the third one" }] } },
+  ]);
+  const long = userTurnAppends("é".repeat(5_000))[0]!;
+  assert.equal(long.item.content[0]!.text.length, CALL_LIMITS.line, "one bounded turn, never a second item");
+
+  p.open();
+  p.message(EVENTS.userCreated);
+  assert.equal(call.say("look at the third one"), true);
+  assert.deepEqual(p.sent.at(-1), userTurnAppends("look at the third one")[0]);
+  assert.equal(call.state.you, "look at the third one", "the call reads what was typed as the operator's turn");
+  assert.deepEqual(p.lines, [], "the spoken turn that began first is still open: the typed line waits behind it");
+
+  p.message(EVENTS.userDone);
+  p.message(EVENTS.botCreated);
+  p.message(EVENTS.botDone);
+  await flush();
+  await flush();
+  assert.deepEqual(p.lines, [
+    [
+      { role: "user", text: "What's my favorite color and what's my dog called", at: 1_000 },
+      { role: "user", text: "look at the third one", at: 1_000 },
+    ],
+    [{ role: "assistant", text: "One sec, let me check that. Your dog's called Pancho.", at: 1_000 }],
+  ], "both sides of one conversation, in the order they began, written as they finish");
+
+  // A closed channel takes no more typing, and an ended call takes none at all.
+  p.closeChannel();
+  assert.equal(call.say("are you there"), false);
+  p.open();
+  call.hangUp();
+  assert.equal(call.say("after the call"), false);
 });

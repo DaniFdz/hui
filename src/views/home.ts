@@ -99,7 +99,7 @@ import { listboxOptionId } from "../components/ui-sdk/listbox.ts";
 import "../components/ui-sdk/menu.ts";
 import "../components/ui-sdk/progress.ts";
 
-loadViewAssets(() => import("../styles/openclaw-chat.css"), () => import("../styles/openclaw-launch.css"));
+loadViewAssets(() => import("../styles/openclaw-chat.css"), () => import("../styles/openclaw-launch.css"), () => import("../styles/live-voice.css"));
 
 if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", (event) => {
@@ -124,6 +124,8 @@ const chevronDownIcon = icons.chevronDown;
 const checkIcon = icons.check;
 const stopIcon = icons.stop;
 const copyIcon = icons.copy;
+/** Lucide "audio-lines": the live conversation's waveform, which the composer draws as its primary round button. */
+const liveVoiceIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10v3"></path><path d="M6 6v11"></path><path d="M10 3v18"></path><path d="M14 8v7"></path><path d="M18 5v13"></path><path d="M22 10v3"></path></svg>`;
 /** Lucide "share": the phone's own sheet, which a browser never draws (see `renderShare`). */
 const shareIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" x2="12" y1="2" y2="15"></line></svg>`;
 const rewindIcon = icons.rotateCcw;
@@ -441,6 +443,8 @@ export type HomeProps = {
   onAbort: () => void;
   /** The composer's microphone, in the chat and on New Session. Absent where nothing can record. */
   dictation?: DictationProps;
+  /** The composer's live call, in a conversation. Absent where a call cannot start from here. */
+  liveVoice?: LiveVoiceProps;
   onContinue: () => void;
   /** Rewind to before a user message, restoring its text and attachments to the composer. */
   onRewind: (target: RewindTarget, text: string, attachments?: readonly (string | TranscriptAttachment)[]) => void;
@@ -1920,6 +1924,35 @@ function dictationEscape(dictation: DictationProps | undefined) {
   };
 }
 
+/** What the composer's live-call button draws and calls: plain state and callbacks, never the controller itself. */
+export type LiveVoiceProps = {
+  /** No call for this conversation, one being placed, or one to return to. */
+  state: "idle" | "starting" | "live";
+  /** Why the button cannot start a call here, when it cannot. */
+  reason?: string;
+  /** Places the call, or returns to the one already up. */
+  press: () => void;
+};
+
+/**
+ * The conversation's live call, in the composer's action row beside the microphone: the primary round button an
+ * operator presses to start talking to the conversation hands-free (docs/api.md#post-__huisessionsidlive). It is the
+ * same call the bot header's Call control places, so a chat that already has one returns to it instead of forking.
+ */
+export function renderLiveVoiceButton(liveVoice: LiveVoiceProps | undefined, locked = false) {
+  if (!liveVoice) return nothing;
+  const live = liveVoice.state === "live";
+  const starting = liveVoice.state === "starting";
+  const disabled = starting || Boolean(liveVoice.reason) || (locked && !live);
+  return html`<span class="agent-chat__live-voice" data-hui-tooltip=${liveVoice.reason ?? nothing}>
+    <button type="button" class="agent-chat__input-btn agent-chat__input-btn--live ${live ? "agent-chat__input-btn--live-on" : ""}"
+      data-testid="live-voice-button" data-state=${liveVoice.state} aria-label=${live ? "Return to the live call" : "Start a live call"}
+      ?disabled=${disabled} @click=${() => liveVoice.press()}>
+      ${starting ? html`<span class="btn__spinner"></span>` : liveVoiceIcon}
+    </button>
+  </span>`;
+}
+
 /** The line that says what dictation is doing. It floats above the composer, so neither its text nor its absence moves
  * anything, and it is always drawn so a screen reader hears the first change. */
 function renderDictationStatus(dictation: DictationProps | undefined) {
@@ -2048,6 +2081,7 @@ function renderComposer(props: HomeProps) {
             </div>
             <div class="agent-chat__composer-actions">
               ${renderDictateButton(props.dictation, booting || props.sending || disconnected)}
+              ${renderLiveVoiceButton(props.liveVoice, booting || disconnected)}
               <span class="chat-send-control chat-mobile-primary-action chat-desktop-primary-action">
                 ${showStop ? html`<button type="button" class="chat-send-btn chat-send-btn--stop" ?disabled=${props.stopping || disconnected} @click=${props.onAbort} aria-label="Stop">${props.stopping ? html`<span class="btn__spinner"></span>` : stopIcon}</button>` : html`<button type="submit" class="chat-send-btn chat-send-btn--send" ?disabled=${!canSend}
                   aria-label=${props.streaming ? "Steer message; touch and hold to enqueue" : "Send message"}

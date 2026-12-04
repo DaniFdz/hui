@@ -5757,3 +5757,29 @@ skill pointers.
 This changes the "The chief's method is in the pack" bullet of [Autonomous mode
 drives a session to a draft pull
 request](#autonomous-mode-drives-a-session-to-a-draft-pull-request-2026-11-12).
+
+### One microphone: hold to dictate, tap to go live (2026-12-03)
+
+A conversation has one microphone in its composer and it means two things. Holding
+it dictates; tapping it starts a live session where one can start. Both are input
+the operator is giving, not a surface they are granting.
+
+- **One microphone, one owner.** A live session holds the microphone; dictation
+  is refused while it runs, and starting a live session while another is up ends
+  the first with a sentence that says so. There is never a second capture.
+- **In sight, not in the way.** A live session shows a strip with the bot's face,
+  its status and the newest caption, so the operator can keep reading and typing
+  in the conversation. The full call view stays for when they want it.
+- **Talking and typing are the same conversation.** What the operator types during
+  a live session reaches the live model, and both reach the session's own record.
+- **Barge-in is the model's, not HUI's.** The audio path is full duplex and the
+  model handles interruptions; HUI adds no push-to-talk, no wake word and no
+  voice-activity gate.
+- **No approval surface.** The browser's microphone prompt is the only prompt. A
+  login gate is a credential check, not an approval.
+- **Built in pieces, and nothing claimed early.** The strip ships first, from the
+  Call control a bot's chat already has. The composer's shared microphone (hold
+  to dictate, tap to go live) arrives with the dictation
+  lane's control, and a live session for conversations that are not a bot's chat with its
+  own session route. Until those land, no gesture and no route is claimed that the
+  app does not have.

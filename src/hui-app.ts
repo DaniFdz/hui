@@ -112,8 +112,9 @@ import { getTranscriptionStatus, postTranscription } from "./api/transcriptions.
 import { browserRecorderPlatform } from "./lib/dictation/recorder.ts";
 import { insertDictation } from "./lib/dictation/state.ts";
 import { renderCallBar, renderCallButton, renderCallView, type CallViewProps } from "./views/bot-voice.ts";
-import { liveCallPlatform } from "./lib/voice/live-call-platform.ts";
+import { liveCallPlatform, sessionLiveCallPlatform } from "./lib/voice/live-call-platform.ts";
 import { deleteCall, postCallDelegation, postCallHeartbeat, postCallLines, postCallTask, startBotCall } from "./api/calls.ts";
+import { deleteSessionLive, postSessionLiveDelegation, postSessionLiveHeartbeat, postSessionLiveLines, postSessionLiveTask, startSessionLive } from "./api/sessions-live.ts";
 import { localTimezone, type AutomationProps } from "./views/settings-automation.ts";
 import { workerAction } from "./api/workers.ts";
 import { hasOpenWebAwesomePopup } from "./lib/web-awesome.ts";
@@ -442,9 +443,14 @@ export class HuiApp extends HuiElement {
   /** Set on the bot route's pane while the bot can be called. */
   @property(paneCallProperty) paneCall: PaneCall | undefined;
   @property(paneCallback) onPaneCall: (() => void) | undefined;
-  /** The app's calls (top-level only): the one call with a bot, on GPT-Live. */
+  /** The app's calls (top-level only): the one live session, with a bot's chat or with a plain conversation, on
+   * GPT-Live. A bot's call delegates to the bot; a conversation's call delegates to the conversation itself. */
   private readonly voice = new VoiceController(this, {
-    platform: (bot) => liveCallPlatform(bot, { startBotCall, postCallDelegation, postCallTask, postCallLines, postCallHeartbeat, deleteCall, subscribeSession }),
+    platform: (target) => target.kind === "session"
+      ? sessionLiveCallPlatform(target.sessionId, {
+        startSessionLive, postSessionLiveDelegation, postSessionLiveTask, postSessionLiveLines, postSessionLiveHeartbeat, deleteSessionLive, subscribeSession,
+      })
+      : liveCallPlatform(target, { startBotCall, postCallDelegation, postCallTask, postCallLines, postCallHeartbeat, deleteCall, subscribeSession }),
     now: () => Date.now(),
     setInterval: (callback, ms) => { const timer = window.setInterval(callback, ms); return () => window.clearInterval(timer); },
   });
@@ -1639,10 +1645,16 @@ export class HuiApp extends HuiElement {
     });
   }
 
+  /** The app that owns the one call: the top-level one, which a pane reaches through its ancestors. */
+  private callShell(): HuiApp | undefined {
+    if (!this.embeddedPane) return this;
+    const shell = this.parentElement?.closest("hui-app");
+    return shell instanceof HuiApp ? shell : undefined;
+  }
+
   /** A call is using the microphone. The call lives in the top-level app, so a pane asks the shell around it. */
   private callRunning(): boolean {
-    const shell = this.embeddedPane ? this.parentElement?.closest("hui-app") : this;
-    const phase = shell instanceof HuiApp ? shell.voice.call?.state.phase : undefined;
+    const phase = this.callShell()?.voice.call?.state.phase;
     return phase !== undefined && phase !== "failed" && phase !== "ended";
   }
 
@@ -1662,6 +1674,34 @@ export class HuiApp extends HuiElement {
     if (moved || (this.callRunning() && (phase === "requesting" || phase === "recording"))) this.dictation.cancel();
   }
 
+  /** The conversation's call from its composer: no bot's chat (which keeps its header Call), and one live session at a
+   * time, so pressing it while another call runs ends that call with a sentence. */
+  private liveVoiceProps(): HomeProps["liveVoice"] {
+    const session = this.conversation.selected;
+    const shell = this.callShell();
+    if (!session || !shell) return undefined;
+    const call = shell.voice.call;
+    if (call?.bot.sessionId === session.id) return { state: "live", press: () => shell.voice.expand() };
+    if (session.status === "disconnected") {
+      return { state: "idle", reason: "HUI is disconnected from the machine this conversation runs on.", press: () => shell.startSessionCall(session) };
+    }
+    return { state: "idle", press: () => shell.startSessionCall(session) };
+  }
+
+  /**
+   * The one call this app places: a bot's chat starts its bot's call (so the composer's button and the header's Call
+   * are never two calls), and any other conversation starts its own live session through the gateway's session route.
+   * A call already up elsewhere is replaced, and the new one opens with the sentence that says so: the operator
+   * pressed this to talk now.
+   */
+  private startSessionCall(session: Pick<SessionView, "id" | "title">) {
+    const bot = this.bots.list.find((candidate) => candidate.sessionId === session.id);
+    const started = bot
+      ? this.voice.startCall({ kind: "bot", id: bot.id, sessionId: bot.sessionId, name: bot.name }, { replace: true })
+      : this.voice.startCall({ kind: "session", id: session.id, sessionId: session.id, name: session.title?.trim() || "This conversation" }, { replace: true });
+    if (!started) this.sessions.notify(`Hang up the call with ${this.voice.call?.bot.name ?? "the other one"} first.`, true);
+  }
+
   /** What the composers draw for the microphone. */
   private dictationProps(): NonNullable<HomeProps["dictation"]> {
     const { phase, error, latched, enabled, reason } = this.dictation.state;
@@ -1677,10 +1717,28 @@ export class HuiApp extends HuiElement {
   /** The composer's props, where a send first drops a dictation still in flight: it never sends, and a send never waits for it. */
   private composerProps() {
     const props = this.composer.props();
-    return { ...props, onSendPrompt: ((...args: Parameters<typeof props.onSendPrompt>) => {
+    return { ...props, liveVoice: this.liveVoiceProps(), onSendPrompt: ((...args: Parameters<typeof props.onSendPrompt>) => {
       this.dictation.cancel();
+      // A call that hears this conversation takes the typed words itself: the live model gets them on its data
+      // channel and the call's record keeps them, and nothing is sent as a prompt on top.
+      if (this.sayToCall(args[0])) return;
       props.onSendPrompt(...args);
     }) as typeof props.onSendPrompt };
+  }
+
+  /** What the operator typed, into the call that hears this conversation. False when no call here hears it: another
+   * conversation's call, or no call at all, leaves the send as it was. */
+  private sayToCall(text: string): boolean {
+    const sessionId = this.conversation.selected?.id;
+    if (!sessionId || !text.trim()) return false;
+    const shell = this.embeddedPane ? this.parentElement?.closest("hui-app") : this;
+    const call = shell instanceof HuiApp ? shell.voice.call : undefined;
+    if (!call || call.bot.sessionId !== sessionId) return false;
+    if (!(shell as HuiApp).voice.say(text)) return false;
+    this.composer.setDraft("");
+    this.composer.attachments = [];
+    this.requestUpdate();
+    return true;
   }
 
   /** The composer host this element renders itself: a pane app's copy lives inside another `hui-app`, and the shell's
@@ -2833,11 +2891,12 @@ export class HuiApp extends HuiElement {
   }
 
   private callViewProps(bot: Pick<BotView, "id" | "name" | "title" | "avatar" | "sessionId" | "memory">, call: NonNullable<VoiceController["call"]>): CallViewProps {
+    const own = call.bot.kind === "session";
     return {
       bot: { id: bot.id, name: bot.name, ...(bot.title ? { title: bot.title } : {}), ...(bot.avatar ? { avatar: bot.avatar } : {}) },
       state: call.state,
       now: this.voice.now,
-      summarizing: Boolean(bot.memory?.waiting),
+      summarizing: !own && Boolean(bot.memory?.waiting),
       // Read every animation frame by the face, never rendered: the bot's voice while it speaks, else the microphone.
       level: this.callLevel,
       onToggleMic: () => this.voice.toggleMic(),
@@ -2847,23 +2906,39 @@ export class HuiApp extends HuiElement {
         void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call-bar__open")?.focus());
       },
       onExpand: () => {
-        if (this.view !== "bot" || this.activeBotId !== bot.id || this.settingsOpen) this.navigate({ kind: "bot", id: bot.id });
+        // A bot's call returns to the bot's chat; a conversation's call is already over its own chat.
+        if (!own && (this.view !== "bot" || this.activeBotId !== bot.id || this.settingsOpen)) this.navigate({ kind: "bot", id: bot.id });
         this.voice.expand();
         void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call__control--hangup")?.focus());
       },
       onHangUp: () => {
         this.voice.hangUp();
-        this.focusBotChat();
+        if (own) this.focusActiveComposer();
+        else this.focusBotChat();
       },
       onClose: () => {
         this.voice.closeCall();
-        this.focusBotChat();
+        if (own) this.focusActiveComposer();
+        else this.focusBotChat();
       },
     };
   }
 
   private readonly callLevel = (): number | undefined =>
     this.voice.call?.state.phase === "speaking" ? this.voice.voiceLevel() : this.voice.micLevel();
+
+  /** A conversation's own call, open over the conversation it belongs to: the same view a bot's call draws in its chat. */
+  private renderSessionCallView() {
+    const call = this.voice.call;
+    if (!call || call.bot.kind !== "session" || call.minimized || this.embeddedPane) return nothing;
+    if (this.conversation.selected?.id !== call.bot.sessionId) return nothing;
+    return html`<div class="shell-call-view">${renderCallView(this.callViewProps(this.sessionCallBot(call), call))}</div>`;
+  }
+
+  /** What a conversation's call draws as its owner: the conversation's own title, and the default face. */
+  private sessionCallBot(call: NonNullable<VoiceController["call"]>) {
+    return { id: call.bot.id, name: call.bot.name, sessionId: call.bot.sessionId } as Pick<BotView, "id" | "name" | "title" | "avatar" | "sessionId" | "memory">;
+  }
 
   /** The call, while the operator is elsewhere in HUI (another page, another bot, Settings). */
   private floatingCall() {
@@ -2873,9 +2948,18 @@ export class HuiApp extends HuiElement {
     return call;
   }
 
+  /** The call that draws the minimized strip here: a conversation's own call keeps its full view instead once it is
+   * open over the conversation it belongs to. */
+  private floatingCallBar() {
+    const call = this.floatingCall();
+    if (!call) return undefined;
+    const own = call.bot.kind === "session" && !call.minimized && this.conversation.selected?.id === call.bot.sessionId;
+    return own ? undefined : call;
+  }
+
   /** That call stays in sight in a band above the page's content (`shell--call-bar` makes room), never over it. */
   private renderFloatingCallBar() {
-    const call = this.floatingCall();
+    const call = this.floatingCallBar();
     if (!call) return nothing;
     const bot = this.bots.list.find((candidate) => candidate.id === call.bot.id) ?? { id: call.bot.id, name: call.bot.name, sessionId: call.bot.sessionId };
     return renderCallBar({ ...this.callViewProps(bot, call), floating: true });
@@ -3318,6 +3402,8 @@ export class HuiApp extends HuiElement {
         : {}),
       groups: this.listedGroups,
       findSession: (id) => this.listedSession(id),
+      // The composer's call button belongs to the app that owns the one call, and only a plain conversation has one.
+      ...(!this.embeddedPane && this.liveVoiceProps() ? { liveVoice: this.liveVoiceProps() } : {}),
       ...(this.paneBot && this.onPaneBotPanel ? { bot: {
         ...this.paneBot,
         onTogglePanel: () => this.onPaneBotPanel?.(),
@@ -3655,7 +3741,7 @@ export class HuiApp extends HuiElement {
     }
 
     if (this.settingsOpen) {
-      return html`<div class="shell shell--settings settings-shell ${this.mobileNavLayout ? "shell--mobile-nav" : ""} ${this.floatingCall() ? "shell--call-bar" : ""}">
+      return html`<div class="shell shell--settings settings-shell ${this.mobileNavLayout ? "shell--mobile-nav" : ""} ${this.floatingCallBar() ? "shell--call-bar" : ""}">
         ${renderSettingsPage({
           page: this.settingsPage,
           worktrees: {
@@ -3794,7 +3880,7 @@ export class HuiApp extends HuiElement {
       this.view === "bot";
 
     return html`<div
-      class="shell app-shell ${this.mobileNavLayout ? "shell--mobile-nav" : ""} ${chatLikeRoute ? "shell--chat" : ""} ${chatLikeRoute && this.mobileNavLayout ? "shell--merged-chat-chrome" : ""} ${this.floatingCall() ? "shell--call-bar" : ""}"
+      class="shell app-shell ${this.mobileNavLayout ? "shell--mobile-nav" : ""} ${chatLikeRoute ? "shell--chat" : ""} ${chatLikeRoute && this.mobileNavLayout ? "shell--merged-chat-chrome" : ""} ${this.floatingCallBar() ? "shell--call-bar" : ""}"
       @keydown=${closeDrawerOnEscape}
       @pointerdown=${startDrawerSwipe}
       @touchstart=${trackDrawerEdgeTouch}
@@ -3811,6 +3897,7 @@ export class HuiApp extends HuiElement {
       ${this.renderForkDialog()}
       ${this.renderBotDialogs()}
       ${this.renderFloatingCallBar()}
+      ${this.renderSessionCallView()}
       ${this.commandPalette()}
       ${renderUpdateDialog(this.updates.dialogProps())}
       ${this.renderGatewayDialog()}
