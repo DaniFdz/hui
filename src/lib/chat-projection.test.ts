@@ -202,6 +202,14 @@ test("a bot's working label says its memory is summarizing", () => {
   );
   assert.equal(workingLabel(writing, memory({})), "Writing response…");
   assert.equal(workingLabel(writing), "Writing response…");
+
+  const reading = [{ kind: "tool" as const, id: "t", name: "read_file", status: "running" as const }];
+  assert.equal(
+    workingLabel(reading, memory({ failing: { node: "1+4", error: "429 rate limited", since: "2026-10-05T08:59:00.000Z" } })),
+    "Reading files…",
+    "a tool that is still running says what the turn is doing, whatever the memory is up to",
+  );
+  assert.equal(workingLabel(reading, memory({ waiting: true, built: 2, pending: 3 })), "Reading files…");
 });
 
 test("collapses a long tool-heavy run into one activity row", () => {

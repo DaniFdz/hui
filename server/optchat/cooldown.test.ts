@@ -111,7 +111,8 @@ test("one cooling paid merge cannot block a later free leaf or settling", { time
   assert.equal(memory.status().failing?.node, "0+2");
 
   await memory.append("user", "short later message");
-  assert.equal(await memory.settle(3), true, "the view settles while the merge is still cooling");
+  await until(memory, () => memory.settled(3));
+  assert.equal(memory.settled(3), true, "the view settles while the merge is still cooling");
   assert.equal(memory.tree.text(0, 2), "user: short later message");
   assert.equal(memory.tree.has(1, 0), false);
   assert.equal(memory.status().pending, 1, "the failed merge is still pending");
@@ -143,7 +144,8 @@ test("all merge slots cooling bound paid attempts while free merges and paid lea
     assert.equal(gate.calls.filter(({ request }) => merge(request)).length, 2, "fresh paid merges stay bounded while both timers cool");
     gate.calls[callIndex]!.reply(summary(i));
   }
-  assert.equal(await memory.settle(12), true, "all paid leaves settle without firing a retry");
+  await until(memory, () => memory.settled(12));
+  assert.equal(memory.settled(12), true, "all paid leaves settle without firing a retry");
   assert.equal(clock.pending.length, 2);
   assert.equal(memory.tree.has(1, 2), false);
 

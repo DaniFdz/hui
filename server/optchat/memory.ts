@@ -125,7 +125,7 @@ export class OptChatMemory {
     const context = options.context ?? OPTCHAT_DEFAULTS.context;
     let edits = 0;
     const edited = () => { edits++; this.#file?.changed(); };
-    this.#view = new View(this, { high: view, low: view / 2 }, { changed: () => this.#changed(), edited });
+    this.#view = new View(this, { high: view, low: view / 2 }, { edited });
     this.#context = new View(this, { high: context, low: context / 2 }, { edited });
     const saved = "problem" in contents.saved ? contents.saved.problem : checkViews(contents.saved.value, this.#log.length, this.tree);
     if (typeof saved === "string") {
@@ -316,9 +316,6 @@ export class OptChatMemory {
 
   settled(before: number): boolean { return this.#view.settled(before); }
 
-  /** Resolves true when every part covering messages before `before` is built, false if `signal` aborts first. */
-  settle(before: number, signal?: AbortSignal): Promise<boolean> { return this.#view.settle(before, signal); }
-
   status(): OptChatStatus {
     const failing = this.#compactor.failing;
     return {
@@ -350,12 +347,11 @@ export class OptChatMemory {
     return browsePage({ title, log: this.#log, tree: this.tree, view: this.#view.parts() });
   }
 
-  /** Stops summarizing, releases waiters, then closes the files once pending writes land, the views' last. */
+  /** Stops summarizing, then closes the files once pending writes land, the views' last. */
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
     this.#compactor.close();
-    this.#view.close();
     this.#listeners.clear();
     await this.#appending;
     await this.#store.close();

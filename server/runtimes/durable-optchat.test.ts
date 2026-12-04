@@ -369,8 +369,10 @@ test("the compactor sends its memory's own provider session, so OpenCode routes 
 test("the compactor's size loop runs through the provider and keeps the shortest line", { timeout: 45_000 }, async (t) => {
   const f = await fixture(t);
   const host = f.host();
-  const { session } = await botSession(f, host, "bot-oversize");
-  await turns(session, [`OPT_BIG E2E_OVERSIZE_MEMORY${" kept".repeat(150)}`, "OPT_NEXT"]);
+  const { session, id } = await botSession(f, host, "bot-oversize");
+  await turns(session, [`OPT_BIG E2E_OVERSIZE_MEMORY${" kept".repeat(150)}`]);
+  await statusWhere(host, id, (status) => status.messages === 2 && status.pending === 0 && status.waiting === undefined);
+  await turns(session, ["OPT_NEXT"]);
   const calls = (await providerRequests(f.log)).filter(compacting);
   assert.deepEqual(calls.map((call) => call.messages.length), [1, 3], "the second try in the same conversation");
   const [, , feedback] = calls[1]!.messages;

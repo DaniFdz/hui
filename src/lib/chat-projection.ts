@@ -195,9 +195,22 @@ export function activityLabel(items: readonly ChatActivity[], streaming: boolean
 /** Longest memory failure reason the working indicator shows before it ellipsizes. */
 const MEMORY_ERROR_CHARS = 90;
 
-/** Short, user-facing description for the transient working indicator. OptChat building a bot's memory summaries is
- * what its turn is doing, so it wins over what the transcript's last item suggests. */
+/** What a running tool call is doing, by its name; undefined for a name HUI has no words for. */
+function toolWorkingLabel(name: string): string | undefined {
+  const normalized = name.toLocaleLowerCase().replace(/[\s-]+/g, "_");
+  if (/^(read|read_file|file_read|glob|grep|find|search|list|ls)(_|$)/u.test(normalized)) return "Reading files…";
+  if (/^(write|write_file|file_write|edit|apply_patch)(_|$)/u.test(normalized)) return "Editing files…";
+  if (/^(bash|shell|exec|run_command|command|terminal|npm|pnpm|yarn|test)(_|$)/u.test(normalized)) return "Running command…";
+  if (/^git(_|$)/u.test(normalized)) return "Checking git…";
+  return undefined;
+}
+
+/** Short, user-facing description for the transient working indicator. A tool call still running is what the turn is
+ * doing, so it wins over the memory's state; otherwise that state, or the transcript's last item, describes it. */
 export function workingLabel(items: readonly TranscriptItem[], memory?: BotMemoryStatus): string {
+  const latest = items.at(-1);
+  const running = latest?.kind === "tool" && (latest.status ?? "running") === "running" ? toolWorkingLabel(latest.name) : undefined;
+  if (running) return running;
   if (memory?.failing) {
     const reason = memory.failing.error.replace(/\s+/gu, " ").trim();
     return `Memory summaries retrying: ${reason.length > MEMORY_ERROR_CHARS ? `${reason.slice(0, MEMORY_ERROR_CHARS).trimEnd()}…` : reason}`;
@@ -206,16 +219,8 @@ export function workingLabel(items: readonly TranscriptItem[], memory?: BotMemor
     const total = memory.built + memory.pending;
     return memory.pending > 0 ? `Summarizing memory… ${memory.built} of ${total} summaries` : "Summarizing memory…";
   }
-  const latest = items.at(-1);
   if (latest?.kind === "message" && latest.role === "assistant") return "Writing response…";
   if (latest?.kind === "thinking") return "Thinking…";
-  if (latest?.kind === "tool" && (latest.status ?? "running") === "running") {
-    const name = latest.name.toLocaleLowerCase().replace(/[\s-]+/g, "_");
-    if (/^(read|read_file|file_read|glob|grep|find|search|list|ls)(_|$)/u.test(name)) return "Reading files…";
-    if (/^(write|write_file|file_write|edit|apply_patch)(_|$)/u.test(name)) return "Editing files…";
-    if (/^(bash|shell|exec|run_command|command|terminal|npm|pnpm|yarn|test)(_|$)/u.test(name)) return "Running command…";
-    if (/^git(_|$)/u.test(name)) return "Checking git…";
-  }
   return "Working…";
 }
 

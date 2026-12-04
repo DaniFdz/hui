@@ -31,13 +31,9 @@ export type ViewLimits = { readonly high: number; readonly low: number };
 export type ViewState = { readonly parts: readonly Part[]; readonly batch: boolean };
 
 export type ViewHooks = {
-  /** Something a caller of `settle()` may report changed (a waiter came or went). */
-  readonly changed?: () => void;
   /** The parts or the batch state changed: what `state()` returns is new. */
   readonly edited?: () => void;
 };
-
-type Waiter = { readonly before: number; done(settled: boolean): void };
 
 const PLACEHOLDER_BYTES = bytes(PLACEHOLDER);
 const CONTEXT_SHORTENED = "[Context shortened to fit the memory budget.]";
@@ -55,7 +51,6 @@ export class View {
   /** The sawtooth's marks, read at every fit; a test may change them between steps. */
   limits: ViewLimits;
   readonly #source: ViewSource;
-  readonly #changed: () => void;
   readonly #edited: () => void;
   #parts: Part[] = [];
   /** Absolute message position through which all view parts have already been checked as built. */
@@ -63,12 +58,10 @@ export class View {
   #size = 0;
   #batch = false;
   #batches = 0;
-  #waiters = new Set<Waiter>();
 
   constructor(source: ViewSource, limits: ViewLimits, hooks: ViewHooks = {}) {
     this.#source = source;
     this.limits = limits;
-    this.#changed = hooks.changed ?? (() => {});
     this.#edited = hooks.edited ?? (() => {});
   }
 
@@ -84,8 +77,6 @@ export class View {
   get batching(): boolean { return this.#batch; }
   /** Batches started so far. */
   get batches(): number { return this.#batches; }
-  /** Callers waiting in `settle()`. */
-  get waiting(): number { return this.#waiters.size; }
 
   #built([l, i]: Part): boolean { return this.#source.tree.has(l, i); }
   #text([l, i]: Part): string { return this.#source.tree.text(l, i) ?? PLACEHOLDER; }
@@ -141,27 +132,6 @@ export class View {
     return this.first() >= Math.min(before, this.#source.length);
   }
 
-  /** Resolves true once `settled(before)`, or false if `signal` aborts first. */
-  settle(before: number, signal?: AbortSignal): Promise<boolean> {
-    if (this.settled(before)) return Promise.resolve(true);
-    if (signal?.aborted) return Promise.resolve(false);
-    return new Promise((resolve) => {
-      const onAbort = () => waiter.done(false);
-      const waiter: Waiter = {
-        before,
-        done: (settled) => {
-          if (!this.#waiters.delete(waiter)) return;
-          signal?.removeEventListener("abort", onAbort);
-          resolve(settled);
-          this.#changed();
-        },
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      this.#waiters.add(waiter);
-      this.#changed();
-    });
-  }
-
   /**
    * A new message: its level-0 part goes at the end and, between batches, nothing else changes. `batch` starts a batch
    * even under the high mark (the compaction view merges whenever the chat view does).
@@ -212,7 +182,6 @@ export class View {
         this.#edited();
       }
     }
-    for (const waiter of [...this.#waiters]) if (this.settled(waiter.before)) waiter.done(true);
   }
 
   /**
@@ -292,10 +261,5 @@ export class View {
   /** `<chat>`, one `id+n|text` line per part, `</chat>`. Node texts never change, so a frozen list renders the same. */
   render(parts: readonly Part[] = this.#parts): string {
     return `<chat>\n${parts.map((part) => `${label(part)}|${flatten(this.#text(part))}`).join("\n")}\n</chat>`;
-  }
-
-  /** Releases every waiter: nothing will be summarized any more. */
-  close(): void {
-    for (const waiter of [...this.#waiters]) waiter.done(false);
   }
 }
