@@ -6923,6 +6923,78 @@ arrives during the call) and `session.close`. A request waits (at most 2 s)
 for the end of the user's turn that asked for it, whose line is written first, so
 the record reads in order.
 
+### Live voice for a conversation
+
+The same GPT-Live call for a conversation that is not a bot's chat, addressed by HUI's
+session id (`server/api/sessions-live.ts`, `server/routes/sessions-live.ts`). The audio
+goes browser ↔ ChatGPT exactly as a bot's call does: the gateway sets the call up, keeps
+the credential and never sees the audio. The identity is the conversation's own, not a
+bot's: its title, the directory it runs in and the newest messages of its transcript, so
+there is no SOUL.md, no OptChat memory and no utility-model helper.
+
+```ts
+type LiveSessionRequest = { sdp: string };
+type LiveSessionStarted = {
+  sessionId: string; callId: string; answer: string; model: string; voice: GptLiveVoice; account: { name: string };
+  instructionsBytes: number; contextBytes: number;   // the instructions, and the conversation context inside them
+};
+```
+
+### `POST /__hui/sessions/:id/live`
+
+Request `LiveSessionRequest`.
+
+201 `LiveSessionStarted`: the same call the bot route places, for a conversation. The offer
+is checked and the session built exactly as a bot's call is, and the answer SDP and HUI's
+own call id are all that comes back. The instructions are the conversation's own context:
+what it is (its title), where it runs (its tool and directory), when it is, how to speak on
+a call, and the newest messages of its transcript verbatim (its newest 4 KB, quoted inside
+`<recent>`), plus the contract that anything needing tools, files or actions is delegated to
+the conversation itself. 404 `unknown session: <id>`; 409 without a usable ChatGPT login,
+with the sentence the calls status gives; 409 for a conversation whose turns run on a remote
+worker (the delegated turn would have to cross machines and nothing proves that yet); 429 for
+a third concurrent call; 400 for an offer that is not audio-only.
+
+### `POST /__hui/sessions/:id/live/:callId/lines`
+
+Request `{ lines: [{ role, text, at? }] }`.
+
+`{ kept }`, with the bot route's bounds and its 400s. The lines stay with the call in the
+gateway (its newest 400) until it ends.
+
+### `POST /__hui/sessions/:id/live/:callId/delegations`
+
+Request `{ id, request }`.
+
+`CallDelegationResult`. `id` is GPT-Live's delegation item and `request` its text (≤ 4,000
+characters, one line). The request becomes an **ordinary turn of the conversation** through
+the same path the composer uses: `prompt` when it is idle, a `follow-up` behind a running
+turn, and the `settled` event that ends the turn answering it. The answer is `handed-off`
+with the task's id, because the turn runs in the conversation rather than inside the call:
+GPT-Live is told it is being worked on there, so it keeps talking meanwhile. 404 when the
+call ended.
+
+### `POST /__hui/sessions/:id/live/:callId/tasks/:task`
+
+`CallTaskResult` once the conversation's turn ends: its last assistant message, without
+markdown and at most 1,800 characters, or what to tell the user when the runtime failed or
+the turn passed 600 s. The browser gives it to GPT-Live as the delegation's speakable
+answer while the call is up. 404 once the call ended, or for a task it never had.
+
+### `POST /__hui/sessions/:id/live/:callId/heartbeat`
+
+`{ ok: true }`. A live session that sends nothing for 90 s ends and is recorded; 404
+afterwards.
+
+### `DELETE /__hui/sessions/:id/live/:callId`
+
+`{ ended }`: the slot frees and the call's record is written. **The record.** The `CallRecord`
+— every line in the order things happened, the hand-offs included — becomes one passive
+`hui.call` entry of that conversation, the same entry a bot's call writes, so the transcript
+draws the same card. No summary is written (`summaryUnavailable: true`), because a
+conversation's own model answers its own turns and the card keeps what was said. A call where
+nothing was said leaves no record.
+
 ## Constraints
 
 - Only one runtime per session id. Opening twice returns the same runtime.

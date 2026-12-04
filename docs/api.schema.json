@@ -7650,6 +7650,64 @@
         }
       ]
     },
+    "LiveSessionRequest": {
+      "type": "object",
+      "required": [
+        "sdp"
+      ],
+      "properties": {
+        "sdp": {
+          "type": "string"
+        }
+      }
+    },
+    "LiveSessionStarted": {
+      "type": "object",
+      "required": [
+        "sessionId",
+        "callId",
+        "answer",
+        "model",
+        "voice",
+        "account",
+        "instructionsBytes",
+        "contextBytes"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "callId": {
+          "type": "string"
+        },
+        "answer": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "voice": {
+          "$ref": "#/$defs/GptLiveVoice"
+        },
+        "account": {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "instructionsBytes": {
+          "type": "number"
+        },
+        "contextBytes": {
+          "type": "number"
+        }
+      }
+    },
     "LocalPathError": {
       "type": "object",
       "required": [
@@ -16502,6 +16560,10 @@
       "CallTaskResult",
       "CallsStatus"
     ],
+    "sessions-live": [
+      "LiveSessionRequest",
+      "LiveSessionStarted"
+    ],
     "diagnostics": [
       "DiagnosticArea",
       "DiagnosticEvent",
@@ -17930,6 +17992,57 @@
       },
       "response": {
         "$ref": "#/$defs/JiraLinkResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/live",
+      "request": {
+        "$ref": "#/$defs/LiveSessionRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/LiveSessionStarted"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/__hui/sessions/:id/live/:callId",
+      "response": {
+        "$ref": "#/$defs/CallEnded"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/live/:callId/delegations",
+      "request": {
+        "$ref": "#/$defs/CallDelegationRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/CallDelegationResult"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/live/:callId/heartbeat",
+      "response": {
+        "$ref": "#/$defs/CallHeartbeat"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/live/:callId/lines",
+      "request": {
+        "$ref": "#/$defs/CallLinesRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/CallLinesKept"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/live/:callId/tasks/:task",
+      "response": {
+        "$ref": "#/$defs/CallTaskResult"
       }
     },
     {

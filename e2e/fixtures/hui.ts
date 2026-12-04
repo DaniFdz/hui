@@ -232,6 +232,9 @@ export type Hui = {
    */
   world(name: WorldName): Promise<World>;
   textOf(target: Locator): Promise<string>;
+  /** One computed style property of the first element a selector names, as the page resolves it: the cascade's answer,
+   * not the stylesheet's text, so a rule that lost a specificity fight shows as the value the operator sees. */
+  styleOf(selector: string, property: string): Promise<string>;
   /**
    * A node's own text width against the box that draws it, by CSS selector. A scroll width wider than the client width
    * means the node cuts its own text, which a visibility read cannot see. `null` when the page has no such node.
@@ -1274,6 +1277,11 @@ function huiTest(offline: boolean) {
       tab: async () => (await steps.tabs()).at(-1),
       expectLinkTo: (within, name, href) => expect(within.getByRole("link", name)).toHaveAttribute("href", href),
       textOf: async (target) => (await target.textContent()) ?? "",
+      styleOf: (selector, property) => browser().evaluate(([query, name]) => {
+        const node = document.querySelector(query);
+        if (!node) throw new Error(`hui.styleOf: nothing matches ${query}`);
+        return getComputedStyle(node).getPropertyValue(name).trim();
+      }, [selector, property] as const),
       textOverflow: (selector) => browser().evaluate((query) => {
         const node = document.querySelector(query);
         return node ? { clientWidth: node.clientWidth, scrollWidth: node.scrollWidth } : null;
