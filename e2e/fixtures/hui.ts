@@ -242,6 +242,12 @@ export type Hui = {
   textOverflow(selector: string): Promise<{ clientWidth: number; scrollWidth: number } | null>;
   /** Whether a node draws at all, by CSS selector: `false` for one its own CSS hides, `display: none` or otherwise. */
   drawn(selector: string): Promise<boolean>;
+  /**
+   * Every node a CSS selector matches, in document order, with its own scroll offset inside its box: `top` is where the
+   * reader scrolled to, `client` the box it draws and `scroll` the content it holds. A node whose `scroll` is taller than
+   * its `client` scrolls, and one at `top + client >= scroll` sits at its end.
+   */
+  scrolls(selector: string): Promise<{ top: number; client: number; scroll: number }[]>;
   /** A node's computed cursor by CSS selector, or null when the page has no such node. */
   cursorOf(selector: string): Promise<string | null>;
   /**
@@ -1290,6 +1296,8 @@ function huiTest(offline: boolean) {
         const node = document.querySelector(query);
         return node ? node.getClientRects().length > 0 : false;
       }, selector),
+      scrolls: (selector) => browser().evaluate((query) => [...document.querySelectorAll(query)]
+        .map((node) => ({ top: node.scrollTop, client: node.clientHeight, scroll: node.scrollHeight })), selector),
       cursorOf: (selector) => browser().evaluate((query) => {
         const node = document.querySelector(query);
         return node ? getComputedStyle(node).cursor : null;
