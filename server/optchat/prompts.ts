@@ -99,7 +99,10 @@ A summary tags each item with its kind: user (the user's words), talk
 a computer task, which the log holds as a user message starting
 "[id] "). A short message is its own line, word for word. Recent lines
 cover one message each; the older the messages, the more a line covers.
-A message not summarized yet shows as "(not summarized yet: zoom it)".
+A message not summarized yet is a line of its own too, id+1|kind: text,
+cut at a summary's size. Where the oldest messages did not fit, one
+bracketed line with no id+n says how many were left out and gives the id
+of the first, which zoom(id, 1) opens whole.
 No message appears in full, not even the last ones.
 
 Navigating: zoom(id, n) opens line id+n into the two lines of n/2

@@ -140,14 +140,28 @@ first user message after the last answer or tool result stands in, and a
 
 **A run's view is frozen.** A run is keyed by its first input submission, which
 stays the same across the generations of one run. At its first request the hook
-waits until every line of the view before the run's input is a summary (the
-memory's status says `waiting` meanwhile; Stop ends the wait and the turn), then
-freezes the view's parts before that input and writes them to `runs.jsonl` before
-the request is sent (fsync, first record of a run wins). Every later request of
-the run, a retry and a request Durable resends after a crash or restart carry the
-same view, even when the memory has merged lines meanwhile or merges them
-differently after a restart (a smaller view budget, say). Node texts never change
-once built, so the frozen parts always render the same bytes.
+freezes the view before the run's input at once, without waiting on the
+compactor: every line summarized by then goes as its summary, and every message
+not summarized yet goes as its own log line, `id+1|kind: text` cut at a
+summary's size, which `zoom(id, 1)` and `date(id)` still open. No request carries
+`(not summarized yet: zoom it)`, and no turn waits on a summary: what the
+compactor builds meanwhile is in the next turn's view, not this one's.
+
+The raw lines a view carries are bounded by the view's own budget (128,000
+bytes): the newest raw lines that fit are kept, and the oldest are left out
+behind one line that says how many and gives the id of the first of them, which
+`zoom(158, 1)` opens whole. An `optchat_view_partial` diagnostic records both
+counts for the operator. What the
+request carries is written to `runs.jsonl` before it is sent (fsync, first record
+of a run wins): the view's parts, and the block's bytes when part of it was raw.
+Every later request of the run, a retry and a request Durable resends after a
+crash or restart carry those same bytes, even when the memory has summarized or
+merged lines meanwhile or merges them differently after a restart (a smaller view
+budget, say); a partial block past the reader's 1 MiB limit is the one exception,
+not persisted at all, and that run re-freezes on a replay. Node texts never change
+once built, so a frozen list of parts always renders the same bytes. A block frozen
+while it held raw lines is no turn's cache prefix: it carries no cache mark, and no
+later request looks for a mark in it.
 
 **Prompt and tools.** The `optchat` prompt section is the spec's MASTER and
 VIEW_DOC for the document's name: no date and no state, so it is byte-identical
@@ -177,8 +191,7 @@ memory's own provider session (`hui-optchat-<conversation>`), apart from its
 turns' session, since a provider that routes by session, such as OpenCode,
 rejects a call without one. It thinks at medium unless
 the document says otherwise, or at the nearest level below that the model has: a
-summary is quick work a turn may be waiting on, so a model without medium gets
-low, not high. Its context is the compaction view's lines before
+summary is quick work, so a model without medium gets low, not high. Its context is the compaction view's lines before
 the node ([The view](#the-view)), up to the first one that is not a summary yet:
 as revision `3c190e0` allows, a message starts while at most 7 earlier ones still
 wait for theirs, so a turn that brought many messages can be summarized in parallel
@@ -294,7 +307,7 @@ Each memory lives in `<HUI_DURABLE_DIR>/optchat/<conversation id>/` (by default
 |---|---|
 | `main/YYYY-MM-DD.jsonl` | the log, one message per line: `{i, kind, text, size, date, src}` |
 | `tree/YYYY-MM-DD.jsonl` | the summaries, one node per line: `{l, i, text, size}` |
-| `runs.jsonl` | the frozen view of each run: `{run, entry, t0, parts}` |
+| `runs.jsonl` | the frozen view of each run: `{run, entry, t0, parts}`, and `text` holding the bytes a view frozen with raw lines carried |
 | `usage.json` | the compactor's totals: `{version: 1, usage: {calls, input, output, cacheRead, cacheWrite, cost}}` |
 | `view.json` | the chat view and the compaction view: `{version: 1, chat: {parts, batch}, compaction: {parts, batch}}`, parts as `[level, index]`, `batch` true while a batch is under way |
 | `cutoff.json` | the latest reset (a clear) the memory is built after, `{entry}`, and `{abandoned: true}` for the memory of a branch a rewind left behind; a record written whole, absent until a reset or a rewind. A memory with no log starts projecting from `entry` |
@@ -318,12 +331,12 @@ that holds the Durable store lock (`harness.lock`).
 otherwise (or while this process does not own the store):
 
 ```ts
-const status = await host.optchat.status(id); // messages, built, pending, viewBytes, viewLines, waiting, failing, usage
+const status = await host.optchat.status(id); // messages, built, pending, viewBytes, viewLines, waiting (the compactor is building now), failing, usage
 const view = await host.optchat.view(id); // the current view, rendered
 await host.optchat.zoom(id, 0, 8); await host.optchat.date(id, 0);
 const hits = await host.optchat.search(id, "deploy window"); // id+1 lines, newest first
 const page = await host.optchat.html(id); // view, every message and each tree level, escaped
-const stop = host.optchat.subscribe(id, (status) => render(status)); // e.g. "Summarizing memory…" while waiting
+const stop = host.optchat.subscribe(id, (status) => render(status)); // e.g. "Summarizing memory…" while the compactor builds
 ```
 
 For a bot, `hui bot memory <bot>` prints the status and the view, `--zoom id+n`
@@ -349,7 +362,9 @@ grow), for example `jq -r '"\(.i) \(.kind): \(.text)"' main/*.jsonl`.
   the line that asked. It never appends, edits or summarizes.
 - **The view is frozen per run and stored.** The spec renders the view once per
   turn in its own process. Durable reruns a request after a retry, a crash or a
-  restart, so the view is stored before the request is sent.
+  restart, so the view is stored before the request is sent. The spec's turn waits
+  for the view's summaries first; HUI does not, and freezes what exists together
+  with the log lines for the rest.
 - **Input boundaries are Durable's.** Several inputs placed together stay separate
   user messages (the spec joins them into one block), and steering input reaches
   the run between tool calls, logged as `user`, as in the spec.
@@ -383,8 +398,8 @@ grow), for example `jq -r '"\(.i) \(.kind): \(.text)"' main/*.jsonl`.
   Anthropic-specific: a follow-up.
 - **Merges wait for every line before their end.** The revision starts a merge
   once both its halves are built; HUI waits until every line before the merge's
-  end is, so a merge reads its whole context. A turn never waits on a merge, so
-  this costs it no time.
+  end is, so a merge reads its whole context. A turn waits on no summary or
+  merge, so this costs it no time.
 - **The revision's new prompt is not used.** The gist has no license, so this
   change takes the revision's ideas in HUI's own code and words and copies none of
   its text.
@@ -398,8 +413,9 @@ grow), for example `jq -r '"\(.i) \(.kind): \(.text)"' main/*.jsonl`.
   an OptChat turn.
 - Compactor requests carry the gateway's own provider identity, not the
   conversation's HUI session, and do not run PI extensions' provider handlers.
-- Enabling a conversation that has history logs all of it; its first turn waits
-  until that history is summarized.
+- Enabling a conversation that has history logs all of it; its first turn carries
+  that history as raw log lines within the view's budget until the compactor has
+  summarized it.
 - A memory that cannot be opened (a log with a missing message is refused) fails
   the hook: Durable reports it and sends its own request for that turn.
 - HUI's prompt inspection and context meter show Durable's view of the

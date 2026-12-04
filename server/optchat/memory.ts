@@ -68,7 +68,7 @@ export type OptChatStatus = {
   readonly pending: number;
   readonly viewBytes: number;
   readonly viewLines: number;
-  /** A turn waits for the view's summaries ("Summarizing memory…"). */
+  /** The compactor is building a node right now ("Summarizing memory…"); a turn never waits on one. */
   readonly waiting?: true;
   readonly failing?: Failing;
   /** Compactor spend since this memory opened. */
@@ -76,6 +76,10 @@ export type OptChatStatus = {
 };
 
 const isIndex = (value: number) => Number.isSafeInteger(value) && value >= 0;
+
+/** One line in place of the raw lines a partial view left out, naming the first of them and how to read them. */
+const leftOut = (count: number, id: number): string =>
+  `[${count} earlier message${count === 1 ? "" : "s"} not summarized yet and left out to fit the memory budget; zoom(${id}, 1) reads ${count === 1 ? "it" : "each one"} whole.]`;
 
 /** What `open` read: the log, the tree's nodes, `view.json` or why it cannot be used, and the usage kept beside them. */
 type OpenedContents = {
@@ -98,6 +102,7 @@ export class OptChatMemory {
   #usageFile: UsageFile | undefined;
   readonly #compactor: Compactor;
   readonly #cap: number;
+  readonly #node: number;
   readonly #now: () => Date;
   #name: string;
   #listeners = new Set<() => void>();
@@ -110,6 +115,7 @@ export class OptChatMemory {
     this.dir = dir;
     this.#store = store;
     this.#cap = options.cap ?? OPTCHAT_DEFAULTS.cap;
+    this.#node = options.node ?? OPTCHAT_DEFAULTS.node;
     this.#now = options.now ?? (() => new Date());
     this.#name = options.name;
     for (const node of contents.nodes) this.tree.set(node.l, node.i, node.text);
@@ -119,7 +125,7 @@ export class OptChatMemory {
     const context = options.context ?? OPTCHAT_DEFAULTS.context;
     let edits = 0;
     const edited = () => { edits++; this.#file?.changed(); };
-    this.#view = new View(this, { high: view, low: view / 2 }, { changed: () => this.#changed(), edited });
+    this.#view = new View(this, { high: view, low: view / 2 }, { edited });
     this.#context = new View(this, { high: context, low: context / 2 }, { edited });
     const saved = "problem" in contents.saved ? contents.saved.problem : checkViews(contents.saved.value, this.#log.length, this.tree);
     if (typeof saved === "string") {
@@ -266,15 +272,52 @@ export class OptChatMemory {
   /** Renders a frozen list of parts again: node texts never change once built. */
   renderParts(parts: readonly Part[]): string { return this.#view.render(parts); }
 
+  /**
+   * The block for the messages before `before` when not all of them are summarized yet: a built part's summary, and an
+   * unbuilt message's own log line, which `zoom` and `date` open. Raw lines are kept newest first within `budget` bytes;
+   * the oldest ones left out are named by one marker, which gives the id of the first of them.
+   */
+  partial(before: number, budget = this.#view.limits.high): { readonly text: string; readonly raw: number; readonly dropped: number } {
+    const lines = this.#view.parts(before).map((part) => {
+      const text = this.tree.text(part[0], part[1]);
+      if (text !== undefined) return { line: `${label(part)}|${flatten(text)}`, raw: false, id: part[1] };
+      const message = this.#log[part[1]]!;
+      return { line: `${label(part)}|${flatten(`${message.kind}: ${capText(message.text, this.#node)}`)}`, raw: true, id: part[1] };
+    });
+    // A block is `<chat>`, one line per part and `</chat>`: each line holds its bytes plus its newline, and 14 more.
+    const summaries = lines.filter((line) => !line.raw);
+    const raws = lines.filter((line) => line.raw);
+    // The dropped lines are always the oldest, so one marker names the first of them.
+    const oldest = raws[0]?.id ?? 0;
+    const fixed = summaries.reduce((total, line) => total + bytes(line.line) + 1, 14);
+    let kept = 0;
+    let keptBytes = 0;
+    for (let k = raws.length - 1; k >= 0; k--) {
+      const line = raws[k]!;
+      // The marker stays in the budget either way: if this line does not fit, every raw line before it goes out behind it.
+      const marker = bytes(leftOut(k + 1, oldest)) + 1;
+      if (fixed + keptBytes + bytes(line.line) + 1 + marker > budget) break;
+      keptBytes += bytes(line.line) + 1;
+      kept++;
+    }
+    const dropped = raws.length - kept;
+    const out: string[] = [];
+    let seen = 0;
+    for (const { line, raw } of lines) {
+      if (!raw) { out.push(line); continue; }
+      seen++;
+      if (seen === 1 && dropped > 0) out.push(leftOut(dropped, oldest));
+      if (seen > dropped) out.push(line);
+    }
+    return { text: `<chat>\n${out.join("\n")}\n</chat>`, raw: kept, dropped };
+  }
+
   /** The compaction view: its parts, and its size in bytes (an unbuilt part counts its placeholder). */
   compaction(): { readonly parts: Part[]; readonly size: number } {
     return { parts: this.#context.parts(), size: this.#context.size };
   }
 
   settled(before: number): boolean { return this.#view.settled(before); }
-
-  /** Resolves true when every part covering messages before `before` is built, false if `signal` aborts first. */
-  settle(before: number, signal?: AbortSignal): Promise<boolean> { return this.#view.settle(before, signal); }
 
   status(): OptChatStatus {
     const failing = this.#compactor.failing;
@@ -284,7 +327,7 @@ export class OptChatMemory {
       pending: Math.max(0, nodeCount(this.#log.length) - this.tree.count),
       viewBytes: this.#view.size,
       viewLines: this.#view.length,
-      ...(this.#view.waiting > 0 ? { waiting: true as const } : {}),
+      ...(this.#compactor.busy > 0 ? { waiting: true as const } : {}),
       ...(failing ? { failing } : {}),
       usage: { ...this.#usage },
     };
@@ -307,12 +350,11 @@ export class OptChatMemory {
     return browsePage({ title, log: this.#log, tree: this.tree, view: this.#view.parts() });
   }
 
-  /** Stops summarizing, releases waiters, then closes the files once pending writes land, the views' last. */
+  /** Stops summarizing, then closes the files once pending writes land, the views' last. */
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
     this.#compactor.close();
-    this.#view.close();
     this.#listeners.clear();
     await this.#appending;
     await this.#store.close();

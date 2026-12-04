@@ -5,7 +5,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "vitest";
-import type { Summarize } from "./compactor.ts";
+import type { Summarize, Timers } from "./compactor.ts";
 import { OptChatMemory, type OptChatOptions } from "./memory.ts";
 import { Store } from "./store.ts";
 import { localDateTime } from "./text.ts";
@@ -262,26 +262,87 @@ test("a reopened backlog bounds every model context even while missing parents k
   assert.equal(memory.message(0)?.text, `message 0 ${"x".repeat(100)}`, "the full history stays intact");
 });
 
-test("status says when a turn waits for summaries, and closing ends the wait", { timeout: 10_000 }, async (t) => {
+test("a partial block carries built summaries and the log lines of the rest, and never a placeholder", { timeout: 10_000 }, async (t) => {
+  const memory = await open(t, await directory(t), { summarize: never });
+  // Short enough to be its own line without a model call, then a message that waits for its summary.
+  await memory.append("user", "first line\nsecond line");
+  const long = `a message far too long to be its own line ${"y".repeat(600)}`;
+  await memory.append("talk", long);
+  await until(memory, () => memory.status().built === 1);
+  assert.equal(memory.settled(2), false);
+  const partial = memory.partial(2);
+  assert.deepEqual([partial.raw, partial.dropped], [1, 0]);
+  const lines = partial.text.split("\n");
+  assert.deepEqual([lines[0], lines.at(-1)], ["<chat>", "</chat>"]);
+  assert.equal(lines.length, 4, "a summary and one line per message: nothing from the log carries a newline in");
+  assert.equal(lines[1], "0+1|user: first line second line", "a built summary, flattened as the view renders it");
+  assert(lines[2]!.startsWith("1+1|talk: a message far too long to be its own line yyy"), lines[2]!);
+  assert(lines[2]!.includes("characters cut"), "a raw line is cut at a summary's size, like the line that replaces it");
+  assert(!partial.text.includes(PLACEHOLDER), "no request carries the placeholder");
+  assert.equal(await memory.zoom(1, 1), `1+0|talk: ${long}`, "the raw line names a message zoom opens whole");
+  assert.equal(memory.partial(1).text, "<chat>\n0+1|user: first line second line\n</chat>", "only what is before the input, as the freeze has it");
+});
+
+test("a partial block keeps the newest raw lines within its budget and names the ones it left out", { timeout: 10_000 }, async (t) => {
+  const memory = await open(t, await directory(t), { summarize: never, node: 32 });
+  for (let i = 0; i < 5; i++) await memory.append("user", `message ${i} ${"x".repeat(60)}`);
+  assert.deepEqual([memory.partial(5).raw, memory.partial(5).dropped], [5, 0], "nothing to drop while the block fits");
+  const bounded = memory.partial(5, 200);
+  assert(bounded.dropped > 0 && bounded.raw > 0, `${bounded.raw} raw, ${bounded.dropped} left out`);
+  assert(Buffer.byteLength(bounded.text) <= 200, `${Buffer.byteLength(bounded.text)} bytes`);
+  const lines = bounded.text.split("\n");
+  assert.deepEqual([lines[0], lines.at(-1)], ["<chat>", "</chat>"]);
+  const markers = lines.filter((line) => /not summarized yet and left out/u.test(line));
+  assert.equal(markers.length, 1, "one marker for the drop");
+  assert.match(markers[0]!, /^\[\d+ earlier messages not summarized yet and left out to fit the memory budget; zoom\(0, 1\) reads each one whole\.\]$/u);
+  assert(markers[0]!.startsWith(`[${bounded.dropped} earlier messages`), markers[0]!);
+  assert.equal(lines.indexOf(markers[0]!), 1, "the marker stands where the first line left out was");
+  const kept = lines.slice(2, -1).map((line) => Number(/^(\d+)\+/u.exec(line)![1]));
+  assert.deepEqual(kept, Array.from({ length: bounded.raw }, (_, k) => 5 - bounded.raw + k), "the newest raw lines are the ones kept");
+});
+
+test("status says the compactor is building now, and nothing while it is idle", { timeout: 10_000 }, async (t) => {
   let release!: (text: string) => void;
   const gate: Summarize = () => new Promise((resolve) => { release = resolve; });
   const memory = await open(t, await directory(t), { summarize: gate, node: 16 });
+  assert.equal(memory.status().waiting, undefined, "nothing is building yet");
   const changes: string[] = [];
   memory.onChange(() => changes.push(JSON.stringify(memory.status().waiting ?? false)));
   await memory.append("user", "far too long for sixteen bytes");
-  await memory.append("user", "ok");
-  const settled = memory.settle(2);
   assert.equal(memory.status().waiting, true);
-  assert.equal(memory.settled(2), false);
   release("short");
-  assert.equal(await settled, true);
+  await until(memory, () => memory.status().waiting === undefined);
   assert.equal(memory.status().waiting, undefined);
   assert(changes.includes("true") && changes.at(-1) === "false", changes.join(","));
-  await memory.append("user", "another one too long");
-  const late = memory.settle(3);
+  await memory.append("user", "another one too long for it");
+  assert.equal(memory.status().waiting, true, "the next message builds too");
   await memory.close();
-  assert.equal(await late, false);
   await assert.rejects(() => memory.append("user", "after close"), /closed/u);
+});
+
+test("status says a retried node is building again", { timeout: 10_000 }, async (t) => {
+  const timers: (() => void)[] = [];
+  const fake: Timers = { set: (callback) => { timers.push(callback); return callback; }, clear: (handle) => { timers.splice(timers.indexOf(handle as () => void), 1); } };
+  let release!: (text: string) => void;
+  let calls = 0;
+  const memory = await open(t, await directory(t), {
+    timers: fake, retryMs: 60_000, node: 16,
+    summarize: () => {
+      calls++;
+      return calls === 1 ? Promise.reject(new Error("provider down")) : new Promise((resolve) => { release = resolve; });
+    },
+  });
+  await memory.append("user", "far too long for sixteen bytes");
+  await until(memory, () => memory.status().failing !== undefined);
+  assert.equal(memory.status().waiting, undefined, "nothing builds while it cools down");
+  const changes: (true | undefined)[] = [];
+  memory.onChange(() => changes.push(memory.status().waiting));
+  timers.shift()!();
+  assert.equal(memory.status().waiting, true, "the retry builds again");
+  assert.deepEqual(changes, [true], "and the status it changes is announced");
+  release("short");
+  await until(memory, () => memory.status().failing === undefined);
+  await memory.close();
 });
 
 test("the browse page shows the view, every message and each level, escaped", { timeout: 10_000 }, async (t) => {

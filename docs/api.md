@@ -2213,7 +2213,7 @@ type BotMemoryStatus = {
   messages: number;            // lines of OptChat's log
   built: number; pending: number; // summary nodes built, and complete ones not built yet
   viewBytes: number; viewLines: number; // the current view
-  waiting?: boolean;           // a turn waits for the compactor ("Summarizing memory…")
+  waiting?: boolean;           // the compactor is building a summary now ("Summarizing memory…"); a turn never waits on one
   failing?: { node: string; error: string; since: string }; // a node OptChat keeps retrying
   usage: BotMemoryUsage;       // the compactor's spend in this memory, in total across restarts
 };

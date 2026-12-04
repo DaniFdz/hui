@@ -319,12 +319,12 @@ test("with OptChat's adapter a bot's chat has memory from its creating commit, z
   assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!)), `OptChat's prompt, the bots section, then the soul last, where OptChat expects the user's instructions: ${order.join(", ")}`);
 
   // Read back through the port, as the bot routes do.
-  const status = await memoryWhere(memory, reference, (current) => current.messages === 4 && current.pending === 0);
+  const status = await memoryWhere(memory, reference, (current) => current.messages === 4 && current.pending === 0 && current.waiting === undefined);
   const lines = ["user: FIXTURE_MEMORY OPT_ADA", "talk: Fixture response.", "user: OPT_NEXT what now?", "talk: Fixture response."];
   assert.deepEqual(status, {
     messages: 4, built: 7, pending: 0, viewBytes: Buffer.byteLength(lines.join("")), viewLines: 4,
     usage: { calls: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0 },
-  }, "every node built; the fixture reports one token in and one out per call");
+  }, "every node built and nothing still building; the fixture reports one token in and one out per call");
   assert.equal(await memory.view(reference), `<chat>\n${lines.map((line, index) => `${index}+1|${line}`).join("\n")}\n</chat>`);
   assert.equal(await memory.zoom(reference, 0, 4), "0+2|user: FIXTURE_MEMORY OPT_ADA talk: Fixture response.\n2+2|user: OPT_NEXT what now? talk: Fixture response.");
   assert.equal(await memory.zoom(reference, 0, 2), "0+1|user: FIXTURE_MEMORY OPT_ADA\n1+1|talk: Fixture response.");

@@ -70,14 +70,24 @@ a bot at once and **Edit bot…** opens the bot's Settings tab
    "Summarizer since the gateway started: No model calls yet" (short messages
    are their own lines), and the view's four `id+1` lines, e.g. "2+1 user:
    [routine: Inbox digest] Summarize my inbox in three lines.".
-8. With the Memory tab open, the long message was sent. Without Refresh, the
-   panel moved to 6 messages and 6 lines with pending summaries and
-   "(not summarized yet: zoom it)" lines. "Anything new today?" then waited
-   for its memory: *Summarizing memory…* in the panel, in the header ("Research
-   assistant · Summarizing memory…") and in the roster row. Releasing the held
-   compactor reply (fixture control) let that turn answer, and the panel moved
-   by itself to 8 messages, 8 lines, 0 pending, "1 call · 1 token in, 1 out",
-   with line 4+1 reading "user: FIXTURE_MEMORY OPT_NOTES".
+8. With the gateway on, the long message was sent. Since 2026-12-04 a bot's
+   turn no longer waits for its memory, so the story here is a wait that is
+   seen and not sat through: the long message's own turn answered at once,
+   and the bot's memory then held one summary pending, with the message's own
+   line, "(not summarized yet: zoom it)", in its view until the summary was
+   built. "Anything new today?" answered while that summary was still held:
+   its request went out with that line as the message's log line, and the
+   pane's live line under the transcript read *Summarizing memory… N of M
+   summaries* while the header read "Research assistant · Summarizing
+   memory…", as the roster row and the face did. Releasing the held compactor
+   reply (fixture control) built the summary by itself: 0 pending, "1 call · 1
+   token in, 1 out", line 4+1 reading "user: FIXTURE_MEMORY OPT_NOTES" and
+   the pending placeholder gone, and the live line went with the turn.
+   The counts above and below came from the panel's Memory tab, which no
+   longer exists: `GET /__hui/bots/<id>/memory` answers `{status, view}` with
+   the same numbers and lines, `hui bot memory` prints them, and
+   `/__hui/bots/<id>/memory/html` is the browse page (its `Open memory page`
+   link was removed too).
 9. Clicking 4+1 expanded it (`aria-expanded="true"`) to "message 4" with the
    whole original message, word for word, ending in `E2E_HOLD_MEMORY`.
 10. **Open memory page** opened a new tab at `/__hui/bots/<id>/memory/html`:

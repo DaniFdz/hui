@@ -187,28 +187,16 @@ test("a forced batch merges a view under its high mark down to its low mark, and
   assert.deepEqual([resumed.parts(), resumed.batching], [[[2, 0], [2, 1]], false], "a batch saved under way goes on");
 });
 
-test("an unsummarized message counts and renders as its placeholder; settle waits for it and aborts", async () => {
+test("an unsummarized message counts and renders as its placeholder, and settled says whether it is built", () => {
   const tree = new Tree();
   const { view, append } = folded(tree, { high: 1_000, low: 500 });
   append(); append();
   assert.equal(view.size, 2 * Buffer.byteLength(PLACEHOLDER));
   assert.deepEqual([view.first(), view.settled(0), view.settled(1)], [0, true, false]);
-  const waited = view.settle(1);
-  const controller = new AbortController();
-  const aborted = view.settle(2, controller.signal);
-  assert.equal(view.waiting, 2);
-  controller.abort();
-  assert.equal(await aborted, false);
-  assert.equal(view.waiting, 1);
   tree.set(0, 0, "user: hi\nthere");
   view.built(0, 0);
-  assert.equal(await waited, true);
-  assert.deepEqual([view.waiting, view.first(), view.size], [0, 1, Buffer.byteLength("user: hi\nthere") + Buffer.byteLength(PLACEHOLDER)]);
+  assert.deepEqual([view.settled(1), view.settled(2), view.first(), view.size], [true, false, 1, Buffer.byteLength("user: hi\nthere") + Buffer.byteLength(PLACEHOLDER)]);
   assert.equal(view.render(), `<chat>\n0+1|user: hi there\n1+1|${PLACEHOLDER}\n</chat>`);
-  assert.equal(await view.settle(1, AbortSignal.abort()), true, "already settled");
-  const late = view.settle(2);
-  view.close();
-  assert.equal(await late, false, "closing releases waiters");
 });
 
 test("a compaction's context is the bare lines before its end, up to the first line not built", () => {

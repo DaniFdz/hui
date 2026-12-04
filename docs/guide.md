@@ -825,9 +825,8 @@ MEMORY.md never leave with an export. Its chat's **history** is
 condenses it into a tree of one-line summaries, so each turn starts fresh from a
 bounded view of the whole history (64 to 128 KB) and the bot opens a line (`zoom`)
 or searches it (`search_chat`) when it needs the detail. The chat is never
-compacted or cleared; when a turn has to wait for the newest messages to be
-summarized, `hui bot chat` says
-"Summarizing memory…". `hui bot memory` shows MEMORY.md, `hui bot user` USER.md,
+compacted or cleared; while the compactor is summarizing, `hui bot chat` says
+"Summarizing memory…", and the turn itself never waits for it. `hui bot memory` shows MEMORY.md, `hui bot user` USER.md,
 and `hui bot history` the chat's own history (`--zoom`, `--html`).
 
 ### The Bots tab
