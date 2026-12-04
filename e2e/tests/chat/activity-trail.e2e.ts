@@ -21,11 +21,11 @@ test("a turn's activity trail times the turn, marks a failure and opens its chip
   await expect(idle).toBeVisible();
 
   // A turn the composer's own Send button starts counts from that moment, one second at a time and with no reload:
-  // the trail is a clock, never only a count of the calls.
+  // the trail names the call it is on and counts the turn, never only a count of the calls.
   await message.fill(call("HOLD", [{ name: "fixture_echo", input: { text: "held" } }]));
   await send.tap();
   await hui.provider.held();
-  const live = transcript.getByText(/^Working for \d+s · 1 other call$/u);
+  const live = transcript.getByText(/^Using fixture echo · \d+s · 1 other call$/u);
   await expect(live).toBeVisible();
   const first = await live.textContent();
   await expect.poll(async () => (await live.textContent()) !== first, {
@@ -62,11 +62,14 @@ test("a turn's activity trail times the turn, marks a failure and opens its chip
   await expect(rich.getByText(/^Used 1 tool$/u)).toBeVisible();
   await expect(rich.getByRole("button", /^Read fixture\.txt/u)).toBeVisible();
 
-  // A failed edit marks the collapsed header, and the calls' own data draws their chips on the summary beside it.
+  // A failed edit marks the collapsed header, and the calls' own data draws their chips on the summary beside it. The
+  // trail has to be taller than the body's cap for its scroll region to have an end to land on, and a call row is what
+  // gives a trail its height: the twelve echoes after the named calls are the rows that overflow it.
   await hui.prompt(session, call("CALL", [
     { name: "read", input: { path: `${hui.workspace}/fixture.txt` } },
     { name: "bash", input: { command: `echo https://github.com/DaniFdz/HUI/pull/580 && echo session:${referenced.id}` } },
     { name: "edit", input: { path: `${hui.workspace}/missing.txt`, edits: [{ oldText: "before", newText: "after" }] } },
+    ...Array.from({ length: 12 }, (_, index) => ({ name: "fixture_echo", input: { text: `echo ${index}` } })),
   ]));
   await expect(idle).toBeVisible();
   // One trail per stretch: three turns, three disclosures, and never a second fold beside one.
@@ -89,7 +92,16 @@ test("a turn's activity trail times the turn, marks a failure and opens its chip
   // ran them.
   await expect(last.getByRole("button", /^Ran echo https:/u)).toHaveCount(0);
   await last.getByText(/^Worked for \d+s · 1 edit, 1 read, 1 run/u).tap();
-  await expect(last.getByText("Used 3 tools", { exact: true })).toBeVisible();
+  await expect(last.getByText("Used 15 tools", { exact: true })).toBeVisible();
+  // The one body is a capped scroll region that opens at its newest activity, and a reader reaches it by keyboard.
+  await expect(last.getByRole("group", "Activity trail")).toHaveAttribute("tabindex", "0");
+  // The last body in the transcript is the newest turn's; the first trail, opened earlier, holds its own.
+  const body = (await hui.scrolls(".chat-activity-group__body")).at(-1)!;
+  expect(body.scroll, `the opened trail's body is taller than its cap: ${JSON.stringify(body)}`).toBeGreaterThan(body.client);
+  await expect.poll(async () => {
+    const newest = (await hui.scrolls(".chat-activity-group__body")).at(-1)!;
+    return newest.top + newest.client >= newest.scroll - 1;
+  }, { message: "the opened trail never landed the reader on its newest activity" }).toBe(true);
   const readRow = last.getByRole("button", /^Read fixture\.txt/u);
   const runRow = last.getByRole("button", /^Ran echo https:/u);
   const editRow = last.getByRole("button", /^Edited missing\.txt/u);
@@ -107,7 +119,7 @@ test("a turn's activity trail times the turn, marks a failure and opens its chip
   await expect(last.getByTestId("tool-call-body")).toContainText("Real SDK browser fixture");
   await readRow.tap();
   await expect(last.getByTestId("tool-call-body")).toHaveCount(0);
-  await expect(last.getByText("Used 3 tools", { exact: true })).toBeVisible();
+  await expect(last.getByText("Used 15 tools", { exact: true })).toBeVisible();
 
   // A trail holding a session chip, then one more turn from the composer: everything the new turn draws must appear.
   // A chip that ejected the template's own child part threw on this render and left the transcript frozen.

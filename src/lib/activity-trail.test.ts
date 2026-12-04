@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { activityDuration, activityTrail, toolReferenceLabel, toolReferences } from "./activity-trail.ts";
+import { activityDuration, activityTrail, toolReferenceLabel, toolReferences, usefulReference } from "./activity-trail.ts";
 import { toolActivityCounts, toolActivityKind } from "./tool-kinds.ts";
 
 const call = (name: string, extra: Record<string, unknown> = {}) => ({ kind: "tool" as const, id: name, name, ...extra });
@@ -44,6 +44,18 @@ test("a call counts as the kind of tool it ran, in the header's fixed order", ()
   assert.equal(toolActivityCounts([call("mystery")]), "1 other call");
   assert.equal(toolActivityCounts([call("web_search"), call("web_search")]), "2 searches");
   assert.equal(toolActivityCounts([call("fetch"), call("write")]), "1 write, 1 fetch", "zero kinds are left out, never counted");
+});
+
+test("a live trail names the call it is on, and a settled one keeps the receipt it always read", () => {
+  const live = [thinking({ timestamp: 10_000 }), call("bash", { status: "running" })];
+  assert.equal(activityTrail(live, { streaming: true, now: 13_000, current: "Running npm test" }).label, "Running npm test · 3s · 1 run");
+  assert.equal(activityTrail(live, { streaming: true, now: 13_000 }).label, "Working for 3s · 1 run", "a turn nobody named keeps the clock's words");
+  // The phrase is the live turn's: a settled trail says what it measured, whatever the view still hands it.
+  const settled = [thinking({ timestamp: 10_000, completedAt: 11_000 }), call("read", { status: "succeeded", metrics: { completedAt: 13_000 } })];
+  assert.equal(activityTrail(settled, { streaming: false, current: "Running npm test" }).label, "Worked for 3s · 1 read");
+  // No span is no clock, so the count wording stands and the phrase has nothing to join.
+  assert.equal(activityTrail([call("read", { status: "running" })], { streaming: true, now: 50_000, current: "Reading a.ts" }).label,
+    "Using 1 tool · 1 read");
 });
 
 test("a settled trail names what it measured and what it did", () => {
@@ -108,8 +120,21 @@ test("a row proves a file, its pull requests and issues, and the sessions it nam
   assert.deepEqual(toolReferences(call("bash", { args: { command: "echo nothing" }, output: "nothing" })), [], "nothing proven, no chip");
   assert.deepEqual(toolReferences(call("grep", { output: "https://example.com/DaniFdz/HUI/pull/1" })), [], "another host is not a pull request");
   assert.deepEqual(toolReferences(call("bash", { args: { command: "echo session:8f14e45f-ceea-467a-9b1d-000000000001" } })),
-    [{ kind: "session", query: "8f14e45f-ceea-467a-9b1d-000000000001" }], "a named reference and its own id are one chip");
+    [{ kind: "session", query: "8f14e45f-ceea-467a-9b1d-000000000001" }], "the named reference carries the id it names");
   assert.deepEqual(toolReferences(call("bash", { output: "session:abc12345" })), [{ kind: "session", query: "abc12345" }]);
+  // Only a session something named is a chip: a UUID in a command's output is data, not a place to go.
+  assert.deepEqual(toolReferences(call("bash", { output: "wrote 8f14e45f-ceea-467a-9b1d-000000000001.json" })), [], "a bare UUID names no session");
+  // A file under a temp root is scratch: the row keeps its work, and the summary keeps no chip for it.
+  assert.deepEqual(toolReferences(call("read", { args: { path: "/tmp/hui-fixture/fixture.txt" } })), [{ kind: "file", path: "/tmp/hui-fixture/fixture.txt" }],
+    "the row proves the path it read");
+  const scratch = { kind: "file", path: "/tmp/hui-fixture/fixture.txt" } as const;
+  assert.equal(usefulReference({ kind: "file", path: "/tmp/hui-fixture/fixture.txt" }, "/"), true, "a conversation rooted at / works in every temp root");
+  assert.equal(usefulReference(scratch, "/repo"), false, "a temp file the conversation does not work in is not a chip");
+  assert.equal(usefulReference(scratch, "/tmp/hui-fixture"), true, "a conversation that works in /tmp keeps its own files");
+  assert.equal(usefulReference({ kind: "file", path: "/repo/fixture.txt" }, "/repo"), true);
+  assert.equal(usefulReference({ kind: "pull", number: 1, href: "https://github.com/a/b/pull/1" }, "/repo"), true, "a link always goes somewhere");
+  assert.deepEqual(toolReferences(call("read", { args: { path: "/repo/fixture.txt" } })), [{ kind: "file", path: "/repo/fixture.txt" }],
+    "a file the agent keeps still does");
   assert.deepEqual(toolReferences(call("bash", { output: "session:abc12345 and session:abc12345" })), [{ kind: "session", query: "abc12345" }]);
   // Three requests and a session: the row keeps three chips and no more, in the order it draws them.
   assert.deepEqual(toolReferences(call("bash", {

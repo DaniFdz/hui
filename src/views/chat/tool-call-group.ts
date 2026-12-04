@@ -96,6 +96,12 @@ export function toolCallLabel(item: ToolItem): { done: string; running: string }
   return { done: `Used ${readable}`, running: `Using ${readable}` };
 }
 
+/** The one call a live trail names: its own sentence in the tense its status calls for, by the row's own rule. */
+export function currentCallLabel(item: ToolItem): string {
+  const label = toolCallLabel(item);
+  return (item.status ?? "running") === "running" ? label.running : label.done;
+}
+
 /** The quiet result size before the status: how many lines, matches or rows came back. Only what the output itself
  * proves; an unknown tool gets none rather than a guess. */
 export function toolCallMeta(item: ToolItem): string | undefined {
@@ -306,12 +312,14 @@ function chipKey(reference: ToolReference): string {
 }
 
 /** The chips a stretch's calls proved, in transcript order, deduplicated and capped: the trail's summary carries them,
- * so what a fold touched is read while it is closed. A call's own data is read once and reused by every redraw. */
-export function renderToolChips(items: readonly ToolItem[], limit = 3): TemplateResult[] {
+ * so what a fold touched is read while it is closed. A call's own data is read once and reused by every redraw, and
+ * `keep` drops the references that would go nowhere before they take a slot. */
+export function renderToolChips(items: readonly ToolItem[], limit = 3, keep?: (reference: ToolReference) => boolean): TemplateResult[] {
   const chips: TemplateResult[] = [];
   const seen = new Set<string>();
   for (const item of items) {
     for (const reference of provenReferences(item)) {
+      if (keep && !keep(reference)) continue;
       const key = chipKey(reference);
       if (seen.has(key)) continue;
       seen.add(key);

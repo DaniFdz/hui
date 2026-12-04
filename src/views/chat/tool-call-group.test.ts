@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { commandBinary, renderToolCallGroup, renderToolChips, toolCallLabel, toolCallMeta, type ToolItem } from "./tool-call-group.ts";
+import { commandBinary, currentCallLabel, renderToolCallGroup, renderToolChips, toolCallLabel, toolCallMeta, type ToolItem } from "./tool-call-group.ts";
 
 /** A Lit template's markup, with bound values written out. */
 function markup(value: unknown): string {
@@ -23,8 +23,8 @@ const group = (items: readonly unknown[], expanded = true, expandedIds: Readonly
     onCopy: () => {},
   })).replace(/\s+/gu, " ");
 
-const chips = (items: readonly unknown[], limit?: number) =>
-  markup(renderToolChips(items as never, limit)).replace(/\s+/gu, " ");
+const chips = (items: readonly unknown[], limit?: number, keep?: (reference: never) => boolean) =>
+  markup(renderToolChips(items as never, limit, keep as never)).replace(/\s+/gu, " ");
 
 const tool = (name: string, args?: unknown, extra: Record<string, unknown> = {}) =>
   ({ kind: "tool" as const, id: name, name, ...(args === undefined ? {} : { args }), ...extra });
@@ -36,6 +36,13 @@ test("a tool call reads as a sentence in the tense its status calls for", () => 
   assert.deepEqual(toolCallLabel(tool("read", { path: "/srv/app/src/a.ts" })), { done: "Read a.ts", running: "Reading a.ts" });
   assert.deepEqual(toolCallLabel(tool("edit", { path: "src/a.ts" })), { done: "Edited a.ts", running: "Editing a.ts" });
   assert.deepEqual(toolCallLabel(tool("write", { file_path: "docs/b.md" })), { done: "Wrote b.md", running: "Writing b.md" });
+});
+
+test("the call a live trail names reads in the tense its status calls for", () => {
+  assert.equal(currentCallLabel(tool("bash", { command: "npm test" }, { status: "running" })), "Running npm test");
+  assert.equal(currentCallLabel(tool("bash", { command: "npm test" }, { status: "succeeded" })), "Ran npm test");
+  // A call that reported no status is still working, as its row reads it.
+  assert.equal(currentCallLabel(tool("read", { path: "a.ts" })), "Reading a.ts");
 });
 
 test("a command row shows the command the model ran, on one line", () => {
@@ -166,6 +173,11 @@ test("the chips a stretch's calls proved are one row of marks, deduplicated and 
   assert.equal(many.split("tool-call-chip--pr").length - 1, 3, "the summary shows at most three chips");
   assert.match(many, /PR #1<\/a>[\s\S]*PR #2<\/a>[\s\S]*PR #3<\/a>/u);
   assert.doesNotMatch(many, /PR #4/u);
+  // A reference the summary would draw dead never takes one of the three slots: the fourth is still drawn.
+  const scratch = chips(["https://github.com/a/b/pull/1", "https://github.com/a/b/pull/2", "https://github.com/a/b/pull/3", "https://github.com/a/b/pull/4"]
+    .map((href, index) => call(`k${index}`, "bash", { command: "echo" }, href)), 3, (reference) => (reference as { href?: string }).href !== "https://github.com/a/b/pull/1");
+  assert.doesNotMatch(scratch, /PR #1<\/a>/u, "a dropped reference draws no chip");
+  assert.match(scratch, /PR #2<\/a>[\s\S]*PR #3<\/a>[\s\S]*PR #4<\/a>/u, "the dropped reference leaves its slot to the one behind it");
   // A call that proved nothing draws no chip at all.
   assert.equal(chips([tool("bash", { command: "true" }, { status: "succeeded", output: "ok" })]), "");
 });

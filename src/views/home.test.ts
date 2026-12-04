@@ -982,11 +982,24 @@ test("one activity disclosure holds a stretch, closed until the user asks to ins
   assert.match(source, /if \(details\.open\) for \(const key of groupKeys\) props\.onActivityExpanded\(activityGroupClosedKey\(key\), false\)/);
   assert.doesNotMatch(source, /\?open=\$\{props\.streaming/);
   assert.match(styles, /\.chat-activity-group:not\(\[open\]\) \.chat-activity-group__body\s*\{\s*display: none;/);
+  // The body keeps the one cap the base tool card gave it and scrolls inside the page, carrying the trail's own scale
+  // and its own scroll chaining.
+  const bodies = [...styles.matchAll(/\.chat-activity-group__body \{([^}]*)\}/gu)].map((match) => match[1] ?? "");
+  const capped = readFileSync(new URL("../styles/openclaw-reference/chat/tool-cards.css", import.meta.url), "utf8");
+  assert.match(capped, /\.chat-activity-group__body \{[^}]*max-height: min\(420px, 58vh\);[^}]*overflow-y: auto;/u, "one capped scroll body");
+  const trailBody = bodies.find((body) => body.includes("font-size"));
+  assert.match(trailBody ?? "", /overscroll-behavior: contain;/u, "the body keeps its own scroll, never the transcript's");
+  assert.match(trailBody ?? "", /font-size: calc\(var\(--control-ui-text-sm\) \+ 2px\);/u, "the body carries the call rows' scale");
+  assert.doesNotMatch(trailBody ?? "", /max-height/u, "the body keeps the cap it already had");
+  // Folded reasoning takes that scale and its quieter colour, and keeps the reading face its own rule gives it.
+  const folded = styles.match(/\.chat-activity-group__body \.chat-activity-message \{([^}]*)\}/u)?.[1] ?? "";
+  assert.match(folded, /font-size: inherit;/u, "folded reasoning reads at the body's scale");
+  assert.doesNotMatch(folded, /font:/u, "and never shadows the font its own rule sets");
   // A closed trail is its summary alone; every item waits for the open.
-  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body">\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
+  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body" role="group" aria-label="Activity trail" tabindex="0" \$\{ref\(scrollTrailToEnd\)\}>\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
   // The summary is the one place the chips are drawn, and only the trail's own body runs the tool card.
   assert.match(source, /<span class="chat-activity-trail__chips" @click=\$\{\(event: Event\) => event\.stopPropagation\(\)\}>\$\{chips\}<\/span>/);
-  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body">[\s\S]*?renderActivityTrailItems/u);
+  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body"[^>]*>[\s\S]*?renderActivityTrailItems/u);
 });
 
 test("an activity trail's header times the turn, counts what it did, and names a failed call while closed", async () => {
@@ -1044,14 +1057,23 @@ test("an activity trail's header times the turn, counts what it did, and names a
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "thinking", id: "th", text: "plan", metrics: { timestamp: Date.now() - 4_000 } },
   ], streaming: true });
-  assert.match(thinkingLive, /chat-activity-trail__label--live>Working for \d+s<\/span>/u);
+  assert.match(thinkingLive, /chat-activity-trail__label--live>Working for \d+s<\/span>/u, "reasoning alone has no call to name, so it keeps the clock's words");
 
   // A live turn counts from the turn's own start while none of its calls has reported a timestamp.
   const live = await renderWorkerSession("running", { transcript: [
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "tool", id: "t1", name: "bash", status: "running", args: { command: "sleep 5" } },
   ], streaming: true, turnStartedAt: Date.now() - 5_000 });
-  assert.match(live, /<span class=chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live>Working for \d+s · 1 run<\/span>/u);
+  // The live turn's header names the call it is on before the clock it has been running, then counts what its calls did.
+  assert.match(live, /<span class=chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live>Running sleep 5 · \d+s · 1 run<\/span>/u);
+
+  // The phrase is the newest call's: a call that already settled does not speak for the turn it is still running.
+  const newest = await renderWorkerSession("running", { transcript: [
+    { kind: "message", id: "u", role: "user", text: "go" },
+    { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "a.ts" }, metrics: { timestamp: Date.now() - 5_000, completedAt: Date.now() - 3_000 } },
+    { kind: "tool", id: "t2", name: "edit", status: "running", args: { path: "b.ts" } },
+  ], streaming: true });
+  assert.match(newest, /chat-activity-trail__label--live>Editing b\.ts · \d+s · 1 edit, 1 read<\/span>/u);
 });
 
 test("only the running turn's latest stretch is live: an earlier stretch stays settled and never counts", async () => {
@@ -1069,7 +1091,7 @@ test("only the running turn's latest stretch is live: an earlier stretch stays s
   assert.equal(trails[0]?.[1], "chat-activity-group__label chat-activity-trail__label", "the settled stretch is not live");
   assert.equal(trails[0]?.[2], "Worked for 12s · 1 run", "it reads what it measured, never the wall clock");
   assert.equal(trails[1]?.[1], "chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live");
-  assert.match(trails[1]?.[2] ?? "", /^Working for \d+s · 1 run$/u);
+  assert.match(trails[1]?.[2] ?? "", /^Running sleep 5 · \d+s · 1 run$/u);
   assert.equal(html.split("chat-activity-trail__label--live").length - 1, 1, "exactly one stretch is live");
   // The same settled receipt while a later turn runs never counts either: nothing about it reads `now`.
   const settledOnly = await renderWorkerSession("running", { streaming: true, turnStartedAt: Date.now() - 5_000, transcript: [
@@ -1126,6 +1148,21 @@ test("an opened trail lists reasoning and calls in order: the base app's box aro
   // One body scrolls the stretch: the box has no scroll region of its own, and every call waits for its own row.
   assert.equal(html.split('class="chat-activity-group__body"').length - 1, 1, "one scroll body per stretch");
   assert.doesNotMatch(body, /chat-tool-msg-body/u, "no call's body is drawn until its row opens");
+});
+
+test("a temp path earns no chip unless the conversation works there", async () => {
+  const transcript = [
+    { kind: "message", id: "u", role: "user", text: "go" },
+    { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "/tmp/hui-fixture/scratch.log" }, output: "https://github.com/DaniFdz/HUI/pull/580\n" },
+  ];
+  const elsewhere = await renderWorkerSession("idle", { transcript });
+  assert.doesNotMatch(elsewhere, /tool-call-chip--file/u, "a temp file the conversation does not work in earns no chip");
+  assert.match(elsewhere, /<a class="tool-call-chip tool-call-chip--pr" href=https:\/\/github\.com\/DaniFdz\/HUI\/pull\/580/u, "the link the same call printed still does");
+  // The session's own directory is what the rule reads, so one rooted in the temp tree keeps its file.
+  const there = await renderWorkerSession("idle", { transcript, session: {
+    id: "s", title: "Build", group: "", cwd: "/tmp/hui-fixture", displayCwd: "devbox:/tmp/hui-fixture", tool: "durable", status: "idle", worker: { id: "w", name: "devbox" },
+  } });
+  assert.match(there, /<span class="tool-call-chip tool-call-chip--file"><hui-file-ref data-path=\/tmp\/hui-fixture\/scratch\.log>/u);
 });
 
 test("an opened call still draws its own body, and a closed trail draws neither a row nor the reasoning", async () => {
