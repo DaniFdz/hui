@@ -1452,3 +1452,50 @@ test("sending a prompt, starting a session or leaving the composer drops a dicta
   assert.deepEqual(edits, [], "none of them inserted anything");
   await settle();
 });
+
+test("a conversation's composer offers the live call, and what the operator types while it runs reaches the call, not the chat", async () => {
+  const app = shell() as unknown as Shell & {
+    voice: { call: { bot: { kind: string; id: string; sessionId: string; name: string }; state: Record<string, unknown>; minimized: boolean } | undefined; say: (text: string) => boolean; startCall: (target: unknown) => boolean; expand: () => void };
+    liveVoiceProps: () => HomeProps["liveVoice"];
+    composerProps: () => HomeProps;
+    composer: { draft: string; setDraft: (text: string) => void; attachments: unknown[] };
+  };
+  app.conversation.selected = session("s1", { title: "Fix the parser" });
+  await settle();
+
+  // No call yet: the button is there and starts one for this conversation, by its own title.
+  const started: unknown[] = [];
+  app.voice.startCall = (target: unknown) => { started.push(target); return true; };
+  assert.equal(app.liveVoiceProps()?.state, "idle");
+  assert.equal(app.liveVoiceProps()?.reason, undefined);
+  (app.liveVoiceProps() as { press: () => void }).press();
+  assert.deepEqual(started, [{ kind: "session", id: "s1", sessionId: "s1", name: "Fix the parser" }]);
+  assert.deepEqual(api.calls, [], "the composer places the call through the controller, never a second transport of its own");
+
+  // A call for this conversation is up: the button returns to it, and a send reaches the model instead of a prompt.
+  const said: string[] = [];
+  app.voice.call = { bot: { kind: "session", id: "s1", sessionId: "s1", name: "Fix the parser" }, state: { phase: "listening" }, minimized: true };
+  app.voice.say = (text: string) => { said.push(text); return true; };
+  const expanded: number[] = [];
+  app.voice.expand = () => { expanded.push(1); };
+  const live = app.liveVoiceProps() as { state: string; press: () => void };
+  assert.equal(live.state, "live");
+  live.press();
+  assert.equal(expanded.length, 1, "Return opens the call that is up");
+
+  app.composer.setDraft("look at the third one");
+  app.composer.attachments = [{ name: "shot.png", kind: "image", mimeType: "image/png", size: 1, dataUrl: "data:," } as never];
+  app.composerProps().onSendPrompt("look at the third one", app.composer.attachments, "prompt");
+  await settle();
+  assert.deepEqual(said, ["look at the third one"], "the typed words went to the live model");
+  assert.equal(app.composer.draft, "", "and the composer cleared");
+  assert.deepEqual(app.composer.attachments, [], "with the draft's attachments");
+  assert.deepEqual(api.calls, [], "nothing was sent as a prompt on top");
+
+  // Another conversation's call, or none, leaves the send exactly as it was.
+  app.voice.call = { bot: { kind: "session", id: "other", sessionId: "s2", name: "Elsewhere" }, state: { phase: "listening" }, minimized: true };
+  app["composer"].draft = "a normal prompt";
+  app.composerProps().onSendPrompt("a normal prompt", [], "prompt");
+  await settle();
+  assert.deepEqual(said, ["look at the third one"], "not this conversation's call");
+});

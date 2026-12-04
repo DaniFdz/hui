@@ -1,0 +1,43 @@
+/*
+ * The composer's live call: the primary round button beside the microphone, and the state it wears while a
+ * conversation's call is up. It reuses the composer's own input-button box (openclaw-chat.css) so the row keeps its
+ * spacing and its hit area; only the fill changes, because starting a conversation is the primary action of the pair.
+ */
+.agent-chat__live-voice {
+  display: inline-flex;
+}
+
+.agent-chat__input-btn--live {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.agent-chat__input-btn--live:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 88%, var(--bg));
+}
+
+.agent-chat__input-btn--live svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* A call is up and this returns to it: the filled circle gains the call's own live dot, the one the strip wears. */
+.agent-chat__input-btn--live-on {
+  position: relative;
+}
+
+.agent-chat__input-btn--live-on::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.agent-chat__input-btn--live:disabled {
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+  color: var(--muted);
+}

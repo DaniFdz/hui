@@ -463,6 +463,8 @@ export type LiveCallPlatform = {
 
 export type LiveCallOptions = {
   botName: string;
+  /** A sentence the call opens with, such as why another one ended. */
+  notice?: string;
   /** How long a task's request may wait for the end of the user's turn that asked it. */
   requestWaitMs?: number;
   /** Level sampling period, for activity and faces. */
@@ -511,7 +513,7 @@ export class LiveCall {
   constructor(platform: LiveCallPlatform, options: LiveCallOptions) {
     this.#platform = platform;
     this.#options = options;
-    this.#state = initialLiveCallState(platform.now());
+    this.#state = { ...initialLiveCallState(platform.now()), ...(options.notice ? { notice: options.notice } : {}) };
   }
 
   get state(): LiveCallState { return this.#state; }

@@ -263,6 +263,15 @@ const cases: UseCase[] = [
     phone: "backlog",
   },
   {
+    id: "CALL-033",
+    title: "Start a live call from a conversation's composer",
+    behaviour: "A conversation that is not a bot's chat shows the primary round button beside the dictation microphone in its composer's action row: *Start a live call*. Pressing it places a live call with that conversation — its own title, its own instructions from its context — and draws the same full call view and the same minimized strip a bot's chat draws, with its own name, the status, the timer, the newest words and the same controls; the chat under the strip stays readable and typeable, *Return to the call with <title>* opens the full view, and the button reads *Return to the live call* while the call is up. A call that fails says why and *Back to the chat* closes it, leaving the composer's button ready to place another. A bot's chat keeps its header's Call as the entry point, and that control and this one drive the same single call.",
+    spec: ["SPEC.md#bots", CALLS],
+    surfaces: [],
+    web: "required",
+    phone: "backlog",
+  },
+  {
     id: "CALL-031",
     title: "Read the call's newest words in its strip",
     behaviour: "A running call, minimized, is a strip above the chat: its first line keeps the bot's face, its name, the call's status and the timer, and its second line is the newest thing said — the bot's line while it speaks, the caller's while the caller does, and *Talk whenever you like; you can interrupt.* before anything is said. The strip takes a band of its own, so the chat under it stays readable and its composer takes a message while the call runs, and *Return to the call with <bot>* opens the full view with both sides' captions as it had them; a call that failed says why on the strip's second line instead of inviting a conversation.",

@@ -199,6 +199,8 @@
 }
 /* The strip's second line makes it taller: the page starts below the band the shell reserves for it. */
 .shell.shell--call-bar > .content { margin-top: 78px; }
+/* A conversation's own call, open over the chat it belongs to: the view a bot's call draws, in the content cell. */
+.shell > .shell-call-view { grid-area: content; position: relative; z-index: 25; min-height: 0; display: grid; }
 .bot-call-bar__open {
   display: flex;
   align-items: center;
