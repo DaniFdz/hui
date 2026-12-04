@@ -165,9 +165,10 @@ export function compactRelativeTime(at: number, now = Date.now()): string {
 export type BotActivity = "running" | "waiting" | "summarizing" | "error" | "away" | "idle" | "done" | "sleeping";
 
 /** What the row's leading indicator says. A pending question outranks
- * everything; memory waits read as thinking because the turn has not started.
- * At rest, the bot whose chat is open is idle; any other is done while its
- * finished turn is unread, and sleeps once it has been read. */
+ * everything; a bot whose memory is summarizing says so, since its turn never
+ * waits for the summaries. At rest, the bot whose chat is open is idle; any
+ * other is done while its finished turn is unread, and sleeps once it has been
+ * read. */
 export function botActivity(bot: Pick<BotView, "status" | "memory" | "unread">, open = false): BotActivity {
   if (bot.status === "waiting") return "waiting";
   if (bot.status === "error") return "error";

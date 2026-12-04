@@ -47,7 +47,7 @@ export type CallViewProps = {
   bot: Pick<BotView, "id" | "name" | "title" | "avatar">;
   state: CallView;
   now: number;
-  /** The bot's turn waits on its memory ("Summarizing memory…"). */
+  /** The bot is building memory summaries ("Summarizing memory…"). */
   summarizing: boolean;
   /** The audio level (0–1) the face follows: the microphone while it listens, the bot's voice while it speaks. */
   level?: () => number | undefined;

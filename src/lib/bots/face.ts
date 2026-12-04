@@ -69,7 +69,7 @@ export type ChatFaceInput = {
   streaming: boolean;
   /** A question waits for the operator. */
   question: boolean;
-  /** The turn waits for OptChat to summarize the newest messages. */
+  /** OptChat is building the bot's memory summaries right now. */
   memoryWaiting: boolean;
   /** A tool call of the current turn is running. */
   toolRunning: boolean;

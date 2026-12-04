@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { formatSubagentCompletionEvent } from "./subagent-completion.ts";
 import { activityLabel, attributedMessage, browserPreviewRow, projectChatTranscript, rowOfMessage, transcriptWindowStart, TRANSCRIPT_WINDOW_ROWS, workingLabel } from "./chat-projection.ts";
+import type { BotMemoryStatus } from "../api/schema/bots.ts";
 
 test("a message HUI delivered names its sender and keeps only what they wrote", () => {
   assert.deepEqual(attributedMessage("[from @grace · hop 2] PR #7 needs **your** decision."), { sender: { kind: "bot", handle: "grace" }, body: "PR #7 needs **your** decision." });
@@ -179,6 +180,28 @@ test("working labels stay contextual without exposing thinking content", () => {
   assert.equal(workingLabel([{ kind: "tool", id: "t", name: "apply_patch", status: "running" }]), "Editing files…");
   assert.equal(workingLabel([{ kind: "tool", id: "t", name: "bash", status: "running" }]), "Running command…");
   assert.equal(workingLabel([{ kind: "message", id: "a", role: "assistant", text: "partial" }]), "Writing response…");
+});
+
+test("a bot's working label says its memory is summarizing", () => {
+  const memory = (extra: Partial<BotMemoryStatus>): BotMemoryStatus => ({
+    messages: 0, built: 0, pending: 0, viewBytes: 0, viewLines: 0,
+    usage: { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, ...extra,
+  });
+  const writing = [{ kind: "message" as const, id: "a", role: "assistant" as const, text: "partial" }];
+
+  assert.equal(workingLabel(writing, memory({ waiting: true, built: 2, pending: 3 })), "Summarizing memory… 2 of 5 summaries");
+  assert.equal(workingLabel(writing, memory({ waiting: true })), "Summarizing memory…");
+  assert.equal(
+    workingLabel(writing, memory({ failing: { node: "1+4", error: "429 rate limited\n  by the provider", since: "2026-10-05T08:59:00.000Z" } })),
+    "Memory summaries retrying: 429 rate limited by the provider",
+  );
+  const long = "x".repeat(200);
+  assert.equal(
+    workingLabel(writing, memory({ failing: { node: "1+4", error: long, since: "2026-10-05T08:59:00.000Z" } })),
+    `Memory summaries retrying: ${"x".repeat(90)}…`,
+  );
+  assert.equal(workingLabel(writing, memory({})), "Writing response…");
+  assert.equal(workingLabel(writing), "Writing response…");
 });
 
 test("collapses a long tool-heavy run into one activity row", () => {

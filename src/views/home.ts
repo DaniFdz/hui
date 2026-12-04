@@ -1601,7 +1601,7 @@ function renderLiveCompaction(compaction: RuntimeCompaction | undefined, onCance
 
 function renderWorkingIndicator(props: HomeProps) {
   if (!props.streaming || props.question || compactionBlocks(props.compaction)) return nothing;
-  const label = workingLabel(props.transcript);
+  const label = workingLabel(props.transcript, props.bot?.bot.memory);
   return html`<div class="chat-group assistant chat-group--working" aria-live="polite">
     <div class="chat-group-messages">
       <div class="chat-working-indicator" role="status" aria-label=${`Agent activity: ${label}`}>

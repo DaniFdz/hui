@@ -5,6 +5,7 @@
  * the live browser preview goes. Presentation only; PI's transcript keeps the order and the data.
  */
 import type { TranscriptItem } from "../api/sessions.ts";
+import type { BotMemoryStatus } from "../api/schema/bots.ts";
 import type { QuestionnaireQuestion, QuestionnaireResult } from "../api/schema/sessions.ts";
 import { parseSubagentCompletionEvent, type SubagentCompletionItem } from "./subagent-completion.ts";
 import { agentReplyTo, botKickoffName, botTurnOrigin } from "./bots/bots.ts";
@@ -191,8 +192,20 @@ export function activityLabel(items: readonly ChatActivity[], streaming: boolean
   return "Run details";
 }
 
-/** Short, user-facing description for the transient working indicator. */
-export function workingLabel(items: readonly TranscriptItem[]): string {
+/** Longest memory failure reason the working indicator shows before it ellipsizes. */
+const MEMORY_ERROR_CHARS = 90;
+
+/** Short, user-facing description for the transient working indicator. OptChat building a bot's memory summaries is
+ * what its turn is doing, so it wins over what the transcript's last item suggests. */
+export function workingLabel(items: readonly TranscriptItem[], memory?: BotMemoryStatus): string {
+  if (memory?.failing) {
+    const reason = memory.failing.error.replace(/\s+/gu, " ").trim();
+    return `Memory summaries retrying: ${reason.length > MEMORY_ERROR_CHARS ? `${reason.slice(0, MEMORY_ERROR_CHARS).trimEnd()}…` : reason}`;
+  }
+  if (memory?.waiting) {
+    const total = memory.built + memory.pending;
+    return memory.pending > 0 ? `Summarizing memory… ${memory.built} of ${total} summaries` : "Summarizing memory…";
+  }
   const latest = items.at(-1);
   if (latest?.kind === "message" && latest.role === "assistant") return "Writing response…";
   if (latest?.kind === "thinking") return "Thinking…";

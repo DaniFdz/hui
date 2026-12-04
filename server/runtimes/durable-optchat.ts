@@ -366,10 +366,14 @@ function marking(block: string, lines: number, previous: string | undefined): Ma
 
 // ── Frozen views ─────────────────────────────────────────────────────────────
 
-/** The view a run's requests carry: frozen at its first request, so a crash rerun sends the same bytes. */
-type Frozen = { readonly run: number; readonly entry: number; readonly t0: number; readonly parts: readonly (readonly [number, number])[] };
+/** The view a run's requests carry: frozen at its first request, so a crash rerun sends the same bytes. `text` is the
+ * block of a view frozen before every line before the run's input was a summary. */
+type Frozen = { readonly run: number; readonly entry: number; readonly t0: number; readonly parts: readonly (readonly [number, number])[]; readonly text?: string };
+/** A frozen block past this many characters is not one HUI wrote. */
+const FROZEN_TEXT_LIMIT = 1_048_576;
 const isFrozen = (value: unknown): value is Frozen => isRecord(value) && typeof value["run"] === "number" && typeof value["entry"] === "number"
   && typeof value["t0"] === "number" && Array.isArray(value["parts"])
+  && (value["text"] === undefined || (typeof value["text"] === "string" && value["text"].length <= FROZEN_TEXT_LIMIT))
   && value["parts"].every((part) => Array.isArray(part) && part.length === 2 && part.every((n) => Number.isSafeInteger(n) && n >= 0));
 
 /** `runs.jsonl`: one frozen view per run, one write and an fsync each, the first record of a run wins. */
@@ -896,8 +900,9 @@ export class OptChatManager {
 
   /**
    * Durable's request for a generation of an enabled conversation becomes a fresh turn (spec 7). Its run (keyed by
-   * its first input submission, stable across the run's generations) gets its view frozen at its first request, once
-   * every line before the run's input is summarized: a later step, a retry or a crash rerun sends the same view.
+   * its first input submission, stable across the run's generations) gets its view frozen at its first request: whatever
+   * is summarized by then goes as its summary, the rest as its own log line. A later step, a retry or a crash rerun
+   * sends the same view.
    */
   async #beforeRequest(request: { readonly messages: readonly Message[] }, api: HookApi, hookContext: Context): Promise<{ readonly messages: readonly Message[] } | undefined> {
     const state = await readOptChat(api, api.conversationId, hookContext);
@@ -910,18 +915,19 @@ export class OptChatManager {
     if (!input) return undefined;
     await this.#catchUp(handle);
     const signal = (api as HookApi & { readonly signal?: AbortSignal }).signal;
-    const frozen = handle.runs.get(run) ?? await this.#freeze(handle, run, input.entry, hookContext.abortSignal ?? signal);
-    const view = handle.memory.renderParts(frozen.parts);
+    const frozen = handle.runs.get(run) ?? await this.#freeze(handle, run, input.entry);
+    const view = frozen.text ?? handle.memory.renderParts(frozen.parts);
     const messages = freshTurnRequest(api.conversationId, request.messages, input.message, view);
     if (!messages) return undefined;
-    if (signal) this.#views.set(signal, marking(view, this.#blockLines, this.#previousMark(handle, run)));
+    // A partial view is not the memory's view of any turn before it, so it carries no mark and nothing marks from it.
+    if (signal && frozen.text === undefined) this.#views.set(signal, marking(view, this.#blockLines, this.#previousMark(handle, run)));
     return { messages };
   }
 
   /** The prefix the turn before `run` marked: its frozen view up to its last whole block. Node texts never change. */
   #previousMark(handle: Memory, run: SubmissionId): string | undefined {
     const previous = handle.runs.before(run);
-    if (!previous) return undefined;
+    if (!previous || previous.text !== undefined) return undefined;
     const view = handle.memory.renderParts(previous.parts);
     return markedPrefix(view, blockCuts(view, this.#blockLines));
   }
@@ -940,15 +946,14 @@ export class OptChatManager {
     return input;
   }
 
-  async #freeze(handle: Memory, run: SubmissionId, entry: EntryId, signal: AbortSignal | undefined): Promise<Frozen> {
+  async #freeze(handle: Memory, run: SubmissionId, entry: EntryId): Promise<Frozen> {
     const t0 = firstLine(handle.memory, entry);
     if (t0 === undefined) throw new Error(`OptChat has not logged entry ${entry} of conversation ${handle.id}.`);
-    // The turn waits until every line before its input is a summary (spec 6); the memory's status says so meanwhile.
-    if (!await handle.memory.settle(t0, signal)) {
-      signal?.throwIfAborted();
-      throw new Error("The OptChat memory closed while a turn waited for it.");
-    }
-    return handle.runs.freeze({ run, entry, t0, parts: handle.memory.parts(t0).map(([l, i]) => [l, i] as const) });
+    const parts = handle.memory.parts(t0).map(([l, i]) => [l, i] as const);
+    if (handle.memory.settled(t0)) return handle.runs.freeze({ run, entry, t0, parts });
+    const partial = handle.memory.partial(t0);
+    this.#report("optchat_view_partial", `OptChat froze a partial view for a run of conversation ${handle.id}: ${partial.raw} lines went as the log, ${partial.dropped} were left out of the memory budget`);
+    return handle.runs.freeze({ run, entry, t0, parts, text: partial.text });
   }
 
   async #answer(conversationId: ConversationId, ask: (memory: OptChatMemory) => string): Promise<ToolExecutionResult> {
@@ -971,7 +976,7 @@ export class OptChatManager {
     const refs = own ? [own] : [utility, conversationModel].filter((ref): ref is { provider: string; modelId: string } => Boolean(ref));
     if (!refs.length) throw new Error("The conversation has no model for OptChat's compactor.");
     // The memory's own provider session, apart from its turns': a provider that routes by session (OpenCode's
-    // x-opencode-session) rejects a call without one, and the turn would wait on it forever.
+    // x-opencode-session) rejects a call without one, and no summary would ever be built.
     const sessionId = optChatSessionId(conversationId);
     let failure: unknown;
     for (const ref of refs) {

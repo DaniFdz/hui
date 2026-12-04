@@ -236,6 +236,8 @@ export class Compactor {
       if (this.#closed) return;
       this.#busy.delete(id);
       this.pump();
+      // A finished job changes the status even when it built nothing: `waiting` says a job is building.
+      this.#host.changed();
     }, (error: unknown) => {
       if (this.#closed) return;
       this.#busy.delete(id);

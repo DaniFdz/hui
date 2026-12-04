@@ -601,7 +601,7 @@ export async function botChat(base: string, bot: BotView, io: BotIO): Promise<nu
     }
   })();
 
-  // "Summarizing memory…" while a turn waits on OptChat's compactor; nothing while the gateway cannot read the memory.
+  // "Summarizing memory…" while OptChat's compactor is building; nothing while the gateway cannot read the memory.
   void (async () => {
     try {
       for await (const { event, data } of frames(base, "/__hui/bots/events", closing.signal)) {

@@ -350,7 +350,7 @@ test("an OptChat turn starts fresh from the view: system messages, then the view
   assert.equal(status.usage.calls, 2);
 });
 
-test("the compactor sends its memory's own provider session, so OpenCode routes it instead of the turn waiting forever", { timeout: 45_000 }, async (t) => {
+test("the compactor sends its memory's own provider session, so OpenCode routes it instead of refusing it", { timeout: 45_000 }, async (t) => {
   const f = await fixture(t, { provider: "opencode-go", opencode: true });
   const host = f.host();
   const { session, id } = await botSession(f, host, "bot-opencode");
@@ -541,34 +541,99 @@ test("what the compactor spent survives a gateway restart", { timeout: 60_000 },
   await second.close();
 });
 
-test("a turn waits while the view has a line to summarize, says so, and goes on once it is built; Stop ends the wait", { timeout: 60_000 }, async (t) => {
+test("a turn does not wait for a summary: it carries the line as logged, and a later turn carries the summary", { timeout: 60_000 }, async (t) => {
   const f = await fixture(t);
   const host = f.host();
   const { session, id } = await botSession(f, host, "bot-settle");
   await turns(session, [`OPT_SETTLE E2E_HOLD_MEMORY${" kept".repeat(150)}`]);
   assert.equal((await f.control("/control/wait-held?count=1")).status, 200, "the compactor holds the summary of the first message");
-  const waiting = statusWhere(host, id, (status) => status.waiting === true);
-  await session.prompt("OPT_AFTER_SETTLE");
-  await waiting;
-  assert.equal(session.isStreaming, true);
-  assert.deepEqual(await turnRequests(f.log, "OPT_AFTER_SETTLE"), [], "no request while a line is unsummarized");
-  await f.control("/control/release-replay", "POST");
-  await transcriptWhere(session, (entries) => answers(entries) === 2 && !session.isStreaming);
+  await turns(session, ["OPT_AFTER_SETTLE"]);
   const [request] = await turnRequests(f.log, "OPT_AFTER_SETTLE");
-  assert.match(viewOf(request!).view, /0\+1\|user: FIXTURE_MEMORY OPT_SETTLE/u);
-  assert.equal((await host.optchat.status(id))?.waiting, undefined);
-
-  await turns(session, [`OPT_HOLD_AGAIN E2E_HOLD_MEMORY${" kept".repeat(150)}`]);
-  assert.equal((await f.control("/control/wait-held?count=2")).status, 200);
-  const waitingAgain = statusWhere(host, id, (status) => status.waiting === true);
-  await session.prompt("OPT_STOPPED");
-  await waitingAgain;
-  await session.abort();
-  assert.equal(session.isStreaming, false);
-  assert.equal((await host.optchat.status(id))?.waiting, undefined, "Stop ended the wait");
-  assert.deepEqual(await turnRequests(f.log, "OPT_STOPPED"), [], "the stopped turn sent nothing");
-  assert.equal(answers(session.transcript()), 3, "its message stays in the log, unanswered");
+  assert.match(viewOf(request!).view, /^<chat>\n0\+1\|user: OPT_SETTLE E2E_HOLD_MEMORY/u, "the turn went ahead on the line as it was logged");
+  assert.doesNotMatch(viewOf(request!).view, /not summarized yet/u);
+  assert.equal((await host.optchat.status(id))?.waiting, true, "the compactor is still building it");
+  // Once the background compactor catches up, the next turn reads the summary instead.
   await f.control("/control/release-replay", "POST");
+  await statusWhere(host, id, (status) => status.pending === 0 && status.waiting === undefined);
+  await turns(session, ["OPT_SUMMARIZED"]);
+  const [next] = await turnRequests(f.log, "OPT_SUMMARIZED");
+  assert.match(viewOf(next!).view, /^<chat>\n0\+1\|user: FIXTURE_MEMORY OPT_SETTLE/u);
+  assert.doesNotMatch(viewOf(next!).view, /E2E_HOLD_MEMORY/u, "the raw line is gone: the memory has its summary");
+});
+
+test("a run frozen while a line waits for its summary carries that line as logged, and marks no cache entry", { timeout: 60_000 }, async (t) => {
+  const f = await fixture(t);
+  const host = f.host();
+  const { session, id } = await botSession(f, host, "bot-partial");
+  await turns(session, [`OPT_PARTIAL E2E_HOLD_MEMORY${" kept".repeat(150)}`]);
+  assert.equal((await f.control("/control/wait-held?count=1")).status, 200, "the summary of the first message will never arrive");
+  const before = (await readObservability([])).activity.filter((event) => event.action === "optchat_view_partial").length;
+  await turns(session, ["OPT_PARTIAL_NEXT"]);
+  const [request] = await turnRequests(f.log, "OPT_PARTIAL_NEXT");
+  const { view, pieces } = viewOf(request!);
+  assert.match(view, /^<chat>\n0\+1\|user: OPT_PARTIAL E2E_HOLD_MEMORY/u);
+  assert(view.includes("\n1+1|talk: Fixture response."), view);
+  assert.doesNotMatch(view, /not summarized yet/u, "no request carries the placeholder");
+  assert.equal(pieces.length, 1, "no blocks to mark");
+  assert.deepEqual(marks(pieces), [[view, false]]);
+  assert.equal(breakpoints(request!), 3, "the tools, the system prompt and the request end: nothing for the view");
+  const events = (await readObservability([])).activity.filter((event) => event.action === "optchat_view_partial");
+  assert.equal(events.length, before + 1, "one diagnostic per partial freeze");
+  assert.match(events[0]!.summary, /1 lines went as the log, 0 were left out of the memory budget/u);
+  assert(events[0]!.area === "runtime" && events[0]!.level === "warning", JSON.stringify(events[0]));
+  const records = (await readFile(join(f.store, "optchat", String(id), "runs.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { text?: string });
+  assert.deepEqual(records.filter((record) => record.text !== undefined).map((record) => record.text), [view], "the record holds the bytes it sent");
+  await f.control("/control/release-replay", "POST");
+});
+
+test("a compactor that fails every attempt leaves the turn free, and its failures stay visible", { timeout: 60_000 }, async (t) => {
+  const f = await fixture(t, { optchat: { retryMs: 50 } });
+  const host = f.host();
+  const { session, id } = await botSession(f, host, "bot-partial-failing");
+  await configureOptChat(session.conversation(), { model: "no-such/model" });
+  const before = (await readObservability([])).activity.filter((event) => event.action === "optchat_view_partial").length;
+  await turns(session, [`OPT_FAILING ${" kept".repeat(150)}`]);
+  const failing = await statusWhere(host, id, (status) => status.failing !== undefined);
+  assert.equal(failing.failing?.error, "Unknown model for OptChat's compactor: no-such/model");
+  await turns(session, ["OPT_FAILING_NEXT"]);
+  const [request] = await turnRequests(f.log, "OPT_FAILING_NEXT");
+  assert.match(viewOf(request!).view, /^<chat>\n0\+1\|user: OPT_FAILING /u);
+  assert.doesNotMatch(viewOf(request!).view, /not summarized yet/u);
+  const events = (await readObservability([])).activity.filter((event) => event.action === "optchat_view_partial");
+  assert.equal(events.length, before + 1);
+  assert.match(events[0]!.summary, /1 lines went as the log, 0 were left out of the memory budget/u);
+  assert.equal((await host.optchat.status(id))?.failing?.node, "0+1", "it keeps retrying the line that failed");
+});
+
+test("a run frozen with raw lines keeps those bytes when a retry follows the summary that replaced them", { timeout: 90_000 }, async (t) => {
+  // A retry that waits on the clock, so the summary can be released between the two attempts.
+  const f = await fixture(t, { settings: { retry: { enabled: true, maxRetries: 1, baseDelayMs: 2_000, maxAgentDelayMs: 4_000 } } });
+  const host = f.host();
+  const { session, id } = await botSession(f, host, "bot-partial-retry");
+  await turns(session, [`OPT_FROZEN E2E_HOLD_MEMORY${" kept".repeat(150)}`]);
+  assert.equal((await f.control("/control/wait-held?count=1")).status, 200, "the summary of the first message is held");
+  const before = (await host.optchat.status(id))!.built;
+  const attempts = async (count: number) => {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const found = await turnRequests(f.log, "OPT_RETRIED");
+      if (found.length >= count) return found;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail(`expected ${count} requests for OPT_RETRIED`);
+  };
+  const settled = nextEvent(session, (event) => event.type === "settled");
+  await session.prompt("E2E_ERROR OPT_RETRIED");
+  const [first] = await attempts(1);
+  // The line the block carried as it was logged is summarized before the retry goes out.
+  await f.control("/control/release-replay", "POST");
+  await statusWhere(host, id, (status) => status.built > before);
+  const requests = await attempts(2);
+  await settled;
+  assert.equal(viewOf(requests[1]!).view, viewOf(first!).view, "the frozen bytes, not the summary built in between");
+  assert.doesNotMatch(viewOf(requests[1]!).view, /FIXTURE_MEMORY|not summarized yet/u);
+  assert.match(String(await host.optchat.view(id)), /0\+1\|user: FIXTURE_MEMORY OPT_FROZEN/u, "the memory has summarized it meanwhile");
+  const records = (await readFile(join(f.store, "optchat", String(id), "runs.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { text?: string });
+  assert.equal(records.filter((record) => record.text !== undefined).length, 1, "one record holds the block, written once");
 });
 
 test("a compactor call that does not answer in time fails, naming the model and the limit", { timeout: 60_000 }, async (t) => {

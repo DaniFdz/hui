@@ -68,7 +68,7 @@ export type OptChatStatus = {
   readonly pending: number;
   readonly viewBytes: number;
   readonly viewLines: number;
-  /** A turn waits for the view's summaries ("Summarizing memory…"). */
+  /** The compactor is building a node right now ("Summarizing memory…"); a turn never waits on one. */
   readonly waiting?: true;
   readonly failing?: Failing;
   /** Compactor spend since this memory opened. */
@@ -76,6 +76,10 @@ export type OptChatStatus = {
 };
 
 const isIndex = (value: number) => Number.isSafeInteger(value) && value >= 0;
+
+/** One line in place of the raw lines a partial view left out, naming how to read them. */
+const leftOut = (count: number): string =>
+  `[${count} earlier message${count === 1 ? "" : "s"} not summarized yet and left out to fit the memory budget; zoom(id, 1) reads ${count === 1 ? "it" : "each one"} whole.]`;
 
 /** What `open` read: the log, the tree's nodes, `view.json` or why it cannot be used, and the usage kept beside them. */
 type OpenedContents = {
@@ -98,6 +102,7 @@ export class OptChatMemory {
   #usageFile: UsageFile | undefined;
   readonly #compactor: Compactor;
   readonly #cap: number;
+  readonly #node: number;
   readonly #now: () => Date;
   #name: string;
   #listeners = new Set<() => void>();
@@ -110,6 +115,7 @@ export class OptChatMemory {
     this.dir = dir;
     this.#store = store;
     this.#cap = options.cap ?? OPTCHAT_DEFAULTS.cap;
+    this.#node = options.node ?? OPTCHAT_DEFAULTS.node;
     this.#now = options.now ?? (() => new Date());
     this.#name = options.name;
     for (const node of contents.nodes) this.tree.set(node.l, node.i, node.text);
@@ -266,6 +272,43 @@ export class OptChatMemory {
   /** Renders a frozen list of parts again: node texts never change once built. */
   renderParts(parts: readonly Part[]): string { return this.#view.render(parts); }
 
+  /**
+   * The block for the messages before `before` when not all of them are summarized yet: a built part's summary, and an
+   * unbuilt message's own log line, which `zoom` and `date` open. Raw lines are kept newest first within `budget` bytes;
+   * the oldest ones left out are named by one marker that says how to read them.
+   */
+  partial(before: number, budget = OPTCHAT_DEFAULTS.view): { readonly text: string; readonly raw: number; readonly dropped: number } {
+    const lines = this.#view.parts(before).map((part) => {
+      const text = this.tree.text(part[0], part[1]);
+      if (text !== undefined) return { line: `${label(part)}|${flatten(text)}`, raw: false };
+      const message = this.#log[part[1]]!;
+      return { line: `${label(part)}|${flatten(`${message.kind}: ${capText(message.text, this.#node)}`)}`, raw: true };
+    });
+    // A block is `<chat>`, one line per part and `</chat>`: each line holds its bytes plus its newline, and 14 more.
+    const summaries = lines.filter((line) => !line.raw);
+    const raws = lines.filter((line) => line.raw);
+    const fixed = summaries.reduce((total, line) => total + bytes(line.line) + 1, 14);
+    let kept = 0;
+    let keptBytes = 0;
+    for (let k = raws.length - 1; k >= 0; k--) {
+      const line = raws[k]!;
+      const marker = k > 0 ? bytes(leftOut(k)) + 1 : 0;
+      if (fixed + keptBytes + bytes(line.line) + 1 + marker > budget) break;
+      keptBytes += bytes(line.line) + 1;
+      kept++;
+    }
+    const dropped = raws.length - kept;
+    const out: string[] = [];
+    let seen = 0;
+    for (const { line, raw } of lines) {
+      if (!raw) { out.push(line); continue; }
+      seen++;
+      if (seen === 1 && dropped > 0) out.push(leftOut(dropped));
+      if (seen > dropped) out.push(line);
+    }
+    return { text: `<chat>\n${out.join("\n")}\n</chat>`, raw: kept, dropped };
+  }
+
   /** The compaction view: its parts, and its size in bytes (an unbuilt part counts its placeholder). */
   compaction(): { readonly parts: Part[]; readonly size: number } {
     return { parts: this.#context.parts(), size: this.#context.size };
@@ -284,7 +327,7 @@ export class OptChatMemory {
       pending: Math.max(0, nodeCount(this.#log.length) - this.tree.count),
       viewBytes: this.#view.size,
       viewLines: this.#view.length,
-      ...(this.#view.waiting > 0 ? { waiting: true as const } : {}),
+      ...(this.#compactor.busy > 0 ? { waiting: true as const } : {}),
       ...(failing ? { failing } : {}),
       usage: { ...this.#usage },
     };
