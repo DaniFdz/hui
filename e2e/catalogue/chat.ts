@@ -1202,6 +1202,24 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "CHAT-101",
+    title: "Dictate a prompt with the microphone",
+    behaviour:
+      "Both composers (a conversation's and New Session's) draw a microphone before Send, labelled Dictate. Holding it records: the label reads Stop dictation, it pulses, and the composer's status line reads Recording… release to transcribe (Opening the microphone… while the browser opens it). Letting go sends the recording to the gateway, which transcribes it with a provider PI already holds, and the label reads Transcribing with Transcribing… in the status line until the text arrives. The text goes into the draft at the caret, replacing a selection, with one leading space when it would otherwise touch a word, and the caret stays after it; the draft persists and Send enables, but nothing is ever sent by dictating. Space or Enter on the focused microphone starts a recording that the next press ends (the status line reads Recording… press again to transcribe), for a long prompt. A press shorter than a third of a second is a tap and records nothing. Escape in the composer cancels a dictation under way: nothing is transcribed, nothing is inserted and the draft is as it was. A failure shows its sentence in the status line (Dictation failed. Try again., or the gateway's own words when it explained a refusal), keeps the draft as it was and leaves the microphone ready. The microphone is disabled, with the reason in HUI's tooltip, while no provider can transcribe (the gateway's own sentence), while a call uses the microphone (A call is using the microphone.) and while a recording is being transcribed. A bot's call view has no dictation. The phone is excluded: the phone app grants the microphone itself and the headless phone targets have no capture device to grant, so the hold and its transcript are proved on the web with Chromium's fake microphone.",
+    spec: [
+      "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03",
+      "docs/api.md#get-__huitranscriptions",
+      "docs/api.md#post-__huitranscriptions",
+    ],
+    surfaces: [
+      "route:GET /__hui/transcriptions",
+      "route:POST /__hui/transcriptions",
+    ],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: { excluded: "The phone app grants the microphone itself and the headless phone targets have no capture device to grant: a hold and its transcript are proved on the web with Chromium's fake microphone.", decision: "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03" },
+  },
 ];
 
 export default cases;

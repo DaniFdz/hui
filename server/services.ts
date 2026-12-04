@@ -114,6 +114,8 @@ import { createTaskSuggestionRoutes } from "./routes/task-suggestions.ts";
 import { createWatcherRoutes } from "./routes/watchers.ts";
 import { createPiRoutes } from "./routes/pi.ts";
 import { createPowerRoutes } from "./routes/power.ts";
+import { createTranscriptionRoutes } from "./routes/transcriptions.ts";
+import { TranscriptionService } from "./transcriptions/service.ts";
 import { createAppRoutes } from "./routes/app.ts";
 import { openChatInApp } from "./desktop-app.ts";
 import { createHostMetricsRoutes } from "./routes/host-metrics.ts";
@@ -557,6 +559,8 @@ export const vscodeRoutes = createVscodeRoutes({ vscode, readRegistry });
 /** macOS sleep prevention lives and dies with this gateway process. */
 export const macPower = process.platform === "darwin" ? new MacPower() : undefined;
 export const powerRoutes = createPowerRoutes({ macPower });
+/** Dictation: a provider this gateway already holds turns one recording into text (`transcriptions/`). */
+export const transcriptionRoutes = createTranscriptionRoutes({ transcriptions: new TranscriptionService({ settings: async () => (await readHuiSettings()).dictation }) });
 /** The one test notification Settings → Notifications can ask for: it proves the phone's topic instead of a session. */
 async function sendTestNotification(): Promise<void> {
   const ntfy = (await readHuiSettings()).notifications.ntfy;

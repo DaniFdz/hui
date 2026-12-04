@@ -30,6 +30,9 @@ const VOICE_LANGUAGES = {
 
 const LANGUAGE_CODES: ReadonlySet<string> = new Set(Object.keys(VOICE_LANGUAGES));
 
+/** Whisper's codes, in its order: what a bot's call or a dictation request may name. */
+export const VOICE_LANGUAGE_CODES: readonly string[] = Object.keys(VOICE_LANGUAGES);
+
 /** Codes a refusal names as examples. */
 export const VOICE_LANGUAGE_EXAMPLES = "en, es, fr, de or ja";
 

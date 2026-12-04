@@ -58,6 +58,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -124,6 +130,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -192,6 +204,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -258,6 +276,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -327,6 +351,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -403,6 +433,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -471,6 +507,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -541,6 +583,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -610,6 +658,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -678,6 +732,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -750,6 +810,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -825,6 +891,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -893,6 +965,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -965,6 +1043,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1035,6 +1119,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1105,6 +1195,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1174,6 +1270,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1242,6 +1344,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1314,6 +1422,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1384,6 +1498,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1456,6 +1576,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1527,6 +1653,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1597,6 +1729,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1669,6 +1807,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1739,6 +1883,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1811,6 +1961,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1882,6 +2038,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1952,6 +2114,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2027,6 +2195,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2101,6 +2275,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2173,6 +2353,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2244,6 +2430,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2319,6 +2511,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2389,6 +2587,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2461,6 +2665,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2531,6 +2741,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2603,6 +2819,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2673,6 +2895,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2745,6 +2973,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2815,6 +3049,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2890,6 +3130,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2960,6 +3206,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3032,6 +3284,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3109,6 +3367,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3180,6 +3444,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3267,6 +3537,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [
         {
@@ -3363,6 +3639,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [
         {
@@ -3438,6 +3720,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3506,6 +3794,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3576,6 +3870,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3644,6 +3944,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3714,6 +4020,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3782,6 +4094,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3852,6 +4170,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3920,6 +4244,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3997,6 +4327,12 @@
       "calls": {
         "voice": "juniper"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4067,6 +4403,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4139,6 +4481,12 @@
       "calls": {
         "voice": "arbor"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4209,6 +4557,12 @@
       },
       "calls": {
         "voice": "breeze"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4281,6 +4635,12 @@
       "calls": {
         "voice": "ember"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4351,6 +4711,12 @@
       },
       "calls": {
         "voice": "juniper"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4423,6 +4789,12 @@
       "calls": {
         "voice": "maple"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4493,6 +4865,12 @@
       },
       "calls": {
         "voice": "sol"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4565,6 +4943,12 @@
       "calls": {
         "voice": "spruce"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4635,6 +5019,12 @@
       },
       "calls": {
         "voice": "vale"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4707,6 +5097,12 @@
       "calls": {
         "voice": "juniper"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4777,6 +5173,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4849,6 +5251,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4919,6 +5327,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4993,6 +5407,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5070,6 +5490,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5149,6 +5575,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5217,6 +5649,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5376,6 +5814,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5459,6 +5903,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5530,6 +5980,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5598,6 +6054,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5668,6 +6130,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5736,6 +6204,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5806,6 +6280,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5874,6 +6354,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5946,6 +6432,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6014,6 +6506,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -6085,6 +6583,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -6160,6 +6664,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6232,6 +6742,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -6307,6 +6823,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6379,6 +6901,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -6453,6 +6981,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],

@@ -20,10 +20,16 @@ import type { NoteLevel } from "./lib/session/ui-state.ts";
 import type { RuntimeEvent } from "./api/sessions.ts";
 import type { PowerNoticeProps } from "./views/power-notice.ts";
 import { closeDrawerOnEscape } from "./views/shell.ts";
+import { fakeMicrophone } from "./lib/dictation/fakes.ts";
 import { HuiApp } from "./hui-app.ts";
 
 const api = vi.hoisted(() => ({ calls: [] as unknown[][], renameAnswers: [] as ((view: unknown) => void)[] }));
 const composers = vi.hoisted(() => ({ destroyed: [] as string[], byHost: new Map<string, { destroy: () => void }>() }));
+const dictationApi = vi.hoisted(() => ({
+  microphone: undefined as import("./lib/dictation/fakes.ts").FakeMicrophone | undefined,
+  /** What the gateway transcribes every recording as. */
+  text: "turn the dictation on",
+}));
 const powerApi = vi.hoisted(() => ({ lidAwake: [] as boolean[] }));
 const launchApi = vi.hoisted(() => ({
   created: [] as Record<string, unknown>[],
@@ -57,6 +63,16 @@ vi.mock("./lib/composer/rich/editor.ts", async (importOriginal) => ({
   composerEditorFor: (host: { id: string }) => composers.byHost.get(host.id),
 }));
 
+vi.mock("./api/transcriptions.ts", () => ({
+  getTranscriptionStatus: async () => ({ available: true, reason: null, maxBytes: 2 * 1024 * 1024, languages: [], provider: "openai-compatible", model: "whisper-1" }),
+  postTranscription: async () => ({ text: dictationApi.text }),
+}));
+
+vi.mock("./lib/dictation/recorder.ts", async (importOriginal) => {
+  const recorder = await importOriginal<typeof import("./lib/dictation/recorder.ts")>();
+  return { ...recorder, browserRecorderPlatform: () => dictationApi.microphone?.platform ?? recorder.browserRecorderPlatform() };
+});
+
 vi.mock("./api/control-surfaces.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api/control-surfaces.ts")>(),
   setLidAwake: async (lidAwake: boolean) => {
@@ -78,6 +94,7 @@ type Shell = {
   onPaneDraftChange: ((sessionId: string, hasDraft: boolean) => void) | undefined;
   onPaneNavigate: ((id: string) => void) | undefined;
   renderRoot: { querySelector: (selector: string) => unknown };
+  updateComplete: Promise<boolean>;
   settingsOpen: boolean;
   pendingSessionId: string;
   renamingFor: string;
@@ -1364,4 +1381,74 @@ test("a live turn's clock exists only while its chat is on screen, and returns o
     vi.clearAllTimers();
     vi.useRealTimers();
   }
+});
+
+/** A hui-app whose microphone and composer editor are fakes: what its composers draw, and what the editor was asked. */
+async function dictatingApp() {
+  const microphone = fakeMicrophone();
+  dictationApi.microphone = microphone;
+  const app = shell();
+  const edits: string[] = [];
+  const host = { id: "composer", isConnected: true, closest: () => app };
+  app.renderRoot = { querySelector: (selector: string) => selector === "[data-composer-editor]" ? host : null };
+  composers.byHost.set("composer", {
+    destroy: () => {},
+    focus: () => { edits.push("focus"); },
+    setMarkdown: () => {},
+    control: {
+      text: () => "Please", selection: () => ({ start: 6, end: 6 }),
+      replaceRange: (from: number, to: number, insert: string, caret: number) => { edits.push(`replace ${from}-${to} ${JSON.stringify(insert)} caret ${caret}`); },
+    },
+  } as unknown as { destroy: () => void });
+  await settle();
+  const dictation = () => app.homeProps().dictation!;
+  return { app, host, microphone, edits, dictation };
+}
+
+test("holding the microphone inserts what the gateway heard at the caret, focuses the composer and sends nothing", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const { app, edits, dictation } = await dictatingApp();
+    assert.equal(dictation().state.enabled, true, "the gateway can transcribe");
+    dictation().press();
+    await settle();
+    assert.equal(dictation().state.phase, "recording");
+    vi.setSystemTime(Date.now() + 1_000);
+    dictation().release();
+    await settle();
+    assert.equal(dictation().state.phase, "idle");
+    assert.deepEqual(edits, ['replace 6-6 " turn the dictation on" caret 28', "focus"], "one leading space, the caret after it, then the composer takes focus");
+    assert.deepEqual([launchApi.created, api.calls], [[], []], "nothing started a session or sent a prompt");
+    assert.equal(app.composer.attachments.length, 0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("sending a prompt, starting a session or leaving the composer drops a dictation in flight", async () => {
+  const { app, host, microphone, edits, dictation } = await dictatingApp();
+  app.updated(new Map());
+  dictation().press();
+  await settle();
+  assert.equal(dictation().state.phase, "recording");
+  app.homeProps().onSendPrompt("hello", [], "prompt");
+  assert.equal(dictation().state.phase, "idle", "a send ends the recording");
+  assert.deepEqual(microphone.tracks.map((track) => track.stopped), [1], "and lets go of the microphone");
+
+  dictation().press();
+  await settle();
+  assert.equal(dictation().state.phase, "recording");
+  app.launch({ cwd: "/repo", prompt: "go" });
+  assert.equal(dictation().state.phase, "idle", "so does starting a session");
+  assert.deepEqual(microphone.tracks.map((track) => track.stopped), [1, 1]);
+
+  dictation().press();
+  await settle();
+  assert.equal(dictation().state.phase, "recording");
+  host.isConnected = false;
+  app.renderRoot = { querySelector: () => null };
+  app.updated(new Map());
+  assert.equal(dictation().state.phase, "idle", "a route with no composer drops it too");
+  assert.deepEqual(edits, [], "none of them inserted anything");
+  await settle();
 });

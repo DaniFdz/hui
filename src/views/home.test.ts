@@ -233,7 +233,26 @@ test("the composer ports OpenClaw input interactions without unsupported control
   assert.match(styles, /\.agent-chat__composer-combobox > \.ProseMirror\[data-scroll-fade-top\]/);
   assert.match(styles, /\.chat\[data-attachment-drop-active\]/);
   assert.doesNotMatch(source, /Full Access/);
-  assert.doesNotMatch(source, /aria-label="Dictate"/);
+});
+
+test("the composer draws a microphone that says what it is doing", async () => {
+  const dictation = (phase: string, extra: Record<string, unknown> = {}) => ({
+    dictation: { state: { phase, error: undefined, latched: false, enabled: true, reason: undefined, ...extra },
+      press: () => {}, release: () => {}, toggle: () => {}, cancel: () => {} },
+  });
+  const idle = await renderWorkerSession("idle", dictation("idle"));
+  assert.match(idle, /<button type="button"[^>]*data-testid="dictate-button" data-state=idle aria-label=Dictate/u);
+  assert.match(idle, /role="status"/u);
+  const recording = await renderWorkerSession("idle", dictation("recording"));
+  assert.match(recording, /data-state=recording aria-label=Stop dictation/u);
+  assert.match(recording, /Recording… release to transcribe/u);
+  const transcribing = await renderWorkerSession("idle", dictation("transcribing"));
+  assert.match(transcribing, /aria-label=Transcribing \?disabled=true/u);
+  assert.match(transcribing, /btn__spinner/u);
+  const off = await renderWorkerSession("idle", dictation("idle", { enabled: false, reason: "No speech model" }));
+  assert.match(off, /data-hui-tooltip=No speech model/u);
+  assert.doesNotMatch(off, /dictate-button"[^>]*title=/u);
+  assert.doesNotMatch(await renderWorkerSession("idle"), /dictate-button/u, "without a dictation group nothing draws");
 });
 
 test("typing edits the composer without re-rendering the transcript behind it", () => {
@@ -2030,4 +2049,148 @@ test("a message's action row offers the phone's Share sheet only where a shell a
   assert.doesNotMatch(phone, /title="Share/u);
   // Beside Copy and Reply, in the one footer row, so the phone draws one action row and not two.
   assert.match(row("a"), /aria-label="Reply to message"[^>]*>.*aria-label=Copy response.*aria-label=Share response/u);
+});
+
+type Dictation = import("./home.ts").DictationProps;
+
+/** A dictation prop group whose callbacks record what the view called. */
+function dictationProps(state: Partial<Dictation["state"]> = {}): { props: Dictation; calls: string[] } {
+  const calls: string[] = [];
+  const props: Dictation = {
+    state: { phase: "idle", error: undefined, latched: false, enabled: true, reason: undefined, ...state },
+    press: () => { calls.push("press"); }, release: () => { calls.push("release"); },
+    toggle: () => { calls.push("toggle"); }, cancel: () => { calls.push("cancel"); },
+  };
+  return { props, calls };
+}
+
+/** Every value a template binds, nested templates, arrays and directives included, in the order they are bound. */
+function boundValues(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value.flatMap(boundValues);
+  if (!value || typeof value !== "object") return [];
+  if ("_$litDirective$" in value && "values" in value) return boundValues((value as { values: unknown[] }).values);
+  if (!("strings" in value) || !("values" in value)) return [];
+  const { strings, values } = value as { strings: readonly string[]; values: unknown[] };
+  return values.flatMap((item, index) => [{ before: strings[index] ?? "", item }, ...boundValues(item)]);
+}
+
+/** The listener bound to an event of the one template that draws the button. */
+function listener(view: unknown, event: string): (event: Record<string, unknown>) => void {
+  const bound = boundValues(view).find((entry): entry is { before: string; item: (event: Record<string, unknown>) => void } =>
+    typeof entry === "object" && entry !== null && "before" in entry && String((entry as { before: string }).before).endsWith(`@${event}=`));
+  assert.ok(bound, `a listener for ${event}`);
+  return bound.item;
+}
+
+test("the microphone says what it will do in every state, and why when it cannot", async () => {
+  const { renderDictateButton } = await import("./home.ts");
+  const draw = (state: Partial<Dictation["state"]>, locked = false) => markup(renderDictateButton(dictationProps(state).props, locked)).replace(/\s+/gu, " ");
+
+  const idle = draw({});
+  assert.match(idle, /aria-label=Dictate /u);
+  assert.match(idle, /data-testid="dictate-button" data-state=idle/u);
+  assert.match(idle, /type="button"/u);
+  assert.doesNotMatch(idle, /title=/u, "HUI's tooltip, never the browser's");
+
+  const requesting = draw({ phase: "requesting" });
+  assert.match(requesting, /aria-label=Stop dictation/u, "a press that is still asking for the microphone can already be undone");
+  const recording = draw({ phase: "recording" });
+  assert.match(recording, /aria-label=Stop dictation/u);
+  assert.match(recording, /data-state=recording/u);
+  assert.match(recording, /agent-chat__input-btn--recording/u);
+  assert.match(recording, /\?disabled=false/u, "the microphone that is recording can be pressed to stop");
+
+  const transcribing = draw({ phase: "transcribing", enabled: false, reason: "Dictation is turning your recording into text." });
+  assert.match(transcribing, /aria-label=Transcribing/u);
+  assert.match(transcribing, /\?disabled=true/u);
+  assert.match(transcribing, /<span class="btn__spinner"><\/span>/u);
+  assert.match(transcribing, /data-hui-tooltip=Dictation is turning your recording into text\./u);
+
+  const unavailable = draw({ enabled: false, reason: "A call is using the microphone." });
+  assert.match(unavailable, /aria-label=Dictate /u);
+  assert.match(unavailable, /\?disabled=true/u);
+  assert.match(unavailable, /<span class="agent-chat__dictate" data-hui-tooltip=A call is using the microphone\.>/u, "the reason sits on a wrapper, because a disabled button gets no hover");
+  assert.doesNotMatch(unavailable, /title=/u);
+
+  assert.match(draw({}, true), /\?disabled=true/u, "a send in flight locks it");
+  assert.match(draw({ phase: "recording" }, true), /\?disabled=false/u, "but a recording can still be stopped");
+  assert.equal(markup(renderDictateButton(undefined)), "", "nothing is drawn where nothing can record");
+});
+
+test("holding the microphone records, a key toggles it, and a click after either does not act twice", async () => {
+  const { renderDictateButton } = await import("./home.ts");
+  const { props, calls } = dictationProps();
+  const view = renderDictateButton(props);
+  const target = { setPointerCapture: (id: number) => { calls.push(`capture:${id}`); } };
+  const event = (extra: Record<string, unknown> = {}) => ({ currentTarget: target, preventDefault: () => { calls.push("default-prevented"); }, ...extra });
+
+  listener(view, "pointerdown")(event({ button: 0, pointerId: 7 }));
+  assert.deepEqual(calls.splice(0), ["capture:7", "press"], "the hold starts and the pointer is captured, so sliding off the button keeps it");
+  listener(view, "pointerup")(event());
+  assert.deepEqual(calls.splice(0), ["release"]);
+  listener(view, "click")(event());
+  assert.deepEqual(calls.splice(0), ["default-prevented"], "the click that ends a press is its echo");
+  listener(view, "pointerdown")(event({ button: 0, pointerId: 7 }));
+  listener(view, "pointercancel")(event());
+  assert.deepEqual(calls.splice(0), ["capture:7", "press", "release"], "a cancelled pointer lets go too");
+  listener(view, "click")(event());
+  calls.length = 0;
+
+  listener(view, "pointerdown")(event({ button: 2, pointerId: 7 }));
+  assert.deepEqual(calls.splice(0), [], "a secondary mouse button does nothing");
+
+  listener(view, "keydown")(event({ key: " ", repeat: false }));
+  assert.deepEqual(calls.splice(0), ["default-prevented", "toggle"], "Space toggles and does not scroll or click");
+  listener(view, "keydown")(event({ key: " ", repeat: true }));
+  assert.deepEqual(calls.splice(0), ["default-prevented"], "a held key toggles once");
+  listener(view, "keyup")(event({ key: " " }));
+  assert.deepEqual(calls.splice(0), ["default-prevented"]);
+  listener(view, "click")(event());
+  assert.deepEqual(calls.splice(0), ["default-prevented"], "the click Space or Enter raises is its echo");
+  listener(view, "keydown")(event({ key: "Enter", repeat: false }));
+  assert.deepEqual(calls.splice(0), ["default-prevented", "toggle"]);
+  listener(view, "click")(event());
+  calls.length = 0;
+  listener(view, "keydown")(event({ key: "a" }));
+  assert.deepEqual(calls.splice(0), [], "other keys are the browser's");
+
+  listener(view, "click")(event());
+  assert.deepEqual(calls.splice(0), ["default-prevented", "toggle"], "a bare click, which is how assistive technology activates it, toggles");
+});
+
+test("both composers draw the microphone before their send button, with the status line and Escape", async () => {
+  const { props, calls } = dictationProps({ phase: "recording" });
+  const chat = await renderWorkerSession("idle", { dictation: props });
+  assert.ok(chat.indexOf('data-testid="dictate-button"') > 0 && chat.indexOf('data-testid="dictate-button"') < chat.indexOf('aria-label=Send message'), "the chat's microphone is right before Send");
+  assert.match(chat, /role="status" data-testid="dictation-status" data-tone=info \?data-empty=false>Recording… release to transcribe</u);
+  const launch = await renderWorkerSession("idle", {
+    session: undefined, workers: [], directorySuggestions: [], launchModels: [], groups: [], dictation: props,
+  });
+  assert.ok(launch.indexOf('data-testid="dictate-button"') > 0 && launch.indexOf('data-testid="dictate-button"') < launch.indexOf('aria-label="Start session"'), "New Session's microphone is right before Start");
+  assert.match(launch, /data-testid="dictation-status"/u);
+  assert.doesNotMatch(await renderWorkerSession("idle", {}), /dictate-button|dictation-status/u, "no microphone where nothing is wired");
+
+  const status = (state: Partial<Dictation["state"]>) => renderWorkerSession("idle", { dictation: dictationProps(state).props });
+  assert.match(await status({ phase: "recording", latched: true }), />Recording… press again to transcribe</u);
+  assert.match(await status({ phase: "requesting" }), />Opening the microphone…</u);
+  assert.match(await status({ phase: "transcribing", enabled: false }), />Transcribing…</u);
+  assert.match(await status({ phase: "error", error: "No speech was heard. Try again." }), /data-tone=error \?data-empty=false>No speech was heard\. Try again\.</u);
+  assert.match(await status({}), /data-testid="dictation-status" data-tone=info \?data-empty=true></u, "idle draws an empty line, so a screen reader hears the first one");
+
+  // Escape in the composer cancels before the editor reads it, and only while dictation is doing something.
+  const { renderHome } = await import("./home.ts");
+  const view = renderHome(await workerSession("idle", { dictation: props }) as unknown as import("./home.ts").HomeProps);
+  const escape = boundValues(view).map((entry) => (entry as { item: unknown }).item)
+    .find((item): item is { capture: boolean; handleEvent: (event: Record<string, unknown>) => void } => typeof item === "object" && item !== null && "handleEvent" in item);
+  assert.ok(escape?.capture, "a capturing keydown listener on the composer");
+  const key = (name: string) => ({ key: name, preventDefault: () => { calls.push("default-prevented"); }, stopPropagation: () => { calls.push("stopped"); } });
+  escape.handleEvent(key("a"));
+  assert.deepEqual(calls.splice(0), []);
+  escape.handleEvent(key("Escape"));
+  assert.deepEqual(calls.splice(0), ["default-prevented", "stopped", "cancel"]);
+  const idle = renderHome(await workerSession("idle", { dictation: dictationProps().props }) as unknown as import("./home.ts").HomeProps);
+  const idleEscape = boundValues(idle).map((entry) => (entry as { item: unknown }).item)
+    .find((item): item is { handleEvent: (event: Record<string, unknown>) => void } => typeof item === "object" && item !== null && "handleEvent" in item);
+  idleEscape?.handleEvent(key("Escape"));
+  assert.deepEqual(calls.splice(0), [], "an idle Escape is the editor's own");
 });
