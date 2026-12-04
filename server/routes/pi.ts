@@ -1,14 +1,18 @@
 /**
- * PI's configuration as HUI shows it: `GET /__hui/pi` (the refreshed view), package install and remove and skill
+ * PI's configuration as HUI shows it: `GET /__hui/pi` (the refreshed view), `GET /__hui/pi/commands` (what a
+ * directory's extensions and prompt templates offer before its session exists), package install and remove and skill
  * install (`pi-mutations.ts`, which delegates to PI's own CLI or a short-lived PI installer agent, so PI remains the
  * writer), `GET /__hui/tools` and `GET /__hui/pi/resources/:kind/:id` (a skill's or plugin's document). `hui.ts`
  * applies the `x-hui` guard before dispatching here.
  */
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
-import { PiError, PiMutationResult, PiResourceDocument, PiSnapshot, routeSchemas as piRouteSchemas } from "../api/pi.ts";
+import { PiCommands, PiError, PiMutationResult, PiResourceDocument, PiSnapshot, routeSchemas as piRouteSchemas } from "../api/pi.ts";
 import { ToolsCatalog, ToolsError, routeSchemas as toolsRouteSchemas } from "../api/tools.ts";
 
-import { readPiConfig } from "../pi/config.ts";
+import { readHuiSettings } from "../hui-settings.ts";
+import { resolveWorkingDirectory } from "../git/working-directories.ts";
+import { PI_AGENT_DIR, readPiConfig } from "../pi/config.ts";
+import { readPiCommandsAt } from "../pi/commands.ts";
 import {
   PiMutationBusyError,
   PiMutationCommandError,
@@ -21,6 +25,7 @@ import { readToolsCatalog } from "../agent-tools/tools.ts";
 export const routeSchemas = [...piRouteSchemas, ...toolsRouteSchemas.filter((route) => route.path === "/__hui/tools")];
 
 const PI_ROUTE = "/__hui/pi";
+const PI_COMMANDS_ROUTE = `${PI_ROUTE}/commands`;
 const PI_PACKAGE_INSTALL_ROUTE = `${PI_ROUTE}/packages/install`;
 const PI_PACKAGE_REMOVE_ROUTE = `${PI_ROUTE}/packages/remove`;
 const PI_SKILL_INSTALL_ROUTE = `${PI_ROUTE}/skills/install`;
@@ -64,6 +69,13 @@ export function createPiRoutes(deps: { piMutations: PiMutationService }) {
         return reply(PiError, { error: error instanceof Error ? error.message : "Could not read the resource." },
           error instanceof PiResourceNotFoundError ? 404 : 500);
       }
+    }
+    if (path === PI_COMMANDS_ROUTE) {
+      if (method !== "GET") return reply(PiError, { error: "method not allowed" }, 405);
+      const cwd = request.query.get("cwd") ?? "~";
+      if (cwd.length > 4_096) return reply(PiError, { error: "cwd is too long" }, 400);
+      const disabledIds = new Set((await readHuiSettings()).disabledPlugins.map((plugin) => plugin.id));
+      return reply(PiCommands, { commands: await readPiCommandsAt(resolveWorkingDirectory(cwd), PI_AGENT_DIR, disabledIds) });
     }
     if (path === PI_ROUTE) {
       if (method === "GET") return reply(PiSnapshot, await readPiConfig());

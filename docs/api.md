@@ -593,6 +593,21 @@ HUI-bundled skills add `origin: "hui"`, `tags: ["good practices"]` and
 The inventory includes HUI defaults even when PI has no configured skills and
 even when the default is disabled. It does not add them to PI's configured roots.
 
+### `GET /__hui/pi/commands?cwd=…`
+
+Lists what a directory's PI setup registers before its session exists, so New
+Session offers the same command menu a started session does: `{ commands }`
+with each entry's `name`, `description` and `source`, where `source` is
+`extension` (a command a PI extension registers) or `prompt` (a prompt
+template). Skills are not repeated here; `GET /__hui/pi` already lists them.
+
+`cwd` is the directory the session would start in, `~` included. The read
+applies HUI's own plugin switches, as a session does, and loads the extension
+code it needs to learn its commands. Extensions cannot call back into a session
+while they load (PI provides stubs that refuse), and one directory's answer is
+cached for a minute and shared by concurrent reads. A directory whose
+extensions fail to load answers with the commands that did register.
+
 ### `GET /__hui/pi/resources/:kind/:id`
 
 Reads one resource already present in the current PI inventory. `kind` is

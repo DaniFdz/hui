@@ -249,7 +249,7 @@ export class HuiApp extends HuiElement {
     embeddedPane: () => this.embeddedPane,
     draftChanged: (sessionId, hasDraft) => { if (this.embeddedPane) this.onPaneDraftChange?.(sessionId, hasDraft); },
     composerSession: () => this.composerSession(),
-    draftCommands: () => this.launcher.worker ? [] : skillCommands(this.control.pi?.skills ?? [], this.control.settings.disabledSkills),
+    draftCommands: () => this.launcher.worker ? [] : [...skillCommands(this.control.pi?.skills ?? [], this.control.settings.disabledSkills), ...this.launcher.commands],
     defaultCwd: () => this.launcher.defaults?.cwd,
     mentionable: () => this.mentionable(),
     editor: () => this.composerEditor,

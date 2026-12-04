@@ -559,9 +559,9 @@ const cases: UseCase[] = [
     id: "CHAT-044",
     title: "Browse a project's commands before the first prompt",
     behaviour:
-      "On New Session, typing / in the first message offers Start session & browse commands, which starts the session without a model call, keeps the / draft, focuses Message and opens the full menu with the project's skills, prompt templates and plugin actions. Before that, New Session lists the skills of the session it will start.",
+      "On New Session, typing / in the first message lists the skills its session will start with at once and, as soon as the gateway has read the folder's PI setup, its plugin actions and prompt templates too, including those the folder's own .pi directory adds and leaving out a plugin HUI disabled. Start session & browse commands starts the session without a model call, keeps the / draft, focuses Message and opens the same menu in the session.",
     spec: ["SPEC.md#live-chat-projection"],
-    surfaces: ["route:POST /__hui/sessions"],
+    surfaces: ["route:POST /__hui/sessions", "route:GET /__hui/pi/commands"],
     journeys: ["slash-commands", "command-references"],
     web: "required",
     phone: "required",
