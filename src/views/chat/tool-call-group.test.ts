@@ -173,11 +173,11 @@ test("the chips a stretch's calls proved are one row of marks, deduplicated and 
   assert.equal(many.split("tool-call-chip--pr").length - 1, 3, "the summary shows at most three chips");
   assert.match(many, /PR #1<\/a>[\s\S]*PR #2<\/a>[\s\S]*PR #3<\/a>/u);
   assert.doesNotMatch(many, /PR #4/u);
-  // A reference the summary would draw dead never takes one of the three slots:
-  const scratch = chips([
-    call("t", "read", { path: "/tmp/scratch.log" }, ""),
-  ], 3, (reference) => (reference as { path?: string }).path !== "/tmp/scratch.log");
-  assert.equal(scratch, "", "a dropped reference draws no chip");
+  // A reference the summary would draw dead never takes one of the three slots: the fourth is still drawn.
+  const scratch = chips(["https://github.com/a/b/pull/1", "https://github.com/a/b/pull/2", "https://github.com/a/b/pull/3", "https://github.com/a/b/pull/4"]
+    .map((href, index) => call(`k${index}`, "bash", { command: "echo" }, href)), 3, (reference) => (reference as { href?: string }).href !== "https://github.com/a/b/pull/1");
+  assert.doesNotMatch(scratch, /PR #1<\/a>/u, "a dropped reference draws no chip");
+  assert.match(scratch, /PR #2<\/a>[\s\S]*PR #3<\/a>[\s\S]*PR #4<\/a>/u, "the dropped reference leaves its slot to the one behind it");
   // A call that proved nothing draws no chip at all.
   assert.equal(chips([tool("bash", { command: "true" }, { status: "succeeded", output: "ok" })]), "");
 });

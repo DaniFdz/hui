@@ -1146,6 +1146,21 @@ test("an opened trail lists reasoning and calls in order: the base app's box aro
   assert.doesNotMatch(body, /chat-tool-msg-body/u, "no call's body is drawn until its row opens");
 });
 
+test("a temp path earns no chip unless the conversation works there", async () => {
+  const transcript = [
+    { kind: "message", id: "u", role: "user", text: "go" },
+    { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "/tmp/hui-fixture/scratch.log" }, output: "https://github.com/DaniFdz/HUI/pull/580\n" },
+  ];
+  const elsewhere = await renderWorkerSession("idle", { transcript });
+  assert.doesNotMatch(elsewhere, /tool-call-chip--file/u, "a temp file the conversation does not work in earns no chip");
+  assert.match(elsewhere, /<a class="tool-call-chip tool-call-chip--pr" href=https:\/\/github\.com\/DaniFdz\/HUI\/pull\/580/u, "the link the same call printed still does");
+  // The session's own directory is what the rule reads, so one rooted in the temp tree keeps its file.
+  const there = await renderWorkerSession("idle", { transcript, session: {
+    id: "s", title: "Build", group: "", cwd: "/tmp/hui-fixture", displayCwd: "devbox:/tmp/hui-fixture", tool: "durable", status: "idle", worker: { id: "w", name: "devbox" },
+  } });
+  assert.match(there, /<span class="tool-call-chip tool-call-chip--file"><hui-file-ref data-path=\/tmp\/hui-fixture\/scratch\.log>/u);
+});
+
 test("an opened call still draws its own body, and a closed trail draws neither a row nor the reasoning", async () => {
   const transcript = [
     { kind: "message", id: "u", role: "user", text: "go" },
