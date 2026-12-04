@@ -27,6 +27,7 @@ type OriginalSettings = {
   browser: OriginalBrowserSettings;
 
   codemode: { enabled: boolean };
+  screen: { enabled: boolean };
   questions: { timeoutMinutes: number };
 
   vscode: OriginalVscodeSettings;

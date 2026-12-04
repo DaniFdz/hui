@@ -79,6 +79,8 @@ export const DEFAULT_SETTINGS: Settings = {
   branchPrefix: DEFAULT_BRANCH_PREFIX,
   browser: DEFAULT_BROWSER_SETTINGS,
   codemode: { enabled: true },
+  // The screen tool photographs the operator's own desktop, so it waits for one deliberate switch.
+  screen: { enabled: false },
   questions: { timeoutMinutes: 0 },
   vscode: DEFAULT_VSCODE_SETTINGS,
   power: { keepAwake: true },
@@ -102,6 +104,7 @@ export function normalizeSettings(raw: unknown): Settings {
     branchPrefix: normalizeBranchPrefix(source["branchPrefix"]),
     browser: normalizeBrowserSettings(source["browser"]),
     codemode: { enabled: !isRecord(source["codemode"]) || source["codemode"]["enabled"] !== false },
+    screen: { enabled: isRecord(source["screen"]) && source["screen"]["enabled"] === true },
     questions: { timeoutMinutes: QUESTION_TIMEOUTS.find((minutes) => isRecord(source["questions"]) && source["questions"]["timeoutMinutes"] === minutes) ?? 0 },
     vscode: normalizeVscodeSettings(source["vscode"]),
     power: normalizePower(source["power"]),

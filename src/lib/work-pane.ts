@@ -13,6 +13,7 @@ import { WORK_SHORTCUTS } from "./work-shortcuts.ts";
 export type WorkViewRef =
   | { kind: "terminal"; terminalId: string }
   | { kind: "browser" }
+  | { kind: "screen" }
   | { kind: "files"; id: string }
   | { kind: "vscode" }
   | { kind: "diff"; id: string }
@@ -317,7 +318,7 @@ export function parseWorkViewRef(value: unknown, isKnown: (kind: string) => bool
   if (raw.kind === "files" || raw.kind === "diff") {
     return typeof raw.id === "string" && raw.id.trim() && raw.id.length <= 128 && !CONTROL.test(raw.id) ? { kind: raw.kind, id: raw.id } : undefined;
   }
-  if (raw.kind === "browser" || raw.kind === "vscode" || raw.kind === "side-chat") return { kind: raw.kind };
+  if (raw.kind === "browser" || raw.kind === "screen" || raw.kind === "vscode" || raw.kind === "side-chat") return { kind: raw.kind };
   if (raw.kind === "extension") {
     if (raw.id === undefined) return { kind: "extension" };
     if (typeof raw.id !== "string" || !raw.id.trim() || raw.id.length > 128 || CONTROL.test(raw.id)) return undefined;

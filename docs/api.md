@@ -5276,6 +5276,22 @@ panes saved before the Work pane may still include `terminalId` (or
 `browser: true`); they still parse, and loading moves them into their
 conversation's Work pane. No HUI registry or PI transcript format changes.
 
+### Screen tool
+
+A session looks at the gateway host's own display with HUI's `screen` tool, and
+only while Settings → Tools → Screen is on (`settings.screen.enabled`, off by
+default); a call that arrives while it is off fails with the sentence that says
+where to turn it on, and a conversation whose tools run on a worker is refused
+with the sentence naming that worker, because the picture would be the wrong
+machine's. `screen {}` returns one still; `screen { waitMs }` (100–30000) holds
+until the screen changes and answers the frame that differed, or the newest one
+and a note that nothing changed. A call is a viewer of the device-wide capture:
+it starts the loop when nothing else watches and the last one stops it, and a
+call that fails releases its viewer in a `finally`, so no capture outlives it.
+The result is one JPEG plus `{ width, height, seq, capturedAt, backend }`; the
+still stays in the conversation it was taken in, like any image the agent
+presents. Nothing is stored, and read-only means no pointer, key or click.
+
 ### Managed browser API and tool
 
 `settings.json` gains `browser: { enabled, headless, executablePath, mirrorState, allowedOrigins }`
@@ -5286,6 +5302,44 @@ Edge, then Chromium in the standard install locations and on `PATH`. Saving a
 changed mode or executable, or turning the tool off, stops a running browser.
 
 All routes use the `x-hui` guard.
+
+### `GET /__hui/screen`
+
+`ScreenStatus` `{ available, backend?, permission, reason?, display?, maxWidth,
+intervalMs }`: whether this gateway can capture its own screen and with which
+backend (`screencapture`, `grim`, `x11grab` or `gdigrab`), the platform's
+permission where it can be read (`granted`, `denied` or `unknown`; macOS only),
+the sentence to show when it cannot capture (`reason`), the captured display's
+size, the width frames are scaled to, and the shortest interval between them.
+Nothing is started by reading it. A headless gateway answers `available: false`
+with the reason that says so.
+
+### `POST /__hui/screen`
+
+`ScreenControl` `{ action: "start" | "stop" }` → `ScreenStatus`. `start` starts
+the capture loop if a viewer is connected and is a no-op otherwise; `stop` ends it
+for every viewer and is idempotent. An unavailable backend is 409 with the same
+`reason` the status route gives.
+
+### `POST /__hui/screen/connect`
+
+`ScreenViewConnection` `{ url: "/__hui/screen-stream?ticket=…" }`: a single-use
+ticket that expires after 15 seconds, bound to no conversation, because a screen
+belongs to the device.
+
+### `WS /__hui/screen-stream`
+
+The upgrade checks same-origin and the allowed Host, like terminal and browser
+streams. The server sends only `ScreenViewState`
+`{ type: "state", capturing, backend?, permission, reason?, display?, intervalMs, viewers }`,
+on connect and whenever it changes, then binary frames in the managed browser's
+own layout: a big-endian `u32` header length, the JSON header
+`{ tabId: "screen", width, height, seq }` the browser encoder writes for a device
+with no tab, and the JPEG bytes. A
+frame is sent only when the screen changed, at most every `intervalMs` (250 ms)
+and at most four times a second, scaled to at most `maxWidth` (1280 px). A slow
+client skips frames and then receives the newest. The client sends nothing; a
+read-only view has no control messages. Frames are never stored.
 
 ### `GET /__hui/browser`
 

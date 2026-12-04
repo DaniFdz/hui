@@ -9771,6 +9771,172 @@
         }
       }
     },
+    "ScreenBackend": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "screencapture"
+        },
+        {
+          "type": "string",
+          "const": "grim"
+        },
+        {
+          "type": "string",
+          "const": "x11grab"
+        },
+        {
+          "type": "string",
+          "const": "gdigrab"
+        }
+      ]
+    },
+    "ScreenControl": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "start"
+            },
+            {
+              "type": "string",
+              "const": "stop"
+            }
+          ]
+        }
+      }
+    },
+    "ScreenDisplay": {
+      "type": "object",
+      "required": [
+        "width",
+        "height"
+      ],
+      "properties": {
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      }
+    },
+    "ScreenError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "ScreenPermission": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "granted"
+        },
+        {
+          "type": "string",
+          "const": "denied"
+        },
+        {
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "ScreenStatus": {
+      "type": "object",
+      "required": [
+        "available",
+        "permission",
+        "maxWidth",
+        "intervalMs"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "backend": {
+          "$ref": "#/$defs/ScreenBackend"
+        },
+        "permission": {
+          "$ref": "#/$defs/ScreenPermission"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "display": {
+          "$ref": "#/$defs/ScreenDisplay"
+        },
+        "maxWidth": {
+          "type": "number"
+        },
+        "intervalMs": {
+          "type": "number"
+        }
+      }
+    },
+    "ScreenViewConnection": {
+      "type": "object",
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "ScreenViewState": {
+      "type": "object",
+      "required": [
+        "type",
+        "capturing",
+        "permission",
+        "maxWidth",
+        "intervalMs",
+        "viewers"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "state"
+        },
+        "capturing": {
+          "type": "boolean"
+        },
+        "backend": {
+          "$ref": "#/$defs/ScreenBackend"
+        },
+        "permission": {
+          "$ref": "#/$defs/ScreenPermission"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "display": {
+          "$ref": "#/$defs/ScreenDisplay"
+        },
+        "maxWidth": {
+          "type": "number"
+        },
+        "intervalMs": {
+          "type": "number"
+        },
+        "viewers": {
+          "type": "number"
+        }
+      }
+    },
     "SessionActivity": {
       "type": "object",
       "required": [
@@ -11770,6 +11936,7 @@
         "browser",
         "codemode",
         "questions",
+        "screen",
         "vscode",
         "power",
         "notifications",
@@ -11840,6 +12007,17 @@
           "properties": {
             "timeoutMinutes": {
               "type": "number"
+            }
+          }
+        },
+        "screen": {
+          "type": "object",
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
             }
           }
         },
@@ -16176,6 +16354,16 @@
       "TranscriptionRequest",
       "TranscriptionResult",
       "TranscriptionStatus"
+    ],
+    "screen": [
+      "ScreenBackend",
+      "ScreenControl",
+      "ScreenDisplay",
+      "ScreenError",
+      "ScreenPermission",
+      "ScreenStatus",
+      "ScreenViewConnection",
+      "ScreenViewState"
     ]
   },
   "x-hui-routes": [
@@ -17178,6 +17366,40 @@
       },
       "response": {
         "$ref": "#/$defs/ProviderOk"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/screen",
+      "response": {
+        "$ref": "#/$defs/ScreenStatus"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/screen",
+      "request": {
+        "$ref": "#/$defs/ScreenControl"
+      },
+      "response": {
+        "$ref": "#/$defs/ScreenStatus"
+      }
+    },
+    {
+      "method": "WS",
+      "path": "/__hui/screen-stream",
+      "response": {
+        "$ref": "#/$defs/ScreenViewState"
+      },
+      "events": {
+        "$ref": "#/$defs/ScreenViewState"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/screen/connect",
+      "response": {
+        "$ref": "#/$defs/ScreenViewConnection"
       }
     },
     {
