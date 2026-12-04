@@ -128,6 +128,7 @@ test("a row proves a file, its pull requests and issues, and the sessions it nam
   assert.deepEqual(toolReferences(call("read", { args: { path: "/tmp/hui-fixture/fixture.txt" } })), [{ kind: "file", path: "/tmp/hui-fixture/fixture.txt" }],
     "the row proves the path it read");
   const scratch = { kind: "file", path: "/tmp/hui-fixture/fixture.txt" } as const;
+  assert.equal(usefulReference({ kind: "file", path: "/tmp/hui-fixture/fixture.txt" }, "/"), true, "a conversation rooted at / works in every temp root");
   assert.equal(usefulReference(scratch, "/repo"), false, "a temp file the conversation does not work in is not a chip");
   assert.equal(usefulReference(scratch, "/tmp/hui-fixture"), true, "a conversation that works in /tmp keeps its own files");
   assert.equal(usefulReference({ kind: "file", path: "/repo/fixture.txt" }, "/repo"), true);

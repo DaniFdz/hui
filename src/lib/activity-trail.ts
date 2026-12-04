@@ -132,8 +132,10 @@ export function toolReferences(item: ToolItem, limit = 3): ToolReference[] {
  * itself works there, and a chip that cannot go anywhere is left off rather than drawn dead. */
 export function usefulReference(reference: ToolReference, cwd?: string): boolean {
   if (reference.kind !== "file" || !TEMPORARY_PATH.test(reference.path)) return true;
-  const root = cwd?.replace(/\/+$/u, "");
-  return Boolean(root && (reference.path === root || reference.path.startsWith(`${root}/`)));
+  if (!cwd) return false;
+  // Trimming the slashes leaves the root itself empty, and a conversation rooted at `/` works in every temp root.
+  const root = cwd.replace(/\/+$/u, "");
+  return root === "" || reference.path === root || reference.path.startsWith(`${root}/`);
 }
 
 /** The chip a pull request or issue reads as: `PR #580`, `Issue #12`. Its number is all the call proved. */
