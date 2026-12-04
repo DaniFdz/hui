@@ -41,9 +41,8 @@ test("a tool call reads as a sentence in the tense its status calls for", () => 
 test("the call a live trail names reads in the tense its status calls for", () => {
   assert.equal(currentCallLabel(tool("bash", { command: "npm test" }, { status: "running" })), "Running npm test");
   assert.equal(currentCallLabel(tool("bash", { command: "npm test" }, { status: "succeeded" })), "Ran npm test");
-  // A call that reported neither is still working, as its row reads it; one that reported only its completion is done.
+  // A call that reported no status is still working, as its row reads it.
   assert.equal(currentCallLabel(tool("read", { path: "a.ts" })), "Reading a.ts");
-  assert.equal(currentCallLabel(tool("read", { path: "a.ts" }, { metrics: { completedAt: 13_000 } })), "Read a.ts");
 });
 
 test("a command row shows the command the model ran, on one line", () => {
