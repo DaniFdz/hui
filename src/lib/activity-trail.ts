@@ -1,8 +1,8 @@
 /**
- * What an activity trail says, from the items one turn's stretch holds: the clock a live turn has been working for or
- * the measured span a settled one worked for, the counts of what its calls did, how many of them failed, and the
- * duration, file, pull-request, issue and session references a row can prove from its own call. Pure wording and
- * extraction, so `views/home.ts` and `views/chat/tool-call-group.ts` only draw what it decides.
+ * What an activity trail says, from the items one turn's stretch holds: the call a live turn is on and the clock it has
+ * been running for, or the measured span a settled one worked for, the counts of what its calls did, how many of them
+ * failed, and the duration, file, pull-request, issue and session references a row can prove from its own call. Pure
+ * wording and extraction, so `views/home.ts` and `views/chat/tool-call-group.ts` only draw what it decides.
  */
 import type { TranscriptItem } from "../api/sessions.ts";
 import { toolFilePath } from "./tool-cards.ts";
@@ -28,6 +28,8 @@ export type ActivityTrailOptions = {
   now?: number;
   /** When the live turn began, for a turn whose own items carry no timestamp yet. */
   turnStartedAt?: number;
+  /** What the live turn is doing now, in words the view takes from its newest call; a settled trail never reads it. */
+  current?: string;
 };
 
 export type ActivityTrail = { label: string; failed: number };
@@ -49,10 +51,11 @@ function measuredSpan(items: readonly TrailItem[], options: ActivityTrailOptions
   return until >= started ? activityDuration(until - started) : undefined;
 }
 
-/** The collapsed summary: `Working for 3m 04s · 5 edits, 3 reads, 2 runs` while it runs and `Worked for …` once it
- * settles, the count wording when no span could be measured, `Reasoning`/`Thinking…` for reasoning alone that measured
- * nothing, and how many of its calls (or its error) failed. Reasoning that did measure both ends reads the clock as
- * well: it is work the turn spent, and there is nothing for a count to say. */
+/** The collapsed summary: `Running npm test · 3m 04s · 5 edits, 3 reads, 2 runs` while it runs a named call and
+ * `Working for 3m 04s · …` while it runs one nobody named, then `Worked for …` once it settles, the count wording when no
+ * span could be measured, `Reasoning`/`Thinking…` for reasoning alone that measured nothing, and how many of its calls
+ * (or its error) failed. Reasoning that did measure both ends reads the clock as well: it is work the turn spent, and
+ * there is nothing for a count to say. */
 export function activityTrail(items: readonly TrailItem[], options: ActivityTrailOptions): ActivityTrail {
   const tools = items.filter((item): item is ToolItem => item.kind === "tool");
   const failed = items.filter((item) => item.kind === "error" || (item.kind === "tool" && (item.failed === true || item.status === "failed"))).length;
@@ -68,9 +71,12 @@ export function activityTrail(items: readonly TrailItem[], options: ActivityTrai
   const counts = toolActivityCounts(tools);
   const detail = counts ? ` · ${counts}` : "";
   const span = measuredSpan(items, options);
-  label = span !== undefined
-    ? `${options.streaming ? "Working" : "Worked"} for ${span}${detail}`
-    : `${options.streaming ? "Using" : "Used"} ${tools.length} ${tools.length === 1 ? "tool" : "tools"}${detail}`;
+  const current = options.streaming ? options.current : undefined;
+  // The live turn says what it is doing before it says how long it has been doing it; a turn nobody named keeps the
+  // clock's own words, and a span nobody measured is no clock at all.
+  if (span === undefined) label = `${options.streaming ? "Using" : "Used"} ${tools.length} ${tools.length === 1 ? "tool" : "tools"}${detail}`;
+  else if (current) label = `${current} · ${span}${detail}`;
+  else label = `${options.streaming ? "Working" : "Worked"} for ${span}${detail}`;
   return { label, failed };
 }
 
@@ -82,7 +88,8 @@ export type ToolReference =
 
 const PULL_REQUEST = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/\d+/gu;
 const SESSION_REFERENCE = /session:([A-Za-z0-9][A-Za-z0-9_-]*)/gu;
-const SESSION_UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/giu;
+/** The OS temp roots: a path under them is scratch the agent wrote and threw away, not a file worth a chip. */
+const TEMPORARY_PATH = /^\/(?:private\/)?(?:tmp|var\/tmp|var\/folders)\//u;
 
 /** What the call itself carries: its arguments and the output the model got, never a request for more. */
 function callText(item: ToolItem): string {
@@ -99,12 +106,12 @@ function callText(item: ToolItem): string {
 }
 
 /** The references one call's own data proves, in the row's order (its file, its pull requests and issues, then the
- * sessions it named), deduplicated and capped so a row cannot grow a wall of chips. A link no call printed, and a
- * session no call named, is left out rather than guessed. */
+ * sessions it named), deduplicated and capped so a row cannot grow a wall of chips. A link no call printed, a session no
+ * call named with `session:<id>`, and a file under a temp root are left out rather than guessed. */
 export function toolReferences(item: ToolItem, limit = 3): ToolReference[] {
   const references: ToolReference[] = [];
   const path = toolFilePath(item);
-  if (path) references.push({ kind: "file", path });
+  if (path && !TEMPORARY_PATH.test(path)) references.push({ kind: "file", path });
   const text = callText(item);
   const seen = new Set<string>();
   for (const match of text.matchAll(PULL_REQUEST)) {
@@ -116,12 +123,6 @@ export function toolReferences(item: ToolItem, limit = 3): ToolReference[] {
     const query = match[1]!;
     if (seen.has(`session:${query}`)) continue;
     seen.add(`session:${query}`);
-    references.push({ kind: "session", query });
-  }
-  for (const match of text.matchAll(SESSION_UUID)) {
-    const query = match[0];
-    if (seen.has(`session:${query.toLowerCase()}`) || seen.has(`session:${query}`)) continue;
-    seen.add(`session:${query.toLowerCase()}`);
     references.push({ kind: "session", query });
   }
   return references.slice(0, limit);

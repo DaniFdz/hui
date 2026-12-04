@@ -21,11 +21,11 @@ test("a turn's activity trail times the turn, marks a failure and opens its chip
   await expect(idle).toBeVisible();
 
   // A turn the composer's own Send button starts counts from that moment, one second at a time and with no reload:
-  // the trail is a clock, never only a count of the calls.
+  // the trail names the call it is on and counts the turn, never only a count of the calls.
   await message.fill(call("HOLD", [{ name: "fixture_echo", input: { text: "held" } }]));
   await send.tap();
   await hui.provider.held();
-  const live = transcript.getByText(/^Working for \d+s · 1 other call$/u);
+  const live = transcript.getByText(/^Using fixture echo · \d+s · 1 other call$/u);
   await expect(live).toBeVisible();
   const first = await live.textContent();
   await expect.poll(async () => (await live.textContent()) !== first, {

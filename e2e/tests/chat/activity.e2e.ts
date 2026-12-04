@@ -62,11 +62,12 @@ test("each stretch of activity folds under one trail that opens in order", { tag
   await thinkingTrail.tap();
   await expect(transcript.getByText("Weighing the fixture.")).toBeVisible();
 
-  // The turn this composer send started counts from that moment, so the held call reads the clock, never only a count.
+  // The turn this composer send started names the call it is on and counts from that moment, so the held call reads the
+  // clock, never only a count.
   await message.fill(call("HOLD", [{ name: "fixture_echo", input: { text: "live" } }]));
   await send.tap();
   await hui.provider.held();
-  await expect(transcript.getByText(/^Working for \d+s · 1 other call$/u)).toBeVisible();
+  await expect(transcript.getByText(/^Using fixture echo · \d+s · 1 other call$/u)).toBeVisible();
   await hui.provider.release();
   await expect(idle).toBeVisible();
   await expect(transcript.getByText(/^Worked for \d+s · 1 other call$/u)).toBeVisible();

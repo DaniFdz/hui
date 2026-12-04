@@ -96,6 +96,14 @@ export function toolCallLabel(item: ToolItem): { done: string; running: string }
   return { done: `Used ${readable}`, running: `Using ${readable}` };
 }
 
+/** The one call a live trail names: its own sentence in the tense its status calls for. A call that reported no status
+ * and no completion is still running, as the row's own status reads it. */
+export function currentCallLabel(item: ToolItem): string {
+  const label = toolCallLabel(item);
+  const running = item.status === "running" || (item.status === undefined && item.metrics?.completedAt === undefined);
+  return running ? label.running : label.done;
+}
+
 /** The quiet result size before the status: how many lines, matches or rows came back. Only what the output itself
  * proves; an unknown tool gets none rather than a guess. */
 export function toolCallMeta(item: ToolItem): string | undefined {

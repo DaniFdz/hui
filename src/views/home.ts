@@ -75,7 +75,7 @@ import { activityTrail } from "../lib/activity-trail.ts";
 import { conversationMarkers } from "./chat/position-rail-model.ts";
 import { positionRail } from "./chat/position-rail.ts";
 import { stickyPrompt } from "./chat/sticky-prompt.ts";
-import { renderToolCallGroup, renderToolChips, renderToolMarks, type ToolItem as ToolCallItem } from "./chat/tool-call-group.ts";
+import { renderToolCallGroup, currentCallLabel, renderToolChips, renderToolMarks, type ToolItem as ToolCallItem } from "./chat/tool-call-group.ts";
 import { renderTaskSuggestionCard, type TaskSuggestionCardProps } from "./chat/task-suggestion-card.ts";
 import { renderWatcherEvent, type WatcherActivityProps } from "./chat/watcher-activity.ts";
 import { toggleNavigationDrawer } from "./shell.ts";
@@ -1073,6 +1073,17 @@ function renderActivityItem(item: TrailText): TemplateResult {
   return html`<div class="chat-activity-message">${renderMarkdown(item.text)}</div>`;
 }
 
+/** The bodies a reader has opened, which scroll to their end once: a live trail redraws its header every second, and
+ * lit's own `ref` bookkeeping is shared by every body handed the same callback, so the element itself is what remembers
+ * that it was opened. Its height is only final once the render has committed. */
+const openedTrailBodies = new WeakSet<Element>();
+
+function scrollTrailToEnd(element?: Element) {
+  if (!(element instanceof HTMLElement) || openedTrailBodies.has(element)) return;
+  openedTrailBodies.add(element);
+  requestAnimationFrame(() => { element.scrollTop = element.scrollHeight; });
+}
+
 /** What an open trail draws, in transcript order: the reasoning and errors through the card they had, and each run of
  * consecutive calls through the base app's tool card, which the trail opens with itself. The body is the trail's one
  * scroll region. */
@@ -1425,11 +1436,12 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
       // stretch, or one whose items all reported a completion, settled — it must not animate or count later turns.
       const live = props.streaming && rowIndex === rows.length - 1
         && !row.items.every((item) => item.metrics?.completedAt !== undefined);
+      const tools = row.items.filter((item): item is ToolCallItem => item.kind === "tool");
       const trail = activityTrail(row.items, {
         streaming: live,
+        ...(live && tools.length ? { current: currentCallLabel(tools.at(-1)!) } : {}),
         ...(props.turnStartedAt !== undefined ? { turnStartedAt: props.turnStartedAt } : {}),
       });
-      const tools = row.items.filter((item): item is ToolCallItem => item.kind === "tool");
       const chips = renderToolChips(tools);
       // The cards a stretch's runs of calls fold under, each of which opens with the trail that holds it.
       const groupKeys = trailSections(row.items).flatMap((section) => "tools" in section ? [activityGroupKey(expansionId, section.tools)] : []);
@@ -1451,7 +1463,7 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
               ${tools.length ? renderToolMarks(tools, { marks: props.chatPreferences.toolMarks, icons: props.chatPreferences.toolIcons }) : nothing}
               ${chips.length ? html`<span class="chat-activity-trail__chips" @click=${(event: Event) => event.stopPropagation()}>${chips}</span>` : nothing}
             </summary>
-            ${open ? html`<div class="chat-activity-group__body">${renderActivityTrailItems(props, row.items, expansionId)}</div>` : nothing}
+            ${open ? html`<div class="chat-activity-group__body" tabindex="0" ${ref(scrollTrailToEnd)}>${renderActivityTrailItems(props, row.items, expansionId)}</div>` : nothing}
           </details>
           ${browserPreview?.index === rowIndex ? renderBrowserPreview(props, browserPreview) : nothing}
         </div>

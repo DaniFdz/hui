@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { commandBinary, renderToolCallGroup, renderToolChips, toolCallLabel, toolCallMeta, type ToolItem } from "./tool-call-group.ts";
+import { commandBinary, currentCallLabel, renderToolCallGroup, renderToolChips, toolCallLabel, toolCallMeta, type ToolItem } from "./tool-call-group.ts";
 
 /** A Lit template's markup, with bound values written out. */
 function markup(value: unknown): string {
@@ -36,6 +36,14 @@ test("a tool call reads as a sentence in the tense its status calls for", () => 
   assert.deepEqual(toolCallLabel(tool("read", { path: "/srv/app/src/a.ts" })), { done: "Read a.ts", running: "Reading a.ts" });
   assert.deepEqual(toolCallLabel(tool("edit", { path: "src/a.ts" })), { done: "Edited a.ts", running: "Editing a.ts" });
   assert.deepEqual(toolCallLabel(tool("write", { file_path: "docs/b.md" })), { done: "Wrote b.md", running: "Writing b.md" });
+});
+
+test("the call a live trail names reads in the tense its status calls for", () => {
+  assert.equal(currentCallLabel(tool("bash", { command: "npm test" }, { status: "running" })), "Running npm test");
+  assert.equal(currentCallLabel(tool("bash", { command: "npm test" }, { status: "succeeded" })), "Ran npm test");
+  // A call that reported neither is still working, as its row reads it; one that reported only its completion is done.
+  assert.equal(currentCallLabel(tool("read", { path: "a.ts" })), "Reading a.ts");
+  assert.equal(currentCallLabel(tool("read", { path: "a.ts" }, { metrics: { completedAt: 13_000 } })), "Read a.ts");
 });
 
 test("a command row shows the command the model ran, on one line", () => {

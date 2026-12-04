@@ -982,11 +982,15 @@ test("one activity disclosure holds a stretch, closed until the user asks to ins
   assert.match(source, /if \(details\.open\) for \(const key of groupKeys\) props\.onActivityExpanded\(activityGroupClosedKey\(key\), false\)/);
   assert.doesNotMatch(source, /\?open=\$\{props\.streaming/);
   assert.match(styles, /\.chat-activity-group:not\(\[open\]\) \.chat-activity-group__body\s*\{\s*display: none;/);
+  // The body is one capped scroll region, so a long turn scrolls inside the trail instead of stretching the page. The
+  // trail's own rule is the last one, so it is the cap that applies.
+  const bodies = [...styles.matchAll(/\.chat-activity-group__body \{([^}]*)\}/gu)].map((match) => match[1] ?? "");
+  assert.match(bodies.at(-1) ?? "", /max-height: min\(520px, 60vh\);[^}]*overflow-y: auto;/u, "the trail's body is capped and scrolls");
   // A closed trail is its summary alone; every item waits for the open.
-  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body">\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
+  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body" tabindex="0" \$\{ref\(scrollTrailToEnd\)\}>\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
   // The summary is the one place the chips are drawn, and only the trail's own body runs the tool card.
   assert.match(source, /<span class="chat-activity-trail__chips" @click=\$\{\(event: Event\) => event\.stopPropagation\(\)\}>\$\{chips\}<\/span>/);
-  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body">[\s\S]*?renderActivityTrailItems/u);
+  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body"[^>]*>[\s\S]*?renderActivityTrailItems/u);
 });
 
 test("an activity trail's header times the turn, counts what it did, and names a failed call while closed", async () => {
@@ -1044,14 +1048,23 @@ test("an activity trail's header times the turn, counts what it did, and names a
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "thinking", id: "th", text: "plan", metrics: { timestamp: Date.now() - 4_000 } },
   ], streaming: true });
-  assert.match(thinkingLive, /chat-activity-trail__label--live>Working for \d+s<\/span>/u);
+  assert.match(thinkingLive, /chat-activity-trail__label--live>Working for \d+s<\/span>/u, "reasoning alone has no call to name, so it keeps the clock's words");
 
   // A live turn counts from the turn's own start while none of its calls has reported a timestamp.
   const live = await renderWorkerSession("running", { transcript: [
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "tool", id: "t1", name: "bash", status: "running", args: { command: "sleep 5" } },
   ], streaming: true, turnStartedAt: Date.now() - 5_000 });
-  assert.match(live, /<span class=chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live>Working for \d+s · 1 run<\/span>/u);
+  // The live turn's header names the call it is on before the clock it has been running, then counts what its calls did.
+  assert.match(live, /<span class=chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live>Running sleep 5 · \d+s · 1 run<\/span>/u);
+
+  // The phrase is the newest call's: a call that already settled does not speak for the turn it is still running.
+  const newest = await renderWorkerSession("running", { transcript: [
+    { kind: "message", id: "u", role: "user", text: "go" },
+    { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "a.ts" }, metrics: { timestamp: Date.now() - 5_000, completedAt: Date.now() - 3_000 } },
+    { kind: "tool", id: "t2", name: "edit", status: "running", args: { path: "b.ts" } },
+  ], streaming: true });
+  assert.match(newest, /chat-activity-trail__label--live>Editing b\.ts · \d+s · 1 edit, 1 read<\/span>/u);
 });
 
 test("only the running turn's latest stretch is live: an earlier stretch stays settled and never counts", async () => {
@@ -1069,7 +1082,7 @@ test("only the running turn's latest stretch is live: an earlier stretch stays s
   assert.equal(trails[0]?.[1], "chat-activity-group__label chat-activity-trail__label", "the settled stretch is not live");
   assert.equal(trails[0]?.[2], "Worked for 12s · 1 run", "it reads what it measured, never the wall clock");
   assert.equal(trails[1]?.[1], "chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live");
-  assert.match(trails[1]?.[2] ?? "", /^Working for \d+s · 1 run$/u);
+  assert.match(trails[1]?.[2] ?? "", /^Running sleep 5 · \d+s · 1 run$/u);
   assert.equal(html.split("chat-activity-trail__label--live").length - 1, 1, "exactly one stretch is live");
   // The same settled receipt while a later turn runs never counts either: nothing about it reads `now`.
   const settledOnly = await renderWorkerSession("running", { streaming: true, turnStartedAt: Date.now() - 5_000, transcript: [
