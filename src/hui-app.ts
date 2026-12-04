@@ -1691,15 +1691,15 @@ export class HuiApp extends HuiElement {
   /**
    * The one call this app places: a bot's chat starts its bot's call (so the composer's button and the header's Call
    * are never two calls), and any other conversation starts its own live session through the gateway's session route.
-   * A call already up elsewhere ends in `startCall` with the sentence that says so.
+   * A call already up elsewhere is replaced, and the new one opens with the sentence that says so: the operator
+   * pressed this to talk now.
    */
   private startSessionCall(session: Pick<SessionView, "id" | "title">) {
     const bot = this.bots.list.find((candidate) => candidate.sessionId === session.id);
-    if (bot) {
-      this.voice.startCall({ kind: "bot", id: bot.id, sessionId: bot.sessionId, name: bot.name });
-      return;
-    }
-    this.voice.startCall({ kind: "session", id: session.id, sessionId: session.id, name: session.title?.trim() || "This conversation" });
+    const started = bot
+      ? this.voice.startCall({ kind: "bot", id: bot.id, sessionId: bot.sessionId, name: bot.name }, { replace: true })
+      : this.voice.startCall({ kind: "session", id: session.id, sessionId: session.id, name: session.title?.trim() || "This conversation" }, { replace: true });
+    if (!started) this.sessions.notify(`Hang up the call with ${this.voice.call?.bot.name ?? "the other one"} first.`, true);
   }
 
   /** What the composers draw for the microphone. */

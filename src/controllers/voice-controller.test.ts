@@ -40,7 +40,7 @@ function harness(options: { microphone?: () => Promise<never> } = {}) {
 const scout = { id: "bot-scout", sessionId: "session-scout", name: "Scout" };
 const ledger = { id: "bot-ledger", sessionId: "session-ledger", name: "Ledger" };
 
-test("one live session at a time, on GPT-Live: the same target brings it back, another ends it with a sentence", async () => {
+test("one live session at a time, on GPT-Live: the same target brings it back, another is refused", async () => {
   const { voice, released, opened, sent, open, say, ticking } = harness();
   assert.equal(voice.startCall(scout), true);
   await settle();
@@ -54,17 +54,19 @@ test("one live session at a time, on GPT-Live: the same target brings it back, a
   assert.equal(ticking(), true, "the call's timer runs");
   voice.minimize();
   assert.equal(voice.call?.minimized, true);
+  assert.equal(voice.startCall(ledger), false, "another target waits: the header's Call refuses");
+  assert.equal(voice.call?.bot.id, "bot-scout");
   assert.equal(voice.startCall(scout), true);
   assert.equal(voice.call?.minimized, false, "calling the same target returns to its call");
+  // Asked to replace it — the composer's conversation button does — a second start ends the first and says so.
   voice.minimize();
-  // A second start ends the first: there is one microphone, and the sentence says so on the call that replaced it.
-  assert.equal(voice.startCall(ledger), true);
+  assert.equal(voice.startCall(ledger, { replace: true }), true);
   assert.equal(voice.call?.bot.id, "bot-ledger");
   assert.match(voice.call?.state.notice ?? "", /The call with Scout ended: there is one live session at a time/u);
   await settle();
   assert.equal(released.microphone, 1, "the first call released the microphone");
   assert.equal(released.ended, 1, "and told the gateway it ended");
-  assert.equal(voice.startCall(scout), true);
+  assert.equal(voice.startCall(scout, { replace: true }), true);
   assert.equal(voice.call?.bot.id, "bot-scout");
   assert.equal(voice.call?.state.phase, "connecting");
   voice.toggleMic();

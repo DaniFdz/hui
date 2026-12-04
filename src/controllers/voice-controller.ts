@@ -64,12 +64,16 @@ export class VoiceController {
     return this.call ? this.#session?.voiceLevel : 0;
   }
 
-  /** Calls a bot or a conversation, or brings its call back. One live session at a time: another target's call ends
-   * with a sentence, because there is one microphone. */
-  startCall(bot: CallBot): boolean {
+  /**
+   * Calls a bot or a conversation, or brings its call back. One live session at a time: a different target's call is
+   * refused (false), unless the caller asks to replace it — the composer's conversation button does, because there is
+   * one microphone and the operator pressed it to talk now; the call that replaces it opens with the sentence saying so.
+   */
+  startCall(bot: CallBot, options: { replace?: boolean } = {}): boolean {
     let ended: string | undefined;
     if (this.call) {
       if (this.call.bot.id !== bot.id || this.call.bot.sessionId !== bot.sessionId) {
+        if (!options.replace) return false;
         ended = this.call.bot.name;
         this.#session?.hangUp();
         this.#endCall();
