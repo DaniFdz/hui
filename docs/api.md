@@ -5396,7 +5396,7 @@ input returns 400 with the reason.
 
 ### `POST /__hui/sessions/:id/browser/connect`
 
-`BrowserViewConnection` `{ url: "/__hui/browser-stream?ticket=…" }` for that conversation's live view.
+`BrowserViewConnection` `{ url: "/__hui/browser-stream?ticket=…", protoMin: 2, protoMax: 2 }` for that conversation's live view. A client must validate the integer supported range and append its chosen `proto` to the URL. A missing range is incompatible, not a legacy fallback.
 
 `BrowserStatus` (`server/api/browser.ts`, generated browser types in `src/api/schema/browser.ts`) reports the saved `enabled`, `headless`
 and `executablePath`, the resolved `executable` (`path`, `name`, `source:
@@ -5414,15 +5414,18 @@ without switching to it returns 409.
 The live-view ticket is single-use, expires after 15 seconds and is bound to
 one conversation (unknown conversations return 404). The WebSocket upgrade at
 `/__hui/browser-stream` also checks same-origin and the allowed Host, like
-terminal streams. The server sends JSON text messages:
+terminal streams. The gateway requires exactly one supported integer `proto` query parameter (currently `2`); a missing or unsupported protocol closes the upgraded socket with code `4406`, before attaching a viewer. The client treats this and a missing or disjoint advertised range as incompatible, disables input and offers a reload instead of retrying. The server sends JSON text messages:
 
-- `{ type: "state", running, mode?, tabs: [{ id, title, url }], current, watching, following, handoff }`
+- `{ type: "state", running, mode?, tabs: [{ id, title, url, quarantined?, inputOutcome? }], current, watching, following, handoff }`
   on connect and whenever the conversation's tabs, the agent's current tab or
   the process change. `watching` is the tab whose frames follow; `following` is
   false while the viewer watches a tab other than the agent's. `handoff` is
-  `null`, or `{ tabId, message, since, by }` while that tab waits for the
+  `null`, or `{ tabId, message, since, by, inputDeadline? }` while that tab waits for the
   operator: `by` is `agent` while the agent waits on it and `operator` while they
-  hold a tab they took.
+  hold a tab they took. `inputDeadline`, when present, is the ISO timestamp of the
+  pre-release margin. Each tab's `quarantined` says whether input may still
+  execute; `inputOutcome`, when present, is `{ cancelled, dropped, uncertain, releaseUnconfirmed }`.
+  The pane reports this outcome in its existing notice, independently per tab.
 - `{ type: "action", tabId, text, point?, at }` for each agent browser action.
   `text` summarizes it (for example `Clicked e2 (button "Greet")`) and never
   contains typed text; `point` is the viewport CSS pixel of a click or hover.
@@ -5434,9 +5437,20 @@ terminal streams. The server sends JSON text messages:
 
 Frames are binary messages: a big-endian `u32` header length, a JSON header
 `{ tabId, width, height, seq }` (`width`/`height` are the viewport in CSS
-pixels) and the JPEG bytes. A frame is sent only when the watched page repaints,
-at most about every 100 ms; a slow client skips frames and then receives the
-newest. Switching tabs sends that tab's last frame at once.
+pixels), then two big-endian `u32` values `id` and `dropped`, then the JPEG bytes.
+These eight additive bytes hold a socket-wide frame ID wrapping at 2³² and the
+number of pending frames replaced since the previous sent frame or tab switch,
+saturated at 2³²−1. On receiving a valid frame message, the client sends the JSON
+text acknowledgement `{ "f": id }` (at most 16 UTF-8 bytes). A valid outstanding
+ID cumulatively acknowledges that frame and all earlier outstanding frames on
+the current tab; unknown and stale IDs do nothing. At most two frames are
+unacknowledged, with one newest pending frame retained. Switching tabs discards
+pending frames and old credit; IDs continue across switches. Closing discards all
+credit. The existing input `seq` acknowledgements are independent. Chromium's frame acknowledgements are paced at 33 ms
+while a handoff holds the watched tab and 100 ms otherwise. An acknowledgement
+allows a later frame only if the page repaints; it does not force a capture. A
+slow client skips frames and then receives the newest. Receipt acknowledgements bound unacknowledged network messages, not image decoding or painting: a slow decoder can still fall behind, and a corrupt JPEG can fail to paint after its receipt was acknowledged. Switching tabs sends that
+tab's last frame at once. After two seconds without a new frame for a live watched tab, the pane shows one accessible `No new browser frame` status while keeping the last frame visible. A static or quiet page may naturally send no frames; the notice does not mean an error. It clears on a new frame or when the tab closes.
 
 The client sends `BrowserViewControl`; anything else is ignored. `{ action:
 "select", tabId }` watches a tab of the same conversation, or `null` to follow
@@ -5444,18 +5458,32 @@ the agent. `{ action: "takeover", tabId }` takes the conversation's own tab for
 the operator: their view stops the agent's run once, keeps the tab open and
 shows it, and asks again without stopping anything a second time. The rest
 reach the page only while that tab belongs to the operator, only for the
-conversation that owns it: `{ action: "pointer", tabId, kind: "move" | "down" |
+conversation that owns it. Pointer, wheel, key, insert, copy and continue controls must
+also carry the `since` and `by` values from the current `handoff`; controls
+naming an earlier lease are refused even if it held the same tab. Lease `since`
+timestamps are distinct for successive leases within the running manager.
+A lease-bound control may also carry a nonnegative safe-integer `seq`. The gateway answers
+once with `{ type: "input", seq, accepted, reason? }` at admission, with refusal
+reason `congested`, `stale`, `closed`, or `invalid`. A client must handle unknown reason codes as a generic refusal and show the code. A malformed JSON object carrying
+such a sequence is refused as `invalid`; select and takeover do not take a sequence.
+Malformed JSON or an invalid sequence cannot be acknowledged. This acknowledges queue
+admission, not successful delivery to the page. Unsequenced controls remain supported
+and refusals are reported as actions. The gateway bounds queued input per lease and viewer;
+each accepted pointer press reserves capacity for its matching release from the
+same viewer. A disconnected viewer's undispatched controls, including Continue,
+are cancelled and its delivered held pointer is released when possible.
+Takeover does not carry lease identity. Accepted input is processed in order before settlement; settlement releases any held mouse button before returning control when the tab and browser are still available. A hard drain deadline cancels input not yet dispatched; already dispatched input may still execute. A tab with an unconfirmed Chromium input is quarantined from agent actions and takeover until Chromium answers or the tab ends. An unconfirmed mouse or key release is never retried: its late success clears its quarantine once other pending input settles, but a release error or tracking overflow keeps quarantine until the tab ends. Errors on other late input clear when it settles. A retired lease never resumes, even after quarantine clears. The handoff result reports `cancelled`, `dropped`, `uncertain`, `releaseUnconfirmed` on settlement, and `quarantined` reports the tab's current status. The input controls are: `{ action: "pointer", tabId, kind: "move" | "down" |
 "up", x, y, button: "left" | "right", clickCount? }` (a press, its moves and its
-release become the click, drag or double/triple click the page sees) and
+release become the click, drag or double/triple click the page sees). The HUI view defers mouse and pen primary down until movement exceeds four screen CSS pixels or the pointer lifts; a stationary long press instead sends a right-button pair. Immediate-down and hold-to-repeat behavior are not preserved. Once a primary press is delivered, it cannot be cancelled or its page effects undone. A second touch after a sent press, or an input reset while the handoff is still active, releases the held press at its last sent position; that release can activate a page control and is not a cancellation. If a handoff ends before the view learns of it, the server releases a held press as it settles, provided the tab and browser still exist. The view also sends
 `{ action: "wheel", tabId, x, y, deltaX, deltaY }` (page CSS pixels, from the
-view's scaled frame), `{ action: "key", tabId, key }` (a key name such as
+view's scaled frame; a two-finger touch pan sends accumulated midpoint displacement, with the opposite sign, at most once per animation frame). The view bounds its pending event count and pauses new input visibly when the socket stays congested, resuming after it drains; accepted releases and Continue remain ordered behind accepted input. A voluntary tab switch waits for this local queue to drain, no longer than five seconds or the handoff's input deadline, and reports locally queued controls cancelled at that limit. `{ action: "key", tabId, key }` (a key name such as
 `Enter`, `Tab`, `Backspace` or `a`, or a chord such as `Control+a`), `{ action:
 "insert", tabId, text }` for text the operator pasted into the page's focused
 element (1–1024 UTF-16 code units; it is never echoed in a state or action
 message; if the page has no editable focus, the field at the last press is
 focused first), `{ action: "copy", tabId }` to read the page's selected text and
 answer with a `clipboard` message and
-`{ action: "continue", tabId }`, which ends it. Every other message leaves the
+`{ action: "continue", tabId, since, by }`, which ends that lease. Every other message leaves the
 view untouched, and a view that never selects a tab can only watch.
 
 The PI tool `browser` uses the authenticated agent bridge in both SDK and CLI

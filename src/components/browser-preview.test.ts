@@ -24,10 +24,10 @@ class Socket {
   }
   frame() {
     const header = new TextEncoder().encode(JSON.stringify({ tabId: "t1", width: 1280, height: 800, seq: 1 }));
-    const bytes = new Uint8Array(4 + header.length + 4);
+    const bytes = new Uint8Array(12 + header.length + 4);
     new DataView(bytes.buffer).setUint32(0, header.length);
     bytes.set(header, 4);
-    bytes.set([0xff, 0xd8, 0xff, 0xd9], 4 + header.length);
+    bytes.set([0xff, 0xd8, 0xff, 0xd9], 12 + header.length);
     this.onmessage?.({ data: bytes.buffer });
   }
 }

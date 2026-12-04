@@ -3716,6 +3716,20 @@
         }
       }
     },
+    "BrowserFrameAck": {
+      "type": "object",
+      "required": [
+        "f"
+      ],
+      "properties": {
+        "f": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "additionalProperties": false
+    },
     "BrowserHandoff": {
       "type": "object",
       "required": [
@@ -3732,6 +3746,9 @@
           "type": "string"
         },
         "since": {
+          "type": "string"
+        },
+        "inputDeadline": {
           "type": "string"
         },
         "by": {
@@ -3943,6 +3960,16 @@
         }
       }
     },
+    "BrowserStreamControl": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BrowserViewControl"
+        },
+        {
+          "$ref": "#/$defs/BrowserFrameAck"
+        }
+      ]
+    },
     "BrowserTabView": {
       "type": "object",
       "required": [
@@ -4023,11 +4050,21 @@
     "BrowserViewConnection": {
       "type": "object",
       "required": [
-        "url"
+        "url",
+        "protoMin",
+        "protoMax"
       ],
       "properties": {
         "url": {
           "type": "string"
+        },
+        "protoMin": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "protoMax": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
@@ -4054,7 +4091,8 @@
                 }
               ]
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
@@ -4070,13 +4108,16 @@
             "tabId": {
               "type": "string"
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
           "required": [
             "action",
-            "tabId"
+            "tabId",
+            "since",
+            "by"
           ],
           "properties": {
             "action": {
@@ -4085,6 +4126,26 @@
             },
             "tabId": {
               "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           }
         },
@@ -4093,6 +4154,8 @@
           "required": [
             "action",
             "tabId",
+            "since",
+            "by",
             "text"
           ],
           "properties": {
@@ -4102,6 +4165,26 @@
             },
             "tabId": {
               "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "text": {
               "type": "string"
@@ -4113,6 +4196,8 @@
           "required": [
             "action",
             "tabId",
+            "since",
+            "by",
             "kind",
             "x",
             "y",
@@ -4125,6 +4210,26 @@
             },
             "tabId": {
               "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "kind": {
               "anyOf": [
@@ -4170,6 +4275,8 @@
           "required": [
             "action",
             "tabId",
+            "since",
+            "by",
             "x",
             "y",
             "deltaX",
@@ -4182,6 +4289,26 @@
             },
             "tabId": {
               "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "x": {
               "type": "number"
@@ -4202,6 +4329,8 @@
           "required": [
             "action",
             "tabId",
+            "since",
+            "by",
             "key"
           ],
           "properties": {
@@ -4212,6 +4341,26 @@
             "tabId": {
               "type": "string"
             },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
             "key": {
               "type": "string"
             }
@@ -4221,7 +4370,9 @@
           "type": "object",
           "required": [
             "action",
-            "tabId"
+            "tabId",
+            "since",
+            "by"
           ],
           "properties": {
             "action": {
@@ -4230,6 +4381,26 @@
             },
             "tabId": {
               "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           }
         }
@@ -4350,6 +4521,31 @@
         },
         {
           "$ref": "#/$defs/BrowserViewClipboard"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "seq",
+            "accepted"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "input"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "accepted": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
         }
       ]
     },
@@ -4436,6 +4632,32 @@
         },
         "url": {
           "type": "string"
+        },
+        "quarantined": {
+          "type": "boolean"
+        },
+        "inputOutcome": {
+          "type": "object",
+          "required": [
+            "cancelled",
+            "dropped",
+            "uncertain",
+            "releaseUnconfirmed"
+          ],
+          "properties": {
+            "cancelled": {
+              "type": "number"
+            },
+            "dropped": {
+              "type": "number"
+            },
+            "uncertain": {
+              "type": "boolean"
+            },
+            "releaseUnconfirmed": {
+              "type": "boolean"
+            }
+          }
         }
       }
     },
@@ -16144,6 +16366,7 @@
       "BrowserCookieImportReport",
       "BrowserError",
       "BrowserExecutableView",
+      "BrowserFrameAck",
       "BrowserHandoff",
       "BrowserPreview",
       "BrowserSecretInput",
@@ -16152,6 +16375,7 @@
       "BrowserSecrets",
       "BrowserState",
       "BrowserStatus",
+      "BrowserStreamControl",
       "BrowserTabView",
       "BrowserViewAction",
       "BrowserViewClipboard",
@@ -16903,7 +17127,7 @@
       "method": "WS",
       "path": "/__hui/browser-stream",
       "request": {
-        "$ref": "#/$defs/BrowserViewControl"
+        "$ref": "#/$defs/BrowserStreamControl"
       },
       "response": {
         "$ref": "#/$defs/BrowserViewMessage"

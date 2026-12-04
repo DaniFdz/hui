@@ -5,9 +5,8 @@ import { pathToFileURL } from "node:url";
 import { buildApiSchema } from "../server/api/index.ts";
 
 const root = new URL("../", import.meta.url);
-/** Keywords the converter understands and can carry into TypeScript. `maxItems` is a runtime bound on an array, not a
- * type the browser can express, so it is published in the JSON schema and dropped from the generated type. */
-const keywords = new Set(["type", "properties", "required", "additionalProperties", "patternProperties", "items", "anyOf", "const", "enum", "$ref", "$id", "description", "maxItems"]);
+/** Runtime bounds are published in JSON Schema but cannot be expressed in generated TypeScript. */
+const keywords = new Set(["type", "properties", "required", "additionalProperties", "patternProperties", "items", "anyOf", "const", "enum", "$ref", "$id", "description", "maxItems", "minimum", "maximum"]);
 const header = "/** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */\n";
 
 function object(value: unknown, path: string): Record<string, unknown> {

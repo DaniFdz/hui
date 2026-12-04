@@ -855,6 +855,16 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "WORK-087",
+    title: "See when no new browser frame has arrived",
+    behaviour: "While watching a live browser tab, the last frame remains visible and one status notice says ‘No new browser frame’ after two seconds without a frame. Quiet static pages can naturally produce no frames; this is not an error. The notice clears when another frame arrives or the tab closes.",
+    spec: ["SPEC.md#managed-browser", "docs/api.md#managed-browser-api-and-tool"],
+    surfaces: ["work-view:browser", "route:WS /__hui/browser-stream"],
+    journeys: ["browser-tool"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

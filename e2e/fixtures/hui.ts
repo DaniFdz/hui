@@ -289,9 +289,15 @@ export type Hui = {
   dragWithin(target: Locator, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void>;
   /** Drags the pointer from a target's centre by a pixel offset, holding it there for `whileOver` before letting go. */
   dragBy(target: Locator, offset: { dx: number; dy: number }, whileOver: () => Promise<void>): Promise<void>;
+  /** Hold at the centre with a mouse or synthetic pen, until the caller releases it. */
+  pointerHold(target: Locator, pointerType: "mouse" | "pen"): Promise<{ release(): Promise<void> }>;
   touchTap(target: Locator): Promise<void>;
   /** A real touch gesture on a target: a tap, or a drag of `drag` pixels down the screen. */
   touch(target: Locator, gesture?: { drag?: number }): Promise<void>;
+  /** Translate one or two synthetic touch pointers across the target, then lift them. */
+  touchTranslate(target: Locator, gesture: { dx: number; dy: number; fingers: 1 | 2 }): Promise<void>;
+  /** Override only the browser-stream socket's reported buffered amount, leaving its transport intact. */
+  browserStreamCongested(congested: boolean): Promise<void>;
   /** Two fingers pinching around a target's centre, going from `from` to `to` pixels apart and lifting the second, which leaves the first down for `fingerDrag`. */
   pinch(target: Locator, { from, to }: { from: number; to: number }): Promise<void>;
   /** Drags the finger a `pinch` left down by `dx` and `dy` pixels and lifts it. */
@@ -615,6 +621,24 @@ const pinch = ({ x, y, from, to }: { x: number; y: number; from: number; to: num
   fire("pointerup", 2, x + to / 2);
   Element.prototype.setPointerCapture = capture;
   (window as unknown as { huiFinger?: { x: number; y: number } }).huiFinger = { x: x - to / 2, y };
+  return null;
+};
+
+const touchTranslate = ({ x, y, dx, dy, fingers }: { x: number; y: number; dx: number; dy: number; fingers: 1 | 2 }) => {
+  const target = document.elementFromPoint(x, y);
+  if (!target) throw new Error(`touchTranslate: nothing is at ${x}, ${y}`);
+  const fire = (type: string, id: number, px: number, py: number) => target.dispatchEvent(new PointerEvent(type, {
+    bubbles: true, cancelable: true, composed: true, pointerId: id, pointerType: "touch", isPrimary: id === 1, clientX: px, clientY: py,
+  }));
+  const start = fingers === 2 ? x - 20 : x - dx / 2;
+  fire("pointerdown", 1, start, y);
+  if (fingers === 2) fire("pointerdown", 2, x + 20, y);
+  for (let step = 1; step <= 8; step += 1) {
+    fire("pointermove", 1, start + dx * step / 8, y + dy * step / 8);
+    if (fingers === 2) fire("pointermove", 2, x + 20 + dx * step / 8, y + dy * step / 8);
+  }
+  fire("pointerup", 1, start + dx, y + dy);
+  if (fingers === 2) fire("pointerup", 2, x + 20 + dx, y + dy);
   return null;
 };
 
@@ -1152,6 +1176,25 @@ function huiTest(offline: boolean) {
         await whileOver();
         await browser().mouse.up();
       },
+      pointerHold: async (target, pointerType) => {
+        const box = await target.boundingBox();
+        if (!box) throw new Error("pointerHold: the target is not on screen");
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        if (pointerType === "mouse") {
+          await browser().mouse.move(point.x, point.y);
+          await browser().mouse.down();
+          return { release: async () => { await browser().mouse.up(); } };
+        }
+        const pen = ({ x, y, type }: { x: number; y: number; type: "pointerdown" | "pointerup" }) => {
+          const element = document.elementFromPoint(x, y);
+          if (!element) throw new Error("pointerHold: nothing is at the point");
+          element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true,
+            pointerId: 7, pointerType: "pen", isPrimary: true, button: 0, buttons: type === "pointerdown" ? 1 : 0, clientX: x, clientY: y }));
+          return null;
+        };
+        await browser().evaluate(pen, { ...point, type: "pointerdown" });
+        return { release: async () => { await browser().evaluate(pen, { ...point, type: "pointerup" }); } };
+      },
       touchTap: async (target) => {
         await target.scrollIntoView();
         const box = await target.boundingBox();
@@ -1164,6 +1207,28 @@ function huiTest(offline: boolean) {
         const box = await target.boundingBox();
         if (!box) throw new Error("touch: the target is not on screen");
         await browser().evaluate(swipe, { x: box.x + box.width / 2, y: box.y + box.height / 2, drag });
+      },
+      touchTranslate: async (target, gesture) => {
+        const box = await target.boundingBox();
+        if (!box) throw new Error("touchTranslate: the target is not on screen");
+        await browser().evaluate(touchTranslate, { x: box.x + box.width / 2, y: box.y + box.height / 2, ...gesture });
+      },
+      browserStreamCongested: async (congested) => {
+        await browser().evaluate((value) => {
+          const state = window as unknown as { huiBrowserCongested?: boolean; huiSockets: Set<WebSocket> };
+          const sockets = [...state.huiSockets].filter((socket) => new URL(socket.url).pathname === "/__hui/browser-stream");
+          if (!sockets.length) throw new Error("no browser stream socket found");
+          state.huiBrowserCongested = value;
+          for (const socket of sockets) if (!Object.hasOwn(socket, "bufferedAmount")) {
+            const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(socket), "bufferedAmount");
+            if (!descriptor?.get) throw new Error("WebSocket bufferedAmount getter unavailable");
+            Object.defineProperty(socket, "bufferedAmount", {
+              configurable: true,
+              get() { return state.huiBrowserCongested ? 1024 * 1024 : descriptor.get!.call(socket); },
+            });
+          }
+          return null;
+        }, congested);
       },
       pinch: async (target, { from, to }) => {
         const box = await target.boundingBox();

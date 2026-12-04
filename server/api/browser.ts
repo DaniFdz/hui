@@ -23,13 +23,16 @@ export const BrowserStatus = Type.Object({
 }, { $id: "BrowserStatus" });
 export type BrowserStatus = Static<typeof BrowserStatus>;
 
-export const BrowserViewTab = Type.Object({ id: Type.String(), title: Type.String(), url: Type.String() }, { $id: "BrowserViewTab" });
+export const BrowserViewTab = Type.Object({
+  id: Type.String(), title: Type.String(), url: Type.String(), quarantined: Type.Optional(Type.Boolean()),
+  inputOutcome: Type.Optional(Type.Object({ cancelled: Type.Number(), dropped: Type.Number(), uncertain: Type.Boolean(), releaseUnconfirmed: Type.Boolean() })),
+}, { $id: "BrowserViewTab" });
 export type BrowserViewTab = Static<typeof BrowserViewTab>;
 
 /** A tab waiting for the operator: `by` says whether the agent handed it over and waits, or the operator took it
  * and the agent's run was stopped. */
 export const BrowserHandoff = Type.Object({
-  tabId: Type.String(), message: Type.String(), since: Type.String(),
+  tabId: Type.String(), message: Type.String(), since: Type.String(), inputDeadline: Type.Optional(Type.String()),
   by: Type.Union([Type.Literal("agent"), Type.Literal("operator")]),
 }, { $id: "BrowserHandoff" });
 export type BrowserHandoff = Static<typeof BrowserHandoff>;
@@ -53,28 +56,35 @@ export const BrowserViewMessage = Type.Union([
   Type.Object({ type: Type.Literal("state"), ...BrowserViewState.properties }),
   Type.Object({ type: Type.Literal("action"), ...BrowserViewAction.properties }),
   BrowserViewClipboard,
+  Type.Object({ type: Type.Literal("input"), seq: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }), accepted: Type.Boolean(), reason: Type.Optional(Type.String()) }),
 ], { $id: "BrowserViewMessage" });
 export type BrowserViewMessage = Static<typeof BrowserViewMessage>;
+
+const leaseIdentity = { since: Type.String(), by: Type.Union([Type.Literal("agent"), Type.Literal("operator")]), seq: Type.Optional(Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })) };
 
 /** What a browser view sends back: pick a tab, take one from the agent, or drive the tab the operator holds.
  * Input is only applied while that tab waits for the operator, and only by the conversation that owns it. */
 export const BrowserViewControl = Type.Union([
-  Type.Object({ action: Type.Literal("select"), tabId: Type.Union([Type.String(), Type.Null()]) }),
-  Type.Object({ action: Type.Literal("takeover"), tabId: Type.String() }),
-  Type.Object({ action: Type.Literal("copy"), tabId: Type.String() }),
+  Type.Object({ action: Type.Literal("select"), tabId: Type.Union([Type.String(), Type.Null()]) }, { additionalProperties: false }),
+  Type.Object({ action: Type.Literal("takeover"), tabId: Type.String() }, { additionalProperties: false }),
+  Type.Object({ action: Type.Literal("copy"), tabId: Type.String(), ...leaseIdentity }),
   // The published schema has no length keywords; the transport enforces 1–1024 code units.
-  Type.Object({ action: Type.Literal("insert"), tabId: Type.String(), text: Type.String() }),
+  Type.Object({ action: Type.Literal("insert"), tabId: Type.String(), ...leaseIdentity, text: Type.String() }),
   Type.Object({
-    action: Type.Literal("pointer"), tabId: Type.String(),
+    action: Type.Literal("pointer"), tabId: Type.String(), ...leaseIdentity,
     kind: Type.Union([Type.Literal("move"), Type.Literal("down"), Type.Literal("up")]),
     x: Type.Number(), y: Type.Number(), button: Type.Union([Type.Literal("left"), Type.Literal("right")]),
     clickCount: Type.Optional(Type.Number()),
   }),
-  Type.Object({ action: Type.Literal("wheel"), tabId: Type.String(), x: Type.Number(), y: Type.Number(), deltaX: Type.Number(), deltaY: Type.Number() }),
-  Type.Object({ action: Type.Literal("key"), tabId: Type.String(), key: Type.String() }),
-  Type.Object({ action: Type.Literal("continue"), tabId: Type.String() }),
+  Type.Object({ action: Type.Literal("wheel"), tabId: Type.String(), ...leaseIdentity, x: Type.Number(), y: Type.Number(), deltaX: Type.Number(), deltaY: Type.Number() }),
+  Type.Object({ action: Type.Literal("key"), tabId: Type.String(), ...leaseIdentity, key: Type.String() }),
+  Type.Object({ action: Type.Literal("continue"), tabId: Type.String(), ...leaseIdentity }),
 ], { $id: "BrowserViewControl" });
 export type BrowserViewControl = Static<typeof BrowserViewControl>;
+
+/** A cumulative frame acknowledgement, scoped to this socket's current tab. */
+export const BrowserFrameAck = Type.Object({ f: Type.Integer({ minimum: 0, maximum: 0xffffffff }) }, { $id: "BrowserFrameAck", additionalProperties: false });
+export const BrowserStreamControl = Type.Union([BrowserViewControl, BrowserFrameAck], { $id: "BrowserStreamControl" });
 
 /** A stored site secret as any route may see it: never its value. */
 export const BrowserSecretView = Type.Object({ name: Type.String(), origin: Type.String(), createdAt: Type.String() }, { $id: "BrowserSecretView" });
@@ -103,7 +113,7 @@ export const BrowserCookieImportReport = Type.Object({
 }, { $id: "BrowserCookieImportReport" });
 export type BrowserCookieImportReport = Static<typeof BrowserCookieImportReport>;
 
-export const BrowserViewConnection = Type.Object({ url: Type.String() }, { $id: "BrowserViewConnection" });
+export const BrowserViewConnection = Type.Object({ url: Type.String(), protoMin: Type.Integer({ minimum: 1 }), protoMax: Type.Integer({ minimum: 1 }) }, { $id: "BrowserViewConnection" });
 export type BrowserViewConnection = Static<typeof BrowserViewConnection>;
 
 export const BrowserPreview = Type.Object({ image: Type.String() }, { $id: "BrowserPreview" });
@@ -121,5 +131,5 @@ export const routeSchemas = [
   { method: "POST", path: "/__hui/browser/secrets/remove", request: BrowserSecretRemoval, response: BrowserSecrets },
   { method: "GET", path: "/__hui/browser/tabs/:tab/preview", response: BrowserPreview },
   { method: "POST", path: "/__hui/sessions/:id/browser/connect", response: BrowserViewConnection },
-  { method: "WS", path: "/__hui/browser-stream", request: BrowserViewControl, response: BrowserViewMessage, events: BrowserViewMessage },
+  { method: "WS", path: "/__hui/browser-stream", request: BrowserStreamControl, response: BrowserViewMessage, events: BrowserViewMessage },
 ];

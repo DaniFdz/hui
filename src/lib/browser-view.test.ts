@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { BrowserViewState } from "../api/schema/browser.ts";
-import { browserPreviewDisplay, browserTabOptions, browserViewEmptyMessage, browserViewStatus, drivingActivity, drivingLabel, fitFrame, handoffNotice, insertableText, operatorDriving, operatorKey, operatorPoint, pointPosition, relativeTime, takeoverAvailable } from "./browser-view.ts";
+import { browserPreviewDisplay, browserTabOptions, browserViewEmptyMessage, browserViewStatus, drivingActivity, drivingLabel, fitFrame, handoffNotice, insertableText, operatorDriving, operatorKey, operatorPoint, pointPosition, relativeTime, takeoverAvailable, touchMoved, touchWheel } from "./browser-view.ts";
 
 const state: BrowserViewState = {
   running: true, mode: "headless",
@@ -10,6 +10,13 @@ const state: BrowserViewState = {
   handoff: null,
 };
 
+test("takeover is blocked only for the watched quarantined tab", () => {
+  const quarantined = { ...state, tabs: [{ ...state.tabs[0]!, quarantined: true }, state.tabs[1]!] };
+  assert.equal(takeoverAvailable(quarantined, "live"), false);
+  assert.equal(takeoverAvailable({ ...quarantined, watching: "t4" }, "live"), true);
+  assert.equal(takeoverAvailable(state, "live"), true);
+});
+
 test("frames fit the pane without distortion or upscaling, and pointers map onto them", () => {
   assert.deepEqual(fitFrame({ width: 640, height: 900 }, { width: 1280, height: 800 }), { width: 640, height: 400 });
   assert.deepEqual(fitFrame({ width: 2000, height: 300 }, { width: 1280, height: 800 }), { width: 480, height: 300 });
@@ -17,6 +24,15 @@ test("frames fit the pane without distortion or upscaling, and pointers map onto
   assert.equal(fitFrame({ width: 0, height: 100 }, { width: 1280, height: 800 }), undefined);
   assert.deepEqual(pointPosition({ x: 640, y: 200 }, { width: 1280, height: 800 }), { left: 50, top: 25 });
   assert.deepEqual(pointPosition({ x: -5, y: 900 }, { width: 1280, height: 800 }), { left: 0, top: 100 });
+});
+
+test("touch gestures use a strict four-pixel threshold and scaled inverse midpoint displacement", () => {
+  const a = { clientX: 10, clientY: 10 }, b = { clientX: 30, clientY: 30 };
+  assert.equal(touchMoved(a, { clientX: 14, clientY: 10 }), false);
+  assert.equal(touchMoved(a, { clientX: 14, clientY: 11 }), true);
+  assert.deepEqual(touchWheel([a, b], [{ clientX: 12, clientY: 14 }, { clientX: 32, clientY: 34 }],
+    { left: 0, top: 0, width: 100, height: 100 }, { width: 200, height: 300 }),
+    { x: 44, y: 72, deltaX: -4, deltaY: -12 });
 });
 
 test("tab options, status and empty states describe what the operator sees", () => {
@@ -83,6 +99,17 @@ test("the operator's view takes the tab only while its handoff waits", () => {
   assert.equal(operatorKey({ key: "ArrowLeft", metaKey: true }), "Meta+ArrowLeft");
   assert.equal(operatorKey({ key: " " }), " ");
   for (const key of ["Shift", "Control", "Meta", "AltGraph", "Dead", "Unidentified"]) assert.equal(operatorKey({ key }), undefined);
+});
+
+test("composing keys are left to the input method, including copy chords", () => {
+  for (const event of [
+    { key: "a", isComposing: true },
+    { key: "Enter", isComposing: true },
+    { key: "c", ctrlKey: true, isComposing: true },
+    { key: "c", metaKey: true, isComposing: true },
+  ]) assert.equal(operatorKey(event), undefined);
+  assert.equal(operatorKey({ key: "a", isComposing: false }), "a");
+  assert.equal(operatorKey({ key: "c", ctrlKey: true, isComposing: false }), "Control+c");
 });
 
 test("a tab is the operator's to take, and each kind of wait has its own words", () => {
