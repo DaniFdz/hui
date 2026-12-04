@@ -605,7 +605,8 @@ template). Skills are not repeated here; `GET /__hui/pi` already lists them.
 applies HUI's own plugin switches, as a session does, and loads the extension
 code it needs to learn its commands. Extensions cannot call back into a session
 while they load (PI provides stubs that refuse), and one directory's answer is
-cached for a minute and shared by concurrent reads. A directory whose
+cached for a minute and shared by concurrent reads; `refresh=1` drops that cached
+answer, which is what `/reload` on New Session sends. A directory whose
 extensions fail to load answers with the commands that did register.
 
 ### `GET /__hui/pi/resources/:kind/:id`

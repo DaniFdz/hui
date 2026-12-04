@@ -75,7 +75,7 @@ export function createPiRoutes(deps: { piMutations: PiMutationService }) {
       const cwd = request.query.get("cwd") ?? "~";
       if (cwd.length > 4_096) return reply(PiError, { error: "cwd is too long" }, 400);
       const disabledIds = new Set((await readHuiSettings()).disabledPlugins.map((plugin) => plugin.id));
-      return reply(PiCommands, { commands: await readPiCommandsAt(resolveWorkingDirectory(cwd), PI_AGENT_DIR, disabledIds) });
+      return reply(PiCommands, { commands: await readPiCommandsAt(resolveWorkingDirectory(cwd), PI_AGENT_DIR, disabledIds, request.query.get("refresh") === "1") });
     }
     if (path === PI_ROUTE) {
       if (method === "GET") return reply(PiSnapshot, await readPiConfig());

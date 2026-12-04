@@ -46,7 +46,7 @@ import {
 } from "./api/sessions.ts";
 import { sessionCopiedNotice, sessionGroupLabel, transcriptAsMarkdown } from "./lib/session/sessions.ts";
 import { resolveLaunchModel } from "./lib/model-selection.ts";
-import { parseUpdateCommand, skillCommands } from "./lib/composer/slash-commands.ts";
+import { draftSendAction, parseUpdateCommand, skillCommands } from "./lib/composer/slash-commands.ts";
 import { isListFilterShortcut } from "./components/list-filter.ts";
 import { withLiveChats, withoutBotSessions, type BotView } from "./lib/bots/bots.ts";
 import { createStaffChief } from "./api/staff.ts";
@@ -2166,18 +2166,29 @@ export class HuiApp extends HuiElement {
   private launch = (input: LaunchInput) => {
     if (input.prompt && this.handleUpdateCommand(input.prompt)) return;
     if (this.launching) return;
+    const { prompt: text, commandDraft, ...sessionInput } = input;
+    const prompt = text?.trim() ?? "";
+    const draft = prompt ? draftSendAction(prompt, { attachments: this.composer.attachments.length, worker: Boolean(input.worker) }) : undefined;
+    if (draft?.kind === "refuse") {
+      this.showLaunchOrChatNote(draft.note, "error");
+      return;
+    }
+    if (draft?.kind === "reload") {
+      this.reloadLaunchResources(input.cwd);
+      return;
+    }
     this.dictation.cancel();
     this.launching = true;
     this.showNote("");
     this.showLaunchNote("");
-    const { prompt, commandDraft, ...sessionInput } = input;
-    this.composer.pendingLaunchPrompt = prompt?.trim() ?? "";
+    this.composer.pendingLaunchPrompt = draft?.kind === "goal" ? "" : prompt;
+    this.composer.pendingLaunchGoal = draft?.kind === "goal" ? draft.objective : "";
     const launchAttachments = this.composer.attachments;
     void createSession({
       ...sessionInput,
-      ...(prompt?.trim() ? { initialPrompt: prompt.trim() } : {}),
+      ...(prompt && draft?.kind !== "goal" ? { initialPrompt: prompt } : {}),
       // The gateway sends a worktree session's first prompt, so it needs these too.
-      ...(input.worktree && prompt?.trim() && launchAttachments.length ? { initialAttachments: launchAttachments } : {}),
+      ...(input.worktree && prompt && draft?.kind !== "goal" && launchAttachments.length ? { initialAttachments: launchAttachments } : {}),
     })
       .then(async (session) => {
         await deleteComposerDraft(NEW_SESSION_DRAFT_KEY);
@@ -2198,13 +2209,17 @@ export class HuiApp extends HuiElement {
         if (!session.creating) this.navigate({ kind: "session", id: session.id });
         // The gateway sends a worktree session's prompt once its checkout exists.
         const pendingPrompt = session.creating ? "" : this.composer.pendingLaunchPrompt;
+        const pendingGoal = session.creating ? "" : this.composer.pendingLaunchGoal;
         this.composer.pendingLaunchPrompt = "";
+        this.composer.pendingLaunchGoal = "";
         const openPane = (app: HuiApp) => {
           app.composer.pendingLaunchPrompt = pendingPrompt;
+          app.composer.pendingLaunchGoal = pendingGoal;
           app.composer.pendingLaunchAttachments = pendingPrompt ? launchAttachments : [];
           app.composer.pendingCommandBrowse = commandDraft !== undefined;
           if (commandDraft !== undefined) app.composer.updateDraft(commandDraft);
           app.composer.flushLaunchPrompt();
+          app.composer.flushLaunchGoal();
         };
         if (session.creating) {
           this.unlistedLaunch = { id: session.id, open: openPane };
@@ -2214,10 +2229,12 @@ export class HuiApp extends HuiElement {
         this.composer.setDraft("");
       })
       .catch((error: unknown) => {
-        if (this.composer.pendingLaunchPrompt) {
+        const restore = this.composer.pendingLaunchPrompt || (this.composer.pendingLaunchGoal ? `/goal ${this.composer.pendingLaunchGoal}` : "");
+        if (restore) {
           this.composer.draftEdit += 1;
-          this.composer.setDraft(this.composer.pendingLaunchPrompt);
+          this.composer.setDraft(restore);
           this.composer.pendingLaunchPrompt = "";
+          this.composer.pendingLaunchGoal = "";
           void this.composer.persistDraft();
         }
         // The form that started this launch is still on screen and says why beside itself; the toast would say it again.
@@ -2376,6 +2393,16 @@ export class HuiApp extends HuiElement {
     return (this.view === "surface" && this.activePage?.id === "new-session" && !this.settingsOpen)
       || (this.view === "home" && this.activePage === undefined && !this.settingsOpen && !this.conversation.selected);
   }
+
+  /** `/reload` on New Session: PI's skills and the folder's commands are read again, so what the operator just
+   * installed is listed. Nothing starts. */
+  private reloadLaunchResources = (cwd: string) => {
+    this.control.loadPi();
+    this.launcher.reloadCommands(cwd);
+    this.composer.updateDraft("");
+    this.composer.attachments = [];
+    this.showLaunchOrChatNote("Reloaded extensions, skills, prompts and context files.", "info");
+  };
 
   /** A launch's failure goes in the form that started it when that form is on screen, and in the toast otherwise. */
   private showLaunchOrChatNote(message: string, level: NoteLevel): void {

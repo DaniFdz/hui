@@ -13,9 +13,11 @@ export function loadPiConfig(): Promise<PiSnapshot> {
   return fetchJson<PiSnapshot>(PI_URL);
 }
 
-/** The extension commands and prompt templates a session started in `cwd` would offer. */
-export function loadPiCommands(cwd: string): Promise<readonly RuntimeCommand[]> {
-  return fetchJson<PiCommands>(`${PI_URL}/commands?cwd=${encodeURIComponent(cwd)}`).then((body) => body.commands);
+/** The extension commands and prompt templates a session started in `cwd` would offer. `refresh` re-reads them, for
+ * a resource the operator installed since. */
+export function loadPiCommands(cwd: string, refresh = false): Promise<readonly RuntimeCommand[]> {
+  const query = `cwd=${encodeURIComponent(cwd)}${refresh ? "&refresh=1" : ""}`;
+  return fetchJson<PiCommands>(`${PI_URL}/commands?${query}`).then((body) => body.commands);
 }
 
 export function loadPiResource(kind: "skill" | "plugin", id: string): Promise<PiResourceDocument> {

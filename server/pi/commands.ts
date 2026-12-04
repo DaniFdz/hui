@@ -38,9 +38,11 @@ async function discover(cwd: string, agentDir: string, disabledIds: ReadonlySet<
   return commands;
 }
 
-/** `cwd`'s extension commands and prompt templates, from PI's settings and the project's own, without a session. */
-export function readPiCommandsAt(cwd: string, agentDir: string, disabledIds: ReadonlySet<string> = new Set()): Promise<readonly RuntimeCommand[]> {
+/** `cwd`'s extension commands and prompt templates, from PI's settings and the project's own, without a session.
+ * `refresh` drops the cached answer, so a resource installed moments ago is listed. */
+export function readPiCommandsAt(cwd: string, agentDir: string, disabledIds: ReadonlySet<string> = new Set(), refresh = false): Promise<readonly RuntimeCommand[]> {
   const key = [cwd, agentDir, ...[...disabledIds].sort()].join("\0");
+  if (refresh) cache.delete(key);
   const cached = cache.get(key);
   if (cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.commands);
   const running = pending.get(key);

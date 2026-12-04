@@ -128,7 +128,7 @@ export class LaunchController {
   /** The commands of the folder a session would start in, so New Session offers them before the session exists. A
    * worker's own PI setup is not this gateway's to read, so it offers none until its session lists them. Typing a folder
    * asks per keystroke; the probe waits for the typing to stop, because loading a folder's extensions runs their code. */
-  #loadCommands(directory: string): void {
+  #loadCommands(directory: string, refresh = false): void {
     if (this.worker) {
       this.#commandsFor = "";
       clearTimeout(this.#commandsTimer);
@@ -138,16 +138,22 @@ export class LaunchController {
       }
       return;
     }
-    if (directory === this.#commandsFor) return;
+    if (!refresh && directory === this.#commandsFor) return;
     this.#commandsFor = directory;
     clearTimeout(this.#commandsTimer);
     this.#commandsTimer = setTimeout(() => {
-      void loadPiCommands(directory).then((commands) => {
+      void loadPiCommands(directory, refresh).then((commands) => {
         if (directory !== this.#commandsFor) return;
         this.commands = commands;
         this.#host.requestUpdate();
       }).catch(() => undefined);
     }, 250);
+  }
+
+  /** `/reload` on New Session: the folder's PI setup is read again, so a skill, template or extension installed since
+   * is listed without waiting for the cache. */
+  reloadCommands(directory: string): void {
+    this.#loadCommands(directory, true);
   }
 
   seedPreferences(snapshot: PiSnapshot, primary: string, defaultThinking = ""): void {
