@@ -2018,12 +2018,10 @@ keeps the room it has on a phone. */
   overflow-y: auto;
 }
 
-/* The trail's one body: a long turn is capped here and scrolls inside itself instead of stretching the chat page, and it
-opens at its end, where the newest call is, so the reader lands on what the turn is doing now. It carries the trail's one
-scale — the 14px a call row draws — so reasoning and calls read as one list rather than two type sizes. */
+/* The trail's one body keeps the cap it already had and opens at its end, where the newest call is, so the reader lands
+on what the turn is doing now instead of its first line. It carries the trail's one scale — the 14px a call row draws —
+so reasoning and calls read as one list rather than two type sizes. */
 .chat-activity-group__body {
-  max-height: min(520px, 60vh);
-  overflow-y: auto;
   overscroll-behavior: contain;
   font-size: calc(var(--control-ui-text-sm) + 2px);
   line-height: 1.5;

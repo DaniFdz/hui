@@ -982,10 +982,15 @@ test("one activity disclosure holds a stretch, closed until the user asks to ins
   assert.match(source, /if \(details\.open\) for \(const key of groupKeys\) props\.onActivityExpanded\(activityGroupClosedKey\(key\), false\)/);
   assert.doesNotMatch(source, /\?open=\$\{props\.streaming/);
   assert.match(styles, /\.chat-activity-group:not\(\[open\]\) \.chat-activity-group__body\s*\{\s*display: none;/);
-  // The body is one capped scroll region, so a long turn scrolls inside the trail instead of stretching the page. The
-  // trail's own rule is the last one, so it is the cap that applies.
+  // The body keeps the one cap the base tool card gave it and scrolls inside the page, carrying the trail's own scale
+  // and its own scroll chaining.
   const bodies = [...styles.matchAll(/\.chat-activity-group__body \{([^}]*)\}/gu)].map((match) => match[1] ?? "");
-  assert.match(bodies.at(-1) ?? "", /max-height: min\(520px, 60vh\);[^}]*overflow-y: auto;/u, "the trail's body is capped and scrolls");
+  const capped = readFileSync(new URL("../styles/openclaw-reference/chat/tool-cards.css", import.meta.url), "utf8");
+  assert.match(capped, /\.chat-activity-group__body \{[^}]*max-height: min\(420px, 58vh\);[^}]*overflow-y: auto;/u, "one capped scroll body");
+  const trailBody = bodies.find((body) => body.includes("font-size"));
+  assert.match(trailBody ?? "", /overscroll-behavior: contain;/u, "the body keeps its own scroll, never the transcript's");
+  assert.match(trailBody ?? "", /font-size: calc\(var\(--control-ui-text-sm\) \+ 2px\);/u, "the body carries the call rows' scale");
+  assert.doesNotMatch(trailBody ?? "", /max-height/u, "the body keeps the cap it already had");
   // A closed trail is its summary alone; every item waits for the open.
   assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body" tabindex="0" \$\{ref\(scrollTrailToEnd\)\}>\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
   // The summary is the one place the chips are drawn, and only the trail's own body runs the tool card.
