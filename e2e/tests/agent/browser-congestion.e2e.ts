@@ -3,7 +3,7 @@ import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { openWork } from "../work/work-views.ts";
 
-test("browser input pauses under congestion and resumes automatically", { tags: ["AGENT-079"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("browser input pauses under congestion and resumes automatically", { tags: ["AGENT-080"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Browser input congestion" });
   const pane = screen.getByLabel("Work pane");
   await hui.open(`/sessions/${session.id}`);

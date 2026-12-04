@@ -594,7 +594,7 @@ const cases: UseCase[] = [
     phone: "required",
   },
   {
-    id: "AGENT-079",
+    id: "AGENT-080",
     title: "Resume browser input after congestion",
     behaviour: "While controlling the managed browser, sustained congestion displays Input paused until the connection catches up. New input is not sent. Input already accepted waits in order, new input is refused while paused, and input resumes automatically when the connection catches up.",
     spec: BROWSER,
