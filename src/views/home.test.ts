@@ -387,6 +387,8 @@ test("both composers mount one plain Markdown textarea editor with no formatting
   assert.match(editor, /setAttribute\("role", "combobox"\)/u);
   assert.match(editor, /isInsideOpenCodeFence\(el\.value, activeOffset\)/u);
   assert.match(editor, /observeTextareaOverflow\(el\)/u);
+  // A render never rewrites the box the operator is typing into: props can trail the live value.
+  assert.match(editor, /options\.markdown !== this\.#textarea\.value && document\.activeElement !== this\.#textarea/u);
   assert.match(source, /label: chat \? "Message" : "What should this session work on\?",/u);
   assert.match(source, /options\.id = "launch-prompt";/u);
   assert.match(styles, /\.agent-chat__composer-combobox > :is\(textarea, input\)/u);

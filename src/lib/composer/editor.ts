@@ -162,7 +162,9 @@ class MarkdownTextareaEditor implements ComposerEditor {
   update(options: ComposerEditorOptions): void {
     if (this.#destroyed) return;
     this.#options = options;
-    if (options.markdown !== this.#textarea.value) {
+    // Code-owned drafts arrive through `setMarkdown` (a send's clear, a rewind, a reply, a session switch). A render
+    // must never rewrite a box the operator is typing into: its props can trail the live value by a frame.
+    if (options.markdown !== this.#textarea.value && document.activeElement !== this.#textarea) {
       this.setMarkdown(options.markdown);
     }
     this.#syncAttributes();
