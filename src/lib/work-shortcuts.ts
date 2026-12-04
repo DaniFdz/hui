@@ -23,6 +23,8 @@ export const WORK_SHORTCUTS = {
   vscode: "Mod+Alt+Shift+KeyC",
   /** D for Diff: ⌥⌘D, without Shift, shows or hides the Dock on macOS and Xfce shows the desktop on Ctrl+Alt+D. */
   diff: "Mod+Alt+Shift+KeyD",
+  /** S for Screen: no desktop, browser or macOS menu takes Ctrl+Alt+Shift+S or ⌥⇧⌘S. */
+  screen: "Mod+Alt+Shift+KeyS",
 } as const;
 
 export type AvoidedShortcut = {

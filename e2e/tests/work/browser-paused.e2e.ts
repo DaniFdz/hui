@@ -3,7 +3,7 @@ import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { openWork } from "./work-views.ts";
 
-test("a quiet browser tab keeps its frame and clears its notice on the next frame", { tags: ["WORK-086"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a quiet browser tab keeps its frame and clears its notice on the next frame", { tags: ["WORK-087"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Quiet browser frames" });
   const pane = screen.getByLabel("Work pane");
   const picker = hui.picker(pane, { prefix: "Browser tab: " });

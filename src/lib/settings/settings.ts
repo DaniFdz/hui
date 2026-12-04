@@ -6,10 +6,11 @@
  * `settings/settings-store.ts`'s job.
  */
 import { DEFAULT_GPT_LIVE_VOICE, gptLiveVoice } from "../voice/calls.ts";
+import { voiceLanguage } from "../voice/languages.ts";
 import { PI_THINKING_LEVELS } from "../thinking.ts";
-import type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings } from "../../api/schema/settings.ts";
+import type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings } from "../../api/schema/settings.ts";
 
-export type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference } from "../../api/schema/settings.ts";
+export type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, DictationSettings } from "../../api/schema/settings.ts";
 
 export const QUESTION_TIMEOUTS = [0, 5, 10, 15, 30, 60] as const;
 
@@ -21,7 +22,12 @@ export const DEFAULT_NTFY_SERVER = "https://ntfy.sh";
 export const DEFAULT_NTFY_SETTINGS: NtfySettings = { server: DEFAULT_NTFY_SERVER, topic: "", link: "web" };
 /** Web Push is off until a device subscribes and the operator turns it on; no subject means no VAPID `sub` claim. */
 export const DEFAULT_PUSH_SETTINGS: PushSettings = { enabled: false, subject: "" };
+/** Dictation runs on whichever provider can answer, with `whisper-1`, in whatever language the provider detects. */
+export const DEFAULT_DICTATION_SETTINGS: DictationSettings = { provider: "auto", model: "", language: "", command: "" };
 const VSCODE_PROVIDERS: readonly VscodeProviderPreference[] = ["auto", "configured", "desktop", "managed", "path"];
+/** PI's provider-id form; whether a provider so named can answer is the gateway's status route's answer. */
+const DICTATION_PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,100}$/u;
+const DICTATION_COMMAND_MAX = 4_000;
 
 export const DEFAULT_SETTINGS: Settings = {
   // A tool's own mark and icon file stay here: the files live in the gateway's config directory, so every device
@@ -33,12 +39,14 @@ export const DEFAULT_SETTINGS: Settings = {
   branchPrefix: DEFAULT_BRANCH_PREFIX,
   browser: DEFAULT_BROWSER_SETTINGS,
   codemode: { enabled: true },
+  screen: { enabled: false },
   questions: { timeoutMinutes: 0 },
   vscode: DEFAULT_VSCODE_SETTINGS,
   power: { keepAwake: true },
   notifications: { tool: false, runFinished: false, runFailed: true, needsInput: true, ntfy: DEFAULT_NTFY_SETTINGS, push: DEFAULT_PUSH_SETTINGS },
   models: { primary: "", fallback: "", utility: "", thinking: "", retryAttempts: 3, routes: [] },
   calls: { voice: DEFAULT_GPT_LIVE_VOICE },
+  dictation: DEFAULT_DICTATION_SETTINGS,
   disabledSkills: [],
   disabledPlugins: [],
   labs: { denseObservability: false, detailedDebug: false },
@@ -55,6 +63,7 @@ export function normalizeSettings(raw: unknown): Settings {
     branchPrefix: normalizeBranchPrefix(source["branchPrefix"]),
     browser: normalizeBrowserSettings(source["browser"]),
     codemode: { enabled: !isRecord(source["codemode"]) || source["codemode"]["enabled"] !== false },
+    screen: { enabled: isRecord(source["screen"]) && source["screen"]["enabled"] === true },
     questions: { timeoutMinutes: QUESTION_TIMEOUTS.find((minutes) => isRecord(source["questions"]) && source["questions"]["timeoutMinutes"] === minutes) ?? 0 },
     vscode: normalizeVscodeSettings(source["vscode"]),
     power: normalizePower(source["power"]),
@@ -62,6 +71,7 @@ export function normalizeSettings(raw: unknown): Settings {
     // VoiceStudio's `voice` (its voice-notes switch) is not read either: the next save leaves it out.
     models: normalizeModels(source["models"]),
     calls: normalizeCalls(source["calls"]),
+    dictation: normalizeDictation(source["dictation"]),
     disabledSkills: normalizeDisabledSkills(source["disabledSkills"]),
     disabledPlugins: normalizeDisabledPlugins(source["disabledPlugins"]),
     labs: normalizeLabs(source["labs"]),
@@ -73,6 +83,20 @@ export function normalizeSettings(raw: unknown): Settings {
 export function normalizeCalls(value: unknown): Settings["calls"] {
   const source = isRecord(value) ? value : {};
   return { voice: gptLiveVoice(source["voice"]) ?? DEFAULT_GPT_LIVE_VOICE };
+}
+
+/** The gateway's own rule, kept here so a stale device never sends a value the gateway would drop: an unknown provider
+ * is `auto`, a language HUI does not offer is none, and the model and command are kept as typed, bounded. */
+export function normalizeDictation(value: unknown): DictationSettings {
+  const source = isRecord(value) ? value : {};
+  const named = typeof source["provider"] === "string" ? source["provider"].trim().toLowerCase() : "";
+  const command = boundedText(source["command"], "", DICTATION_COMMAND_MAX);
+  return {
+    provider: named === "auto" || DICTATION_PROVIDER_ID.test(named) ? named : DEFAULT_DICTATION_SETTINGS.provider,
+    model: boundedText(source["model"], "", 80),
+    language: voiceLanguage(source["language"]) ?? "",
+    command: command.includes("\u0000") ? "" : command,
+  };
 }
 
 /** Both switches are opt-out: only an explicit false changes the default. The

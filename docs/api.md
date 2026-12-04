@@ -1055,6 +1055,12 @@ Anything else normalizes to the default, `{ "voice": "cove" }`. A file saved whi
 HUI also had VoiceStudio may hold `calls.engine` and `voice.sendNotesImmediately`:
 neither is read, and the next `PUT` leaves them out.
 
+It also includes `dictation: { provider, model, language, command }`: which provider a
+recording goes to (`auto`, or one of PI's provider ids), the model (`""` for `whisper-1`), the language
+(`""` for whatever the provider detects, otherwise one of the codes the transcription status offers), and the
+local command the `whisper-cpp` provider runs (read only then). Anything else normalizes to
+`{ "provider": "auto", "model": "", "language": "", "command": "" }`.
+
 ### `GET /__hui/health`
 
 Returns the gateway's `name`, its uptime, `HTTP + SSE`, the fixed `Full Access`
@@ -1107,6 +1113,59 @@ says what the browser or the address determined: an `https://` page refuses an
 that answers nothing says that `127.0.0.1` and `localhost` are the device
 running the app. The phone still remembers one connected address; its native
 saved-gateway chooser is separate from the page's origin-local list.
+
+### Dictation
+
+Dictation turns one recording into text on the gateway, with a provider PI already holds. The provider is the first
+one with a base URL and configured auth, or the one `Settings.dictation.provider` names; a local model server
+(`/__hui/local-providers`) and the AI gateway are never asked. The credential stays in the gateway: the gateway reads
+it from PI's credential store for its one upstream call, never sends it to the browser and never repeats it in an
+answer. The recording is never written to a file, and never appears in a log or an error body.
+
+`Settings.dictation.provider` set to `whisper-cpp` is the explicit opt-in to a local program instead: `auto` never
+picks it and nothing is detected. `Settings.dictation.command` is that program with its arguments, written as one line
+the gateway splits into an argv itself (whitespace separates, single or double quotes and a backslash keep a
+character or space inside one argument; no expansion, and no shell ever runs it), for example
+`whisper-cli -m /path/ggml-base.en.bin -f - -nt`. Nothing is appended to it and a request never changes it. The
+recording's bytes are the program's stdin, its stdout is the transcript, and the browser's audio type is in the
+environment variable `HUI_AUDIO_MIME`. The gateway converts nothing and needs no ffmpeg: `whisper-cli` reads WAV, so a
+recording in webm, ogg or mp4 needs the command to be a script of the operator's that decodes it first. The run is
+asynchronous and bounded: stdout is read to 256 KB and the child is killed past that, its stderr is kept to 8 KB and
+never reported, and it is killed after 60 seconds or when the request is aborted. One attempt; no retry.
+
+### `GET /__hui/transcriptions`
+### `POST /__hui/transcriptions`
+
+`GET` answers `TranscriptionStatus`: `{ available, provider?, model?, reason, maxBytes, languages }`. `reason` is a
+sentence for the operator exactly when `available` is false, and never names a credential; `provider` is the
+protocol, `"openai-compatible"` or `"whisper-cpp"`; `model` is `Settings.dictation.model`, or `whisper-1`, and for `whisper-cpp` the program's file name; `maxBytes` is
+the decoded recording cap, 2 MB; and `languages` is Whisper's codes, which a request may name. The route starts no
+process, calls no provider and reads no network, so a device can ask before it records anything. With `whisper-cpp`
+it only looks at the file system: an empty command is unavailable with "Set the whisper.cpp command in Settings →
+Tools → Dictation.", and a program that is not found or not executable (a bare name is looked up through `PATH`)
+with "The whisper.cpp command could not be started: <program name>…".
+
+`POST` takes `TranscriptionRequest`: `audio: { mimeType, data }`, where `data` is canonical base64 of the recording
+and `mimeType` is one of `audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg` or `audio/wav`. An optional
+`language` comes from the status's `languages`, and an optional advisory `provider` names `auto` or the provider the
+status offered; it never chooses a different one. The answer is `TranscriptionResult`: `{ text, language?, durationMs? }`,
+the text trimmed and cut at 8,000 characters, and `durationMs` the audio's length when the provider reports one.
+
+- 400 for a body that is not JSON, audio that is missing or of an unlisted type, base64 that is not canonical, or a
+  language or provider the status did not offer.
+- 413 for a body past 3 MB, which is the base64 envelope of the 2 MB cap plus headroom; the route reads no further.
+  A decoded recording past 2 MB is a 400.
+- 409 when no provider can answer, carrying the status's own `reason`.
+- 502 when the provider refuses, answers without text, or does not answer within a minute. The message is the
+  provider's own, and nothing else — no header, no key, no audio. For `whisper-cpp` it is a fixed sentence naming
+  the program and its exit code, or that it printed too much, did not answer in time or was cancelled, and never its
+  stderr.
+- Any other method is 405.
+
+One POST is at most one upstream request: `POST {baseUrl}/audio/transcriptions` with `file`, `model` and
+`language` as multipart form data, where the base URL is the provider's own from PI's configuration. The gateway does
+not retry; the browser owns the one retry (SPEC.md "Dictation is the operator's microphone and a provider the gateway
+already holds").
 
 ### macOS power
 
@@ -5217,6 +5276,22 @@ panes saved before the Work pane may still include `terminalId` (or
 `browser: true`); they still parse, and loading moves them into their
 conversation's Work pane. No HUI registry or PI transcript format changes.
 
+### Screen tool
+
+A session looks at the gateway host's own display with HUI's `screen` tool, and
+only while Settings → Tools → Screen is on (`settings.screen.enabled`, off by
+default); a call that arrives while it is off fails with the sentence that says
+where to turn it on, and a conversation whose tools run on a worker is refused
+with the sentence naming that worker, because the picture would be the wrong
+machine's. `screen {}` returns one still; `screen { waitMs }` (100–30000) holds
+until the screen changes and answers the frame that differed, or the newest one
+and a note that nothing changed. A call is a viewer of the device-wide capture:
+it starts the loop when nothing else watches and the last one stops it, and a
+call that fails releases its viewer in a `finally`, so no capture outlives it.
+The result is one JPEG plus `{ width, height, seq, capturedAt, backend }`; the
+still stays in the conversation it was taken in, like any image the agent
+presents. Nothing is stored, and read-only means no pointer, key or click.
+
 ### Managed browser API and tool
 
 `settings.json` gains `browser: { enabled, headless, executablePath, mirrorState, allowedOrigins }`
@@ -5227,6 +5302,44 @@ Edge, then Chromium in the standard install locations and on `PATH`. Saving a
 changed mode or executable, or turning the tool off, stops a running browser.
 
 All routes use the `x-hui` guard.
+
+### `GET /__hui/screen`
+
+`ScreenStatus` `{ available, backend?, permission, reason?, display?, maxWidth,
+intervalMs }`: whether this gateway can capture its own screen and with which
+backend (`screencapture`, `grim`, `x11grab` or `gdigrab`), the platform's
+permission where it can be read (`granted`, `denied` or `unknown`; macOS only),
+the sentence to show when it cannot capture (`reason`), the captured display's
+size, the width frames are scaled to, and the shortest interval between them.
+Nothing is started by reading it. A headless gateway answers `available: false`
+with the reason that says so.
+
+### `POST /__hui/screen`
+
+`ScreenControl` `{ action: "start" | "stop" }` → `ScreenStatus`. `start` starts
+the capture loop if a viewer is connected and is a no-op otherwise; `stop` ends it
+for every viewer and is idempotent. An unavailable backend is 409 with the same
+`reason` the status route gives.
+
+### `POST /__hui/screen/connect`
+
+`ScreenViewConnection` `{ url: "/__hui/screen-stream?ticket=…" }`: a single-use
+ticket that expires after 15 seconds, bound to no conversation, because a screen
+belongs to the device.
+
+### `WS /__hui/screen-stream`
+
+The upgrade checks same-origin and the allowed Host, like terminal and browser
+streams. The server sends only `ScreenViewState`
+`{ type: "state", capturing, backend?, permission, reason?, display?, intervalMs, viewers }`,
+on connect and whenever it changes, then binary frames in the managed browser's
+own layout: a big-endian `u32` header length, the JSON header
+`{ tabId: "screen", width, height, seq }` the browser encoder writes for a device
+with no tab, and the JPEG bytes. A
+frame is sent only when the screen changed, at most every `intervalMs` (250 ms)
+and at most four times a second, scaled to at most `maxWidth` (1280 px). A slow
+client skips frames and then receives the newest. The client sends nothing; a
+read-only view has no control messages. Frames are never stored.
 
 ### `GET /__hui/browser`
 

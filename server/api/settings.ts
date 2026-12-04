@@ -43,6 +43,16 @@ export const PushSettings = Type.Object({
 }, { $id: "PushSettings" });
 export type PushSettings = Static<typeof PushSettings>;
 
+/**
+ * Dictation: the operator's microphone through a provider the gateway already holds. `provider` is `auto` or one of
+ * PI's provider ids, `model` empty for `whisper-1`, `language` empty for whatever the provider detects, and `command`
+ * the local command a whisper.cpp provider would run.
+ */
+export const DictationSettings = Type.Object({
+  provider: Type.String(), model: Type.String(), language: Type.String(), command: Type.String(),
+}, { $id: "DictationSettings" });
+export type DictationSettings = Static<typeof DictationSettings>;
+
 /** HUI's default reasoning is one of PI's levels: Ultra is the orchestrating session's own choice. */
 const SavedReasoningLevel = Type.Exclude(ThinkingLevel, Type.Literal("ultra"));
 
@@ -59,6 +69,8 @@ export const Settings = Type.Object({
   name: Type.String(),
   branchPrefix: Type.String(),
   browser: BrowserSettings, codemode: Type.Object({ enabled: Type.Boolean() }), questions: Type.Object({ timeoutMinutes: Type.Number() }),
+  /** The agent's `screen` tool: off until the operator turns it on, beside the managed browser. */
+  screen: Type.Object({ enabled: Type.Boolean() }),
   vscode: VscodeSettings, power: Type.Object({ keepAwake: Type.Boolean() }),
   notifications: Type.Object({
     tool: Type.Boolean(), runFinished: Type.Boolean(), runFailed: Type.Boolean(), needsInput: Type.Boolean(),
@@ -80,6 +92,7 @@ export const Settings = Type.Object({
     Type.Literal("cove"), Type.Literal("arbor"), Type.Literal("breeze"), Type.Literal("ember"), Type.Literal("juniper"),
     Type.Literal("maple"), Type.Literal("sol"), Type.Literal("spruce"), Type.Literal("vale"),
   ]) }),
+  dictation: DictationSettings,
   disabledSkills: Type.Immutable(Type.Array(Type.Object({ name: Type.String(), path: Type.String() }))),
   disabledPlugins: Type.Immutable(Type.Array(Type.Object({
     id: Type.String(), name: Type.String(), kind: Type.Union([Type.Literal("package"), Type.Literal("extension")]),

@@ -23,6 +23,7 @@ import * as terminals from "./terminals.ts";
 import * as files from "./files.ts";
 import * as diff from "./diff.ts";
 import * as browser from "./browser.ts";
+import * as screen from "./screen.ts";
 import * as backlog from "./backlog.ts";
 import * as taskSuggestions from "./task-suggestions.ts";
 import * as worktrees from "./worktrees.ts";
@@ -35,6 +36,7 @@ import * as localProviders from "./local-providers.ts";
 import * as modelMetrics from "./model-metrics.ts";
 import * as staff from "./staff.ts";
 import * as themes from "./themes.ts";
+import * as transcriptions from "./transcriptions.ts";
 import * as extensions from "./extensions.ts";
 import * as heartbeat from "./heartbeat.ts";
 import * as notifications from "./notifications.ts";
@@ -47,7 +49,7 @@ export type RouteSchema = {
   events?: TSchema;
 };
 
-export const apiAreas = { "api-schema": apiSchema, app, power, host, github, datadog, jira, settings, pi, providers, "local-providers": localProviders, "model-metrics": modelMetrics, tools, sessions, "session-events": sessionEvents, automation, updates, workers, terminals, files, diff, browser, bots, "bot-triggers": botTriggers, backlog, "task-suggestions": taskSuggestions, worktrees, watchers, "bot-templates": botTemplates, vscode, calls, diagnostics, "local-paths": localPaths, themes, staff, heartbeat, extensions, notifications };
+export const apiAreas = { "api-schema": apiSchema, app, power, host, github, datadog, jira, settings, pi, providers, "local-providers": localProviders, "model-metrics": modelMetrics, tools, sessions, "session-events": sessionEvents, automation, updates, workers, terminals, files, diff, browser, bots, "bot-triggers": botTriggers, backlog, "task-suggestions": taskSuggestions, worktrees, watchers, "bot-templates": botTemplates, vscode, calls, diagnostics, "local-paths": localPaths, themes, staff, heartbeat, extensions, notifications, transcriptions, screen };
 
 export function buildApiSchema(version: string) {
   const definitions = new Map<string, unknown>();

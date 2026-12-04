@@ -23,6 +23,7 @@ import type { BotsUpdate } from "./bots-format.ts";
 import { attachVscodeTransport, isVscodeProxyPath, proxyVscodeHttp, serveVscodeEnter } from "./vscode/proxy.ts";
 import { VSCODE_ENTER_PATH } from "./vscode/contract.ts";
 import { attachBrowserTransport } from "./browser/transport.ts";
+import { attachScreenTransport } from "./screen/transport.ts";
 import { EXTENSION_ASSET_ROUTE, serveExtensionAsset } from "./extensions/assets.ts";
 import type { EventEmitter } from "node:events";
 import { liveSessions } from "./sessions/live-sessions.ts";
@@ -68,11 +69,14 @@ import {
   notificationRoutes,
   piRoutes,
   powerRoutes,
+  transcriptionRoutes,
   appRoutes,
   providerRoutes,
   sessionActionRoutes,
   sessionList,
   sessionRoutes,
+  screenManager,
+  screenRoutes,
   settingsRoutes,
   staffRoutes,
   taskSuggestionRoutes,
@@ -382,6 +386,8 @@ async function handleRequest(
 
   if (answered(response, path, await browserRoutes.connect(routed))) return;
 
+  if (answered(response, path, await screenRoutes.connect(routed))) return;
+
   const started = performance.now();
   response.once("finish", () => {
     if (path === OBSERVABILITY_ROUTE || path === DIAGNOSTICS_EXPORT_ROUTE || path === HEALTH_ROUTE) return;
@@ -403,6 +409,8 @@ async function handleRequest(
   if (answered(response, path, await localPathRoutes.handle(routed))) return;
 
   if (answered(response, path, await browserRoutes.handle(routed))) return;
+
+  if (answered(response, path, await screenRoutes.handle(routed))) return;
 
   if (answered(response, path, await settingsRoutes.handle(routed))) return;
 
@@ -451,6 +459,7 @@ async function handleRequest(
   if (answered(response, path, await modelMetricRoutes.handle(routed))) return;
 
   if (answered(response, path, await powerRoutes.handle(routed))) return;
+  if (answered(response, path, await transcriptionRoutes.handle(routed))) return;
   if (answered(response, path, await notificationRoutes.handle(routed))) return;
 
   if (answered(response, path, await appRoutes.handle(routed))) return;
@@ -531,15 +540,16 @@ export const middleware: Connect.NextHandleFunction = (request, response, next) 
   });
 };
 
-/** Upgrade handlers for browser panes and session views; the gateway and Vite
- * servers attach them next to terminals. */
+/** Upgrade handlers for browser panes, the screen view and session views; the gateway and Vite servers attach them
+ * next to terminals. Detaching ends every stream and stops the screen capture: no child outlives the gateway. */
 export function attachLiveStreams(server: EventEmitter, allowedHosts?: ReadonlySet<string>): () => void {
   const detachBrowser = attachBrowserTransport(server, managedBrowser, allowedHosts);
+  const detachScreen = attachScreenTransport(server, screenManager, allowedHosts);
   const detachVscode = attachVscodeTransport(server, vscode, allowedHosts);
   const detachSessions = attachSessionTransport(server, async (id, send, view) => {
     const record = (await readRegistry()).find((session) => session.id === id);
     if (!record) return undefined;
     return liveSessions.ensure(record) ? watchSessionEvents(id, send, liveSessions, view) : undefined;
   }, allowedHosts);
-  return () => { detachBrowser(); detachVscode(); detachSessions(); };
+  return () => { detachBrowser(); detachScreen(); screenManager.shutdown(); detachVscode(); detachSessions(); };
 }

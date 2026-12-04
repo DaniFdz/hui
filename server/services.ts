@@ -114,6 +114,8 @@ import { createTaskSuggestionRoutes } from "./routes/task-suggestions.ts";
 import { createWatcherRoutes } from "./routes/watchers.ts";
 import { createPiRoutes } from "./routes/pi.ts";
 import { createPowerRoutes } from "./routes/power.ts";
+import { createTranscriptionRoutes } from "./routes/transcriptions.ts";
+import { TranscriptionService } from "./transcriptions/service.ts";
 import { createAppRoutes } from "./routes/app.ts";
 import { openChatInApp } from "./desktop-app.ts";
 import { createHostMetricsRoutes } from "./routes/host-metrics.ts";
@@ -130,6 +132,9 @@ import { createExtensionRoutes } from "./routes/extensions.ts";
 import { createExtensionsService } from "./extensions/service.ts";
 import { createTerminalRoutes } from "./routes/terminals.ts";
 import { createBrowserRoutes } from "./routes/browser.ts";
+import { createScreenRoutes } from "./routes/screen.ts";
+import { ScreenManager } from "./screen/manager.ts";
+import { ScreenToolError, screenTool } from "./agent-tools/screen.ts";
 import { createVscodeRoutes } from "./routes/vscode.ts";
 import { createGitHubRoutes } from "./routes/github.ts";
 import { createDatadogRoutes } from "./routes/datadog.ts";
@@ -553,10 +558,16 @@ export const vscode = new VscodeService({
   }),
 });
 export const browserRoutes = createBrowserRoutes({ managedBrowser, secrets: siteSecrets, browserStatus, readRegistry });
+/** One screen capture loop for this gateway, started by the first viewer and stopped by the last (`screen/manager.ts`).
+ * Nothing about it is stored: frames live in one in-memory slot. */
+export const screenManager = new ScreenManager();
+export const screenRoutes = createScreenRoutes({ screen: screenManager });
 export const vscodeRoutes = createVscodeRoutes({ vscode, readRegistry });
 /** macOS sleep prevention lives and dies with this gateway process. */
 export const macPower = process.platform === "darwin" ? new MacPower() : undefined;
 export const powerRoutes = createPowerRoutes({ macPower });
+/** Dictation: a provider this gateway already holds turns one recording into text (`transcriptions/`). */
+export const transcriptionRoutes = createTranscriptionRoutes({ transcriptions: new TranscriptionService({ settings: async () => (await readHuiSettings()).dictation }) });
 /** The one test notification Settings → Notifications can ask for: it proves the phone's topic instead of a session. */
 async function sendTestNotification(): Promise<void> {
   const ntfy = (await readHuiSettings()).notifications.ntfy;
@@ -956,6 +967,14 @@ registerAgentToolHandler(async (invocation) => {
   if (invocation.action === "terminal") {
     if (!(await readRegistry()).some(({ id }) => id === invocation.callerSessionId)) throw new TerminalError("Conversation no longer exists.", 404);
     return terminals.tool(invocation.callerSessionId, invocation.params);
+  }
+  if (invocation.action === "screen") {
+    // The screen belongs to the gateway host, so a conversation whose tools run elsewhere gets the sentence, never a
+    // picture of the wrong machine.
+    if (invocation.fromWorker) throw new ScreenToolError("This conversation runs on a worker; the screen tool shows the gateway's own machine.", 409);
+    if (!(await readRegistry()).some(({ id }) => id === invocation.callerSessionId)) throw new ScreenToolError("Conversation no longer exists.", 404);
+    const settings = await readHuiSettings();
+    return screenTool({ manager: screenManager }, invocation.params, { enabled: settings.screen.enabled === true });
   }
   if (invocation.action === "browser") {
     const caller = (await readRegistry()).find(({ id }) => id === invocation.callerSessionId);

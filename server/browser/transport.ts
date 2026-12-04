@@ -164,7 +164,8 @@ export function attachBrowserTransport(server: EventEmitter, source: BrowserView
         pending = undefined;
         if (catchUp) { clearTimeout(catchUp); catchUp = undefined; }
         const id = credit.issue();
-        ws.send(encodeBrowserFrame({ tabId: frame.tabId, width: frame.width, height: frame.height, seq: frame.seq, id, dropped }, frame.image));
+        const header: BrowserFrameHeader = { tabId: frame.tabId, width: frame.width, height: frame.height, seq: frame.seq, id, dropped };
+        ws.send(encodeBrowserFrame(header, frame.image));
         dropped = 0;
       };
       const view = source.watch(ticket.owner, {
@@ -232,17 +233,23 @@ export function attachBrowserTransport(server: EventEmitter, source: BrowserView
   };
 }
 
+export type LegacyFrameHeader = { tabId: string; width: number; height: number; seq: number; id?: never; dropped?: never };
 export type BrowserFrameHeader = { tabId: string; width: number; height: number; seq: number; id: number; dropped: number };
 
-export function encodeBrowserFrame(header: BrowserFrameHeader, image: Uint8Array): Uint8Array {
+export function encodeBrowserFrame(header: LegacyFrameHeader, image: Uint8Array): Uint8Array;
+export function encodeBrowserFrame(header: BrowserFrameHeader, image: Uint8Array): Uint8Array;
+export function encodeBrowserFrame(header: LegacyFrameHeader | BrowserFrameHeader, image: Uint8Array): Uint8Array {
   const { id, dropped, ...metadata } = header;
   const json = new TextEncoder().encode(JSON.stringify(metadata));
-  const out = new Uint8Array(4 + json.length + 8 + image.length);
+  const protocol2 = id !== undefined && dropped !== undefined;
+  const out = new Uint8Array(4 + json.length + (protocol2 ? 8 : 0) + image.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, json.length);
   out.set(json, 4);
-  view.setUint32(4 + json.length, id);
-  view.setUint32(8 + json.length, dropped);
-  out.set(image, 12 + json.length);
+  if (protocol2) {
+    view.setUint32(4 + json.length, id);
+    view.setUint32(8 + json.length, dropped);
+  }
+  out.set(image, 4 + json.length + (protocol2 ? 8 : 0));
   return out;
 }

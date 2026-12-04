@@ -1933,6 +1933,24 @@ reply. The transcript marks the questions as expired, with their options, so
 you can see what it asked; reply in the chat to decide. The timeout applies to
 questions asked after you change it.
 
+## Dictation
+
+**Settings → Tools → Dictation** says whether the composer's microphone can
+transcribe now, and with which model. The recording goes to a provider PI
+already holds, and that provider's own retention applies; HUI keeps no copy.
+Leave **Provider** blank for Automatic (the first provider with a base URL and a
+sign-in), or type a PI provider id. **Model** is blank for `whisper-1`, and
+**Language** is *Detect automatically* or one of Whisper's languages. A change
+applies to the next recording.
+
+To transcribe on the gateway machine instead, type `whisper-cpp` as the
+provider and write the program in **Command**, for example
+`whisper-cli -m /path/ggml-base.en.bin -f - -nt`. The recording is the
+program's stdin and its stdout is the text; no shell runs the line, and nothing
+is converted for it. `whisper-cli` reads WAV while the browser records webm,
+ogg or mp4, so point the command at a small script of yours that decodes first
+(the recording's type is in `HUI_AUDIO_MIME`). Automatic never picks it.
+
 ## When the agent asks you to take over the browser
 
 Some browser steps only a person can finish: a password, a two-factor code, a

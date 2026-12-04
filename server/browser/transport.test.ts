@@ -8,9 +8,22 @@ import { BrowserViewMessage, BrowserViewControl } from "../api/browser.ts";
 import Value from "typebox/value";
 import { expectSchema } from "../test-support/api-schema.ts";
 import type { BrowserViewListener } from "./manager.ts";
-import { attachBrowserTransport, browserViewTicket, BrowserFrameCredit, parseBrowserViewControl, type BrowserViewSource } from "./transport.ts";
+import { attachBrowserTransport, browserViewTicket, BrowserFrameCredit, encodeBrowserFrame, parseBrowserViewControl, type BrowserViewSource } from "./transport.ts";
 
 const identity = { since: "2026-09-28T07:00:00.000Z", by: "agent" as const };
+
+test("legacy and protocol 2 frames retain their exact binary layouts", () => {
+  const metadata = { tabId: "t1", width: 1280, height: 800, seq: 7 };
+  const json = Buffer.from(JSON.stringify(metadata));
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(json.length);
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  assert.deepEqual(Buffer.from(encodeBrowserFrame(metadata, image)), Buffer.concat([length, json, image]));
+  const counters = Buffer.alloc(8);
+  counters.writeUInt32BE(0x12345678, 0);
+  counters.writeUInt32BE(0xabcdef01, 4);
+  assert.deepEqual(Buffer.from(encodeBrowserFrame({ ...metadata, id: 0x12345678, dropped: 0xabcdef01 }, image)), Buffer.concat([length, json, counters, image]));
+});
 
 test("a slow viewer skips to the newest frame without sending an older queued frame later", async (t) => {
   let listener: BrowserViewListener | undefined;

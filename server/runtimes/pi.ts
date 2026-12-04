@@ -1334,6 +1334,7 @@ export type HostLaunch = {
   bundledSkillPaths: string[];
   disabledPluginIds: string[];
   browserTool: boolean;
+  screenTool: boolean;
   fallbackAuth: string;
 };
 
@@ -1364,10 +1365,13 @@ async function startPi(options: {
   const hostLaunch = options.hostLaunch;
   const huiSettings = options.safeProbe ? undefined : await readHuiSettings();
   const browserTool = !options.safeProbe && (hostLaunch ? hostLaunch.browserTool : huiSettings?.browser.enabled !== false);
+  // The screen tool photographs this machine's own desktop: off unless the operator turned it on.
+  const screenTool = !options.safeProbe && (hostLaunch ? hostLaunch.screenTool === true : huiSettings?.screen.enabled === true);
   if (!options.safeProbe) {
     args.push("--extension", fileURLToPath(new URL("./agent-tools-extension.mjs", import.meta.url)));
     args.push("--extension", fileURLToPath(new URL("./show-widget-extension.mjs", import.meta.url)));
     if (browserTool) args.push("--extension", fileURLToPath(new URL("./browser-tool-extension.mjs", import.meta.url)));
+    if (screenTool) args.push("--extension", fileURLToPath(new URL("./screen-tool-extension.mjs", import.meta.url)));
     args.push("--extension", fileURLToPath(new URL("./skill-policy-extension.mjs", import.meta.url)));
   }
   if (options.noSession) {
@@ -1419,7 +1423,7 @@ async function startPi(options: {
   const child = backend === "sdk"
     ? spawn(process.execPath, [fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./pi-sdk-worker.ts" : "./pi-sdk-worker.js", import.meta.url))], {
         cwd: options.cwd, stdio: ["pipe", "pipe", "pipe", "ipc"],
-        env: { ...env, HUI_PI_WORKER_LAUNCH: JSON.stringify({ ...withoutHostLaunch(options), agentDir, disabledPluginIds, hostSkillPaths, bundledSkillPaths, browserTool }) },
+        env: { ...env, HUI_PI_WORKER_LAUNCH: JSON.stringify({ ...withoutHostLaunch(options), agentDir, disabledPluginIds, hostSkillPaths, bundledSkillPaths, browserTool, screenTool }) },
       }) as ChildProcessWithoutNullStreams
     : spawn(cli.command, cli.args, { cwd: options.cwd, stdio: ["pipe", "pipe", "pipe"], env });
   if (hostLaunch && backend === "sdk") relayCredentials(child);

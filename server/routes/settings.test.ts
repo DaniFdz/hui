@@ -27,6 +27,7 @@ type OriginalSettings = {
   browser: OriginalBrowserSettings;
 
   codemode: { enabled: boolean };
+  screen: { enabled: boolean };
   questions: { timeoutMinutes: number };
 
   vscode: OriginalVscodeSettings;
@@ -53,6 +54,8 @@ type OriginalSettings = {
   };
 
   calls: { voice: GptLiveVoice };
+
+  dictation: { provider: string; model: string; language: string; command: string };
 
   disabledSkills: readonly { name: string; path: string }[];
 

@@ -3409,6 +3409,58 @@ When the browser input connection falls behind, the handoff notice says input is
 
 A touch tap sends a page press and release on lift; movement over four screen CSS pixels starts a one-finger selection drag. A long press opens the page context menu. Two fingers pan the page with wheel input at their midpoint, coalesced once per animation frame, without starting a new page press. If the second finger lands after a remote press, HUI releases that press at its last sent position before scrolling; the page may activate a control or have already observed selection, neither of which can be undone. Resetting input when the view, owner or tab changes, or before the operator ends a handoff, releases a held press, which can activate a control. If a handoff ends externally before the view learns of it, the expired lease may prevent that release. A lost stream discards queued input immediately; it cannot deliver a release for a press the remote page already received, so that press may remain held after reconnecting.
 
+### Screen capture belongs to the gateway host, and it never persists (2026-12-03)
+
+HUI can show the machine that runs the gateway: what the operator sees there, and
+what an agent working on that machine cannot otherwise see. Capture is the
+gateway's, because the browser may not spawn a process and a page cannot capture a
+desktop. The view is read-only.
+
+- **The gateway's screen, not the operator's.** The capability sits beside the
+  managed browser: the machine that runs a session's tools runs its screen, and a
+  session whose tools run elsewhere shows nothing rather than a screen from the
+  wrong machine. A worker host streams its own screen only once a relay carries
+  frames, which is a separate decision.
+- **Capture only while someone watches.** The first viewer starts a loop and the
+  last one stops it. Frames live in memory, are never written to a file that
+  survives a frame, and never enter a conversation, a log or a transcript.
+- **A tool the operator turns on.** The agent's `screen` tool reads a still and
+  is offered only while Settings → Tools → Screen is on, off by default.
+- **Read-only means read-only.** No pointer, no keys, no clicking the desktop.
+  Input injection is a separate opt-in with its own permission model (macOS
+  Accessibility, `xdotool` or `ydotool` on Linux, `SendInput` on Windows) and
+  needs its own decision.
+- **No approval surface.** Viewing is inside the existing Full Access contract.
+  The only prompts are the operating system's own: Screen Recording on macOS, the
+  compositor's on Wayland.
+
+### Dictation is the operator's microphone and a provider the gateway already holds (2026-12-03)
+
+The owner asked for dictation in the composer without a second service to sign up for and without audio leaving the
+gateway for a provider HUI does not already talk to. PI holds the keys, so the gateway transcribes with them and keeps
+the choice to itself.
+
+- **A provider the gateway already holds.** Provider choice reads PI's runtime: the first provider with a base URL and
+  configured auth, or the one `Settings.dictation.provider` names. A local model server and the AI gateway serve no
+  transcriptions, so they are never asked; the credential is read from PI's credential store for the one upstream call
+  and never reaches a browser, an answer or a log.
+- **The recording is the browser's; only the text comes back.** The browser decodes the microphone's audio, holds it
+  to 2 MB and posts canonical base64; the gateway keeps the bytes for one request, sends them as multipart to
+  `{baseUrl}/audio/transcriptions`, trims the answer and cuts it at 8,000 characters. Nothing is written down, and
+  the audio appears in no log and no error body.
+- **Two providers, one retry.** The gateway speaks `openai-compatible` and says so in its status; `whisper-cpp` — a
+  local command the operator writes in `Settings.dictation.command`, run on the gateway machine with the recording on
+  its stdin and the text on its stdout — sits behind the same payload, and only an explicit provider of that name
+  runs it (`auto` never does and nothing is detected). The gateway converts no audio: the command reads the
+  recording's format itself, told its type in `HUI_AUDIO_MIME`. The gateway never retries: the browser owns the one
+  retry, so a gateway restart cannot double a dictation.
+- **The status is the contract, not an error.** `GET /__hui/transcriptions` answers what can transcribe, the decoded
+  cap and Whisper's language codes, and a sentence saying why nothing can, without calling a provider. The composer
+  decides whether to offer a microphone before it records anything.
+- **The phone is excluded from the shared proof, not from the feature.** The phone app grants the microphone itself,
+  and the headless phone targets (`android`'s WebView, `webkit-phone`) have no capture device to grant, so no hold and
+  transcript can be driven there. The web proves them with Chromium's fake microphone; the phone shows the same button.
+
 ### Gateway extensions are path-confined and payload-silent (2026-11-04)
 
 The owner asked how far HUI could open its harness to people, and chose the

@@ -53,6 +53,7 @@ export type RemoteLaunch = Record<string, unknown> & {
   disabledSkills?: { name: string; path: string }[];
   /** Settings → Tools → Browser: the host's own browser serves a PI session when this is on. */
   browserTool?: boolean;
+  screenTool?: boolean;
 };
 
 /** Everything a gateway reads synchronously from a runtime, sent with each

@@ -20,6 +20,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -57,6 +60,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -87,6 +96,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -124,6 +136,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -154,6 +172,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -191,6 +212,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -221,6 +248,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -258,6 +288,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -290,6 +326,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -327,6 +366,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -365,6 +410,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -402,6 +450,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -434,6 +488,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -471,6 +528,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -503,6 +566,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -540,6 +606,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -572,6 +644,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -609,6 +684,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -641,6 +722,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -678,6 +762,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -713,6 +803,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -750,6 +843,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -787,6 +886,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -824,6 +926,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -856,6 +964,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -893,6 +1004,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -927,6 +1044,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -964,6 +1084,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -998,6 +1124,9 @@
       "codemode": {
         "enabled": false
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -1035,6 +1164,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1067,6 +1202,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -1104,6 +1242,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1136,6 +1280,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -1173,6 +1320,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1205,6 +1358,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -1242,6 +1398,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1276,6 +1438,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -1313,6 +1478,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1347,6 +1518,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -1384,6 +1558,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1418,6 +1598,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -1455,6 +1638,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1489,6 +1678,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -1526,6 +1718,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1560,6 +1758,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -1597,6 +1798,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1631,6 +1838,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 5
       },
@@ -1669,6 +1879,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1701,6 +1917,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 10
@@ -1739,6 +1958,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1773,6 +1998,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 15
       },
@@ -1811,6 +2039,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1843,6 +2077,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 30
@@ -1882,6 +2119,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1914,6 +2157,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 60
@@ -1952,6 +2198,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1989,6 +2241,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -2026,6 +2281,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2063,6 +2324,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -2100,6 +2364,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2135,6 +2405,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -2172,6 +2445,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2207,6 +2486,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -2244,6 +2526,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2281,6 +2569,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -2318,6 +2609,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2352,6 +2649,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -2390,6 +2690,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2422,6 +2728,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -2461,6 +2770,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2493,6 +2808,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -2532,6 +2850,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2564,6 +2888,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -2603,6 +2930,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2635,6 +2968,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -2674,6 +3010,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2706,6 +3048,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -2744,6 +3089,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2778,6 +3129,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -2815,6 +3169,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2851,6 +3211,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -2890,6 +3253,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2922,6 +3291,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -2961,6 +3333,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2994,6 +3372,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -3033,6 +3414,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3071,6 +3458,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3108,6 +3498,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3143,6 +3539,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3180,6 +3579,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3230,6 +3635,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3267,6 +3675,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [
         {
@@ -3325,6 +3739,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3362,6 +3779,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [
@@ -3400,6 +3823,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3437,6 +3863,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3469,6 +3901,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3506,6 +3941,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3538,6 +3979,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3575,6 +4019,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3607,6 +4057,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3644,6 +4097,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3676,6 +4135,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3713,6 +4175,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3745,6 +4213,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3782,6 +4253,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3814,6 +4291,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3851,6 +4331,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3883,6 +4369,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3920,6 +4409,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3959,6 +4454,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -3996,6 +4494,12 @@
       },
       "calls": {
         "voice": "juniper"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4030,6 +4534,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -4068,6 +4575,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4100,6 +4613,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -4138,6 +4654,12 @@
       },
       "calls": {
         "voice": "arbor"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4172,6 +4694,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -4210,6 +4735,12 @@
       "calls": {
         "voice": "breeze"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4242,6 +4773,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -4280,6 +4814,12 @@
       },
       "calls": {
         "voice": "ember"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4314,6 +4854,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -4352,6 +4895,12 @@
       "calls": {
         "voice": "juniper"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4384,6 +4933,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -4422,6 +4974,12 @@
       },
       "calls": {
         "voice": "maple"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4456,6 +5014,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -4494,6 +5055,12 @@
       "calls": {
         "voice": "sol"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4526,6 +5093,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -4565,6 +5135,12 @@
       "calls": {
         "voice": "spruce"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4597,6 +5173,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -4635,6 +5214,12 @@
       },
       "calls": {
         "voice": "vale"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4669,6 +5254,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -4707,6 +5295,12 @@
       "calls": {
         "voice": "juniper"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4739,6 +5333,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -4777,6 +5374,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4811,6 +5414,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -4848,6 +5454,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4882,6 +5494,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -4919,6 +5534,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4954,6 +5575,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -4993,6 +5617,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5033,6 +5663,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5070,6 +5703,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5111,6 +5750,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5148,6 +5790,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5180,6 +5828,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5217,6 +5868,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5305,6 +5962,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5376,6 +6036,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5421,6 +6087,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5458,6 +6127,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5492,6 +6167,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5529,6 +6207,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5561,6 +6245,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5598,6 +6285,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5630,6 +6323,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5667,6 +6363,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5699,6 +6401,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5736,6 +6441,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5768,6 +6479,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5805,6 +6519,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5837,6 +6557,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5874,6 +6597,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5908,6 +6637,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -5945,6 +6677,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5977,6 +6715,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -6014,6 +6755,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -6048,6 +6795,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -6085,6 +6835,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -6122,6 +6878,9 @@
       "codemode": {
         "enabled": true
       },
+      "screen": {
+        "enabled": false
+      },
       "questions": {
         "timeoutMinutes": 0
       },
@@ -6160,6 +6919,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6194,6 +6959,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -6233,6 +7001,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6268,6 +7042,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -6307,6 +7084,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6341,6 +7124,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -6380,6 +7166,12 @@
       "calls": {
         "voice": "cove"
       },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6415,6 +7207,9 @@
       },
       "codemode": {
         "enabled": true
+      },
+      "screen": {
+        "enabled": false
       },
       "questions": {
         "timeoutMinutes": 0
@@ -6453,6 +7248,12 @@
       },
       "calls": {
         "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],

@@ -761,6 +761,16 @@ const cases: UseCase[] = [
     web: "required",
     phone: "backlog",
   },
+  {
+    id: "AGENT-079",
+    title: "Look at the gateway host's screen",
+    behaviour: "With Settings → Tools → Screen on, an agent calls screen for one still of this gateway's own desktop, read-only, and the still stays in the conversation it was taken in; screen { waitMs } waits for the screen to change and answers the frame that differed, or the newest one with a note that nothing changed. With the switch off the call is refused and says where to turn it on, a conversation whose commands run on a worker is refused with the worker's name, and no call can click, type, scroll or move the operator's pointer.",
+    spec: ["SPEC.md#screen-capture-belongs-to-the-gateway-host-and-it-never-persists-2026-12-03", "docs/api.md#screen-tool"],
+    surfaces: ["tool:screen", "setting:screen.enabled", "settings-page:tools"],
+    journeys: ["work-pane"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;
