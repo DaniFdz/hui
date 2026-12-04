@@ -1,0 +1,106 @@
+/* The Screen Work view: the gateway host's screen, read-only. One frame at a time, fitted without upscaling, with the
+ * toolbar above it and the reason a gateway cannot capture where the frame would be. */
+
+.hui-screen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+}
+
+.hui-screen-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+
+.hui-screen-title {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-screen-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.hui-screen-action {
+  font-size: 12px;
+  padding: 3px 10px;
+}
+
+.hui-screen-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+  min-height: 18px;
+}
+
+.hui-screen-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hui-screen-status--live { color: var(--ok); }
+.hui-screen-status--waiting { color: var(--warn); }
+.hui-screen-status--error { color: var(--danger); }
+
+.hui-screen-status__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.hui-screen-viewers { color: var(--muted); }
+
+.hui-screen-surface {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.hui-screen-frame {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  image-rendering: auto;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.hui-screen-empty {
+  padding: 24px;
+  max-width: 46ch;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.hui-screen-permission,
+.hui-screen-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.hui-screen-permission { color: var(--warn); }
+.hui-screen-error { color: var(--danger); }

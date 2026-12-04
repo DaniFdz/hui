@@ -817,6 +817,7 @@ export class SettingsController implements ReactiveController {
       onChangeBrowser: (browser) => this.save({ browser }),
       onChangeVscode: (vscode) => this.save({ vscode }),
       onChangeCodemode: (codemode) => void this.save({ codemode }),
+      onChangeScreen: (screen) => void this.save({ screen }),
       onChangeNotifications: (notifications) => void this.save({ notifications }),
       onSaveNtfy: this.saveNtfy,
       onTestNtfy: this.testNtfyNotification,

@@ -69,6 +69,8 @@ export const Settings = Type.Object({
   name: Type.String(),
   branchPrefix: Type.String(),
   browser: BrowserSettings, codemode: Type.Object({ enabled: Type.Boolean() }), questions: Type.Object({ timeoutMinutes: Type.Number() }),
+  /** The agent's `screen` tool: off until the operator turns it on, beside the managed browser. */
+  screen: Type.Object({ enabled: Type.Boolean() }),
   vscode: VscodeSettings, power: Type.Object({ keepAwake: Type.Boolean() }),
   notifications: Type.Object({
     tool: Type.Boolean(), runFinished: Type.Boolean(), runFailed: Type.Boolean(), needsInput: Type.Boolean(),

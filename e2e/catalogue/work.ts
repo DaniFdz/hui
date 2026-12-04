@@ -845,6 +845,16 @@ const cases: UseCase[] = [
     web: "required",
     phone: "backlog",
   },
+  {
+    id: "WORK-086",
+    title: "Watch the gateway host's screen in a Work view",
+    behaviour: "Screen in the + menu or the phone's panel selector opens the gateway host's own screen, read-only: the status line reads \"Live · X11 · 480×300\" while frames arrive, the frame is fitted without upscaling, and Stop reads \"Ready\" and keeps the last frame. A gateway with no display says why in place of a frame, and a dropped connection keeps the last frame with a Reconnect button. Nothing in the view moves the pointer, takes a key or clicks.",
+    spec: ["SPEC.md#screen-capture-belongs-to-the-gateway-host-and-it-never-persists-2026-12-03", "docs/api.md#ws-__huiscreen-stream"],
+    surfaces: ["work-view:screen", "shortcut:screen", "route:GET /__hui/screen", "route:POST /__hui/screen", "route:POST /__hui/screen/connect", "route:WS /__hui/screen-stream"],
+    journeys: ["work-pane"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;
