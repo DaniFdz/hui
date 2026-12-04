@@ -20,6 +20,7 @@ export type BrowserViewSocketFactory = (sessionId: string) => Promise<WebSocket>
 
 const POINTER_MS = 1_600;
 const SNAPSHOT_TIMEOUT_MS = 8_000;
+const STREAM_PAUSED_MS = 2_000;
 const MAX_RETRIES = 5;
 const RECENT_LIMIT = 16;
 
@@ -50,6 +51,7 @@ export function forgetRecentBrowserFrames(): void {
 export class BrowserViewController implements ReactiveController {
   view: BrowserViewState | undefined;
   connection: BrowserViewConnection = "idle";
+  streamPaused = false;
   frame: BrowserFrameImage | undefined;
   action: BrowserViewAction | undefined;
   /** The page selection the operator copied, for the pane to write to their clipboard. */
@@ -71,6 +73,9 @@ export class BrowserViewController implements ReactiveController {
   #pendingInput = new Set<number>();
   #onInput: ((accepted: boolean, reason?: string) => void) | undefined;
   #snapshotTimer: ReturnType<typeof setTimeout> | undefined;
+  #stallTimer: ReturnType<typeof setTimeout> | undefined;
+  #pendingFrameAck: number | undefined;
+  #ackScheduled = false;
 
   constructor(host: ReactiveControllerHost, open: BrowserViewSocketFactory, onStreamLoss?: () => void, onState?: () => void) {
     this.#host = host;
@@ -118,6 +123,9 @@ export class BrowserViewController implements ReactiveController {
     clearTimeout(this.#retry);
     clearTimeout(this.#snapshotTimer);
     clearTimeout(this.#pointerTimer);
+    this.#clearStall();
+    this.#pendingFrameAck = undefined;
+    this.#ackScheduled = false;
     this.pointer = undefined;
     this.#mode = undefined;
     if (this.#socket) {
@@ -178,6 +186,9 @@ export class BrowserViewController implements ReactiveController {
       if (generation !== this.#generation) return;
       this.#socket = undefined;
       this.#pendingInput.clear();
+      this.#clearStall();
+      this.#pendingFrameAck = undefined;
+      this.#ackScheduled = false;
       if (event?.code === 4406) this.#incompatible();
       else this.#failed(generation);
     };
@@ -233,7 +244,12 @@ export class BrowserViewController implements ReactiveController {
       }
       if (message.type === "state") {
         const { type: _type, ...view } = message;
+        const wasCapturing = this.#mode === "stream" && this.connection === "live" && this.view?.running && this.view.watching;
+        const captureChanged = !wasCapturing || this.view?.watching !== view.watching;
         this.view = view;
+        if (this.#mode === "stream" && view.running && view.watching) {
+          if (captureChanged) this.#watchStall();
+        } else this.#clearStall();
         this.connection = "live";
         this.#retries = 0;
         this.#onState?.();
@@ -259,6 +275,8 @@ export class BrowserViewController implements ReactiveController {
     if (!(data instanceof ArrayBuffer)) return;
     const decoded = decodeBrowserFrame(data);
     if (!decoded) return;
+    this.#ackFrame(decoded.header.id);
+    if (this.#mode === "stream" && this.connection === "live" && this.view?.running && this.view.watching === decoded.header.tabId) this.#watchStall();
     const tab = this.view?.tabs.find(({ id }) => id === decoded.header.tabId);
     // Copy into an ArrayBuffer-backed view; Blob does not accept shared memory.
     const frame: RecentFrame = {
@@ -272,7 +290,42 @@ export class BrowserViewController implements ReactiveController {
     remember(this.#sessionId, frame);
     this.#setFrame({ ...this.#describe(frame), src: URL.createObjectURL(frame.blob) });
     this.#host.requestUpdate();
-    if (this.#mode === "snapshot") this.disconnect();
+    if (this.#mode === "snapshot") { this.#flushFrameAck(); this.disconnect(); }
+  }
+
+  #ackFrame(id: number): void {
+    // WebSocket frames arrive in order, including across uint32 wrap and tab changes.
+    this.#pendingFrameAck = id;
+    if (this.#ackScheduled) return;
+    this.#ackScheduled = true;
+    const generation = this.#generation;
+    const socket = this.#socket;
+    queueMicrotask(() => {
+      if (generation !== this.#generation || socket !== this.#socket) return;
+      this.#flushFrameAck();
+    });
+  }
+
+  #flushFrameAck(): void {
+    const id = this.#pendingFrameAck;
+    this.#pendingFrameAck = undefined;
+    this.#ackScheduled = false;
+    if (id !== undefined && this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify({ f: id }));
+  }
+
+  #clearStall(): void {
+    clearTimeout(this.#stallTimer);
+    this.#stallTimer = undefined;
+    this.streamPaused = false;
+  }
+
+  #watchStall(): void {
+    this.#clearStall();
+    this.#stallTimer = setTimeout(() => {
+      this.#stallTimer = undefined;
+      this.streamPaused = true;
+      this.#host.requestUpdate();
+    }, STREAM_PAUSED_MS);
   }
 
   #describe(frame: RecentFrame): Omit<BrowserFrameImage, "src"> {

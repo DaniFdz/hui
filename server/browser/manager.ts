@@ -117,9 +117,52 @@ const MAX_FULL_PAGE = { width: 4_096, height: 8_192 } as const;
 /** Numbers drawn over an annotated screenshot; enough to label a viewport, small enough to read. */
 const MAX_ANNOTATIONS = 40;
 const OBJECT_GROUP = "hui-browser-tool";
-/** Chromium sends the next screencast frame only after the previous one is
- * acknowledged; delaying the ack caps a busy page at about ten frames a second. */
+/** Chromium needs acknowledgements to deliver further screencast frames. */
 const FRAME_INTERVAL_MS = 100;
+const HANDOFF_FRAME_INTERVAL_MS = 33;
+
+/** Pace CDP acknowledgements without sending two inside the current interval. */
+export class ScreencastAcks {
+  #last = -Infinity;
+  #pending: Array<() => void> = [];
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly interval: () => number;
+  private readonly clock: {
+    now(): number;
+    set(callback: () => void, ms: number): ReturnType<typeof setTimeout>;
+    clear(timer: ReturnType<typeof setTimeout>): void;
+  };
+  constructor(interval: () => number, clock: {
+    now(): number;
+    set(callback: () => void, ms: number): ReturnType<typeof setTimeout>;
+    clear(timer: ReturnType<typeof setTimeout>): void;
+  } = { now: () => performance.now(), set: (callback, ms) => setTimeout(callback, ms), clear: (timer) => clearTimeout(timer) }) {
+    this.interval = interval;
+    this.clock = clock;
+  }
+
+  add(ack: () => void): void { this.#pending.push(ack); this.refresh(); }
+  /** Re-evaluate the deadline after a lease transition or applied input. */
+  refresh(): void {
+    if (this.#timer !== undefined) this.clock.clear(this.#timer);
+    this.#timer = undefined;
+    if (!this.#pending.length) return;
+    const wait = Math.max(0, this.#last + this.interval() - this.clock.now());
+    if (wait === 0) {
+      const ack = this.#pending.shift()!;
+      this.#last = this.clock.now();
+      ack();
+      this.refresh();
+    } else {
+      this.#timer = this.clock.set(() => { this.#timer = undefined; this.refresh(); }, wait);
+    }
+  }
+  dispose(): void {
+    if (this.#timer !== undefined) this.clock.clear(this.#timer);
+    this.#timer = undefined;
+    this.#pending = [];
+  }
+}
 const SCREENCAST = { format: "jpeg", quality: 70, maxWidth: 1600, maxHeight: 1600, everyNthFrame: 1 } as const;
 /** A tab that is not its window's active page yet refuses a screencast with
  * "Not attached to an active page", and accepts the same request moments later. */
@@ -201,7 +244,7 @@ export class BrowserQuarantine {
 }
 
 type Viewer = { owner: string; listener: BrowserViewListener; pinned: string | null; watching: string | null; closed: boolean; queued: number; reserved: number };
-type Screencast = { viewers: number; ackedAt: number; timers: Set<ReturnType<typeof setTimeout>> };
+type Screencast = { viewers: number; acks: ScreencastAcks };
 
 /** One tab held for its operator. `resolve` settles the agent's call; a takeover's lease settles nothing. */
 type Handoff = {
@@ -987,7 +1030,7 @@ export class ManagedBrowser {
         if (handoff.retired || handoff.inputFailed || viewer?.closed || handoff.outcome === "closed" || handoff.outcome === "stopped") return;
         handoff.activeInput = true;
         handoff.activePress = control.action === "pointer" && control.kind === "down";
-      if (control.action === "key") { await this.#operatorKey(instance, tab, control.key, handoff); return; }
+      if (control.action === "key") { await this.#operatorKey(instance, tab, control.key, handoff); this.#casts.get(tab.id)?.acks.refresh(); return; }
       if (control.action === "copy") { await this.#copySelection(instance, tab, reply); return; }
       if (control.action === "insert") {
         // The operator pastes into the page: the text goes to the focused element and never
@@ -999,6 +1042,7 @@ export class ManagedBrowser {
           }
           if (handoff.retired || viewer?.closed || handoff.settling) return;
           await instance.connection.send("Input.insertText", { text: control.text }, tab.session, 5_000);
+          this.#casts.get(tab.id)?.acks.refresh();
           this.#emitAction(tab, "Inserted text into the page");
         return;
       }
@@ -1006,6 +1050,7 @@ export class ManagedBrowser {
         await instance.connection.send("Input.dispatchMouseEvent", {
           type: "mouseWheel", x: control.x, y: control.y, deltaX: control.deltaX, deltaY: control.deltaY,
         }, tab.session, 5_000);
+        this.#casts.get(tab.id)?.acks.refresh();
         return;
       }
       // A different viewer cannot take over an in-progress drag or release its button.
@@ -1037,6 +1082,7 @@ export class ManagedBrowser {
         handoff.activeRelease = undefined;
         handoff.activeReleaseTracked = undefined;
       }
+      this.#casts.get(tab.id)?.acks.refresh();
       if (handoff.retired) return;
       // Only after the release is sent: the press is what the moves in between carry.
       if (control.kind === "down") {
@@ -1182,6 +1228,7 @@ export class ManagedBrowser {
     this.#idle.delete(owner);
     this.#inputOutcomes.delete(tab.id);
     this.#handoffs.set(owner, handoff);
+    this.#casts.get(tab.id)?.acks.refresh();
     for (const viewer of this.#viewers) if (viewer.owner === owner) viewer.pinned = tab.id;
     this.#emitAction(tab, `You took control of tab ${tab.id}`);
     this.#changed(owner);
@@ -1591,6 +1638,7 @@ export class ManagedBrowser {
       lease = handoff;
       this.#inputOutcomes.delete(tab.id);
       this.#handoffs.set(owner, handoff);
+      this.#casts.get(tab.id)?.acks.refresh();
       this.#emitAction(tab, `Waiting for you in tab ${tab.id}: ${message}`);
       this.#changed(owner);
     });
@@ -1740,6 +1788,7 @@ export class ManagedBrowser {
       this.#quarantine.hold(tab.id, { completions: snapshot.completions, releases: [...(snapshot.releases ?? []), ...(handoff.releaseCompletions ?? [])], overflow: snapshot.overflow || Boolean(handoff.untrackedRelease) });
     }
     this.#handoffs.delete(owner);
+    this.#casts.get(handoff.tabId)?.acks.refresh();
     handoff.resolve(outcome);
     this.#armIdle(owner);
     if (tab && tab.owner === owner && !handoff.inputFailed) this.#emitAction(tab, this.#quarantine.has(tab.id)
@@ -1772,7 +1821,10 @@ export class ManagedBrowser {
         if (this.#quarantine.has(heldTab.id) || handoff.inputFailed || handoff.cancelled) this.#inputOutcomes.set(heldTab.id, { cancelled: handoff.cancelled ?? 0, dropped: handoff.dropped ?? 0, uncertain: Boolean(handoff.uncertain || inputs.completions.length || inputs.overflow), releaseUnconfirmed: Boolean(handoff.releaseUnconfirmed) });
       }
       outcome = handoff.outcome ?? outcome;
-      if (this.#handoffs.get(owner) === handoff) this.#handoffs.delete(owner);
+      if (this.#handoffs.get(owner) === handoff) {
+        this.#handoffs.delete(owner);
+        this.#casts.get(handoff.tabId)?.acks.refresh();
+      }
       handoff.resolve(outcome);
       // The conversation is idle again; its tabs keep the ordinary idle clock from here. A tab or
       // browser that just went away has nothing to clock.
@@ -2131,7 +2183,7 @@ export class ManagedBrowser {
     this.#byTarget.clear();
     this.#bySession.clear();
     this.#current.clear();
-    for (const cast of this.#casts.values()) for (const timer of cast.timers) clearTimeout(timer);
+    for (const cast of this.#casts.values()) cast.acks.dispose();
     this.#casts.clear();
     this.#lastActions.clear();
     for (const timer of this.#idle.values()) clearTimeout(timer);
@@ -2202,7 +2254,7 @@ export class ManagedBrowser {
     if (!tab || !instance) return;
     let cast = this.#casts.get(tabId);
     if (!cast) {
-      cast = { viewers: 0, ackedAt: 0, timers: new Set() };
+      cast = { viewers: 0, acks: new ScreencastAcks(() => this.#handoffs.get(tab.owner)?.tabId === tab.id ? HANDOFF_FRAME_INTERVAL_MS : FRAME_INTERVAL_MS) };
       this.#casts.set(tabId, cast);
     }
     cast.viewers += 1;
@@ -2213,7 +2265,7 @@ export class ManagedBrowser {
     const cast = this.#casts.get(tabId);
     if (!cast || --cast.viewers > 0) return;
     this.#casts.delete(tabId);
-    for (const timer of cast.timers) clearTimeout(timer);
+    cast.acks.dispose();
     const tab = this.#tabs.get(tabId);
     const instance = this.#instance;
     if (tab && instance && !instance.connection.closed) {
@@ -2257,12 +2309,7 @@ export class ManagedBrowser {
       for (const viewer of this.#viewers) if (viewer.watching === tab.id) this.#notify(viewer, (listener) => listener.frame(frame));
     }
     const ack = params["sessionId"];
-    const timer = setTimeout(() => {
-      cast.timers.delete(timer);
-      cast.ackedAt = Date.now();
-      void instance.connection.send("Page.screencastFrameAck", { sessionId: ack }, tab.session).catch(() => undefined);
-    }, Math.max(0, cast.ackedAt + FRAME_INTERVAL_MS - Date.now()));
-    cast.timers.add(timer);
+    cast.acks.add(() => { void instance.connection.send("Page.screencastFrameAck", { sessionId: ack }, tab.session).catch(() => undefined); });
   }
 
   #emitAction(tab: Tab, text: string, point?: { x: number; y: number }): void {
@@ -2508,7 +2555,7 @@ export class ManagedBrowser {
     this.#bySession.delete(tab.session);
     const cast = this.#casts.get(tab.id);
     if (cast) {
-      for (const timer of cast.timers) clearTimeout(timer);
+      cast.acks.dispose();
       this.#casts.delete(tab.id);
     }
     if (this.#current.get(tab.owner) === tab.id) {

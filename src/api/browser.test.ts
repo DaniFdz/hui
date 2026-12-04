@@ -15,8 +15,8 @@ test("a new pane refuses an old gateway before opening a socket", async () => {
 });
 
 test("a legacy or incompatible gateway cannot negotiate a browser stream", () => {
-  for (const range of [{}, { protoMin: 2, protoMax: 3 }, { protoMin: 1.5, protoMax: 2 }, { protoMin: 2, protoMax: 1 }, { protoMin: "1", protoMax: 1 }]) assert.equal(browserProtocolSupported(range), false);
-  assert.equal(browserProtocolSupported({ protoMin: 1, protoMax: 1 }), true);
+  for (const range of [{}, { protoMin: 1, protoMax: 1 }, { protoMin: 1.5, protoMax: 2 }, { protoMin: 2, protoMax: 1 }, { protoMin: "1", protoMax: 1 }]) assert.equal(browserProtocolSupported(range), false);
+  assert.equal(browserProtocolSupported({ protoMin: 2, protoMax: 3 }), true);
   assert.deepEqual(parseBrowserViewMessage({ type: "input", seq: 1, accepted: false, reason: "future-code" }), { type: "input", seq: 1, accepted: false, reason: "future-code" });
 });
 
@@ -33,7 +33,7 @@ test("golden frames decode and malformed frames are rejected", async () => {
   assert.deepEqual(decodeBrowserFrame(padded.subarray(8))?.header.tabId, fixture.header.tabId);
   const header = (value: unknown) => {
     const json = new TextEncoder().encode(JSON.stringify(value));
-    const out = new Uint8Array(4 + json.length + 1);
+    const out = new Uint8Array(12 + json.length + 1);
     new DataView(out.buffer).setUint32(0, json.length);
     out.set(json, 4);
     return out;
@@ -46,6 +46,7 @@ test("golden frames decode and malformed frames are rejected", async () => {
     header({ tabId: "t1", width: 10, height: 99_999, seq: 1 }),
     header({ tabId: "t1", width: 10, height: 10 }),
     header({ tabId: "t1", width: 10, height: 10, seq: 1 }).subarray(0, -1),
+    encoded.subarray(0, encoded.length - image.length - 1),
   ]) assert.equal(decodeBrowserFrame(bad), undefined);
 });
 

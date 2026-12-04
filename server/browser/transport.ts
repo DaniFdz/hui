@@ -19,7 +19,7 @@ import { BrowserToolError, type BrowserViewFrame, type BrowserViewHandle, type B
 import { validTerminalOrigin } from "../terminals/transport.ts";
 
 export const BROWSER_STREAM_PATH = "/__hui/browser-stream";
-export const BROWSER_STREAM_PROTO = 1;
+export const BROWSER_STREAM_PROTO = 2;
 export const BROWSER_STREAM_INCOMPATIBLE = 4406;
 /** A slow client skips frames instead of queueing them; the newest frame is
  * sent once it catches up, so an idle page never stays stale. */
@@ -27,6 +27,28 @@ const MAX_BUFFERED_BYTES = 2 * 1024 * 1024;
 const CATCH_UP_MS = 100;
 const MAX_CLIENTS = 32;
 const TICKET_MS = 15_000;
+
+/** Socket-wide IDs continue across tab switches; only actually sent IDs can release credit. */
+export class BrowserFrameCredit {
+  #next: number;
+  #outstanding: number[] = [];
+  constructor(next = 0) { this.#next = next >>> 0; }
+  get full(): boolean { return this.#outstanding.length >= 2; }
+  issue(): number {
+    if (this.full) throw new Error("Browser frame credit exhausted");
+    const id = this.#next;
+    this.#next = (id + 1) >>> 0;
+    this.#outstanding.push(id);
+    return id;
+  }
+  ack(id: number): boolean {
+    const index = this.#outstanding.indexOf(id);
+    if (index < 0) return false;
+    this.#outstanding.splice(0, index + 1);
+    return true;
+  }
+  reset(): void { this.#outstanding.length = 0; }
+}
 
 export type BrowserViewSource = {
   watch(owner: string, listener: BrowserViewListener): BrowserViewHandle;
@@ -120,12 +142,17 @@ export function attachBrowserTransport(server: EventEmitter, source: BrowserView
       heartbeat.unref();
       let pending: BrowserViewFrame | undefined;
       let catchUp: ReturnType<typeof setTimeout> | undefined;
+      let watching: string | null | undefined;
+      let dropped = 0;
+      const credit = new BrowserFrameCredit();
       const sendText = (message: BrowserViewMessage) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); };
       const sendFrame = (frame: BrowserViewFrame) => {
         if (ws.readyState !== WebSocket.OPEN) return;
-        if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
+        if (watching !== undefined && frame.tabId !== watching) return;
+        if (credit.full || ws.bufferedAmount > MAX_BUFFERED_BYTES) {
+          if (pending) dropped = Math.min(0xffffffff, dropped + 1);
           pending = frame;
-          catchUp ??= setTimeout(() => {
+          if (!credit.full) catchUp ??= setTimeout(() => {
             catchUp = undefined;
             const latest = pending;
             pending = undefined;
@@ -133,10 +160,24 @@ export function attachBrowserTransport(server: EventEmitter, source: BrowserView
           }, CATCH_UP_MS);
           return;
         }
-        ws.send(encodeBrowserFrame({ tabId: frame.tabId, width: frame.width, height: frame.height, seq: frame.seq }, frame.image));
+        if (pending) dropped = Math.min(0xffffffff, dropped + 1);
+        pending = undefined;
+        if (catchUp) { clearTimeout(catchUp); catchUp = undefined; }
+        const id = credit.issue();
+        ws.send(encodeBrowserFrame({ tabId: frame.tabId, width: frame.width, height: frame.height, seq: frame.seq, id, dropped }, frame.image));
+        dropped = 0;
       };
       const view = source.watch(ticket.owner, {
-        state: (state) => sendText({ type: "state", ...state }),
+        state: (state) => {
+          if (watching !== state.watching) {
+            watching = state.watching;
+            pending = undefined;
+            dropped = 0;
+            credit.reset();
+            if (catchUp) { clearTimeout(catchUp); catchUp = undefined; }
+          }
+          sendText({ type: "state", ...state });
+        },
         action: (action) => sendText({ type: "action", ...action }),
         frame: sendFrame,
       });
@@ -144,6 +185,17 @@ export function attachBrowserTransport(server: EventEmitter, source: BrowserView
         if (binary) return;
         try {
           const raw: unknown = JSON.parse(data.toString());
+          if (typeof raw === "object" && raw !== null && !Array.isArray(raw) && Object.keys(raw).length === 1 && "f" in raw) {
+            const id = (raw as { f: unknown }).f;
+            if (typeof id === "number" && Number.isInteger(id) && id >= 0 && id <= 0xffffffff) {
+              if (credit.ack(id)) {
+                const latest = pending;
+                pending = undefined;
+                if (latest) sendFrame(latest);
+              }
+            }
+            return;
+          }
           const control = parseBrowserViewControl(raw);
           if (!control) {
             if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
@@ -165,6 +217,8 @@ export function attachBrowserTransport(server: EventEmitter, source: BrowserView
       ws.once("close", () => {
         clearInterval(heartbeat);
         if (catchUp) clearTimeout(catchUp);
+        pending = undefined;
+        credit.reset();
         view.close();
       });
     });
@@ -178,13 +232,17 @@ export function attachBrowserTransport(server: EventEmitter, source: BrowserView
   };
 }
 
-export type BrowserFrameHeader = { tabId: string; width: number; height: number; seq: number };
+export type BrowserFrameHeader = { tabId: string; width: number; height: number; seq: number; id: number; dropped: number };
 
 export function encodeBrowserFrame(header: BrowserFrameHeader, image: Uint8Array): Uint8Array {
-  const json = new TextEncoder().encode(JSON.stringify(header));
-  const out = new Uint8Array(4 + json.length + image.length);
-  new DataView(out.buffer).setUint32(0, json.length);
+  const { id, dropped, ...metadata } = header;
+  const json = new TextEncoder().encode(JSON.stringify(metadata));
+  const out = new Uint8Array(4 + json.length + 8 + image.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, json.length);
   out.set(json, 4);
-  out.set(image, 4 + json.length);
+  view.setUint32(4 + json.length, id);
+  view.setUint32(8 + json.length, dropped);
+  out.set(image, 12 + json.length);
   return out;
 }

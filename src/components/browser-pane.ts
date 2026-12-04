@@ -571,6 +571,7 @@ export class BrowserPane extends HuiElement {
       <span class="hui-browser-url" data-hui-tooltip=${watching?.url || nothing}>${watching?.url || "No page"}</span>
       <span role="status" class="hui-browser-status">${live ? html`<span class="hui-browser-status__dot" aria-hidden="true"></span>` : nothing}${status}</span>
     </div>
+    ${this.browser.streamPaused ? html`<div class="hui-browser-handoff" role="status">No new browser frame</div>` : nothing}
     ${connection === "incompatible" ? html`<div class="hui-browser-handoff" role="alert"><p class="hui-browser-handoff__text">The browser view and gateway use incompatible protocols. Reload HUI to try again; input is disabled.</p><button type="button" class="btn btn--sm" @click=${() => location.reload()}>Reload HUI</button></div>` : nothing}
     ${handoff && notice && connection === "live"
       ? html`<div class="hui-browser-handoff">

@@ -5274,7 +5274,7 @@ input returns 400 with the reason.
 
 ### `POST /__hui/sessions/:id/browser/connect`
 
-`BrowserViewConnection` `{ url: "/__hui/browser-stream?ticket=…", protoMin: 1, protoMax: 1 }` for that conversation's live view. A client must validate the integer supported range and append its chosen `proto` to the URL. A missing range is incompatible, not a legacy fallback.
+`BrowserViewConnection` `{ url: "/__hui/browser-stream?ticket=…", protoMin: 2, protoMax: 2 }` for that conversation's live view. A client must validate the integer supported range and append its chosen `proto` to the URL. A missing range is incompatible, not a legacy fallback.
 
 `BrowserStatus` (`server/api/browser.ts`, generated browser types in `src/api/schema/browser.ts`) reports the saved `enabled`, `headless`
 and `executablePath`, the resolved `executable` (`path`, `name`, `source:
@@ -5292,7 +5292,7 @@ without switching to it returns 409.
 The live-view ticket is single-use, expires after 15 seconds and is bound to
 one conversation (unknown conversations return 404). The WebSocket upgrade at
 `/__hui/browser-stream` also checks same-origin and the allowed Host, like
-terminal streams. The gateway requires exactly one supported integer `proto` query parameter (currently `1`); a missing or unsupported protocol closes the upgraded socket with code `4406`, before attaching a viewer. The client treats this and a missing or disjoint advertised range as incompatible, disables input and offers a reload instead of retrying. The server sends JSON text messages:
+terminal streams. The gateway requires exactly one supported integer `proto` query parameter (currently `2`); a missing or unsupported protocol closes the upgraded socket with code `4406`, before attaching a viewer. The client treats this and a missing or disjoint advertised range as incompatible, disables input and offers a reload instead of retrying. The server sends JSON text messages:
 
 - `{ type: "state", running, mode?, tabs: [{ id, title, url, quarantined?, inputOutcome? }], current, watching, following, handoff }`
   on connect and whenever the conversation's tabs, the agent's current tab or
@@ -5315,9 +5315,20 @@ terminal streams. The gateway requires exactly one supported integer `proto` que
 
 Frames are binary messages: a big-endian `u32` header length, a JSON header
 `{ tabId, width, height, seq }` (`width`/`height` are the viewport in CSS
-pixels) and the JPEG bytes. A frame is sent only when the watched page repaints,
-at most about every 100 ms; a slow client skips frames and then receives the
-newest. Switching tabs sends that tab's last frame at once.
+pixels), then two big-endian `u32` values `id` and `dropped`, then the JPEG bytes.
+These eight additive bytes hold a socket-wide frame ID wrapping at 2³² and the
+number of pending frames replaced since the previous sent frame or tab switch,
+saturated at 2³²−1. On receiving a valid frame message, the client sends the JSON
+text acknowledgement `{ "f": id }` (at most 16 UTF-8 bytes). A valid outstanding
+ID cumulatively acknowledges that frame and all earlier outstanding frames on
+the current tab; unknown and stale IDs do nothing. At most two frames are
+unacknowledged, with one newest pending frame retained. Switching tabs discards
+pending frames and old credit; IDs continue across switches. Closing discards all
+credit. The existing input `seq` acknowledgements are independent. Chromium's frame acknowledgements are paced at 33 ms
+while a handoff holds the watched tab and 100 ms otherwise. An acknowledgement
+allows a later frame only if the page repaints; it does not force a capture. A
+slow client skips frames and then receives the newest. Receipt acknowledgements bound unacknowledged network messages, not image decoding or painting: a slow decoder can still fall behind, and a corrupt JPEG can fail to paint after its receipt was acknowledged. Switching tabs sends that
+tab's last frame at once. After two seconds without a new frame for a live watched tab, the pane shows one accessible `No new browser frame` status while keeping the last frame visible. A static or quiet page may naturally send no frames; the notice does not mean an error. It clears on a new frame or when the tab closes.
 
 The client sends `BrowserViewControl`; anything else is ignored. `{ action:
 "select", tabId }` watches a tab of the same conversation, or `null` to follow

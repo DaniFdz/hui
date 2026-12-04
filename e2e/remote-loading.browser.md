@@ -225,6 +225,28 @@ one synthetic desktop run with responsive mobile follow-up, not a performance co
 exact UI-first-ready or total wire/WebSocket-byte measurement. No external inference was requested. The owned gateway
 and proxy processes were confirmed gone, both sockets closed and the Browser tab closed after capture.
 
+## Browser frame receipt during takeover
+
+An isolated headless Chrome 157 compared baseline `987c013` with the current
+`proto2` implementation through the slow-link proxy (300 ms RTT, 1.6 Mbit/s
+down, 800 kbit/s up). Each phase—before, during and after takeover—had three
+8-second windows. The runs were sequential, not randomized.
+
+| Receipt measurement | Baseline | `proto2` |
+| --- | ---: | ---: |
+| During takeover: frames received / s | 23.5 | 5.75 |
+| During takeover: median / p95 receipt age | 10,896 / 11,647 ms | 208 / 221 ms |
+| Last window: frames received / s | 23.75 | 5.88 |
+| Last window: median / p95 receipt age | 19,846 / 20,605 ms | 238 / 280 ms |
+| Frame payload rate | ~199–201 kB/s | ~47–50 kB/s |
+| Frame header | ~61–63 B | ~54–55 B |
+| Frames generated around handoff | ~10 | ~30 |
+
+The `proto2` run had two frames in flight and acknowledgements at 46–53 B/s.
+These are frame receipt measurements, not capture or paint latency. The proxy
+buffers as an intermediary, so this does not prove behavior over a real TCP
+link or on a phone; neither path should be described as bypassing the proxy.
+
 ## Limits
 
 The proxy models latency and one shared bandwidth budget over HTTP/1.1 to

@@ -10,7 +10,7 @@ import { fetchJson } from "./request.ts";
 
 const BROWSER_URL = "/__hui/browser";
 
-export type BrowserFrameHeader = { tabId: string; width: number; height: number; seq: number };
+export type BrowserFrameHeader = { tabId: string; width: number; height: number; seq: number; id: number; dropped: number };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -82,7 +82,7 @@ export function decodeBrowserFrame(data: ArrayBuffer | Uint8Array): { header: Br
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (bytes.length < 4) return undefined;
   const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
-  if (length === 0 || length > MAX_FRAME_HEADER || 4 + length >= bytes.length) return undefined;
+  if (length === 0 || length > MAX_FRAME_HEADER || 12 + length >= bytes.length) return undefined;
   let header: unknown;
   try {
     header = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + length)));
@@ -93,8 +93,8 @@ export function decodeBrowserFrame(data: ArrayBuffer | Uint8Array): { header: Br
   const size = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 16_384;
   if (!size(header["width"]) || !size(header["height"]) || typeof header["seq"] !== "number") return undefined;
   return {
-    header: { tabId: header["tabId"], width: header["width"] as number, height: header["height"] as number, seq: header["seq"] },
-    image: bytes.subarray(4 + length),
+    header: { tabId: header["tabId"], width: header["width"] as number, height: header["height"] as number, seq: header["seq"], id: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4 + length), dropped: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(8 + length) },
+    image: bytes.subarray(12 + length),
   };
 }
 
@@ -130,7 +130,7 @@ export async function importBrowserCookies(path: string): Promise<BrowserCookieI
 
 export class BrowserProtocolIncompatible extends Error {}
 
-const BROWSER_STREAM_PROTO = 1;
+const BROWSER_STREAM_PROTO = 2;
 
 export function browserProtocolSupported(result: unknown): boolean {
   return isRecord(result) && typeof result["protoMin"] === "number" && typeof result["protoMax"] === "number" && Number.isSafeInteger(result["protoMin"]) && Number.isSafeInteger(result["protoMax"]) && result["protoMin"] >= 1 && result["protoMin"] <= result["protoMax"] && BROWSER_STREAM_PROTO >= result["protoMin"] && BROWSER_STREAM_PROTO <= result["protoMax"];

@@ -33,10 +33,13 @@ class FakeSocket {
   send(data: string) { this.sent.push(data); }
   close() { this.closed = true; this.readyState = 3; }
   text(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
-  frame(tabId: string, bytes = [0xff, 0xd8, 0xff, 0xd9]) {
+  frame(tabId: string, bytes = [0xff, 0xd8, 0xff, 0xd9], id = 0, dropped = 0) {
     assert.equal(tabId, "t1");
     const header = Buffer.from('000000307b227461624964223a227431222c227769647468223a313238302c22686569676874223a3830302c22736571223a317d', "hex");
-    const frame = new Uint8Array([...header, ...bytes]);
+    const frame = new Uint8Array([...header, 0, 0, 0, 0, 0, 0, 0, 0, ...bytes]);
+    const view = new DataView(frame.buffer);
+    view.setUint32(header.length, id);
+    view.setUint32(header.length + 4, dropped);
     this.onmessage?.({ data: frame.buffer });
   }
 }
@@ -85,7 +88,8 @@ test("sequenced input returns credit only for its own admission acknowledgement"
 });
 
 test("a snapshot keeps one frame, disconnects and seeds later views of the conversation", async (t) => {
-  t.onTestFinished(forgetRecentBrowserFrames);
+  vi.stubGlobal("WebSocket", { OPEN: 1 });
+  t.onTestFinished(() => { forgetRecentBrowserFrames(); vi.unstubAllGlobals(); });
   const { controller, sockets, opened } = harness();
   controller.connect("alpha", "snapshot");
   assert.equal(controller.connection, "connecting");
@@ -97,6 +101,7 @@ test("a snapshot keeps one frame, disconnects and seeds later views of the conve
   assert.equal(controller.connection, "live");
   assert.equal(socket.closed, false, "a snapshot waits for its frame");
   socket.frame("t1");
+  assert.deepEqual(socket.sent, ['{"f":0}'], "a snapshot returns frame credit before closing");
   assert.equal(socket.closed, true);
   assert.equal(controller.connection, "idle");
   assert.equal(controller.mode, undefined);
@@ -150,6 +155,57 @@ test("a stream follows state, actions and frames, marks clicks and releases repl
   assert.ok(controller.frame, "disconnecting keeps the last frame");
   controller.hostDisconnected();
   assert.equal(controller.frame, undefined);
+});
+
+test("frame receipts coalesce across wrap, and pending acknowledgements die with the socket", async (t) => {
+  vi.stubGlobal("WebSocket", { OPEN: 1 });
+  t.onTestFinished(() => { vi.unstubAllGlobals(); forgetRecentBrowserFrames(); });
+  const { controller, sockets } = harness();
+  controller.connect("frames", "stream");
+  await settle();
+  const socket = sockets[0]!;
+  socket.text(state());
+  socket.frame("t1", undefined, 0xfffffffe);
+  socket.frame("t1", undefined, 0xffffffff);
+  assert.deepEqual(socket.sent, []);
+  await Promise.resolve();
+  assert.deepEqual(socket.sent, ['{"f":4294967295}']);
+  assert.ok(JSON.stringify({ f: 0xffffffff }).length <= 24);
+  socket.frame("t1", undefined, 0, 3);
+  await Promise.resolve();
+  assert.deepEqual(socket.sent, ['{"f":4294967295}', '{"f":0}']);
+  socket.frame("t1", undefined, 1);
+  controller.disconnect();
+  await Promise.resolve();
+  assert.deepEqual(socket.sent, ['{"f":4294967295}', '{"f":0}']);
+});
+
+test("a live capture reports a stall, clears on a frame and stops its timer on disconnect", async (t) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubGlobal("WebSocket", { OPEN: 1 });
+  t.onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals(); forgetRecentBrowserFrames(); });
+  const { controller, sockets } = harness();
+  controller.connect("stall", "stream");
+  await settle();
+  const socket = sockets[0]!;
+  socket.text(state());
+  vi.advanceTimersByTime(1_999);
+  assert.equal(controller.streamPaused, false);
+  socket.text(state());
+  vi.advanceTimersByTime(1);
+  assert.equal(controller.streamPaused, true);
+  socket.frame("t1");
+  assert.equal(controller.streamPaused, false);
+  vi.advanceTimersByTime(2_000);
+  assert.equal(controller.streamPaused, true);
+  socket.text(state({ running: false, watching: null }));
+  assert.equal(controller.streamPaused, false);
+  vi.advanceTimersByTime(2_000);
+  assert.equal(controller.streamPaused, false);
+  socket.text(state());
+  controller.disconnect();
+  vi.advanceTimersByTime(2_000);
+  assert.equal(controller.streamPaused, false);
 });
 
 test("a stream reconnects with backoff, gives up after repeated failures and restarts on connect", async (t) => {

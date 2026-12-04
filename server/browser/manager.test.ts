@@ -12,7 +12,7 @@ import { CdpConnection } from "./cdp.ts";
 import { WebSocket } from "ws";
 import type { BrowserSettings } from "../hui-settings.ts";
 import { resolveBrowserExecutable } from "./executable.ts";
-import { browserLaunchArguments, BrowserToolError, ManagedBrowser, normalizeBrowserUrl, type BrowserPendingImport, type BrowserViewFrame } from "./manager.ts";
+import { browserLaunchArguments, BrowserToolError, ManagedBrowser, normalizeBrowserUrl, ScreencastAcks, type BrowserPendingImport, type BrowserViewFrame } from "./manager.ts";
 import { BrowserStateFile } from "./mirror.ts";
 import { attachBrowserTransport, browserViewTicket } from "./transport.ts";
 import { EMPTY_BROWSER_STATE, type BrowserState, type StoredCookie } from "./state.ts";
@@ -31,6 +31,43 @@ const lease = (states: BrowserViewState[]) => {
 };
 
 const noBrowser = { platform: "linux" as const, env: { PATH: "/nowhere" }, home: "/home/nobody", isExecutable: async () => false, readdir: async () => [] as string[] };
+
+test("the browser manager imports in Node's strip-only TypeScript mode", () => {
+  execFileSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", `await import(${JSON.stringify(new URL("./manager.ts", import.meta.url).href)})`], { stdio: "pipe" });
+});
+
+test("screencast acknowledgements respect the current lease interval and coalesce input", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(0);
+    let interval = 100;
+    const sent: number[] = [];
+    const acks = new ScreencastAcks(() => interval, {
+      now: () => Date.now(), set: (callback, ms) => setTimeout(callback, ms), clear: (timer) => clearTimeout(timer),
+    });
+    const add = () => acks.add(() => sent.push(Date.now()));
+    add(); add(); add();
+    vi.advanceTimersByTime(20);
+    acks.refresh(); acks.refresh();
+    assert.deepEqual(sent, [0]);
+    interval = 33;
+    acks.refresh();
+    vi.advanceTimersByTime(12);
+    assert.deepEqual(sent, [0]);
+    vi.advanceTimersByTime(1);
+    assert.deepEqual(sent, [0, 33]);
+    interval = 100;
+    acks.refresh();
+    vi.advanceTimersByTime(99);
+    assert.deepEqual(sent, [0, 33]);
+    vi.advanceTimersByTime(1);
+    assert.deepEqual(sent, [0, 33, 133]);
+    add();
+    acks.dispose();
+    vi.advanceTimersByTime(100);
+    assert.deepEqual(sent, [0, 33, 133]);
+  } finally { vi.useRealTimers(); }
+});
 
 test("URLs are normalized for agents and dangerous schemes are refused", () => {
   assert.equal(normalizeBrowserUrl("example.com/docs"), "https://example.com/docs");
@@ -859,7 +896,7 @@ test("a disconnected stream releases only its own held pointer at its latest pos
   await browser.tool("alpha", { action: "open", url: origin }, { cwd: dir });
   const connect = async () => {
     const states: BrowserViewState[] = [];
-    const ws = new WebSocket(origin.replace("http:", "ws:") + browserViewTicket("alpha") + "&proto=1", { origin });
+    const ws = new WebSocket(origin.replace("http:", "ws:") + browserViewTicket("alpha") + "&proto=2", { origin });
     ws.on("message", (data, binary) => {
       if (!binary) {
         const message = JSON.parse(data.toString());

@@ -82,6 +82,10 @@ export const BrowserViewControl = Type.Union([
 ], { $id: "BrowserViewControl" });
 export type BrowserViewControl = Static<typeof BrowserViewControl>;
 
+/** A cumulative frame acknowledgement, scoped to this socket's current tab. */
+export const BrowserFrameAck = Type.Object({ f: Type.Integer({ minimum: 0, maximum: 0xffffffff }) }, { $id: "BrowserFrameAck", additionalProperties: false });
+export const BrowserStreamControl = Type.Union([BrowserViewControl, BrowserFrameAck], { $id: "BrowserStreamControl" });
+
 /** A stored site secret as any route may see it: never its value. */
 export const BrowserSecretView = Type.Object({ name: Type.String(), origin: Type.String(), createdAt: Type.String() }, { $id: "BrowserSecretView" });
 export type BrowserSecretView = Static<typeof BrowserSecretView>;
@@ -127,5 +131,5 @@ export const routeSchemas = [
   { method: "POST", path: "/__hui/browser/secrets/remove", request: BrowserSecretRemoval, response: BrowserSecrets },
   { method: "GET", path: "/__hui/browser/tabs/:tab/preview", response: BrowserPreview },
   { method: "POST", path: "/__hui/sessions/:id/browser/connect", response: BrowserViewConnection },
-  { method: "WS", path: "/__hui/browser-stream", request: BrowserViewControl, response: BrowserViewMessage, events: BrowserViewMessage },
+  { method: "WS", path: "/__hui/browser-stream", request: BrowserStreamControl, response: BrowserViewMessage, events: BrowserViewMessage },
 ];

@@ -10,6 +10,8 @@ export type BrowserError = { "error": string; };
 
 export type BrowserExecutableView = { "path": string; "name": string; "source": ("configured") | ("detected"); };
 
+export type BrowserFrameAck = { "f": number; };
+
 export type BrowserHandoff = { "tabId": string; "message": string; "since": string; "inputDeadline"?: string; "by": ("agent") | ("operator"); };
 
 export type BrowserPreview = { "image": string; };
@@ -25,6 +27,8 @@ export type BrowserSecrets = { "secrets": Array<BrowserSecretView>; };
 export type BrowserState = ("stopped") | ("starting") | ("running") | ("stopping");
 
 export type BrowserStatus = { "enabled": boolean; "headless": boolean; "executablePath": string; "executable": (BrowserExecutableView) | (null); "executableError": string; "state": BrowserState; "mode"?: ("headless") | ("windowed"); "version"?: string; "startedAt"?: string; "profileDir": string; "lastError": string; "tabs": Array<BrowserTabView>; };
+
+export type BrowserStreamControl = (BrowserViewControl) | (BrowserFrameAck);
 
 export type BrowserTabView = { "id": string; "ownerSessionId": string; "ownerTitle": string; "title": string; "url": string; };
 

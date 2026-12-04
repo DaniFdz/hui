@@ -3716,6 +3716,20 @@
         }
       }
     },
+    "BrowserFrameAck": {
+      "type": "object",
+      "required": [
+        "f"
+      ],
+      "properties": {
+        "f": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "additionalProperties": false
+    },
     "BrowserHandoff": {
       "type": "object",
       "required": [
@@ -3945,6 +3959,16 @@
           }
         }
       }
+    },
+    "BrowserStreamControl": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BrowserViewControl"
+        },
+        {
+          "$ref": "#/$defs/BrowserFrameAck"
+        }
+      ]
     },
     "BrowserTabView": {
       "type": "object",
@@ -15970,6 +15994,7 @@
       "BrowserCookieImportReport",
       "BrowserError",
       "BrowserExecutableView",
+      "BrowserFrameAck",
       "BrowserHandoff",
       "BrowserPreview",
       "BrowserSecretInput",
@@ -15978,6 +16003,7 @@
       "BrowserSecrets",
       "BrowserState",
       "BrowserStatus",
+      "BrowserStreamControl",
       "BrowserTabView",
       "BrowserViewAction",
       "BrowserViewClipboard",
@@ -16708,7 +16734,7 @@
       "method": "WS",
       "path": "/__hui/browser-stream",
       "request": {
-        "$ref": "#/$defs/BrowserViewControl"
+        "$ref": "#/$defs/BrowserStreamControl"
       },
       "response": {
         "$ref": "#/$defs/BrowserViewMessage"
