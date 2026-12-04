@@ -359,7 +359,7 @@ const cases: UseCase[] = [
     surfaces: ["route:GET /__hui/bots/events"],
     journeys: ["bots", "bot-faces"],
     web: "required",
-    phone: "backlog",
+    phone: "required",
   },
   {
     id: "BOT-037",

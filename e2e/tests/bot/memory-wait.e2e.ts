@@ -35,9 +35,13 @@ test("a bot answers while its memory is still summarizing, says so in the pane a
   await expect(screen.getByLabel(/^Agent activity: Summarizing memory…(?: \d+ of \d+ summaries)?$/u)).toBeVisible();
   await expect(screen.getByLabel("Session status: Summarizing memory…")).toBeVisible();
   expect((await memory()).status.waiting).toBe(true);
-  // The roster row reads the same memory status.
+  // The roster row reads the same memory status; a phone draws that roster in its navigation drawer, so the check
+  // walks back to the chat afterwards.
+  const row = screen.getByLabel("Summarizer, summarizing memory");
   await roster(screen, hui);
-  await expect(screen.getByLabel("Summarizer, summarizing memory")).toBeVisible();
+  await expect(row).toBeVisible();
+  await row.tap();
+  await expect(transcript.getByText(/Replay prefix/u)).toBeVisible();
 
   // Releasing the held summary lets the memory catch up and the held reply finish.
   await hui.provider.release();

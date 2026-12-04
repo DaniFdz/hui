@@ -157,9 +157,11 @@ of a run wins): the view's parts, and the block's bytes when part of it was raw.
 Every later request of the run, a retry and a request Durable resends after a
 crash or restart carry those same bytes, even when the memory has summarized or
 merged lines meanwhile or merges them differently after a restart (a smaller view
-budget, say). Node texts never change once built, so a frozen list of parts always
-renders the same bytes. A block frozen while it held raw lines is no turn's cache
-prefix: it carries no cache mark, and no later request looks for a mark in it.
+budget, say); a partial block past the reader's 1 MiB limit is the one exception,
+not persisted at all, and that run re-freezes on a replay. Node texts never change
+once built, so a frozen list of parts always renders the same bytes. A block frozen
+while it held raw lines is no turn's cache prefix: it carries no cache mark, and no
+later request looks for a mark in it.
 
 **Prompt and tools.** The `optchat` prompt section is the spec's MASTER and
 VIEW_DOC for the document's name: no date and no state, so it is byte-identical
