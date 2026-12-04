@@ -84,6 +84,7 @@ import { chatFaceState, hasRunningTool, type BotFaceState } from "../lib/bots/fa
 import { renderCallButton } from "./bot-voice.ts";
 import { renderCallCard } from "./chat-call.ts";
 import { botLook, previewLine, type BotView } from "../lib/bots/bots.ts";
+import { botActivity } from "../lib/bots/roster.ts";
 import { navigationPath } from "../lib/navigation.ts";
 import { slashCommandQuery, type CommandQuery } from "../lib/composer/slash-commands.ts";
 import { renderSlashMenu, SLASH_MENU_ID, type SlashMenuProps } from "./slash-menu.ts";
@@ -2675,9 +2676,11 @@ function botFaceState(props: HomeProps): BotFaceState {
   });
 }
 
-/** A bot's chat names the bot, its role, the worker it runs on and whether it is summarizing memory. */
+/** A bot's chat names the bot, its role, the worker it runs on and, last, whether it is summarizing memory. */
 function renderBotIdentity(bot: HomeBot, session: SessionView, face: BotFaceState) {
-  const status = bot.bot.memory?.waiting ? "Summarizing memory…" : sessionStatusLabel(session);
+  // The roster's precedence: a question or a failure outranks the memory, which outranks the ordinary status.
+  const activity = botActivity({ status: session.status, memory: bot.bot.memory, unread: false });
+  const status = activity === "summarizing" ? "Summarizing memory…" : sessionStatusLabel(session);
   const worker = bot.bot.worker;
   return html`<div class="transcript__identity chat-pane__crumbs bot-chat-identity">
     ${renderBotAvatar(bot.bot, "md", { state: face })}

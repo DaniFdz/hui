@@ -77,9 +77,9 @@ export type OptChatStatus = {
 
 const isIndex = (value: number) => Number.isSafeInteger(value) && value >= 0;
 
-/** One line in place of the raw lines a partial view left out, naming how to read them. */
-const leftOut = (count: number): string =>
-  `[${count} earlier message${count === 1 ? "" : "s"} not summarized yet and left out to fit the memory budget; zoom(id, 1) reads ${count === 1 ? "it" : "each one"} whole.]`;
+/** One line in place of the raw lines a partial view left out, naming the first of them and how to read them. */
+const leftOut = (count: number, id: number): string =>
+  `[${count} earlier message${count === 1 ? "" : "s"} not summarized yet and left out to fit the memory budget; zoom(${id}, 1) reads ${count === 1 ? "it" : "each one"} whole.]`;
 
 /** What `open` read: the log, the tree's nodes, `view.json` or why it cannot be used, and the usage kept beside them. */
 type OpenedContents = {
@@ -275,24 +275,27 @@ export class OptChatMemory {
   /**
    * The block for the messages before `before` when not all of them are summarized yet: a built part's summary, and an
    * unbuilt message's own log line, which `zoom` and `date` open. Raw lines are kept newest first within `budget` bytes;
-   * the oldest ones left out are named by one marker that says how to read them.
+   * the oldest ones left out are named by one marker, which gives the id of the first of them.
    */
-  partial(before: number, budget = OPTCHAT_DEFAULTS.view): { readonly text: string; readonly raw: number; readonly dropped: number } {
+  partial(before: number, budget = this.#view.limits.high): { readonly text: string; readonly raw: number; readonly dropped: number } {
     const lines = this.#view.parts(before).map((part) => {
       const text = this.tree.text(part[0], part[1]);
-      if (text !== undefined) return { line: `${label(part)}|${flatten(text)}`, raw: false };
+      if (text !== undefined) return { line: `${label(part)}|${flatten(text)}`, raw: false, id: part[1] };
       const message = this.#log[part[1]]!;
-      return { line: `${label(part)}|${flatten(`${message.kind}: ${capText(message.text, this.#node)}`)}`, raw: true };
+      return { line: `${label(part)}|${flatten(`${message.kind}: ${capText(message.text, this.#node)}`)}`, raw: true, id: part[1] };
     });
     // A block is `<chat>`, one line per part and `</chat>`: each line holds its bytes plus its newline, and 14 more.
     const summaries = lines.filter((line) => !line.raw);
     const raws = lines.filter((line) => line.raw);
+    // The dropped lines are always the oldest, so one marker names the first of them.
+    const oldest = raws[0]?.id ?? 0;
     const fixed = summaries.reduce((total, line) => total + bytes(line.line) + 1, 14);
     let kept = 0;
     let keptBytes = 0;
     for (let k = raws.length - 1; k >= 0; k--) {
       const line = raws[k]!;
-      const marker = k > 0 ? bytes(leftOut(k)) + 1 : 0;
+      // The marker stays in the budget either way: if this line does not fit, every raw line before it goes out behind it.
+      const marker = bytes(leftOut(k + 1, oldest)) + 1;
       if (fixed + keptBytes + bytes(line.line) + 1 + marker > budget) break;
       keptBytes += bytes(line.line) + 1;
       kept++;
@@ -303,7 +306,7 @@ export class OptChatMemory {
     for (const { line, raw } of lines) {
       if (!raw) { out.push(line); continue; }
       seen++;
-      if (seen === 1 && dropped > 0) out.push(leftOut(dropped));
+      if (seen === 1 && dropped > 0) out.push(leftOut(dropped, oldest));
       if (seen > dropped) out.push(line);
     }
     return { text: `<chat>\n${out.join("\n")}\n</chat>`, raw: kept, dropped };

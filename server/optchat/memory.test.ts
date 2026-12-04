@@ -5,7 +5,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "vitest";
-import type { Summarize } from "./compactor.ts";
+import type { Summarize, Timers } from "./compactor.ts";
 import { OptChatMemory, type OptChatOptions } from "./memory.ts";
 import { Store } from "./store.ts";
 import { localDateTime } from "./text.ts";
@@ -294,7 +294,7 @@ test("a partial block keeps the newest raw lines within its budget and names the
   assert.deepEqual([lines[0], lines.at(-1)], ["<chat>", "</chat>"]);
   const markers = lines.filter((line) => /not summarized yet and left out/u.test(line));
   assert.equal(markers.length, 1, "one marker for the drop");
-  assert.match(markers[0]!, /^\[\d+ earlier messages not summarized yet and left out to fit the memory budget; zoom\(id, 1\) reads each one whole\.\]$/u);
+  assert.match(markers[0]!, /^\[\d+ earlier messages not summarized yet and left out to fit the memory budget; zoom\(0, 1\) reads each one whole\.\]$/u);
   assert(markers[0]!.startsWith(`[${bounded.dropped} earlier messages`), markers[0]!);
   assert.equal(lines.indexOf(markers[0]!), 1, "the marker stands where the first line left out was");
   const kept = lines.slice(2, -1).map((line) => Number(/^(\d+)\+/u.exec(line)![1]));
@@ -318,6 +318,31 @@ test("status says the compactor is building now, and nothing while it is idle", 
   assert.equal(memory.status().waiting, true, "the next message builds too");
   await memory.close();
   await assert.rejects(() => memory.append("user", "after close"), /closed/u);
+});
+
+test("status says a retried node is building again", { timeout: 10_000 }, async (t) => {
+  const timers: (() => void)[] = [];
+  const fake: Timers = { set: (callback) => { timers.push(callback); return callback; }, clear: (handle) => { timers.splice(timers.indexOf(handle as () => void), 1); } };
+  let release!: (text: string) => void;
+  let calls = 0;
+  const memory = await open(t, await directory(t), {
+    timers: fake, retryMs: 60_000, node: 16,
+    summarize: () => {
+      calls++;
+      return calls === 1 ? Promise.reject(new Error("provider down")) : new Promise((resolve) => { release = resolve; });
+    },
+  });
+  await memory.append("user", "far too long for sixteen bytes");
+  await until(memory, () => memory.status().failing !== undefined);
+  assert.equal(memory.status().waiting, undefined, "nothing builds while it cools down");
+  const changes: (true | undefined)[] = [];
+  memory.onChange(() => changes.push(memory.status().waiting));
+  timers.shift()!();
+  assert.equal(memory.status().waiting, true, "the retry builds again");
+  assert.deepEqual(changes, [true], "and the status it changes is announced");
+  release("short");
+  await until(memory, () => memory.status().failing === undefined);
+  await memory.close();
 });
 
 test("the browse page shows the view, every message and each level, escaped", { timeout: 10_000 }, async (t) => {

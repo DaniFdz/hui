@@ -254,10 +254,12 @@ export class Compactor {
         this.#frontier[l] = Math.min(this.#frontier[l] ?? i, i);
         this.#rewindBlocked();
         this.#pump(l === 0);
+        this.#host.changed();
       }, delay);
       this.#retries.set(id, retry);
-      this.#host.changed();
       this.pump();
+      // After the pump: a job it starts is building, and `waiting` says so.
+      this.#host.changed();
     });
   }
 

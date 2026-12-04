@@ -370,7 +370,7 @@ function marking(block: string, lines: number, previous: string | undefined): Ma
 /** The view a run's requests carry: frozen at its first request, so a crash rerun sends the same bytes. `text` is the
  * block of a view frozen before every line before the run's input was a summary. */
 type Frozen = { readonly run: number; readonly entry: number; readonly t0: number; readonly parts: readonly (readonly [number, number])[]; readonly text?: string };
-/** A frozen block past this many characters is not one HUI wrote. */
+/** A frozen block past this many bytes is not one HUI wrote. */
 const FROZEN_TEXT_LIMIT = 1_048_576;
 const isFrozen = (value: unknown): value is Frozen => isRecord(value) && typeof value["run"] === "number" && typeof value["entry"] === "number"
   && typeof value["t0"] === "number" && Array.isArray(value["parts"])
@@ -953,7 +953,10 @@ export class OptChatManager {
     const parts = handle.memory.parts(t0).map(([l, i]) => [l, i] as const);
     if (handle.memory.settled(t0)) return handle.runs.freeze({ run, entry, t0, parts });
     const partial = handle.memory.partial(t0);
-    this.#report("optchat_view_partial", `OptChat froze a partial view for a run of conversation ${handle.id}: ${partial.raw} lines went as the log, ${partial.dropped} were left out of the memory budget`);
+    recordDiagnosticEvent({
+      area: "runtime", level: "info", action: "optchat_view_partial",
+      summary: `OptChat froze a partial view for a run of conversation ${handle.id}: ${partial.raw} line${partial.raw === 1 ? "" : "s"} went as the log, ${partial.dropped} left out of the memory budget`,
+    });
     // Past the reader's limit this run goes unfrozen: a record it would reject loses the view on a crash replay, and
     // the bare parts would render placeholders no request may carry. A replay simply freezes again.
     if (bytes(partial.text) > FROZEN_TEXT_LIMIT) return { run, entry, t0, parts, text: partial.text };

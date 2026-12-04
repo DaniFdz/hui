@@ -354,7 +354,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-036",
     title: "See a bot summarize its memory",
-    behaviour: "A turn sent while the bot's memory still has lines to summarize answers at once: while the summary is building, the live line under the transcript and the chat header say \"Summarizing memory…\", with how many of how many summaries are built once one is done, and the roster row and the face say it too. Once the summary is built it appears in the memory page, and a later turn reads it. While summaries keep failing the live line says \"Memory summaries retrying:\" and names the reason, and the roster row shows a warning with it.",
+    behaviour: "A turn sent while the bot's memory still has lines to summarize answers at once: while the summary is building, the live line under the transcript, the chat header and the roster row say \"Summarizing memory…\", with how many of how many summaries are built once one is done. Once the summary is built it appears in the memory page, and a later turn reads it.",
     spec: ["SPEC.md#bots", "SPEC.md#bots-have-animated-faces-2026-10-06"],
     surfaces: ["route:GET /__hui/bots/events"],
     journeys: ["bots", "bot-faces"],

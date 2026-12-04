@@ -148,9 +148,10 @@ summary's size, which `zoom(id, 1)` and `date(id)` still open. No request carrie
 compactor builds meanwhile is in the next turn's view, not this one's.
 
 The raw lines a view carries are bounded by the view's own budget (128,000
-bytes): the newest raw lines that fit are kept, the oldest are left out behind
-one line that says how many and how to read them (`zoom(id, 1)`), and an
-`optchat_view_partial` diagnostic records both counts for the operator. What the
+bytes): the newest raw lines that fit are kept, and the oldest are left out
+behind one line that says how many and gives the id of the first of them, which
+`zoom(158, 1)` opens whole. An `optchat_view_partial` diagnostic records both
+counts for the operator. What the
 request carries is written to `runs.jsonl` before it is sent (fsync, first record
 of a run wins): the view's parts, and the block's bytes when part of it was raw.
 Every later request of the run, a retry and a request Durable resends after a

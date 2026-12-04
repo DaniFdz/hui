@@ -2,6 +2,7 @@
  * pane's live line and the header say the memory is summarizing, and the summary catches up afterwards (BOT-036). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
+import { roster } from "./bot-panel.ts";
 
 /** Over one summary line (512 bytes), so the compactor must summarize it; the fixture holds that reply until release. */
 const long = `OPT_NOTES Notes for later, keep them word for word: ${"the blue door opens at nine and the archive closes at five; ".repeat(10)}E2E_HOLD_MEMORY`;
@@ -34,6 +35,9 @@ test("a bot answers while its memory is still summarizing, says so in the pane a
   await expect(screen.getByLabel(/^Agent activity: Summarizing memory…(?: \d+ of \d+ summaries)?$/u)).toBeVisible();
   await expect(screen.getByLabel("Session status: Summarizing memory…")).toBeVisible();
   expect((await memory()).status.waiting).toBe(true);
+  // The roster row reads the same memory status.
+  await roster(screen, hui);
+  await expect(screen.getByLabel("Summarizer, summarizing memory")).toBeVisible();
 
   // Releasing the held summary lets the memory catch up and the held reply finish.
   await hui.provider.release();

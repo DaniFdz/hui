@@ -581,8 +581,8 @@ test("a run frozen while a line waits for its summary carries that line as logge
   assert.equal(breakpoints(request!), 3, "the tools, the system prompt and the request end: nothing for the view");
   const events = (await readObservability([])).activity.filter((event) => event.action === "optchat_view_partial");
   assert.equal(events.length, before + 1, "one diagnostic per partial freeze");
-  assert.match(events[0]!.summary, /1 lines went as the log, 0 were left out of the memory budget/u);
-  assert(events[0]!.area === "runtime" && events[0]!.level === "warning", JSON.stringify(events[0]));
+  assert.match(events[0]!.summary, /1 line went as the log, 0 left out of the memory budget/u);
+  assert(events[0]!.area === "runtime" && events[0]!.level === "info", JSON.stringify(events[0]));
   const records = (await readFile(join(f.store, "optchat", String(id), "runs.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { text?: string });
   assert.deepEqual(records.filter((record) => record.text !== undefined).map((record) => record.text), [view], "the record holds the bytes it sent");
   await f.control("/control/release-replay", "POST");
@@ -603,7 +603,7 @@ test("a compactor that fails every attempt leaves the turn free, and its failure
   assert.doesNotMatch(viewOf(request!).view, /not summarized yet/u);
   const events = (await readObservability([])).activity.filter((event) => event.action === "optchat_view_partial");
   assert.equal(events.length, before + 1);
-  assert.match(events[0]!.summary, /1 lines went as the log, 0 were left out of the memory budget/u);
+  assert.match(events[0]!.summary, /1 line went as the log, 0 left out of the memory budget/u);
   assert.equal((await host.optchat.status(id))?.failing?.node, "0+1", "it keeps retrying the line that failed");
 });
 
