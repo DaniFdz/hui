@@ -12,7 +12,7 @@ function harness() {
   const pane = new BrowserPane();
   const internal = pane as unknown as {
     browser: { view: unknown; frame: unknown; connection: string; send: (value: unknown) => void; connect: (session: string, mode: "stream") => void; disconnect: () => void };
-    down: (event: PointerEvent) => void; move: (event: PointerEvent) => void; up: (event: PointerEvent) => void;
+    down: (event: PointerEvent) => void; move: (event: PointerEvent) => void; up: (event: PointerEvent) => void; contextMenu: (event: MouseEvent) => void; key: (event: KeyboardEvent) => void;
     willUpdate: (changed: Map<string, unknown>) => void;
     resetInput: (release?: boolean) => void;
   };
@@ -432,15 +432,104 @@ test("socket state transitions and stream loss synchronously discard gestures be
   }
 });
 
-test("holding a mouse button does not generate a long-press context click", () => {
+test("stationary mouse and pen long presses send only one context click", () => {
   vi.useFakeTimers();
   const { pane, internal, sent, event } = harness();
-  for (const [button, name] of [[0, "left"], [2, "right"]] as const) {
-    const mouse = (type: string) => ({ ...event(type, 1, 10, 10), pointerType: "mouse", button }) as PointerEvent;
-    internal.down(mouse("pointerdown"));
-    vi.advanceTimersByTime(900);
-    internal.up(mouse("pointerup"));
-    assert.deepEqual(sent.splice(0).map((s) => [s.kind, s.button]), [["down", name], ["up", name]]);
+  for (const pointerType of ["mouse", "pen"]) {
+    const pointer = (type: string) => ({ ...event(type, 1, 10, 10), pointerType }) as PointerEvent;
+    internal.down(pointer("pointerdown"));
+    vi.advanceTimersByTime(450);
+    internal.contextMenu(pointer("contextmenu"));
+    internal.up(pointer("pointerup"));
+    internal.contextMenu(pointer("contextmenu"));
+    assert.deepEqual(sent.splice(0).map((s) => [s.kind, s.button, s.since, s.by]), [
+      ["down", "right", "one", "agent"], ["up", "right", "one", "agent"],
+    ]);
+  }
+  const right = (type: string) => ({ ...event(type, 1, 10, 10), pointerType: "mouse", button: 2 }) as PointerEvent;
+  internal.down(right("pointerdown"));
+  internal.contextMenu(right("contextmenu"));
+  vi.advanceTimersByTime(900);
+  internal.up(right("pointerup"));
+  internal.contextMenu(right("contextmenu"));
+  assert.deepEqual(sent.map((s) => [s.kind, s.button]), [["down", "right"], ["up", "right"]]);
+  pane.disconnectedCallback();
+});
+
+test("a key during a touch long press does not turn its lift or movement into a primary press", () => {
+  vi.useFakeTimers();
+  const { pane, internal, sent, event } = harness();
+  internal.down(event("pointerdown", 1, 10, 10));
+  vi.advanceTimersByTime(450);
+  internal.key({ key: "a", preventDefault() {} } as KeyboardEvent);
+  internal.move(event("pointermove", 1, 20, 10));
+  internal.up(event("pointerup", 1, 20, 10));
+  assert.deepEqual(sent.map((s) => [s.action, s.kind, s.button]), [
+    ["pointer", "down", "right"], ["pointer", "up", "right"], ["key", undefined, undefined],
+  ]);
+  pane.disconnectedCallback();
+});
+
+test("hover resumes after a long press and an unpaired context menu is forwarded", () => {
+  vi.useFakeTimers();
+  const frames = new Map<number, FrameRequestCallback>();
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { frames.set(1, cb); return 1; });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+  const { pane, internal, sent, event } = harness();
+  const pointer = (type: string) => ({ ...event(type, 1, 10, 10), pointerType: "mouse", buttons: type === "pointerdown" ? 1 : 0 }) as PointerEvent;
+  internal.down(pointer("pointerdown"));
+  vi.advanceTimersByTime(450);
+  internal.up(pointer("pointerup"));
+  internal.move(pointer("pointermove"));
+  for (const cb of frames.values()) cb(0);
+  assert.deepEqual(sent.map((s) => s.kind), ["down", "up", "move"]);
+  // A fresh gesture clears long-press suppression; an unpaired menu is not a physical right click.
+  internal.down(pointer("pointerdown"));
+  internal.up(pointer("pointercancel"));
+  internal.contextMenu({ ...pointer("contextmenu"), button: 2 } as MouseEvent);
+  assert.deepEqual(sent.map((s) => [s.kind, s.button]), [["down", "right"], ["up", "right"], ["move", "left"], ["down", "right"], ["up", "right"]]);
+  pane.disconnectedCallback();
+});
+
+test("a held primary releases under backpressure without admitting a partial context click", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  const { pane, internal, sent, event } = harness();
+  const pointer = (type: string) => ({ ...event(type, 1, 10, 10), pointerType: "mouse" }) as PointerEvent;
+  internal.down(pointer("pointerdown"));
+  internal.move({ ...pointer("pointermove"), clientX: 16 } as PointerEvent);
+  (internal as unknown as { inputPaused: boolean }).inputPaused = true;
+  vi.advanceTimersByTime(450);
+  internal.up(pointer("pointerup"));
+  assert.deepEqual(sent.map((s) => [s.kind, s.button]), [["down", "left"]]);
+  pane.disconnectedCallback();
+  assert.deepEqual(sent.map((s) => [s.kind, s.button]), [["down", "left"], ["up", "left"]]);
+});
+
+test("mouse and pen taps preserve click counts, drags start at the original point, and cancels do not invent clicks", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  const { pane, internal, sent, event } = harness();
+  for (const pointerType of ["mouse", "pen"]) {
+    const pointer = (type: string, x = 10, detail = 1) => ({ ...event(type, 1, x, 10), pointerType, detail }) as PointerEvent;
+    for (const detail of [1, 2, 3]) {
+      internal.down(pointer("pointerdown", 10, detail));
+      assert.equal(sent.length, 0);
+      internal.up(pointer("pointerup", 10, detail));
+      assert.deepEqual(sent.splice(0).map((s) => [s.kind, s.clickCount]), [["down", detail], ["up", detail]]);
+    }
+    internal.down(pointer("pointerdown"));
+    internal.move(pointer("pointermove", 11));
+    assert.equal(sent.length, 0);
+    internal.move(pointer("pointermove", 16));
+    internal.up(pointer("pointerup", 16));
+    assert.deepEqual(sent.splice(0).map((s) => [s.kind, s.x]), [["down", 20], ["move", 32], ["up", 32]]);
+    internal.down(pointer("pointerdown"));
+    internal.up(pointer("pointercancel"));
+    vi.advanceTimersByTime(450);
+    assert.deepEqual(sent, []);
   }
   pane.disconnectedCallback();
 });

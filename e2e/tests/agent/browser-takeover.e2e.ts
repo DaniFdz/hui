@@ -56,6 +56,23 @@ test("the operator takes the agent's browser and drives the page as a device scr
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible({ timeout: 120_000 });
 });
 
+test("a stationary mouse and pen hold open the link's menu without activating it", { tags: ["AGENT-076"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const { pane, frame } = await taken(screen, hui, "E2E_BROWSER_TAKEOVER_SCROLL");
+  const picker = hui.picker(pane, { prefix: "Browser tab: " });
+  await expect(picker).toHaveAttribute("aria-label", /scroll 0 clicks 0 selected 0 menus 0/u);
+
+  // The fixture's link is fixed at the centre of the remote page, directly under the centre of the frame.
+  for (const [pointer, count] of [["mouse", 1], ["pen", 2]] as const) {
+    const hold = await hui.pointerHold(frame, pointer);
+    await expect(picker).toHaveAttribute("aria-label", new RegExp(`scroll 0 clicks 0 selected 0 menus ${count}$`, "u"));
+    await hold.release();
+    // This key is processed after the release, so its title proves no delayed link click occurred.
+    await hui.keyboard.down("a");
+    await hui.keyboard.up("a");
+    await expect(picker).toHaveAttribute("aria-label", new RegExp(`ack scroll 0 clicks 0 selected 0 menus ${count}$`, "u"));
+  }
+});
+
 test("two fingers scroll over a link without clicking it and one finger still selects text", { tags: ["AGENT-078"], platforms: ["web"] }, async ({ screen, hui }) => {
   const { pane, frame } = await taken(screen, hui, "E2E_BROWSER_TAKEOVER_SCROLL");
   const picker = hui.picker(pane, { prefix: "Browser tab: " });

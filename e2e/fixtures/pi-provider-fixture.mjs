@@ -187,7 +187,7 @@ const HANDOFF_FIXTURE_PAGE = `<!doctype html>
 
 /** A scrollable takeover page: title markers expose what the remote page actually received. */
 const SCROLL_TAKEOVER_FIXTURE_PAGE = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>scroll 0 clicks 0 selected 0</title>
+<html lang="en"><head><meta charset="utf-8"><title>scroll 0 clicks 0 selected 0 menus 0</title>
 <style>
   body { margin: 0; height: 4000px; font: 24px system-ui; }
   #link, #selectable { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); white-space: nowrap; }
@@ -197,15 +197,19 @@ const SCROLL_TAKEOVER_FIXTURE_PAGE = `<!doctype html>
 <p id="selectable">Select this fixture text with one finger</p>
 <script>
   let clicks = 0;
+  let menus = 0;
   const link = document.getElementById("link");
   const selectable = document.getElementById("selectable");
-  function report() {
-    document.title = "scroll " + Math.round(scrollY) + " clicks " + clicks + " selected " + String(getSelection()).length;
+  function report(ack = false) {
+    document.title = (ack ? "ack " : "") + "scroll " + Math.round(scrollY) + " clicks " + clicks + " selected " + String(getSelection()).length + " menus " + menus;
     location.hash = document.title.replace(/ /g, "-");
   }
   link.addEventListener("click", event => { event.preventDefault(); clicks++; report(); });
+  link.addEventListener("contextmenu", event => { event.preventDefault(); menus++; report(); });
+  // The key is an ordered marker after the operator releases the pointer; its report exposes any late click.
+  addEventListener("keydown", event => { if (event.key === "a") report(true); });
   addEventListener("scroll", () => { if (scrollY > 0) { link.style.visibility = "hidden"; selectable.style.visibility = "visible"; } report(); });
-  document.addEventListener("selectionchange", report);
+  document.addEventListener("selectionchange", () => report());
 </script></body></html>`;
 
 /** For a takeover check: a link at the top, a Name field at 40% and a Password field at 60% of the 1280x800

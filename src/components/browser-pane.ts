@@ -60,6 +60,8 @@ export class BrowserPane extends HuiElement {
   /** A held press that became a long press: the page gets one context click, not two. */
   private longPress: ReturnType<typeof setTimeout> | undefined;
   private longPressed = false;
+  private secondaryGesture = false;
+  private pendingPrimary: { pointerId: number; at: { clientX: number; clientY: number }; detail: number } | undefined;
   private clock: ReturnType<typeof setInterval> | undefined;
   private resizeObserver: ResizeObserver | undefined;
 
@@ -139,6 +141,8 @@ export class BrowserPane extends HuiElement {
     this.highFrames = 0;
     this.continuing = false;
     this.longPressed = false;
+    this.secondaryGesture = false;
+    this.pendingPrimary = undefined;
   }
 
   private select(tabId: string | null) {
@@ -255,16 +259,25 @@ export class BrowserPane extends HuiElement {
 
   private contextMenu(event: MouseEvent) {
     event.preventDefault();
-    if (this.longPressed) return;
+    // A physical secondary button already has its own forwarded down/up pair.
+    if (this.longPressed || (event.button === 2 && this.secondaryGesture)) return;
     this.contextAt(event, event.currentTarget as HTMLElement);
   }
 
   /** Moves arrive faster than a phone link wants to carry them: one per frame. */
   private move(event: PointerEvent) {
     if (event.pointerType === "touch") { this.touchMove(event); return; }
-    if (this.longPress) { clearTimeout(this.longPress); this.longPress = undefined; }
     const element = event.currentTarget as HTMLElement;
     const at = { clientX: event.clientX, clientY: event.clientY };
+    if (this.longPressed && (event.buttons & 1)) return;
+    if (this.pendingPrimary) {
+      if (event.pointerId !== this.pendingPrimary.pointerId || !touchMoved(this.pendingPrimary.at, at)) return;
+      if (this.longPress) { clearTimeout(this.longPress); this.longPress = undefined; }
+      const pending = this.pendingPrimary;
+      this.pendingPrimary = undefined;
+      this.pressedButton = "left";
+      this.pointer(pending.at, "down", element, "left", pending.detail);
+    }
     const button = this.pressedButton ?? "left";
     this.pendingMove = () => this.pointer(at, "move", element, button);
     if (this.moveFrame !== undefined) return;
@@ -444,6 +457,8 @@ export class BrowserPane extends HuiElement {
     if (!handoff) return;
     const key = operatorKey(event);
     if (!key) return;
+    this.secondaryGesture = false;
+    if (!this.touches.size) this.longPressed = false;
     if (event.ctrlKey || event.metaKey) {
       const chord = event.key.toLowerCase();
       // The browser's own paste event is what the page answers.
@@ -489,9 +504,22 @@ export class BrowserPane extends HuiElement {
       return;
     }
     const button = event.button === 2 ? "right" : "left";
-    this.pressedButton = button;
+    this.secondaryGesture = button === "right";
     this.longPressed = false;
-    this.pointer(event, "down", element, button, event.detail);
+    if (button === "right") {
+      this.pressedButton = button;
+      this.pointer(event, "down", element, button, event.detail);
+      return;
+    }
+    const at = { clientX: event.clientX, clientY: event.clientY };
+    this.pendingPrimary = { pointerId: event.pointerId, at, detail: event.detail };
+    this.longPress = setTimeout(() => {
+      this.longPress = undefined;
+      if (!this.pendingPrimary || !this.inputValid() || this.continuing) return;
+      this.pendingPrimary = undefined;
+      this.longPressed = true;
+      this.contextAt(at, element);
+    }, 450);
   }
 
   private up(event: PointerEvent) {
@@ -522,12 +550,17 @@ export class BrowserPane extends HuiElement {
     if (this.moveFrame !== undefined) cancelAnimationFrame(this.moveFrame);
     this.moveFrame = undefined;
     const move = this.pendingMove; this.pendingMove = undefined; move?.();
-    // A cancel reports -1; the press still names the button the page holds.
-    const button = this.pressedButton ?? (event.button === 2 ? "right" : "left");
-    this.pressedButton = undefined;
     if (this.longPress) { clearTimeout(this.longPress); this.longPress = undefined; }
-    this.longPressed = false;
-    this.pointer(event, "up", element, button, event.detail);
+    const pending = this.pendingPrimary;
+    this.pendingPrimary = undefined;
+    if (pending && pending.pointerId === event.pointerId && event.type !== "pointercancel") {
+      this.pointer(pending.at, "down", element, "left", pending.detail);
+      this.pointer(event, "up", element, "left", event.detail);
+    } else if (this.pressedButton) {
+      // A delivered press must be released even on cancel; the page may interpret that release as a click.
+      this.pointer(event, "up", element, this.pressedButton, event.detail);
+    }
+    this.pressedButton = undefined;
   }
 
   override render() {

@@ -286,6 +286,8 @@ export type Hui = {
   dragWithin(target: Locator, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void>;
   /** Drags the pointer from a target's centre by a pixel offset, holding it there for `whileOver` before letting go. */
   dragBy(target: Locator, offset: { dx: number; dy: number }, whileOver: () => Promise<void>): Promise<void>;
+  /** Hold at the centre with a mouse or synthetic pen, until the caller releases it. */
+  pointerHold(target: Locator, pointerType: "mouse" | "pen"): Promise<{ release(): Promise<void> }>;
   touchTap(target: Locator): Promise<void>;
   /** A real touch gesture on a target: a tap, or a drag of `drag` pixels down the screen. */
   touch(target: Locator, gesture?: { drag?: number }): Promise<void>;
@@ -1170,6 +1172,25 @@ function huiTest(offline: boolean) {
         await browser().mouse.move(from.x + dx, from.y + dy);
         await whileOver();
         await browser().mouse.up();
+      },
+      pointerHold: async (target, pointerType) => {
+        const box = await target.boundingBox();
+        if (!box) throw new Error("pointerHold: the target is not on screen");
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        if (pointerType === "mouse") {
+          await browser().mouse.move(point.x, point.y);
+          await browser().mouse.down();
+          return { release: async () => { await browser().mouse.up(); } };
+        }
+        const pen = ({ x, y, type }: { x: number; y: number; type: "pointerdown" | "pointerup" }) => {
+          const element = document.elementFromPoint(x, y);
+          if (!element) throw new Error("pointerHold: nothing is at the point");
+          element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true,
+            pointerId: 7, pointerType: "pen", isPrimary: true, button: 0, buttons: type === "pointerdown" ? 1 : 0, clientX: x, clientY: y }));
+          return null;
+        };
+        await browser().evaluate(pen, { ...point, type: "pointerdown" });
+        return { release: async () => { await browser().evaluate(pen, { ...point, type: "pointerup" }); } };
       },
       touchTap: async (target) => {
         await target.scrollIntoView();
