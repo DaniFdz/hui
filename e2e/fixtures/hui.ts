@@ -11,10 +11,10 @@
  * and opens the pane beside the chat), a Files row's delete, the phone screen's size, the session list (on the drawer
  * layout, the shell's drawer media, the navigation drawer), the Settings page list (the drawer on a phone), the app's
  * chrome outside Settings (the primary navigation), the chosen button of a group (aria-pressed), the app's and the
- * device's colour scheme, the session menu, status glyphs, how a piece of the screen looks, a run of nodes read by CSS
- * selector in one call (how each draws, how tall it is, what it says, and how many drawn parts it holds), the window's
- * size, Back and Forward, sideways overflow, whether a tap reaches a control, the command palette's chord and a frame's
- * own document
+ * device's colour scheme, the style the page wears, the session menu, status glyphs, how a piece of the screen looks,
+ * a run of nodes read by CSS selector in one call (how each draws, how tall it is, what it says, and how many drawn
+ * parts it holds), the window's size, Back and Forward, sideways overflow, whether a tap reaches a control, the command
+ * palette's chord and a frame's own document
  * (an agent widget runs where only its sandbox can reach it, so a test reads and taps inside it there); the page's
  * computed cursor on a node and every page-level rule it carries, so a rule a library installed while hovering is proven
  * gone; and the steps
@@ -177,6 +177,8 @@ export type Hui = {
   providerRequests(): Promise<number>;
   accentDot(title: string): Promise<boolean>;
   appearance(): Promise<"light" | "dark">;
+  /** The style the page wears: the `data-style` its document element carries, or null when it carries none. */
+  appearanceStyle(): Promise<string | null>;
   /** This device's appearance record, as its own storage holds it, or null when it stored nothing. */
   storedAppearance(): Promise<Record<string, unknown> | null>;
   /** Writes this device's appearance as the page would, for a starting state a test sets up without clicking. */
@@ -1034,6 +1036,7 @@ function huiTest(offline: boolean) {
       pressed: (within, name, on = true) => within.getByRole("button", { name, pressed: on }),
       picker: pickerTrigger,
       appearance: () => browser().evaluate(() => (document.documentElement.dataset["themeMode"] === "dark" ? "dark" : "light")),
+      appearanceStyle: () => browser().evaluate(() => document.documentElement.dataset["style"] ?? null),
       storedAppearance: async () => {
         const raw = await browser().evaluate(() => localStorage.getItem("hui.appearance.v1"));
         try {
