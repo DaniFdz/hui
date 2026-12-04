@@ -33,6 +33,7 @@ import { createLimiter, type Limiter, type SummaryReply, type SummaryRequest } f
 import { OptChatMemory, OPTCHAT_DEFAULTS, type OptChatStatus } from "../optchat/memory.ts";
 import { masterPrompt, viewDoc } from "../optchat/prompts.ts";
 import { LineFile, readLines, syncDirectory, type Kind } from "../optchat/store.ts";
+import { bytes } from "../optchat/text.ts";
 import { recordDiagnosticEvent } from "../observability.ts";
 import { SUBAGENT_COMPLETION_MARKER } from "../agent-tools/subagent-completion.ts";
 import { callRecordLines, parseCallRecord } from "../calls-format.ts";
@@ -373,7 +374,7 @@ type Frozen = { readonly run: number; readonly entry: number; readonly t0: numbe
 const FROZEN_TEXT_LIMIT = 1_048_576;
 const isFrozen = (value: unknown): value is Frozen => isRecord(value) && typeof value["run"] === "number" && typeof value["entry"] === "number"
   && typeof value["t0"] === "number" && Array.isArray(value["parts"])
-  && (value["text"] === undefined || (typeof value["text"] === "string" && value["text"].length <= FROZEN_TEXT_LIMIT))
+  && (value["text"] === undefined || (typeof value["text"] === "string" && value["text"].length > 0 && bytes(value["text"]) <= FROZEN_TEXT_LIMIT))
   && value["parts"].every((part) => Array.isArray(part) && part.length === 2 && part.every((n) => Number.isSafeInteger(n) && n >= 0));
 
 /** `runs.jsonl`: one frozen view per run, one write and an fsync each, the first record of a run wins. */
@@ -953,6 +954,9 @@ export class OptChatManager {
     if (handle.memory.settled(t0)) return handle.runs.freeze({ run, entry, t0, parts });
     const partial = handle.memory.partial(t0);
     this.#report("optchat_view_partial", `OptChat froze a partial view for a run of conversation ${handle.id}: ${partial.raw} lines went as the log, ${partial.dropped} were left out of the memory budget`);
+    // Past the reader's limit this run goes unfrozen: a record it would reject loses the view on a crash replay, and
+    // the bare parts would render placeholders no request may carry. A replay simply freezes again.
+    if (bytes(partial.text) > FROZEN_TEXT_LIMIT) return { run, entry, t0, parts, text: partial.text };
     return handle.runs.freeze({ run, entry, t0, parts, text: partial.text });
   }
 
