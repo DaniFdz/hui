@@ -2,9 +2,6 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-/** The activity trail a turn's stretch folds into: today's wording, or the count wording an older iOS build shows. */
-const trail = /^(?:Work(?:ing|ed) for .*|Us(?:ing|ed) \d+ tools?(?: · .*)?|Reasoning|Thinking…)$/u;
-
 test("a read tool call's row says Running while it runs and Completed when the call ends", { tags: ["CHAT-067"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
   const idle = screen.getByLabel("Session status: Idle");
@@ -15,7 +12,7 @@ test("a read tool call's row says Running while it runs and Completed when the c
   // PI's own read cannot be paused mid-execution, so the call held here is the fixture's read tool: the same row, the
   // same card body and the same status the transcript draws for PI's read.
   const running = await hui.holdTool(session, "read_file", { path: "notes.txt" });
-  const group = transcript.getByText(trail);
+  const group = transcript.getByTestId("activity-trail").last();
   await hui.scrollTo(transcript, group);
   const row = transcript.getByRole("button", /^Reading notes\.txt/u);
   if (!(await row.isVisible())) await group.tap();
