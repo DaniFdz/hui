@@ -57,7 +57,7 @@ async function resolveKeyCommand(command: string, signal?: AbortSignal): Promise
   return "";
 }
 
-async function keyCommands(agentDir: string, selections: ProviderSelections): Promise<Map<string, string>> {
+export async function keyCommands(agentDir: string, selections: ProviderSelections): Promise<Map<string, string>> {
   let providers: unknown;
   try { providers = (JSON.parse(await readFile(join(agentDir, "models.json"), "utf8")) as { providers?: unknown }).providers; }
   catch { return new Map(); }
@@ -73,7 +73,7 @@ class KeyCommandError extends ModelsError {}
  * sessions share the gateway's event loop, so each run froze every session and browser request, for seconds when
  * the command is a token CLI. Run it per request as PI does, without blocking. On Windows PI picks a configured
  * shell, so it keeps its own run there. */
-function runKeyCommandsAsync(runtime: ModelRuntime, commands: ReadonlyMap<string, string>): ModelRuntime {
+export function runKeyCommandsAsync(runtime: ModelRuntime, commands: ReadonlyMap<string, string>): ModelRuntime {
   if (process.platform === "win32") return runtime;
   const getAuth = runtime.getAuth.bind(runtime) as (target: AuthTarget, overrides?: ModelRuntimeAuthOverrides) => ReturnType<ModelRuntime["getAuth"]>;
   runtime.getAuth = (async (target: AuthTarget, overrides: ModelRuntimeAuthOverrides = {}) => {

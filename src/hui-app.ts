@@ -107,6 +107,10 @@ import { DEFAULT_SESSION_STAGE, SESSION_STAGE_LABELS } from "./lib/kanban.ts";
 import type { SessionStage } from "./api/schema/sessions.ts";
 import type { SessionCardAction } from "./views/kanban.ts";
 import { VoiceController } from "./controllers/voice-controller.ts";
+import { DictationController } from "./controllers/dictation-controller.ts";
+import { getTranscriptionStatus, postTranscription } from "./api/transcriptions.ts";
+import { browserRecorderPlatform } from "./lib/dictation/recorder.ts";
+import { insertDictation } from "./lib/dictation/state.ts";
 import { renderCallBar, renderCallButton, renderCallView, type CallViewProps } from "./views/bot-voice.ts";
 import { liveCallPlatform } from "./lib/voice/live-call-platform.ts";
 import { deleteCall, postCallDelegation, postCallHeartbeat, postCallLines, postCallTask, startBotCall } from "./api/calls.ts";
@@ -444,6 +448,18 @@ export class HuiApp extends HuiElement {
     now: () => Date.now(),
     setInterval: (callback, ms) => { const timer = window.setInterval(callback, ms); return () => window.clearInterval(timer); },
   });
+  /** The composer's microphone: this app's own, inserting into the composer this app renders. */
+  private readonly dictation = new DictationController(this, {
+    status: getTranscriptionStatus,
+    transcribe: postTranscription,
+    platform: browserRecorderPlatform(),
+    insert: (text) => this.insertDictation(text),
+    isCallRunning: () => this.callRunning(),
+    now: () => Date.now(),
+    setTimeout: (callback, ms) => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer); },
+  });
+  /** What the dictation was started in: the draft it belongs to, or nothing while no composer is drawn. */
+  private dictationScope = "";
   private mobileNavMedia: MediaQueryList | undefined;
   /** The phone shell's back button, while this app is the one answering it. */
   private stopNativeBack: (() => void) | undefined;
@@ -889,6 +905,7 @@ export class HuiApp extends HuiElement {
       this.composerEditorHost = host;
       this.composerEditor = host ? composerEditorFor(host) ?? null : null;
     }
+    this.syncDictation(host);
     if (this.composer.pendingCommandBrowse && this.conversation.selected?.status === "idle" && !this.conversation.opening && host) {
       this.composer.browseCommands();
     }
@@ -1622,6 +1639,50 @@ export class HuiApp extends HuiElement {
     });
   }
 
+  /** A call is using the microphone. The call lives in the top-level app, so a pane asks the shell around it. */
+  private callRunning(): boolean {
+    const shell = this.embeddedPane ? this.parentElement?.closest("hui-app") : this;
+    const phase = shell instanceof HuiApp ? shell.voice.call?.state.phase : undefined;
+    return phase !== undefined && phase !== "failed" && phase !== "ended";
+  }
+
+  /** A transcript goes where the caret is in the composer this app draws, and never sends. */
+  private insertDictation(text: string) {
+    const host = this.ownComposerHost();
+    const editor = host ? composerEditorFor(host) : undefined;
+    if (editor && insertDictation(editor.control, text)) editor.focus();
+  }
+
+  /** A dictation belongs to the draft it started in: leaving that composer, or a call taking the microphone, drops it. */
+  private syncDictation(host: HTMLElement | null) {
+    const scope = host ? this.composer.draftKey : "";
+    const moved = scope !== this.dictationScope;
+    this.dictationScope = scope;
+    const { phase } = this.dictation.state;
+    if (moved || (this.callRunning() && (phase === "requesting" || phase === "recording"))) this.dictation.cancel();
+  }
+
+  /** What the composers draw for the microphone. */
+  private dictationProps(): NonNullable<HomeProps["dictation"]> {
+    const { phase, error, latched, enabled, reason } = this.dictation.state;
+    return {
+      state: { phase, error, latched, enabled, reason },
+      press: () => this.dictation.press(),
+      release: () => this.dictation.release(),
+      toggle: () => this.dictation.toggle(),
+      cancel: () => this.dictation.cancel(),
+    };
+  }
+
+  /** The composer's props, where a send first drops a dictation still in flight: it never sends, and a send never waits for it. */
+  private composerProps() {
+    const props = this.composer.props();
+    return { ...props, onSendPrompt: ((...args: Parameters<typeof props.onSendPrompt>) => {
+      this.dictation.cancel();
+      props.onSendPrompt(...args);
+    }) as typeof props.onSendPrompt };
+  }
+
   /** The composer host this element renders itself: a pane app's copy lives inside another `hui-app`, and the shell's
    * light DOM reaches every pane's, so the nearest app ancestor decides whose host it is. */
   private ownComposerHost(): HTMLElement | null {
@@ -2047,6 +2108,7 @@ export class HuiApp extends HuiElement {
   private launch = (input: LaunchInput) => {
     if (input.prompt && this.handleUpdateCommand(input.prompt)) return;
     if (this.launching) return;
+    this.dictation.cancel();
     this.launching = true;
     this.showNote("");
     this.showLaunchNote("");
@@ -3345,7 +3407,8 @@ export class HuiApp extends HuiElement {
       runError: this.currentRunError(),
       onContinueAfterError: this.continueAfterError,
       onDismissRunError: this.dismissRunError,
-      ...this.composer.props(),
+      ...this.composerProps(),
+      dictation: this.dictationProps(),
       onContinue: this.continueRun,
       onCopy: this.conversation.copy,
       onActivityExpanded: this.setActivityExpanded,

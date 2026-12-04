@@ -50,6 +50,7 @@ import "../components/settings/browser.ts";
 import "../components/settings/vscode.ts";
 import "../components/settings/jira.ts";
 import "../components/settings/calls.ts";
+import "../components/settings/dictation.ts";
 import "../components/settings/github.ts";
 import "../components/settings/datadog.ts";
 import "../components/settings/providers.ts";
@@ -149,6 +150,7 @@ export type SettingsProps = AutomationProps & {
   onStartChat: () => void;
   onSaveSubagentRoute: (route: Settings["models"]["routes"][number], originalName?: string) => Promise<boolean>;
   onChangeCalls: (next: Settings["calls"]) => void;
+  onChangeDictation: (next: Settings["dictation"]) => Promise<unknown> | void;
   onChangePower: (next: Settings["power"]) => void;
   onSetLidAwake: (on: boolean) => void;
   onImportTheme: (url: string) => void;
@@ -704,6 +706,7 @@ function renderToolsPage(props: SettingsProps) {
           onChange: (value) => props.onChangeQuestions({ timeoutMinutes: Number(value) }) }),
       }),
     })}
+    <hui-dictation-settings .settings=${props.settings.dictation} .onChange=${props.onChangeDictation}></hui-dictation-settings>
     <hui-vscode-settings .settings=${props.settings.vscode} .onChange=${props.onChangeVscode}></hui-vscode-settings>
     ${renderListFilter("Search tools")}
     <hui-tools-settings .sessions=${props.sessions.filter((session) => !session.bot)}></hui-tools-settings>`;

@@ -5238,6 +5238,41 @@
         }
       }
     },
+    "DictationProvider": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "openai-compatible"
+        },
+        {
+          "type": "string",
+          "const": "whisper-cpp"
+        }
+      ]
+    },
+    "DictationSettings": {
+      "type": "object",
+      "required": [
+        "provider",
+        "model",
+        "language",
+        "command"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        }
+      }
+    },
     "DiffBranch": {
       "type": "object",
       "required": [
@@ -11907,6 +11942,7 @@
         "notifications",
         "models",
         "calls",
+        "dictation",
         "disabledSkills",
         "disabledPlugins",
         "labs"
@@ -12196,6 +12232,9 @@
               ]
             }
           }
+        },
+        "dictation": {
+          "$ref": "#/$defs/DictationSettings"
         },
         "disabledSkills": {
           "type": "array",
@@ -13290,6 +13329,102 @@
           }
         }
       ]
+    },
+    "TranscriptionError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "TranscriptionRequest": {
+      "type": "object",
+      "required": [
+        "audio"
+      ],
+      "properties": {
+        "audio": {
+          "type": "object",
+          "required": [
+            "mimeType",
+            "data"
+          ],
+          "properties": {
+            "mimeType": {
+              "type": "string"
+            },
+            "data": {
+              "type": "string"
+            }
+          }
+        },
+        "language": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      }
+    },
+    "TranscriptionResult": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "durationMs": {
+          "type": "number"
+        }
+      }
+    },
+    "TranscriptionStatus": {
+      "type": "object",
+      "required": [
+        "available",
+        "reason",
+        "maxBytes",
+        "languages"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "provider": {
+          "$ref": "#/$defs/DictationProvider"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxBytes": {
+          "type": "number"
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "TranscriptMetrics": {
       "type": "object",
@@ -15725,6 +15860,7 @@
     ],
     "settings": [
       "BrowserSettings",
+      "DictationSettings",
       "NtfyLink",
       "NtfySettings",
       "PushSettings",
@@ -15966,16 +16102,6 @@
       "BrowserViewMessage",
       "BrowserViewState",
       "BrowserViewTab"
-    ],
-    "screen": [
-      "ScreenBackend",
-      "ScreenControl",
-      "ScreenDisplay",
-      "ScreenError",
-      "ScreenPermission",
-      "ScreenStatus",
-      "ScreenViewConnection",
-      "ScreenViewState"
     ],
     "bots": [
       "BotAccessRequest",
@@ -16221,6 +16347,23 @@
       "PushTestResponse",
       "PushUnsubscribeRequest",
       "PushUnsubscribeResponse"
+    ],
+    "transcriptions": [
+      "DictationProvider",
+      "TranscriptionError",
+      "TranscriptionRequest",
+      "TranscriptionResult",
+      "TranscriptionStatus"
+    ],
+    "screen": [
+      "ScreenBackend",
+      "ScreenControl",
+      "ScreenDisplay",
+      "ScreenError",
+      "ScreenPermission",
+      "ScreenStatus",
+      "ScreenViewConnection",
+      "ScreenViewState"
     ]
   },
   "x-hui-routes": [
@@ -17858,6 +18001,23 @@
       "path": "/__hui/tools",
       "response": {
         "$ref": "#/$defs/ToolsCatalog"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/transcriptions",
+      "response": {
+        "$ref": "#/$defs/TranscriptionStatus"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/transcriptions",
+      "request": {
+        "$ref": "#/$defs/TranscriptionRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/TranscriptionResult"
       }
     },
     {
