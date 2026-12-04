@@ -23,8 +23,8 @@ const group = (items: readonly unknown[], expanded = true, expandedIds: Readonly
     onCopy: () => {},
   })).replace(/\s+/gu, " ");
 
-const chips = (items: readonly unknown[], limit?: number) =>
-  markup(renderToolChips(items as never, limit)).replace(/\s+/gu, " ");
+const chips = (items: readonly unknown[], limit?: number, keep?: (reference: never) => boolean) =>
+  markup(renderToolChips(items as never, limit, keep as never)).replace(/\s+/gu, " ");
 
 const tool = (name: string, args?: unknown, extra: Record<string, unknown> = {}) =>
   ({ kind: "tool" as const, id: name, name, ...(args === undefined ? {} : { args }), ...extra });
@@ -174,6 +174,11 @@ test("the chips a stretch's calls proved are one row of marks, deduplicated and 
   assert.equal(many.split("tool-call-chip--pr").length - 1, 3, "the summary shows at most three chips");
   assert.match(many, /PR #1<\/a>[\s\S]*PR #2<\/a>[\s\S]*PR #3<\/a>/u);
   assert.doesNotMatch(many, /PR #4/u);
+  // A reference the summary would draw dead never takes one of the three slots:
+  const scratch = chips([
+    call("t", "read", { path: "/tmp/scratch.log" }, ""),
+  ], 3, (reference) => (reference as { path?: string }).path !== "/tmp/scratch.log");
+  assert.equal(scratch, "", "a dropped reference draws no chip");
   // A call that proved nothing draws no chip at all.
   assert.equal(chips([tool("bash", { command: "true" }, { status: "succeeded", output: "ok" })]), "");
 });

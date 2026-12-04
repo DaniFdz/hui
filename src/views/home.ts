@@ -71,7 +71,7 @@ import { renderProviderBrandIcon } from "../lib/provider-icons.ts";
 import { parseSlackLink } from "../lib/markdown/slack-link.ts";
 import { expandedSkillText, splitSkillBlock } from "../lib/skill-block.ts";
 import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingLabel, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
-import { activityTrail } from "../lib/activity-trail.ts";
+import { activityTrail, usefulReference } from "../lib/activity-trail.ts";
 import { conversationMarkers } from "./chat/position-rail-model.ts";
 import { positionRail } from "./chat/position-rail.ts";
 import { stickyPrompt } from "./chat/sticky-prompt.ts";
@@ -1442,7 +1442,7 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
         ...(live && tools.length ? { current: currentCallLabel(tools.at(-1)!) } : {}),
         ...(props.turnStartedAt !== undefined ? { turnStartedAt: props.turnStartedAt } : {}),
       });
-      const chips = renderToolChips(tools);
+      const chips = renderToolChips(tools, 3, (reference) => usefulReference(reference, props.session?.cwd));
       // The cards a stretch's runs of calls fold under, each of which opens with the trail that holds it.
       const groupKeys = trailSections(row.items).flatMap((section) => "tools" in section ? [activityGroupKey(expansionId, section.tools)] : []);
       // Folded until the person opens it: a live turn no longer forces the trail open.

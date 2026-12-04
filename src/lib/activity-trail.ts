@@ -106,12 +106,12 @@ function callText(item: ToolItem): string {
 }
 
 /** The references one call's own data proves, in the row's order (its file, its pull requests and issues, then the
- * sessions it named), deduplicated and capped so a row cannot grow a wall of chips. A link no call printed, a session no
- * call named with `session:<id>`, and a file under a temp root are left out rather than guessed. */
+ * sessions it named), deduplicated and capped so a row cannot grow a wall of chips. A link no call printed and a session
+ * no call named with `session:<id>` are left out rather than guessed. */
 export function toolReferences(item: ToolItem, limit = 3): ToolReference[] {
   const references: ToolReference[] = [];
   const path = toolFilePath(item);
-  if (path && !TEMPORARY_PATH.test(path)) references.push({ kind: "file", path });
+  if (path) references.push({ kind: "file", path });
   const text = callText(item);
   const seen = new Set<string>();
   for (const match of text.matchAll(PULL_REQUEST)) {
@@ -126,6 +126,14 @@ export function toolReferences(item: ToolItem, limit = 3): ToolReference[] {
     references.push({ kind: "session", query });
   }
   return references.slice(0, limit);
+}
+
+/** Whether a reference belongs on the summary's chip line: a file under a temp root is scratch unless the conversation
+ * itself works there, and a chip that cannot go anywhere is left off rather than drawn dead. */
+export function usefulReference(reference: ToolReference, cwd?: string): boolean {
+  if (reference.kind !== "file" || !TEMPORARY_PATH.test(reference.path)) return true;
+  const root = cwd?.replace(/\/+$/u, "");
+  return Boolean(root && (reference.path === root || reference.path.startsWith(`${root}/`)));
 }
 
 /** The chip a pull request or issue reads as: `PR #580`, `Issue #12`. Its number is all the call proved. */

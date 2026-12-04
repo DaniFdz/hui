@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { activityDuration, activityTrail, toolReferenceLabel, toolReferences } from "./activity-trail.ts";
+import { activityDuration, activityTrail, toolReferenceLabel, toolReferences, usefulReference } from "./activity-trail.ts";
 import { toolActivityCounts, toolActivityKind } from "./tool-kinds.ts";
 
 const call = (name: string, extra: Record<string, unknown> = {}) => ({ kind: "tool" as const, id: name, name, ...extra });
@@ -125,7 +125,13 @@ test("a row proves a file, its pull requests and issues, and the sessions it nam
   // Only a session something named is a chip: a UUID in a command's output is data, not a place to go.
   assert.deepEqual(toolReferences(call("bash", { output: "wrote 8f14e45f-ceea-467a-9b1d-000000000001.json" })), [], "a bare UUID names no session");
   // A file under a temp root is scratch: the row keeps its work, and the summary keeps no chip for it.
-  assert.deepEqual(toolReferences(call("read", { args: { path: "/tmp/hui-fixture/fixture.txt" } })), [], "a temp file earns no chip");
+  assert.deepEqual(toolReferences(call("read", { args: { path: "/tmp/hui-fixture/fixture.txt" } })), [{ kind: "file", path: "/tmp/hui-fixture/fixture.txt" }],
+    "the row proves the path it read");
+  const scratch = { kind: "file", path: "/tmp/hui-fixture/fixture.txt" } as const;
+  assert.equal(usefulReference(scratch, "/repo"), false, "a temp file the conversation does not work in is not a chip");
+  assert.equal(usefulReference(scratch, "/tmp/hui-fixture"), true, "a conversation that works in /tmp keeps its own files");
+  assert.equal(usefulReference({ kind: "file", path: "/repo/fixture.txt" }, "/repo"), true);
+  assert.equal(usefulReference({ kind: "pull", number: 1, href: "https://github.com/a/b/pull/1" }, "/repo"), true, "a link always goes somewhere");
   assert.deepEqual(toolReferences(call("read", { args: { path: "/repo/fixture.txt" } })), [{ kind: "file", path: "/repo/fixture.txt" }],
     "a file the agent keeps still does");
   assert.deepEqual(toolReferences(call("bash", { output: "session:abc12345 and session:abc12345" })), [{ kind: "session", query: "abc12345" }]);
