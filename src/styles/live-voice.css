@@ -10,9 +10,23 @@
  * The pair is the page's strongest: `--bg` on `--text`, which is the send button's own contrast and well past 4.5:1 in
  * both themes. Hover keeps that pair and only steps the fill toward the background, so the icon never fades out.
  */
+/* The call sits in the composer's one primary slot (renderComposerPrimaryAction in views/home.ts), so it takes that
+   slot's box rather than the generic input-button size: 32px beside a 36px Send on desktop, and the same size Send
+   carries on a phone (--chat-composer-send-size). It is drawn only while the composer is empty and idle, so no row ever
+   carries two primary actions. */
 .agent-chat__input .agent-chat__input-btn.agent-chat__input-btn--live {
+  width: var(--chat-composer-send-size);
+  min-width: var(--chat-composer-send-size);
+  height: var(--chat-composer-send-size);
   background: var(--text);
   color: var(--bg);
+}
+
+.agent-chat__live-voice { display: inline-flex; align-items: center; }
+
+.agent-chat__input .agent-chat__input-btn--live > svg {
+  width: 17px;
+  height: 17px;
 }
 
 @media (hover: hover) and (pointer: fine) {

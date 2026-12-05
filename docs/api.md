@@ -826,8 +826,9 @@ The latest 5,000 samples persist in `$XDG_CONFIG_HOME/hui/model-metrics.jsonl`
 (default `~/.config/hui/model-metrics.jsonl`, mode 0600). A sample carries the
 session id only so the composer can recover after a reload; public payloads omit
 it. The **Metrics** action on a local model server row opens its last 24 hours,
-and a completed request updates the chat composer's speed chip through the
-session stream.
+and a completed request updates the chat header's context popover, whose last
+model request reads its decode speed, time to first token, prefill and cache,
+through the session stream.
 
 ### `GET /__hui/model-metrics/providers/:provider`
 
@@ -838,6 +839,8 @@ to 80 recent `samples` oldest first. `cacheHitRate` covers each request's
 cache-read share of its prompt tokens: `average` is the mean of those shares and
 `p50`/`p95` their percentiles. Samples have `at` (epoch ms), `provider`, `model`,
 `status` (`ok` or `error`), optional token counts and the timings above.
+Each Durable answer's transcript entry also carries that request's `ttftMs` and
+`tokensPerSecond`, so the row itself names both.
 
 ### `GET /__hui/model-metrics/sessions/:session`
 
@@ -7050,8 +7053,16 @@ background child execution is resumed by this mechanism. No new route is exposed
 
 Transcript entries may carry optional `metrics`: `timestamp`, `completedAt`
 (Unix milliseconds), `durationMs`, `inputTokens`, `outputTokens`,
-`cacheReadTokens`, `cacheWriteTokens`, and `costUsd`. Only finite nonnegative
-values are exposed. Zero is a reported value, not missing data.
+`cacheReadTokens`, `cacheWriteTokens`, `costUsd`, `ttftMs` and `tokensPerSecond`.
+Only finite nonnegative values are exposed. Zero is a reported value, not
+missing data.
+
+`ttftMs` and `tokensPerSecond` are the answer's own model request as the
+`ModelMetric` of the same call measured them: the wait to its first content
+token and the output throughput the metrics dialog shows. A runtime that
+measures no separate first token, or a row written before HUI timed one, omits
+them and keeps its summary as it read before; the fields never carry a
+fabricated zero, and an older stored transcript needs no migration.
 
 The transcript is PI's whole active branch, root to leaf, not the model
 context. A PI compaction therefore hides nothing: its `compaction` entry sits

@@ -15,7 +15,8 @@
  * close draws the same box back into the pill before Web Awesome hides the dialog, dropping the
  * title with its first frame and painting the pill once that close has landed. Escape and an
  * outside click close it too, and so does the phone header's session-list control, whose tap the
- * panel would otherwise take.
+ * panel would otherwise take; the header's model chip and context ring are the same lane, so a
+ * press on either closes the panel and a press on the pill closes them.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { ref } from "lit/directives/ref.js";
@@ -791,6 +792,14 @@ export function dismissRunStatusPanel(controlId: string): void {
   closeRunStatusPanel(popover, state, { keepFocus: true });
 }
 
+/** The header's own disclosure pickers (the model chip and the context ring) share this popover's lane: a press on the
+ * pill closes them, as opening either of them closes the panel. */
+function closeHeaderPickers(trigger: HTMLElement): void {
+  trigger.closest(".chat-pane__header-actions")
+    ?.querySelectorAll<HTMLDetailsElement>("details[open]")
+    .forEach((picker) => { picker.open = false; });
+}
+
 /** The Run status trigger and its popover, or nothing when this conversation has no goal, plan or recent batch. */
 export function renderRunStatus(props: RunStatusProps) {
   if (props.loading) return nothing;
@@ -825,6 +834,10 @@ export function renderRunStatus(props: RunStatusProps) {
       aria-label=${model.summary}
       aria-haspopup="dialog"
       aria-expanded="false"
+      @click=${(event: Event) => {
+        const trigger = event.currentTarget;
+        if (trigger instanceof HTMLElement) closeHeaderPickers(trigger);
+      }}
       ${ref((element) => driveRunStatusPanel(element, panelId))}
     >
       <span class="chat-run-status__mark" aria-hidden="true">${renderRunStatusMark(model.tone)}</span>

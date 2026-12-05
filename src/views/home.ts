@@ -7,7 +7,7 @@
  */
 import { formatCount, metricSummary, relativeTime, replyDraft } from "../lib/message-metadata.ts";
 import { contextBreakdown } from "../lib/context-breakdown.ts";
-import { metricCache, metricCount, metricDecode, metricPrefill, metricRate, metricSeconds } from "../lib/model-metrics.ts";
+import { metricCache, metricCount, metricPrefillRate, metricRate, metricSeconds, metricSecondsCompact } from "../lib/model-metrics.ts";
 import { messageShare, nativeShell, type NativeShell } from "../lib/native-shell.ts";
 import { renderDirectoryPicker } from "./directory-picker.ts";
 import { html, nothing, type TemplateResult } from "lit";
@@ -15,7 +15,7 @@ import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import { renderPaneMoveHandle } from "./pane-move-handle.ts";
 import { renderPowerNotice, type PowerNoticeProps } from "./power-notice.ts";
-import { matchesModelSearch, modelSearchText } from "../lib/model-selection.ts";
+import { matchesModelSearch, modelSearchText, formatModelDisplayName, groupModelsByProvider } from "../lib/model-selection.ts";
 import { sessionGroupLabel, unreachableHost } from "../lib/session/sessions.ts";
 import type {
   Attachment,
@@ -50,7 +50,7 @@ import { mountEditorAtEnd } from "../lib/composer/textarea.ts";
 import { composerEditorFor, mountComposerEditor, type ComposerControl, type ComposerEditor, type ComposerEditorOptions } from "../lib/composer/rich/editor.ts";
 import { micIcon } from "../lib/dictation/icon.ts";
 import { icons } from "../lib/icons.ts";
-import { renderEffortSelector } from "./effort-selector.ts";
+import { effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, type EffortPanelOptions } from "./effort-selector.ts";
 import { dismissRunStatusPanel, renderRunStatus, type GoalPanelState } from "./chat/run-status.ts";
 import { forkPoint } from "../lib/fork-point.ts";
 import { closeDropdownOnEscape, labelDropdown } from "../lib/web-awesome.ts";
@@ -884,19 +884,16 @@ function renderLaunchForm(props: HomeProps) {
                     current: props.launchModel,
                     disabled: props.launching,
                     onSelect: props.onSelectLaunchModel,
-                  })}
-                  ${renderEffortSelector({
-                    label: "Thinking",
-                    level: props.launchThinking,
-                    // New sessions run on Durable, which adds Ultra to the model's own levels.
-                    levels: props.launchModel?.thinkingLevels && [...props.launchModel.thinkingLevels, "ultra"],
-                    disabled: props.launching,
-                    onSelect: props.onSelectLaunchThinking,
-                    ...(props.launchModel?.fast ? { fast: { on: props.launchFast, onSelect: props.onSelectLaunchFast } } : {}),
-                    autonomy: { on: props.launchAutonomous, onSelect: props.onSelectLaunchAutonomous },
-                    onToggle: positionComposerPicker,
-                    onKeydown: closeComposerPicker,
-                    onOpen: prepareComposerPicker,
+                    reasoning: {
+                      label: "Thinking",
+                      level: props.launchThinking,
+                      // New sessions run on Durable, which adds Ultra to the model's own levels.
+                      levels: props.launchModel?.thinkingLevels && [...props.launchModel.thinkingLevels, "ultra"],
+                      disabled: props.launching,
+                      onSelect: props.onSelectLaunchThinking,
+                      ...(props.launchModel?.fast ? { fast: { on: props.launchFast, onSelect: props.onSelectLaunchFast } } : {}),
+                      autonomy: { on: props.launchAutonomous, onSelect: props.onSelectLaunchAutonomous },
+                    },
                   })}
                 </div>
                 <div class="agent-chat__composer-actions">
@@ -1010,13 +1007,21 @@ function renderUserText(props: HomeProps, item: ChatMessage, embeds: boolean, te
 function renderMetrics(item: TranscriptItem) {
   const metrics = item.metrics;
   if (!metrics || !metricSummary(metrics)) return nothing;
+  const { ttftMs, tokensPerSecond } = metrics;
+  // The same two readings the header's context popover reports, so a finished turn says its own speed and time to first
+  // token where the words it produced are, and a row written before HUI timed them keeps exactly the rows it had.
+  const rows: readonly (readonly [string, string])[] = [
+    ["Decode speed", tokensPerSecond === undefined ? "" : metricRate(tokensPerSecond)],
+    ["Time to first token", ttftMs === undefined ? "" : metricSecondsCompact(ttftMs)],
+    ["Input tokens", metrics.inputTokens === undefined ? "" : formatCount(metrics.inputTokens)],
+    ["Output tokens", metrics.outputTokens === undefined ? "" : formatCount(metrics.outputTokens)],
+    ["Cache read tokens", metrics.cacheReadTokens === undefined ? "" : formatCount(metrics.cacheReadTokens)],
+    ["Cache write tokens", metrics.cacheWriteTokens === undefined ? "" : formatCount(metrics.cacheWriteTokens)],
+    ["Cost (USD)", metrics.costUsd === undefined ? "" : `$${metrics.costUsd.toFixed(6)}`],
+  ];
   return html`<details class="hui-message-metrics">
     <summary>${metricSummary(metrics)}</summary>
-    <dl>${([
-      ["Input tokens", metrics.inputTokens], ["Output tokens", metrics.outputTokens],
-      ["Cache read tokens", metrics.cacheReadTokens], ["Cache write tokens", metrics.cacheWriteTokens],
-      ["Cost (USD)", metrics.costUsd],
-    ] as const).filter(([, value]) => value !== undefined).map(([label, value]) => html`<div><dt>${label}</dt><dd>${label === "Cost (USD)" ? `$${value!.toFixed(6)}` : formatCount(value!)}</dd></div>`)}</dl>
+    <dl>${rows.filter(([, value]) => value !== "").map(([label, value]) => html`<div><dt>${label}</dt><dd>${value}</dd></div>`)}</dl>
     <small>Tokens and cost belong to the model call, including reasoning; not individual text fragments. Tool timing excludes model generation.</small>
   </details>`;
 }
@@ -2018,8 +2023,10 @@ function renderComposer(props: HomeProps) {
   // A saved copy offers no action it cannot honour; its own live request is retrying.
   const reconnecting = savedCopy || (!saved && (props.session?.status === "reconnecting" || (unreachable === undefined && props.connection === "reconnecting")));
   const reconnect = !saved && props.session?.status === "disconnected";
-  const showStop = props.streaming && !promptHasContent(props.draft, props.attachments);
-  const canSend = !booting && !props.sending && !disconnected && promptHasContent(props.draft, props.attachments);
+  // Sending or steering is actionable exactly when the composer holds something to send: text, or an attachment alone.
+  const hasContent = promptHasContent(props.draft, props.attachments);
+  const showStop = props.streaming && !hasContent;
+  const canSend = !booting && !props.sending && !disconnected && hasContent;
   return html`
     <div class="agent-chat__composer-shell" data-testid="chat-composer-shell"
       @dragenter=${onComposerDragEnter}
@@ -2070,44 +2077,9 @@ function renderComposer(props: HomeProps) {
             ${renderAttachmentPicker(props, booting || props.sending)}
           </div>
           <div class="agent-chat__composer-trail">
-            <div class="agent-chat__composer-controls">
-          ${renderModelMetric(props.modelMetric)}
-          ${renderContextPicker(props.usage, disconnected || props.streaming || props.compaction?.status === "running" ? undefined : props.onCompact, !props.session?.bot, props.botCost)}
-          <div class="chat-controls__session chat-controls__model chat-controls__model-settings">${renderModelPicker({
-            models: props.models,
-            current: props.currentModel,
-            disabled: disconnected || props.streaming,
-            onSelect: props.onSelectModel,
-          })}
-          ${renderEffortSelector({
-            label: "Thinking",
-            level: props.thinking,
-            levels: props.currentModel?.thinkingLevels,
-            disabled: disconnected || props.streaming || props.opening,
-            onSelect: props.onSelectThinking,
-            ...(props.fast !== undefined && props.currentModel?.fast ? { fast: { on: props.fast, onSelect: props.onSelectFast } } : {}),
-            ...(props.autonomous === undefined ? {} : { autonomy: { on: props.autonomous, onSelect: props.onSelectAutonomous } }),
-            onToggle: positionComposerPicker,
-            onKeydown: closeComposerPicker,
-            onOpen: prepareComposerPicker,
-          })}</div>
-            </div>
             <div class="agent-chat__composer-actions">
               ${renderDictateButton(props.dictation, booting || props.sending || disconnected)}
-              ${renderLiveVoiceButton(props.liveVoice, booting || disconnected)}
-              <span class="chat-send-control chat-mobile-primary-action chat-desktop-primary-action">
-                ${showStop ? html`<button type="button" class="chat-send-btn chat-send-btn--stop" ?disabled=${props.stopping || disconnected} @click=${props.onAbort} aria-label="Stop">${props.stopping ? html`<span class="btn__spinner"></span>` : stopIcon}</button>` : html`<button type="submit" class="chat-send-btn chat-send-btn--send" ?disabled=${!canSend}
-                  aria-label=${props.streaming ? "Steer message; touch and hold to enqueue" : "Send message"}
-                  @pointerdown=${beginSendLongPress(props)} @pointerup=${endSendLongPress}
-                  @pointercancel=${cancelSendLongPress} @pointerleave=${cancelSendLongPress}
-                  @contextmenu=${(event: Event) => event.preventDefault()}
-                  @click=${consumeSendLongPress}>
-                  ${props.sending ? html`<span class="btn__spinner"></span>` : arrowUpIcon}
-                </button>
-                ${props.streaming ? html`<div class="chat-send-mode-menu" popover="auto" role="menu" aria-label="Send mode">
-                  <button type="button" role="menuitem" @click=${enqueueFromSendMenu(props)}>Enqueue</button>
-                </div>` : nothing}`}
-              </span>
+              ${renderComposerPrimaryAction(props, { showStop, canSend, hasContent, locked: booting || disconnected, disconnected })}
             </div>
           </div>
         </div>
@@ -2119,6 +2091,36 @@ function renderComposer(props: HomeProps) {
       </div></div>`}
     </div>
   `;
+}
+
+/** What the composer's one primary slot shows: the run's Stop while there is nothing to send, Send (a turn in flight
+ * makes it a Steer) once the composer holds text or a file, and, while the composer is empty and idle, the
+ * conversation's live call where this session has one — a disabled Send everywhere else. The slot stays one control
+ * wide, so a conversation that can be called never adds a fourth button to the row. */
+function renderComposerPrimaryAction(
+  props: HomeProps,
+  action: { showStop: boolean; hasContent: boolean; canSend: boolean; locked: boolean; disconnected: boolean },
+) {
+  const send = html`<button type="submit" class="chat-send-btn chat-send-btn--send" ?disabled=${!action.canSend}
+    aria-label=${props.streaming ? "Steer message; touch and hold to enqueue" : "Send message"}
+    @pointerdown=${beginSendLongPress(props)} @pointerup=${endSendLongPress}
+    @pointercancel=${cancelSendLongPress} @pointerleave=${cancelSendLongPress}
+    @contextmenu=${(event: Event) => event.preventDefault()}
+    @click=${consumeSendLongPress}>
+    ${props.sending ? html`<span class="btn__spinner"></span>` : arrowUpIcon}
+  </button>`;
+  return html`<span class="chat-send-control chat-mobile-primary-action chat-desktop-primary-action" data-testid="composer-primary-action" data-state=${action.showStop ? "stop" : action.hasContent ? "send" : props.liveVoice ? "live" : "idle"}>
+    ${action.showStop
+      ? html`<button type="button" class="chat-send-btn chat-send-btn--stop" ?disabled=${props.stopping || action.disconnected} @click=${props.onAbort} aria-label="Stop">${props.stopping ? html`<span class="btn__spinner"></span>` : stopIcon}</button>`
+      : action.hasContent
+        ? send
+        : props.liveVoice
+          ? renderLiveVoiceButton(props.liveVoice, action.locked)
+          : send}
+    ${props.streaming && action.hasContent ? html`<div class="chat-send-mode-menu" popover="auto" role="menu" aria-label="Send mode">
+      <button type="button" role="menuitem" @click=${enqueueFromSendMenu(props)}>Enqueue</button>
+    </div>` : nothing}
+  </span>`;
 }
 
 function renderRunError(props: HomeProps, blocked: boolean) {
@@ -2179,31 +2181,45 @@ function modelValue(model: RuntimeModel): string {
   return model.provider ? `${model.provider}/${model.id}` : model.id;
 }
 
-/** Composer pickers share one popover lane, so a trigger closes its sibling first. */
+/** Composer pickers share one popover lane, so a trigger closes its sibling first. The chat header's own pickers — the
+ * model chip and the context ring — share theirs with the Run status popover, which is dismissed the same way. */
 function prepareComposerPicker(event: Event) {
   const trigger = event.currentTarget;
   if (!(trigger instanceof HTMLElement)) return;
   const details = trigger.closest("details");
   if (!(details instanceof HTMLDetailsElement)) return;
-  details.closest(".agent-chat__input")
-    ?.querySelectorAll<HTMLDetailsElement>("details[open]")
+  const lane = details.closest(".agent-chat__input, .chat-pane__header-actions");
+  lane?.querySelectorAll<HTMLDetailsElement>("details[open]")
     .forEach((candidate) => {
       if (candidate !== details) candidate.open = false;
     });
+  // Run status is a Web Awesome popover in the header's one lane: a picker opening there closes it, and its own trigger
+  // closes these (views/chat/run-status.ts).
+  lane?.querySelector<HTMLElement & { hide?: () => void }>(".chat-run-status__popover")?.hide?.();
 }
 
-/** WA uses a fixed floating host; native details needs the same viewport anchoring. */
+/** WA uses a fixed floating host; native details needs the same viewport anchoring. A picker in the chat header opens
+ * below its trigger, where the transcript is; one in a composer opens above it, clear of the keyboard. */
 function positionComposerPicker(event: Event) {
   const picker = event.currentTarget;
-  if (picker instanceof HTMLDetailsElement) positionNativePicker(picker);
+  if (!(picker instanceof HTMLDetailsElement)) return;
+  positionNativePicker(picker, picker.closest(".chat-pane__header-actions") ? "below" : "above");
+}
+
+/** The side a picker opens on: its preferred side while that has room for a menu, else whichever side has more. */
+export function pickerSide(preferred: "above" | "below", spaceAbove: number, spaceBelow: number): "above" | "below" {
+  const preferredSpace = preferred === "above" ? spaceAbove : spaceBelow;
+  const otherSpace = preferred === "above" ? spaceBelow : spaceAbove;
+  if (preferredSpace >= 80 || preferredSpace >= otherSpace) return preferred;
+  return preferred === "above" ? "below" : "above";
 }
 
 const composerPickerLifecycles = new WeakMap<HTMLDetailsElement, () => void>();
 
 /** Track only an open picker: native resize can precede the composer's relayout by a frame. */
-export function positionNativePicker(picker: HTMLDetailsElement) {
+export function positionNativePicker(picker: HTMLDetailsElement, preferred: "above" | "below" = "above") {
   const trigger = picker.querySelector<HTMLElement>("summary");
-  const menu = picker.querySelector<HTMLElement>(".chat-controls__inline-select-menu, .agent-chat__attach-popup, .context-usage__popover, .chat-metrics__popover");
+  const menu = picker.querySelector<HTMLElement>(".chat-controls__inline-select-menu, .agent-chat__attach-popup, .context-usage__popover");
   if (!trigger || !menu) return;
   if (!picker.open || !picker.isConnected) {
     composerPickerLifecycles.get(picker)?.();
@@ -2240,7 +2256,7 @@ export function positionNativePicker(picker: HTMLDetailsElement) {
     const below = Math.min(bottom - 12, Math.max(top + 12, rect.bottom + 8));
     const aboveHeight = Math.max(0, above - top - 12);
     const belowHeight = Math.max(0, bottom - 12 - below);
-    const opensAbove = aboveHeight >= 80 || aboveHeight >= belowHeight;
+    const opensAbove = pickerSide(preferred, aboveHeight, belowHeight) === "above";
     setStyle("--auto-size-available-height", `${opensAbove ? aboveHeight : belowHeight}px`);
     setStyle("max-width", `${Math.max(0, right - left - 24)}px`);
     const size = menu.getBoundingClientRect();
@@ -2286,28 +2302,21 @@ function compactTokens(value: number): string {
   return `${(value / 1_000_000).toFixed(1)}m`;
 }
 
-/** The latest request's speed in the composer, with the HUI-measured prefill, decode and cache detail behind it. */
-function renderModelMetric(metric: ModelMetric | undefined) {
+/** The latest request's own speed and timings, inside the context popover: the decode rate and time to first token the
+ * composer's old chip read, then the prefill, cache and token detail HUI measured behind them. */
+function renderModelMetricSection(metric: ModelMetric | undefined) {
   if (!metric) return nothing;
-  const speed = metricRate(metric.tokensPerSecond);
-  const ttft = metricSeconds(metric.ttftMs);
-  return html`<div class="chat-metrics"><details class="chat-metrics__details" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
-    <summary class="chat-metrics__summary" aria-label=${`Last model request: ${speed}, time to first token ${ttft}`} @click=${prepareComposerPicker}>
-      <span class="chat-metrics__speed">${speed}</span><span class="chat-metrics__ttft">${ttft} TTFT</span>
-    </summary>
-    <section class="chat-metrics__popover" popover="manual" aria-label="Last model request metrics">
-      <div class="chat-metrics__header"><span>Last model request</span><code>${metric.provider}/${metric.model}</code></div>
-      <dl class="chat-metrics__stats">
-        <div><dt>Prefill</dt><dd>${metricPrefill(metric)}</dd></div>
-        <div><dt>Decode</dt><dd>${metricDecode(metric)}</dd></div>
-        <div><dt>Cache</dt><dd>${metricCache(metric)}</dd></div>
-        <div><dt>Tokens</dt><dd>${metricCount(metric.inputTokens)} in / ${metricCount(metric.outputTokens)} out</dd></div>
-        <div><dt>Duration</dt><dd>${metricSeconds(metric.durationMs)}</dd></div>
-        <div><dt>Status</dt><dd>${metric.status === "error" ? "Error" : "OK"}</dd></div>
-      </dl>
-      <p class="chat-metrics__note">Measured by HUI from request start to first token and completion. Prefill includes queue and prompt processing, so it is an estimate; decode divides output tokens by the generation span; cache is the cache-read share of the prompt tokens the provider reported.</p>
-    </section>
-  </details></div>`;
+  return html`<div class="context-usage__section-label">Last model request</div>
+    <dl class="chat-metrics__stats">
+      <div><dt>Speed</dt><dd>${metricRate(metric.tokensPerSecond)}</dd></div>
+      <div><dt>TTFT</dt><dd>${metricSeconds(metric.ttftMs)}</dd></div>
+      <div><dt>Prefill</dt><dd>${metricPrefillRate(metric)}</dd></div>
+      <div><dt>Cache</dt><dd>${metricCache(metric)}</dd></div>
+      <div><dt>Tokens</dt><dd>${metricCount(metric.inputTokens)} in / ${metricCount(metric.outputTokens)} out</dd></div>
+      <div><dt>Duration</dt><dd>${metricSeconds(metric.durationMs)}</dd></div>
+      <div><dt>Status</dt><dd>${metric.status === "error" ? "Error" : "OK"}</dd></div>
+    </dl>
+    <p class="chat-metrics__note">Measured by HUI from request start to first token and completion. The prompt rate includes queue and prefill, so it is an estimate; decode divides output tokens by the generation span; cache is the cache-read share of the prompt tokens the provider reported.</p>`;
 }
 
 /** What a session's ledger total reads: no recorded call is said, not counted as a zero. A worker older than the
@@ -2319,7 +2328,7 @@ function sessionTotalText(total: NonNullable<RuntimeUsage["sessionTotal"]>): str
 
 /** `onCompact` is absent while the session is busy; `compactable` is false
  * for a bot's permanent chat, whose memory summarizes older messages itself. */
-function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => void, compactable = true, botCost?: HomeProps["botCost"]) {
+function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => void, compactable = true, botCost?: HomeProps["botCost"], modelMetric?: ModelMetric) {
   const percent = usage?.percent;
   const label = percent === null || percent === undefined
     ? (usage?.contextWindow ? `Context window: ${compactTokens(usage.contextWindow)} · usage unavailable` : "Context usage unavailable")
@@ -2334,14 +2343,15 @@ function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => 
       ...(remaining > 0 ? [html`<span class="context-usage__bar-remaining" style=${`flex-grow: ${remaining}`}></span>`] : [])]
     : html`<span style=${`width: ${percent ?? 0}%`}></span>`;
   return html`<div class="context-usage" style=${`--ctx-color: ${color}`}><details class="chat-controls__context-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
-    <summary class="context-ring" aria-label=${label} title=${label} @click=${prepareComposerPicker}>
+    <summary class="context-ring" aria-label=${label} data-hui-tooltip=${label} @click=${prepareComposerPicker}>
       <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, percent ?? 0)) / 100)).toFixed(2)} /></svg>
     </summary>
-    <section class="context-usage__popover" popover="manual" aria-label="Context usage">
+    <section class="context-usage__popover chat-pane__context-popover" popover="manual" aria-label="Context usage">
       <div class="context-usage__header"><span class="context-usage__title">Context window</span><strong class="context-usage__context-value">${usage?.contextTokens === null || usage?.contextTokens === undefined ? (usage?.contextWindow ? `${compactTokens(usage.contextWindow)} · occupancy unavailable` : "Unavailable") : `${compactTokens(usage.contextTokens)} / ${compactTokens(usage.contextWindow)} · ${Math.round(percent ?? 0)}%`}</strong></div>
       <div class="context-usage__bar ${breakdown.length ? "context-usage__bar--breakdown" : ""}" role="progressbar" aria-label="Context window used" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent === null || percent === undefined ? nothing : String(Math.round(percent))}>${bar}</div>
       ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}"><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${Math.round(row.percent)}%</span></li>`)}</ul>
         <p class="context-usage__note">Category breakdown is estimated</p>` : nothing}
+        ${renderModelMetricSection(modelMetric)}
         ${!usage ? html`<p>The runtime has not reported usage for this session yet.</p>` : usage.sessionTotal || botCost ? nothing : html`
           <div class="context-usage__section-label">Latest run tokens</div>
           <dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : `$${usage.costUsd.toFixed(2)}`}</dd></div></dl>`}
@@ -2357,50 +2367,188 @@ function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => 
   </details></div>`;
 }
 
+/** A model picker's pane: the providers, one provider's models, or a search's matches across every provider. */
+export type ModelPickerView = { step: "providers" | "models" | "search"; provider: string };
+
+/** The pane a picker shows: a query searches every provider's models, an empty one keeps the provider the operator
+ * drilled into, and no provider at all is the list of providers. */
+export function modelPickerView(query: string, provider: string): ModelPickerView {
+  return query.trim() ? { step: "search", provider } : provider ? { step: "models", provider } : { step: "providers", provider: "" };
+}
+
+/** The pane a picker opens on: the one provider's models when there is nothing to choose between, else the providers. */
+export function modelPickerOpeningView(providers: readonly string[]): ModelPickerView {
+  return providers.length === 1 ? { step: "models", provider: providers[0]! } : { step: "providers", provider: "" };
+}
+
+/** One row's place in a pane, as the picker's DOM holds it: the provider it belongs to and the words it searches on. */
+export type ModelRowView = { provider: string; search: string };
+
+/** Whether a row is drawn in a pane: the models pane shows the provider the operator drilled into, and a search shows
+ * every provider's matches. */
+export function modelPickerShows(row: ModelRowView, query: string, view: ModelPickerView): boolean {
+  return view.step === "search"
+    ? matchesModelSearch(row.search, query)
+    : view.step === "models" && row.provider === view.provider;
+}
+
+/** The provider row a pane was drilled into: where the models pane reads its header and its count from. */
+function providerRow(menu: HTMLElement, provider: string): HTMLElement | undefined {
+  return [...menu.querySelectorAll<HTMLElement>("[data-model-picker-provider]")]
+    .find((row) => row.dataset["modelPickerProvider"] === provider);
+}
+
+/**
+ * Paints a picker's panes, header and rows from its search box and the provider it browses. Every path that changes what
+ * the open popover shows — an open, a provider, the back control, a keystroke, a streamed re-render — ends here, so the
+ * step has one owner. That state lives on the menu element, which Lit keeps across renders: browsing or typing then
+ * survives the re-render a selection or a streamed frame causes.
+ */
+function syncModelPicker(menu: HTMLElement, query: string): void {
+  // A streamed frame re-renders the chip and its menu too, and a picker nobody has opened reads nothing: no pane, row or
+  // header is queried until the toggle that opens it repaints them, which is the one path that can show them (Lit's
+  // render keeps the rows they held, and `openModelPicker` reads the search back out of the box it cleared).
+  if (menu.closest("details")?.open !== true) return;
+  const view = modelPickerView(query, menu.dataset["stepProvider"] ?? "");
+  menu.dataset["modelStep"] = view.step;
+  menu.dataset["stepProvider"] = view.provider;
+  const providers = menu.querySelector<HTMLElement>("[data-model-step-panel=providers]");
+  if (providers) providers.hidden = view.step !== "providers";
+  const models = menu.querySelector<HTMLElement>("[data-model-step-panel=models]");
+  if (models) models.hidden = view.step === "providers";
+  const head = menu.querySelector<HTMLElement>("[data-model-picker-head]");
+  if (head) head.hidden = view.step !== "models";
+  const headLabel = menu.querySelector<HTMLElement>("[data-model-picker-head-label]");
+  if (headLabel) headLabel.textContent = providerRow(menu, view.provider)?.dataset["modelPickerLabel"] ?? view.provider;
+  let shown = 0;
+  for (const row of menu.querySelectorAll<HTMLElement>("[data-model-provider]")) {
+    const visible = modelPickerShows({ provider: row.dataset["modelProvider"] ?? "", search: row.dataset["modelSearch"] ?? "" }, query, view);
+    row.hidden = !visible;
+    if (visible) shown += 1;
+  }
+  const empty = menu.querySelector<HTMLElement>("[data-model-picker-empty]");
+  if (empty) empty.hidden = view.step !== "search" || shown > 0;
+}
+
+/** Typing searches every provider's models; clearing the box returns to the provider list or the models it was showing. */
+function searchModelPicker(event: Event) {
+  const input = event.currentTarget;
+  if (!(input instanceof HTMLInputElement)) return;
+  const menu = input.closest<HTMLElement>(".chat-pane__model-menu");
+  if (menu) syncModelPicker(menu, input.value);
+}
+
+/** A provider row opens that provider's models in place: the popover stays open, one click from any of its models. */
+function browseProviderModels(event: Event) {
+  const row = event.currentTarget;
+  if (!(row instanceof HTMLElement)) return;
+  const menu = row.closest<HTMLElement>(".chat-pane__model-menu");
+  if (!menu) return;
+  menu.dataset["stepProvider"] = row.dataset["modelPickerProvider"] ?? "";
+  syncModelPicker(menu, "");
+}
+
+/** The models pane's back control returns to the provider list. */
+function backToProviders(event: Event) {
+  const button = event.currentTarget;
+  if (!(button instanceof HTMLElement)) return;
+  const menu = button.closest<HTMLElement>(".chat-pane__model-menu");
+  if (!menu) return;
+  menu.dataset["stepProvider"] = "";
+  syncModelPicker(menu, "");
+}
+
+/** A picker opens clean — its search cleared and its first pane showing — and is placed under its trigger in the chat
+ * header or above it in a composer, where the keyboard sits. */
+function openModelPicker(event: Event) {
+  const picker = event.currentTarget;
+  if (!(picker instanceof HTMLDetailsElement)) return;
+  const menu = picker.querySelector<HTMLElement>(".chat-pane__model-menu");
+  if (menu && picker.open) {
+    const search = menu.querySelector<HTMLInputElement>(".chat-controls__model-search");
+    if (search) search.value = "";
+    const providers = [...menu.querySelectorAll<HTMLElement>("[data-model-provider]")].map((row) => row.dataset["modelProvider"] ?? "");
+    menu.dataset["stepProvider"] = modelPickerOpeningView([...new Set(providers)]).provider;
+    syncModelPicker(menu, "");
+  }
+  positionComposerPicker(event);
+}
+
 type ModelPickerOptions = {
   models: readonly RuntimeModel[];
   current: RuntimeModel | undefined;
+  /** Mid-run or disconnected: the model and reasoning choices are drawn but cannot be taken. */
   disabled: boolean;
   onSelect: (provider: string, modelId: string) => void;
+  /** The reasoning controls, drawn below the list in the same popover so Effort, Speed and Autonomy stay one click from
+   * the chip that names the model. */
+  reasoning: EffortPanelOptions;
 };
 
 function renderModelPicker(options: ModelPickerOptions) {
   const current = options.current;
-  if (options.models.length === 0) {
-    const label = current?.name ?? "PI default";
-    return html`<span
-      class="chat-controls__inline-select-trigger chat-controls__model-trigger chat-controls__inline-select-trigger--disabled"
-      role="button"
-      aria-disabled="true"
-      aria-label=${`Model: ${label}. No model catalog available`}
-      title="PI has not reported a model catalog"
-    >
-      <span class="chat-controls__inline-select-label">${label}</span>
-      <span class="chat-controls__inline-select-chevron" aria-hidden="true">${chevronDownIcon}</span>
-    </span>`;
-  }
-  return html`<details class="chat-controls__inline-select chat-controls__model-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
-    <summary class="chat-controls__inline-select-trigger chat-controls__model-trigger" aria-label=${`Model: ${current?.name ?? "Select model"}`} @click=${prepareComposerPicker}>
+  const catalog = options.models.length > 0;
+  const groups = groupModelsByProvider(options.models);
+  const selected = current ? modelValue(current) : "";
+  const currentGroup = groups.find((group) => group.provider === current?.provider);
+  const triggerName = current ? formatModelDisplayName(current, currentGroup ? { providerLabel: currentGroup.label } : {}) : "Select model";
+  const reasoning = options.reasoning;
+  const effort = effortState(reasoning.level, reasoning.levels);
+  const effortWord = effortLevelLabel(reasoning.level, reasoning.levels, reasoning.unset);
+  const fast = Boolean(reasoning.fast?.on);
+  // The chip names the model and the level it runs at, so a screen reader hears both without opening anything; a
+  // catalog PI never reported is said here too, since the model then cannot be switched.
+  const modelText = `Model: ${triggerName}${catalog ? "" : ". No model catalog available"}`;
+  const label = `${modelText} · Thinking: ${effortWord}${fast ? ", fast" : ""}${reasoning.autonomy?.on ? ", autonomous" : ""}`;
+  return html`<details class="chat-controls__inline-select chat-controls__model-picker" data-testid="model-picker" @keydown=${closeComposerPicker} @toggle=${openModelPicker}>
+    <summary class="chat-controls__inline-select-trigger chat-controls__model-trigger" aria-label=${label} data-testid="model-picker-trigger" @click=${prepareComposerPicker}>
       ${current ? renderProviderIcon(current.provider, true) : nothing}
-      <span class="chat-controls__inline-select-label">${current?.name ?? "Select model"}</span>
+      <span class="chat-controls__inline-select-label">${triggerName}</span>
+      ${effort ? html`<span class="chat-pane__model-effort" aria-hidden="true">${renderEffortGauge(effort, fast)}<span class="chat-pane__model-effort-word">${effortWord}</span></span>` : nothing}
       <span class="chat-controls__inline-select-chevron" aria-hidden="true">${chevronDownIcon}</span>
     </summary>
-    <div class="chat-controls__inline-select-menu chat-controls__model-menu" popover="manual">
-      <div class="chat-controls__model-search-wrap">${icons.search}<input class="chat-controls__model-search" type="search" placeholder="Search models" aria-label="Search models" @input=${(event: Event) => {
-        const input = event.currentTarget as HTMLInputElement;
-        input.closest(".chat-controls__model-menu")?.querySelectorAll<HTMLElement>("[data-model-search]").forEach((row) => { row.hidden = !matchesModelSearch(row.dataset.modelSearch ?? "", input.value); });
-      }} /></div>
-      <div class="chat-controls__model-options" role="listbox" aria-label="Model">
-        ${options.models.map((model) => html`<button type="button"
-          class="chat-controls__inline-select-option chat-controls__model-option ${current && modelValue(current) === modelValue(model) ? "chat-controls__inline-select-option--selected" : ""}"
-          role="option" aria-selected=${String(Boolean(current && modelValue(current) === modelValue(model)))}
-          data-model-search=${modelSearchText(model)}
-          ?disabled=${options.disabled}
-          @click=${(event: Event) => {
-            options.onSelect(model.provider, model.id);
-            (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open");
-          }}><span class="chat-controls__model-option-provider">${renderProviderIcon(model.provider)}</span><span class="chat-controls__model-option-copy"><span class="chat-controls__model-option-title"><span class="chat-controls__model-option-name">${model.name}</span><span class="chat-controls__model-option-meta">${model.provider}</span></span></span><span class="chat-controls__model-option-action"><span class="chat-controls__inline-select-check">${current && modelValue(current) === modelValue(model) ? checkIcon : nothing}</span></span></button>`)}
-      </div>
+    <div class="chat-controls__inline-select-menu chat-controls__model-menu chat-pane__model-menu" popover="manual" data-testid="model-picker-popover"
+      ${ref((element) => {
+        if (!(element instanceof HTMLElement) || element.closest("details")?.open !== true) return;
+        // A re-render may have drawn rows the last pane never saw: the state on the element paints them. A closed picker
+        // returns before it reads a single element, and the toggle that opens it paints the panes it shows.
+        syncModelPicker(element, element.querySelector<HTMLInputElement>(".chat-controls__model-search")?.value ?? "");
+      })}>
+      ${catalog ? html`<div class="chat-controls__model-search-wrap">${icons.search}<input class="chat-controls__model-search" type="search" placeholder="Search models" aria-label="Search models"
+        @input=${searchModelPicker}
+        @keydown=${(event: KeyboardEvent) => { if (event.key === "Enter") event.preventDefault(); }} /></div>
+      <div class="chat-pane__model-browse">
+        <div class="chat-pane__model-step" data-model-step-panel=providers>
+          <div class="chat-controls__inline-select-section-label chat-pane__model-section">Providers</div>
+          <div class="chat-controls__model-options" role="listbox" aria-label="Providers">
+            ${groups.map((group) => html`<button type="button"
+              class="chat-controls__inline-select-option chat-controls__model-option chat-pane__model-provider-option"
+              role="option" aria-selected=${String(group.provider === current?.provider)}
+              data-model-picker-provider=${group.provider} data-model-picker-label=${group.label}
+              ?disabled=${options.disabled}
+              @click=${browseProviderModels}><span class="chat-controls__model-option-provider">${renderProviderIcon(group.provider)}</span><span class="chat-controls__model-option-copy"><span class="chat-controls__model-option-title"><span class="chat-controls__model-option-name">${group.label}</span><span class="chat-pane__model-provider-count">${group.models.length} ${group.models.length === 1 ? "model" : "models"}</span></span></span><span class="chat-controls__model-option-action">${group.provider === current?.provider ? html`<span class="chat-controls__inline-select-check">${checkIcon}</span>` : html`<span class="chat-pane__model-chevron" aria-hidden="true">${icons.chevron}</span>`}</span></button>`)}
+          </div>
+        </div>
+        <div class="chat-pane__model-step" data-model-step-panel=models>
+          <div class="chat-pane__model-head" data-model-picker-head>
+            ${groups.length > 1 ? html`<button type="button" class="chat-pane__model-back" data-model-picker-back aria-label="Back to providers" @click=${backToProviders}>${icons.arrowLeft}<span>Providers</span></button>` : nothing}
+            <span class="chat-pane__model-head-label" data-model-picker-head-label></span>
+          </div>
+          <div class="chat-controls__model-options" role="listbox" aria-label="Model">
+            ${groups.flatMap((group) => group.models.map((model) => html`<button type="button"
+              class="chat-controls__inline-select-option chat-controls__model-option ${selected && selected === modelValue(model) ? "chat-controls__inline-select-option--selected" : ""}"
+              role="option" aria-selected=${String(Boolean(selected && selected === modelValue(model)))}
+              data-model-search=${modelSearchText(model)} data-model-provider=${model.provider}
+              ?disabled=${options.disabled}
+              @click=${(event: Event) => {
+                options.onSelect(model.provider, model.id);
+                (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open");
+              }}><span class="chat-controls__model-option-provider">${renderProviderIcon(model.provider)}</span><span class="chat-controls__model-option-copy"><span class="chat-controls__model-option-title"><span class="chat-controls__model-option-name">${formatModelDisplayName(model, { providerLabel: group.label })}</span><span class="chat-controls__model-option-meta">${group.label}</span></span></span><span class="chat-controls__model-option-action"><span class="chat-controls__inline-select-check">${selected && selected === modelValue(model) ? checkIcon : nothing}</span></span></button>`))}
+          </div>
+          <p class="chat-pane__model-empty" data-model-picker-empty hidden>No model matches that search.</p>
+        </div>
+      </div>` : html`<p class="chat-pane__model-empty">PI has not reported a model catalog</p>`}
+      <section class="chat-pane__model-reasoning" aria-label="Reasoning">${renderEffortPanelBody(reasoning)}</section>
     </div>
   </details>`;
 }
@@ -2735,9 +2883,45 @@ function renderTitleLine(props: HomeProps, session: SessionView) {
   return creator === nothing ? title : html`<div class="chat-pane__title-line">${title}${creator}</div>`;
 }
 
+/** The chat header's Model·Reasoning chip: the way into the model list and, in the same popover, the Effort, Speed and
+ * Autonomy controls. Both left the composer's bottom bar, so the bar holds only attach, dictate and one primary action
+ * while the model and its reasoning stay one click away, and the header says what the conversation runs on. */
+function renderModelChip(props: HomeProps) {
+  const live = props.connection === "live";
+  return html`<div class="chat-pane__model-chip" data-testid="chat-model-chip">
+    ${renderModelPicker({
+      models: props.models,
+      current: props.currentModel,
+      disabled: !live || props.streaming,
+      onSelect: props.onSelectModel,
+      reasoning: {
+        label: "Thinking",
+        level: props.thinking,
+        levels: props.currentModel?.thinkingLevels,
+        disabled: !live || props.streaming || props.opening,
+        onSelect: props.onSelectThinking,
+        ...(props.fast !== undefined && props.currentModel?.fast ? { fast: { on: props.fast, onSelect: props.onSelectFast } } : {}),
+        ...(props.autonomous === undefined ? {} : { autonomy: { on: props.autonomous, onSelect: props.onSelectAutonomous } }),
+      },
+    })}
+  </div>`;
+}
+
+/** The header's context ring: what the window holds, and the latest request's own speed and timings. */
+function renderContextChip(props: HomeProps) {
+  return html`<div class="chat-pane__context-chip" data-testid="chat-context-chip">
+    ${renderContextPicker(
+      props.usage,
+      props.connection !== "live" || props.streaming || props.compaction?.status === "running" ? undefined : props.onCompact,
+      !props.session?.bot,
+      props.botCost,
+      props.modelMetric,
+    )}
+  </div>`;
+}
+
 function renderHeader(props: HomeProps, session: SessionView) {
-  return html`
-    <header class="transcript__head chat-pane__header" tabindex="-1" data-testid="chat-header" draggable=${props.paneMovable ? "true" : "false"}>
+  return html`    <header class="transcript__head chat-pane__header" tabindex="-1" data-testid="chat-header" draggable=${props.paneMovable ? "true" : "false"}>
       <div class="chat-pane__header-leading">
         ${props.mobileNavLayout ? html`<button
           class="btn btn--ghost btn--icon chat-icon-btn chat-pane__nav-toggle"
@@ -2769,6 +2953,8 @@ function renderHeader(props: HomeProps, session: SessionView) {
       </div>
       <div class="chat-pane__header-trailing">
         <div class="chat-pane__actions chat-pane__header-actions">
+          ${renderModelChip(props)}
+          ${renderContextChip(props)}
           ${renderRunStatus({
             id: sessionControlId(props, "run-status"),
             session,

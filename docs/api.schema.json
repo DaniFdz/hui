@@ -13746,6 +13746,12 @@
         },
         "costUsd": {
           "type": "number"
+        },
+        "ttftMs": {
+          "type": "number"
+        },
+        "tokensPerSecond": {
+          "type": "number"
         }
       }
     },

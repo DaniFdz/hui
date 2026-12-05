@@ -1,7 +1,8 @@
 /**
- * A live call from a normal conversation's composer (CALL-033): beside the dictation microphone, the primary round
- * button starts a live call with the conversation — not with a bot — and the call it places is the one a bot's chat
- * already draws: the same full view, the same minimized strip, the same controls and the same sentence when it fails.
+ * A live call from a normal conversation's composer (CALL-033): the composer's one primary slot starts a live call with
+ * the conversation while the draft is empty — not with a bot — and the call it places is the one a bot's chat already
+ * draws: the same full view, the same minimized strip, the same controls and the same sentence when it fails. Words
+ * typed into the draft take that slot as Send and give it back when they are gone.
  *
  * The gateway's start is held, so the call keeps the surface it has before it connects; the browser engine carries no
  * audio and no GPT-Live session, so what this cannot prove is a real conversation. `src/hui-app.test.ts` proves what a
@@ -37,12 +38,18 @@ test("A normal conversation's composer places the live call, draws the same view
   await expect(screen.getByTestId("chat-header")).toBeVisible();
   await expect(screen.getByRole("combobox", { name: "Message" })).toBeVisible();
 
-  // Both controls sit in the composer's action row: the microphone, and the conversation's call as the primary one.
+  // The call is the composer's primary action: the action row holds the attachment control, the microphone and one
+  // primary slot, and an empty draft leaves that slot to the conversation's call.
   const dictate = screen.getByTestId("dictate-button");
   await expect(dictate).toBeVisible();
+  const slot = screen.getByTestId("composer-primary-action");
+  await expect(slot).toHaveAttribute("data-state", "live");
   const live = screen.getByTestId("live-voice-button");
   await expect(live).toBeVisible();
   await expect(live).toHaveAttribute("aria-label", "Start a live call");
+  // A control waiting on the session's own boot is drawn but not yet operable, and a disabled button wears the muted
+  // pair below instead of the primary one: the pair to measure is the one the operator presses.
+  await expect(live).toBeEnabled();
   // Its own pair, not the composer chrome's: --bg on --text, the page's strongest. The composer's base rule paints an
   // input button's icon at a 65% secondary mix, which on this fill measured about 2:1; the ratio is what must hold.
   const iconColor = await hui.styleOf('[data-testid="live-voice-button"]', "color");
@@ -74,9 +81,16 @@ test("A normal conversation's composer places the live call, draws the same view
   await expect(strip.getByText("Fix the parser")).toBeVisible();
   await expect(strip.getByText("Connecting…")).toBeVisible();
   await expect(strip.getByText("Talk whenever you like; you can interrupt.")).toBeVisible();
-  // The chat under it stays usable, and the composer still offers the call it can return to.
-  await screen.getByRole("combobox", { name: "Message" }).fill("A note while the call is placed");
-  await expect(screen.getByRole("combobox", { name: "Message" })).toHaveText("A note while the call is placed");
+  // The chat under it stays usable, and the composer still offers the call it can return to — until there are words to
+  // send, which take the one primary slot; clearing them gives it back.
+  const message = screen.getByRole("combobox", { name: "Message" });
+  await message.fill("A note while the call is placed");
+  await expect(message).toHaveText("A note while the call is placed");
+  await expect(slot).toHaveAttribute("data-state", "send");
+  await expect(screen.getByRole("button", "Send message")).toBeVisible();
+  await expect(live).toBeHidden();
+  await message.fill("");
+  await expect(slot).toHaveAttribute("data-state", "live");
   await expect(screen.getByTestId("live-voice-button")).toHaveAttribute("aria-label", "Return to the live call");
 
   // Back in the full view, the held start is refused: no ChatGPT login, and the strip's own sentence says so.

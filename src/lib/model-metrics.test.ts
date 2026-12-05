@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-import { cacheHitRate, metricCache, metricDecode, metricPercent, metricPrefill, metricRate, metricSeconds } from "./model-metrics.ts";
+import { cacheHitRate, metricCache, metricPercent, metricPrefillRate, metricRate, metricSeconds, metricSecondsCompact } from "./model-metrics.ts";
 
 test("a cache hit is the share of prompt tokens the provider served from its cache", () => {
   assert.equal(cacheHitRate({ inputTokens: 100, cacheReadTokens: 300, cacheWriteTokens: 100 }), 0.6);
@@ -11,18 +11,20 @@ test("a cache hit is the share of prompt tokens the provider served from its cac
   assert.equal(cacheHitRate({ inputTokens: 100, cacheReadTokens: 50 }), 1 / 3);
 });
 
-test("the metric lines name prefill, decode and cache and never invent a measured zero", () => {
+test("the metric lines name prefill and cache and never invent a measured zero", () => {
   const metric = {
     inputTokens: 100, outputTokens: 20, cacheReadTokens: 300, cacheWriteTokens: 0,
     ttftMs: 1_200, generationMs: 900, durationMs: 2_100, tokensPerSecond: 22.2, promptTokensPerSecond: 83.3,
   };
-  assert.equal(metricPrefill(metric), "1.20 s TTFT · 83.3 tok/s prompt (est.)");
-  assert.equal(metricDecode(metric), "22.2 tok/s · 0.90 s");
+  assert.equal(metricPrefillRate(metric), "83.3 tok/s prompt (est.)");
+  assert.equal(metricPrefillRate({}), "—", "a request with no first token measured says nothing else");
   assert.equal(metricCache(metric), "75.0% hit · 300 read");
   assert.equal(metricCache({ inputTokens: 100 }), "Not reported");
-  assert.equal(metricDecode({ tokensPerSecond: 22.2 }), "22.2 tok/s", "a whole answer has no generation span to name");
   assert.equal(metricRate(undefined), "—");
   assert.equal(metricSeconds(undefined), "—");
   assert.equal(metricSeconds(12_000), "12 s");
+  assert.equal(metricSecondsCompact(undefined), "—");
+  assert.equal(metricSecondsCompact(840), "0.84s", "a sentence reads the same duration without the space");
+  assert.equal(metricSecondsCompact(12_000), "12s");
   assert.equal(metricPercent(undefined), "—");
 });

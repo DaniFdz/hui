@@ -31,7 +31,9 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   reasoning), displayed once on its last text/reasoning block (or last tool call when no text exists). Missing values
   remain absent; HUI never estimates per-fragment tokens or historical duration.
   Live timings survive browser reconnects, not a PI runtime/gateway restart.
-- The composer's context ring opens Context usage: the window occupancy over a stacked bar of what the context carries,
+- The chat header's model chip names the model and the reasoning level the conversation runs on, and opens the
+  session's models — the providers, then one provider's models, or every provider's matches for a search — with the
+  effort, speed and autonomy controls in the same popover. Below it, the chat header's context ring opens Context usage: the window occupancy over a stacked bar of what the context carries,
   and the estimated split between the system prompt, the tool definitions (with how many tools), the conversation (with
   how many messages) and the summaries compaction left; a bot's chat whose memory rewrites its request shows its memory's
   view of the chat in place of that conversation. Compact now stays below it, beside the spend: a Durable session's
@@ -1047,8 +1049,9 @@ Each provider row opens a **Metrics** dialog for HUI's own measurements of its
 completed model requests: prefill (time to first token and an estimated prompt
 tok/s that includes queue and prefill), decode tok/s over the generation span,
 the cache hit share of the prompt with its read and write counts, token counts,
-averages and a recent trend. The chat composer shows the latest request's decode
-speed and opens the same prefill, decode and cache detail. The last 5,000 samples
+averages and a recent trend. The chat header's context ring opens the latest
+request's decode speed and time to first token with the same prefill, decode and
+cache detail, and a finished turn's own metrics line carries both. The last 5,000 samples
 persist in HUI's `model-metrics.jsonl` (mode 0600); older PI SDK-worker sessions
 are not measured.
 The same page saves the **default reasoning** new sessions and bots start on:

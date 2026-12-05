@@ -1,4 +1,4 @@
-/** The thinking picker's Autonomy choice stays with the session, starts New Session in it, reaches a worker, and a
+/** The model chip's reasoning controls keep Autonomy with the session, start New Session in it, reach a worker, and a
  * session a Chief of Staff starts runs Autonomous and reports its stops to that chief (CHAT-088). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
@@ -27,15 +27,17 @@ type Bots = { bots: Array<{ id: string; name: string; sessionId: string }> };
 const chiefIdle = (hui: Hui, chief: { sessionId: string }) => expect.poll(async () => (await hui.api<Listed>("GET", "/__hui/sessions"))
   .groups.flatMap((group) => group.sessions).find((session) => session.id === chief.sessionId)?.status, { timeout: 30_000 }).toBe("idle");
 
-test("Autonomous is chosen in the thinking picker, stays with the session, and reports in its own chat", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Autonomous is chosen in the model chip's reasoning controls, stays with the session, and reports in its own chat", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
   const chief = (await hui.api<Bots>("GET", "/__hui/bots")).bots.find((bot) => bot.name === "Chief of Staff")!;
   const { id } = await hui.createSession({ title: "Autonomy plan" });
   await hui.open(`/sessions/${id}`);
-  await screen.getByLabel(/^Thinking: /u).tap();
-  await screen.getByLabel("Autonomy").getByText("Autonomous").tap();
-  await expect(screen.getByLabel("Thinking: high, autonomous")).toBeVisible();
+  const picker = screen.getByTestId("model-picker-trigger");
+  const autonomy = () => screen.getByRole("radiogroup", { name: "Autonomy" });
+  await picker.tap();
+  await autonomy().getByRole("radio", { name: "Autonomous" }).tap();
+  await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High, autonomous$/u);
   await hui.reload();
-  await expect(screen.getByLabel("Thinking: high, autonomous")).toBeVisible();
+  await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High, autonomous$/u);
 
   await screen.getByLabel("Message").fill(`${call("show_widget", { title: "Plan: the thinking picker", widget_code: PLAN })} ${say(PLAN_QUESTION)}`);
   await screen.getByRole("button", "Send message").tap();
@@ -59,39 +61,42 @@ test("Autonomous is chosen in the thinking picker, stays with the session, and r
   await expect(screen.getByTestId("transcript").getByText(/Autonomous session "Autonomy plan"/u)).toHaveCount(0);
 
   await hui.open(`/sessions/${id}`);
-  await screen.getByLabel("Thinking: high, autonomous").tap();
-  await screen.getByLabel("Autonomy").getByText("Supervised").tap();
-  await expect(screen.getByLabel("Thinking: high")).toBeVisible();
+  await picker.tap();
+  await autonomy().getByRole("radio", { name: "Supervised" }).tap();
+  await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High$/u);
 });
 
 test("New Session starts a session on Supervised each time", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const picker = screen.getByTestId("model-picker-trigger");
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Start on Autonomous");
-  await screen.getByLabel(/^Thinking: /u).tap();
-  await screen.getByLabel("Autonomy").getByText("Autonomous").tap();
-  await expect(screen.getByLabel(/^Thinking: .+, autonomous$/u)).toBeVisible();
+  await picker.tap();
+  await screen.getByRole("radiogroup", { name: "Autonomy" }).getByRole("radio", { name: "Autonomous" }).tap();
+  await expect(picker).toHaveAccessibleName(/^Model: .+ · Thinking: .+, autonomous$/u);
+  await picker.tap();
   await screen.getByRole("button", "Start session").tap();
 
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
-  await expect(screen.getByLabel(/^Thinking: .+, autonomous$/u)).toBeVisible();
+  await expect(picker).toHaveAccessibleName(/^Model: .+ · Thinking: .+, autonomous$/u);
 
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Back on Supervised");
-  await screen.getByLabel(/^Thinking: /u).tap();
-  await expect(screen.getByLabel("Autonomy").getByText("Supervised")).toHaveAttribute("aria-checked", "true");
+  await picker.tap();
+  await expect(screen.getByRole("radiogroup", { name: "Autonomy" }).getByRole("radio", { name: "Supervised" })).toHaveAttribute("aria-checked", "true");
 });
 
 test("Autonomous mode reaches a session on a worker, and stays with it", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
   const worker = await hui.addWorker("autonomy-box");
   const { session } = await hui.api<{ session: { id: string } }>("POST", "/__hui/sessions", { cwd: worker.home, title: "Worker autonomy", worker: worker.id });
   await hui.open(`/sessions/${session.id}`);
-  await screen.getByLabel(/^Thinking: /u).tap();
-  await screen.getByLabel("Autonomy").getByText("Autonomous").tap();
-  await expect(screen.getByLabel(/^Thinking: .+, autonomous$/u)).toBeVisible({ timeout: 60_000 });
+  const picker = screen.getByTestId("model-picker-trigger");
+  await picker.tap();
+  await screen.getByRole("radiogroup", { name: "Autonomy" }).getByRole("radio", { name: "Autonomous" }).tap();
+  await expect(picker).toHaveAccessibleName(/, autonomous$/u, { timeout: 60_000 });
   await hui.reload();
-  await expect(screen.getByLabel(/^Thinking: .+, autonomous$/u)).toBeVisible({ timeout: 60_000 });
+  await expect(screen.getByTestId("model-picker-trigger")).toHaveAccessibleName(/, autonomous$/u, { timeout: 60_000 });
 });
 
 test("a session a Chief of Staff starts runs Autonomous and its stop reaches that chief", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {

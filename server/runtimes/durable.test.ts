@@ -226,6 +226,11 @@ test("time to first token counts from the request start PI records, not from the
   assert.ok(generationMs !== undefined && generationMs > 0, JSON.stringify(event.metric));
   assert.ok(Math.abs((durationMs ?? 0) - ttftMs - generationMs) < 1e-6, JSON.stringify(event.metric));
   assert.ok(tokensPerSecond === undefined || tokensPerSecond > 0);
+  // The answer's own row carries the same measurement, so a transcript shows the request's first token and rate
+  // without asking the metrics store for its latest sample.
+  const answer = session.transcript().find((entry) => entry.kind === "message" && entry.role === "assistant");
+  assert.equal(answer?.metrics?.ttftMs, ttftMs, JSON.stringify(answer?.metrics));
+  assert.equal(answer?.metrics?.tokensPerSecond, tokensPerSecond, JSON.stringify(answer?.metrics));
 });
 
 test("the live view streams an answer Durable sends whole, exactly once", { timeout: 45_000 }, async (t) => {
