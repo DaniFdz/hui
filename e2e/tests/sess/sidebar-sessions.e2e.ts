@@ -32,7 +32,7 @@ test("selecting a row loads its conversation with its header and models, a faile
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
   await expectChatTitle(screen, "Open from the sidebar");
   await expect(screen.getByText("durable · INBOX · Idle", { visible: true })).toBeVisible();
-  await expect(screen.getByLabel("Model: HUI SDK Fixture", { visible: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: /u, { visible: true })).toBeVisible();
 
   await hui.open(`/sessions/${other.id}`);
   await hui.sessionList();
