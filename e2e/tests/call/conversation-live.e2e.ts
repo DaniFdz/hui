@@ -6,7 +6,11 @@
  *
  * The gateway's start is held, so the call keeps the surface it has before it connects; the browser engine carries no
  * audio and no GPT-Live session, so what this cannot prove is a real conversation. `src/hui-app.test.ts` proves what a
- * send does while a call hears it, and CALL-033's entry keeps the phone on the backlog for the microphone's reason.
+ * send does while a call hears it. Placing the call needs the microphone `hui.allowMedia()` grants, which both headless
+ * phone targets refuse (they have no capture device to grant), so CALL-033's entry excludes the phone from this proof
+ * for the microphone's reason, as dictation's does, and the phone's own composer row is SHELL-047's test. The action
+ * row's colours are read at the desktop's width and at a phone's, since the phone footer's narrower cascade is where
+ * the fills lost their ink.
  */
 import assert from "node:assert/strict";
 import { expect } from "e2e";

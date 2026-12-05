@@ -269,7 +269,10 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#bots", CALLS],
     surfaces: [],
     web: "required",
-    phone: "backlog",
+    // Placing the call needs a microphone to offer, and the phone app grants its own while the headless phone targets
+    // have no capture device to grant: the web proves the call with Chromium's fake microphone, and the phone draws the
+    // same composer slot (SHELL-047). Dictation's exclusion states the same decision.
+    phone: { excluded: "Placing the call needs a microphone to offer, and the headless phone targets have no capture device to grant: the composer's slot and the call view are proved on the web with Chromium's fake microphone, and the phone draws the same slot (SHELL-047).", decision: "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03" },
   },
   {
     id: "CALL-031",

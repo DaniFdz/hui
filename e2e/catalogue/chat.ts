@@ -690,7 +690,7 @@ const cases: UseCase[] = [
     ],
     journeys: ["chat-composer", "configured-models"],
     web: "required",
-    phone: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-054",
