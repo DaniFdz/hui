@@ -486,6 +486,82 @@ if (process.argv[2] === "--heartbeat") {
   assert.equal(await heartbeats(), settled, "the profile is written only while a writer for it is running");
 });
 
+test("a launch that never answers the DevTools pipe reports the browser's last output, not just the deadline", {
+  // POSIX only, like the fixture test above: the reap a stalled launch does is the process group's.
+  skip: process.platform === "win32",
+  timeout: 20_000,
+}, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-browser-stalled-launch-"));
+  const script = join(dir, "muted-chromium.mjs");
+  const executable = join(dir, "muted-chromium");
+  // A stand-in for Chromium that never reads the DevTools pipe and so never answers Browser.getVersion. It reports one
+  // line on the stderr the manager keeps, and it stays alive: only a deadline ends it.
+  await writeFile(script, String.raw`import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const dataDir = process.argv.find((argument) => argument.startsWith("--user-data-dir=")).slice("--user-data-dir=".length);
+writeFileSync(join(dataDir, "muted.pid"), String(process.pid));
+process.stderr.write("muted-chromium: the zygote never came up\n");
+setInterval(() => {}, 1000);
+`);
+  const quoted = (value: string) => `'${value.replace(/'/gu, `'\\''`)}'`;
+  await writeFile(executable, `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(script)} "$@"\n`);
+  await chmod(executable, 0o755);
+
+  const resolution = await resolveBrowserExecutable(executable);
+  assert.equal(resolution.executable?.name, "Chromium", "the fixture resolves as Chromium");
+  assert.equal(resolution.executable?.source, "configured");
+
+  const settings: BrowserSettings = { enabled: true, headless: true, executablePath: executable, mirrorState: false, allowedOrigins: [] };
+  const profileDirs = { stalled: join(dir, "profile-stalled"), shipped: join(dir, "profile-shipped") };
+  // The first launch is given a deadline a test can wait out; the second is built the way the gateway builds one.
+  const stalledLaunch = new ManagedBrowser({ profileDir: profileDirs.stalled, readSettings: async () => settings, launchTimeoutMs: 300 });
+  const shippedDeadline = new ManagedBrowser({ profileDir: profileDirs.shipped, readSettings: async () => settings });
+  const pidOf = async (profileDir: string): Promise<number> => {
+    const pid = Number(await readFile(join(profileDir, "muted.pid"), "utf8").catch(() => ""));
+    return Number.isInteger(pid) && pid > 0 ? pid : 0;
+  };
+  t.onTestFinished(async () => {
+    await Promise.all([stalledLaunch.stop(), shippedDeadline.stop()].map((stop) => stop.catch(() => undefined)));
+    // A launch that failed before its own reap leaves its fixture running: never leak one.
+    for (const profileDir of Object.values(profileDirs)) {
+      const pid = await pidOf(profileDir);
+      if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const stalled = await stalledLaunch.start().then(() => undefined, (error: unknown) => error);
+  assert.ok(stalled instanceof Error, "a browser that answers nothing on the DevTools pipe fails its launch");
+  // The deadline sentence opens the message, as it always has. Its 0 s is the injected 300 ms, rounded by the command's
+  // own deadline: a launchTimeoutMs that never reached the command would read the shipped 30 s here instead.
+  assert.match(stalled.message, /^The browser did not answer Browser\.getVersion within 0 s\./u);
+  // The browser was alive when that deadline expired, so the message names the kill and carries what it last said.
+  assert.match(stalled.message, /Chromium was still running when that deadline expired, and was killed\./u);
+  assert.ok(
+    stalled.message.includes("Last output: muted-chromium: the zygote never came up"),
+    `a stalled launch reports the browser's last output, and the message was: ${stalled.message}`,
+  );
+  assert.equal(stalledLaunch.running, false, "a stalled launch leaves no browser running");
+
+  // The option is the only thing that shortened that deadline: built without it, a launch is still waiting on the shipped
+  // one after a second, which is what this bounded window proves.
+  let settledWithShippedDeadline: string | undefined;
+  const launching = shippedDeadline.start().then(() => "started", (error: unknown) => `rejected: ${error instanceof Error ? error.message : String(error)}`)
+    .then((outcome) => { settledWithShippedDeadline = outcome; });
+  const pid = await waitFor("the shipped-deadline launch to start its browser", async () => (await pidOf(profileDirs.shipped)) || undefined);
+  // Nothing may have failed this launch inside the shipped 30 s deadline: this window is what proves it did not.
+  await quietWindow(1_000);
+  assert.equal(settledWithShippedDeadline, undefined, "a browser built without launchTimeoutMs keeps the shipped 30 s deadline");
+  assert.equal(shippedDeadline.running, false, "a launch still inside its deadline has no browser running yet");
+
+  // Killing it behind the launch's back ends that launch the way any browser exiting does, well inside its deadline.
+  process.kill(pid, "SIGKILL");
+  await launching;
+  assert.match(settledWithShippedDeadline ?? "", /^rejected: Chromium exited while starting \(SIGKILL\)\./u);
+  assert.doesNotMatch(settledWithShippedDeadline ?? "", /did not answer/u);
+});
+
 test("a browser killed behind the gateway's back is relaunched on the next open", {
   skip: !detected.executable || process.platform === "win32",
   timeout: 60_000,

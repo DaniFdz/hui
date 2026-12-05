@@ -360,6 +360,9 @@ export type ManagedBrowserOptions = {
   idleTabMs?: number;
   drainClock?: { set(callback: () => void, ms: number): ReturnType<typeof setTimeout>; clear(timer: ReturnType<typeof setTimeout>): void };
   drainTimeoutMs?: number;
+  /** How long a launch waits for the browser's first DevTools answer before the launch counts as stalled. Tests shorten
+   * it; left out, it is the shipped 30 s. */
+  launchTimeoutMs?: number;
   /** Stops a conversation's running turn when its operator takes a tab. The gateway passes one that keeps the
    * browser tabs open, so the tab the operator just took is not the first thing the stop closes. */
   stopRun?: (owner: string) => Promise<void>;
@@ -618,6 +621,14 @@ function startupFailure(name: string, code: number | null, signal: NodeJS.Signal
   return `${name} exited while starting (${reason}).${inUse}${last ? ` Last output: ${clip(last.trim(), 300)}` : ""}`;
 }
 
+/** A launch deadline that expired under a browser that was still running: it had to be killed for it, and the output it
+ * left on stderr is the only evidence of why. The deadline sentence stays first, and that output is clipped exactly as
+ * `startupFailure` clips it, so the same fact reads the same way whichever way the browser failed. */
+function stalledStartup(deadline: string, name: string, stderr: string): string {
+  const last = stderr.trim().split("\n").filter(Boolean).at(-1);
+  return `${deadline} ${name} was still running when that deadline expired, and was killed.${last ? ` Last output: ${clip(last.trim(), 300)}` : ""}`;
+}
+
 function consoleText(args: unknown): string {
   if (!Array.isArray(args)) return "";
   return args.filter(isRecord).map((arg) => {
@@ -867,6 +878,7 @@ export class ManagedBrowser {
   readonly #stopRun: ((owner: string) => Promise<void>) | undefined;
   readonly #drainClock: NonNullable<ManagedBrowserOptions["drainClock"]>;
   readonly #drainTimeoutMs: number;
+  readonly #launchTimeoutMs: number;
   /** Every transaction on the pending import's file, one after another: a read, a merge and a write are one step. */
   #pendingQueue: Promise<unknown> = Promise.resolve();
   #mirrorTimer: ReturnType<typeof setInterval> | undefined;
@@ -939,6 +951,7 @@ export class ManagedBrowser {
     this.#stopRun = options.stopRun;
     this.#drainClock = options.drainClock ?? { set: (callback, ms) => setTimeout(callback, ms), clear: (timer) => clearTimeout(timer) };
     this.#drainTimeoutMs = options.drainTimeoutMs ?? 5_000;
+    this.#launchTimeoutMs = options.launchTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   get running(): boolean {
@@ -2035,8 +2048,15 @@ export class ManagedBrowser {
     };
     // Subscribe before discovery: Chromium reports existing targets immediately.
     connection.on((event) => this.#onEvent(instance, event));
+    // The readiness deadline is the one launch failure that leaves the browser running and its pipe open: recording it
+    // here is what lets the catch below report the child it had to kill for it, instead of a bare timeout with no output.
+    let stalledByDeadline = false;
+    const readiness = connection.send("Browser.getVersion", {}, undefined, this.#launchTimeoutMs).catch((error: unknown) => {
+      stalledByDeadline = !connection.closed;
+      throw error;
+    });
     try {
-      const version = await Promise.race([connection.send("Browser.getVersion", {}, undefined, 30_000), failed]);
+      const version = await Promise.race([readiness, failed]);
       instance.version = str(version["product"]) || executable.name;
       await Promise.race([connection.send("Target.setDiscoverTargets", { discover: true }), failed]);
       await connection.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
@@ -2055,13 +2075,18 @@ export class ManagedBrowser {
       if (connectionDied && child.exitCode === null && child.signalCode === null) {
         await Promise.race([failed.catch(() => undefined), delay(1_000)]);
       }
+      // Whether the browser was still running *before* the tree below is reaped: SIGKILL gives every child an exit status,
+      // so asking afterwards cannot tell a browser that crashed on its own from one this launch had to kill.
+      const aliveUntilReaped = child.exitCode === null && child.signalCode === null;
       // This launch started a tree that `stop()` cannot reach, because `#instance` is never assigned: reaping it here,
       // and waiting for it, is the only thing that keeps a failed launch from writing its profile afterwards.
       const survivors = await reapReport(this.#signalTree(child, "SIGKILL"));
       const died = child.exitCode !== null || child.signalCode !== null;
-      const message = died
-        ? startupFailure(executable.name, child.exitCode, child.signalCode, stderr)
-        : error instanceof Error ? error.message : "The managed browser could not be started.";
+      const message = aliveUntilReaped && stalledByDeadline && error instanceof Error
+        ? stalledStartup(error.message, executable.name, stderr)
+        : died
+          ? startupFailure(executable.name, child.exitCode, child.signalCode, stderr)
+          : error instanceof Error ? error.message : "The managed browser could not be started.";
       this.#fail(message, settings);
       // A tree that outlived SIGKILL is reported with its pids: the profile is not free to remove either.
       if (survivors) throw new BrowserToolError(`${message}${survivors}`, 502);
