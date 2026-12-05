@@ -1027,19 +1027,25 @@ Read-only catalog probes never load bundled skills.
 
 The same settings document includes `models: { primary, fallback, utility, thinking, retryAttempts }`.
 Each non-empty model value is a canonical `provider/id` from PI's filtered catalog.
-Primary is the default for new sessions; fallback is an automatic retry when a
-primary turn fails before text, thinking, or tool activity and its retry budget
-is spent, after which the session switches back to its own model; utility is a
-cheap, fast, tool-free route for generated session titles and `/btw`. Example:
+Primary is the default for new sessions; fallback is derived from the primary: the
+fallback model is always whatever `models.primary` is, kept in the document only
+for compatibility. A read never returns a fallback of its own: a stored value that
+diverges from the primary is ignored on read and overwritten with the primary on
+the next settings write, and `hui doctor --fix` removes the key. The
+model-switch retry that once handed a failed turn to a second
+model is retired: a primary turn that fails before text, thinking, or tool
+activity is reported to the chat instead. Utility is a cheap, fast, tool-free
+route for generated session titles and `/btw`. Example:
 
 ```json
-{ "models": { "primary": "openai/gpt-6-astra", "fallback": "anthropic/claude-sonnet-4-6", "utility": "openai/gpt-5.6-luna", "thinking": "high", "retryAttempts": 3, "routes": [{ "name": "fast", "description": "Cheap and quick.", "model": "openai/gpt-5.6-luna", "thinking": "low" }] } }
+{ "models": { "primary": "openai/gpt-6-astra", "fallback": "openai/gpt-6-astra", "utility": "openai/gpt-5.6-luna", "thinking": "high", "retryAttempts": 3, "routes": [{ "name": "fast", "description": "Cheap and quick.", "model": "openai/gpt-5.6-luna", "thinking": "low" }] } }
 ```
 
-`retryAttempts` is the number of provider-error retries before the fallback is
-tried, from 0 to 5 (default 3). A retry keeps the same model and account, so the
-provider can reuse its cached context; a provider-supplied `Retry-After` or retry
-hint decides the wait, with PI's exponential backoff when it gives none. A
+`retryAttempts` is the number of provider-error retries on the same model before
+the error reaches the run, from 0 to 5 (default 3). A retry keeps the same model
+and account, so the provider can reuse its cached context; a provider-supplied
+`Retry-After` or retry hint decides the wait, with PI's exponential backoff when
+it gives none. A
 capacity 429 is not account exhaustion and never cools the account down; the
 retry budget is spent first.
 
@@ -1548,7 +1554,7 @@ type RuntimeEvent =
   | { type: "error"; message: string };
 ```
 
-A `notice` with `recovery: true` (a provider retry, the model fallback) narrates
+A `notice` with `recovery: true` (a provider retry) narrates
 recovery inside the run, so the browser closes it once the run settles or fails;
 any other notice stays until it is dismissed or replaced.
 
@@ -1656,7 +1662,7 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 
 | Tool | Contract |
 |---|---|
-| `create_session` | Only a Chief of Staff bot may call this; a normal agent is refused and uses `sessions_spawn`. `{ prompt, cwd?, title?, group?, worker?, worktree?, branchName?, baseRef?, model?, thinking? }`: create an ordinary top-level session in a group, optionally in a new Git worktree and on a worker (its id, its name, or `local` for this machine). The target group's stored New session defaults decide its directory, machine, Git environment (`workspaceMode`) and base ref; the call fills in only what the group leaves unset. A group chief's own group is the default, then the caller's directory, group, worker, model and thinking. A group never lends a session the chief's own bot folder: with neither the group's directory nor one in the call, the call is refused with "This group has no project directory. Set it in the group's New session defaults." The brief is the session's first prompt, tagged from the calling bot like every message a bot sends into a chat; it becomes the PR lead, with HUI's phase protocol, and is not a child, so `sessions_list` and `sessions_history` do not show it |
+| `create_session` | Only a Chief of Staff bot may call this; a normal agent is refused and uses `sessions_spawn`. `{ prompt, cwd?, title?, group?, worker?, worktree?, branchName?, baseRef?, route?, model?, thinking? }`: create an ordinary top-level session in a group, optionally in a new Git worktree and on a worker (its id, its name, or `local` for this machine). The target group's stored New session defaults decide its directory, machine, Git environment (`workspaceMode`) and base ref; the call fills in only what the group leaves unset. A group chief's own group is the default, then the caller's directory, group and worker. The lead starts on a `route`'s model and reasoning level, or on a raw `model` only when HUI's Settings selects it (the primary, the fallback, the utility or a configured route's model; any other raw model is refused, naming the selected ones), else on `settings.models.primary`; its reasoning is the call's own level, then the route's pinned level, then the saved default (`settings.models.thinking`), never the calling chat's model or level, and a call may pass PI's levels through `max` but not Ultra, which is the operator's own per-session choice. A group never lends a session the chief's own bot folder: with neither the group's directory nor one in the call, the call is refused with "This group has no project directory. Set it in the group's New session defaults." The brief is the session's first prompt, tagged from the calling bot like every message a bot sends into a chat; it becomes the PR lead, with HUI's phase protocol, and is not a child, so `sessions_list` and `sessions_history` do not show it |
 | `watch_session` | `{ action: "list" | "add" | "remove", session? }`: list the sessions the caller watches with their status, goal and watchers; add a session in the caller's group; or remove it. A watched session becomes visible to the caller's `sessions_list`, `sessions_history` and `sessions_send`; HUI's gateway heartbeat continues it when it stops. An archived session, a bot's chat and a session in another group cannot be watched |
 | `worker_stats` | `{}`: this machine and every configured worker with CPU, memory, disk, GPU, connection state and running session counts, plus the least loaded connected machine within headroom (CPU under 70%, memory under 80%, disk under 85%, fewer running sessions than half its cores). A disconnected or erroring worker has no metrics and is not recommended; when every machine is over a limit the reply carries `leastLoaded` instead; `local` is the gateway's machine |
 | `sessions_spawn` | Persist and start one isolated child session; accepts task, optional label/route or model/thinking, a bounded run timeout and `collect`; a `route` resolves to its model and pinned reasoning level from HUI settings before the child exists, and a route that is unknown, sent together with `model`, or whose model is missing from the caller's available models is rejected before any child is created, naming the route to fix or the configured route names; a raw `model` missing from that catalog names close matches (an unavailable or empty catalog does not block); a child of a group chief's chat takes the group's stored directory as its own and for a `worktree`, and the group's machine (`worker`), refusing like `create_session` when the group names no directory; returns immediately with task and child session ids, plus `queued: true` when a collected child waits for a slot |

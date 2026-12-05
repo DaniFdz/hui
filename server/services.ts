@@ -34,6 +34,7 @@ import { botHome, localBotFiles, operatorName as soulOperatorName } from "./bots
 import { readStaffPack } from "./staff/pack.ts";
 import { ensureStaff, recordChief, type StaffDeps } from "./staff/service.ts";
 import { LEAD_PROMPT } from "./sessions/lead.ts";
+import { leadRouting } from "./sessions/session-route.ts";
 import { botTagPrefix, type BotReply, type BotView } from "./bots-format.ts";
 import { PullRequestStatuses } from "./integrations/pull-requests.ts";
 
@@ -755,7 +756,8 @@ watchSessionNotifications({
 liveSessions.setAbortListener((id) => managedBrowser.closeOwner(id));
 
 /** `create_session`: an ordinary top-level session, not a child. Its target group's New session defaults decide its
- * directory, machine, Git mode and base ref; the caller's model and thinking are defaults. */
+ * directory, machine, Git mode and base ref; its model and reasoning come from HUI's Settings — the route the call
+ * names, or a raw model Settings selects, else the primary — and never from the caller's own model and thinking. */
 async function createSessionFromAgent(callerSessionId: string, params: Record<string, unknown>) {
   const caller = (await readRegistry()).find(({ id }) => id === callerSessionId);
   if (!caller) throw new Error("Conversation no longer exists.");
@@ -795,8 +797,18 @@ async function createSessionFromAgent(callerSessionId: string, params: Record<st
       ...(requestedBaseRef ? { baseRef: requestedBaseRef } : {}),
     },
   });
-  const model = text("model") ?? caller.model;
-  const thinking = text("thinking") ?? caller.thinking;
+  // The lead starts on a model HUI's Settings selects — a named route, or one of the selected models — and on the
+  // reasoning that route or the saved default gives it, never on the calling chat's own model and level.
+  const route = text("route");
+  const model = text("model");
+  const thinking = text("thinking");
+  const lead = leadRouting({
+    models: (await readHuiSettings()).models,
+    ...(route ? { route } : {}),
+    ...(model ? { model } : {}),
+    ...(thinking ? { thinking } : {}),
+    available: (await liveSessions.models(callerSessionId).catch(() => [])).map(({ provider, id }) => `${provider}/${id}`),
+  });
   const record = await createSession({
     cwd: defaults.cwd,
     group: label,
@@ -806,8 +818,8 @@ async function createSessionFromAgent(callerSessionId: string, params: Record<st
     ...(defaults.worktree ? { worktree: true } : {}),
     ...(defaults.worktree && text("branchName") ? { branchName: text("branchName") } : {}),
     ...(defaults.baseRef ? { baseRef: defaults.baseRef } : {}),
-    ...(model ? { model } : {}),
-    ...(thinking ? { thinking } : {}),
+    ...(lead.model ? { model: lead.model } : {}),
+    ...(lead.thinking ? { thinking: lead.thinking } : {}),
     // Autonomous from its first request, so the phase protocol and the mode reach the lead's first prompt.
     autonomous: true,
   } as Record<string, unknown>);

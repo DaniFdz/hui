@@ -79,7 +79,9 @@ export const Settings = Type.Object({
     push: PushSettings,
   }),
   models: Type.Object({
-    primary: Type.String(), fallback: Type.String(), utility: Type.String(),
+    primary: Type.String(),
+    fallback: Type.String({ description: "Derived from the primary: the fallback model is always whatever models.primary is. Kept for compatibility." }),
+    utility: Type.String(),
     // Empty follows PI's own defaultThinkingLevel.
     thinking: Type.Union([Type.Literal(""), SavedReasoningLevel]),
     retryAttempts: Type.Number(),

@@ -236,9 +236,12 @@ function normalizeModelRef(value: unknown): string {
 function normalizeModels(value: unknown): Settings["models"] {
   const source = isRecord(value) ? value : {};
   const attempts = Number(source["retryAttempts"]);
+  const primary = normalizeModelRef(source["primary"]);
   return {
-    primary: normalizeModelRef(source["primary"]),
-    fallback: normalizeModelRef(source["fallback"]),
+    primary,
+    // Derived from the primary, as the gateway derives it: the browser never holds a fallback the gateway refuses to read
+    // back. The key stays for compatibility with the payload it mirrors.
+    fallback: primary,
     utility: normalizeModelRef(source["utility"]),
     // Empty follows PI's own defaultThinkingLevel.
     thinking: PI_THINKING_LEVELS.find((level) => level === source["thinking"]) ?? "",

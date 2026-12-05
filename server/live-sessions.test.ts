@@ -1138,6 +1138,39 @@ test("a primary failure before output retries once on the configured fallback", 
   assert.deepEqual(session.switched, ["anthropic/sonnet", "openai/gpt"], "the session returns to its own model");
 });
 
+test("a primary failure whose fallback is the same model retries nothing and says nothing", async () => {
+  const started: FakeSession[] = [];
+  const runtime = factory(started);
+  const manager = new LiveSessions(runtime, undefined, async () => ({
+    ...DEFAULT_SETTINGS,
+    models: { primary: "openai/gpt", fallback: "openai/gpt", utility: "openai/tiny", thinking: "", retryAttempts: 3, routes: [] },
+  }));
+  manager.ensure(recordFor("same-model"));
+  await waitForBoot(manager, "same-model");
+  const session = started[0]!;
+  await session.setModel("openai", "gpt");
+  session.switched = [];
+
+  const notices: unknown[] = [];
+  manager.subscribe("same-model", (message) => { if (message.kind === "event" && message.event.type === "notice") notices.push(message.event); });
+  // A run end reaches this listener only when no fallback retry took the turn over, so it is what says the settle
+  // path finished.
+  const ended = new Promise<void>((resolve) => { manager.watchRunEnds((end) => { if (end.id === "same-model") resolve(); }); });
+  await manager.prompt("same-model", "keep working");
+  assert.equal(manager.status("same-model"), "running", "the run is under way before the failure arrives");
+  session.history = [
+    { kind: "message", role: "user", text: "keep working" },
+    { kind: "error", message: "provider unavailable" },
+  ];
+  session.emit({ type: "settled" });
+  await ended;
+
+  assert.deepEqual(notices, [], "the fallback is the primary, so there is no second model to announce");
+  assert.deepEqual(session.switched, [], "nothing to switch to");
+  assert.deepEqual(session.prompts, ["keep working"], "the failed turn is not sent again");
+  assert.equal(manager.status("same-model"), "idle", "and the run has stopped");
+});
+
 test("the manager closes the prompt race before a runtime reports streaming", async () => {
   let accept!: () => void;
   const accepted = new Promise<void>((resolve) => {
