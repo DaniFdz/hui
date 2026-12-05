@@ -10,5 +10,9 @@ export default defineConfig({
     restoreMocks: true,
     unstubGlobals: true,
     setupFiles: ["./vitest.setup.ts"],
+    // Half the runner's cores on CI: a 4 vCPU hosted runner then runs two workers instead of three, which leaves a
+    // core for the headless browsers the browser suite launches. A local run keeps Vitest's default of one worker
+    // per core minus one, which is what developers expect.
+    maxWorkers: process.env.CI ? "50%" : undefined,
   },
 });
