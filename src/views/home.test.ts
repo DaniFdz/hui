@@ -590,7 +590,37 @@ test("the composer send control uses OpenClaw's SVG geometry and state colors", 
   assert.match(styles, /--chat-composer-send-size:\s*32px/);
   assert.match(styles, /\.agent-chat__input \.chat-send-btn--send > svg\s*\{[^}]*width:\s*21px;[^}]*height:\s*21px;/s);
   assert.match(styles, /\.agent-chat__input \.chat-send-btn:disabled\s*\{[^}]*background:\s*var\(--chat-composer-hover\);[^}]*color:\s*var\(--chat-composer-tertiary\);[^}]*opacity:\s*1;/s);
+  // ...and HUI restates that ink one step up the same ramp: the tertiary step measured 2.62:1 on the light theme's wash,
+  // which is a glyph the eye has to hunt for on a control that is only waiting for words.
+  assert.match(styles, /\.agent-chat__input \.chat-send-btn:disabled\s*\{\s*color:\s*var\(--chat-composer-secondary\);\s*\}/u);
   assert.match(styles, /\.agent-chat__input \.chat-send-btn\s*\{[^}]*height:\s*var\(--chat-composer-send-size\);[^}]*color:\s*var\(--primary-foreground\);[^}]*box-shadow:\s*none;/s);
+});
+
+// The reference draws both of the composer's filled controls at 2 user units on a 24-unit grid, which the composer's
+// own box sizes down to a 1.75px stroke (Send, 21px) and 1.5px inherited into the call's 17px glyph. At 1x that is a
+// hairline: the colours clear AA (5.17:1 and 10.42:1 in the light theme), and the glyphs still read as pale sketches of
+// their own fill. Each sheet states the weight its glyph needs, and 2.5/2.25 units give every stroke a solid core.
+test("the composer's filled controls draw their glyphs heavy enough to read at 1x", () => {
+  const chatStyles = readStyles("../styles/openclaw-chat.css");
+  const voiceStyles = readFileSync(new URL("../styles/live-voice.css", import.meta.url), "utf8");
+
+  assert.match(chatStyles, /\.agent-chat__input \.chat-send-btn--send > svg\s*\{\s*stroke-width:\s*2\.5px;\s*\}/u);
+  assert.match(voiceStyles, /\.agent-chat__input \.agent-chat__input-btn--live > svg\s*\{[^}]*stroke-width:\s*2\.25px;/su);
+});
+
+// On a phone the reference footer paints one glyph tier — `--muted` — over every icon it holds, and that tier outranks
+// the two fills which state their own ink. Under it Send's arrow measured 1.05:1 on `--primary` and the call's waveform
+// 2.01:1 on `--text` (light theme, 390px), and every palette failed the same way in both modes. Each control restates its
+// pair for the narrower cascade; the assertions name the tier's class too, so a rule that loses the cascade fails here.
+test("the phone's composer row keeps each filled control's own ink", () => {
+  const chatStyles = readStyles("../styles/openclaw-chat.css");
+  const voiceStyles = readFileSync(new URL("../styles/live-voice.css", import.meta.url), "utf8");
+  const phoneRule = (styles: string, selector: string, ink: string) =>
+    new RegExp(`@media \\(max-width: 560px\\)\\s*\\{[\\s\\S]*?\\.agent-chat__input--mobile-toolbar\\s*\\.agent-chat__composer-footer\\s*${selector}\\s*>\\s*svg\\s*\\{\\s*color:\\s*${ink};`, "u").test(styles);
+
+  assert.ok(phoneRule(chatStyles, "\\.chat-send-btn--send:not\\(:disabled\\)", "var\\(--primary-foreground\\)"), "Send's arrow keeps the ink its fill is drawn for");
+  assert.ok(phoneRule(chatStyles, "\\.chat-send-btn--stop", "var\\(--danger\\)"), "Stop's square keeps the danger ink that reads as interrupt");
+  assert.ok(phoneRule(voiceStyles, "\\.agent-chat__input-btn--live:not\\(:disabled\\)", "var\\(--bg\\)"), "the call's waveform keeps the pair its circle holds");
 });
 
 test("Task progress lives in the Run status popover and never draws in the transcript", async () => {

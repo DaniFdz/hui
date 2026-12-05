@@ -2608,6 +2608,38 @@ own toggle still closes it. */
   .agent-chat__composer-combobox > :is(textarea, input) { padding-top: 7px; padding-bottom: 7px; }
 }
 
+/* The composer's primary fill holds its glyph the way a button holds its label: one ink pair, stated by the button
+ * (`color: var(--primary-foreground)` on the fill). The reference draws that glyph at 2 units on a 24-unit grid, which a
+ * 21px box renders as a 1.75px stroke — the colour clears AA in both modes (5.17:1 on light `--primary`, 4.75:1 on dark)
+ * while the arrow itself reads as a pale sketch of one at 1x. 2.5 units gives every stroke a solid core. */
+.agent-chat__input .chat-send-btn--send > svg { stroke-width: 2.5px; }
+
+/* An unavailable Send keeps the muted wash that says "not yet", and its arrow keeps enough ink to be read on it: the
+ * reference's tertiary step measured 2.62:1 on that wash in the light theme (3.65:1 in the dark one), a glyph to hunt
+ * for. The quiet tier the microphone and the plus already wear is the same reserved ink, so the row keeps one ramp. */
+.agent-chat__input .chat-send-btn:disabled { color: var(--chat-composer-secondary); }
+
+/* The phone's footer paints one glyph tier (`--muted`) over every icon it holds (`openclaw-reference/chat/
+ * composer-surface.css`), and that tier outranks the two fills which state their own ink: Send's arrow read 1.05:1 on
+ * `--primary` at 390px, and Stop's square lost the `--danger` that says "interrupt". Both pairs are restated here for the
+ * narrower cascade; an unavailable Send keeps the muted tier, because its fill is then a step of the surface, not the
+ * accent. */
+@media (max-width: 560px) {
+  .agent-chat__input--mobile-toolbar
+    .agent-chat__composer-footer
+    .chat-send-btn--send:not(:disabled)
+    > svg {
+    color: var(--primary-foreground);
+  }
+
+  .agent-chat__input--mobile-toolbar
+    .agent-chat__composer-footer
+    .chat-send-btn--stop
+    > svg {
+    color: var(--danger);
+  }
+}
+
 /* The phone's keyboard ends the page: nothing sits below it, so the home-indicator gap (and the composer's own
  * breathing room above it) would read as a strip between the composer and the keys. `installNativeShell` marks the
  * root from the keyboard plugin's show/hide events; while it is open the composer sits directly on the keyboard.
