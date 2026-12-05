@@ -12,7 +12,9 @@ test("the Diff view lists an uncommitted file, and opens on the previous branch 
 
   await hui.open(`/sessions/${session.id}`);
   await openWork(screen, "Diff");
-  await expect(screen.getByText("change.txt", { exact: true })).toBeVisible();
+  // A phone's width mounts a second, hidden Diff view, and the row's hover tooltip portals the same path, so the file is
+  // read as its own row: a role query skips the hidden copy, and the tooltip is not a button.
+  await expect(screen.getByRole("button", { name: /^Added change\.txt/u })).toBeVisible();
 
   // Nothing is uncommitted in a fresh checkout, so the view opens on the previous branch instead.
   const clean = await hui.repository();
