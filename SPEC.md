@@ -2289,7 +2289,8 @@ group chief's own group is the default, then the caller's cwd, group and worker,
 but never its model or thinking level: the lead starts on the route's model, or
 on a raw model only when HUI's Settings selects it (the primary, the fallback,
 the utility or a configured route's model), else on the saved primary model, and
-its reasoning comes from the route, then the call, then the saved default. A
+its reasoning comes from the call's own level, then the route's pinned level,
+then the saved default, and never the calling chat's. A
 group chief works in its own bot folder, so a group that
 names no directory is refused ("This group has no project directory. Set it in
 the group's New session defaults.") rather than place the session there. The brief reaches

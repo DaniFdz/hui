@@ -44,11 +44,23 @@ function selectedModels(models: Settings["models"]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
+/** The routes a refusal offers beside the selected models: the configured ones in their own order, so an agent is never
+ * sent to a route that does not exist, and no clause at all while none is configured. */
+function routeHint(routes: Settings["models"]["routes"]): string {
+  return routes.length ? `, or a route (${routes.map((entry) => entry.name).join(", ")})` : "";
+}
+
+/** A level a call may hand a lead: PI's levels through Maximum. Ultra is the operator's own per-session choice, so no
+ * call, saved default or route delegates it. */
+function isCallThinkingLevel(level: string): boolean {
+  return isThinkingLevel(level) && level !== "ultra";
+}
+
 /**
  * What a lead or a child starts on: the route a call names (its model and thinking level), or a raw model only when
  * Settings selects it — the primary, the fallback, the utility or a configured route's model — else the primary. The
- * reasoning comes from the route, then the call, then the saved default: never the calling chat's, so no session
- * inherits a level the operator did not choose for it.
+ * reasoning comes from the call, then the route's pinned level, then the saved default — never the calling chat's, so no
+ * session inherits a level the operator did not choose for it.
  */
 export function leadRouting(input: {
   models: Settings["models"];
@@ -68,16 +80,17 @@ export function leadRouting(input: {
     const selected = selectedModels(models);
     if (!selected.includes(model)) {
       throw new AgentToolInputError(
-        `The lead runs on a model selected in HUI's Settings → Models. Selected: ${selected.length ? selected.join(", ") : "none yet"}, or a route (worker, verifier).`,
+        `The lead runs on a model selected in HUI's Settings → Models. Selected: ${selected.length ? selected.join(", ") : "none yet"}${routeHint(models.routes)}.`,
       );
     }
   }
-  if (thinking && !isThinkingLevel(thinking)) {
+  if (thinking && !isCallThinkingLevel(thinking)) {
     throw new AgentToolInputError(`Unsupported thinking level: ${thinking}`);
   }
   const picked = route ? resolveSubagentRoute(models.routes, route) : undefined;
   const chosen = picked?.model || model || models.primary || undefined;
-  if (chosen) assertModelAvailable(input.available ?? [], chosen, route);
+  // Only a model the route supplied is the route's to fix: one inherited from the primary is the primary's.
+  if (chosen) assertModelAvailable(input.available ?? [], chosen, picked?.model ? route : undefined);
   const level = thinking || picked?.thinking || models.thinking || undefined;
   return {
     ...(chosen ? { model: chosen } : {}),

@@ -33,7 +33,7 @@ test("a lead refuses a raw model HUI's Settings does not select, naming the sele
       assert.equal(error.name, "AgentToolInputError");
       assert.equal(
         error.message,
-        "The lead runs on a model selected in HUI's Settings → Models. Selected: deepseek/deepseek-v4, openai/gpt-6, openai/gpt-6-mini, google/gemini-9, or a route (worker, verifier).",
+        "The lead runs on a model selected in HUI's Settings → Models. Selected: deepseek/deepseek-v4, openai/gpt-6, openai/gpt-6-mini, google/gemini-9, or a route (worker, reviewer, explorer).",
       );
       return true;
     },
@@ -46,9 +46,19 @@ test("a lead refuses a raw model when Settings selects nothing, and says so", ()
     (error: Error) => {
       assert.equal(
         error.message,
-        "The lead runs on a model selected in HUI's Settings → Models. Selected: none yet, or a route (worker, verifier).",
+        "The lead runs on a model selected in HUI's Settings → Models. Selected: none yet.",
       );
       return true;
+    },
+  );
+});
+
+test("a refusal offers no route while none is configured", () => {
+  assert.throws(
+    () => leadRouting({ models: models({ routes: [] }), model: "anthropic/claude-opus-5-5" }),
+    {
+      name: "AgentToolInputError",
+      message: "The lead runs on a model selected in HUI's Settings → Models. Selected: deepseek/deepseek-v4, openai/gpt-6, openai/gpt-6-mini.",
     },
   );
 });
@@ -162,6 +172,24 @@ test("a route whose model the catalog does not hold names the route to fix", () 
       name: "AgentToolInputError",
       message: "Route worker names an unavailable model; update it in HUI's Settings → Models → Subagent routes.",
     },
+  );
+});
+
+test("a route with no model never blames the route for an unavailable primary", () => {
+  assert.throws(
+    () => leadRouting({
+      models: models({ primary: "openai/missing", fallback: "", utility: "", routes: [inheriting] }),
+      route: "explorer",
+      available: ["openai/gpt-6"],
+    }),
+    { name: "AgentToolInputError", message: "Unknown model: openai/missing. Available models include openai/gpt-6." },
+  );
+});
+
+test("Ultra is the operator's own level, so a call never delegates it", () => {
+  assert.throws(
+    () => leadRouting({ models: models(), thinking: "ultra" }),
+    { name: "AgentToolInputError", message: "Unsupported thinking level: ultra" },
   );
 });
 
