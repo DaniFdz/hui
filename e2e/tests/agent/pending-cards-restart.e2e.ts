@@ -19,7 +19,7 @@ const ASK = `E2E_CALL:${Buffer.from(JSON.stringify({
 test("a gateway restart ends the waiting question, secret and suggestion cards and brings none of them back", { tags: ["AGENT-021"], platforms: ["web"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
   const card = screen.getByTestId("question-card");
-  const suggestion = screen.getByText("Suggested task", { exact: false });
+  const suggestionRows = screen.getByTestId("suggested-task");
   const waiting = screen.getByLabel("Session status: Waiting for your answer");
   const idle = screen.getByLabel("Session status: Idle");
   const interrupted = (start: string, tool: string) =>
@@ -40,7 +40,7 @@ test("a gateway restart ends the waiting question, secret and suggestion cards a
   const suggested = await hui.createSession({ title: "Pending suggestion" });
   await hui.open(`/sessions/${suggested.id}`);
   await hui.prompt(suggested, "E2E_SUGGEST_TASK");
-  await expect(suggestion).toHaveCount(1);
+  await expect(suggestionRows).toHaveCount(2);
   await expect(transcript.getByText("I flagged two follow-ups as suggestion cards instead of doing them now.")).toBeVisible();
 
   await hui.restartGateway();
@@ -66,5 +66,5 @@ test("a gateway restart ends the waiting question, secret and suggestion cards a
   await hui.open(`/sessions/${suggested.id}`);
   await expect(idle).toBeVisible();
   await expect(transcript.getByText("I flagged two follow-ups as suggestion cards instead of doing them now.")).toBeVisible();
-  await expect(suggestion).toHaveCount(0);
+  await expect(suggestionRows).toHaveCount(0);
 });

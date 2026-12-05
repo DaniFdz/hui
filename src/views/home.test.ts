@@ -1719,6 +1719,40 @@ test("an opened tool call scrolls inside its own card, and no inner block adds a
   );
 });
 
+test("suggested tasks are folded rows at the transcript's live edge, not an overlay", async () => {
+  const picker = { id: "s1", title: "Fix the picker", problem: "It differs.", fix: "", cwd: "/repo/web", createdAt: "2026-09-26T00:00:00.000Z" };
+  const terminal = { id: "s2", title: "Drop the native select", problem: "It ignores the theme.", fix: "Use the HUI picker.", cwd: "/repo/cli", createdAt: "2026-09-26T01:00:00.000Z" };
+  const suggestions = (suggestions: readonly unknown[], expanded = new Set<string>()) => ({ suggestions, pendingId: "", copiedId: "", expanded, jiraConfigured: false });
+  const html = await renderWorkerSession("idle", { taskSuggestions: suggestions([terminal, picker]) });
+  assert.doesNotMatch(html, /chat-gutter-stack/u);
+  const inner = html.slice(html.indexOf('class="chat-thread-inner"'), html.indexOf('class="chat-scroll-to-bottom-wrap"'));
+  assert.equal(inner.split('class="chat-suggestion"').length - 1, 2, "both rows sit inside the transcript's own column");
+  assert.ok(inner.indexOf("Fix the picker") < inner.indexOf("Drop the native select"), "rows read oldest first");
+  assert.match(html, /class="btn btn--ghost btn--icon chat-icon-btn chat-suggestions-toggle" aria-label=2 suggested tasks data-hui-tooltip=2 suggested tasks @click=>/u);
+  assert.match(html, /class="chat-suggestions-toggle__badge" aria-hidden="true">2<\/span>/u);
+
+  const one = await renderWorkerSession("idle", { taskSuggestions: suggestions([picker]) });
+  assert.match(one, /aria-label=1 suggested task data-hui-tooltip=1 suggested task/u);
+  assert.match(one, /class="chat-suggestions-toggle__badge" aria-hidden="true">1<\/span>/u);
+  assert.doesNotMatch(await renderWorkerSession("idle"), /chat-suggestions-toggle/u, "no badge without suggestions");
+});
+
+test("a folded suggested task draws none of its Markdown", async () => {
+  const suggestion = { id: "s1", title: "Fix the picker", problem: "It **differs** from the docs.", fix: "Use the HUI picker.", cwd: "/repo/web", createdAt: "2026-09-26T00:00:00.000Z" };
+  const props = (expanded: ReadonlySet<string>) => ({ suggestions: [suggestion], pendingId: "", copiedId: "", expanded, jiraConfigured: false });
+  const folded = await renderWorkerSession("idle", { taskSuggestions: props(new Set()) });
+  assert.match(folded, /class="chat-suggestion__row"/u);
+  // The transcript's own rows draw `chat-text`; only the suggested task's own markup is read here.
+  const foldedRow = folded.slice(folded.indexOf('data-testid="suggested-task"'));
+  assert.doesNotMatch(foldedRow, /class="chat-text"/u);
+  assert.doesNotMatch(foldedRow, /Problem<\/h4>/u);
+  assert.doesNotMatch(folded, /<strong>differs<\/strong>/u);
+  const opened = await renderWorkerSession("idle", { taskSuggestions: props(new Set(["suggestion:s1"])) });
+  assert.match(opened, /Problem<\/h4>/u);
+  assert.match(opened, /<strong>differs<\/strong>/u);
+  assert.match(opened, /Use the HUI picker\./u);
+});
+
 test("subagent and watcher cards blur nothing behind them, so a long chat keeps painting as it scrolls", () => {
   const styles = readStyles("../styles/openclaw-chat.css").replace(/\/\*[\s\S]*?\*\//gu, "");
   const cardRules = styles.match(/(?<=^|[{}])[^{}]*\.chat-subagents[^{}]*\{[^}]*\}/gu) ?? [];

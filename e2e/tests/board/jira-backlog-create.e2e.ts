@@ -11,7 +11,10 @@ test("Create Jira task… from a local task opens Create Jira work item from the
   const source = await world.createSession({ title: "Filing task source" });
   await world.prompt(source, call("suggest_task", { title: "Filing task", problem, fix }));
   await hui.open(`${world.url}/sessions/${source.id}`);
-  await screen.getByRole("button", "More filing options").tap();
+  // A suggestion's own actions are drawn once its folded row is open.
+  const suggestion = screen.getByTestId("suggested-task").filter({ hasText: "Filing task" });
+  await suggestion.getByText("Filing task").tap();
+  await suggestion.getByRole("button", "More filing options").tap();
   await screen.getByText("Add to backlog", { visible: true }).tap();
   await expect(screen.getByText("Added “Filing task” to the Kanban backlog.")).toBeVisible();
 

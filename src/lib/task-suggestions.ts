@@ -1,4 +1,4 @@
-/** Normalizes task suggestions, previews session and Jira prompts and keeps the selected card index valid. */
+/** Normalizes task suggestions and previews session and Jira prompts. */
 import type { TaskSuggestion } from "../api/schema/task-suggestions.ts";
 export type { TaskSuggestion, TaskSuggestionStartMode } from "../api/schema/task-suggestions.ts";
 
@@ -69,6 +69,7 @@ export function taskSuggestionPrompt(suggestion: Pick<TaskSuggestion, "title" | 
   ].join("\n\n");
 }
 
-export function clampSuggestionIndex(index: number, count: number): number {
-  return count ? Math.min(Math.max(0, index), count - 1) : 0;
+/** The suggestion id a `suggestion:<id>` copy marker names, empty otherwise. */
+export function suggestionCopyId(copiedId: string): string {
+  return copiedId.startsWith("suggestion:") ? copiedId.slice("suggestion:".length) : "";
 }

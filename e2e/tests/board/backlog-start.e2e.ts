@@ -13,7 +13,10 @@ test("a backlog item's title, Options → Start session… and a drop on a stage
   const source = await hui.createSession({ title: "Start task source" });
   await hui.prompt(source, call("suggest_task", { title: "Started task", problem, fix }));
   await hui.open(`/sessions/${source.id}`);
-  await screen.getByRole("button", "Add to backlog").tap();
+  // A suggestion's own actions are drawn once its folded row is open.
+  const suggestion = screen.getByTestId("suggested-task").filter({ hasText: "Started task" });
+  await suggestion.getByText("Started task").tap();
+  await suggestion.getByRole("button", "Add to backlog").tap();
   await expect(screen.getByText("Added “Started task” to the Kanban backlog.")).toBeVisible();
 
   await hui.open("/kanban");

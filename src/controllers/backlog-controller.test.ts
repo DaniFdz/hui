@@ -156,28 +156,15 @@ test("a filed suggestion leaves its card at once and the panes hear of it", asyn
   fake.calls[0]!.answer({ configured: true });
   await settle();
   assert.equal(backlog.jiraConfigured, true);
-  backlog.setSuggestionIndex(5);
-  assert.equal(backlog.taskSuggestionIndex, 1);
   backlog.fileSuggestionInJira(backlog.taskSuggestions[1]!);
   await settle();
   assert.equal(backlog.jiraCreateSession, SOURCE);
   backlog.jiraCreated({ key: "HUI-4", url: "https://jira/HUI-4", suggestionId: "b" });
   assert.deepEqual(backlog.taskSuggestions.map(({ id }) => id), ["a"]);
-  assert.equal(backlog.taskSuggestionIndex, 0);
   assert.equal(backlog.jiraCreateSession, undefined);
   assert.equal(backlog.jiraCreateSuggestion, undefined);
   assert.equal(paneChanges(), 1);
   assert.deepEqual(notes, ["Created Jira work item HUI-4."]);
-});
-
-test("a newly flagged suggestion shows first; otherwise the operator keeps their place", () => {
-  const { backlog } = setup();
-  backlog.adoptSnapshot([suggestion("a"), suggestion("b")], []);
-  backlog.setSuggestionIndex(1);
-  backlog.adoptSnapshot([suggestion("a"), suggestion("b"), suggestion("c")], []);
-  assert.equal(backlog.taskSuggestionIndex, 1);
-  backlog.adoptSnapshot([suggestion("new"), suggestion("a")], []);
-  assert.equal(backlog.taskSuggestionIndex, 0);
 });
 
 test("saving a suggestion to the backlog runs once and drops the answer for another session", async () => {

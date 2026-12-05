@@ -189,6 +189,13 @@ export const icons = {
     <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />`),
 };
 
+/** Glyphs HUI draws itself, held apart from the upstream geometry `icons` locks: same stroke shell and 24×24 viewBox,
+ * but no OpenClaw original behind them. */
+export const huiIcons = {
+  /** A flagged follow-up: a pole with a pennant, the mark on a suggested task. */
+  flag: strokeIcon(svg`<path d="M5 21V4h12l-2.4 4L17 12H5" />`),
+};
+
 /** Brand marks HUI draws itself (Octicons MIT, Simple Icons CC0). They are filled, not stroked, so they stay out
  * of the pinned OpenClaw geometry in `icons` and its manifest. */
 export const brandMarks = {

@@ -8,7 +8,10 @@ test("without a Jira connection the Backlog shows local tasks and the Connect Ji
   const source = await hui.createSession({ title: "Local task source" });
   await hui.prompt(source, call("suggest_task", { title: "Local only task", problem: "Local only task needs a look." }));
   await hui.open(`/sessions/${source.id}`);
-  await screen.getByRole("button", "Add to backlog").tap();
+  // A suggestion's own actions are drawn once its folded row is open.
+  const suggestion = screen.getByTestId("suggested-task").filter({ hasText: "Local only task" });
+  await suggestion.getByText("Local only task").tap();
+  await suggestion.getByRole("button", "Add to backlog").tap();
   await expect(screen.getByText("Added “Local only task” to the Kanban backlog.")).toBeVisible();
   await hui.createSession({ title: "Usable card" });
   expect((await hui.api<{ jira: { status: string } }>("GET", "/__hui/backlog")).jira.status).toBe("unconfigured");

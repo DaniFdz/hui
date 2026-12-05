@@ -17,20 +17,22 @@ const suggest = (suggestion: Record<string, unknown>) =>
 /** How a rendered prompt reads: Markdown code as the words it styles. */
 const styled = (text: string) => text.replaceAll("`", "");
 
-test("Add to backlog tells the operator it landed, removes the card, and the board's Backlog holds it as a local task", { tags: ["AGENT-051"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const card = screen.getByRole("article", { name: SUGGESTION.title });
+test("Add to backlog tells the operator it landed, removes the row, and the board's Backlog holds it as a local task", { tags: ["AGENT-051"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const row = screen.getByTestId("suggested-task").filter({ hasText: SUGGESTION.title });
   const board = screen.getByLabel("Kanban board");
-  // Without Jira the card's one filing action is its own button.
   const session = await hui.createSession({ title: "Filed to the backlog" });
   await hui.open(`/sessions/${session.id}`);
   await hui.prompt(session, suggest(SUGGESTION));
-  await expect(card).toBeVisible();
-  await expect(card.getByRole("button", "More filing options")).toBeHidden();
-  await expect(card.getByRole("button", "Create Jira task")).toBeHidden();
+  await expect(row).toBeVisible();
 
-  await card.getByRole("button", "Add to backlog").tap();
+  // A row's actions are drawn once it is open; without Jira its one filing action is its own button.
+  await row.getByText(SUGGESTION.title).tap();
+  await expect(row.getByRole("button", "More filing options")).toBeHidden();
+  await expect(row.getByRole("button", "Create Jira task")).toBeHidden();
+
+  await row.getByRole("button", "Add to backlog").tap();
   await expect(screen.getByText(`Added “${SUGGESTION.title}” to the Kanban backlog.`)).toBeVisible();
-  await expect(card).toBeHidden();
+  await expect(row).toHaveCount(0);
 
   // The board's Backlog keeps it as a local task with its problem's first line and the conversation's directory.
   await hui.open("/kanban");
@@ -41,8 +43,8 @@ test("Add to backlog tells the operator it landed, removes the card, and the boa
   await expect(board.getByText(basename(hui.workspace)).first()).toBeVisible();
 });
 
-test("Start in a new worktree creates a checkout on a branch with the configured prefix, opens the card as its first turn and removes it", { tags: ["AGENT-048"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const card = screen.getByRole("article", { name: SUGGESTION.title });
+test("Start in a new worktree creates a checkout on a branch with the configured prefix, opens the row as its first turn and removes it", { tags: ["AGENT-048"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const row = screen.getByTestId("suggested-task").filter({ hasText: SUGGESTION.title });
   // A session swap leaves the pane it came from on screen for a moment: the open conversation is the visible one.
   const transcript = screen.getByTestId("transcript", { visible: true });
   const repo = await hui.repository();
@@ -53,9 +55,11 @@ test("Start in a new worktree creates a checkout on a branch with the configured
   const session = await hui.createSession({ title: "Worktree from a suggestion", cwd: repo.path });
   await hui.open(`/sessions/${session.id}`);
   await hui.prompt(session, suggest(SUGGESTION));
-  await expect(card).toBeVisible();
+  await expect(row).toBeVisible();
 
-  await card.getByRole("button", "More start options").tap();
+  // A row's actions are drawn once it is open.
+  await row.getByText(SUGGESTION.title).tap();
+  await row.getByRole("button", "More start options").tap();
   await screen.getByRole("menuitem", { name: "Start in a new worktree" }).tap();
 
   // The new conversation opens on the card's prompt, in a checkout of its own.
@@ -79,7 +83,7 @@ test("Start in a new worktree creates a checkout on a branch with the configured
   const branch = /^branch refs\/heads\/(.+)$/mu.exec(worktrees)?.[1];
   expect(branch?.startsWith(settings.branchPrefix)).toBe(true);
 
-  // The card is gone from the conversation it came from.
+  // The row is gone from the conversation it came from.
   await hui.open(`/sessions/${session.id}`);
-  await expect(screen.getByRole("article")).toHaveCount(0);
+  await expect(screen.getByTestId("suggested-task")).toHaveCount(0);
 });

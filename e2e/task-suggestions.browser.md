@@ -72,6 +72,27 @@ inside the 18–372px card with no horizontal overflow; no page errors.
 Menu items reuse the session-menu classes but match the card's own 12px
 actions: 12px labels, 26px rows on desktop, 36px touch rows at 390×844.
 
+## Inline folded rows (2026-12-05 follow-up)
+
+Each `suggest_task` is now a folded `<details class="chat-suggestion"
+data-testid="suggested-task">` at the end of `.chat-thread-inner`, after the
+question card: oldest first, one row per suggestion, no pager and no *Show
+details*. The summary holds the flag, *Suggested task*, the title and a
+chevron; opening it draws, in place, the directory chip, *Problem* and
+*Proposed fix* as Markdown (*Not known yet.* when the agent gave no fix), the
+*Copy task* / *Dismiss suggestion* controls and the action row (*Add to
+backlog*, or *Create Jira task* with *More filing options* once Jira is
+connected; *Start in a new session* with *More start options*). The
+transcript's top-right gutter and its `1/2` counter are gone: several rows all
+read at once. The session header gained a flag button whose name and count read
+*2 suggested tasks*, then *1 suggested task*, and is gone with the last row;
+tapping it scrolls back to the live edge.
+
+Geometry at 1440×900 and 390×844: **to be measured**. The verifier records a
+folded and an opened row's own width against the transcript column, that the
+opened row's actions wrap inside it, that the page has no horizontal overflow
+in either view, and that a row never covers the composer. No page errors.
+
 ## Proof gap
 
 The managed browser profile exited mid-run (attach-only), so the remainder ran
