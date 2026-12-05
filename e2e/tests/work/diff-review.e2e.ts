@@ -22,6 +22,6 @@ test("the Diff view lists an uncommitted file, and opens on the previous branch 
   await hui.open(`/sessions/${committed.id}`);
   await openWork(screen, "Diff");
   await expect(hui.picker(screen, { prefix: "Compare:" })).toHaveAttribute("aria-label", "Compare: Against the previous branch");
-  // The same undrawn copy draws this summary too, so the read is the drawn one.
+  // A second, undrawn copy of this view can draw this summary too, so the read is the drawn one.
   await expect(screen.getByText(/merge base with main/u, { visible: true })).toBeVisible();
 });
