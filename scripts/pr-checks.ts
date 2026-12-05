@@ -41,11 +41,27 @@ function checksSection(body: string): string | undefined {
   return end < 0 ? rest : rest.slice(0, end);
 }
 
+/** Drops HTML comment spans, so the template's instructions are not mistaken for something the author ran. */
+function withoutComments(text: string): string {
+  const kept: string[] = [];
+  let index = 0;
+  for (;;) {
+    const open = text.indexOf("<!--", index);
+    if (open < 0) {
+      kept.push(text.slice(index));
+      return kept.join("");
+    }
+    kept.push(text.slice(index, open));
+    const close = text.indexOf("-->", open + 4);
+    if (close < 0) return kept.join("");
+    index = close + 3;
+  }
+}
+
 function checksAreFilled(body: string): boolean {
   const section = checksSection(body);
   if (section === undefined) return false;
-  const withoutComments = section.replace(/<!--[\s\S]*?-->/gu, "");
-  return /(?:npm|node|npx|git|bun|pnpm)\s+\S+/u.test(withoutComments);
+  return /(?:npm|node|npx|git|bun|pnpm)\s+\S+/u.test(withoutComments(section));
 }
 
 /**
