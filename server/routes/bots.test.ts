@@ -1115,3 +1115,63 @@ test("one of a bot's own skills is read and replaced through the guarded routes"
   assert.equal((await call(`/__hui/bots/${bot.id}/skills/verify`, "PUT", { text: "---\nname: other\n---\n" })).status, 400, "the folder's name and the frontmatter name stay together");
   assert.equal((await call(`/__hui/bots/${bot.id}/skills/none`)).status, 404);
 });
+
+test("a lead starts on the model Settings selects, the route it names, or the saved default, never the caller's own", { timeout: 180_000 }, async (t) => {
+  // Settings are the operator's choice, read when the session is created: the chief's own chat keeps the values it was
+  // created with while the lead takes what the file holds at its own creation.
+  const writeModels = (models: unknown) => writeFile(HUI_SETTINGS_FILE, JSON.stringify({ models }));
+  t.onTestFinished(() => rm(HUI_SETTINGS_FILE, { force: true }));
+  await writeModels({ primary: "hui-e2e/fixture", thinking: "low" });
+  const group = "Lead routing E2E";
+  assert.equal((await call("/__hui/session-groups", "POST", { name: group, cwd: workspace })).status, 200);
+  const chief = botOf(await call("/__hui/staff/chiefs", "POST", { group }));
+  const chiefChat = () => readRegistry().then((records) => records.find((record) => record.id === chief.sessionId));
+  assert.deepEqual([(await chiefChat())?.model, (await chiefChat())?.thinking], ["hui-e2e/fixture", "low"], "the chief's own chat");
+
+  // A raw model Settings does not select is refused before any session exists, and the refusal names the selected ones.
+  const before = (await readRegistry()).length;
+  const refused = await call(`/__hui/bots/${chief.id}/messages`, "POST", {
+    text: toolCalls({ name: "create_session", input: { prompt: "Run on a model nobody chose.", title: "Raw model lead", model: "hui-e2e/other" } }),
+    wait: true,
+    timeoutSeconds: 120,
+  });
+  assert.equal(refused.body["status"], "answered", JSON.stringify(refused.body));
+  // The refusal offers the routes Settings holds, by their own names: never a pair written into the tool.
+  const configured = ((await call("/__hui/settings")).body as { models: { routes: Array<{ name: string }> } }).models.routes.map((route) => route.name);
+  assert.ok(configured.length, "the staff pack configures subagent routes");
+  assert.ok(
+    String(refused.body["reply"]).includes(`The lead runs on a model selected in HUI's Settings → Models. Selected: hui-e2e/fixture, or a route (${configured.join(", ")}).`),
+    String(refused.body["reply"]),
+  );
+  const afterRefusal = await readRegistry();
+  assert.equal(afterRefusal.length, before, "no session was created");
+  assert.equal(afterRefusal.some((record) => record.title === "Raw model lead"), false);
+
+  // A route lands the lead on that route's own model and pinned level, whatever Settings' primary is by then.
+  await writeModels({ primary: "hui-e2e/other", thinking: "high", routes: [{ name: "worker", description: "Implements one scoped change.", model: "hui-e2e/fixture", thinking: "medium" }] });
+  const routed = await call(`/__hui/bots/${chief.id}/messages`, "POST", {
+    text: toolCalls({ name: "create_session", input: { prompt: "Work on the route's model.", title: "Route lead", route: "worker" } }),
+    wait: true,
+    timeoutSeconds: 120,
+  });
+  assert.equal(routed.body["status"], "answered", JSON.stringify(routed.body));
+  const routeLead = (await readRegistry()).find((record) => record.title === "Route lead");
+  assert.ok(routeLead, JSON.stringify(routed.body));
+  assert.deepEqual([routeLead.model, routeLead.thinking], ["hui-e2e/fixture", "medium"], "the route's model and pinned level");
+  await settledWith(routeLead.id, says("user", "Work on the route's model."));
+
+  // With neither, the lead starts on the saved primary and default reasoning, not on the chief's own pair.
+  const saved = await call(`/__hui/bots/${chief.id}/messages`, "POST", {
+    text: toolCalls({ name: "create_session", input: { prompt: "Work on the saved default.", title: "Default lead" } }),
+    wait: true,
+    timeoutSeconds: 120,
+  });
+  assert.equal(saved.body["status"], "answered", JSON.stringify(saved.body));
+  const defaultLead = (await readRegistry()).find((record) => record.title === "Default lead");
+  assert.ok(defaultLead, JSON.stringify(saved.body));
+  assert.deepEqual([defaultLead.model, defaultLead.thinking], ["hui-e2e/other", "high"], "Settings' primary model and default reasoning");
+  assert.deepEqual([(await chiefChat())?.model, (await chiefChat())?.thinking], ["hui-e2e/fixture", "low"], "the calling chat never lends its own");
+  await settledWith(defaultLead.id, says("user", "Work on the saved default."));
+  // Archived so their runtimes are gone before the gateway stops, as a test that created them owes the harness.
+  for (const id of [routeLead.id, defaultLead.id]) assert.equal((await call(`/__hui/sessions/${id}`, "DELETE")).status, 200);
+});

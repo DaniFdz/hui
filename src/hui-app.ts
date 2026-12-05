@@ -293,7 +293,7 @@ export class HuiApp extends HuiElement {
    * takes the toast slot: a failed launch would otherwise say the same thing twice. */
   @state() private launchNote = "";
   @state() private launchNoteLevel: NoteLevel = "info";
-  /** The runtime warning (provider retry, model fallback) the current run is narrating. */
+  /** The runtime warning (a provider retry on the same model) the current run is narrating. */
   private recoveryNotice = "";
   @state() private importNote = "";
   @state() private importFailed = false;

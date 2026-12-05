@@ -65,9 +65,10 @@ long build, test or e2e, or anything that owns a branch or a pull request gets a
 not a child. Write the brief, then create it with `create_session`: the group's
 New session defaults decide the worktree and the worker, so name one only where
 the group leaves it unset. It is the **lead** for one PR: HUI adds the PR-lead phase
-protocol. Choose its model for orchestration; it runs the phases end to end: an `explorer`, then a
-`worker` in its own checkout, then a fresh `verifier`, then a different-family `reviewer`. There is no go
-between phases; it stops only for a real decision, reports its final evidence, and I take the
+protocol. The lead starts on the model selected in Settings → Models — name a route, never a
+raw model; it runs the phases end to end: an `explorer`, then a `worker` in its own checkout,
+then a fresh `verifier`, then a different-family `reviewer`. There is no go between phases;
+it stops only for a real decision, reports its final evidence, and I take the
 decision or escalate. Never create another session for a phase. A model-less route inherits the lead's model; set route models to change a
 phase's model. It is watched by default; HUI's gateway heartbeat reports it when idle, waiting,
 errored or done, and `watch_session` lists it. I read its last reply, then send one specific
