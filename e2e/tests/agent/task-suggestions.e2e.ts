@@ -37,7 +37,7 @@ const row = (screen: Screen, title: string) => screen.getByTestId("suggested-tas
 
 /** Opens a row in place. Its title is the disclosure's own line, so a tap on it folds or unfolds the row. */
 const open = async (screen: Screen, title: string) => {
-  await row(screen, title).getByText(title).tap();
+  await row(screen, title).getByText("Suggested task").tap();
   await expect(row(screen, title).getByRole("heading", { name: "Problem" })).toBeVisible();
 };
 
@@ -125,7 +125,7 @@ test("opening a row in place reveals its directory, the problem and proposed fix
   await expect(noFix.getByRole("button", "Copy task")).toBeVisible();
 
   // Folding the row draws both sections away again.
-  await noFix.getByText(NO_FIX.title).tap();
+  await noFix.getByText("Suggested task").tap();
   await expect(noFix.getByRole("heading", { name: "Problem" })).toHaveCount(0);
   await expect(noFix.getByRole("heading", { name: "Proposed fix" })).toHaveCount(0);
   await expect(noFix.getByText("Not known yet.")).toHaveCount(0);
