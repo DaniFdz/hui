@@ -85,10 +85,16 @@ export function checkTemplate(template: string, scripts: Record<string, string>)
 if (import.meta.filename === process.argv[1]) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const packages = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
-  const title = process.env.PR_TITLE ?? "";
-  const body = process.env.PR_BODY ?? "";
+  const title = process.env.PR_TITLE;
+  const body = process.env.PR_BODY;
 
-  const problems = [...checkTitle(title), ...checkBody(body, packages.scripts)];
+  const problems: string[] = [];
+  if (title === undefined || body === undefined) {
+    // Without the event payload this still checks the template, which is the part a local run can prove.
+    console.log("PR_TITLE and PR_BODY are unset: checking the pull request template only.");
+  } else {
+    problems.push(...checkTitle(title), ...checkBody(body, packages.scripts));
+  }
   // The template is checked every run, so it cannot rot between the moments someone notices.
   problems.push(...checkTemplate(await readFile(join(root, ".github/pull_request_template.md"), "utf8"), packages.scripts));
 
@@ -96,5 +102,5 @@ if (import.meta.filename === process.argv[1]) {
     console.error(problems.map((problem) => `- ${problem}`).join("\n"));
     process.exit(1);
   }
-  console.log("pull request satisfies the title, description and template rules");
+  console.log("the pull request rules hold");
 }
