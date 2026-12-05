@@ -123,7 +123,7 @@ import { nativeShell } from "./lib/native-shell.ts";
 import { endDrawerEdgeTouch, holdDrawerEdgeDrag, startDrawerSwipe, trackDrawerEdgeTouch } from "./views/shell-drawer-swipe.ts";
 import { writeClipboardText } from "./lib/clipboard.ts";
 import { renderSettingsPage, SETTINGS_PAGES, type SettingsPage } from "./views/settings.ts";
-import { clampSuggestionIndex, taskSuggestionPrompt } from "./lib/task-suggestions.ts";
+import { suggestionCopyId, taskSuggestionPrompt } from "./lib/task-suggestions.ts";
 import type { Watcher } from "./api/watchers.ts";
 import {
   isCommandPaletteShortcut,
@@ -983,7 +983,7 @@ export class HuiApp extends HuiElement {
     this.renderedCompaction = this.conversation.compaction;
     const transcriptChanged = this.renderedTranscript !== this.conversation.transcript;
     this.renderedTranscript = this.conversation.transcript;
-    // A pending question is the transcript's last row now, so it follows the live edge with it.
+    // A pending question is the last interactive row before the suggested tasks, so it follows the live edge with them.
     if ((transcriptChanged || compactionChanged || questionChanged || changed.has("paneVisible")) && this.autoFollow) this.scrollToBottom();
     if (!this.renamingFor) {
       return;
@@ -3496,12 +3496,12 @@ export class HuiApp extends HuiElement {
       },
       taskSuggestions: {
         suggestions: this.backlog.taskSuggestions,
-        index: this.backlog.taskSuggestionIndex,
         pendingId: this.backlog.taskSuggestionPendingId,
-        copied: this.conversation.copiedId === `suggestion:${this.backlog.taskSuggestions[clampSuggestionIndex(this.backlog.taskSuggestionIndex, this.backlog.taskSuggestions.length)]?.id ?? ""}`,
-        onIndex: this.backlog.setSuggestionIndex,
-        onStart: this.backlog.startSuggestion,
+        copiedId: suggestionCopyId(this.conversation.copiedId),
+        expanded: this.expandedActivityIds,
         jiraConfigured: this.backlog.jiraConfigured === true,
+        onToggle: (suggestion, open) => this.setActivityExpanded(`suggestion:${suggestion.id}`, open),
+        onStart: this.backlog.startSuggestion,
         onCreateJira: this.backlog.fileSuggestionInJira,
         onAddToBacklog: this.backlog.saveSuggestionToBacklog,
         onCopy: (suggestion) => { void this.conversation.copy(taskSuggestionPrompt(suggestion), `suggestion:${suggestion.id}`); },

@@ -2,7 +2,8 @@
  * The chat view and the New Session form, as render functions of `HomeProps`: launch form, transcript (with who sent
  * each message HUI delivered from a bot, a session, a routine or a trigger, and what the agent handed a bot), each
  * stretch's one activity trail with the words `lib/activity-trail.ts` gives it, composer and its pickers, queue, the
- * pending question at the transcript's end, session header and bot identity. All state arrives in props and changes
+ * pending question and then the suggested tasks at the transcript's end (the question is the last interactive row,
+ * the rows follow it), session header and bot identity. All state arrives in props and changes
  * leave through callbacks; the app element owns that state, and the chat projection decides the transcript's rows.
  */
 import { formatCount, metricSummary, relativeTime, replyDraft } from "../lib/message-metadata.ts";
@@ -50,7 +51,7 @@ import { mountEditorAtEnd } from "../lib/composer/textarea.ts";
 import { composerEditorFor, mountComposerEditor, type ComposerControl, type ComposerEditor, type ComposerEditorOptions } from "../lib/composer/editor.ts";
 import { markdownToSlack, slackToMarkdown } from "../lib/composer/slack-markdown.ts";
 import { micIcon } from "../lib/dictation/icon.ts";
-import { icons } from "../lib/icons.ts";
+import { huiIcons, icons } from "../lib/icons.ts";
 import { renderEffortSelector } from "./effort-selector.ts";
 import { dismissRunStatusPanel, renderRunStatus, type GoalPanelState } from "./chat/run-status.ts";
 import { forkPoint } from "../lib/fork-point.ts";
@@ -77,7 +78,7 @@ import { conversationMarkers } from "./chat/position-rail-model.ts";
 import { positionRail } from "./chat/position-rail.ts";
 import { stickyPrompt } from "./chat/sticky-prompt.ts";
 import { renderToolCallGroup, currentCallLabel, renderToolChips, renderToolMarks, type ToolItem as ToolCallItem } from "./chat/tool-call-group.ts";
-import { renderTaskSuggestionCard, type TaskSuggestionCardProps } from "./chat/task-suggestion-card.ts";
+import { renderTaskSuggestions, type TaskSuggestionCardProps } from "./chat/task-suggestion-card.ts";
 import { renderWatcherEvent, type WatcherActivityProps } from "./chat/watcher-activity.ts";
 import { toggleNavigationDrawer } from "./shell.ts";
 import { renderBotAvatar } from "./bots.ts";
@@ -400,7 +401,7 @@ export type HomeProps = {
   childSessions: readonly SessionView[];
   runStatusPanelOpen: boolean;
   onRunStatusPanelOpenChange: (open: boolean) => void;
-  /** Pending `suggest_task` cards for the open session. */
+  /** Pending `suggest_task` rows for the open session, at the transcript's live edge. */
   taskSuggestions?: TaskSuggestionCardProps;
   /** HUI-run background watchers for the open session. */
   watchers?: WatcherActivityProps;
@@ -2737,6 +2738,15 @@ function renderTitleLine(props: HomeProps, session: SessionView) {
   return creator === nothing ? title : html`<div class="chat-pane__title-line">${title}${creator}</div>`;
 }
 
+/** Suggested tasks sit at the transcript's live edge, so the header's flag is
+ * the way back to them once they scroll out of sight. */
+function renderSuggestedTasksToggle(props: HomeProps) {
+  const count = props.taskSuggestions?.suggestions.length ?? 0;
+  if (!count) return nothing;
+  const label = `${count} suggested ${count === 1 ? "task" : "tasks"}`;
+  return html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn chat-suggestions-toggle" aria-label=${label} data-hui-tooltip=${label} @click=${props.onScrollToBottom}>${huiIcons.flag}<span class="chat-suggestions-toggle__badge" aria-hidden="true">${count}</span></button>`;
+}
+
 function renderHeader(props: HomeProps, session: SessionView) {
   return html`
     <header class="transcript__head chat-pane__header" tabindex="-1" data-testid="chat-header" draggable=${props.paneMovable ? "true" : "false"}>
@@ -2771,6 +2781,7 @@ function renderHeader(props: HomeProps, session: SessionView) {
       </div>
       <div class="chat-pane__header-trailing">
         <div class="chat-pane__actions chat-pane__header-actions">
+          ${renderSuggestedTasksToggle(props)}
           ${renderRunStatus({
             id: sessionControlId(props, "run-status"),
             session,
@@ -2849,12 +2860,11 @@ function renderTranscript(props: HomeProps, session: SessionView) {
                   ? html`<div class="chat-error" role="alert"><div class="chat-error__content">The runtime could not start.</div><button type="button" class="btn btn--sm retry-session" @click=${props.onRetry}>Retry session</button></div>`
                   : nothing}
                 <div class="chat-main__conversation">
-                  ${props.taskSuggestions?.suggestions.length ? html`<div class="chat-gutter-stack">${renderTaskSuggestionCard(props.taskSuggestions)}</div>` : nothing}
                   ${stickyPrompt({ prompts: markers.filter((marker) => marker.role === "user"), onNavigate: props.onTranscriptNavigate })}
                   <div class="chat-thread chat-thread--direct" role="log" aria-live="off" aria-relevant="additions" tabindex="0" data-testid="transcript" data-window-start=${start}
                     @scroll=${(event: Event) => props.onTranscriptScroll(event.currentTarget as HTMLElement)}>
                     ${positionRail({ sessionId: session.id, markers, onNavigate: props.onTranscriptNavigate, onReveal: reveal })}
-                    <div class="chat-thread-inner" data-hui-files-session=${props.fileLinks ? session.id : nothing} ${markdownBlocks()}>${renderTranscriptBody(props, rows, start)}${renderQuestion(props)}</div>
+                    <div class="chat-thread-inner" data-hui-files-session=${props.fileLinks ? session.id : nothing} ${markdownBlocks()}>${renderTranscriptBody(props, rows, start)}${renderQuestion(props)}${props.taskSuggestions ? renderTaskSuggestions(props.taskSuggestions) : nothing}</div>
                   </div>
                 </div>
                 <div class="chat-scroll-to-bottom-wrap"><button type="button" class="chat-scroll-to-bottom" data-visible=${String(props.showScrollToBottom)} ?inert=${!props.showScrollToBottom} aria-hidden=${String(!props.showScrollToBottom)} @click=${props.onScrollToBottom} aria-label="Scroll to latest">${icons.arrowDown}</button></div>
