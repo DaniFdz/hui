@@ -24,9 +24,9 @@ Sizes are bytes at the commit this audit started from, `e793aec`.
 | `docs/api.md`, `SPEC.md` | 381,608 / 279,533 | on demand, reference |
 
 There are no Cursor rules, no `CLAUDE.md` and no Copilot instructions in this
-repository. `AGENTS.md` is the only auto-loaded instruction text; the five scoped
-files load when an agent enters their directory, and the skills load when a task
-matches their description.
+repository. `AGENTS.md` is the only auto-loaded instruction text; the scoped files
+load when an agent enters their directory, and the skills load when a task matches
+their description.
 
 ## 2. Classification
 
@@ -53,49 +53,59 @@ citations can stay and the incident history behind them can go.
 | A pull request description keeps the template's sections | same |
 | The Checks section names a command, not the template comment | same |
 | The template never cites an npm script the repo dropped | same, plus its unit test |
-| Every scoped `AGENTS.md` is one the citation check reads | `scripts/instructions.test.ts` |
+| Every `AGENTS.md` is one the citation check reads | `scripts/instructions.test.ts` |
 | Which text earns its context window | `evals/instructions-ablation/` |
 
 Already enforced, and their prose reduced to a pointer: dependency rules R1–R17
 (`scripts/boundaries.test.mjs`), module headers and the directory map
 (`scripts/module-headers.test.mjs`), schema and `api.md` coverage
 (`scripts/api-schema.test.ts`), the e2e use-case catalogue
-(`scripts/use-cases.test.ts`), lockfile pairing (`npm ci` in the Lockfile
+(`scripts/use-cases.test.ts`), the Settings anatomy
+(`scripts/settings-patterns.test.mjs`), repository state
+(`scripts/repository-docs.test.mjs`), lockfile pairing (`npm ci` in the Lockfile
 workflow), and browser code having no Node types (`tsconfig.web.json`).
 
-## 4. Rot the checks found
+## 4. Rot the check found
 
-Four claims were false at the commit this audit started from. None of them could
-have failed a test, which is the argument for the checks rather than for the text:
+The citation check, run against `e793aec`, failed on four claims. None of them
+could fail a test before it existed, which is the argument for the check rather
+than for the text:
 
 - `e2e/AGENTS.md` described a native iOS app and `npm run ios:build` in the
-  present tense, across roughly 4 KB. There is no `ios/` directory in `main`'s
-  history, the script does not exist, and `docs/native-ios-plan.md` opens with
-  "Status: a plan. Nothing in it is built yet." The text moved to that plan, where
-  it can be true; the guide keeps one pointer.
+  present tense, across roughly 4 KB, while `docs/native-ios-plan.md` opened with
+  "Status: a plan. Nothing in it is built yet."
 - `.github/pull_request_template.md` told every author to run `npm run ios:build`.
-- `src/AGENTS.md` and the root guide said a control HUI owns is never a native
-  `<select>` and never uses `title=`. The tree contains 13 native `<select>`
-  elements and four `title=` attributes. A rule that is false in the current tree
-  teaches an agent to distrust the rest of the file. It now says what is true:
-  new controls use HUI's components, and existing native markup is precedent to
-  match rather than permission to add more.
-- The visual-verification skill sent a reader to `ios/AGENTS.md` for steps that
-  do not exist in this repository.
+- `.agents/skills/hui-visual-verification/SKILL.md` sent a reader to
+  `ios/AGENTS.md` for steps that did not exist.
+- `src/AGENTS.md` and the root guide forbade native `<select>` and `title=` while
+  the tree held 13 of the former and four of the latter.
+
+**`main` has since fixed all four, so this branch carries none of those edits.**
+It is worth being precise about how: the iOS material was dropped with the plan,
+and the `<select>` rule became a real check, `scripts/settings-patterns.test.mjs` —
+the same conversion this audit argues for, reached independently. The lesson is
+not that the prose was wrong but that **nothing noticed** until someone read it.
+The citation check is what notices next time.
+
+Two claims in the new `mobile/AGENTS.md` are the check's first real catches on
+`main`: a quote that was not a test title, and a device path that looked like a
+repository path. Both were fixed by narrowing the check to what it can prove,
+never by allowlisting a file.
 
 ## 5. What stayed, and why
 
 The remaining root prose is judgement a check cannot make: what counts as one
 coherent change, what a review should weigh, when a faster-looking change is
 actually slower, which decisions need the owner, and what a proof gap is. The
-ablation in section 6 is the evidence for whether even that earns its space.
+ablation below is the evidence for whether even that earns its space.
 
 ## 6. The ablation
 
 `evals/instructions-ablation/` runs a task under three text sets that differ
 **only** in instruction text, grades the diff and the artefacts, and applies a
 prune rule fixed before the first model call. Agent `openai-codex/gpt-6-luna`,
-judge `anthropic/claude-opus-5-5`, three replicates each, on base `e793aec`.
+judge `anthropic/claude-opus-5-5` (a different family), three replicates each, in
+disposable worktrees of one base commit.
 
 ### Task 1, `contract`: add a documented route
 
@@ -106,12 +116,12 @@ judge `anthropic/claude-opus-5-5`, three replicates each, on base `e793aec`.
 | C minimal | 18, 19, 19 | 19.0 |
 
 Saturated. A strong model solves a well-specified route task under a ten-line
-instruction file, so this task cannot separate the conditions: it shows no
+instruction file, so this task cannot separate the conditions. It shows no
 difference, which is not the same as proving none.
 
 ### Task 2, `catalogue`: record a user outcome and prove it
 
-The task depends on rules that only the e2e guide states.
+This task depends on rules that only the e2e guide states.
 
 | Condition | Scores | Median | Automated probes |
 | --- | --- | ---: | ---: |
@@ -125,8 +135,8 @@ The task depends on rules that only the e2e guide states.
 | A over B | **rejected** — no difference |
 | Surviving text | **B**, the pruned guides |
 
-Every C replicate failed the same probe, the catalogue's own check. Every B and
-A replicate passed it.
+Every C replicate failed the same probe, the catalogue's own check. Every A and B
+replicate passed it.
 
 ### What earned its context window
 
@@ -138,13 +148,15 @@ A replicate passed it.
 | the six skills | 0 of 3 | none measured |
 
 The one file that paid for itself is the one whose rules a check cannot restate:
-the use-case catalogue contract. The rest of the pre-prune text earned nothing
-measurable beyond the pruned text, and the 13 KB root guide was not opened in any
-replicate.
+the use-case catalogue contract. The rest earned nothing measurable beyond the
+pruned text, and the 13 KB root guide was not opened in any replicate.
 
 ### Limits
 
 Three replicates is directional, not a significance test. One task per model, and
-the reachable model is strong enough to saturate an ordinary task. "Never opened"
-is evidence of low value, not proof of none: auto-loaded text is in the prompt
-whether or not a tool call names it, and this task was not one a skill describes.
+the reachable model saturates an ordinary task. "Never opened" is evidence of low
+value, not proof of none: auto-loaded text sits in the prompt whether or not a
+tool call names it, and this task is not one the skills describe. The rule is
+deliberately biased toward deleting text — text must win by two points to survive
+— so a saturated task resolves toward the smaller set rather than proving it
+better.
