@@ -752,6 +752,13 @@ function renderModelsPage(props: SettingsProps) {
   `;
 }
 
+/** The Fallback model row's read-only value: it is the primary, shown by the catalog's name when the catalog has it and
+ * by the ref that was saved otherwise, and as PI default while nothing is selected. */
+function primaryModelName(catalog: readonly { provider: string; id: string; name: string }[], primary: string): string {
+  if (!primary) return "PI default";
+  return catalog.find((entry) => `${entry.provider}/${entry.id}` === primary)?.name ?? primary;
+}
+
 /** The half of Models that waits for PI: model routing, subagent routes, the catalog and its diagnostics. */
 function renderModelRouting(props: SettingsProps, pi: NonNullable<SettingsProps["pi"]>) {
   const model = pi.model;
@@ -759,7 +766,7 @@ function renderModelRouting(props: SettingsProps, pi: NonNullable<SettingsProps[
     { value: "", label: "Use PI default" },
     ...model.catalog.map((entry) => ({ value: `${entry.provider}/${entry.id}`, label: entry.name })),
   ];
-  const routePicker = (label: string, key: "primary" | "fallback" | "utility") =>
+  const routePicker = (label: string, key: "primary" | "utility") =>
     renderSettingsChoice({ label, value: props.settings.models[key], options: modelOptions, onChange: (value) => {
       props.onChangeModels({ ...props.settings.models, [key]: value });
     } });
@@ -801,12 +808,12 @@ function renderModelRouting(props: SettingsProps, pi: NonNullable<SettingsProps[
         })}
         ${renderSettingsRow({
           title: "Fallback model",
-          description: "Tried when the primary fails before producing useful output. Example: Anthropic Sonnet when OpenAI is unavailable.",
-          control: routePicker("Fallback model", "fallback"),
+          description: "Always the primary model: a failed primary turn is never handed to another model, and Provider retries below decides whether it is tried again on the same one.",
+          control: renderSettingsValue(primaryModelName(model.catalog, props.settings.models.primary), { testId: "settings-fallback-model" }),
         })}
         ${renderSettingsRow({
           title: "Provider retries",
-          description: "How many times a failed model request is retried on the same model before the fallback is tried. Retries keep the same model and cached context, and wait as long as the provider asks.",
+          description: "How many times a failed model request is retried on the same model before the error reaches the run. Retries keep the same model and cached context, and wait as long as the provider asks.",
           control: renderSettingsChoice({ label: "Provider retries", value: String(retryAttempts),
             options: [0, 1, 2, 3, 4, 5].map((attempts) => ({ value: String(attempts), label: attempts ? String(attempts) : "Off" })),
             onChange: (value) => props.onChangeModels({ ...props.settings.models, retryAttempts: Number(value) }) }),

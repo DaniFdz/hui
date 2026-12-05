@@ -722,9 +722,11 @@ talks on calls with bots: it is made for phone calls and quick to respond. Calls
 are with bots only.
 
 **Provider retries** sets how many times a failed model request is retried on the
-same model before the fallback is used (default 3). Retries keep the model and its
-cached context, and wait for the provider's retry hint, so a capacity error does
-not immediately reload the context on another model.
+same model before the error reaches the run (default 3). Retries keep the model
+and its cached context, and wait for the provider's retry hint, so a capacity
+error does not immediately reload the context. There is no second model to hand
+the turn to: the **Fallback model** row shows the primary, read-only, and a failed
+turn ends as an error in the chat rather than running somewhere else.
 
 **Default reasoning** on the same page is the effort new sessions and new bots
 start with: one of PI's levels through Maximum, or **Use PI default** to follow

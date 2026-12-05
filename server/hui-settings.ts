@@ -257,9 +257,12 @@ function normalizeModelRef(value: unknown): string {
 function normalizeModels(value: unknown): Settings["models"] {
   const source = isRecord(value) ? value : {};
   const attempts = Number(source["retryAttempts"]);
+  const primary = normalizeModelRef(source["primary"]);
   return {
-    primary: normalizeModelRef(source["primary"]),
-    fallback: normalizeModelRef(source["fallback"]),
+    primary,
+    // Derived from the primary and always equal to it: HUI keeps one model role for the real work. The key stays in the
+    // document only for compatibility, so a stored value of its own never survives a read.
+    fallback: primary,
     utility: normalizeModelRef(source["utility"]),
     thinking: savedReasoningLevel(source["thinking"]) ?? "",
     retryAttempts: Number.isFinite(attempts) ? Math.min(5, Math.max(0, Math.trunc(attempts))) : 3,

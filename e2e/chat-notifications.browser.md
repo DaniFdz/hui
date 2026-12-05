@@ -28,7 +28,8 @@ Info toasts carry no icon; warnings and errors show the triangle in `--warn` or
    horizontal document overflow. Step 5 holds as well.
 7. Read Browser errors on the owned tab: none.
 
-The model-fallback warning (`Primary model failed before producing output.
-Retrying with …`) uses the same notice path and level as step 4. The fixture has
-a single model, so the fallback itself is covered by the `LiveSessions` unit test
-rather than this journey.
+There is no model-fallback warning: the fallback model is the primary, so a
+primary turn that fails before useful output reports the error instead of
+retrying on another model. A settings object handed straight to `LiveSessions`
+can still name a different fallback, and that older path is covered by the unit
+tests, not by this journey.

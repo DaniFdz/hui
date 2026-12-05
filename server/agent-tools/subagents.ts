@@ -18,6 +18,7 @@ import {
 } from "../sessions/sessions.ts";
 import { AgentToolInputError, rootSessionId } from "../sessions/session-tree.ts";
 import { projectDirectory } from "../sessions/group-session-defaults.ts";
+import { assertModelAvailable, resolveSubagentRoute } from "../sessions/session-route.ts";
 import type { TranscriptEntry } from "../runtimes/types.ts";
 import { piThinking } from "../runtimes/model-controls.ts";
 import { isThinkingLevel } from "../sessions/thinking.ts";
@@ -469,29 +470,14 @@ export class SubagentService {
   }
 
   async #resolveRoute(name: string): Promise<Settings["models"]["routes"][number]> {
-    const routes = await this.sessions.subagentRoutes();
-    const match = routes.find((entry) => entry.name === name);
-    if (match) return match;
-    if (!routes.length) {
-      throw new AgentToolInputError(
-        `Unknown route: ${name}. No subagent routes are configured yet; add one in HUI's Settings → Models → Subagent routes.`,
-      );
-    }
-    throw new AgentToolInputError(`Unknown route: ${name}. Configured routes are ${routes.map((entry) => entry.name).join(", ")}.`);
+    return resolveSubagentRoute(await this.sessions.subagentRoutes(), name);
   }
 
   /** Reject an unknown model before a child exists, so the caller can retry in
    * the same turn. An unavailable or empty catalog is not a reason to block. */
   async #assertModelAvailable(callerId: string, model: string, route?: string): Promise<void> {
     const catalog = await this.sessions.models(callerId).catch(() => []);
-    const names = catalog.map((entry) => `${entry.provider}/${entry.id}`);
-    if (!names.length || names.includes(model)) return;
-    if (route) throw new AgentToolInputError(`Route ${route} names an unavailable model; update it in HUI's Settings → Models → Subagent routes.`);
-    const id = model.slice(model.lastIndexOf("/") + 1);
-    const similar = names.filter((name) => name.endsWith(`/${id}`)).slice(0, 5);
-    throw new AgentToolInputError(similar.length
-      ? `Unknown model: ${model}. Did you mean ${similar.join(" or ")}?`
-      : `Unknown model: ${model}. Available models include ${names.slice(0, 10).join(", ")}.`);
+    assertModelAvailable(catalog.map((entry) => `${entry.provider}/${entry.id}`), model, route);
   }
 
   async #run(child: SessionRecord, runTimeoutSeconds: number): Promise<void> {
