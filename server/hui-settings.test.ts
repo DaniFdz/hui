@@ -42,7 +42,8 @@ test("normalizes HUI-owned model routes", async () => {
   }));
   assert.deepEqual((await readHuiSettingsAt(path)).models, {
     primary: "openai/gpt-5.6-luna",
-    fallback: "anthropic/claude-haiku-4-5",
+    // Derived from the primary: the stored fallback names another model, and no read hands that back.
+    fallback: "openai/gpt-5.6-luna",
     utility: "",
     thinking: "",
     retryAttempts: 3,

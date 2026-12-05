@@ -1870,6 +1870,8 @@ export class LiveSessions {
     const routes = (await this.#readSettings()).models;
     const current = runtime.currentModel?.();
     const currentRef = current ? `${current.provider}/${current.id}` : live.record.model ?? "";
+    // The fallback is the primary: there is no second model to switch to, so nothing to retry on and no notice to send.
+    if (!routes.primary || routes.fallback === routes.primary) return false;
     if (!routes.fallback || routes.fallback === currentRef || (routes.primary && currentRef !== routes.primary)) return false;
     const separator = routes.fallback.indexOf("/");
     if (separator < 1) return false;

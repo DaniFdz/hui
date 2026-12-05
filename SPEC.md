@@ -1027,9 +1027,13 @@ The highest-priority ready account is reconsidered for every new request.
 A HUI selection overrides only the matching provider; an empty HUI model list
 selects nothing. Remaining PI models follow the operator's `models.json`
 provider/model selection using the `model-name` extension's rules. HUI owns three model roles over that catalog: **primary** starts
-normal sessions, **fallback** retries a primary failure only when no useful output
-or tool activity has occurred, then returns the session to its own model, and **utility** runs cheap, fast, tool-free calls
-for concise (3–6 word, at most 60 character) new-session names in the prompt's language, generated worktree branch names and `/btw`. These settings never rewrite PI files.
+normal sessions, **fallback** is derived from it and always equal to it — the key
+stays in the settings document only for compatibility, so no separately chosen retry
+model survives a read, and the model-switch retry that once handed a failed turn to a
+second model is retired — and **utility** runs cheap, fast, tool-free calls
+for concise (3–6 word, at most 60 character) new-session names in the prompt's language, generated worktree branch names and `/btw`. A primary turn that fails before text, thinking or tool
+activity is reported to the chat rather than replayed elsewhere; `retryAttempts`
+still retries it on the same model. These settings never rewrite PI files.
 **Local model servers.** Custom PI providers may live on a machine that is off.
 Settings → Models → Model providers contains a folded **Local model servers**
 group; opening it lists each custom provider (a HUI-managed connection with the

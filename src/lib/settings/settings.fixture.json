@@ -5608,7 +5608,7 @@
       },
       "models": {
         "primary": "openai/model",
-        "fallback": "anthropic/model",
+        "fallback": "openai/model",
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,

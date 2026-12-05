@@ -1027,19 +1027,23 @@ Read-only catalog probes never load bundled skills.
 
 The same settings document includes `models: { primary, fallback, utility, thinking, retryAttempts }`.
 Each non-empty model value is a canonical `provider/id` from PI's filtered catalog.
-Primary is the default for new sessions; fallback is an automatic retry when a
-primary turn fails before text, thinking, or tool activity and its retry budget
-is spent, after which the session switches back to its own model; utility is a
-cheap, fast, tool-free route for generated session titles and `/btw`. Example:
+Primary is the default for new sessions; fallback is derived from the primary: the
+fallback model is always whatever `models.primary` is, kept in the document only
+for compatibility, so a read never returns a fallback of its own and a stored one
+is dropped. The model-switch retry that once handed a failed turn to a second
+model is retired: a primary turn that fails before text, thinking, or tool
+activity is reported to the chat instead. Utility is a cheap, fast, tool-free
+route for generated session titles and `/btw`. Example:
 
 ```json
-{ "models": { "primary": "openai/gpt-6-astra", "fallback": "anthropic/claude-sonnet-4-6", "utility": "openai/gpt-5.6-luna", "thinking": "high", "retryAttempts": 3, "routes": [{ "name": "fast", "description": "Cheap and quick.", "model": "openai/gpt-5.6-luna", "thinking": "low" }] } }
+{ "models": { "primary": "openai/gpt-6-astra", "fallback": "openai/gpt-6-astra", "utility": "openai/gpt-5.6-luna", "thinking": "high", "retryAttempts": 3, "routes": [{ "name": "fast", "description": "Cheap and quick.", "model": "openai/gpt-5.6-luna", "thinking": "low" }] } }
 ```
 
-`retryAttempts` is the number of provider-error retries before the fallback is
-tried, from 0 to 5 (default 3). A retry keeps the same model and account, so the
-provider can reuse its cached context; a provider-supplied `Retry-After` or retry
-hint decides the wait, with PI's exponential backoff when it gives none. A
+`retryAttempts` is the number of provider-error retries on the same model before
+the error reaches the run, from 0 to 5 (default 3). A retry keeps the same model
+and account, so the provider can reuse its cached context; a provider-supplied
+`Retry-After` or retry hint decides the wait, with PI's exponential backoff when
+it gives none. A
 capacity 429 is not account exhaustion and never cools the account down; the
 retry budget is spent first.
 
@@ -1548,7 +1552,7 @@ type RuntimeEvent =
   | { type: "error"; message: string };
 ```
 
-A `notice` with `recovery: true` (a provider retry, the model fallback) narrates
+A `notice` with `recovery: true` (a provider retry) narrates
 recovery inside the run, so the browser closes it once the run settles or fails;
 any other notice stays until it is dismissed or replaced.
 

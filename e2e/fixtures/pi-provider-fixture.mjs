@@ -600,7 +600,8 @@ const server = createServer(async (request, response) => {
   if (!recovering && source.includes("E2E_TOO_LONG")) {
     return json(response, 400, { type: "error", error: { type: "invalid_request_error", message: "Input is too long." } });
   }
-  // E2E_PRIMARY_ERROR fails only the primary fixture model, so the run falls back to another model that answers it.
+  // E2E_PRIMARY_ERROR fails only the primary fixture model's requests, so a prompt that names it fails there while the
+  // same prompt on any other model answers.
   if (!recovering && source.includes("E2E_PRIMARY_ERROR") && body.model === "fixture") return json(response, 500, { type: "error", error: { type: "api_error", message: "fixture provider error" } });
   if (!recovering && source.includes("E2E_ERROR")) return json(response, 500, { type: "error", error: { type: "api_error", message: "fixture provider error" } });
   // E2E_FAIL_ONCE fails the first run of each session that mentions it, so a journey can watch a recovered run

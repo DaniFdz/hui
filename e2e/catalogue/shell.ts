@@ -272,7 +272,7 @@ const cases: UseCase[] = [
     id: "SHELL-027",
     title: "See a retry warning until the run settles",
     behaviour:
-      "While a run retries after a provider error, a warning toast reads *Retrying after a provider error (attempt 1): …*; a fallback to another model reads *Primary model failed before producing output. Retrying with <model>.* in the same way. When the run ends in an error card, the warning toast closes.",
+      "While a run retries after a provider error, a warning toast reads *Retrying after a provider error (attempt 1): …*. When the run ends in an error card, the warning toast closes.",
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
     journeys: ["chat-notifications"],
