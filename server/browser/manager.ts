@@ -26,7 +26,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, isAbsolute, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
@@ -120,6 +120,12 @@ const OBJECT_GROUP = "hui-browser-tool";
 /** Chromium needs acknowledgements to deliver further screencast frames. */
 const FRAME_INTERVAL_MS = 100;
 const HANDOFF_FRAME_INTERVAL_MS = 33;
+/** How long the browser process gets to close itself, and its own children with it, before its whole tree is killed. */
+const BROWSER_CLOSE_GRACE_MS = 5_000;
+/** How long a stop waits for a signalled process tree to be observed gone. Past it the stop fails instead of resolving. */
+const TREE_EXIT_TIMEOUT_MS = 5_000;
+/** How often that wait re-reads the tree: a poll on an observable state, never a fixed sleep. */
+const TREE_EXIT_POLL_MS = 25;
 
 /** Pace CDP acknowledgements without sending two inside the current interval. */
 export class ScreencastAcks {
@@ -377,6 +383,32 @@ function clip(value: string, maximum: number): string {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+}
+
+/** Whether anything of a process group is left. Only ESRCH says none of it is: EPERM says a member is there. */
+function groupAlive(pgid: number): boolean {
+  try { process.kill(-pgid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+/** The pids still inside a process group, for a failure that has to name them: Linux lists them from /proc, and a
+ * platform without it (macOS) can only name the group's leader. */
+async function survivingGroupPids(pgid: number): Promise<number[]> {
+  const entries = await readdir("/proc").catch((): string[] => []);
+  const pids: number[] = [];
+  for (const entry of entries) {
+    if (!/^\d+$/u.test(entry)) continue;
+    const stat = await readFile(`/proc/${entry}/stat`, "utf8").catch(() => "");
+    // `pid (comm) state ppid pgrp …`, and a command name may hold spaces and parentheses: count from its last `)`.
+    const fields = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/u);
+    if (Number(fields[2]) === pgid) pids.push(Number(entry));
+  }
+  return pids.length ? pids : [pgid];
+}
+
+/** What a failed reap adds to the failure it accompanies: the pids still running, so a caller knows the profile is not
+ * free to remove yet. Empty when the tree is gone, which is the normal case of a failed launch. */
+function reapReport(reap: Promise<void>): Promise<string> {
+  return reap.then(() => "", (error: unknown) => ` ${error instanceof Error ? error.message : String(error)}`);
 }
 
 /** Cookies as the protocol takes them: what only describes this store (`at`) stays behind. */
@@ -1352,7 +1384,14 @@ export class ManagedBrowser {
     if (this.#lastError && settingsKey(next) !== this.#lastErrorKey) this.#lastError = "";
     const instance = this.#instance;
     if (!instance) return;
-    if (!next.enabled || instance.headless !== next.headless || instance.configuredPath !== next.executablePath) await this.stop();
+    if (!next.enabled || instance.headless !== next.headless || instance.configuredPath !== next.executablePath) {
+      // A tree that will not die must not fail the save that asked for this change: the settings are already written,
+      // and `stop()` would report it as a failed save. It is kept as this configuration's error instead, so Settings
+      // says why the old browser may still be running.
+      await this.stop().catch((error: unknown) => {
+        this.#fail(error instanceof Error ? error.message : String(error), next);
+      });
+    }
   }
 
   /** Tabs belong to a conversation; removing it, stopping its turn or leaving
@@ -1950,7 +1989,13 @@ export class ManagedBrowser {
       headless: settings.headless,
       ...this.#window,
       noSandbox: process.getuid?.() === 0,
-    }), { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: browserEnvironment(this.#env) });
+    }), {
+      stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"],
+      env: browserEnvironment(this.#env),
+      // POSIX: the browser leads its own process group, so a stop can reach Chromium's own children, which are
+      // grandchildren to HUI. Windows has no group here and keeps spawning the browser exactly as it always has.
+      detached: process.platform !== "win32",
+    });
     let stderr = "";
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {
@@ -1968,8 +2013,10 @@ export class ManagedBrowser {
     const writer = child.stdio[3];
     const reader = child.stdio[4];
     if (!writer || !reader) {
-      child.kill("SIGKILL");
-      throw new BrowserToolError(`${executable.name} did not expose a DevTools pipe.`, 502);
+      // Nothing can be driven over a missing pipe, and `#instance` is never assigned: this is the only place that can
+      // wait for the tree the spawn already started.
+      const survivors = await reapReport(this.#signalTree(child, "SIGKILL"));
+      throw new BrowserToolError(`${executable.name} did not expose a DevTools pipe.${survivors}`, 502);
     }
     const connection = new CdpConnection(writer as Writable, reader as Readable);
     const instance: Instance = {
@@ -2008,12 +2055,16 @@ export class ManagedBrowser {
       if (connectionDied && child.exitCode === null && child.signalCode === null) {
         await Promise.race([failed.catch(() => undefined), delay(1_000)]);
       }
-      child.kill("SIGKILL");
+      // This launch started a tree that `stop()` cannot reach, because `#instance` is never assigned: reaping it here,
+      // and waiting for it, is the only thing that keeps a failed launch from writing its profile afterwards.
+      const survivors = await reapReport(this.#signalTree(child, "SIGKILL"));
       const died = child.exitCode !== null || child.signalCode !== null;
       const message = died
         ? startupFailure(executable.name, child.exitCode, child.signalCode, stderr)
         : error instanceof Error ? error.message : "The managed browser could not be started.";
       this.#fail(message, settings);
+      // A tree that outlived SIGKILL is reported with its pids: the profile is not free to remove either.
+      if (survivors) throw new BrowserToolError(`${message}${survivors}`, 502);
       if (died || !(error instanceof BrowserToolError)) throw new BrowserToolError(message, 502);
       throw error;
     } finally {
@@ -2147,12 +2198,46 @@ export class ManagedBrowser {
     const exited = child.exitCode !== null || child.signalCode !== null
       ? Promise.resolve()
       : new Promise<void>((resolveExit) => child.once("exit", () => resolveExit()));
-    // Browser.close lets Chromium flush cookies and the profile cleanly.
+    // Browser.close lets Chromium flush cookies and the profile cleanly, and shut its own children down itself.
     void instance.connection.send("Browser.close", {}, undefined, 5_000).catch(() => undefined);
-    const kill = setTimeout(() => child.kill("SIGKILL"), 5_000);
+    // The browser process gets the close grace; past it its whole tree goes. Either way this returns only once nothing
+    // of that tree is left running, because Chromium's own children outlive the browser process and the profile they
+    // write is not removable until they are gone.
+    let killed: Promise<void> | undefined;
+    const kill = setTimeout(() => {
+      killed = this.#signalTree(child, "SIGKILL");
+      killed.catch(() => undefined);
+    }, BROWSER_CLOSE_GRACE_MS);
     await exited;
     clearTimeout(kill);
+    await (killed ?? this.#signalTree(child, "SIGKILL"));
     instance.connection.close();
+  }
+
+  /** Signals a managed browser's whole process tree and resolves only once nothing of it is left running.
+   *
+   * On POSIX that tree is the browser's process group, which it leads because HUI spawns it detached: Chromium's own
+   * children — its network service, GPU, zygote, renderers and crashpad handler — are grandchildren to HUI, keep
+   * flushing the profile after the browser process exits, and are signalled and observed here too. Windows has no
+   * process group here, so it keeps signalling the browser process alone, exactly as it always has. A tree that
+   * outlives the bound is an error naming the pids still in it: this never resolves early and never continues. */
+  async #signalTree(child: ChildProcess, signal: NodeJS.Signals): Promise<void> {
+    const pgid = child.pid;
+    if (pgid === undefined || process.platform === "win32") {
+      try { child.kill(signal); } catch { /* already gone */ }
+      return;
+    }
+    try { process.kill(-pgid, signal); } catch { /* the whole group is already gone */ }
+    const deadline = Date.now() + TREE_EXIT_TIMEOUT_MS;
+    while (groupAlive(pgid)) {
+      if (Date.now() >= deadline) {
+        const survivors = await survivingGroupPids(pgid);
+        // It may have gone while its members were read: then the state this waits on holds after all.
+        if (!groupAlive(pgid)) return;
+        throw new BrowserToolError(`The managed browser's process group ${pgid} survived ${signal} (pids: ${survivors.join(", ")}), so its profile cannot be removed while they run.`, 500);
+      }
+      await delay(TREE_EXIT_POLL_MS);
+    }
   }
 
   #onExit(instance: Instance, code: number | null, signal: NodeJS.Signals | null): void {

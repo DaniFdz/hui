@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, readdirSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { test, vi } from "vitest";
 import { CdpConnection } from "./cdp.ts";
 import { WebSocket } from "ws";
 import type { BrowserSettings } from "../hui-settings.ts";
+import { waitFor } from "../test-support/wait-for.ts";
 import { resolveBrowserExecutable } from "./executable.ts";
 import { browserLaunchArguments, BrowserToolError, ManagedBrowser, normalizeBrowserUrl, ScreencastAcks, type BrowserPendingImport, type BrowserViewFrame } from "./manager.ts";
 import { BrowserStateFile } from "./mirror.ts";
@@ -390,6 +391,99 @@ test("stopped or idle conversations never leave a headless browser running", {
   const unused = managed({ idleTabMs: 200 });
   await unused.tool("gamma", { action: "open" }, { cwd: dir });
   await idle(unused);
+});
+
+test("a stop kills the children the browser started, so nothing writes its profile afterwards", {
+  // POSIX only: the process group a stop reaches is what this proves, and Windows has none.
+  skip: process.platform === "win32",
+  timeout: 30_000,
+}, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-browser-tree-"));
+  const profileDir = join(dir, "profile");
+  const script = join(dir, "chromium-fixture.mjs");
+  const executable = join(dir, "chromium-fixture");
+  // A stand-in for Chromium: it speaks the DevTools pipe the manager drives (commands on fd 3, replies on fd 4),
+  // and it starts a real child of its own — its network service — that keeps writing the profile.
+  await writeFile(script, String.raw`import { appendFileSync, createReadStream, writeFileSync, writeSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+
+if (process.argv[2] === "--heartbeat") {
+  const beat = process.argv[3];
+  appendFileSync(beat, Date.now() + "\n");
+  setInterval(() => appendFileSync(beat, Date.now() + "\n"), 10);
+} else {
+  const dataDir = process.argv.find((argument) => argument.startsWith("--user-data-dir=")).slice("--user-data-dir=".length);
+  // Inheritance of the manager's pipes would keep them open past the browser process: this child holds none.
+  const grandchild = spawn(process.execPath, [process.argv[1], "--heartbeat", join(dataDir, "heartbeat.log")], { stdio: ["ignore", "ignore", "ignore", "ignore", "ignore"] });
+  writeFileSync(join(dataDir, "grandchild.pid"), String(grandchild.pid));
+  const replies = {
+    "Browser.getVersion": { product: "Chromium/1.0.0 (fixture)", protocolVersion: "1.3" },
+    "Target.setDiscoverTargets": {},
+    "Target.getTargets": { targetInfos: [] },
+    "Browser.setDownloadBehavior": {},
+  };
+  let buffer = "";
+  const commands = createReadStream("", { fd: 3, autoClose: false });
+  commands.setEncoding("utf8");
+  commands.on("data", (chunk) => {
+    buffer += chunk;
+    for (let end = buffer.indexOf("\0"); end >= 0; end = buffer.indexOf("\0")) {
+      const command = JSON.parse(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+      const result = replies[command.method];
+      writeSync(4, JSON.stringify(result ? { id: command.id, result } : { id: command.id, error: { code: -32601, message: command.method } }) + "\0");
+      // Closed over the pipe, a browser exits at once and leaves its children running, as Chromium's do.
+      if (command.method === "Browser.close") process.exit(0);
+    }
+  });
+  commands.on("end", () => process.exit(0));
+}
+`);
+  const quoted = (value: string) => `'${value.replace(/'/gu, `'\\''`)}'`;
+  await writeFile(executable, `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(script)} "$@"\n`);
+  await chmod(executable, 0o755);
+
+  const resolution = await resolveBrowserExecutable(executable);
+  assert.equal(resolution.executable?.name, "Chromium", "the fixture resolves as Chromium");
+  assert.equal(resolution.executable?.source, "configured");
+
+  const settings: BrowserSettings = { enabled: true, headless: true, executablePath: executable, mirrorState: false, allowedOrigins: [] };
+  const browser = new ManagedBrowser({ profileDir, readSettings: async () => settings });
+  const grandchildPid = async (): Promise<number> => {
+    const pid = Number(await readFile(join(profileDir, "grandchild.pid"), "utf8").catch(() => ""));
+    return Number.isInteger(pid) && pid > 0 ? pid : 0;
+  };
+  const heartbeats = async (): Promise<number> => (await readFile(join(profileDir, "heartbeat.log"), "utf8").catch(() => "")).split("\n").filter(Boolean).length;
+  const errnoOf = (pid: number): string | null => {
+    try { process.kill(pid, 0); return null; } catch (error) { return (error as NodeJS.ErrnoException).code ?? "unknown"; }
+  };
+  t.onTestFinished(async () => {
+    await browser.stop().catch(() => undefined);
+    // The code that lacks the stop this test proves leaves the grandchild running: never leak it.
+    const pid = await grandchildPid();
+    if (pid && errnoOf(pid) !== "ESRCH") { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  await browser.start();
+  assert.equal(browser.running, true, "the fixture browser is the browser the manager drives");
+  const pid = await waitFor("the fixture to start its grandchild", async () => (await grandchildPid()) || undefined);
+
+  // Control: before anything stops it, the grandchild is a live process writing the profile.
+  assert.equal(errnoOf(pid), null, `the grandchild ${pid} runs while the browser does`);
+  const first = await waitFor("the grandchild to write its heartbeat", async () => (await heartbeats()) || undefined);
+  await waitFor("the heartbeat to keep growing", async () => (await heartbeats()) > first);
+
+  await browser.stop();
+
+  // Chromium's children outlive the browser process; a stop is what has to reach them.
+  const survived = errnoOf(pid);
+  assert.equal(survived, "ESRCH", `the browser's grandchild ${pid} must be gone once stop() resolved, and kill(pid, 0) answered ${survived}`);
+  const settled = await heartbeats();
+  // One turn of the event loop is enough to flush a write already in flight: nothing more may arrive.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(await heartbeats(), settled, "the profile is written only while a writer for it is running");
 });
 
 test("a browser killed behind the gateway's back is relaunched on the next open", {
