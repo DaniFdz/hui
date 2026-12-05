@@ -20,7 +20,6 @@
 
 @import "./chat-metrics.css";
 @import "./chat-run-status.css";
-@import "./composer-rich.css";
 @import "./composer-dictation.css";
 
 /* Keep compact tables intrinsic: forced column stretching can round their last cell past the scroll viewport in

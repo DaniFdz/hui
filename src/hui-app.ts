@@ -72,7 +72,7 @@ import type { PowerNoticeProps } from "./views/power-notice.ts";
 import { renderAppLinkNotice } from "./views/app-link-notice.ts";
 import { childSessionsByParent, customGroupOrder, mergeChildAndStartedSessions, moveGroupLabel, readSidebarSessionOptions, startedSessionsByBot, writeSidebarSessionOptions, type SidebarSessionOptions } from "./lib/session/sidebar-sessions.ts";
 import { botWorkQueues, EMPTY_WORK_QUEUE, type WorkQueue } from "./lib/bots/work-queue.ts";
-import { composerEditorFor, type ComposerEditor } from "./lib/composer/rich/editor.ts";
+import { composerEditorFor, type ComposerEditor } from "./lib/composer/editor.ts";
 import { shareSeedFromSearch } from "./lib/composer/share-seed.ts";
 import {
   deleteComposerDraft,
@@ -1750,11 +1750,11 @@ export class HuiApp extends HuiElement {
     return host && host.closest("hui-app") === this ? host : null;
   }
 
-  /** The element the update dialog hands focus back to: the rich surface editing the draft, not the host around it. */
+  /** The element the update dialog hands focus back to: the composer textarea, not the host around it. */
   private composerFocusTarget(): HTMLElement | null {
     const host = this.composerEditorHost;
     if (!host) return null;
-    return host.querySelector<HTMLElement>(":scope > .ProseMirror");
+    return host.querySelector<HTMLElement>(":scope > textarea");
   }
 
   private dropSession = (id: string, paneId: string, zone: DropZone) => {

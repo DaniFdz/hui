@@ -1088,9 +1088,9 @@ const cases: UseCase[] = [
   },
   {
     id: "CHAT-091",
-    title: "See a typed draft's formatting in the composer and the sent prompt",
+    title: "Write plain Markdown in the composer and see it rendered once sent",
     behaviour:
-      "The composer is a rich editor, never a textarea with Markdown in it: typing `**bold**`, `*italic*` and `` `code` `` converts on the keystroke that closes the run, so the editor draws bold, italic and inline code and no source marker appears, and its own value is only the rendered text; no Markdown control or source box sits beside it. A typed `- ` bullet grows a second item with Enter and nests it three spaces deeper with Tab, and a typed triple-backtick fence with a language becomes a code block whose lines follow it. The form's hidden field carries the canonical Markdown — `**bold**`, `*italic*`, `` `code` ``, `- ` bullets three spaces a level, and the fence with its language — and sending renders that operator prompt as real Markdown: the marks, the nested item under its parent and the fence's code, with no source marker left in the transcript, while the prompts HUI writes for a routine or a trigger stay plain text with their markers showing.",
+      "Both the active chat composer and New Session are clean plain-Markdown textareas (ChatGPT-style) with no formatting header and no WYSIWYG block traps: typing `**bold**`, `*italic*`, `` `code` ``, bullet/numbered lists, quotes, tables, and fenced code blocks keeps the raw Markdown text editable in the box, at send the Slack markers become the Markdown they mean (`**bold**`, `*italic*`, `***both***`, `~~strike~~`), so the agent and the operator's own bubble read the same words (routines and triggers stay plain text). Enter inside an unclosed ``` code fence adds a line instead of sending unfinished code; on a list item Enter continues the list (same marker, ordered number one higher) and on an item holding no text it ends the list. Shift+Enter adds a line inside the fence, the list item or the quote, and on a block's empty last line it leaves the block: the fence is closed on that line with the caret in a new paragraph below, and an empty quote line becomes the blank line that ends the quote, so the prose typed next is its own paragraph. Cmd/Ctrl+Enter always sends or queues.",
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     journeys: ["chat-composer"],
@@ -1099,25 +1099,14 @@ const cases: UseCase[] = [
   },
   {
     id: "CHAT-092",
-    title: "Shape a list and wrap text from the composer keyboard",
+    title: "Wrap Markdown and indent lists or code fences from the composer keyboard",
     behaviour:
-      "On a keyboard, Enter in prose sends, inside a non-empty list item it splits the item, and on an empty item it ends the list: the draft empties and nothing is sent. Tab sinks a list item under the one above it — three spaces a level, as the Markdown wire writes it — and Shift+Tab lifts it back, while Tab in a draft that holds no list leaves the composer. Cmd/Ctrl+B, I and E toggle bold, italic and inline code over the selection, Cmd/Ctrl+Z puts the draft back as it was, and `2 * 3 * 4` and `read_text_file` stay literal text.",
+      "On a keyboard, Cmd/Ctrl+B, I, E, Shift+X and K wrap or unwrap the selection with Slack's `*`, `_`, `` ` ``, `~` markers and `[](url)` links, pasting an HTTP(S) URL over selected text creates `[text](url)`, Tab and Shift+Tab indent or outdent by two spaces inside an open code fence or on a Markdown list line while moving focus elsewhere, and Cmd/Ctrl+Z undoes cleanly.",
     spec: ["SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21"],
     surfaces: [],
     journeys: ["chat-composer"],
     web: "required",
-    phone: { excluded: "A keyboard-only affordance: a phone has no hardware keyboard for Tab, Enter on an empty item or the wrap and toggle chords, and no visible control reaches these edits; the composer's own keys a phone does have are CHAT-002's.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
-  },
-  {
-    id: "CHAT-093",
-    title: "Preserve an unrepresentable draft without a source editor",
-    behaviour:
-      "The composer has no Markdown control and no source editor. A draft the rich schema cannot draw, such as a table that Rewind to here gives back, loads as its own text: every marker and pipe shows, no table is drawn in the composer, and nothing becomes formatting while the operator types, since a formatting chord and a typed `**` change nothing there. The hidden field carries those exact bytes, and sending posts them, so the transcript draws the table. The send clears the draft, which loads the rich editor again.",
-    spec: ["SPEC.md#behaviour"],
-    surfaces: [],
-    journeys: ["chat-composer"],
-    web: "required",
-    phone: "required",
+    phone: { excluded: "A keyboard-only affordance: a phone has no hardware keyboard for Tab or the wrap shortcuts; the composer's own keys a phone does have are CHAT-002's.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
   {
     id: "CHAT-094",
@@ -1129,39 +1118,6 @@ const cases: UseCase[] = [
     journeys: ["chat-composer"],
     web: "required",
     phone: { excluded: "The shared test sets a desktop browser to 1440×900 as well as 390×844, and the wide layout is a phone's own limit; the fix is the shared stylesheet, so a phone's wrapped page scrolls the same card by touch, which this test does not prove.", decision: "SPEC.md#browser-and-wide-layout-mechanics-stay-on-the-web-2026-10-21" },
-  },
-  {
-    id: "CHAT-095",
-    title: "Start and leave a code block from the composer keyboard",
-    behaviour:
-      "In the rich composer a paragraph that is only a fence — a bare ``` or a ``` with a language — becomes a fenced code block carrying that language when Enter follows it, exactly as the space after it already does: the markers go, the caret sits inside the empty block, and nothing is sent, on a keyboard and on a phone alike. Enter inside the block adds a line, and Backspace on the empty last line Enter leaves takes only that line away: the block keeps the text typed into it, and the caret lands in a plain paragraph below the fence. ArrowDown at the end of the block's content leaves it for the paragraph after it, adding one there where its container allows it, and Enter on a last line that is only ``` removes that line, and the newline before it, and leaves the block the same way where a paragraph can follow it (elsewhere the line stays and Enter adds a line); a block holding nothing else becomes that paragraph. The hidden field carries the canonical Markdown: an empty fence is its fence line twice, a block with lines is its fence, its lines and its closing fence, and a paragraph after it is written one blank line below.",
-    spec: ["SPEC.md#behaviour"],
-    surfaces: [],
-    journeys: ["chat-composer"],
-    web: "required",
-    phone: "required",
-  },
-  {
-    id: "CHAT-096",
-    title: "Write a note in the composer and leave it with Backspace",
-    behaviour:
-      "In the rich composer a typed `>` and the space after it open a quote, and a `[!NOTE]` marker typed in that quote becomes a note when Enter follows it or the marker's own space completes it: the marker goes, nothing is sent, and the draft draws the transcript's callout — the tinted aside titled **Note**, with the body below its title — exactly as the chat draws it, and the composer's `Send a message…` placeholder is not painted across that title, which it keeps away from every block of the operator's. TIP, IMPORTANT, WARNING and CAUTION name the other four kinds, which the same gesture opens with the titles **Tip**, **Important**, **Warning** and **Caution**. The hidden field carries the canonical Markdown, the `> [!NOTE]` marker line and the body under it with `> ` on every line, and a draft holding one loads rich as that same callout rather than as the literal text it used to be. A `> ` quote with no marker is a plain quote, and a marker no kind names, such as `> [!FOO]`, stays quote text, its hidden field carrying `> [!FOO]` as those bytes. Enter inside the quote or the note adds a line and never sends, and the way out is Backspace on the empty line that leaves: the typed text stays, the empty lines go, and the caret lands in a plain paragraph below the block, so the wire keeps the marker line and the body, with the prose one blank line below. A cleared composer is the empty paragraph the placeholder hangs off, so it shows `Send a message…` again.",
-    spec: ["SPEC.md#behaviour"],
-    surfaces: [],
-    journeys: ["chat-composer"],
-    web: "required",
-    phone: "required",
-  },
-  {
-    id: "CHAT-097",
-    title: "Format a composer selection from the toolbar a secondary click opens",
-    behaviour:
-      "On a fine pointer, a secondary click on a non-empty selection in the rich composer opens HUI's formatting toolbar where the platform's own menu would be: a toolbar named **Format selection**, holding **Bold**, **Italic**, **Strikethrough**, **Inline code**, **Quote**, **Note**, **Bullet list**, **Code block**, **Text**, **Cut**, **Copy** and **Paste**. Each toggle reports what the selection already carries in its `aria-pressed`. **Bold** wraps the selected words in `**…**` at once — the draft draws them strong and the hidden field carries the markers in the same transaction — and one undo puts the draft back exactly as it was. A block action keeps the strip open over the range it changed, that range still selected: **Quote** puts the selection's paragraph into a quote, draws itself pressed and leaves the words to Cut, and one undo takes the quote back. Escape closes the strip and gives the editor its focus back, and the browser's own paste chord still inserts what the clipboard holds afterwards. The keyboard's Shift+F10 opens the same strip with focus on its first enabled button, and the arrow keys move between the enabled ones; one Escape is still enough there, though that focused button shows HUI's tooltip, because the composer answers the key ahead of the tooltip. A secondary click on an empty selection opens no strip, so the platform's menu, where a paste into a caret lives, is still there.",
-    spec: ["SPEC.md#behaviour", "SPEC.md#a-secondary-click-is-the-webs-way-into-a-composer-selections-formatting-2026-11-25"],
-    surfaces: [],
-    journeys: ["chat-composer"],
-    web: "required",
-    phone: { excluded: "A secondary click is the web's: a phone's long press keeps the platform's own menu, which is where its Cut, Copy and Paste live, so the strip is never drawn there and this gesture cannot be made on a touch screen.", decision: "SPEC.md#a-secondary-click-is-the-webs-way-into-a-composer-selections-formatting-2026-11-25" },
   },
   {
     id: "CHAT-098",

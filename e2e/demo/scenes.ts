@@ -260,7 +260,7 @@ const RICH_DRAFT = "Chart this week's build times from the `ci` export\n\n- **ma
 
 /** A composer's hidden Markdown wire, which no box makes a target reachable: the stage reads the field itself. */
 async function composerWire(d: Director, name: "text" | "prompt"): Promise<string> {
-  return d.stage<string>(`document.getElementById("app").contentDocument?.querySelector('input[data-testid="composer-markdown"][name="${name}"]')?.value ?? ""`);
+  return d.stage<string>(`document.getElementById("app").contentDocument?.querySelector('[data-testid="composer-markdown"][name="${name}"]')?.value ?? ""`);
 }
 
 /** Reads from HUI's document with the selector as an argument, never as text spliced into an expression: a selector is
@@ -336,7 +336,7 @@ async function botWorkQueue(d: Director) {
     await d.zoom();
     await d.click({ css: "#sidebar-tab-bots" });
     await d.click({ css: ".bot-row__name", text: storefrontChief.name });
-    await d.waitFor({ css: ".ProseMirror[aria-label='Message']" }, 60_000);
+    await d.waitFor({ css: "textarea[aria-label='Message']" }, 60_000);
     if (!(await d.find({ css: panel })) && (await d.find({ label: "Show the bot panel" }))) await d.click({ label: "Show the bot panel" });
     await d.waitFor({ css: panel }, 20_000);
     // A panel left on one of its pages keeps that page: walk back to the overview the Work section lives on.
@@ -1320,7 +1320,7 @@ export const scenes: Scene[] = [
       // chat and composer are ready before the line that asks for them.
       await d.cut(async () => {
         await d.click({ css: ".bot-row__name", text: storefrontChief.name });
-        await d.waitFor({ css: ".ProseMirror[aria-label='Message']" }, 60_000);
+        await d.waitFor({ css: "textarea[aria-label='Message']" }, 60_000);
         await d.click({ label: "Message" });
         await caughtUp(d);
       });
