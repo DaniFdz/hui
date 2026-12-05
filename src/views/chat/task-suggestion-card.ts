@@ -4,7 +4,9 @@
  * prompt. Actions: start it in a new session, file it as a Jira work item or
  * save it to the Kanban backlog (the only filing action while Jira is not
  * connected), copy or dismiss. A folded row draws no problem or fix, and only
- * an opened row renders their Markdown. */
+ * an opened row renders their Markdown. Its summary line ellipsizes the title,
+ * so the opened body repeats it whole. One request at a time: while one is in
+ * flight every row's mutating control is disabled, and Copy alone stays live. */
 import { html, nothing } from "lit";
 import { brandIcons } from "../../lib/brand-icons.ts";
 import { huiIcons, icons } from "../../lib/icons.ts";
@@ -36,13 +38,17 @@ const playIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
  * filing and start actions. */
 function renderBody(props: TaskSuggestionCardProps, suggestion: TaskSuggestion) {
   const busy = props.pendingId === suggestion.id;
+  // The controller answers one request at a time and drops the next, so every row's mutating control
+  // waits for the request in flight; Copy stays live because it is local.
+  const held = props.pendingId !== "";
   const copied = props.copiedId === suggestion.id;
   return html`<div class="chat-suggestion__body">
+    <div class="chat-suggestion__full-title">${suggestion.title}</div>
     <div class="chat-suggestion__meta">
       <code class="chat-suggestion__path" title=${suggestion.cwd}>${suggestion.cwd}</code>
       <span class="chat-suggestion__tools">
         <button type="button" class="task-suggestion__header-action" aria-label=${copied ? "Copied task" : "Copy task"} data-hui-tooltip=${copied ? "Copied" : "Copy problem and fix"} @click=${() => props.onCopy(suggestion)}>${copied ? icons.check : icons.copy}</button>
-        <button type="button" class="task-suggestion__header-action" aria-label="Dismiss suggestion" data-hui-tooltip="Dismiss suggestion" ?disabled=${busy} @click=${() => props.onDismiss(suggestion)}>${icons.close}</button>
+        <button type="button" class="task-suggestion__header-action" aria-label="Dismiss suggestion" data-hui-tooltip="Dismiss suggestion" ?disabled=${held} @click=${() => props.onDismiss(suggestion)}>${icons.close}</button>
       </span>
     </div>
     <div class="chat-suggestion__field">
@@ -57,7 +63,7 @@ function renderBody(props: TaskSuggestionCardProps, suggestion: TaskSuggestion) 
     </div>
     <div class="task-suggestion__actions">
       ${props.jiraConfigured ? html`<span class="task-suggestion__start-group task-suggestion__file-group">
-        <button type="button" class="task-suggestion__start task-suggestion__start--primary task-suggestion__jira" ?disabled=${busy} @click=${() => props.onCreateJira(suggestion)}>
+        <button type="button" class="task-suggestion__start task-suggestion__start--primary task-suggestion__jira" ?disabled=${held} @click=${() => props.onCreateJira(suggestion)}>
           <span class="task-suggestion__jira-icon" aria-hidden="true">${brandIcons.jira}</span>Create Jira task
         </button>
         <hui-menu class="session-menu task-suggestion__start-menu task-suggestion__file-menu" placement="top-end" distance="4" @wa-select=${(event: CustomEvent<{ item: HTMLElement }>) => {
@@ -65,15 +71,15 @@ function renderBody(props: TaskSuggestionCardProps, suggestion: TaskSuggestion) 
           if (action === "jira") queueMicrotask(() => props.onCreateJira(suggestion));
           else if (action === "backlog") queueMicrotask(() => props.onAddToBacklog(suggestion));
         }}>
-          <button slot="trigger" type="button" class="task-suggestion__start task-suggestion__jira task-suggestion__start--options" aria-label="More filing options" data-hui-tooltip="More filing options" ?disabled=${busy}>${icons.chevronDown}</button>
+          <button slot="trigger" type="button" class="task-suggestion__start task-suggestion__jira task-suggestion__start--options" aria-label="More filing options" data-hui-tooltip="More filing options" ?disabled=${held}>${icons.chevronDown}</button>
           <hui-menu-item value="jira" class="session-menu__item"><span class="session-menu__text">Create Jira task</span></hui-menu-item>
           <hui-menu-item value="backlog" class="session-menu__item"><span class="session-menu__text">Add to backlog</span></hui-menu-item>
         </hui-menu>
-      </span>` : html`<button type="button" class="task-suggestion__start task-suggestion__jira task-suggestion__backlog" ?disabled=${busy} @click=${() => props.onAddToBacklog(suggestion)}>
+      </span>` : html`<button type="button" class="task-suggestion__start task-suggestion__jira task-suggestion__backlog" ?disabled=${held} @click=${() => props.onAddToBacklog(suggestion)}>
         ${backlogIcon}Add to backlog
       </button>`}
       <span class="task-suggestion__start-group">
-        <button type="button" class="task-suggestion__start task-suggestion__start--primary task-suggestion__start--run" ?disabled=${busy} @click=${() => props.onStart(suggestion, "session")}>
+        <button type="button" class="task-suggestion__start task-suggestion__start--primary task-suggestion__start--run" ?disabled=${held} @click=${() => props.onStart(suggestion, "session")}>
           ${busy ? html`<span class="hui-orbit" aria-hidden="true"><i></i><i></i><i></i></span>Starting…` : html`${playIcon}Start in a new session`}
         </button>
         <hui-menu class="session-menu task-suggestion__start-menu" placement="top-end" distance="4" @wa-select=${(event: CustomEvent<{ item: HTMLElement }>) => {
@@ -81,7 +87,7 @@ function renderBody(props: TaskSuggestionCardProps, suggestion: TaskSuggestion) 
           // Act after Web Awesome restores trigger focus, as the pane menu does.
           if (mode === "worktree" || mode === "current" || mode === "session") queueMicrotask(() => props.onStart(suggestion, mode));
         }}>
-          <button slot="trigger" type="button" class="task-suggestion__start task-suggestion__start--options" aria-label="More start options" data-hui-tooltip="More start options" ?disabled=${busy}>${icons.chevronDown}</button>
+          <button slot="trigger" type="button" class="task-suggestion__start task-suggestion__start--options" aria-label="More start options" data-hui-tooltip="More start options" ?disabled=${held}>${icons.chevronDown}</button>
           <hui-menu-item value="session" class="session-menu__item"><span class="session-menu__text">Start in a new session</span></hui-menu-item>
           <hui-menu-item value="worktree" class="session-menu__item"><span class="session-menu__text">Start in a new worktree</span></hui-menu-item>
           <hui-menu-item value="current" class="session-menu__item"><span class="session-menu__text">Start in this session</span></hui-menu-item>
@@ -101,7 +107,7 @@ function renderSuggestion(props: TaskSuggestionCardProps, suggestion: TaskSugges
     <summary class="chat-suggestion__row">
       <span class="chat-suggestion__mark" aria-hidden="true">${huiIcons.flag}</span>
       <span class="chat-suggestion__label">Suggested task</span>
-      <strong class="chat-suggestion__title" title=${suggestion.title}>${suggestion.title}</strong>
+      <strong class="chat-suggestion__title">${suggestion.title}</strong>
       <span class="chat-suggestion__chevron" aria-hidden="true">${icons.chevronDown}</span>
     </summary>
     ${open ? renderBody(props, suggestion) : nothing}

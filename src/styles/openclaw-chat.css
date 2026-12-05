@@ -1090,6 +1090,11 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 .chat-suggestion[open] .chat-suggestion__chevron { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .chat-suggestion__chevron { transition: none; } }
 .chat-suggestion__body { display: grid; gap: 10px; padding: 2px 10px 10px; }
+/* The summary line ellipsizes its title, so the opened body repeats it whole, readable on a phone. */
+.chat-suggestion__full-title {
+  color: var(--text); font-size: 12.5px; font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .chat-suggestion__meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .chat-suggestion__path {
   min-width: 0; padding: 1px 5px; overflow: hidden;
@@ -1103,6 +1108,7 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 .chat-suggestion__body .chat-text { font-size: 12.5px; line-height: 1.45; }
 /* The header flag is how the rows are found again once they scroll away. */
 .chat-suggestions-toggle { position: relative; }
+/* Keeps the geometry of the vendored `.chat-tasks-toggle__badge` it replaces. */
 .chat-suggestions-toggle__badge {
   position: absolute; top: 0; right: -2px;
   min-width: 14px; height: 14px; padding: 0 3px;

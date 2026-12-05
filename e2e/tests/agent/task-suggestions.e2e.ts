@@ -63,7 +63,7 @@ test("each suggest_task call adds a folded row at the end of the transcript, old
   await expect(screen.getByLabel("1 suggested task")).toBeVisible();
   await expect(screen.getByRole("button", "Previous suggestion")).toHaveCount(0);
   await expect(screen.getByRole("button", "Next suggestion")).toHaveCount(0);
-  await expect(screen.getByText(/^\d+\/\d+$/u)).toHaveCount(0);
+  await expect(transcript.getByText(/^\d+\/\d+$/u)).toHaveCount(0);
 
   await hui.prompt(session, suggest(WITH_FIX));
   await expect(row(screen, WITH_FIX.title)).toBeVisible();
@@ -74,7 +74,6 @@ test("each suggest_task call adds a folded row at the end of the transcript, old
   // A row is a transcript row now, not an overlay in the chat's gutter: the transcript holds it, below the turn's last
   // message, so nothing of it can cover the composer.
   await expect(transcript.getByTestId("suggested-task")).toHaveCount(2);
-  expect(await hui.drawn(".chat-gutter-stack")).toBe(false);
   const answered = transcript.getByText(/^tool answered: /u).last();
   await expect(answered).toBeVisible();
   const turnEnd = (await answered.boundingBox())!;

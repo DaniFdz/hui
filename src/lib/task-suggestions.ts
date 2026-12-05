@@ -1,4 +1,5 @@
-/** Normalizes task suggestions and previews session and Jira prompts. */
+/** Normalizes task suggestions and previews session and Jira prompts. A suggestion is marked in the transcript the
+ * way its rows are: its open state and its "Copied task" confirmation both read the `suggestion:<id>` marker. */
 import type { TaskSuggestion } from "../api/schema/task-suggestions.ts";
 export type { TaskSuggestion, TaskSuggestionStartMode } from "../api/schema/task-suggestions.ts";
 
@@ -32,7 +33,7 @@ export function parseTaskSuggestions(value: unknown): TaskSuggestion[] {
   });
 }
 
-/** The last path segment, which is how the card names where work would run. */
+/** The last path segment, which is how a Kanban card names where its work would run. */
 export function taskSuggestionLocation(cwd: string): string {
   const trimmed = cwd.replace(/[\\/]+$/u, "");
   return trimmed.split(/[\\/]/u).at(-1) || cwd;

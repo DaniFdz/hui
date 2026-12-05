@@ -507,12 +507,12 @@ const cases: UseCase[] = [
   {
     id: "AGENT-050",
     title: "Dismiss a suggested task",
-    behaviour: "Dismiss suggestion removes the shown card, and the counter disappears when one is left. The agent can withdraw its own card too, which disappears the same way, except while the operator is starting it.",
+    behaviour: "Dismiss suggestion removes its row, and the session header's count drops to 1 and disappears with the last row. The agent can withdraw its own row too, which disappears the same way, except while the operator is starting it.",
     spec: ["docs/api.md#suggested-tasks", "docs/api.md#delete-__huisessionsidsuggestionssid"],
     surfaces: ["route:DELETE /__hui/sessions/:id/suggestions/:sid", "tool:dismiss_task"],
     journeys: ["task-suggestions"],
     web: "required",
-    phone: "backlog",
+    phone: "required",
   },
   {
     id: "AGENT-051",

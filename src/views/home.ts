@@ -2,7 +2,8 @@
  * The chat view and the New Session form, as render functions of `HomeProps`: launch form, transcript (with who sent
  * each message HUI delivered from a bot, a session, a routine or a trigger, and what the agent handed a bot), each
  * stretch's one activity trail with the words `lib/activity-trail.ts` gives it, composer and its pickers, queue, the
- * pending question at the transcript's end, session header and bot identity. All state arrives in props and changes
+ * pending question and then the suggested tasks at the transcript's end (the question is the last interactive row,
+ * the rows follow it), session header and bot identity. All state arrives in props and changes
  * leave through callbacks; the app element owns that state, and the chat projection decides the transcript's rows.
  */
 import { formatCount, metricSummary, relativeTime, replyDraft } from "../lib/message-metadata.ts";

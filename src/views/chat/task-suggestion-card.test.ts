@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { renderTaskSuggestions, type TaskSuggestionCardProps } from "./task-suggestion-card.ts";
 import type { TaskSuggestion } from "../../lib/task-suggestions.ts";
 
@@ -37,9 +37,6 @@ function handlers(value: unknown, attribute: string, found: ((event: unknown) =>
   });
   return found;
 }
-
-/** A promise that settles after the microtasks a `wa-select` handler defers its work to. */
-const deferred = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const picker: TaskSuggestion = { id: "s1", title: "Fix the picker", problem: "It differs.", fix: "", cwd: "/repo/web", createdAt: "2026-09-26T00:00:00.000Z" };
 const terminal: TaskSuggestion = { id: "s2", title: "Drop the native select", problem: "It ignores the theme.", fix: "Use the HUI picker.", cwd: "/repo/cli", createdAt: "2026-09-26T01:00:00.000Z" };
@@ -94,6 +91,7 @@ test("each suggestion is its own folded row, oldest first", () => {
   assert.ok(html.indexOf("Fix the picker") < html.indexOf("Drop the native select"));
   assert.match(row(html, "s1"), /<summary class="chat-suggestion__row">[\s\S]*>Suggested task<[\s\S]*>Fix the picker</u);
   assert.match(row(html, "s1"), /class="chat-suggestion__chevron"/);
+  assert.doesNotMatch(row(html, "s1"), / title=/, "a folded summary carries no native hover detail to read it by");
   assert.doesNotMatch(row(html, "s1"), /class="chat-suggestion__body"/);
 });
 
@@ -109,6 +107,10 @@ test("a folded row draws no Problem, no proposed fix and no Markdown", () => {
 test("an opened row shows where the work would run, the problem and the proposed fix", () => {
   const { html } = render({ expanded: new Set(["suggestion:s2"]) });
   const opened = row(html, "s2");
+  // The summary line ellipsizes its title, so the opened body repeats it whole, above the path chip.
+  const fullTitle = opened.indexOf('<div class="chat-suggestion__full-title">Drop the native select</div>');
+  assert.ok(fullTitle > opened.indexOf('class="chat-suggestion__body"'), "the opened body repeats the title the summary ellipsizes");
+  assert.ok(fullTitle < opened.indexOf("chat-suggestion__path"), "and reads above the path chip");
   assert.match(opened, /class="chat-suggestion__path" title=\/repo\/cli>\/repo\/cli</u);
   assert.match(opened, /<h4 class="task-suggestion__section">Problem<\/h4>[\s\S]*It ignores the theme\./u);
   assert.match(opened, /<h4 class="task-suggestion__section">Proposed fix<\/h4>[\s\S]*Use the HUI picker\./u);
@@ -148,11 +150,11 @@ test("copy, dismiss, backlog and start call back with that row's suggestion", as
   handlers(view, "task-suggestion__start--run")[0]!({});
   // The start split button's menu carries its own mode, applied once Web Awesome restores focus.
   handlers(view, 'task-suggestion__start-menu" placement')[0]!({ detail: { item: { getAttribute: () => "worktree" } } });
-  await deferred();
+  // That pick lands a microtask later, so the poll waits for the arrival instead of the clock.
+  await vi.waitFor(() => assert.deepEqual(calls.starts, [["s1", "session"], ["s1", "worktree"]]));
   assert.deepEqual(calls.copies, ["s1"]);
   assert.deepEqual(calls.dismissals, ["s1"]);
   assert.deepEqual(calls.backlog, ["s1"]);
-  assert.deepEqual(calls.starts, [["s1", "session"], ["s1", "worktree"]]);
   assert.deepEqual(calls.jira, []);
 });
 
@@ -160,9 +162,9 @@ test("with Jira, the row files to Jira and its menu still offers the backlog", a
   const { view, calls } = render({ suggestions: [picker], expanded: new Set(["suggestion:s1"]), jiraConfigured: true });
   handlers(view, 'task-suggestion__jira" ?disabled=')[0]!({});
   handlers(view, 'task-suggestion__file-menu" placement')[0]!({ detail: { item: { getAttribute: () => "backlog" } } });
-  await deferred();
+  // The menu's pick lands a microtask later, so the poll waits for the arrival instead of the clock.
+  await vi.waitFor(() => assert.deepEqual(calls.backlog, ["s1"]));
   assert.deepEqual(calls.jira, ["s1"]);
-  assert.deepEqual(calls.backlog, ["s1"]);
 });
 
 test("without Jira a row files to the backlog only", () => {

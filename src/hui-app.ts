@@ -983,7 +983,7 @@ export class HuiApp extends HuiElement {
     this.renderedCompaction = this.conversation.compaction;
     const transcriptChanged = this.renderedTranscript !== this.conversation.transcript;
     this.renderedTranscript = this.conversation.transcript;
-    // A pending question is the transcript's last row now, so it follows the live edge with it.
+    // A pending question is the last interactive row before the suggested tasks, so it follows the live edge with them.
     if ((transcriptChanged || compactionChanged || questionChanged || changed.has("paneVisible")) && this.autoFollow) this.scrollToBottom();
     if (!this.renamingFor) {
       return;
