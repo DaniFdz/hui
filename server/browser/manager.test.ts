@@ -533,9 +533,11 @@ setInterval(() => {}, 1000);
 
   const stalled = await stalledLaunch.start().then(() => undefined, (error: unknown) => error);
   assert.ok(stalled instanceof Error, "a browser that answers nothing on the DevTools pipe fails its launch");
-  // The deadline sentence opens the message, as it always has. Its 0 s is the injected 300 ms, rounded by the command's
-  // own deadline: a launchTimeoutMs that never reached the command would read the shipped 30 s here instead.
-  assert.match(stalled.message, /^The browser did not answer Browser\.getVersion within 0 s\./u);
+  // The deadline sentence opens the message, as it always has, with the number of seconds this launch waited. That
+  // number is the command's own rounding of the injected 300 ms, so it is read as a shape rather than pinned: a
+  // launchTimeoutMs that never reached the command would carry the shipped 30 s here instead.
+  assert.match(stalled.message, /^The browser did not answer Browser\.getVersion within \d+ s\./u);
+  assert.doesNotMatch(stalled.message, /within 30 s/u, `the injected deadline reached the command, and the message was: ${stalled.message}`);
   // The browser was alive when that deadline expired, so the message names the kill and carries what it last said.
   assert.match(stalled.message, /Chromium was still running when that deadline expired, and was killed\./u);
   assert.ok(

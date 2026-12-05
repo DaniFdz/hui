@@ -629,6 +629,16 @@ function stalledStartup(deadline: string, name: string, stderr: string): string 
   return `${deadline} ${name} was still running when that deadline expired, and was killed.${last ? ` Last output: ${clip(last.trim(), 300)}` : ""}`;
 }
 
+/** Whether a rejection is `CdpConnection.send`'s own deadline timer: the one launch failure that leaves the browser
+ * running with its pipe open. That error carries no protocol code and names the command it waited for, with the
+ * duration it counted as the connection chose to write it. Matching that shape is what keeps every other rejection — a
+ * spawn failure, a stop, a real exit — out of the stalled path. */
+function deadlineExpired(error: unknown, method: string): boolean {
+  if (!(error instanceof CdpError) || error.code !== undefined) return false;
+  const prefix = `The browser did not answer ${method} within `;
+  return error.message.startsWith(prefix) && /^\d+ s\.$/u.test(error.message.slice(prefix.length));
+}
+
 function consoleText(args: unknown): string {
   if (!Array.isArray(args)) return "";
   return args.filter(isRecord).map((arg) => {
@@ -2052,7 +2062,7 @@ export class ManagedBrowser {
     // here is what lets the catch below report the child it had to kill for it, instead of a bare timeout with no output.
     let stalledByDeadline = false;
     const readiness = connection.send("Browser.getVersion", {}, undefined, this.#launchTimeoutMs).catch((error: unknown) => {
-      stalledByDeadline = !connection.closed;
+      stalledByDeadline = !connection.closed && deadlineExpired(error, "Browser.getVersion");
       throw error;
     });
     try {
@@ -2087,10 +2097,12 @@ export class ManagedBrowser {
         : died
           ? startupFailure(executable.name, child.exitCode, child.signalCode, stderr)
           : error instanceof Error ? error.message : "The managed browser could not be started.";
-      this.#fail(message, settings);
-      // A tree that outlived SIGKILL is reported with its pids: the profile is not free to remove either.
-      if (survivors) throw new BrowserToolError(`${message}${survivors}`, 502);
-      if (died || !(error instanceof BrowserToolError)) throw new BrowserToolError(message, 502);
+      // A tree that outlived SIGKILL is reported with its pids: the profile is not free to remove either. Settings shows
+      // what the caller is told, so the report is completed once here rather than appended only to the throw.
+      const report = survivors ? `${message}${survivors}` : message;
+      this.#fail(report, settings);
+      if (survivors) throw new BrowserToolError(report, 502);
+      if (died || !(error instanceof BrowserToolError)) throw new BrowserToolError(report, 502);
       throw error;
     } finally {
       if (onExit) child.off("exit", onExit);
@@ -2235,8 +2247,10 @@ export class ManagedBrowser {
     }, BROWSER_CLOSE_GRACE_MS);
     await exited;
     clearTimeout(kill);
-    await (killed ?? this.#signalTree(child, "SIGKILL"));
+    // `Browser.close` has been sent, so the connection has no use left: closing it before the tree is waited on is what
+    // keeps a tree that outlives SIGKILL from throwing past this close and leaving its listeners on a discarded instance.
     instance.connection.close();
+    await (killed ?? this.#signalTree(child, "SIGKILL"));
   }
 
   /** Signals a managed browser's whole process tree and resolves only once nothing of it is left running.
