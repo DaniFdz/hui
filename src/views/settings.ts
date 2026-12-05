@@ -753,9 +753,9 @@ function renderModelsPage(props: SettingsProps) {
 }
 
 /** The Fallback model row's read-only value: it is the primary, shown by the catalog's name when the catalog has it and
- * by the ref that was saved otherwise, and as None while nothing is selected. */
+ * by the ref that was saved otherwise, and as PI default while nothing is selected. */
 function primaryModelName(catalog: readonly { provider: string; id: string; name: string }[], primary: string): string {
-  if (!primary) return "None";
+  if (!primary) return "PI default";
   return catalog.find((entry) => `${entry.provider}/${entry.id}` === primary)?.name ?? primary;
 }
 
@@ -808,8 +808,8 @@ function renderModelRouting(props: SettingsProps, pi: NonNullable<SettingsProps[
         })}
         ${renderSettingsRow({
           title: "Fallback model",
-          description: "Always the primary model: a primary failure before useful output is retried on the same model, never handed to another one.",
-          control: html`<span data-testid="settings-fallback-model">${primaryModelName(model.catalog, props.settings.models.primary)}</span>`,
+          description: "Always the primary model: a failed primary turn is never handed to another model, and Provider retries below decides whether it is tried again on the same one.",
+          control: renderSettingsValue(primaryModelName(model.catalog, props.settings.models.primary), { testId: "settings-fallback-model" }),
         })}
         ${renderSettingsRow({
           title: "Provider retries",

@@ -5633,6 +5633,87 @@
   },
   {
     "input": {
+      "models": {
+        "primary": "",
+        "fallback": "anthropic/claude-haiku-4-5"
+      }
+    },
+    "expected": {
+      "chat": {
+        "toolMarks": {},
+        "toolIcons": {}
+      },
+      "profileName": "HUI Operator",
+      "profileHandle": "",
+      "name": "",
+      "branchPrefix": "feature/",
+      "browser": {
+        "enabled": true,
+        "headless": true,
+        "executablePath": "",
+        "mirrorState": false,
+        "allowedOrigins": []
+      },
+      "codemode": {
+        "enabled": true
+      },
+      "screen": {
+        "enabled": false
+      },
+      "questions": {
+        "timeoutMinutes": 0
+      },
+      "vscode": {
+        "enabled": false,
+        "executable": "",
+        "provider": "auto",
+        "licenseAcceptedAt": ""
+      },
+      "power": {
+        "keepAwake": true
+      },
+      "notifications": {
+        "tool": false,
+        "runFinished": false,
+        "runFailed": true,
+        "needsInput": true,
+        "ntfy": {
+          "server": "https://ntfy.sh",
+          "topic": "",
+          "link": "web"
+        },
+        "push": {
+          "enabled": false,
+          "subject": ""
+        }
+      },
+      "models": {
+        "primary": "",
+        "fallback": "",
+        "utility": "",
+        "thinking": "",
+        "retryAttempts": 3,
+        "routes": []
+      },
+      "calls": {
+        "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
+      "disabledSkills": [],
+      "disabledPlugins": [],
+      "labs": {
+        "denseObservability": false,
+        "detailedDebug": false
+      }
+    }
+  },
+  {
+    "input": {
       "notifications": {
         "tool": true,
         "runFinished": true,

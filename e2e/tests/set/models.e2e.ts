@@ -11,7 +11,7 @@ test("Primary, Utility and Default reasoning choose their values, the fallback i
   await expect(screen.getByText(/^The fastest model you have, ideally a cheap one\. It names sessions and branches/u)).toBeVisible();
   await expect(screen.getByText("The effort new sessions and new bots start with. A model that supports fewer levels uses the closest one it has. PI's own default applies while this is unset.")).toBeVisible();
   // The fallback is not chosen: it is whatever the primary is, and the page says so instead of offering a picker.
-  await expect(screen.getByText("Always the primary model: a primary failure before useful output is retried on the same model, never handed to another one.")).toBeVisible();
+  await expect(screen.getByText("Always the primary model: a failed primary turn is never handed to another model, and Provider retries below decides whether it is tried again on the same one.")).toBeVisible();
 
   for (const [route, model] of [["Primary model", "Opus fixture"], ["Utility model", "Opus fixture"]] as const) {
     await hui.picker(screen, { prefix: `${route}: Use PI default` }).tap();

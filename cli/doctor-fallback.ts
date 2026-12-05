@@ -1,9 +1,10 @@
 /**
  * A stored `models.fallback` that names a model other than the primary. The fallback is derived from the primary since
  * 2026-12-05: HUI keeps one model for the real work, so the gateway reads the fallback as whatever `models.primary` is
- * and a file that names another model is telling an older HUI's story, which the Settings page would show as a model
- * the gateway never uses. The check reports it; `--fix` removes that one key from the raw document, never rewriting the
- * rest of the file through the gateway's own reader.
+ * and a file that names another model is telling an older HUI's story. Nothing shows it — the Settings page derives that
+ * row from the primary, and the next settings write stores the primary there — so the key is only dead weight. The check
+ * reports it; `--fix` removes that one key from the raw document, never rewriting the rest of the file through the
+ * gateway's own reader.
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { HUI_SETTINGS_FILE } from "../server/hui-settings.ts";
@@ -92,10 +93,12 @@ export const fallbackCheck: DoctorCheck = {
       };
     }
     const after = await inspect();
+    // A post-fix read that still reports something is what the file holds now, not a fix: report it as it is.
+    if (after.status !== "ok") return after;
     return {
       ...after,
-      status: after.status === "ok" ? "fixed" : after.status,
-      summary: after.status === "ok" ? `removed the stored fallback model, which is derived from the primary` : after.summary,
+      status: "fixed",
+      summary: `removed the stored fallback model, which is derived from the primary`,
       items: [{ id: "models.fallback", label: "models.fallback", status: "fixed", detail: detail(stored) }],
       notes: [...NOTES],
     };

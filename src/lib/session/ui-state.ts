@@ -38,8 +38,8 @@ type NoteState = { note: string; noteLevel: NoteLevel; recoveryNotice: string };
 
 /**
  * A runtime notice becomes the note. A recovery notice narrates a retry inside
- * the run (a provider retry or the model fallback): once the run settles or
- * fails, its outcome supersedes it, so the toast closes unless another note has
+ * the run (a provider retry on the same model): once the run settles or fails,
+ * its outcome supersedes it, so the toast closes unless another note has
  * replaced it. Any other notice, such as a refused command, stays.
  */
 export function noteAfterEvent(state: NoteState, event: RuntimeEvent): NoteState {

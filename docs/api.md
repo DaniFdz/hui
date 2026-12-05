@@ -1029,8 +1029,10 @@ The same settings document includes `models: { primary, fallback, utility, think
 Each non-empty model value is a canonical `provider/id` from PI's filtered catalog.
 Primary is the default for new sessions; fallback is derived from the primary: the
 fallback model is always whatever `models.primary` is, kept in the document only
-for compatibility, so a read never returns a fallback of its own and a stored one
-is dropped. The model-switch retry that once handed a failed turn to a second
+for compatibility. A read never returns a fallback of its own: a stored value that
+diverges from the primary is ignored on read and overwritten with the primary on
+the next settings write, and `hui doctor --fix` removes the key. The
+model-switch retry that once handed a failed turn to a second
 model is retired: a primary turn that fails before text, thinking, or tool
 activity is reported to the chat instead. Utility is a cheap, fast, tool-free
 route for generated session titles and `/btw`. Example:
