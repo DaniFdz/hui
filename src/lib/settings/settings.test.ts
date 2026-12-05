@@ -197,6 +197,17 @@ test("calls take Cove unless a known GPT-Live voice is saved", () => {
   assert.deepEqual(normalizeCalls({ voice: "marin" }), { voice: "cove" }, "a public-API voice is not one of the route's");
 });
 
+test("the fallback model is the primary, so a stored one of its own never survives a read", () => {
+  const models = (models: unknown) => normalizeSettings({ models }).models;
+  assert.deepEqual(models({ primary: "openai/gpt", fallback: "anthropic/sonnet" }), {
+    primary: "openai/gpt", fallback: "openai/gpt", utility: "", thinking: "", retryAttempts: 3, routes: [],
+  }, "a divergent fallback normalizes to the primary, as the gateway reads it");
+  assert.deepEqual(models({ primary: "", fallback: "anthropic/sonnet" }), {
+    primary: "", fallback: "", utility: "", thinking: "", retryAttempts: 3, routes: [],
+  }, "no primary leaves both empty");
+  assert.deepEqual(models({ primary: " openai/gpt " }).fallback, "openai/gpt", "the derivation follows the normalized ref");
+});
+
 test("the default reasoning is a PI level, or PI's own default when unset", () => {
   assert.equal(DEFAULT_SETTINGS.models.thinking, "");
   assert.equal(normalizeSettings({}).models.thinking, "");

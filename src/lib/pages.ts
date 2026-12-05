@@ -25,7 +25,7 @@ const PAGE_ROWS = [
   ["logs", "Logs", "System", "Live gateway logs and filtering."],
   ["memory-import", "Memory Import", "Memory", "Import and inspect long-term memory sources."],
   ["model-providers", "Model Providers", "Models", "Provider credentials, models and availability."],
-  ["model-setup", "Model Setup", "Models", "Default model, fallback and thinking configuration."],
+  ["model-setup", "Model Setup", "Models", "Default model and thinking configuration."],
   ["new-session", "New Session", "Sessions", "Create a session with workspace options."],
   ["plugin", "Plugin", "Extensions", "One plugin's details, permissions and actions."],
   ["plugins", "Plugins", "Extensions", "Installed plugins, lifecycle and discovery."],
