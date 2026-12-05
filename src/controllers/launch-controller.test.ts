@@ -15,6 +15,7 @@ const fake = vi.hoisted(() => ({
 vi.mock("../api/sessions.ts", () => ({
   loadGitCheckout: async (directory: string, worker?: string) => { fake.checkouts.push({ directory, worker }); return fake.checkout; },
 }));
+vi.mock("../api/pi.ts", () => ({ loadPiCommands: async () => [] }));
 vi.mock("../api/working-directories.ts", () => ({
   loadWorkingDirectorySuggestions: (input: string, worker?: string) => new Promise((resolve) => fake.directories.push({ input, worker, resolve })),
 }));

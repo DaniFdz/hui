@@ -22,7 +22,7 @@ import { EMPTY_QUEUE, promptHasContent, streamingAfterSubmission } from "../lib/
 import { botMentionSuggestions, completeLocalPath, type LocalPathQuery, type LocalPathSuggestion } from "../lib/local-paths.ts";
 import { isSelectedSession, shouldFlushLaunchPrompt, type NoteLevel } from "../lib/session/ui-state.ts";
 import { clearSideChat, settleSideChat, startSideChat } from "../lib/session/side-chat-store.ts";
-import { completeCommandReference, composerCommands, composerSendAction, filterSlashCommands, parseGoalCommand, slashCommandQuery, type CommandQuery, type ComposerCommand } from "../lib/composer/slash-commands.ts";
+import { completeCommandReference, composerCommands, composerSendAction, filterSlashCommands, GOAL_USAGE, parseGoalCommand, slashCommandQuery, type CommandQuery, type ComposerCommand } from "../lib/composer/slash-commands.ts";
 import type { ComposerEditor } from "../lib/composer/rich/editor.ts";
 import { appendPendingUser, dropDuplicateSend, failPendingUser, localTranscriptId, settlePendingUser } from "../lib/transcript-state.ts";
 import type { GoalPanelState, HomeProps } from "../views/home.ts";
@@ -81,6 +81,8 @@ export class ComposerController {
   /** First prompt composed on New Session, released only after PI reports idle. */
   pendingLaunchPrompt = "";
   pendingLaunchAttachments: readonly Attachment[] = [];
+  /** A `/goal` objective composed on New Session: the goal starts once the session it started is idle. */
+  pendingLaunchGoal = "";
   readonly #host: ComposerHost;
   readonly #deps: ComposerDeps;
   readonly #conversation: ConversationController;
@@ -278,7 +280,7 @@ export class ComposerController {
     const runtime = this.#runtimeCommands();
     if (query.start > 0) return filterSlashCommands(runtime.filter((command) => command.source === "skill"), query.text.slice(1));
     const session = this.#deps.composerSession();
-    return filterSlashCommands(query.text.startsWith("$") ? runtime : composerCommands(runtime, !!session, Boolean(session?.bot)), query.text);
+    return filterSlashCommands(query.text.startsWith("$") ? runtime : composerCommands(runtime, session ? "session" : "draft", Boolean(session?.bot)), query.text);
   }
 
   #setCommandQuery = (query: CommandQuery | null) => {
@@ -549,6 +551,7 @@ export class ComposerController {
   followStatus(status: SessionStatus): void {
     if (status === "idle") {
       this.flushLaunchPrompt();
+      this.flushLaunchGoal();
     } else if ((status === "error" || status === "reconnecting" || status === "disconnected") && this.pendingLaunchPrompt) {
       this.draftEdit += 1;
       this.setDraft(this.pendingLaunchPrompt);
@@ -572,6 +575,7 @@ export class ComposerController {
     this.switchDraft(NEW_SESSION_DRAFT_KEY);
     this.pendingLaunchPrompt = "";
     this.pendingLaunchAttachments = [];
+    this.pendingLaunchGoal = "";
     this.rewindPending = false;
     this.#host.requestUpdate();
   }
@@ -590,6 +594,14 @@ export class ComposerController {
     this.pendingLaunchPrompt = "";
     this.pendingLaunchAttachments = [];
     this.send(prompt, attachments);
+  }
+
+  /** A goal given on New Session starts once its session is idle, where `/goal` needs one. */
+  flushLaunchGoal(): void {
+    const objective = this.pendingLaunchGoal;
+    if (!shouldFlushLaunchPrompt(objective, this.#conversation.selected?.status, this.#conversation.connection, this.#conversation.opening)) return;
+    this.pendingLaunchGoal = "";
+    this.changeGoal("start", objective);
   }
 
   send = (text: string, attachments: readonly Attachment[] = [], mode: PromptMode = "prompt") => {
@@ -662,7 +674,7 @@ export class ComposerController {
         return;
       }
       if (goal === "usage") {
-        this.#deps.showNote("Use /goal <objective> to set one, or /goal pause, /goal resume or /goal clear.", "error");
+        this.#deps.showNote(GOAL_USAGE, "error");
         return;
       }
       // Starting a goal also sends its objective, so the session has to be free; pausing and clearing never wait.

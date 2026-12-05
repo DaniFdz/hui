@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HUI_PAGES } from "../../src/lib/pages.ts";
 import { ROUTABLE_SETTINGS_PAGES } from "../../src/lib/navigation.ts";
-import { HUI_COMMANDS, HUI_SESSION_COMMANDS } from "../../src/lib/composer/slash-commands.ts";
+import { HUI_COMMANDS, HUI_DRAFT_COMMANDS, HUI_SESSION_COMMANDS } from "../../src/lib/composer/slash-commands.ts";
 import { WORK_SHORTCUTS } from "../../src/lib/work-shortcuts.ts";
 import { DEFAULT_SETTINGS } from "../../src/lib/settings/settings.ts";
 import { DEFAULT_DEVICE_APPEARANCE } from "../../src/lib/appearance/store.ts";
@@ -43,7 +43,7 @@ export async function browserSurfaces(): Promise<string[]> {
     ...ROUTABLE_SETTINGS_PAGES.map((page) => `settings-page:${page}`),
     ...typeKinds(navigation, "NavigationTarget").map((kind) => `nav:${kind}`),
     ...typeKinds(workPane, "WorkViewRef").map((kind) => `work-view:${kind}`),
-    ...[...HUI_COMMANDS, ...HUI_SESSION_COMMANDS].map((command) => `command:${command.name}`),
+    ...[...HUI_COMMANDS, ...HUI_DRAFT_COMMANDS, ...HUI_SESSION_COMMANDS].map((command) => `command:${command.name}`),
     ...Object.keys(WORK_SHORTCUTS).map((name) => `shortcut:${name}`),
     ...mnemonics.map((action) => `shortcut:session-menu.${action}`),
     ...typeKinds(projection, "ChatProjectionRow").map((kind) => `row:${kind}`),

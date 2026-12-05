@@ -1,4 +1,4 @@
-/** New Session lists the skills its session will have, and Start session & browse commands opens the started session on the project's full command menu without a model call (CHAT-044). */
+/** New Session lists the project's skills, plugin actions and prompt templates before its session exists, and Start session & browse commands opens the started session on the same menu without a model call (CHAT-044). */
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "e2e";
@@ -11,7 +11,7 @@ const EXTENSION = `export default function (pi) {
 }
 `;
 
-test("New Session lists the skills its session starts with, and Start session & browse commands opens the project's full menu", { tags: ["CHAT-044"] }, async ({ screen, hui }) => {
+test("New Session lists the project's plugin actions and templates before starting, and Start session & browse commands opens the same menu", { tags: ["CHAT-044"] }, async ({ screen, hui }) => {
   const repository = await hui.repository();
   const pi = join(repository.path, ".pi");
   await mkdir(join(pi, "skills", "browse-skill"), { recursive: true });
@@ -29,8 +29,9 @@ test("New Session lists the skills its session starts with, and Start session & 
   await hui.open("/");
   await screen.getByLabel("Project directory").fill(repository.path);
   await launchMessage.fill("/");
-  // Before the session exists, the menu already lists the skills it will start with, and offers the way to browse.
-  await expect(menu.getByText("Skills", { exact: true })).toBeVisible();
+  // The folder's own PI setup answers the menu before the session exists.
+  await expect(menu.getByText("$browse-check", { exact: true })).toBeVisible();
+  await expect(menu.getByText("/browse-template", { exact: true })).toBeVisible();
   await expect(menu.getByText("$sdk-fixture", { exact: true })).toBeVisible();
   await screen.getByRole("button", "Start session & browse commands").tap();
 

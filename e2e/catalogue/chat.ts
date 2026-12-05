@@ -529,7 +529,7 @@ const cases: UseCase[] = [
     id: "CHAT-042",
     title: "Reload a session's extensions and skills with /reload",
     behaviour:
-      '/reload while idle says "Reloaded extensions, skills, prompts and context files." and the command menu then lists newly added skills and commands, with the transcript, model and thinking level unchanged. Arguments, attachments or active work are refused with a message, as for /clear.',
+      '/reload while idle says "Reloaded extensions, skills, prompts and context files." and the command menu then lists newly added skills and commands, with the transcript, model and thinking level unchanged. Arguments, attachments or active work are refused with a message, as for /clear. On New Session it re-reads the folder\'s extensions and templates and says the same without starting a session, and /clear, /compact, /btw and /side are refused there because they act on a conversation.',
     spec: [
       "SPEC.md#new-sessions-run-on-pi-durable",
       "docs/api.md#post-__huisessionsidreload",
@@ -559,9 +559,9 @@ const cases: UseCase[] = [
     id: "CHAT-044",
     title: "Browse a project's commands before the first prompt",
     behaviour:
-      "On New Session, typing / in the first message offers Start session & browse commands, which starts the session without a model call, keeps the / draft, focuses Message and opens the full menu with the project's skills, prompt templates and plugin actions. Before that, New Session lists the skills of the session it will start.",
+      "On New Session, typing / in the first message lists the skills its session will start with at once and, as soon as the gateway has read the folder's PI setup, its plugin actions and prompt templates too, including those the folder's own .pi directory adds and leaving out a plugin HUI disabled. Start session & browse commands starts the session without a model call, keeps the / draft, focuses Message and opens the same menu in the session.",
     spec: ["SPEC.md#live-chat-projection"],
-    surfaces: ["route:POST /__hui/sessions"],
+    surfaces: ["route:POST /__hui/sessions", "route:GET /__hui/pi/commands"],
     journeys: ["slash-commands", "command-references"],
     web: "required",
     phone: "required",
@@ -1001,7 +1001,7 @@ const cases: UseCase[] = [
     id: "CHAT-073",
     title: "Give a conversation a goal and manage it",
     behaviour:
-      "Sending /goal <objective> empties the composer, sends the objective as the goal's first turn and shows the header actions group's Run status control reading Pursuing goal (Working while a turn runs). A clean turn ends with HUI's own continuation turn queued in the transcript. Opening the trigger shows a Goal section with Pause goal, Clear goal and Edit goal objective; Pause goal makes it Goal paused with Resume goal, naming the pause once: the panel's head is the pill's own converted word, so the Goal section head reads only its title, and the goal's own word is written in that section only while the head says another state (Working, Waiting for your answer, Helper failed or Watcher failed). Resume goal makes it Pursuing goal again, and Clear goal removes the trigger. The section reads the whole objective, its status note, when it was set and its automatic turns; Edit goal objective, a retyped objective and Save goal replace the goal and send the new objective as the next turn. It never draws a goal pill above the composer. /goal pause, /goal resume and /goal clear do the same from the composer.",
+      "Sending /goal <objective> empties the composer, sends the objective as the goal's first turn and shows the header actions group's Run status control reading Pursuing goal (Working while a turn runs). A clean turn ends with HUI's own continuation turn queued in the transcript. Opening the trigger shows a Goal section with Pause goal, Clear goal and Edit goal objective; Pause goal makes it Goal paused with Resume goal, naming the pause once: the panel's head is the pill's own converted word, so the Goal section head reads only its title, and the goal's own word is written in that section only while the head says another state (Working, Waiting for your answer, Helper failed or Watcher failed). Resume goal makes it Pursuing goal again, and Clear goal removes the trigger. The section reads the whole objective, its status note, when it was set and its automatic turns; Edit goal objective, a retyped objective and Save goal replace the goal and send the new objective as the next turn. It never draws a goal pill above the composer. /goal pause, /goal resume and /goal clear do the same from the composer. On New Session, /goal <objective> starts the session and gives it that goal, so the objective is its first turn, the trigger reads Pursuing goal and the goal is listed on the session, while /goal pause, /goal resume, /goal clear and a goal on a worker launch are refused there.",
     spec: ["SPEC.md#goals", "docs/api.md#post-__huisessionsidgoal"],
     surfaces: [
       "command:goal",

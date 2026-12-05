@@ -8213,6 +8213,20 @@
         }
       }
     },
+    "PiCommands": {
+      "type": "object",
+      "required": [
+        "commands"
+      ],
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuntimeCommand"
+          }
+        }
+      }
+    },
     "PiConfiguredResource": {
       "type": "object",
       "required": [
@@ -16151,6 +16165,7 @@
       "VscodeSettings"
     ],
     "pi": [
+      "PiCommands",
       "PiConfiguredResource",
       "PiError",
       "PiInstallRequest",
@@ -17506,6 +17521,13 @@
       "path": "/__hui/pi",
       "response": {
         "$ref": "#/$defs/PiSnapshot"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/pi/commands",
+      "response": {
+        "$ref": "#/$defs/PiCommands"
       }
     },
     {
