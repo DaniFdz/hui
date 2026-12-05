@@ -74,10 +74,7 @@ test("Send shortcut set to Command or Ctrl + Enter makes Enter break the line, a
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   await message.fill("Sent with the button");
   await message.press("Enter");
-  // The break is visible in the editor's own text; at the end of a draft it has no Markdown spelling, so the canonical
-  // wire keeps only the words. An interior break, asserted above, is carried as one newline.
-  await expect(message).toHaveValue("Sent with the button\n\n");
-  await expect(wire).toHaveValue("Sent with the button");
+  await expect(message).toHaveValue("Sent with the button\n");
   await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText("Sent with the button")).toBeVisible();
   await expect(replies).toHaveCount(2);

@@ -124,7 +124,7 @@ export function streamingForStatus(status: SessionStatus): boolean {
 }
 
 /**
- * A prompt composed on New Session belongs to the new session, but PI may
+ * An input composed on New Session belongs to the new session, but PI may
  * still be booting when the create request resolves. Release it exactly once
  * after both the runtime and its event stream are ready.
  */

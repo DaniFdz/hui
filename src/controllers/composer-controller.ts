@@ -7,7 +7,7 @@
  * target, answering a question and requesting a fresh progress card; and the session's message queue, with the edit of one queued message and the
  * requests that edit, remove, move and steer queued messages, or send the steered ones now. The shell reads its
  * props, hands it the queue from the conversation's snapshots and events, and points it at the mounted rich editor
- * (`lib/composer/rich/editor.ts`), whose control is where a completion reads and writes the draft.
+ * (`lib/composer/editor.ts`), whose control is where a completion reads and writes the draft.
  */
 import type { LitElement, ReactiveControllerHost } from "lit";
 import { abortSession, answerQuestion as answerQuestionRequest, askSideQuestion, cancelCompaction, clearSession, compactSession, continueSession, followUpSession, loadCommands, mutateQueuedMessage, reloadSession, recomputeSessionProgress, rewindSession, sendPrompt, sendQueuedSteersNow, setSessionGoal, steerSession, type Attachment, type PromptMode, type QuestionResponse, type QueueSnapshot, type RewindTarget, type RuntimeCommand, type SessionSnapshot, type SessionStatus, type SessionView, type TranscriptAttachment } from "../api/sessions.ts";
@@ -18,12 +18,13 @@ import { attachmentPreview, attachmentRefusal, readAttachment, validateAttachmen
 import type { BotView } from "../lib/bots/bots.ts";
 import { listComposerDraftSessionIds, mayUseComposerDraftKey, mergeComposerDraft, NEW_SESSION_DRAFT_KEY, readComposerDraft, sessionDraftKey, sessionIdFromDraftKey, writeComposerDraft, type ComposerDraft } from "../lib/composer/drafts.ts";
 import { SendRequests } from "../lib/composer/send-requests.ts";
+import { markdownToSlack, slackToMarkdown } from "../lib/composer/slack-markdown.ts";
 import { EMPTY_QUEUE, promptHasContent, streamingAfterSubmission } from "../lib/composer/state.ts";
 import { botMentionSuggestions, completeLocalPath, type LocalPathQuery, type LocalPathSuggestion } from "../lib/local-paths.ts";
 import { isSelectedSession, shouldFlushLaunchPrompt, type NoteLevel } from "../lib/session/ui-state.ts";
 import { clearSideChat, settleSideChat, startSideChat } from "../lib/session/side-chat-store.ts";
-import { completeCommandReference, composerCommands, composerSendAction, filterSlashCommands, parseGoalCommand, slashCommandQuery, type CommandQuery, type ComposerCommand } from "../lib/composer/slash-commands.ts";
-import type { ComposerEditor } from "../lib/composer/rich/editor.ts";
+import { completeCommandReference, composerCommands, composerSendAction, filterSlashCommands, GOAL_USAGE, parseGoalCommand, slashCommandQuery, type CommandQuery, type ComposerCommand } from "../lib/composer/slash-commands.ts";
+import type { ComposerEditor } from "../lib/composer/editor.ts";
 import { appendPendingUser, dropDuplicateSend, failPendingUser, localTranscriptId, settlePendingUser } from "../lib/transcript-state.ts";
 import type { GoalPanelState, HomeProps } from "../views/home.ts";
 import type { ConversationController } from "./conversation-controller.ts";
@@ -81,6 +82,8 @@ export class ComposerController {
   /** First prompt composed on New Session, released only after PI reports idle. */
   pendingLaunchPrompt = "";
   pendingLaunchAttachments: readonly Attachment[] = [];
+  /** A `/goal` objective composed on New Session: the goal starts once the session it started is idle. */
+  pendingLaunchGoal = "";
   readonly #host: ComposerHost;
   readonly #deps: ComposerDeps;
   readonly #conversation: ConversationController;
@@ -278,7 +281,7 @@ export class ComposerController {
     const runtime = this.#runtimeCommands();
     if (query.start > 0) return filterSlashCommands(runtime.filter((command) => command.source === "skill"), query.text.slice(1));
     const session = this.#deps.composerSession();
-    return filterSlashCommands(query.text.startsWith("$") ? runtime : composerCommands(runtime, !!session, Boolean(session?.bot)), query.text);
+    return filterSlashCommands(query.text.startsWith("$") ? runtime : composerCommands(runtime, session ? "session" : "draft", Boolean(session?.bot)), query.text);
   }
 
   #setCommandQuery = (query: CommandQuery | null) => {
@@ -549,6 +552,7 @@ export class ComposerController {
   followStatus(status: SessionStatus): void {
     if (status === "idle") {
       this.flushLaunchPrompt();
+      this.flushLaunchGoal();
     } else if ((status === "error" || status === "reconnecting" || status === "disconnected") && this.pendingLaunchPrompt) {
       this.draftEdit += 1;
       this.setDraft(this.pendingLaunchPrompt);
@@ -572,6 +576,7 @@ export class ComposerController {
     this.switchDraft(NEW_SESSION_DRAFT_KEY);
     this.pendingLaunchPrompt = "";
     this.pendingLaunchAttachments = [];
+    this.pendingLaunchGoal = "";
     this.rewindPending = false;
     this.#host.requestUpdate();
   }
@@ -590,6 +595,14 @@ export class ComposerController {
     this.pendingLaunchPrompt = "";
     this.pendingLaunchAttachments = [];
     this.send(prompt, attachments);
+  }
+
+  /** A goal given on New Session starts once its session is idle, where `/goal` needs one. */
+  flushLaunchGoal(): void {
+    const objective = this.pendingLaunchGoal;
+    if (!shouldFlushLaunchPrompt(objective, this.#conversation.selected?.status, this.#conversation.connection, this.#conversation.opening)) return;
+    this.pendingLaunchGoal = "";
+    this.changeGoal("start", objective);
   }
 
   send = (text: string, attachments: readonly Attachment[] = [], mode: PromptMode = "prompt") => {
@@ -662,7 +675,7 @@ export class ComposerController {
         return;
       }
       if (goal === "usage") {
-        this.#deps.showNote("Use /goal <objective> to set one, or /goal pause, /goal resume or /goal clear.", "error");
+        this.#deps.showNote(GOAL_USAGE, "error");
         return;
       }
       // Starting a goal also sends its objective, so the session has to be free; pausing and clearing never wait.
@@ -707,15 +720,17 @@ export class ComposerController {
       session.status,
     ), { started: true });
     const sentAttachments = attachments.map((item) => ({ name: item.name, kind: item.kind, mimeType: item.mimeType, ...(attachmentPreview(item) ? { url: attachmentPreview(item) } : {}) }));
+    // The composer writes Slack's markers; the agent, the transcript and every Markdown reader take Markdown.
+    const wire = slackToMarkdown(trimmed);
     if (mode === "prompt") {
-      this.#conversation.transcript = appendPendingUser(this.#conversation.transcript, pendingId, trimmed, sentAttachments);
+      this.#conversation.transcript = appendPendingUser(this.#conversation.transcript, pendingId, wire, sentAttachments);
     }
     this.#host.requestUpdate();
     const request = mode === "steer" ? steerSession : mode === "followUp" ? followUpSession : sendPrompt;
     // A resend of a send that failed on the way keeps its id, whatever the mode is now: a prompt the gateway took
     // started a run, so its resend comes back as a steer or follow-up.
-    const { requestId, earlierRow } = this.#sendRequests.take(session.id, trimmed, attachments);
-    void request(session.id, trimmed, attachments, requestId)
+    const { requestId, earlierRow } = this.#sendRequests.take(session.id, wire, attachments);
+    void request(session.id, wire, attachments, requestId)
       .then(({ duplicate }) => {
         if (!isSelectedSession(session.id, this.#conversation.selected?.id)) return;
         if (duplicate) this.#conversation.transcript = dropDuplicateSend(this.#conversation.transcript, pendingId, earlierRow);
@@ -979,7 +994,7 @@ export class ComposerController {
         await rewindSession(session.id, target, true);
         if (!isSelectedSession(session.id, this.#conversation.selected?.id)) return;
         this.draftEdit += 1;
-        this.setDraft(text);
+        this.setDraft(markdownToSlack(text));
         this.attachments = attachments;
         await this.persistDraft();
         await this.#host.updateComplete;

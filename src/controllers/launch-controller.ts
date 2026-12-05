@@ -1,11 +1,12 @@
 /**
  * `LaunchController` owns the New Session page's launch state outside `hui-app.ts`: the group defaults it opened with,
  * the workers and the sticky worker, the launch model, thinking, fast and Autonomous choices, the folder suggestions and the
- * machine they came from, and the inspected Git checkout with its branch, worktree and base ref defaults. The shell
- * sends the launch itself and decides when to load these.
+ * machine they came from, the inspected Git checkout with its branch, worktree and base ref defaults, and the commands
+ * a session started in that folder would offer. The shell sends the launch itself and decides when to load these.
  */
 import type { ReactiveControllerHost } from "lit";
-import { loadGitCheckout, type GitCheckoutInfo, type SessionGroup } from "../api/sessions.ts";
+import { loadPiCommands } from "../api/pi.ts";
+import { loadGitCheckout, type GitCheckoutInfo, type RuntimeCommand, type SessionGroup } from "../api/sessions.ts";
 import { loadWorkingDirectorySuggestions } from "../api/working-directories.ts";
 import { loadWorkers, workerAction, type WorkerView } from "../api/workers.ts";
 import { groupCheckoutDefaults } from "../lib/group-session-defaults.ts";
@@ -39,12 +40,17 @@ export class LaunchController {
   get inspectedDirectory(): string {
     return this.#inspectedDirectory;
   }
+  /** The extension commands and prompt templates a session started in the inspected folder would offer. */
+  commands: readonly RuntimeCommand[] = [];
   readonly #host: ReactiveControllerHost;
   #directoryRequest = 0;
   #checkoutRequest = 0;
   #inspectedDirectory = "";
   /** The machine and directory whose checkout is loaded or loading, so a worker change re-inspects. */
   #inspected = "";
+  /** The folder whose commands are loaded or loading; a worker's are its own, so none load from here. */
+  #commandsFor = "";
+  #commandsTimer?: ReturnType<typeof setTimeout>;
   /** Reads the worker list again while one of them connects; connect first, then the gateway's phases. */
   #workerPoll?: ReturnType<typeof setTimeout>;
 
@@ -94,6 +100,7 @@ export class LaunchController {
 
   requestCheckout(input: string): void {
     const directory = input.trim() || "~/";
+    this.#loadCommands(directory);
     const inspected = `${this.worker ?? ""}|${directory}`;
     if (inspected === this.#inspected) return;
     this.#inspected = inspected;
@@ -116,6 +123,37 @@ export class LaunchController {
       if (marker === this.#checkoutRequest) this.checkoutLoading = false;
       this.#host.requestUpdate();
     });
+  }
+
+  /** The commands of the folder a session would start in, so New Session offers them before the session exists. A
+   * worker's own PI setup is not this gateway's to read, so it offers none until its session lists them. Typing a folder
+   * asks per keystroke; the probe waits for the typing to stop, because loading a folder's extensions runs their code. */
+  #loadCommands(directory: string, refresh = false): void {
+    if (this.worker) {
+      this.#commandsFor = "";
+      clearTimeout(this.#commandsTimer);
+      if (this.commands.length) {
+        this.commands = [];
+        this.#host.requestUpdate();
+      }
+      return;
+    }
+    if (!refresh && directory === this.#commandsFor) return;
+    this.#commandsFor = directory;
+    clearTimeout(this.#commandsTimer);
+    this.#commandsTimer = setTimeout(() => {
+      void loadPiCommands(directory, refresh).then((commands) => {
+        if (directory !== this.#commandsFor) return;
+        this.commands = commands;
+        this.#host.requestUpdate();
+      }).catch(() => undefined);
+    }, 250);
+  }
+
+  /** `/reload` on New Session: the folder's PI setup is read again, so a skill, template or extension installed since
+   * is listed without waiting for the cache. */
+  reloadCommands(directory: string): void {
+    this.#loadCommands(directory, true);
   }
 
   seedPreferences(snapshot: PiSnapshot, primary: string, defaultThinking = ""): void {

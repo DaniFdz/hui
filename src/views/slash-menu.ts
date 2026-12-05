@@ -90,7 +90,7 @@ export function renderSlashMenu(props: SlashMenuProps) {
             else props.onSelectPath?.(pick.path);
           },
         })}
-        ${props.browseSession ? html`<div class="slash-menu__status">Start a session to load project skills, prompts and extension commands.</div>
+        ${props.browseSession ? html`<div class="slash-menu__status">Start a session for its own commands, such as /clear and /compact.</div>
           <button type="submit" value="commands" class="slash-menu-item"><span class="slash-menu-icon" aria-hidden="true">${icons.terminal}</span><span class="slash-menu-name">Start session & browse commands</span></button>` : nothing}
         ${props.streaming ? html`<div class="slash-menu__status">Skills and templates can be queued. Run extension commands after this turn.</div>` : nothing}
       </div>
