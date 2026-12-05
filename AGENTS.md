@@ -82,9 +82,9 @@ details in the owning directory guide.
 ## Performance rules and what enforces them
 
 HUI runs on phones over slow links, so a session's cost must not grow with its
-length. Agents broke these rules repeatedly (#22, #23, #52, #53, #94, #104, #152,
-#194); each one names what fails when it is broken. Add a row when a review
-corrects a new kind of slowness, and enforce it with a type, check or test.
+length. Each row names the test that enforces it; `scripts/instructions.test.ts`
+fails when a cited title or path stops resolving. Add a row when a review
+corrects a new kind of slowness.
 
 | Rule | Enforced by |
 | --- | --- |
@@ -143,16 +143,13 @@ writes is the one the pinned `openclaw-reference/settings.css` documents.
   runtime switch) ships with a `hui doctor` check that reports it and fixes it
   under `--fix`; see CONTRIBUTING.md.
 - Commit every `package.json` dependency change together with the updated
-  `package-lock.json`; `npm ci` must succeed on a clean checkout.
+  `package-lock.json`; the Lockfile workflow runs `npm ci` on a clean checkout.
 - Before handoff, review the diff, run the narrowest relevant checks plus required
   broader checks, and state exactly what ran. Never claim an unrun check passed.
 - Finish each iteration by committing the validated HUI changes, pushing the
-  branch and opening or updating its pull request. For visible UI changes, include
-  fresh rendered screenshots, with desktop and mobile views when relevant, in both
-  the PR description and the conversation; they document the change for review and
-  later tracing. Never commit screenshots to a working branch or `main`. If
-  GitHub attachment delivery fails, keep the PR draft and report the proof gap
-  instead of storing the images in the source tree. Report chat delivery gaps too.
+  branch and opening or updating its pull request. Never commit screenshots to a
+  working branch or `main`; attach them instead, and if delivery fails, keep the
+  PR draft and report the proof gap rather than storing images in the source tree.
   Keep unrelated changes and personal workspace files out of commits.
 - This repository is public. Keep Datadog-internal material out of commits, PRs,
   issues and comments: internal tools, infrastructure, hostnames, repositories,
@@ -174,7 +171,8 @@ writes is the one the pinned `openclaw-reference/settings.css` documents.
   Branch names are free-form.
 - Commit messages and PR titles start with a Conventional Commits type: `feat:`,
   `fix:`, `docs:`, `refactor:`, `test:` or `chore:`. Release PRs use
-  `chore: release vX.Y.Z`.
+  `chore: release vX.Y.Z`. The Pull request checks workflow enforces the title,
+  the template's sections and a Checks section that names a command.
 - The PR description follows the template: what changed, why, the exact checks
   that ran, screenshots for visible UI changes and any proof gap.
 - The owner reviews every PR. Merge only after the owner explicitly approves that

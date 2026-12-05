@@ -38,7 +38,9 @@
     "e2e:package": "node e2e/package-browser.mjs",
     "eval:jira-draft": "node evals/jira-draft/run.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.server.json",
-    "postinstall": "node desktop/install.mjs --postinstall && node cli/completion-install.mjs"
+    "postinstall": "node desktop/install.mjs --postinstall && node cli/completion-install.mjs",
+    "eval:instructions-ablation": "node evals/instructions-ablation/run.ts",
+    "check:pr": "node scripts/pr-checks.ts"
   },
   "dependencies": {
     "@awesome.me/webawesome": "3.14.0",
