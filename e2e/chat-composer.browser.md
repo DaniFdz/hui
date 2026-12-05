@@ -56,12 +56,11 @@ page errors before starting. Use fresh snapshots after every rerender.
 
 The shared tests in `e2e/tests/chat/` cover the attachment limits (CHAT-014), a reload
 mid-turn (CHAT-015), the run error card (CHAT-020), Sending… (CHAT-066), a send the
-gateway rejects (CHAT-012), Copy response (CHAT-030), a fence opened and left on the
-keyboard (CHAT-095), a note written and left the same way (CHAT-096) and the selection
-toolbar a secondary click opens (CHAT-097), so their steps are gone from here. The
-composer's own Enter is theirs to prove: it only sends from prose, it never sends from
-inside a quote, a note, a heading, a list item or a code block, and the gesture that
-leaves those blocks is Backspace on the empty line Enter added.
+gateway rejects (CHAT-012), Copy response (CHAT-030), and the plain-Markdown composer's
+blocks with the Markdown shortcuts (CHAT-091, CHAT-092), so their steps are gone from
+here. The composer's own Enter is theirs to prove: it sends from prose, and inside a
+fence, a list item or a quote it edits instead, with Shift+Enter on a block's empty last
+line leaving the block.
 
 1. Create `Browser E2E chat and composer` with **Project directory** set to the isolated
    workspace. Wait for `Idle` and model `HUI E2E Fixture`.

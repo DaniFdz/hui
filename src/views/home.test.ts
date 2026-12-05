@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 import type { PowerStatus } from "../api/schema/power.ts";
-import { stripPointer } from "../lib/composer/rich/editor.ts";
 
 test("effort preview owns a textContent property without destroying Lit child markers", () => {
   const source = readFileSync(new URL("./effort-selector.ts", import.meta.url), "utf8");
@@ -160,7 +159,7 @@ test("the queue offers sending its steers now, only while one is queued", async 
 
 test("the composer routes Enter shortcuts through explicit steer and queue modes", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
-  const editor = readFileSync(new URL("../lib/composer/rich/editor.ts", import.meta.url), "utf8");
+  const editor = readFileSync(new URL("../lib/composer/editor.ts", import.meta.url), "utf8");
   // The editor decides what Enter means; the view hands it the running turn's mode and the form's send.
   assert.match(editor, /composerEnterMode\(\{/u);
   assert.match(editor, /coarsePointer: coarsePointer\(\)/u);
@@ -230,7 +229,7 @@ test("the composer ports OpenClaw input interactions without unsupported control
   assert.match(source, /options\.id = "launch-prompt"/);
   assert.match(source, /options\.keyShortcuts = "Enter Control\+Enter Meta\+Enter"/);
   assert.match(source, /onBlur: \(event\) => \{/);
-  assert.match(styles, /\.agent-chat__composer-combobox > \.ProseMirror\[data-scroll-fade-top\]/);
+  assert.match(styles, /\.agent-chat__composer-combobox > textarea\[data-scroll-fade-top\]/);
   assert.match(styles, /\.chat\[data-attachment-drop-active\]/);
   assert.doesNotMatch(source, /Full Access/);
 });
@@ -261,7 +260,7 @@ test("typing edits the composer without re-rendering the transcript behind it", 
   // Typing itself renders only when the composer starts or stops holding text (composer-controller.test.ts).
   // The wire the editor wrote is what the draft becomes, and a reply quotes that live wire, not a draft rendered earlier.
   assert.match(home, /props\.onDraftInput\(markdown\)/u);
-  assert.match(home, /props\.onDraftChange\(replyDraft\(editor\?\.control\.markdown\(\) \?\? props\.draft, text\)\)/u);
+  assert.match(home, /props\.onDraftChange\(replyDraft\(editor\?\.control\.markdown\(\) \?\? props\.draft, markdownToSlack\(text\)\)\)/u);
 });
 
 test("chat and New Session expose cursor-aware local path completion", () => {
@@ -374,178 +373,42 @@ test("a message's text box carries the test id a clip can be measured by, and ke
   assert.match(routine, /<div class="chat-text chat-text--plain" data-testid="message-text">first line<\/div>/u);
 });
 
-test("both composers mount one rich editor whose hidden field carries the wire", () => {
+test("both composers mount one plain Markdown textarea editor with no formatting header", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
-  const editor = readFileSync(new URL("../lib/composer/rich/editor.ts", import.meta.url), "utf8");
+  const editor = readFileSync(new URL("../lib/composer/editor.ts", import.meta.url), "utf8");
+  const styles = readStyles("../styles/openclaw-chat.css");
 
-  // One host per composer; the editor builds the contenteditable and the hidden field inside it, so the composer renders
-  // no editable control of its own, and no Markdown toggle sits in its lead.
   assert.equal(source.match(/class="agent-chat__composer-combobox" data-composer-editor/gu)?.length, 2);
-  assert.equal(source.match(/<div class="agent-chat__composer-input-row">\s*<div class="agent-chat__composer-combobox" data-composer-editor/gu)?.length, 2,
-    "each composer row holds the host and nothing else");
   assert.equal(source.match(/mountComposerEditor\(element, composerEditorOptions\(props, element, "/gu)?.length, 2);
-  assert.doesNotMatch(source, /composer-mode|data-composer-mode-toggle/u, "no Markdown toggle in either composer's lead");
-  assert.doesNotMatch(source, /name="(?:text|prompt)"/u, "the wire is a hidden field only the editor builds");
-  assert.doesNotMatch(source, /data-composer-markdown|agent-chat__composer-mirror/u);
+  assert.doesNotMatch(source, /composer-mode|composer-toolbar|composer-formatting-bar|Format selection/u);
 
-  // The wire is a hidden field named for the form's own field, carrying the Markdown the editor serialized.
-  assert.match(editor, /this\.#hidden = document\.createElement\("input"\);/u);
-  assert.match(editor, /this\.#hidden\.type = "hidden";/u);
-  assert.match(editor, /this\.#hidden\.name = options\.name;/u);
-  assert.match(editor, /this\.#hidden\.dataset\.testid = "composer-markdown";/u);
-  assert.match(source, /name: chat \? "text" : "prompt",/u);
-  assert.match(editor, /this\.#hidden\.value = this\.#literal \? literalWire\(state\.doc\) : serializeMarkdown\(state\.doc\);/u, "only a rich edit rewrites the wire");
-
-  // The accessible names the e2e finds by label, and the launch id on whichever surface is editing.
+  assert.match(editor, /document\.createElement\("textarea"\)/u);
+  assert.match(editor, /el\.name = this\.#options\.name;/u);
+  assert.match(editor, /el\.dataset\.testid = "composer-markdown";/u);
+  assert.match(editor, /setAttribute\("role", "combobox"\)/u);
+  assert.match(editor, /isInsideOpenCodeFence\(el\.value, activeOffset\)/u);
+  assert.match(editor, /observeTextareaOverflow\(el\)/u);
+  // A render never rewrites the box the operator is typing into: props can trail the live value.
+  assert.match(editor, /options\.markdown !== this\.#textarea\.value && document\.activeElement !== this\.#textarea/u);
   assert.match(source, /label: chat \? "Message" : "What should this session work on\?",/u);
-  assert.match(editor, /"aria-label": label,/u);
   assert.match(source, /options\.id = "launch-prompt";/u);
-
-  // One surface and no second input: the editor builds no source textarea and no Markdown button, and it holds no
-  // source-mode state or query any more.
-  assert.doesNotMatch(editor, /createElement\("textarea"\)|button\.textContent = "Markdown"|aria-pressed|data-composer-mode-toggle/u);
-  assert.doesNotMatch(editor, /sourceMode\(\): boolean|#toggleSource|#syncToggle|#sourceMode|#source\b/u);
-  assert.match(editor, /role: "combobox",/u);
+  assert.match(styles, /\.agent-chat__composer-combobox > :is\(textarea, input\)/u);
+  assert.match(styles, /\.chat-group\.user:not\(\.chat-group--peer\) \.chat-text :is\(\.code-block-wrapper pre, pre code\)/u);
 });
 
-test("composer keys run the menus first, then the editor's Enter policy, then the send", () => {
+test("composer keys run completion menus first, then Markdown shortcuts and Enter policy", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
-  const editor = readFileSync(new URL("../lib/composer/rich/editor.ts", import.meta.url), "utf8");
+  const editor = readFileSync(new URL("../lib/composer/editor.ts", import.meta.url), "utf8");
   const options = source.slice(source.indexOf("function composerEditorOptions"), source.indexOf("function hasDraggedFiles"));
   const order = ["props.onLocalPathKeydown(event)", "props.onCommandKeydown(event)"].map((marker) => options.indexOf(marker));
   assert.ok(order.every((index, at) => index > 0 && (at === 0 || index > order[at - 1]!)), String(order));
 
-  // The editor asks the menus first, and only then reads the key itself.
-  const keydown = editor.slice(editor.indexOf("#keyDown(view: EditorView"), editor.indexOf("#edit(view: EditorView"));
+  const keydown = editor.slice(editor.indexOf("#onKeyDown(event: KeyboardEvent)"), editor.indexOf("#onPaste(event: ClipboardEvent)"));
   const menu = keydown.indexOf("this.#options.onBeforeKeyDown(event);");
-  const prevented = keydown.indexOf("if (event.defaultPrevented) return true;");
-  const policy = keydown.indexOf("enterPolicy(view.state)");
-  assert.ok(menu > 0 && prevented > menu && policy > prevented, `${menu}, ${prevented}, ${policy}`);
-  // A paragraph that is only a fence opens a code block before Enter could send it or break it, and only in a rich draft.
-  const fence = keydown.indexOf("if (!this.#literal && openCodeFence(view.state, view.dispatch, view)) return true;");
-  const send = keydown.indexOf("const mode = this.#enterMode();");
-  assert.ok(fence > prevented && send > fence, `${fence}, ${send}`);
-  // Shift+Enter is one hard break, Enter on a list item splits or ends it, and a fence takes a newline.
-  assert.match(editor, /const hardBreak: Command = chainCommands\(codeBlockNewline, newline\);/u);
-  assert.match(editor, /if \(event\.shiftKey\) return this\.#edit\(view, hardBreak\);/u);
-  assert.match(editor, /if \(mode !== "newline" && enterPolicy\(view.state\) === "send"\) \{/u);
-  // Tab says nothing to the glue outside a list: the keys module's bindings leave the focus alone.
-  assert.match(editor, /richKeymap\(\{ onSend: \(\) => this\.#send\(this\.#enterMode\(\)\), formatting: \(\) => !this\.#literal \}\)/u);
-  assert.match(editor, /keymap\(baseKeymap\)/u);
-  // Text that arrives with newlines becomes hard breaks, never Markdown.
-  assert.match(editor, /if \(!text\.includes\("\\n"\)\) return false;/u);
-  assert.match(editor, /content\.push\(schemaNode\(richSchema, "hard_break"\)\.create\(\)\);/u);
-  // A paste the composer did not take goes through the literal and HTML slices, never the parser's rules.
-  assert.match(editor, /if \(this\.#options\.onPaste\(event\)\) return true;/u);
-  assert.match(editor, /plainTextSlice\(richSchema, plain\)/u);
-  assert.match(editor, /htmlSlice\(richSchema, html\)/u);
-});
-
-test("a draft the schema cannot hold loads as literal text, and editing it stays plain", () => {
-  const editor = readFileSync(new URL("../lib/composer/rich/editor.ts", import.meta.url), "utf8");
-
-  // The mode decision is `sourceMode` over the wire, never over the rendered document. A literal draft loads as the
-  // literal document of its own source, never as `parseMarkdown`'s parse, which can carry marks the wire would drop.
-  assert.match(editor, /if \(source !== "" && sourceMode\(source\)\) this\.#load\(literalDocument\(source\), true\);/u);
-  assert.match(editor, /else this\.#load\(draftDocument\(source\), false\);/u);
-  // Its wire stays the source until an edit; after one it is the text the document shows, never the serializer's rewrite.
-  assert.match(editor, /this\.#hidden\.value = this\.#literal \? literalWire\(state\.doc\) : serializeMarkdown\(state\.doc\);/u);
-  // Typed text enters a literal draft as plain text, with no stored mark; the input rules and the chords are off.
-  assert.match(editor, /if \(this\.#literal\) \{\s*view\.dispatch\(view\.state\.tr\.replaceWith\(from, to, literalInline\(text\)\)/u);
-  assert.match(editor, /richInputRules\(richSchema, \(\) => !this\.#literal\)/u);
-  assert.match(editor, /formatting: \(\) => !this\.#literal/u);
-  // Pasted text is the clipboard's plain text, and a dropped one is too; a move inside the draft is ProseMirror's own.
-  assert.match(editor, /if \(this\.#literal\) \{\s*\/\/ A literal draft takes the clipboard's plain text[^\n]*\n\s*const text = data\.getData\("text\/plain"\);/u);
-  assert.match(editor, /if \(!this\.#literal \|\| moved \|\| !event\.dataTransfer/u);
-  // No source editor, no toggle and no source-mode query; a loaded draft starts with empty history and its caret at the end.
-  assert.doesNotMatch(editor, /sourceMode\(\): boolean|#openSource|#toggleSource|#enterRich|onSourceModeChange/u);
-  assert.match(editor, /selection: TextSelection\.atEnd\(doc\)/u);
-});
-
-test("the rich composer's styles take the composer's own tokens", () => {
-  const styles = readStyles("../styles/openclaw-chat.css");
-  const rich = readFileSync(new URL("../styles/composer-rich.css", import.meta.url), "utf8");
-
-  // The same box as the reference textarea, from the same tokens: cap against the viewport, grow upward, scroll inside.
-  assert.match(rich, /\.agent-chat__composer-combobox > \.ProseMirror \{[^}]*max-height: min\(\s*25dvh,/su);
-  assert.match(rich, /padding-block: var\(--chat-composer-editor-inset-block\);/u);
-  assert.match(rich, /font-size: max\(16px, var\(--chat-composer-editor-size\)\);/u);
-  assert.match(rich, /line-height: var\(--chat-composer-editor-line\);/u);
-  assert.match(rich, /overflow-y: auto;/u);
-  // A visible focus ring on the surface, as the reference textarea has.
-  assert.match(rich, /\.agent-chat__input:has\(\.agent-chat__composer-combobox > \.ProseMirror:focus\)/u);
-  // The placeholder hangs off the empty document; the sheet styles no source box and no Markdown toggle.
-  assert.match(rich, /\.agent-chat__composer-combobox > \.ProseMirror\[data-empty\]::before \{\s*content: attr\(data-placeholder\);/u);
-  assert.doesNotMatch(rich, /composer-mode|> textarea/u);
-  // The blocks the dialect holds are drawn as the transcript draws them.
-  for (const block of ["pre", "code", "blockquote", "strong", "em", "s", "a"]) {
-    assert.ok(rich.includes(`.agent-chat__composer-combobox > .ProseMirror ${block}`), block);
-  }
-  assert.match(rich, /\.agent-chat__composer-combobox > \.ProseMirror :is\(ul, ol\) \{\s*padding-inline-start:/u);
-  // Forced colours are answered, and the sheet has no source box or toggle left to paint.
-  assert.match(rich, /@media \(forced-colors: active\)/u);
-  assert.doesNotMatch(styles, /hui-draft-|composer-mirror|data-composer-markdown/u);
-  // The operator-only fence rule the transcript needs moved into this sheet unchanged.
-  assert.match(styles, /\.chat-group\.user:not\(\.chat-group--peer\) \.chat-text :is\(\.code-block-wrapper pre, pre code\)/u);
-});
-
-test("the selection toolbar is a fixed popover inside the viewport, never a row of the composer", () => {
-  const rich = readFileSync(new URL("../styles/composer-rich.css", import.meta.url), "utf8");
-  const toolbar = readFileSync(new URL("../lib/composer/rich/toolbar.ts", import.meta.url), "utf8");
-  const editor = readFileSync(new URL("../lib/composer/rich/editor.ts", import.meta.url), "utf8");
-  const home = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
-
-  // It draws in the top layer at two coordinates of its own: the UA's popover box is cleared, and it is fixed, so the
-  // composer's overflow, fade mask and container query can never clip it and it never takes a line of the draft.
-  assert.match(rich, /\.composer-toolbar \{\s*position: fixed;\s*inset: auto;\s*margin: 0;/u);
-  assert.match(rich, /\.composer-toolbar \{[^}]*max-width: calc\(100vw - 16px\);/su, "the cap the placement clamps to");
-  assert.match(rich, /\.composer-toolbar \{[^}]*flex-wrap: wrap;/su, "a phone's strip wraps rather than overflowing");
-  assert.match(rich, /\.composer-toolbar \{[^}]*padding: 8px;/su);
-  // Closed is closed: the strip's own `display` never outranks the popover's, so nothing of it draws until it opens.
-  assert.match(rich, /\.composer-toolbar\[hidden\] \{\s*display: none;/u);
-  assert.match(rich, /\.composer-toolbar:not\(:popover-open\) \{\s*display: none;/u);
-  // A pressed action is the accent, an unavailable one is muted, and the buttons keep a real hit area.
-  assert.match(rich, /\.composer-toolbar__item \{[^}]*min-width: 28px;[^}]*min-height: 28px;/su);
-  assert.match(rich, /\.composer-toolbar__item\[aria-pressed="true"\] \{[^}]*color: var\(--accent\);/su);
-  assert.match(rich, /\.composer-toolbar__item:disabled \{[^}]*color: var\(--muted\);/su);
-  assert.match(rich, /\.composer-toolbar__separator \{/u, "the groups are drawn apart");
-  assert.match(rich, /@media \(forced-colors: active\) \{[\s\S]*\.composer-toolbar \{/u);
-  // The strip is built and placed by the toolbar module, appended to the body as a manual popover.
-  assert.match(toolbar, /export const TOOLBAR_PADDING = 8;/u, "8px inside the viewport, as the sheet's cap assumes");
-  assert.match(toolbar, /document\.body\.append\(this\.#root\);/u);
-  assert.match(toolbar, /this\.#root\.setAttribute\("popover", "manual"\);/u);
-  assert.match(toolbar, /this\.#root\.showPopover\(\);/u);
-  assert.match(toolbar, /window\.visualViewport/u, "the placement follows the visual viewport");
-  assert.match(toolbar, /this\.#root\.style\.left = `\$\{left\}px`;/u);
-  // The editor mounts one per editor and only draws it on a secondary click over a selection, on a fine pointer.
-  assert.match(editor, /this\.#toolbar = new ComposerToolbar\(\{/u);
-  assert.match(editor, /this\.#toolbar\.destroy\(\);/u);
-  assert.match(editor, /window\.matchMedia\?\.\("\(pointer: fine\)"\)\.matches === true/u);
-  assert.match(editor, /contextmenu: \(_view, event\) => this\.#contextMenu\(event as MouseEvent\),/u);
-  // A touch laptop or a tablet with a trackpad matches a fine pointer as well, and a long press there is still the
-  // platform's own menu: the gate is the fine match and no touch at all, never the fine match alone.
-  assert.equal(stripPointer({ fine: true, coarse: true }), false, "a touch device draws no strip, whatever its pointer matches");
-  assert.equal(stripPointer({ fine: true, coarse: false }), true, "a mouse or a trackpad is what the strip is for");
-  assert.equal(stripPointer({ fine: false, coarse: true }), false, "a phone keeps its own long-press menu");
-  assert.match(editor, /stripPointer\(\{ fine: window\.matchMedia\?\.\("\(pointer: fine\)"\)\.matches === true, coarse: coarsePointer\(\) \}\)/u,
-    "the gate reads the coarse match it already had, so any touch keeps the platform's menu");
-  // An action of the strip's own re-places it over the result; only opening reads the clipboard.
-  assert.match(editor, /this\.#toolbar\.reanchor\(rect, this\.#formatState\(\)\);/u, "an action re-places the strip without reading the clipboard again");
-  // No permanent row, no Aa button and no hint strip: nothing of the composer's own markup carries the strip.
-  assert.doesNotMatch(home, /composer-toolbar/u);
-  assert.doesNotMatch(home, /Format selection/u);
-});
-
-test("the composer's note block keeps the transcript's callout and tightens it to the draft", () => {
-  const rich = readFileSync(new URL("../styles/composer-rich.css", import.meta.url), "utf8");
-  const transcript = readStyles("../styles/openclaw-chat.css");
-
-  // The tone and the title's colour are the transcript's: the composer only takes the room a six-line draft has.
-  assert.match(transcript, /\.markdown-alert--note \{ --markdown-alert-accent: #3b82f6; \}/u);
-  assert.match(transcript, /\.markdown-alert__title \{[^}]*color: var\(--markdown-alert-accent\);/su);
-  assert.match(rich, /\.agent-chat__composer-combobox > \.ProseMirror \.markdown-alert \{[^}]*margin: 0 0 0\.45em;[^}]*padding: 4px 8px;/su);
-  assert.doesNotMatch(rich, /\.markdown-alert__title \{[^}]*color:/u, "the title's colour stays the transcript's");
-  assert.match(rich, /\.agent-chat__composer-combobox > \.ProseMirror \.markdown-alert__body > :last-child \{\s*margin-bottom: 0;/u);
+  const prevented = keydown.indexOf("if (event.defaultPrevented || event.isComposing) return;");
+  const fence = keydown.indexOf("isInsideOpenCodeFence(el.value, activeOffset)");
+  const submit = keydown.indexOf("this.#options.onSubmit(mode);");
+  assert.ok(menu > 0 && prevented > menu && fence > prevented && submit > fence, `${menu}, ${prevented}, ${fence}, ${submit}`);
 });
 
 test("long user prompts collapse and user rows offer Copy prompt", async () => {

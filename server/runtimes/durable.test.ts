@@ -606,7 +606,7 @@ test("HUI's retry setting and a fresh provider hint shape the harness retry", as
   assert.equal(stale.maxAgentDelayMs, manager.getRetrySettings().maxAgentDelayMs);
 });
 
-test("a capacity 429 retries the same model before the fallback, as often as HUI allows", { timeout: 45_000 }, async (t) => {
+test("a capacity 429 retries the same model as often as HUI allows, and never another one", { timeout: 45_000 }, async (t) => {
   const f = await fixture(t, { settings: { retry: { enabled: true, maxRetries: 9, baseDelayMs: 1, maxAgentDelayMs: 10 } } });
   const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-capacity-retry" },
     f.host({ huiSettings: normalizeSettings({ models: { retryAttempts: 1 } }) }));

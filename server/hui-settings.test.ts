@@ -42,12 +42,27 @@ test("normalizes HUI-owned model routes", async () => {
   }));
   assert.deepEqual((await readHuiSettingsAt(path)).models, {
     primary: "openai/gpt-5.6-luna",
-    fallback: "anthropic/claude-haiku-4-5",
+    // Derived from the primary: the stored fallback names another model, and no read hands that back.
+    fallback: "openai/gpt-5.6-luna",
     utility: "",
     thinking: "",
     retryAttempts: 3,
     routes: [],
   });
+});
+
+test("no primary leaves a stored fallback empty too, so nothing survives a read", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "hui-settings-"));
+  const path = join(directory, "settings.json");
+  await writeFile(path, JSON.stringify({ models: { primary: "", fallback: "anthropic/claude-haiku-4-5" } }));
+  assert.deepEqual((await readHuiSettingsAt(path)).models, {
+    primary: "",
+    fallback: "",
+    utility: "",
+    thinking: "",
+    retryAttempts: 3,
+    routes: [],
+  }, "a fallback is only ever the primary, and there is none");
 });
 
 test("a route without a model inherits the caller's model; a malformed one is dropped", () => {

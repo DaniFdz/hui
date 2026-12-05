@@ -12375,7 +12375,8 @@
               "type": "string"
             },
             "fallback": {
-              "type": "string"
+              "type": "string",
+              "description": "Derived from the primary: the fallback model is always whatever models.primary is. Kept for compatibility."
             },
             "utility": {
               "type": "string"

@@ -138,7 +138,7 @@ test("A normal conversation's composer places the live call, draws the same view
   // The chat under it stays usable, and the composer still offers the call it can return to — until there are words to
   // send, which take the one primary slot; clearing them gives it back.
   await message.fill("A note while the call is placed");
-  await expect(message).toHaveText("A note while the call is placed");
+  await expect(message).toHaveValue("A note while the call is placed");
   await expect(slot).toHaveAttribute("data-state", "send");
   await expect(screen.getByRole("button", "Send message")).toBeVisible();
   await expect(live).toBeHidden();

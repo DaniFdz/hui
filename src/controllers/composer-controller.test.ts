@@ -6,7 +6,7 @@ import { MAX_ATTACHMENT_BYTES, MAX_FILES_PANE_BYTES } from "../lib/attachments.t
 import type { ComposerDraft } from "../lib/composer/drafts.ts";
 import { NEW_SESSION_DRAFT_KEY, sessionDraftKey } from "../lib/composer/drafts.ts";
 import { clearSideChat, sideChatFor } from "../lib/session/side-chat-store.ts";
-import type { ComposerControl, ComposerEditor } from "../lib/composer/rich/editor.ts";
+import type { ComposerControl, ComposerEditor } from "../lib/composer/editor.ts";
 import { ComposerController } from "./composer-controller.ts";
 import { ConversationController } from "./conversation-controller.ts";
 

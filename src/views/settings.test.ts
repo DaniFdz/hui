@@ -187,6 +187,23 @@ test("every page this file renders opens with its own intro", () => {
   }
 });
 
+test("the Fallback row draws the primary's catalog name through the row value, and PI default while none is chosen", () => {
+  const page = (primary: string) => text(renderSettingsPage({
+    settings: { ...settings(), models: { ...DEFAULT_SETTINGS.models, primary } },
+    page: "models",
+    pi: {
+      settings: { path: "/pi/settings.json", exists: true, resources: [], skillRoots: [] },
+      model: { authenticated: [], catalog: [{ provider: "hui-e2e", id: "anthropic/claude-opus-5-5", name: "Opus fixture" }] },
+      skills: [],
+      diagnostics: [],
+    },
+  } as unknown as SettingsProps));
+  // The page's own row value, which carries the styling and the phone's wrapping; the words are the picker's unset one.
+  assert.match(page(""), /class="settings-row__value"[^>]*data-testid="settings-fallback-model"\s*>PI default</u);
+  assert.match(page("hui-e2e/anthropic/claude-opus-5-5"), /class="settings-row__value"[^>]*data-testid="settings-fallback-model"\s*>Opus fixture</u);
+  assert.match(page("openai/gone-from-the-catalog"), /data-testid="settings-fallback-model"\s*>openai\/gone-from-the-catalog</u, "a ref the catalog does not hold stays readable");
+});
+
 test("notifications settings normalize the push switch and its optional subject", () => {
   assert.equal(normalizeSettings({}).notifications.push.enabled, false, "no old settings file starts pushing");
   assert.equal(normalizeSettings({}).notifications.push.subject, "");

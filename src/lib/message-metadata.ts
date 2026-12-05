@@ -41,5 +41,6 @@ export function metricSummary(metrics?: TranscriptMetrics): string {
 /** Plain Markdown quote: persists with the existing draft/prompt format. */
 export function replyDraft(draft: string, text: string): string {
   const quote = text.split(/\r?\n/).map(line => `> ${line}`).join("\n");
-  return `${draft}${draft ? "\n\n" : ""}${quote}\n\n`;
+  const separator = !draft ? "" : draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";
+  return `${draft}${separator}${quote}\n\n`;
 }

@@ -35,7 +35,7 @@ test("a bot's message shows its face, its color and its name on the left, render
   // The prompt and its reply, then Grace's message and its reply: hers is the third.
   await expect(replies).toHaveCount(4);
   await replies.nth(2).tap();
-  await expect(screen.getByTestId("composer-markdown")).toHaveValue(/^> \*\*Grace\*\* reports back\n*$/u);
+  await expect(screen.getByTestId("composer-markdown")).toHaveValue(/^> \*Grace\* reports back\n*$/u);
   await screen.getByLabel("Message").fill("");
   await expect(transcript.getByRole("button", "Rewind to here")).toHaveCount(1);
 

@@ -4,7 +4,10 @@ import { elapsedLabel, metricSummary, relativeTime, replyDraft } from "./message
 import { normalizeTranscript } from "./transcript-state.ts";
 
 test("reply preserves the draft and quotes every line without sending", () => {
-  assert.equal(replyDraft("Existing draft", "one\r\n\ntwo"), "Existing draft\n\n> one\n> \n> two\n\n");
+  const first = replyDraft("Existing draft", "one\r\n\ntwo");
+  assert.equal(first, "Existing draft\n\n> one\n> \n> two\n\n");
+  assert.equal(replyDraft(first, "second"), "Existing draft\n\n> one\n> \n> two\n\n> second\n\n");
+  assert.equal(replyDraft("alpha\n\n\n", "third"), "alpha\n\n\n> third\n\n");
 });
 test("time labels handle boundaries, clock skew and missing measurements", () => {
   assert.equal(elapsedLabel(87000), "1m 27s");
