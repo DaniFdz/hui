@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { botChatCommandRefusal, completeCommandReference, composerCommands, composerSendAction, filterSlashCommands, slashMenu, parseClearCommand, parseReloadCommand, parseUpdateCommand, skillCommands, slashCommandQuery, parseCompactCommand } from "./slash-commands.ts";
+import { botChatCommandRefusal, completeCommandReference, composerCommands, composerSendAction, draftSendAction, filterSlashCommands, slashMenu, parseClearCommand, parseReloadCommand, parseUpdateCommand, skillCommands, slashCommandQuery, parseCompactCommand } from "./slash-commands.ts";
 import type { RuntimeCommand } from "../../api/sessions.ts";
 
 test("slash suggestions follow the command word at the caret", () => {
@@ -28,22 +28,22 @@ test("HUI commands add btw and side without duplicating runtime names", () => {
     { name: "btw", description: "runtime copy", source: "prompt" },
     { name: "clear", description: "runtime copy", source: "extension" },
     { name: "review", description: "Review", source: "skill" },
-  ], true);
-  assert.deepEqual(commands.map((command) => command.name), ["update", "clear", "reload", "compact", "btw", "side", "goal", "review"]);
+  ], "session");
+  assert.deepEqual(commands.map((command) => command.name), ["update", "reload", "goal", "clear", "compact", "btw", "side", "review"]);
 });
 
-test("a bot's permanent chat offers no /clear or /compact, and runtime copies cannot take their names", () => {
+test("a bot's permanent chat offers /clear but no /compact, and runtime copies cannot take their names", () => {
   const commands = composerCommands([
     { name: "clear", description: "runtime copy", source: "extension" },
     { name: "compact", description: "runtime copy", source: "prompt" },
     { name: "review", description: "Review", source: "skill" },
-  ], true, true);
-  assert.deepEqual(commands.map((command) => command.name), ["update", "reload", "btw", "side", "goal", "review"]);
-  assert.deepEqual(composerCommands([], true).map((command) => command.name), ["update", "clear", "reload", "compact", "btw", "side", "goal"]);
-  for (const text of ["/clear", " /clear ", "/clear now", "/compact", "/compact keep the plan"]) {
+  ], "session", true);
+  assert.deepEqual(commands.map((command) => command.name), ["update", "reload", "goal", "clear", "btw", "side", "review"]);
+  assert.deepEqual(composerCommands([], "session").map((command) => command.name), ["update", "reload", "goal", "clear", "compact", "btw", "side"]);
+  for (const text of ["/compact", "/compact keep the plan"]) {
     assert.match(botChatCommandRefusal(text) ?? "", /permanent chat/u, text);
   }
-  for (const text of ["Explain /clear", "/clearly", "/reload", "/btw what now?", "hello"]) {
+  for (const text of ["Explain /compact", "/compacted", "/clear", "/clear now", "/reload", "/btw what now?", "hello"]) {
     assert.equal(botChatCommandRefusal(text), undefined, text);
   }
 });
@@ -85,10 +85,10 @@ test("completion preserves arguments without submitting", () => {
   assert.deepEqual(completeCommandReference("/r\nnext line", catalog[1]!, catalog), { text: "/review\nnext line", caret: 7 });
 });
 
-test("HUI update is available without a runtime and wins command-name collisions", () => {
+test("HUI's own commands are available without a runtime and win command-name collisions", () => {
   assert.equal(composerCommands([])[0]?.name, "update");
   const catalog = composerCommands([{ name: "update", description: "Extension collision", source: "extension" }, { name: "skill:update", description: "Skill", source: "skill" }]);
-  assert.deepEqual(catalog.map((entry) => [entry.name, entry.source]), [["update", "hui"], ["skill:update", "skill"]]);
+  assert.deepEqual(catalog.map((entry) => [entry.name, entry.source]), [["update", "hui"], ["reload", "hui"], ["goal", "hui"], ["skill:update", "skill"]]);
 });
 
 test("operational commands and invalid arguments cannot leak into model prompts", () => {
@@ -120,7 +120,7 @@ test("dollar discovery excludes templates and explicit nested paths leave comman
 
 
 test("dollar search does not offer HUI operations", () => {
-  const commands = composerCommands([{ name: "skill:review", source: "skill", description: "Review" }], true);
+  const commands = composerCommands([{ name: "skill:review", source: "skill", description: "Review" }], "session");
   assert.deepEqual(filterSlashCommands(commands, "$" ).map((command) => command.name), ["skill:review"]);
   const update = commands.find((command) => command.source === "hui" && command.name === "update")!;
   assert.deepEqual(completeCommandReference("/up", update, commands), { text: "/update ", caret: 8 });
@@ -155,7 +155,8 @@ test("sending decides between a HUI command, a refusal and a prompt", () => {
   assert.deepEqual(composerSendAction("/clear everything", idle), { kind: "refuse", note: "Use /clear without arguments or attachments." });
   assert.deepEqual(composerSendAction("/reload", { ...idle, attachments: 1 }), { kind: "refuse", note: "Use /reload without arguments or attachments." });
   assert.deepEqual(composerSendAction("/clear", { ...idle, busy: true }), { kind: "refuse", note: "Finish or stop active work before clearing the session." });
-  assert.deepEqual(composerSendAction("/clear", { ...idle, bot: true }).kind, "refuse");
+  assert.deepEqual(composerSendAction("/clear", { ...idle, bot: true }), { kind: "clear" }, "a bot's chat clears: its memory empties");
+  assert.deepEqual(composerSendAction("/compact", { ...idle, bot: true }).kind, "refuse");
   assert.deepEqual(composerSendAction("/compact keep it", { ...idle, busy: true }), { kind: "compact", instructions: "keep it" });
   assert.deepEqual(composerSendAction("/compact", { ...idle, steering: true }), { kind: "refuse", note: "Finish or stop active work before compacting the session." });
   assert.deepEqual(composerSendAction("/side what now?", idle), { kind: "side", question: "what now?" });
@@ -164,8 +165,27 @@ test("sending decides between a HUI command, a refusal and a prompt", () => {
 });
 
 test("the command menu lists matches with their reference and completion", () => {
-  const catalog = composerCommands([{ name: "skill:review", description: "Review code", source: "skill" }], true);
+  const catalog = composerCommands([{ name: "skill:review", description: "Review code", source: "skill" }], "session");
   assert.deepEqual(slashMenu(catalog, "/cle")?.map((option) => [option.reference, option.completion]), [["/clear", "/clear "], ["/goal", "/goal "]]);
   assert.equal(slashMenu(catalog, "/rev")?.[0]?.reference, "$review");
   assert.equal(slashMenu(catalog, "hello"), null);
+});
+
+test("a New Session draft reloads its resources or gives the session a goal, and refuses what needs a conversation", () => {
+  assert.deepEqual(composerCommands([]).map((command) => command.name), ["update", "reload", "goal"]);
+  assert.deepEqual(draftSendAction("/reload", { attachments: 0, worker: false }), { kind: "reload" });
+  assert.equal(draftSendAction("/reload now", { attachments: 0, worker: false }).kind, "refuse");
+  assert.equal(draftSendAction("/reload", { attachments: 1, worker: false }).kind, "refuse");
+  assert.deepEqual(draftSendAction("/goal ship the release", { attachments: 0, worker: false }), { kind: "goal", objective: "ship the release" });
+  assert.equal(draftSendAction("/goal", { attachments: 0, worker: false }).kind, "refuse");
+  assert.equal(draftSendAction("/goal pause", { attachments: 0, worker: false }).kind, "refuse");
+  assert.equal(draftSendAction("/goal ship it", { attachments: 0, worker: true }).kind, "refuse");
+  assert.equal(draftSendAction("/goal ship it", { attachments: 1, worker: false }).kind, "refuse");
+  for (const text of ["/clear", "/compact keep the plan", "/btw which file?", "/side now"]) {
+    const action = draftSendAction(text, { attachments: 0, worker: false });
+    assert.equal(action.kind, "refuse", text);
+    assert.match(action.kind === "refuse" ? action.note : "", /Start the session/u, text);
+  }
+  assert.deepEqual(draftSendAction("ship it", { attachments: 0, worker: false }), { kind: "prompt" });
+  assert.deepEqual(draftSendAction("/reloaded", { attachments: 0, worker: false }), { kind: "prompt" });
 });

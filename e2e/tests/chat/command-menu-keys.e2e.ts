@@ -25,20 +25,29 @@ test("ArrowDown and ArrowUp walk the menu across groups and wrap, Enter and Tab 
   const active = (name: RegExp) => menu.getByRole("option", { name, selected: true });
   const before = await hui.providerRequests();
 
+  /** The named option is the selected one, and the row the composer's field points at with `aria-activedescendant`. */
+  const highlighted = async (name: RegExp) => {
+    const row = active(name);
+    await expect(row).toBeVisible();
+    const id = await row.getAttribute("id");
+    expect(id, `${name} has an id the field can point at`).toBeTruthy();
+    expect(await message.getAttribute("aria-activedescendant")).toBe(id);
+  };
+
   await message.fill("/key");
-  await expect(active(/^\$key-check/u)).toBeVisible();
+  await highlighted(/^\$key-check/u);
   await expect(menu.getByRole("option", { selected: true })).toHaveCount(1);
 
   await message.press("ArrowDown");
-  await expect(active(/^\$key-skill/u)).toBeVisible();
+  await highlighted(/^\$key-skill/u);
   await message.press("ArrowDown");
-  await expect(active(/^\/key-template/u)).toBeVisible();
+  await highlighted(/^\/key-template/u);
   await message.press("ArrowDown");
-  await expect(active(/^\$key-check/u)).toBeVisible();
+  await highlighted(/^\$key-check/u);
   await message.press("ArrowUp");
-  await expect(active(/^\/key-template/u)).toBeVisible();
+  await highlighted(/^\/key-template/u);
   await message.press("ArrowUp");
-  await expect(active(/^\$key-skill/u)).toBeVisible();
+  await highlighted(/^\$key-skill/u);
 
   await message.press("Enter");
   await expect(message).toHaveValue("$key-skill ");

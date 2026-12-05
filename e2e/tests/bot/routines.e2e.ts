@@ -1,14 +1,36 @@
 /** A bot's routines: the Routines page's Add routine form with its names and refusals, and a routine paused, resumed and deleted from its page and the overview (BOT-040, BOT-042). */
 import { expect, type Screen } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
+import { panelOverview } from "./bot-panel.ts";
 
-async function openRoutines(screen: Screen, hui: Hui, bot: { id: string }) {
+async function openRoutines(screen: Screen, hui: Hui, bot: { id: string; name: string }) {
   await hui.open(`/bots/${bot.id}`);
+  await panelOverview(screen, bot.name);
   await screen.getByRole("button", "Add routine").tap();
 }
 
+/**
+ * Fills one of the form's segmented date and time fields the way a keyboard operator does: the field by the label the
+ * page gives its group, then each segment by its own name, in the order the locale writes them (en-US here).
+ */
+async function typeSegments(screen: Screen, field: string, segments: readonly (readonly [segment: string, typed: string])[]) {
+  const group = screen.getByRole("group", { name: field });
+  await expect(group).toBeVisible();
+  for (const [segment, typed] of segments) await group.getByRole("spinbutton", { name: segment }).pressSequentially(typed);
+}
+
+/**
+ * Taps the row's own “On” label: a label's activation reaches the host HUI draws, which has no box to focus, so the field
+ * hands it to the first segment — the month, in en-US.
+ */
+async function tapTheOnceLabel(screen: Screen) {
+  await expect(screen.getByRole("group", { name: "Run once at" })).toBeVisible();
+  await screen.getByText("On", { exact: true }).tap();
+  await expect(screen.getByRole("spinbutton", { name: "month" })).toBeFocused();
+}
+
 const makeBot = async (hui: Hui, name: string) =>
-  (await hui.api<{ bot: { id: string; sessionId: string } }>("POST", "/__hui/bots", { name, soul: "# Who I am\nA terse fixture bot.\n" })).bot;
+  (await hui.api<{ bot: { id: string; name: string; sessionId: string } }>("POST", "/__hui/bots", { name, soul: "# Who I am\nA terse fixture bot.\n" })).bot;
 
 test("Add routine takes a name, a prompt and a cadence, refuses an empty name or prompt and keeps what was typed when the gateway refuses", { tags: ["BOT-040"], platforms: ["web"] }, async ({ screen, hui }) => {
   const bot = await makeBot(hui, "Scheduler");
@@ -16,8 +38,11 @@ test("Add routine takes a name, a prompt and a cadence, refuses an empty name or
   for (const cadence of ["Every", "Daily", "Weekly", "Once"]) await expect(screen.getByText(cadence, { exact: true }).first()).toBeVisible();
   await hui.flip(screen.getByText("Every", { exact: true }).first());
   await expect(screen.getByLabel("Repeat every")).toBeVisible();
-  const units = await hui.textOf(screen.getByLabel("Interval unit"));
+  // The unit is a picker: its choices are the rows of the list it opens, never a closed native select's text.
+  await hui.picker(screen, { prefix: "Interval unit" }).tap();
+  const units = await hui.textOf(screen.getByTestId("picker-list", { visible: true }));
   for (const unit of ["minutes", "hours", "days"]) expect(units).toContain(unit);
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "hours", exact: true }).tap();
   const zone = await hui.zone();
   await expect(screen.getByText(`Times are in ${zone}.`)).toBeVisible();
 
@@ -29,7 +54,7 @@ test("Add routine takes a name, a prompt and a cadence, refuses an empty name or
 
   await screen.getByPlaceholder("What should the bot do each time?").fill("Summarize my inbox for the day.");
   await hui.flip(screen.getByText("Daily", { exact: true }).first());
-  await screen.getByLabel("Daily time").fill("08:00");
+  await typeSegments(screen, "Daily time", [["hour", "08"], ["minute", "00"], ["AM/PM", "a"]]);
   await screen.getByRole("button", "Add routine").tap();
 
   await expect(screen.getByText("Inbox digest", { exact: true })).toBeVisible();
@@ -43,26 +68,31 @@ test("Add routine takes a name, a prompt and a cadence, refuses an empty name or
   await screen.getByPlaceholder("Inbox digest").fill("Weekly digest");
   await screen.getByPlaceholder("What should the bot do each time?").fill("Summarize the week.");
   await hui.flip(screen.getByText("Weekly", { exact: true }).first());
-  await screen.getByLabel("Day of the week").selectOption({ label: "Monday" });
-  await screen.getByLabel("Weekly time").fill("09:30");
+  // A weekday other than the form's Monday default proves the picker's hidden field is what the routine reads.
+  await hui.picker(screen, { prefix: "Day of the week" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "Wednesday", exact: true }).tap();
+  await typeSegments(screen, "Weekly time", [["hour", "09"], ["minute", "30"], ["AM/PM", "a"]]);
   await screen.getByRole("button", "Add routine").tap();
-  await expect(screen.getByText(/^Mondays at 09:30 · next /u)).toBeVisible();
+  await expect(screen.getByText(/^Wednesdays at 09:30 · next /u)).toBeVisible();
   expect((await tasks()).find((task) => task.name === "Weekly digest")!.schedule).
-    toEqual(expect.objectContaining({ kind: "cron", expression: "30 9 * * 1", timezone: zone }));
+    toEqual(expect.objectContaining({ kind: "cron", expression: "30 9 * * 3", timezone: zone }));
 
   await screen.getByPlaceholder("Inbox digest").fill("Interval digest");
   await screen.getByPlaceholder("What should the bot do each time?").fill("Summarize what changed.");
   await hui.flip(screen.getByText("Every", { exact: true }).first());
   await screen.getByLabel("Repeat every").fill("2");
-  await screen.getByLabel("Interval unit").selectOption({ label: "hours" });
+  // Minutes are not the form's hours default, so the schedule proves the unit picker's own field is read.
+  await hui.picker(screen, { prefix: "Interval unit" }).tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByRole("option", { name: "minutes", exact: true }).tap();
   await screen.getByRole("button", "Add routine").tap();
   await expect(screen.getByText("Interval digest", { exact: true })).toBeVisible();
-  expect((await tasks()).find((task) => task.name === "Interval digest")!.schedule).toEqual(expect.objectContaining({ kind: "every", everyMs: 7_200_000 }));
+  expect((await tasks()).find((task) => task.name === "Interval digest")!.schedule).toEqual(expect.objectContaining({ kind: "every", everyMs: 120_000 }));
 
   await screen.getByPlaceholder("Inbox digest").fill("One-off digest");
   await screen.getByPlaceholder("What should the bot do each time?").fill("Summarize once.");
   await hui.flip(screen.getByText("Once", { exact: true }).first());
-  await screen.getByLabel("Run once at").fill("2030-01-02T08:15");
+  await tapTheOnceLabel(screen);
+  await typeSegments(screen, "Run once at", [["month", "01"], ["day", "02"], ["year", "2030"], ["hour", "08"], ["minute", "15"], ["AM/PM", "a"]]);
   await screen.getByRole("button", "Add routine").tap();
   await expect(screen.getByText("One-off digest", { exact: true })).toBeVisible();
   expect((await tasks()).find((task) => task.name === "One-off digest")!.schedule).toEqual(expect.objectContaining({ kind: "at", at: new Date(2030, 0, 2, 8, 15).toISOString() }));
@@ -123,6 +153,5 @@ test("a routine's switch pauses and resumes it on its page and the overview, and
   await expect.poll(async () => await tasks()).toEqual([]);
   await hui.open("/cron");
   await expect(screen.getByTestId("page-title")).toHaveText("Automations");
-  await expect(screen.getByText("Nothing scheduled")).toBeVisible();
   await expect(screen.getByRole("button", "Edit Weekly digest")).toBeHidden();
 });

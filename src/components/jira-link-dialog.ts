@@ -10,6 +10,7 @@ import type { JiraConnection, JiraIssueMatch } from "../api/schema/jira.ts";
 import { brandIcons } from "../lib/brand-icons.ts";
 import { linkJiraWorkItem, loadJiraConnection, searchJiraIssues } from "../api/jira.ts";
 import { ensureModal } from "../lib/modal-dialog.ts";
+import "./ui-sdk/dialog.ts";
 import type { SessionView } from "../api/sessions.ts";
 import type { JiraCreatedDetail } from "./jira-create-dialog.ts";
 import { linkBacklogJira, type BacklogItem } from "../api/backlog.ts";
@@ -50,7 +51,7 @@ export class HuiJiraLinkDialog extends LitElement {
   }
 
   override updated() {
-    const dialog = this.querySelector("dialog");
+    const dialog = this.querySelector("hui-dialog");
     if (dialog && this.isConnected && dialog.isConnected) ensureModal(dialog);
   }
 
@@ -126,13 +127,13 @@ export class HuiJiraLinkDialog extends LitElement {
       if (item) {
         const result = await linkBacklogJira(item.id, issue.key);
         this.#cancel();
-        this.querySelector("dialog")?.close();
+        this.querySelector("hui-dialog")?.close();
         this.onLinked({ ...result.issue, backlogItemId: item.id });
         return;
       }
       const result = await linkJiraWorkItem(session!.id, issue.key);
       this.#cancel();
-      this.querySelector("dialog")?.close();
+      this.querySelector("hui-dialog")?.close();
       this.onLinked({ ...result.issue, ...(result.session ? { session: result.session } : {}) });
     } catch (error) {
       this.#error = error instanceof Error ? error.message : "The work item could not be linked.";
@@ -144,7 +145,7 @@ export class HuiJiraLinkDialog extends LitElement {
 
   #close = () => {
     this.#cancel();
-    this.querySelector("dialog")?.close();
+    this.querySelector("hui-dialog")?.close();
     this.onClose();
   };
 
@@ -178,7 +179,7 @@ export class HuiJiraLinkDialog extends LitElement {
     const subject = this.session?.title ?? this.backlogItem?.title;
     if (subject === undefined) return nothing;
     const notConnected = this.#connection && !this.#connection.configured;
-    return html`<dialog class="hui-modal-dialog jira-create-dialog jira-link-dialog" aria-labelledby="jira-link-title"
+    return html`<hui-dialog class="hui-modal-dialog jira-create-dialog jira-link-dialog" aria-labelledby="jira-link-title"
       @cancel=${(event: Event) => { event.preventDefault(); this.#close(); }}>
       <div class="exec-approval-card jira-create">
         <div class="jira-create__header">
@@ -204,7 +205,7 @@ export class HuiJiraLinkDialog extends LitElement {
           ${this.#renderResults()}
           ${this.#error ? html`<p class="jira-create__error" role="alert">${this.#error}</p>` : nothing}`}
       </div>
-    </dialog>`;
+    </hui-dialog>`;
   }
 }
 

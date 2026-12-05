@@ -1,17 +1,6 @@
 /** The CHAT use cases: a conversation's composer, queue, streaming, tool cards, errors, recovery, message actions, compaction, commands, pickers, senders and PI runtimes. */
 import type { UseCase } from "./types.ts";
 
-const KEYBOARD = "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21";
-const keyboardOnly = (control: string) => ({
-  excluded: `A keyboard-only affordance; ${control} is the visible control.`,
-  decision: KEYBOARD,
-});
-const RAIL_DESKTOP = {
-  excluded:
-    '"The desktop transcript has OpenClaw\'s left conversation-position rail"; "The rail is hidden when the transcript is too narrow/short or lacks the original left gutter, including mobile layouts."',
-  decision: "SPEC.md#behaviour",
-};
-
 const cases: UseCase[] = [
   {
     id: "CHAT-001",
@@ -29,7 +18,7 @@ const cases: UseCase[] = [
     ],
     journeys: ["chat-composer", "message-metadata"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-002",
@@ -37,12 +26,10 @@ const cases: UseCase[] = [
     behaviour:
       'On a keyboard device plain Enter sends (or steers while a run is busy), Shift+Enter adds a line and Command/Ctrl+Enter queues a follow-up; with the modifier-Enter preference plain Enter is a line break. While busy, the empty composer\'s placeholder names the shortcuts ("↵ adds to this run · ⌘↵ queues for later", Ctrl+↵ off Apple platforms).',
     spec: ["SPEC.md#live-chat-projection"],
-    surfaces: ["setting:chat.sendShortcut"],
+    surfaces: ["appearance:chat.sendShortcut"],
     journeys: ["slash-commands"],
     web: "required",
-    ios: keyboardOnly(
-      "Send message, and Enqueue in the held Send button's menu (CHAT-001, CHAT-005, CHAT-006)",
-    ),
+    phone: { excluded: "A keyboard-only affordance; Send message, and Enqueue in the held Send button's menu (CHAT-001, CHAT-005, CHAT-006) is the visible control.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
   {
     id: "CHAT-003",
@@ -52,7 +39,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-004",
@@ -66,7 +53,7 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/abort"],
     journeys: ["chat-composer"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-005",
@@ -80,7 +67,7 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/steer"],
     journeys: ["chat-composer"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-006",
@@ -94,7 +81,7 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/follow-up"],
     journeys: ["chat-composer"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-007",
@@ -107,7 +94,7 @@ const cases: UseCase[] = [
     ],
     surfaces: ["route:POST /__hui/sessions/:id/queue"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-008",
@@ -120,7 +107,7 @@ const cases: UseCase[] = [
     ],
     surfaces: ["route:POST /__hui/sessions/:id/queue"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-009",
@@ -130,9 +117,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
     web: "required",
-    ios: keyboardOnly(
-      "dragging the handle and the Save and Cancel buttons (CHAT-007, CHAT-008)",
-    ),
+    phone: { excluded: "A keyboard-only affordance; dragging the handle and the Save and Cancel buttons (CHAT-007, CHAT-008) is the visible control.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
   {
     id: "CHAT-010",
@@ -145,7 +130,7 @@ const cases: UseCase[] = [
     ],
     surfaces: ["route:POST /__hui/sessions/:id/queue"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-011",
@@ -156,7 +141,7 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["message-metadata", "slash-commands"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-012",
@@ -167,13 +152,13 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/prompt"],
     journeys: ["chat-composer"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-013",
     title: "Attach images and files to a message",
     behaviour:
-      "Add attachment offers Take photo, Photo and File. Images show as thumbnails and files by name, each with Remove <name>; an image alone can be sent, a file needs text. The sent turn shows the images as thumbnails that open in the media viewer and the files by their original names, each with Open <name>, which downloads it under that name. They survive a reload without exposing stored paths.",
+      "Add attachment offers Take photo, Photo and File. Images show as thumbnails and files by name, each with Remove <name>; an image alone can be sent, and with only a file attached Send message opens. The sent turn shows the images as thumbnails that open in the media viewer and the files by their original names, each with Open <name>, which downloads it under that name. They survive a reload without exposing stored paths.",
     spec: ["SPEC.md#live-chat-projection", "docs/api.md#shapes"],
     surfaces: [
       "route:POST /__hui/sessions/:id/prompt",
@@ -182,18 +167,18 @@ const cases: UseCase[] = [
     ],
     journeys: ["chat-composer"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-014",
     title: "Get told when attachments break the limits",
     behaviour:
-      'Adding a ninth attachment, a file over 12 MB, more than 16 MB in total or a name with path separators or control characters shows an error toast (for example "<name> is larger than 12 MB." or "Attachments must be 16 MB or less in total.") and sends nothing. Names with spaces and Unicode are accepted.',
+      'Adding a ninth attachment, a file over 12 MB, more than 16 MB in total or a name with path separators or control characters shows an error toast and sends nothing. A size refusal names the file or the total and points at the Files pane, which takes larger files up to 2 GB each: "<name> is larger than 12 MB. Larger files can go in the Files pane, which takes up to 2 GB each." or "Attachments must be 16 MB or less in total. Larger files can go in the Files pane, which takes up to 2 GB each." A conversation on a remote worker gets the limit sentence alone, with no Files pane advice, because the Files pane is not available there: "<name> is larger than 12 MB." or "Attachments must be 16 MB or less in total." A ninth says "At most 8 attachments may be sent at once. Send the rest in another message." Names with spaces and Unicode are accepted.',
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
     journeys: ["chat-composer"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-015",
@@ -210,7 +195,7 @@ const cases: UseCase[] = [
     ],
     journeys: ["chat-composer", "position-rail"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-016",
@@ -227,7 +212,7 @@ const cases: UseCase[] = [
     ],
     journeys: ["interrupted-recovery", "message-metadata"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-017",
@@ -241,7 +226,7 @@ const cases: UseCase[] = [
     surfaces: ["route:GET /__hui/sessions/events"],
     journeys: ["interrupted-recovery"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "CHAT-018",
@@ -255,7 +240,7 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["interrupted-recovery"],
     web: "required",
-    ios: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-019",
@@ -266,7 +251,7 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/continue"],
     journeys: ["interrupted-recovery"],
     web: "backlog",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "CHAT-020",
@@ -277,7 +262,7 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/continue", "item:error"],
     journeys: ["chat-composer"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-021",
@@ -287,25 +272,25 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
     journeys: ["continue-error-toast"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-022",
     title: "Continue a conversation without a prompt",
     behaviour:
-      'A session on PI\'s SDK worker shows Continue ("Continue without a prompt") in the header, disabled while the transcript is empty or a run is busy. When the branch already ends with a finished reply, it sends one explicit continuation prompt ("Continue from where you left off. …") and the agent answers it. A Pi Durable session cannot continue without a prompt, so its header has no Continue.',
+      'A session on PI\'s SDK worker shows Continue ("Continue without a prompt") in the header, disabled while the transcript is empty or a run is busy. When the branch already ends with a finished reply, it sends one explicit continuation prompt ("Continue from where you left off. …") and the agent answers it. A Pi Durable session has no prompt-free continuation, so its header has no Continue; the gateway continues it from the Dashboard\'s Resume with HUI\'s continuation prompt, which appends that prompt as a normal user turn.',
     spec: ["SPEC.md#behaviour", "SPEC.md#new-sessions-run-on-pi-durable"],
     surfaces: ["route:POST /__hui/sessions/:id/resume"],
     journeys: ["rewind-continue", "continue-error-toast"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-023",
     title: "Expand a turn's folded activity",
     behaviour:
-      'Thinking and tool calls between messages fold into one disclosure per stretch, labelled from what it holds ("Ran 1 command", "Ran 3 commands, edited 1 file", Reasoning, or the running tool\'s name while live). Expanding it shows the reasoning text and each tool card in order, and the choice holds while the chat is open.',
+      'The thinking, tool calls and errors between two messages fold into one disclosure, never two. Its collapsed summary times the stretch: the call it is on, then the clock, while the turn runs ("Reading a.ts · 12s · 1 read") and "Worked for 1m 12s · 1 read, 2 runs" once it settles, a stretch that measured neither end keeping the count wording ("Used 1 tool · 1 read"), reasoning alone reading the clock once it measured both ends ("Worked for 12s") and Reasoning or Thinking… when it measured nothing, and a failed call marking it "failed" while still collapsed. Expanding it shows the reasoning and each run of consecutive calls in transcript order in one capped, scrolled body opened at its newest work: a run keeps the base app\'s own tool card, its "Using N tools"/"Used N tools" header over one row per call with that call\'s result size and measured duration, and a row opens that call\'s own card. The file, pull-request, issue and session chips its calls prove stay on the collapsed summary, so what the stretch touched is read while it is folded. The tool card opens with the trail and its own header still folds it, the click on a chip never folds the trail, and the choice holds while the chat is open.',
     spec: [
       "SPEC.md#behaviour",
       "SPEC.md#every-assistant-message-stays-in-sight-2026-10-19",
@@ -319,17 +304,17 @@ const cases: UseCase[] = [
     ],
     journeys: ["chat-composer", "message-metadata"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-024",
     title: "Keep every assistant message in sight",
     behaviour:
-      'A message the agent writes in the middle of its turn, before more tool calls, keeps its own row with working links once the turn ends, live and after a reload; only the activity between messages folds ("Ran 1 command").',
+      'A message the agent writes in the middle of its turn, before more tool calls, keeps its own row with working links once the turn ends, live and after a reload; only the activity between messages folds ("Worked for 4s · 1 run").',
     spec: ["SPEC.md#every-assistant-message-stays-in-sight-2026-10-19"],
     surfaces: ["row:messages", "row:activity"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-025",
@@ -340,7 +325,7 @@ const cases: UseCase[] = [
     surfaces: ["tool:read", "item:tool"],
     journeys: ["chat-composer", "durable-extensions", "sdk-backend"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-026",
@@ -350,7 +335,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour"],
     surfaces: ["tool:bash", "tool:powershell", "item:tool"],
     web: "required",
-    ios: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-027",
@@ -360,7 +345,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour"],
     surfaces: ["tool:codemode", "item:tool"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-028",
@@ -371,7 +356,7 @@ const cases: UseCase[] = [
     surfaces: ["tool:grep", "tool:find", "tool:ls", "item:tool"],
     journeys: ["durable-extensions"],
     web: "required",
-    ios: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-029",
@@ -382,7 +367,7 @@ const cases: UseCase[] = [
     surfaces: ["item:tool"],
     journeys: ["chat-composer"],
     web: "required",
-    ios: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-030",
@@ -393,7 +378,7 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["chat-composer", "message-metadata", "clipboard-fallback"],
     web: "required",
-    ios: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-031",
@@ -404,9 +389,7 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["message-metadata"],
     web: "backlog",
-    ios: keyboardOnly(
-      "the message's context menu and footer buttons (CHAT-030, CHAT-032)",
-    ),
+    phone: { excluded: "A keyboard-only affordance; the message's context menu and footer buttons (CHAT-030, CHAT-032) is the visible control.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
   {
     id: "CHAT-032",
@@ -417,29 +400,29 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["message-metadata"],
     web: "required",
-    ios: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-033",
     title: "See when a message was sent and what it cost",
     behaviour:
-      'Each message footer shows a relative time ("just now", then "1m ago") whose tooltip gives the exact completion or creation time. A finished model call shows output tokens and duration, with a disclosure for input, cache tokens and reported cost, once per call; tool cards show their own duration, and missing values stay absent. Live timings survive a reconnect but not a runtime restart.',
+      'Each message footer shows a relative time ("just now", then "1m ago") whose tooltip gives the exact completion or creation time. A finished model call shows output tokens and duration, with a disclosure for input, cache tokens and reported cost, once per call; tool cards show their own duration, measured per call by both Durable and PI\'s worker, and a call that reports no timing shows none. Live timings survive a reconnect but not a runtime restart.',
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     journeys: ["message-metadata"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-034",
     title: "Rewind to an earlier message",
     behaviour:
-      'Rewind to here on a settled user message acts at once, without a dialog: the message and everything after it leave the transcript and its exact text and attachments return to the focused composer, with "Message restored to the composer. The previous branch is kept.". It works while a run is busy by stopping it first, and is not offered on messages from bots or sessions, on unsent prompts or in a bot\'s chat.',
+      'Rewind to here on a settled user message acts at once, without a dialog: the message and everything after it leave the transcript and its exact text and attachments return to the focused composer, with "Message restored to the composer. The previous branch is kept.". It works while a run is busy by stopping it first, and is not offered on messages from bots or sessions, on unsent prompts. In a bot\'s chat a rewind keeps the bot and its memory to the kept branch (the abandoned branch is forgotten), and a rewind before its first message clears the chat.',
     spec: ["SPEC.md#behaviour", "docs/api.md#post-__huisessionsidrewind"],
     surfaces: ["route:POST /__hui/sessions/:id/rewind"],
     journeys: ["rewind-continue", "compaction-rewind"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-035",
@@ -451,8 +434,8 @@ const cases: UseCase[] = [
       "route:POST /__hui/sessions/:id/fork",
       "route:GET /__hui/git-checkout",
     ],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-036",
@@ -472,7 +455,7 @@ const cases: UseCase[] = [
     ],
     journeys: ["compaction-rewind"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-037",
@@ -489,8 +472,8 @@ const cases: UseCase[] = [
       "route:POST /__hui/sessions/:id/compact",
     ],
     journeys: ["compaction-rewind"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-038",
@@ -505,18 +488,18 @@ const cases: UseCase[] = [
     ],
     journeys: ["compaction-rewind"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-039",
     title: "Check context usage and compact from the meter",
     behaviour:
-      'The context ring ("Context window: N% used") opens Context usage with the window occupancy, the latest run\'s input and output tokens, estimated cost and Compact now, which is disabled while busy and absent in a bot\'s chat. When there is nothing new to summarize, a "Compaction failed" divider shows the reason while idle and goes away when the next turn starts.',
+      'The context ring ("Context window: N% used") opens Context usage with the window occupancy over a stacked bar of what the context carries: the estimated split between System prompt, Tool definitions (with its tool count), Conversation (with its message count) and Summarized conversation, labelled "Category breakdown is estimated"; a session whose runtime reports no split draws the plain bar. Below it are Compact now, disabled while busy and absent in a bot\'s chat, and the spend: Session total for a Durable session, what every model call it made cost with compaction summaries and tool-side calls included, updated while the run streams as the ledger records each call and otherwise when it was last read; it says "No calls recorded yet" while the ledger holds none. A runtime that reports no total shows the latest run\'s input and output tokens and estimated cost instead, and a bot\'s chat also shows Bot cost, the total its panel keeps for the bot\'s chat, its subagents and its memory summaries, or where that total is kept when the bot runs on a worker. When there is nothing new to summarize, a "Compaction failed" divider shows the reason while idle and goes away when the next turn starts.',
     spec: ["SPEC.md#behaviour", "docs/api.md#post-__huisessionsidcompact"],
     surfaces: ["route:POST /__hui/sessions/:id/compact"],
     journeys: ["compaction-rewind"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-040",
@@ -527,33 +510,33 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/rewind", "row:compaction"],
     journeys: ["compaction-rewind"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-041",
     title: "Clear a session with /clear",
     behaviour:
-      '/clear, listed as "Clear this session\'s context and start a fresh PI transcript", keeps the same sidebar row and title, empties the transcript to Start a conversation and says "Session context cleared."; the old transcript is kept on disk. With arguments or attachments it says "Use /clear without arguments or attachments.", while work is active "Finish or stop active work before clearing the session.", and a bot\'s chat neither lists nor runs it.',
+      '/clear, listed as "Clear this session\'s context and start a fresh PI transcript", keeps the same sidebar row and title, empties the transcript to Start a conversation and says "Session context cleared."; the old transcript is kept on disk. With arguments or attachments it says "Use /clear without arguments or attachments.", while work is active "Finish or stop active work before clearing the session.", and a bot\'s chat lists and runs it too: the bot\'s memory empties with the transcript.',
     spec: [
       "SPEC.md#live-chat-projection",
       "docs/api.md#post-__huisessionsidclear",
     ],
     surfaces: ["command:clear", "route:POST /__hui/sessions/:id/clear"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-042",
     title: "Reload a session's extensions and skills with /reload",
     behaviour:
-      '/reload while idle says "Reloaded extensions, skills, prompts and context files." and the command menu then lists newly added skills and commands, with the transcript, model and thinking level unchanged. Arguments, attachments or active work are refused with a message, as for /clear.',
+      '/reload while idle says "Reloaded extensions, skills, prompts and context files." and the command menu then lists newly added skills and commands, with the transcript, model and thinking level unchanged. Arguments, attachments or active work are refused with a message, as for /clear. On New Session it re-reads the folder\'s extensions and templates and says the same without starting a session, and /clear, /compact, /btw and /side are refused there because they act on a conversation.',
     spec: [
       "SPEC.md#new-sessions-run-on-pi-durable",
       "docs/api.md#post-__huisessionsidreload",
     ],
     surfaces: ["command:reload", "route:POST /__hui/sessions/:id/reload"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-043",
@@ -570,18 +553,18 @@ const cases: UseCase[] = [
       "route:POST /__hui/sessions/:id/btw",
     ],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-044",
     title: "Browse a project's commands before the first prompt",
     behaviour:
-      "On New Session, typing / in the first message offers Start session & browse commands, which starts the session without a model call, keeps the / draft, focuses Message and opens the full menu with the project's skills, prompt templates and plugin actions. Before that, New Session lists the skills of the session it will start.",
+      "On New Session, typing / in the first message lists the skills its session will start with at once and, as soon as the gateway has read the folder's PI setup, its plugin actions and prompt templates too, including those the folder's own .pi directory adds and leaving out a plugin HUI disabled. Start session & browse commands starts the session without a model call, keeps the / draft, focuses Message and opens the same menu in the session.",
     spec: ["SPEC.md#live-chat-projection"],
-    surfaces: ["route:POST /__hui/sessions"],
+    surfaces: ["route:POST /__hui/sessions", "route:GET /__hui/pi/commands"],
     journeys: ["slash-commands", "command-references"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-045",
@@ -595,7 +578,7 @@ const cases: UseCase[] = [
     surfaces: ["route:GET /__hui/sessions/:id/commands"],
     journeys: ["slash-commands", "command-references", "durable-extensions"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-046",
@@ -606,7 +589,7 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["slash-commands", "command-references"],
     web: "required",
-    ios: keyboardOnly("tapping a menu entry (CHAT-045)"),
+    phone: { excluded: "A keyboard-only affordance; tapping a menu entry (CHAT-045) is the visible control.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
   {
     id: "CHAT-047",
@@ -617,7 +600,7 @@ const cases: UseCase[] = [
     surfaces: ["route:GET /__hui/sessions/:id/commands"],
     journeys: ["slash-commands"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-048",
@@ -630,8 +613,8 @@ const cases: UseCase[] = [
     ],
     surfaces: ["route:POST /__hui/sessions/:id/prompt"],
     journeys: ["slash-commands", "command-references", "sdk-backend"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-049",
@@ -645,7 +628,7 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/prompt"],
     journeys: ["slash-commands", "command-references", "durable-extensions"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-050",
@@ -658,8 +641,8 @@ const cases: UseCase[] = [
     ],
     surfaces: ["route:GET /__hui/local-paths"],
     journeys: ["command-references", "local-path-autocomplete"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-051",
@@ -677,8 +660,8 @@ const cases: UseCase[] = [
       "durable-extensions",
       "sdk-backend",
     ],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-052",
@@ -689,7 +672,7 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["chat-composer"],
     web: "backlog",
-    ios: keyboardOnly("tapping a choice, Submit and Skip (CHAT-051)"),
+    phone: { excluded: "A keyboard-only affordance; tapping a choice, Submit and Skip (CHAT-051) is the visible control.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
   {
     id: "CHAT-053",
@@ -706,8 +689,8 @@ const cases: UseCase[] = [
       "route:POST /__hui/sessions/:id/model",
     ],
     journeys: ["chat-composer", "configured-models"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-054",
@@ -717,8 +700,8 @@ const cases: UseCase[] = [
     spec: ["docs/api.md#post-__huisessionsidthinking"],
     surfaces: ["route:POST /__hui/sessions/:id/thinking"],
     journeys: ["chat-composer"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-055",
@@ -727,19 +710,40 @@ const cases: UseCase[] = [
       'For a model with a fast mode, the thinking picker adds a Speed choice of Standard or Fast. Fast marks the picker with a lightning badge and reads "Thinking: <level>, fast", and the choice stays with the session.',
     spec: ["docs/api.md#post-__huisessionsidfast"],
     surfaces: ["route:POST /__hui/sessions/:id/fast"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "CHAT-088",
+    title: "Let a session run its task autonomously",
+    behaviour:
+      'The thinking picker adds an Autonomy choice under Speed, Supervised or Autonomous, in the composer of a Durable session, one on a worker included, and on New Session. Autonomous reads "Thinking: <level>, autonomous", applies live, stays with the session across a reload, and New Session starts on Supervised again. An Autonomous session stops on its plan and waits for approval before it changes anything. When the operator supervises it, the plan takes the form that explains the change: a before/after `show_widget` card for a screen or control change, a `mermaid` diagram for an architecture or flow change, a table or chart for numbers, or a short text plan when no picture helps; a visual is never mandatory. It gives the goal, the changes, the evidence, the risks and where it stops, and ends on the question asking for approval or a change. A session a Chief of Staff started writes the plan as text in its reply instead, because the chief cannot see a widget, though a `mermaid` diagram or table still reads. A session a Chief of Staff starts with `create_session` runs Autonomous by default, and its plan reaches that chief\'s chat as "Autonomous session \"<title>\" is …" with its last reply and a line saying it reports to that chief; the session then carries on only once the chief or the operator answers. A session the operator started reports in its own chat, and no chief is given it. Supervised turns the mode off, and pull requests stay drafts until the operator says otherwise.',
+    spec: ["docs/api.md#post-__huisessionsidautonomous", "SPEC.md#autonomous-mode-drives-a-session-to-a-draft-pull-request-2026-11-12", "SPEC.md#an-autonomy-plan-takes-the-form-its-change-needs-2026-11-14"],
+    surfaces: ["route:POST /__hui/sessions/:id/autonomous"],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "CHAT-089",
+    title: "Open the chat a reply names",
+    behaviour:
+      'A reply that writes session:<id> names another chat: once HUI\'s session list knows it, the reference becomes a chip that reads that session\'s title and status, links to /sessions/<id> and is named Open session <title> (<status>), as in Open session Referenced target (Idle). A full id and a prefix of at least 8 characters that names one session both resolve, and a plain click on the chip opens that chat in place, with Back returning to the reply. A Markdown link to the same /sessions/<id> opens it the same way. The same text in an inline code span or a fenced code block stays literal, and an id no session has stays exactly the text the reply wrote.',
+    spec: ["SPEC.md#behaviour"],
+    surfaces: [],
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-056",
     title: "See who sent a bot's message",
     behaviour:
-      "A message a bot delivers shows on the left with the bot's face, a bubble in its color and its name, which opens the bot's chat; a bot HUI no longer knows shows its @handle. The bubble shows the rendered Markdown without the [from @…] header, Copy and Reply take that text, no Rewind is offered, the position rail labels it \"From @<handle>\" and a color change to the bot shows without a reload.",
+      "A message a bot delivers shows on the left with the bot's face, a bubble in its color and its name, which opens the bot's chat; a bot HUI no longer knows shows its @handle. The bubble shows the rendered Markdown without the [from @…] header, Copy and Reply take that text, no Rewind is offered, and a color change to the bot shows without a reload.",
     spec: ["SPEC.md#chats-show-who-sent-each-message-2026-10-16"],
     surfaces: ["row:messages"],
     journeys: ["chat-senders"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-057",
@@ -749,8 +753,8 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#chats-show-who-sent-each-message-2026-10-16"],
     surfaces: ["row:messages"],
     journeys: ["chat-senders"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-058",
@@ -760,8 +764,8 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#chats-show-who-sent-each-message-2026-10-16"],
     surfaces: ["row:activity", "tool:message_bot"],
     journeys: ["chat-senders"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-060",
@@ -772,7 +776,7 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["position-rail"],
     web: "backlog",
-    ios: RAIL_DESKTOP,
+    phone: { excluded: "\"The desktop transcript has OpenClaw's left conversation-position rail\"; \"The rail is hidden when the transcript is too narrow/short or lacks the original left gutter, including mobile layouts.\"", decision: "SPEC.md#behaviour" },
   },
   {
     id: "CHAT-061",
@@ -783,7 +787,7 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["position-rail"],
     web: "backlog",
-    ios: RAIL_DESKTOP,
+    phone: { excluded: "\"The desktop transcript has OpenClaw's left conversation-position rail\"; \"The rail is hidden when the transcript is too narrow/short or lacks the original left gutter, including mobile layouts.\"", decision: "SPEC.md#behaviour" },
   },
   {
     id: "CHAT-062",
@@ -793,8 +797,8 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     journeys: ["position-rail"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-063",
@@ -804,8 +808,8 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#new-sessions-run-on-pi-durable"],
     surfaces: [],
     journeys: ["durable-extensions"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-064",
@@ -815,8 +819,8 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#new-sessions-run-on-pi-durable"],
     surfaces: ["row:compaction"],
     journeys: ["durable-extensions"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-065",
@@ -826,8 +830,8 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#hui-owns-an-isolated-pi-sdk-backend-not-a-pi-fork"],
     surfaces: [],
     journeys: ["sdk-backend", "rewind-continue", "compaction-rewind"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-066",
@@ -841,7 +845,7 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/prompt"],
     journeys: ["chat-composer"],
     web: "required",
-    ios: "required",
+    phone: "required",
   },
   {
     id: "CHAT-067",
@@ -851,8 +855,8 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour"],
     surfaces: ["tool:read", "item:tool"],
     journeys: ["chat-composer"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-068",
@@ -862,7 +866,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour"],
     surfaces: ["tool:read"],
     web: "required",
-    ios: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-069",
@@ -873,7 +877,7 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["chat-composer"],
     web: "backlog",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "CHAT-070",
@@ -883,8 +887,8 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     journeys: ["rewind-continue"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-071",
@@ -896,8 +900,8 @@ const cases: UseCase[] = [
       "route:GET /__hui/sessions/:id/attachments/:message/files/:file",
     ],
     journeys: ["chat-composer"],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "backlog",
   },
   {
     id: "CHAT-080",
@@ -907,7 +911,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
     web: "backlog",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "CHAT-081",
@@ -917,7 +921,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
     web: "backlog",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "CHAT-082",
@@ -926,8 +930,8 @@ const cases: UseCase[] = [
       "At 390 px wide, while a run is busy with a Steer and a Follow up row queued and the draft empty, the Queued messages tray above the composer, the Message field, the composer's controls and Stop all stay on screen, and nothing overflows sideways.",
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-075",
@@ -937,7 +941,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
     web: "backlog",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "CHAT-076",
@@ -947,7 +951,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
     web: "backlog",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "CHAT-077",
@@ -957,7 +961,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     web: "backlog",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "CHAT-078",
@@ -970,7 +974,7 @@ const cases: UseCase[] = [
     ],
     surfaces: [],
     web: "backlog",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "CHAT-079",
@@ -979,8 +983,8 @@ const cases: UseCase[] = [
       "On a 390 px wide screen, messages that arrive while a turn runs and the turn's folded activity fit the width, with no sideways scrolling, and expanding the activity keeps them readable.",
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
-    web: "backlog",
-    ios: "backlog",
+    web: "required",
+    phone: "required",
   },
   {
     id: "CHAT-072",
@@ -991,13 +995,13 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["position-rail", "remote-loading"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-073",
     title: "Give a conversation a goal and manage it",
     behaviour:
-      "Sending /goal <objective> empties the composer, sends the objective as the goal's first turn and shows a pill above the composer reading Pursuing goal with that objective. A clean turn ends with HUI's own continuation turn queued in the transcript. Pause goal turns the pill into Goal paused with Pause replaced by Resume, Resume goal makes it Pursuing goal again, and Clear goal removes the pill. Expanding the pill shows the whole objective, its status note and when it was set; Edit goal objective, a retyped objective and Save goal replace the goal and send the new objective as the next turn. /goal pause, /goal resume and /goal clear do the same from the composer.",
+      "Sending /goal <objective> empties the composer, sends the objective as the goal's first turn and shows the header actions group's Run status control reading Pursuing goal (Working while a turn runs). A clean turn ends with HUI's own continuation turn queued in the transcript. Opening the trigger shows a Goal section with Pause goal, Clear goal and Edit goal objective; Pause goal makes it Goal paused with Resume goal, naming the pause once: the panel's head is the pill's own converted word, so the Goal section head reads only its title, and the goal's own word is written in that section only while the head says another state (Working, Waiting for your answer, Helper failed or Watcher failed). Resume goal makes it Pursuing goal again, and Clear goal removes the trigger. The section reads the whole objective, its status note, when it was set and its automatic turns; Edit goal objective, a retyped objective and Save goal replace the goal and send the new objective as the next turn. It never draws a goal pill above the composer. /goal pause, /goal resume and /goal clear do the same from the composer. On New Session, /goal <objective> starts the session and gives it that goal, so the objective is its first turn, the trigger reads Pursuing goal and the goal is listed on the session, while /goal pause, /goal resume, /goal clear and a goal on a worker launch are refused there.",
     spec: ["SPEC.md#goals", "docs/api.md#post-__huisessionsidgoal"],
     surfaces: [
       "command:goal",
@@ -1005,7 +1009,7 @@ const cases: UseCase[] = [
       "route:POST /__hui/sessions/:id/goal",
     ],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-074",
@@ -1019,7 +1023,7 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/connect"],
     journeys: ["interrupted-recovery"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-083",
@@ -1029,11 +1033,7 @@ const cases: UseCase[] = [
     spec: ["docs/api.md#post-__huiappopen"],
     surfaces: [],
     web: "required",
-    ios: {
-      excluded:
-        "The hand-off opens HUI's macOS desktop app; the iPhone app has no desktop app to hand off to.",
-      decision: "SPEC.md#desktop-distribution",
-    },
+    phone: { excluded: "The hand-off opens HUI's macOS desktop app; the phone app has no desktop app to hand off to.", decision: "SPEC.md#desktop-distribution" },
   },
   {
     id: "CHAT-084",
@@ -1042,7 +1042,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-085",
@@ -1052,7 +1052,129 @@ const cases: UseCase[] = [
     surfaces: ["route:POST /__hui/sessions/:id/steer-now"],
     journeys: ["chat-composer"],
     web: "required",
-    ios: "required",
+    phone: "required",
+  },
+  {
+    id: "CHAT-086",
+    title: "Jump back to the prompt you scrolled past",
+    behaviour:
+      'Once the row of a prompt scrolls out through the top of the transcript, a one-line pill over that edge names it ("Jump to your prompt:" and the message text) and activating it brings the prompt back to the top with the pill naming the prompt before it. The pill stays hidden while the prompt it would name is still on screen and at the top of the transcript, and it updates in place as another prompt takes over.',
+    spec: ["SPEC.md#behaviour"],
+    surfaces: [],
+    journeys: ["position-rail"],
+    web: "required",
+    phone: "backlog",
+  },
+  {
+    id: "CHAT-087",
+    title: "Name a bot sender on the wide position rail",
+    behaviour: 'On the wide transcript, the position rail labels a bot-delivered message "From @<handle>". The rail stays hidden in the narrow phone layout; the message itself still identifies its sender (CHAT-056).',
+    spec: ["SPEC.md#behaviour", "SPEC.md#chats-show-who-sent-each-message-2026-10-16"],
+    surfaces: [],
+    journeys: ["position-rail"],
+    web: "required",
+    phone: { excluded: "The conversation-position rail is a wide-transcript control, hidden on phones; the sender on the message is shared as CHAT-056.", decision: "SPEC.md#behaviour" },
+  },
+  {
+    id: "CHAT-090",
+    title: "Open Run status by hand while a run works",
+    behaviour:
+      "The chat header's Run status popover never opens by itself on any window: a run, including the one a send starts, leaves it closed and never opens it, and while the control is present its pill stays the only surface for the whole run until the operator presses it. Pressing the pill grows the panel's own box out of the pill's box — the pill's own width, height and top edge, nothing scaled — to the measured panel box at the actions group's top-right: its top stays pinned while its right edge travels from the pill to that fixed edge; only the panel is painted while it travels, and the panel's first line is its own title and its own close — the pill's mark and state phrase, followed by muted middle-dot detail for a goal (unless that phrase already says goal), running or queued helpers and running watchers, never a plan count or an active count — left-aligned at the card's padding on the same 12px the rows below use, with the chevron mark keeping the pill's chevron slot at the box's right edge; left-aligned copy inside a box growing to the left would glide with that edge, so the title's copy is held through the growth (the chevron carries the first frame) and written once the box has arrived, and a close drops it with the fold's first frame. The pill is not drawn at all while the panel is out, so the two boxes never show together: the trigger keeps its box only as the popover's anchor and its aria-expanded, and the pill paints again once a close has landed. That whole first line is the close, and nothing on it is a control of its own: the pill's mark, its one state word, its count, its live dots and the head's own padding are a single button named by the copy it shows, with the chevron, pointing up in the pill's chevron slot, held at the box's right edge as its decorative mark, so a tap or press anywhere on that line — on the words or on the chevron — closes the panel, drawing the same box back into the pill before it hides and leaving the trigger focused; Escape or an outside click closes it too, and a tap on a control inside the panel's body closes nothing. A streamed frame never overrides the operator's choice or restarts the morph: their open outlives the run it was made in and every later run until they close it, and their close holds until they open it again, so no run the conversation starts opens or shuts the panel. A keyboard send that started in the composer gives the caret back to the textarea once its run starts — never over a control the operator moved to while the send posted — and that never opens the panel. A reload starts closed. A phone follows the same rule — the panel stays collapsed until its trigger is pressed — opens and closes with the same morph to the actions group's pinned top-right (none at all when the window asks for reduced motion), and the same head line closes it. The pill always prints the state phrase whole — Waiting for your answer, never an ellipsis — and on a phone it keeps its mark, unit-bearing live detail and dot-only live-work indicator on one header row.",
+    spec: ["SPEC.md#run-status", "SPEC.md#run-status-opens-only-when-the-operator-opens-it-2026-11-17"],
+    surfaces: [],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: { excluded: "The shared test drives the wide layout's 1440px morph geometry, which a phone has no room for; a phone's own header is SHELL-047 and its Run status controls are the shared ones (CHAT-073, AGENT-053).", decision: "SPEC.md#run-status-opens-only-when-the-operator-opens-it-2026-11-17" },
+  },
+  {
+    id: "CHAT-091",
+    title: "Write plain Markdown in the composer and see it rendered once sent",
+    behaviour:
+      "Both the active chat composer and New Session are clean plain-Markdown textareas (ChatGPT-style) with no formatting header and no WYSIWYG block traps: typing `**bold**`, `*italic*`, `` `code` ``, bullet/numbered lists, quotes, tables, and fenced code blocks keeps the raw Markdown text editable in the box, at send the Slack markers become the Markdown they mean (`**bold**`, `*italic*`, `***both***`, `~~strike~~`), so the agent and the operator's own bubble read the same words (routines and triggers stay plain text). Enter inside an unclosed ``` code fence adds a line instead of sending unfinished code; on a list item Enter continues the list (same marker, ordered number one higher) and on an item holding no text it ends the list. Shift+Enter adds a line inside the fence, the list item or the quote, and on a block's empty last line it leaves the block: the fence is closed on that line with the caret in a new paragraph below, and an empty quote line becomes the blank line that ends the quote, so the prose typed next is its own paragraph. Cmd/Ctrl+Enter always sends or queues.",
+    spec: ["SPEC.md#behaviour"],
+    surfaces: [],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "CHAT-092",
+    title: "Wrap Markdown and indent lists or code fences from the composer keyboard",
+    behaviour:
+      "On a keyboard, Cmd/Ctrl+B, I, E, Shift+X and K wrap or unwrap the selection with Slack's `*`, `_`, `` ` ``, `~` markers and `[](url)` links, pasting an HTTP(S) URL over selected text creates `[text](url)`, Tab and Shift+Tab indent or outdent by two spaces inside an open code fence or on a Markdown list line while moving focus elsewhere, and Cmd/Ctrl+Z undoes cleanly.",
+    spec: ["SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21"],
+    surfaces: [],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: { excluded: "A keyboard-only affordance: a phone has no hardware keyboard for Tab or the wrap shortcuts; the composer's own keys a phone does have are CHAT-002's.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
+  },
+  {
+    id: "CHAT-094",
+    title: "Read a long tool call inside its card",
+    behaviour:
+      "An opened tool call taller than its cap — the shorter of 520px and 60vh — scrolls vertically inside its own card: the body is the card's one scroll region, by wheel and by the keyboard once the card has focus, so the whole command and the tail of its output are reachable instead of clipped. The card keeps that cap, a line too long for the card never widens it or overflows the page at 390px, and a call shorter than the cap draws exactly as before.",
+    spec: ["SPEC.md#behaviour"],
+    surfaces: [],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: { excluded: "The shared test sets a desktop browser to 1440×900 as well as 390×844, and the wide layout is a phone's own limit; the fix is the shared stylesheet, so a phone's wrapped page scrolls the same card by touch, which this test does not prove.", decision: "SPEC.md#browser-and-wide-layout-mechanics-stay-on-the-web-2026-10-21" },
+  },
+  {
+    id: "CHAT-098",
+    title: "Send a file with no text as the whole prompt",
+    behaviour:
+      "With one file attached and the composer empty, Send message is enabled and posts the prompt. The sent row shows the file's card and no text bubble, and the agent's reply names the file's absolute path, so the agent can open it with its own read tool. An empty composer with nothing attached keeps Send message disabled.",
+    spec: [
+      "SPEC.md#live-chat-projection",
+      "docs/api.md#post-__huisessionsidprompt",
+    ],
+    surfaces: [],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "CHAT-099",
+    title: "Watch a turn's activity clock and open its chips",
+    behaviour:
+      'While a turn runs, its activity trail\'s header counts up on its own: a turn begun from the composer\'s Send button reads "Using fixture echo · 1s · 1 other call" — the call it is on, then the clock — and its clock has moved on a second later, with no reload, while a session opened after its turn had already started counts nothing from the page\'s own load. Once the turn settles the header freezes as "Worked for 12s · 1 run", and an earlier stretch of the same turn stays settled while a later one runs. A call that failed marks the same collapsed header "failed" beside the clock, so the failure is read without opening anything. Folded, the trail shows the chips its calls proved and draws none of its calls. Opened, it lists the reasoning and each run of its calls in the base app\'s own tool card ("Used 3 tools", one row per call in transcript order) inside one capped scroll region that opens at the newest activity and is reachable by keyboard, and a row opens that call\'s body with Copy output. A call that named a file, printed a GitHub pull request or issue link, or named a session with session:<id> carries those as chips on the trail\'s summary (a file under a temp directory, and a bare id nothing named, earn none): the file opens in Files with its full path, the link reads "PR #580" or "Issue #12" and opens in a new tab, and the session chip opens that chat. A call that proved none of them draws no chips, and the chat keeps drawing later turns after a trail that holds one.',
+    spec: ["SPEC.md#behaviour"],
+    surfaces: ["row:activity", "item:thinking", "item:tool", "tool:read", "tool:edit", "tool:bash"],
+    journeys: ["chat-composer", "message-metadata"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "CHAT-100",
+    title: "Read a goal's measured attempts",
+    behaviour:
+      "A goal records its baseline with `record_goal_attempt` and a metric (label, unit, direction), then one hypothesis per attempt with its value and decision (kept, reverted, discarded, running); attempts cannot be edited or deleted. With Run status open the Goal section shows the metric line `energy per operation 12.84mJ/op → 1.28mJ/op · −90.0%`, which carries the unit, and a table with run, truncated hypothesis, value, delta to the baseline and decision, each number printed bare (`12.84`, `−11.56`); the best is the settled run the direction makes best, so a discarded low value never wins and a reverted worse value shows worse. The trigger and panel head read `N runs` and `best ±X%` next to the goal state, with the best fact only once a settled run beats the baseline. Closed, the panel builds no table rows. At 390px the table fits inside the Goal section's content box — its columns are fixed shares of it, so a five-character unit like `mJ/op` cannot widen a numeric column — with no sideways scrolling, and numbers use tabular figures. A goal without a metric or attempts renders as before.",
+    spec: [
+      "SPEC.md#goals",
+      "docs/api.md#post-__huisessionsidgoal",
+    ],
+    surfaces: ["tool:record_goal_attempt"],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "CHAT-101",
+    title: "Dictate a prompt with the microphone",
+    behaviour:
+      "Both composers (a conversation's and New Session's) draw a microphone before Send, labelled Dictate. Holding it records: the label reads Stop dictation, it pulses, and the composer's status line reads Recording… release to transcribe (Opening the microphone… while the browser opens it). Letting go sends the recording to the gateway, which transcribes it with a provider PI already holds, and the label reads Transcribing with Transcribing… in the status line until the text arrives. The text goes into the draft at the caret, replacing a selection, with one leading space when it would otherwise touch a word, and the caret stays after it; the draft persists and Send enables, but nothing is ever sent by dictating. Space or Enter on the focused microphone starts a recording that the next press ends (the status line reads Recording… press again to transcribe), for a long prompt. A press shorter than a third of a second is a tap and records nothing. Escape in the composer cancels a dictation under way: nothing is transcribed, nothing is inserted and the draft is as it was. A failure shows its sentence in the status line (Dictation failed. Try again., or the gateway's own words when it explained a refusal), keeps the draft as it was and leaves the microphone ready. The microphone is disabled, with the reason in HUI's tooltip, while no provider can transcribe (the gateway's own sentence), while a call uses the microphone (A call is using the microphone.) and while a recording is being transcribed. A bot's call view has no dictation. The phone is excluded: the phone app grants the microphone itself and the headless phone targets have no capture device to grant, so the hold and its transcript are proved on the web with Chromium's fake microphone.",
+    spec: [
+      "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03",
+      "docs/api.md#get-__huitranscriptions",
+      "docs/api.md#post-__huitranscriptions",
+    ],
+    surfaces: [
+      "route:GET /__hui/transcriptions",
+      "route:POST /__hui/transcriptions",
+    ],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: { excluded: "The phone app grants the microphone itself and the headless phone targets have no capture device to grant: a hold and its transcript are proved on the web with Chromium's fake microphone.", decision: "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03" },
   },
 ];
 
