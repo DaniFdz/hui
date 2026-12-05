@@ -76,7 +76,7 @@ test("A normal conversation's composer places the live call, draws the same view
   await expect(strip.getByText("Talk whenever you like; you can interrupt.")).toBeVisible();
   // The chat under it stays usable, and the composer still offers the call it can return to.
   await screen.getByRole("combobox", { name: "Message" }).fill("A note while the call is placed");
-  await expect(screen.getByRole("combobox", { name: "Message" })).toHaveText("A note while the call is placed");
+  await expect(screen.getByRole("combobox", { name: "Message" })).toHaveValue("A note while the call is placed");
   await expect(screen.getByTestId("live-voice-button")).toHaveAttribute("aria-label", "Return to the live call");
 
   // Back in the full view, the held start is refused: no ChatGPT login, and the strip's own sentence says so.

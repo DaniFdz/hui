@@ -25,7 +25,7 @@ test("plain Markdown stays editable with open-fence Enter and renders once sent"
   await expect(message).toHaveValue("Check **auth.ts** and `parseToken()`:\n```ts\nconst ok = true;\n```");
 
   // Sending renders the Markdown cleanly in the chat bubble (bold, inline code, fenced code block).
-  await message.press("Enter");
+  await screen.getByRole("button", "Send message").tap();
   await expect(mark(transcript, "strong")).toHaveText("auth.ts");
   await expect(transcript.getByText("const ok = true;")).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
@@ -35,7 +35,7 @@ test("plain Markdown stays editable with open-fence Enter and renders once sent"
   // Slack's markers are what the box writes: `*bold*`, `_italic_` and `*_both_*` reach the agent as the Markdown they
   // mean, and the operator's own bubble draws them bold, italic and both.
   await message.fill("Slack says *bold*, _italic_ and *_both_*.");
-  await message.press("Enter");
+  await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText("Slack says", { exact: false })).toBeVisible();
   await expect(mark(transcript, "strong").nth(1)).toHaveText("bold");
   await expect(mark(transcript, "emphasis").first()).toHaveText("italic");
@@ -52,6 +52,28 @@ test("plain Markdown stays editable with open-fence Enter and renders once sent"
   await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByRole("table")).toBeVisible();
   await expect(transcript.getByRole("columnheader")).toHaveText(["name", "count"]);
+  await expect(idle).toBeVisible();
+});
+
+test("Enter sends once the fence is closed, and the box keeps the Slack markers as text", { tags: ["CHAT-092"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const message = screen.getByLabel("Message");
+  const transcript = screen.getByTestId("transcript", { visible: true });
+  const idle = screen.getByLabel("Session status: Idle");
+
+  const session = await hui.createSession({ title: "Fence then send" });
+  await hui.open(`/sessions/${session.id}`);
+  await expect(idle).toBeVisible();
+
+  await message.pressSequentially("```");
+  await message.press("Enter");
+  await message.pressSequentially("code");
+  await expect(message).toHaveValue("```\ncode");
+  await message.pressSequentially("\n```");
+  await expect(message).toHaveValue("```\ncode\n```");
+  await message.press("Enter");
+  await expect(transcript.getByText("code", { exact: true }).first()).toBeVisible();
+  await expect(transcript.getByText("Fixture response.")).toBeVisible();
+  await expect(message).toHaveValue("");
   await expect(idle).toBeVisible();
 });
 
@@ -148,7 +170,7 @@ test("Shift+Enter leaves a fence or a quote, and Enter continues and ends a list
   // The whole draft, block markers and all, is one send: it renders as lists and a quote, the prose after each one
   // outside it.
   await message.fill("- one\n- two\n\n> quoted\n\nplain after");
-  await message.press("Enter");
+  await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText("one")).toBeVisible();
   await expect(transcript.getByText("quoted")).toBeVisible();
   await expect(transcript.getByText("plain after")).toBeVisible();

@@ -309,7 +309,6 @@ class MarkdownTextareaEditor implements ComposerEditor {
       if (key === "b") { event.preventDefault(); this.#applyEdit(toggleSlackMark(el.value, start, end, "bold")); return; }
       if (key === "i") { event.preventDefault(); this.#applyEdit(toggleSlackMark(el.value, start, end, "italic")); return; }
       if (key === "e") { event.preventDefault(); this.#applyEdit(toggleSlackMark(el.value, start, end, "code")); return; }
-      if (key === "k") { event.preventDefault(); this.#applyEdit(wrapSelectionAsLink(el.value, start, end)); return; }
     }
     if (mod && event.shiftKey && !event.altKey && key === "x") {
       event.preventDefault();
