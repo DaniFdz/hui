@@ -33,7 +33,7 @@ test("a failed chat action shows a dismissible toast in the trailing top corner,
   // Either way it stays inside the pane, below its header.
   expect(box.x).toBeGreaterThanOrEqual(head.x);
   expect(box.x + box.width).toBeLessThanOrEqual(head.x + head.width);
-  await expect(screen.getByLabel(/^Model: HUI SDK Fixture$/u)).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: /u)).toBeVisible();
 
   await screen.getByRole("button", "Dismiss notification").tap();
   await expect(toast).toBeHidden();

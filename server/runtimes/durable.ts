@@ -850,7 +850,12 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
           this.#streamedText.clear();
           const completed = [...(event.entry.model ?? [])].reverse().find((message) => message.role === "assistant");
           const metric = this.#modelTiming.finish(completed, performance.now());
-          if (metric) this.#emit({ type: "model_metric", metric });
+          if (metric) {
+            this.#emit({ type: "model_metric", metric });
+            // The same measurement, on the row it belongs to: the transcript shows this request's first token and
+            // throughput without asking the metrics store for its latest sample.
+            this.#timings.noteModel(completed?.timestamp, metric);
+          }
         }
         this.#add(event.entry);
         // A call's record, written while no run streams: the chat shows it now rather than at the next settle.

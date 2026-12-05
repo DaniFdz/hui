@@ -21,7 +21,9 @@ test("a worker's + offers New bot on Local and New bot on the worker, whose choi
 
   // The bot is created there and its chat opens: the header carries the machine, and its first message comes from there.
   const header = screen.getByTestId("chat-header");
-  await expect(header.getByText(name)).toBeVisible();
+  // The header names the machine in the bot's identity; its closed Context popover names it again in the bot's cost, so
+  // what this reads is the text the header paints.
+  await expect(header).toContainText(name);
   await expect(screen.getByTestId("transcript").getByText("Hi, I'm new here and I don't have a name yet. What would you like to call me?")).toBeVisible();
   const bot = (await hui.api<{ bots: BotRecord[] }>("GET", "/__hui/bots")).bots.find((each) => each.worker?.id === worker.id) as BotRecord;
   expect(bot.name).toBe("New Bot");

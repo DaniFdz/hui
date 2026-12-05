@@ -95,18 +95,22 @@ test("a local model server starts on demand and a chat waits for it", { tags: ["
     await expect(screen.getByText("Fixture response.", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 
-    const metricPill = screen.getByLabel(/Last model request: .*tok\/s, time to first token (?:0\.[1-9]\d|[1-9]\d*\.\d\d) s/u);
-    await expect(metricPill).toBeVisible();
-    // The fixture holds its answer open past the first token, so HUI must measure that token from the request's start
+    // The header's context ring carries the latest request's own measurements, measured by HUI from the request's own
+    // stream: the fixture holds its answer open past the first token, so HUI must measure it from the request's start
     // rather than from the partial it first sees, which already holds it and would always read 0.00 s.
+    const ring = screen.getByLabel(/^Context window: /u);
+    await expect(ring).toBeVisible();
     await expect.poll(async () => (await hui.api<ModelMetricSession>("GET", `/__hui/model-metrics/sessions/${session.id}`)).metric?.ttftMs ?? 0).toBeGreaterThanOrEqual(50);
-    await metricPill.tap();
-    const metricDetail = screen.getByLabel("Last model request metrics");
-    await expect(metricDetail).toBeVisible();
-    await expect(metricDetail).toContainText("Prefill");
-    await expect(metricDetail).toContainText("Decode");
+    await ring.tap();
+    const usage = screen.getByLabel("Context usage");
+    await expect(usage).toBeVisible();
+    await expect(usage).toContainText(/Last model request\s*Speed\s*\d+(?:\.\d)? tok\/s/iu);
+    await expect(usage).toContainText(/TTFT\s*(?:0\.\d\d|[1-9]\d*(?:\.\d\d)?) s/iu);
+    await expect(usage).toContainText(/Prefill\s*\S+ tok\/s prompt \(est\.\)/iu);
     // The fixture reported 3 cache-read and 1 cache-write token against 1 new input token: 3 of 5 prompt tokens hit.
-    await expect(metricDetail).toContainText("60.0% hit · 3 read · 1 written");
+    await expect(usage).toContainText("60.0% hit · 3 read · 1 written");
+    await ring.tap();
+    await expect(usage).toBeHidden();
 
     await hui.open("/settings/models");
     await expect(screen.getByText("HUI model routing", { exact: true })).toBeVisible();

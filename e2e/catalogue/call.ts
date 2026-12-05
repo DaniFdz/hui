@@ -265,11 +265,14 @@ const cases: UseCase[] = [
   {
     id: "CALL-033",
     title: "Start a live call from a conversation's composer",
-    behaviour: "A conversation that is not a bot's chat shows the primary round button beside the dictation microphone in its composer's action row: *Start a live call*. Pressing it places a live call with that conversation — its own title, its own instructions from its context — and draws the same full call view and the same minimized strip a bot's chat draws, with its own name, the status, the timer, the newest words and the same controls; the chat under the strip stays readable and typeable, *Return to the call with <title>* opens the full view, and the button reads *Return to the live call* while the call is up. A call that fails says why and *Back to the chat* closes it, leaving the composer's button ready to place another. A bot's chat keeps its header's Call as the entry point, and that control and this one drive the same single call: this button ends a call that is already up (with the sentence on the call it opens) because the operator pressed it to talk now, while the header's Call keeps refusing with the toast that names the call to hang up.",
+    behaviour: "A conversation that is not a bot's chat spends the composer's one primary action on the conversation's call while its draft is empty: *Start a live call*, beside the attachment control and the dictation microphone. Words typed into the draft (or a file attached) take that slot as *Send message*, and clearing them gives it back. Pressing it places a live call with that conversation — its own title, its own instructions from its context — and draws the same full call view and the same minimized strip a bot's chat draws, with its own name, the status, the timer, the newest words and the same controls; the chat under the strip stays readable and typeable, *Return to the call with <title>* opens the full view, and the button reads *Return to the live call* while the call is up. A call that fails says why and *Back to the chat* closes it, leaving the composer's button ready to place another. A bot's chat keeps its header's Call as the entry point, and that control and this one drive the same single call: this button ends a call that is already up (with the sentence on the call it opens) because the operator pressed it to talk now, while the header's Call keeps refusing with the toast that names the call to hang up.",
     spec: ["SPEC.md#bots", CALLS],
     surfaces: [],
     web: "required",
-    phone: "backlog",
+    // Placing the call needs a microphone to offer, and the phone app grants its own while the headless phone targets
+    // have no capture device to grant: the web proves the call with Chromium's fake microphone, and the phone draws the
+    // same composer slot (SHELL-047). Dictation's exclusion states the same decision.
+    phone: { excluded: "Placing the call needs a microphone to offer, and the headless phone targets have no capture device to grant: the composer's slot and the call view are proved on the web with Chromium's fake microphone, and the phone draws the same slot (SHELL-047).", decision: "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03" },
   },
   {
     id: "CALL-031",

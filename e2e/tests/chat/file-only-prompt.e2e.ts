@@ -38,8 +38,10 @@ test("a file alone is a prompt", { tags: ["CHAT-098"], platforms: ["web"] }, asy
   await expect(transcript.getByText(/File received: .*file-only-.*\.txt/u)).toBeVisible();
   await expect(status("Idle")).toBeVisible();
 
-  // Nothing typed and nothing attached is still not a prompt.
+  // Nothing typed and nothing attached is still not a prompt: the composer's one primary slot is the conversation's call
+  // until there is something to send, so there is no Send message to press at all.
   await expect(message).toHaveValue("");
   await expect(composerAttachments.getByRole("button", `Remove ${file.name}`)).toBeHidden();
-  await expect(send).toBeDisabled();
+  await expect(screen.getByTestId("composer-primary-action")).toHaveAttribute("data-state", "live");
+  await expect(send).toHaveCount(0);
 });

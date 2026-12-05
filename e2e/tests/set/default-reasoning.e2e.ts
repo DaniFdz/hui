@@ -19,10 +19,10 @@ test("New Session starts on the default reasoning chosen in Models", { tags: ["S
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Low effort, please");
-  await expect(screen.getByLabel("Thinking: low")).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: Low$/u, { visible: true })).toBeVisible();
   await screen.getByRole("button", "Start session").tap();
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
-  await expect(screen.getByLabel("Thinking: low")).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: Low$/u, { visible: true })).toBeVisible();
 
   const started = (await sessions()).find((session) => !before.has(session.id));
   expect(started?.thinking).toBe("low");

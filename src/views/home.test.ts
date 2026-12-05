@@ -291,8 +291,9 @@ test("the primary chat uses the OpenClaw transcript and composer hierarchy", () 
   assert.match(source, /<form class="agent-chat__input agent-chat__input--chat/);
   assert.match(source, /agent-chat__input--chat agent-chat__input--mobile-toolbar/);
   assert.match(source, /chat-send-control chat-mobile-primary-action chat-desktop-primary-action/);
-  assert.match(source, /const showStop = props\.streaming && !promptHasContent\(props\.draft, props\.attachments\);/);
-  assert.match(source, /showStop \? html`<button[^>]*chat-send-btn--stop/);
+  assert.match(source, /const hasContent = promptHasContent\(props\.draft, props\.attachments\);/);
+  assert.match(source, /const showStop = props\.streaming && !hasContent;/);
+  assert.match(source, /action\.showStop\s*\? html`<button[^>]*chat-send-btn--stop/);
   assert.match(readFileSync(new URL("./effort-selector.ts", import.meta.url), "utf8"), /chat-controls__inline-select-trigger chat-controls__effort-trigger/);
   assert.match(readFileSync(new URL("./effort-selector.ts", import.meta.url), "utf8"), /class="chat-controls__effort-gauge-needle" d="M12 12V6"/);
   assert.match(source, /class="agent-chat__composer-footer"/);
@@ -452,7 +453,37 @@ test("the composer send control uses OpenClaw's SVG geometry and state colors", 
   assert.match(styles, /--chat-composer-send-size:\s*32px/);
   assert.match(styles, /\.agent-chat__input \.chat-send-btn--send > svg\s*\{[^}]*width:\s*21px;[^}]*height:\s*21px;/s);
   assert.match(styles, /\.agent-chat__input \.chat-send-btn:disabled\s*\{[^}]*background:\s*var\(--chat-composer-hover\);[^}]*color:\s*var\(--chat-composer-tertiary\);[^}]*opacity:\s*1;/s);
+  // ...and HUI restates that ink one step up the same ramp: the tertiary step measured 2.62:1 on the light theme's wash,
+  // which is a glyph the eye has to hunt for on a control that is only waiting for words.
+  assert.match(styles, /\.agent-chat__input \.chat-send-btn:disabled\s*\{\s*color:\s*var\(--chat-composer-secondary\);\s*\}/u);
   assert.match(styles, /\.agent-chat__input \.chat-send-btn\s*\{[^}]*height:\s*var\(--chat-composer-send-size\);[^}]*color:\s*var\(--primary-foreground\);[^}]*box-shadow:\s*none;/s);
+});
+
+// The reference draws both of the composer's filled controls at 2 user units on a 24-unit grid, which the composer's
+// own box sizes down to a 1.75px stroke (Send, 21px) and 1.5px inherited into the call's 17px glyph. At 1x that is a
+// hairline: the colours clear AA (5.17:1 and 10.42:1 in the light theme), and the glyphs still read as pale sketches of
+// their own fill. Each sheet states the weight its glyph needs, and 2.5/2.25 units give every stroke a solid core.
+test("the composer's filled controls draw their glyphs heavy enough to read at 1x", () => {
+  const chatStyles = readStyles("../styles/openclaw-chat.css");
+  const voiceStyles = readFileSync(new URL("../styles/live-voice.css", import.meta.url), "utf8");
+
+  assert.match(chatStyles, /\.agent-chat__input \.chat-send-btn--send > svg\s*\{\s*stroke-width:\s*2\.5px;\s*\}/u);
+  assert.match(voiceStyles, /\.agent-chat__input \.agent-chat__input-btn--live > svg\s*\{[^}]*stroke-width:\s*2\.25px;/su);
+});
+
+// On a phone the reference footer paints one glyph tier — `--muted` — over every icon it holds, and that tier outranks
+// the two fills which state their own ink. Under it Send's arrow measured 1.05:1 on `--primary` and the call's waveform
+// 2.01:1 on `--text` (light theme, 390px), and every palette failed the same way in both modes. Each control restates its
+// pair for the narrower cascade; the assertions name the tier's class too, so a rule that loses the cascade fails here.
+test("the phone's composer row keeps each filled control's own ink", () => {
+  const chatStyles = readStyles("../styles/openclaw-chat.css");
+  const voiceStyles = readFileSync(new URL("../styles/live-voice.css", import.meta.url), "utf8");
+  const phoneRule = (styles: string, selector: string, ink: string) =>
+    new RegExp(`@media \\(max-width: 560px\\)\\s*\\{[\\s\\S]*?\\.agent-chat__input--mobile-toolbar\\s*\\.agent-chat__composer-footer\\s*${selector}\\s*>\\s*svg\\s*\\{\\s*color:\\s*${ink};`, "u").test(styles);
+
+  assert.ok(phoneRule(chatStyles, "\\.chat-send-btn--send:not\\(:disabled\\)", "var\\(--primary-foreground\\)"), "Send's arrow keeps the ink its fill is drawn for");
+  assert.ok(phoneRule(chatStyles, "\\.chat-send-btn--stop", "var\\(--danger\\)"), "Stop's square keeps the danger ink that reads as interrupt");
+  assert.ok(phoneRule(voiceStyles, "\\.agent-chat__input-btn--live:not\\(:disabled\\)", "var\\(--bg\\)"), "the call's waveform keeps the pair its circle holds");
 });
 
 test("Task progress lives in the Run status popover and never draws in the transcript", async () => {
@@ -645,14 +676,52 @@ test("only the operator's press opens the Run status popover", () => {
   assert.doesNotMatch(popover, /\bopen\b/u, `the popover tag binds no open: ${popover}`);
 });
 
-test("model and thinking reuse one exclusive composer picker pattern", () => {
+test("the chat header keeps one row under 70px and gives a phone's row to the chat's own name", async () => {
+  const styles = readStyles("../styles/openclaw-chat.css");
+  // One row: the header is the reference's single flex line, and neither chip introduces a second one.
+  assert.match(styles, /:is\(\.content--chat, \.hui-session-multiplex__cell, \.hui-embedded-session\) > \.transcript__head \{ flex: 0 0 auto; min-height: 48px;/u);
+  assert.match(styles, /\.chat-pane__model-chip \{ display: flex; flex: 0 1 auto; min-width: 0; max-width: 260px; \}/u);
+  assert.match(styles, /\.transcript__head \.chat-pane__header-trailing \{ display: flex; flex: 0 0 auto; align-items: center;/u);
+  // The chip is a 28px pill like the run's, so the row stays under the phone's 70px whatever it carries.
+  assert.match(styles, /\.chat-pane__model-chip \.chat-controls__model-trigger \{[^}]*height: 28px;[^}]*min-height: 28px;/su);
+  assert.match(styles, /\.chat-pane__model-chip \.chat-controls__inline-select-label \{ flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; \}/u, "the name gives way first");
+  // A short header drops the level word, then takes the chip's share of the header instead of its own content, because
+  // the cluster beside it is sized by what it holds: a phone's row then writes the name of the chat itself, and no rigid
+  // floor eats that room back. Below 420 the chip is its marks alone.
+  assert.match(styles, /@container session-header \(max-width: 720px\) \{\s*\.chat-pane__model-effort-word \{ display: none; \}/u);
+  assert.match(styles, /@container session-header \(max-width: 560px\) \{\s*\.chat-pane__model-chip \{ min-width: 0; max-width: 20cqi; \}/u, "the chip takes a share of the header, not its own width");
+  assert.doesNotMatch(styles, /\.chat-pane__model-chip \{[^}]*min-width: 104px;/su, "no rigid floor the chat's name has to pay for");
+  assert.match(styles, /@container session-header \(max-width: 420px\) \{\s*(?:\/\*[\s\S]*?\*\/\s*)?\.chat-pane__model-chip \.chat-controls__inline-select-label \{ display: none; \}/u, "a phone's header writes one name, the chat's own");
+
+  // A bot chat carries the call button and the panel toggle too, and still leads with the same two chips.
+  const bot = await renderWorkerSession("running", {
+    session: { ...SESSION_STARTED_BY_ADA, status: "running", bot: { id: "bot-ada", handle: "ada", name: "Ada" } },
+    bot: { bot: ADA, panelOpen: false, panelId: "panel", onTogglePanel: () => {} },
+    call: { inCall: false, onCall: () => {} },
+    streaming: true,
+    models: [OPUS], currentModel: OPUS, thinking: "medium",
+  });
+  const header = headerOf(bot);
+  assert.match(header, /data-testid="chat-model-chip"/u);
+  assert.match(header, /data-testid="chat-context-chip"/u);
+  assert.ok(header.indexOf('data-testid="chat-context-chip"') < header.indexOf("chat-run-status__trigger"), "both chips lead the run's pill");
+  assert.ok(header.indexOf("chat-run-status__trigger") < header.indexOf("bot-panel-toggle"), "and the pill leads the bot's own controls");
+});
+
+test("the header's pickers and the composer's share one exclusive picker pattern", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
   const styles = readStyles("../styles/openclaw-chat.css");
 
   assert.match(source, /function prepareComposerPicker/);
+  // One lane: the model chip and the context ring in the header, every picker in a composer, and the Run status popover
+  // that shares the header's lane with them.
+  assert.match(source, /details\.closest\("\.agent-chat__input, \.chat-pane__header-actions"\)/);
   assert.match(source, /querySelectorAll<HTMLDetailsElement>\("details\[open\]"\)/);
-  assert.match(source, /onOpen: prepareComposerPicker/);
-  assert.match(source, /onKeydown: closeComposerPicker/);
+  assert.match(source, /querySelector<HTMLElement & \{ hide\?: \(\) => void \}>\("\.chat-run-status__popover"\)\?\.hide\?\.\(\)/);
+  assert.match(source, /@click=\$\{prepareComposerPicker\}/);
+  assert.match(source, /@keydown=\$\{closeComposerPicker\}/);
+  // The header's pickers open under their trigger, a composer's above it where the keyboard sits.
+  assert.match(source, /positionNativePicker\(picker, picker\.closest\("\.chat-pane__header-actions"\) \? "below" : "above"\)/);
   const effort = readFileSync(new URL("./effort-selector.ts", import.meta.url), "utf8");
   assert.match(effort, /class=\$\{`chat-controls__reasoning-range /);
   assert.match(effort, /class="chat-controls__reasoning-dots"/);
@@ -663,16 +732,79 @@ test("model and thinking reuse one exclusive composer picker pattern", () => {
   assert.match(styles, /\.chat-controls__reasoning-range ui-slider-thumb\s*\{[^}]*width: calc\(24px \+ 10px \* var\(--effort-fill, 0\)\);/s);
   assert.doesNotMatch(styles, /\.chat-controls__effort-picker\s*\{\s*display:\s*none;\s*\}/);
   assert.match(styles, /--chat-composer-chip-height:/);
-  assert.match(source, /onToggle: positionComposerPicker/);
+  assert.match(source, /@toggle=\$\{openModelPicker\}/);
 });
 
-test("the model control remains visible while PI has no model catalog", () => {
+test("the model chip drills from providers to one provider's models and searches every provider", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
   const styles = readStyles("../styles/openclaw-chat.css");
 
-  assert.match(source, /const label = current\?\.name \?\? "PI default"/);
-  assert.match(source, /aria-disabled="true"/);
-  assert.match(source, /No model catalog available/);
+  // The step lives on the menu element Lit keeps, so browsing or typing survives a streamed re-render, and one function
+  // paints every path into it.
+  assert.match(source, /function syncModelPicker\(menu: HTMLElement, query: string\): void \{/);
+  assert.match(source, /const view = modelPickerView\(query, menu\.dataset\["stepProvider"\] \?\? ""\);/);
+  assert.match(source, /menu\.dataset\["modelStep"\] = view\.step;/);
+  assert.match(source, /syncModelPicker\(element, element\.querySelector<HTMLInputElement>\("\.chat-controls__model-search"\)\?\.value \?\? ""\)/);
+  // A streamed frame re-renders a closed picker too: it returns before it queries a single row, and the toggle that
+  // opens it is what paints the panes.
+  const sync = source.slice(source.indexOf("function syncModelPicker("), source.indexOf("function searchModelPicker("));
+  assert.match(sync, /void \{\n(?:  \/\/[^\n]*\n)*  if \(menu\.closest\("details"\)\?\.open !== true\) return;\n/u,
+    "a closed picker returns first");
+  assert.ok(sync.indexOf("closest(\"details\")") < sync.indexOf("querySelector"), "and never queries the rows it would have painted");
+  // The menu's own ref hands the open picker its box; a closed one is not read at all, so no streamed frame of a
+  // conversation whose picker is shut touches its rows.
+  assert.match(source, /ref\(\(element\) => \{\n\s+if \(!\(element instanceof HTMLElement\) \|\| element\.closest\("details"\)\?\.open !== true\) return;/u,
+    "a closed picker's ref reads nothing either");
+  // A provider row and the back control move the step in place; the popover stays open.
+  assert.match(source, /menu\.dataset\["stepProvider"\] = row\.dataset\["modelPickerProvider"\] \?\? "";\s*syncModelPicker\(menu, ""\);/);
+  assert.match(source, /data-model-picker-back aria-label="Back to providers"/);
+  assert.match(source, /data-model-picker-provider=\$\{group\.provider\} data-model-picker-label=\$\{group\.label\}/);
+  assert.match(source, /<span class="chat-pane__model-provider-count">\$\{group\.models\.length\} \$\{group\.models\.length === 1 \? "model" : "models"\}<\/span>/);
+  // Every model row searches on its own words and knows its provider, which is what the panes and the search read.
+  assert.match(source, /data-model-search=\$\{modelSearchText\(model\)\} data-model-provider=\$\{model\.provider\}/);
+  assert.match(source, /formatModelDisplayName\(model, \{ providerLabel: group\.label \}\)/);
+  // A picker opens clean, on the one provider's models when there is nothing to choose between.
+  assert.match(source, /modelPickerOpeningView\(\[\.\.\.new Set\(providers\)\]\)/);
+  // The rows and panes are painted per step, not laid out by the sheet alone.
+  assert.match(styles, /\.chat-pane__model-step\[hidden\], \.chat-pane__model-head\[hidden\], \.chat-pane__model-empty\[hidden\] \{ display: none; \}/u);
+  assert.match(styles, /\.chat-pane__model-menu\[data-model-step="search"\] \.chat-controls__model-option-meta \{ display: inline-flex; \}/u, "a search result names its provider");
+  assert.match(styles, /\.chat-pane__model-browse \{ flex: 1 1 auto; min-height: 0; overflow-y: auto;/u, "the list scrolls under the reasoning controls");
+});
+
+test("a model picker's panes follow one rule: every provider's matches, one provider's models, or the providers", async () => {
+  const { modelPickerView, modelPickerOpeningView, modelPickerShows } = await import("./home.ts");
+  assert.deepEqual(modelPickerView("", ""), { step: "providers", provider: "" });
+  assert.deepEqual(modelPickerView("   ", "anthropic"), { step: "models", provider: "anthropic" });
+  assert.deepEqual(modelPickerView("opus", "anthropic"), { step: "search", provider: "anthropic" }, "a search keeps the provider it can return to");
+  assert.deepEqual(modelPickerOpeningView([]), { step: "providers", provider: "" });
+  assert.deepEqual(modelPickerOpeningView(["anthropic"]), { step: "models", provider: "anthropic" }, "one provider is nothing to choose between");
+  assert.deepEqual(modelPickerOpeningView(["anthropic", "openai"]), { step: "providers", provider: "" });
+
+  const opus = { provider: "anthropic", search: "opus anthropic" };
+  const other = { provider: "openai", search: "gpt openai" };
+  assert.equal(modelPickerShows(opus, "", { step: "models", provider: "anthropic" }), true);
+  assert.equal(modelPickerShows(other, "", { step: "models", provider: "anthropic" }), false, "the models pane is one provider's");
+  assert.equal(modelPickerShows(opus, "opus", { step: "search", provider: "openai" }), true, "a search reaches every provider");
+  assert.equal(modelPickerShows(other, "opus", { step: "search", provider: "openai" }), false);
+  assert.equal(modelPickerShows(opus, "", { step: "providers", provider: "" }), false, "the provider list draws no models");
+});
+
+test("a picker's side follows the room it has, preferring the one its caller asks for", async () => {
+  const { pickerSide } = await import("./home.ts");
+  assert.equal(pickerSide("above", 300, 200), "above", "a composer opens over the keyboard");
+  assert.equal(pickerSide("below", 260, 200), "below", "the header opens under its chip");
+  assert.equal(pickerSide("above", 40, 300), "below", "a picker at the top of the viewport opens where the room is");
+  assert.equal(pickerSide("below", 400, 30), "above", "and one at the bottom opens up");
+  assert.equal(pickerSide("below", 100, 90), "below", "a short page keeps the preferred side while it fits a menu");
+});
+
+test("the model control names the model and says why it cannot switch while PI has no catalog", () => {
+  const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
+  const styles = readStyles("../styles/openclaw-chat.css");
+
+  // No catalog: the chip still names the model PI reports, says it cannot be switched, and its popover says why.
+  assert.match(source, /const modelText = `Model: \$\{triggerName\}\$\{catalog \? "" : "\. No model catalog available"\}`/);
+  assert.match(source, /PI has not reported a model catalog/);
   assert.doesNotMatch(source, /Default \(Full Access\)/);
   assert.match(styles, /\.chat-controls__inline-select-trigger--disabled/);
 });
@@ -830,6 +962,26 @@ test("New Session exposes real model and effort controls without a permission fi
   assert.doesNotMatch(source, /Default \(Full Access\)/);
   assert.doesNotMatch(source, /new-session-page__permission/);
   assert.doesNotMatch(source, /<select[^>]*new-session-page__runtime/);
+});
+
+test("New Session opens the same model and reasoning picker the chat's chip does", async () => {
+  const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
+  const launch = source.slice(source.indexOf("function renderLaunchForm"), source.indexOf("/* ── transcript"));
+  // One picker, not a model chip beside a separate effort chip: the reasoning panel is inside the same popover.
+  assert.match(launch, /renderModelPicker\(\{/);
+  assert.match(launch, /reasoning: \{\s*label: "Thinking",\s*level: props\.launchThinking,/);
+  assert.doesNotMatch(launch, /renderEffortSelector\(/);
+
+  const html = await renderWorkerSession("idle", {
+    session: undefined, workers: [], directorySuggestions: [], groups: [], draft: "Run on Opus",
+    launchModels: [OPUS], launchModel: OPUS, launchThinking: "low", launchFast: true, launchAutonomous: false,
+  });
+  assert.match(html, /aria-label=Model: Opus · Thinking: Low, fast data-testid="model-picker-trigger"/u, "one chip names the model and the reasoning the session will start on");
+  assert.match(html, /class="chat-pane__model-effort-word">Low</u);
+  assert.match(html, /aria-label="Reasoning"> <div class="chat-controls__reasoning-panel">/u, "and the panel is in the same popover");
+  assert.match(html, /aria-label="Speed"/u);
+  assert.equal(html.match(/data-testid="model-picker"/gu)?.length, 1, "New Session draws one picker");
+  assert.doesNotMatch(html, /chat-controls__effort-picker/u, "and no separate effort trigger beside it");
 });
 
 test("one activity disclosure holds a stretch, closed until the user asks to inspect it", () => {
@@ -1269,64 +1421,97 @@ test("a submit while the folder is being inspected still hands the launch to the
   assert.deepEqual(launches, [{ intent: { cwd: "/repo", commandDraft: "/" }, form }]);
 });
 
-test("Effort offers the model's own levels up to Maximum, and Speed only where fast mode applies", async () => {
-  const opus = { provider: "gw", id: "anthropic/claude-opus-5-5", name: "Opus", thinkingLevels: ["low", "medium", "high", "xhigh", "max"], fast: true };
-  const html = await renderWorkerSession("idle", { currentModel: opus, thinking: "max", fast: true });
+const OPUS = { provider: "gw", id: "anthropic/claude-opus-5-5", name: "Opus", thinkingLevels: ["low", "medium", "high", "xhigh", "max"], fast: true };
+/** The chip's own words: the model it names and the level it runs at, in one accessible name. */
+const chipLabel = (model: string, level: string, extra = "") => `aria-label=Model: ${model} · Thinking: ${level}${extra}`;
+
+test("the chat's model chip reads the level its session runs at, and offers the model's own levels", async () => {
+  const html = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "max", fast: true });
+  assert.match(html, new RegExp(chipLabel("Opus", "Maximum", ", fast"), "u"));
+  assert.match(html, /class="chat-pane__model-effort-word">Maximum</u, "the chip reads the level beside its gauge");
+  assert.match(html, /class="chat-controls__effort-gauge [^"]*" style=--effort-fill: 1 data-effort-boost=max/u, "the gauge fills to the level");
+  assert.match(html, /class="chat-controls__effort-fast-badge"/u, "and carries the bolt fast mode adds");
   assert.equal(html.split('class="chat-controls__reasoning-dot"').length - 1, 5);
   assert.match(html, /max=4 step="1" largeStep=1 \.value=4/u);
-  assert.match(html, /aria-label=Thinking: max, fast/u);
-  assert.match(html, /<span class="chat-controls__inline-select-label">Maximum<\/span>/u);
   assert.match(html, /aria-checked=false[^>]*>Standard<\/button>.*aria-checked=true[^>]*>Fast<\/button>/u);
 
   // A level the model lacks shows what PI sends instead; no Speed while the runtime cannot change it.
-  const older = { ...opus, thinkingLevels: ["off", "minimal", "low", "medium", "high"] };
-  const clamped = await renderWorkerSession("idle", { currentModel: older, thinking: "max" });
-  assert.match(clamped, /<span class="chat-controls__inline-select-label">High<\/span>/u);
+  const older = { ...OPUS, thinkingLevels: ["off", "minimal", "low", "medium", "high"] };
+  const clamped = await renderWorkerSession("idle", { models: [older], currentModel: older, thinking: "max" });
+  assert.match(clamped, new RegExp(chipLabel("Opus", "High"), "u"));
   // Ultra is a mode above the levels, not where a higher saved level fits: the model's highest level is.
-  const durableAged = await renderWorkerSession("idle", { currentModel: { ...older, thinkingLevels: [...older.thinkingLevels, "ultra"] }, thinking: "xhigh" });
-  assert.match(durableAged, /<span class="chat-controls__inline-select-label">High<\/span>/u);
+  const durableAged = await renderWorkerSession("idle", { models: [older], currentModel: { ...older, thinkingLevels: [...older.thinkingLevels, "ultra"] }, thinking: "xhigh" });
+  assert.match(durableAged, new RegExp(chipLabel("Opus", "High"), "u"));
   assert.doesNotMatch(clamped, /chat-controls__speed-panel/u);
-  assert.doesNotMatch(await renderWorkerSession("idle", { currentModel: { ...opus, fast: undefined }, thinking: "high", fast: false }), /chat-controls__speed-panel/u);
+  assert.doesNotMatch(await renderWorkerSession("idle", { models: [{ ...OPUS, fast: undefined }], currentModel: { ...OPUS, fast: undefined }, thinking: "high", fast: false }), /chat-controls__speed-panel/u);
 });
 
-test("Autonomy sits under Speed with Supervised or Autonomous, names the mode on the trigger, and needs a session that carries it", async () => {
-  const opus = { provider: "gw", id: "anthropic/claude-opus-5-5", name: "Opus", thinkingLevels: ["low", "medium", "high", "xhigh", "max"], fast: true };
-  const on = await renderWorkerSession("idle", { currentModel: opus, thinking: "high", fast: true, autonomous: true });
-  assert.match(on, /aria-label=Thinking: high, fast, autonomous/u);
+test("Autonomy sits under Speed with Supervised or Autonomous, names the mode on the chip, and needs a session that carries it", async () => {
+  const on = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", fast: true, autonomous: true });
+  assert.match(on, new RegExp(chipLabel("Opus", "High", ", fast, autonomous"), "u"));
   assert.match(on, /aria-label="Speed".*<span class="chat-controls__effort-heading">Autonomy<\/span> <div class="chat-controls__speed-options" role="radiogroup" aria-label="Autonomy">/u);
   assert.match(on, /aria-checked=false[^>]*>Supervised<\/button>.*aria-checked=true[^>]*>Autonomous<\/button>/u);
 
-  const off = await renderWorkerSession("idle", { currentModel: opus, thinking: "high", autonomous: false });
-  assert.match(off, /aria-label=Thinking: high /u);
+  const off = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", autonomous: false });
+  assert.match(off, new RegExp(chipLabel("Opus", "High"), "u"));
   assert.match(off, /aria-checked=true[^>]*>Supervised<\/button>.*aria-checked=false[^>]*>Autonomous<\/button>/u);
 
-  assert.doesNotMatch(await renderWorkerSession("idle", { currentModel: opus, thinking: "high" }), /Autonomy/u);
+  assert.doesNotMatch(await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high" }), /Autonomy/u);
 });
 
-test("the composer's speed chip opens prefill, decode and cache apart", async () => {
+test("the context ring opens the last model request with its speed, TTFT, prefill, decode and cache apart", async () => {
   const metric = {
     at: 1, provider: "llama-local", model: "qwen", status: "ok" as const,
     inputTokens: 100, outputTokens: 20, cacheReadTokens: 300, cacheWriteTokens: 100,
     ttftMs: 1_200, generationMs: 900, durationMs: 2_100, tokensPerSecond: 22.2, promptTokensPerSecond: 83.3,
   };
   const html = await renderWorkerSession("idle", { modelMetric: metric });
-  assert.match(html, /class="chat-metrics__speed">22\.2 tok\/s<\/span><span class="chat-metrics__ttft">1\.20 s TTFT/u);
-  assert.match(html, /aria-label="Last model request metrics"/u);
-  assert.match(html, /<dt>Prefill<\/dt><dd>1\.20 s TTFT · 83\.3 tok\/s prompt \(est\.\)<\/dd>/u);
-  assert.match(html, /<dt>Decode<\/dt><dd>22\.2 tok\/s · 0\.90 s<\/dd>/u);
+  assert.match(html, /<div class="context-usage__section-label">Last model request<\/div>/u, "the request detail lives in the context popover");
+  assert.match(html, /<dt>Speed<\/dt><dd>22\.2 tok\/s<\/dd>/u);
+  assert.match(html, /<dt>TTFT<\/dt><dd>1\.20 s<\/dd>/u);
+  assert.match(html, /<dt>Prefill<\/dt><dd>83\.3 tok\/s prompt \(est\.\)<\/dd>/u);
   assert.match(html, /<dt>Cache<\/dt><dd>60\.0% hit · 300 read · 100 written<\/dd>/u);
   assert.match(html, /<dt>Tokens<\/dt><dd>100 in \/ 20 out<\/dd>/u);
+  assert.match(html, /<dt>Duration<\/dt><dd>2\.10 s<\/dd>/u);
+  assert.match(html, /<dt>Status<\/dt><dd>OK<\/dd>/u);
+  assert.match(html, /class="chat-metrics__note">Measured by HUI from request start to first token and completion\./u, "the prefill estimate says what it includes");
+  assert.match(html, /class="context-usage__popover chat-pane__context-popover" popover="manual" aria-label="Context usage"/u);
+  // The composer's bottom bar no longer carries a speed chip of its own: it holds only attach, dictate and the action.
+  assert.doesNotMatch(html, /chat-metrics__summary|chat-metrics__speed/u);
+  const styles = readStyles("../styles/openclaw-chat.css") + readStyles("../styles/chat-metrics.css");
+  assert.match(styles, /\.chat-pane__context-popover \{[^}]*max-height: min\(70dvh, var\(--auto-size-available-height/u, "the popover scrolls inside the viewport, so Compact now stays reachable");
+  assert.match(styles, /\.chat-pane__context-popover \{[^}]*overflow-y: auto;/su);
+  assert.doesNotMatch(await renderWorkerSession("idle"), /Last model request/u, "no request measured, no section");
+  // A request HUI saw no first token of says only that it measured nothing: "—", never "— prompt (est.)".
+  const unmeasured = await renderWorkerSession("idle", { modelMetric: { ...metric, ttftMs: undefined, promptTokensPerSecond: undefined } });
+  assert.match(unmeasured, /<dt>Prefill<\/dt><dd>—<\/dd>/u);
+});
+
+test("a finished turn's metrics carry its decode speed and time to first token", async () => {
+  const html = await renderWorkerSession("idle", {
+    transcript: [{ kind: "message", role: "assistant", text: "Done.", metrics: { durationMs: 3_000, outputTokens: 20, ttftMs: 840, tokensPerSecond: 22.2 } }],
+  });
+  assert.match(html, /<summary>Completed in 3s · 20 output tokens · 22\.2 tok\/s · 0\.84s TTFT<\/summary>/u, "the summary line keeps its order and adds both readings");
+  assert.match(html, /<dt>Decode speed<\/dt><dd>22\.2 tok\/s<\/dd>/u);
+  assert.match(html, /<dt>Time to first token<\/dt><dd>0\.84s<\/dd>/u);
+  // A row written before HUI timed the first token or the decode rate keeps exactly the rows it had.
+  const older = await renderWorkerSession("idle", {
+    transcript: [{ kind: "message", role: "assistant", text: "Done.", metrics: { durationMs: 3_000, outputTokens: 20 } }],
+  });
+  assert.doesNotMatch(older, /Decode speed|Time to first token/u);
+  assert.match(older, /<summary>Completed in 3s · 20 output tokens<\/summary>/u);
 });
 
 test("Ultra is the stop above Maximum where the runtime offers it, and both glow", async () => {
-  const opus = { provider: "gw", id: "anthropic/claude-opus-5-5", name: "Opus", thinkingLevels: ["low", "medium", "high", "xhigh", "max", "ultra"] };
-  const ultra = await renderWorkerSession("idle", { currentModel: opus, thinking: "ultra" });
+  const opus = { ...OPUS, thinkingLevels: ["low", "medium", "high", "xhigh", "max", "ultra"] };
+  const ultra = await renderWorkerSession("idle", { models: [opus], currentModel: opus, thinking: "ultra" });
   assert.match(ultra, /max=5 step="1" largeStep=1 .value=5 [^>]*data-effort-boost=ultra/u);
-  assert.match(ultra, /<span class="chat-controls__inline-select-label">Ultra<\/span>/u);
-  assert.match(await renderWorkerSession("idle", { currentModel: opus, thinking: "max" }), /data-effort-boost=max/u);
+  assert.match(ultra, /class="chat-pane__model-effort-word">Ultra</u);
+  assert.match(await renderWorkerSession("idle", { models: [opus], currentModel: opus, thinking: "max" }), /data-effort-boost=max/u);
   // A runtime without Ultra sends the model's highest level for it.
-  const pi = await renderWorkerSession("idle", { currentModel: { ...opus, thinkingLevels: opus.thinkingLevels.slice(0, -1) }, thinking: "ultra" });
-  assert.match(pi, /<span class="chat-controls__inline-select-label">Maximum<\/span>/u);
+  const withoutUltra = { ...opus, thinkingLevels: opus.thinkingLevels.slice(0, -1) };
+  const pi = await renderWorkerSession("idle", { models: [withoutUltra], currentModel: withoutUltra, thinking: "ultra" });
+  assert.match(pi, /class="chat-pane__model-effort-word">Maximum</u);
 });
 
 const sendButton = (html: string) => html.match(/<button type="submit" class="chat-send-btn chat-send-btn--send" \?disabled=(\w+)/u)?.[1];
@@ -1424,11 +1609,15 @@ test("a reachable worker session shows neither notice, and a failed one keeps it
   const idle = await renderWorkerSession("idle", { onClosePane: undefined });
   assert.doesNotMatch(idle, /Reconnecting to|Disconnected from|reconnect-session/u);
   assert.equal(sendButton(idle), "false");
-  // This plain durable chat has an empty trailing corner: views and splits live in the Work pane and the sidebar. A
-  // bot chat (call, panel, menu), a PI session (Continue) and a split pane (Close) each add their own controls there,
-  // and none of the removed labels reach the page.
+  // This plain durable chat's trailing corner carries the two chips the composer used to hold — the model with its
+  // reasoning and the context ring — and no action button: views and splits live in the Work pane and the sidebar. A bot
+  // chat (call, panel, menu), a PI session (Continue) and a split pane (Close) each add their own controls there, and
+  // none of the removed labels reach the page.
   const trailing = idle.slice(idle.indexOf('class="chat-pane__header-trailing"'), idle.indexOf("</header>"));
-  assert.doesNotMatch(trailing, /<button/u, "a plain durable chat keeps its header corner empty");
+  assert.match(trailing, /data-testid="chat-model-chip"/u, "the header says which model it runs on");
+  assert.match(trailing, /data-testid="chat-context-chip"/u, "and what its context holds");
+  assert.deepEqual(trailing.match(/<button/gu)?.length, 1, "the header's corner holds no action button: the one button is the context popover's Compact now");
+  assert.match(trailing, /class="btn btn--ghost btn--sm context-usage__compact"/u);
   for (const removed of ["Open terminal", "Open browser view", "Open split view", "Split right", "Split down", "Pane actions"]) {
     assert.doesNotMatch(idle, new RegExp(`aria-label="${removed}"`, "u"), `${removed} is gone from the chat`);
   }
@@ -1449,6 +1638,59 @@ test("a file alone is a prompt: the send button opens for it and the stop button
   const streamingEmpty = await renderWorkerSession("running", { streaming: true, draft: "", attachments: [] });
   assert.match(streamingEmpty, /chat-send-btn--stop/u);
   assert.equal(sendButton(streamingEmpty), undefined, "the stop button replaces the busy session's Send");
+});
+
+test("the composer's bottom bar holds attach, the microphone and one primary slot, and nothing else", async () => {
+  const html = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", dictation: dictationProps().props });
+  const footer = html.slice(html.indexOf('class="agent-chat__composer-footer"'), html.indexOf("</form>"));
+  assert.match(footer, /class="agent-chat__composer-lead agent-chat__composer-meta"> <details class="agent-chat__attach-picker/u, "attach leads the bar");
+  assert.match(footer, /class="agent-chat__composer-actions"> <span class="agent-chat__dictate"/u, "the microphone is the first thing beside the action");
+  // The model, the effort and the context ring moved to the header: the bar no longer draws any of them.
+  assert.doesNotMatch(footer, /chat-controls__model-picker|chat-controls__effort|context-ring|chat-metrics|chat-controls__context-picker/u);
+  assert.equal(footer.match(/data-testid="composer-primary-action"/gu)?.length, 1, "one primary slot");
+  assert.equal(footer.match(/<button[^>]*class="chat-send-btn/gu)?.length, 1, "and exactly one action button in it");
+  // It sits in the header's own actions, after the model chip and the ring and before the run's status pill.
+  assert.ok(headerOf(html).indexOf('data-testid="chat-model-chip"') < headerOf(html).indexOf('data-testid="chat-context-chip"'), "the model chip leads the ring");
+  const busy = headerOf(await renderWorkerSession("running", { streaming: true }));
+  assert.ok(busy.indexOf('data-testid="chat-context-chip"') < busy.indexOf('data-testid="run-status-trigger"'), "the ring leads the run status pill");
+});
+
+test("the composer's one primary slot swaps Stop, Send and the conversation's live call", async () => {
+  const live = { liveVoice: { state: "idle" as const, press: () => {} } };
+  // Empty and idle with a call to place: the call takes the slot, and the disabled Send it replaced is not drawn beside it.
+  const empty = await renderWorkerSession("idle", { draft: "", ...live });
+  assert.match(empty, /data-testid="composer-primary-action" data-state=live> <span class="agent-chat__live-voice"/u);
+  assert.match(empty, /data-testid="live-voice-button" data-state=idle aria-label=Start a live call/u);
+  assert.doesNotMatch(empty, /chat-send-btn--send/u, "no disabled Send beside the call");
+  assert.match((await renderWorkerSession("idle", { draft: "", liveVoice: { state: "live" as const, press: () => {} } })), /agent-chat__input-btn--live-on" data-testid="live-voice-button" data-state=live aria-label=Return to the live call/u);
+
+  // Typing hands the slot to Send, which the call gives back when the draft is sent and the composer is empty again.
+  const typed = await renderWorkerSession("idle", { draft: "keep this draft", ...live });
+  assert.match(typed, /data-testid="composer-primary-action" data-state=send>/u);
+  assert.match(typed, /class="chat-send-btn chat-send-btn--send" \?disabled=false/u);
+  assert.doesNotMatch(typed, /live-voice-button/u, "one primary action at a time");
+  // A file is a prompt of its own, so it takes the slot too.
+  const file = await renderWorkerSession("idle", { draft: "", attachments: [{ name: "notes.txt", kind: "file", mimeType: "text/plain", dataBase64: "" }], ...live });
+  assert.match(file, /data-testid="composer-primary-action" data-state=send>/u);
+  assert.doesNotMatch(file, /live-voice-button/u);
+
+  // A run with nothing drafted interrupts: Stop.
+  const running = await renderWorkerSession("running", { draft: "", streaming: true, ...live });
+  assert.match(running, /data-testid="composer-primary-action" data-state=stop>/u);
+  assert.match(running, /chat-send-btn chat-send-btn--stop" \?disabled=false @click= aria-label="Stop"/u);
+  assert.doesNotMatch(running, /live-voice-button/u);
+  // A run that has something drafted steers it and offers the enqueue menu.
+  const steering = await renderWorkerSession("running", { streaming: true, ...live });
+  assert.match(steering, /data-testid="composer-primary-action" data-state=send>/u);
+  assert.match(steering, /aria-label=Steer message; touch and hold to enqueue/u);
+  assert.match(steering, /role="menu" aria-label="Send mode"> <button type="button" role="menuitem" @click=>Enqueue<\/button>/u);
+  assert.doesNotMatch(steering, /chat-send-btn--stop/u);
+
+  // A conversation that cannot be called keeps the disabled Send where the call would have been.
+  const quiet = await renderWorkerSession("idle", { draft: "" });
+  assert.match(quiet, /data-testid="composer-primary-action" data-state=idle>/u);
+  assert.match(quiet, /class="chat-send-btn chat-send-btn--send" \?disabled=true/u);
+  assert.doesNotMatch(quiet, /live-voice-button/u);
 });
 
 test("a conversation still downloading shows its skeleton, and one that failed to load offers a retry instead of an empty chat", async () => {

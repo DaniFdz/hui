@@ -143,7 +143,9 @@ export type Hui = {
   insets(insets: { top?: number; right?: number; bottom?: number; left?: number }): Promise<void>;
   /** Measures safe display bounds and control boxes in one coordinate space. Browser insets are synthetic; Android uses real system overlays and its physical WebView frame. */
   safeDisplay(insets?: Insets): Promise<DisplayArea>;
-  wideScreen(width?: number): Promise<void>;
+  /** Lays the page out at this CSS viewport, 1440×900 by default: a width no device has (a 360px phone's header) is
+   * proven here rather than at a target's own size. The phone targets refuse it: they own their viewport. */
+  wideScreen(width?: number, height?: number): Promise<void>;
   paletteChord(): Promise<void>;
   /** A bot's Settings chord: ⇧⌘, on Apple platforms and Ctrl+Shift+, elsewhere. */
   settingsChord(): Promise<void>;
@@ -946,7 +948,7 @@ function huiTest(offline: boolean) {
           return matched;
         }, box);
       },
-      wideScreen: (width = 1440) => browser().setViewport({ width, height: 900 }),
+      wideScreen: (width = 1440, height = 900) => browser().setViewport({ width, height }),
       paletteChord: () => chord((apple) => apple ? "Meta+K" : "Control+K"),
       settingsChord: () => chord((apple) => apple ? "Meta+Shift+Comma" : "Control+Shift+Comma"),
       workChord: (code) => chord((apple) => [apple ? "Meta" : "Control", "Alt", "Shift", code].join("+")),

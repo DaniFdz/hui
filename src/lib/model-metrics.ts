@@ -1,6 +1,6 @@
 /** Presentation of HUI's own model-request measurements, and the cache-read share a provider's token counts imply.
- * The composer's speed chip and the Settings model-metrics dialog read the same sample, so both name its phases the
- * same way: prefill (time to first token and prompt throughput, an estimate that includes queueing), decode (output
+ * The chat header's context popover and the Settings model-metrics dialog read the same sample, so both name its phases
+ * the same way: prefill (time to first token and prompt throughput, an estimate that includes queueing), decode (output
  * throughput over the generation span) and the cache hit share of the prompt tokens the provider reported. */
 import type { ModelMetric } from "../api/schema/model-metrics.ts";
 
@@ -12,7 +12,16 @@ export function metricRate(value: number | undefined): string {
 }
 
 export function metricSeconds(ms: number | undefined): string {
-  return ms === undefined ? "—" : ms < 10_000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms / 1000)} s`;
+  return ms === undefined ? "—" : `${seconds(ms)} s`;
+}
+
+/** The same durations without the space before the unit, for a sentence a transcript row reads ("0.84s TTFT"). */
+export function metricSecondsCompact(ms: number | undefined): string {
+  return ms === undefined ? "—" : `${seconds(ms)}s`;
+}
+
+function seconds(ms: number): string {
+  return ms < 10_000 ? (ms / 1000).toFixed(2) : String(Math.round(ms / 1000));
 }
 
 export function metricCount(value: number | undefined): string {
@@ -36,15 +45,11 @@ export function cacheHitRate(metric: MetricTokens): number | undefined {
   return prompt > 0 ? (read ?? 0) / prompt : undefined;
 }
 
-/** Prefill as one line: the wait to first token and the prompt throughput measured over it. */
-export function metricPrefill(metric: Pick<ModelMetric, "ttftMs" | "promptTokensPerSecond">): string {
-  return `${metricSeconds(metric.ttftMs)} TTFT · ${metricRate(metric.promptTokensPerSecond)} prompt (est.)`;
-}
-
-/** Decode as one line: output throughput, then the generation span it divides by when HUI measured one. */
-export function metricDecode(metric: Pick<ModelMetric, "tokensPerSecond" | "generationMs">): string {
-  const rate = metricRate(metric.tokensPerSecond);
-  return metric.generationMs === undefined ? rate : `${rate} · ${metricSeconds(metric.generationMs)}`;
+/** Prefill as the context popover's row reads it: the prompt throughput measured over the wait to first token, said to
+ * be an estimate (queue plus prefill). A request HUI saw no first token of says "—" alone, never "— prompt (est.)". */
+export function metricPrefillRate(metric: Pick<ModelMetric, "promptTokensPerSecond">): string {
+  const rate = metricRate(metric.promptTokensPerSecond);
+  return metric.promptTokensPerSecond === undefined ? rate : `${rate} prompt (est.)`;
 }
 
 /** Cache as one line: the hit share and the read/write counts behind it, or that the provider reported none. */

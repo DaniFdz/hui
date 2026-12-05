@@ -240,6 +240,9 @@ export const TranscriptMetrics = Type.Object({
   timestamp: Type.Optional(Type.Number()), completedAt: Type.Optional(Type.Number()), durationMs: Type.Optional(Type.Number()),
   inputTokens: Type.Optional(Type.Number()), outputTokens: Type.Optional(Type.Number()),
   cacheReadTokens: Type.Optional(Type.Number()), cacheWriteTokens: Type.Optional(Type.Number()), costUsd: Type.Optional(Type.Number()),
+  /** The request measurements of this message's own model call: the wait to its first token and its output throughput,
+   * as `ModelMetric` reports them. Absent on messages whose request HUI measured no first token of. */
+  ttftMs: Type.Optional(Type.Number()), tokensPerSecond: Type.Optional(Type.Number()),
 }, { $id: "TranscriptMetrics" });
 export type TranscriptMetrics = Static<typeof TranscriptMetrics>;
 

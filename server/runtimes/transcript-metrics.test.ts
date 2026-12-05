@@ -184,6 +184,67 @@ test("every reasoning and call of an answer proves when the message started, so 
   assert.equal(Math.max(...calls.map((entry) => entry.metrics?.completedAt ?? 0)) - (thinking?.metrics?.timestamp ?? 0), 12_000);
 });
 
+test("a message carries the first-token wait and decode rate its own request measured, and no tool does", () => {
+  const message = { role: "assistant", timestamp: 500, content: [{ type: "text", text: "Answer" }], usage: { input: 12, output: 248 } };
+  const timings = new RuntimeTimings();
+  timings.observe({ type: "message_start", message }, 1_000);
+  timings.observe({ type: "tool_execution_start", toolCallId: "tool" }, 1_100);
+  timings.observe({ type: "tool_execution_end", toolCallId: "tool" }, 1_200);
+  timings.observe({ type: "message_end", message }, 5_200);
+  timings.noteModel(500, { ttftMs: 840, tokensPerSecond: 59.03 });
+  assert.deepEqual(timings.get("message", 500), { completedAt: 5_200, durationMs: 4_200, ttftMs: 840, tokensPerSecond: 59.03 });
+  assert.deepEqual(timings.get("tool", "tool", 500), { completedAt: 1_200, durationMs: 100 },
+    "a tool card is not a model request and never borrows its answer's rate");
+  // The transcript row reads both beside the run's own measurement, and sanitizing keeps them.
+  const [entry] = transcriptFrom([message], timings);
+  assert.deepEqual(entry?.metrics, {
+    timestamp: 500, completedAt: 5_200, durationMs: 4_200, inputTokens: 12, outputTokens: 248, ttftMs: 840, tokensPerSecond: 59.03,
+  });
+});
+
+test("a tool-only request hands its call the round's timing and never the wait and rate it measured", () => {
+  // An answer that declared only a call: the call is the message's own measured part, so everything the message's
+  // metrics hold would land on the card drawn for it.
+  const message = { role: "assistant", timestamp: 900, content: [{ type: "toolCall", id: "only", name: "read", arguments: {} }], usage: { input: 5, output: 2 } };
+  const timings = new RuntimeTimings();
+  timings.observe({ type: "message_start", message }, 1_000);
+  timings.observe({ type: "tool_execution_start", toolCallId: "only" }, 1_050);
+  timings.observe({ type: "tool_execution_end", toolCallId: "only" }, 1_120);
+  timings.observe({ type: "message_end", message }, 1_200);
+  timings.noteModel(900, { ttftMs: 640, tokensPerSecond: 51.5 });
+  assert.deepEqual(timings.get("message", 900), { completedAt: 1_200, durationMs: 200, ttftMs: 640, tokensPerSecond: 51.5 });
+  const [entry] = transcriptFrom([message], timings);
+  assert.equal(entry?.kind, "tool");
+  // The request's wait and rate are no part of a call: HUI measures them for the answer, and this answer drew no row of
+  // its own, so it hands the card neither.
+  assert.equal(entry?.metrics?.ttftMs, undefined);
+  assert.equal(entry?.metrics?.tokensPerSecond, undefined);
+  // The card keeps the call's own round, the message's start and the usage the message spent.
+  assert.deepEqual(entry?.metrics, {
+    timestamp: 900, completedAt: 1_120, durationMs: 70, inputTokens: 5, outputTokens: 2,
+  });
+});
+
+test("a request HUI measured no token of leaves its message's metrics as they were", () => {
+  const message = { role: "assistant", timestamp: 700, content: [{ type: "text", text: "Whole answer" }], usage: { input: 4, output: 2 } };
+  const timings = new RuntimeTimings();
+  timings.observe({ type: "message_start", message }, 1_000);
+  timings.observe({ type: "message_end", message }, 2_000);
+  // A whole answer measures no split; a hand-off of nothing, a negative or a non-finite value measures nothing either.
+  timings.noteModel(700, {});
+  timings.noteModel(700, { ttftMs: -1, tokensPerSecond: Number.NaN });
+  timings.noteModel("nonsense", { ttftMs: 10, tokensPerSecond: 10 });
+  timings.noteModel(undefined, { ttftMs: 10 });
+  assert.deepEqual(timings.get("message", 700), { completedAt: 2_000, durationMs: 1_000 });
+  assert.deepEqual(transcriptFrom([message], timings)[0]?.metrics, {
+    timestamp: 700, completedAt: 2_000, durationMs: 1_000, inputTokens: 4, outputTokens: 2,
+  });
+  // A reported zero is a measurement, and one field stands without the other.
+  timings.noteModel(700, { tokensPerSecond: 0 });
+  assert.equal(timings.get("message", 700).tokensPerSecond, 0);
+  assert.equal(timings.get("message", 700).ttftMs, undefined);
+});
+
 test("a thinking part beside later text carries the message's span and no non-finites", () => {
   const message = { role: "assistant", timestamp: 42, content: [{ type: "thinking", thinking: "Plan" }, { type: "text", text: "Done" }] };
   const timings = new RuntimeTimings();

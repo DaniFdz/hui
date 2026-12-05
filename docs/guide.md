@@ -706,9 +706,10 @@ never includes PI's `baseUrl` or credentials.
 
 Each row also has **Metrics**. It opens HUI's measurements for that provider over
 the last 24 hours: generation speed, time to first token, an estimated prompt
-throughput, token counts, averages and a short trend. The chat composer shows
-the latest completed request as a compact speed chip; open the chip for the full
-measurement. HUI takes these numbers itself from each request's stream, so
+throughput, token counts, averages and a short trend. The chat header's context
+ring opens the latest completed request's decode speed and time to first token
+with the full measurement, and the finished turn's own metrics line reads both.
+HUI takes these numbers itself from each request's stream, so
 prompt throughput includes queueing and prefill and is an estimate, not the
 model server's own prefill counter. The last 5,000 requests are kept in
 `~/.config/hui/model-metrics.jsonl` (mode 0600).
