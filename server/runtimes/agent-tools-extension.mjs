@@ -159,7 +159,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       "Use sessions_spawn only for fast iteration: a read-only probe, one command, one small check, one reply.",
       "Pass the whole brief as prompt. HUI marks it as coming from you, so write the brief itself, with no header of your own. Name the group; a group chief's own group is the default. The group's New session defaults decide the directory, machine, Git environment and base ref, so pass worker or worktree only for a group that sets none. Pass branchName with a worktree, or let HUI name it.",
       "The session is top-level and owns its work. It is not in your subagent tree, so sessions_list and sessions_history do not show it; the operator can open it in the sidebar.",
-      "The session is the PR lead, not a worker. It gets HUI's phase protocol and must spawn explorer, worker, verifier and reviewer subagents; choose its model for orchestration, and never create another session for a phase.",
+      "The session is the PR lead, not a worker. It gets HUI's phase protocol and must spawn explorer, worker, verifier and reviewer subagents; create the lead on the selected model; never name a raw model, and never create another session for a phase.",
     ],
     parameters: Type.Object({
       prompt: Type.String({ minLength: 1, maxLength: 20_000, description: "The session's brief and first message: goal, scope, evidence, paths, forbidden actions and when it is done." }),
@@ -171,7 +171,8 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       watch: Type.Optional(Type.Boolean({ description: "Watch the new session so you can list, read and continue it; true unless false." })),
       branchName: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Worktree branch; HUI generates one when omitted." })),
       baseRef: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Base branch or commit. A group's stored base ref wins." })),
-      model: Type.Optional(Type.String({ minLength: 3, maxLength: 200, description: "A `provider/id` model. Defaults to the caller's." })),
+      model: Type.Optional(Type.String({ minLength: 3, maxLength: 200, description: "A `provider/id` model Settings selects: the primary, the fallback, the utility or a configured route's model. Any other raw model is refused; omit it to start on the primary." })),
+      route: Type.Optional(Type.String({ minLength: 1, maxLength: 40, description: "A named route from HUI's Settings → Models → Subagent routes. Resolves to that route's model and thinking level." })),
       thinking: Type.Optional(Type.Union(["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((level) => Type.Literal(level)))),
     }),
     async execute(_toolCallId, params) {

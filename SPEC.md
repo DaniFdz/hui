@@ -2278,11 +2278,15 @@ than half its cores); when every machine is over a limit it returns a
 `leastLoaded` fallback instead of a recommendation. `local` is the gateway's
 machine. `create_session`
 creates an ordinary top-level session instead: a group, a title, its first
-prompt and optionally a fresh worktree, a worker, a model and thinking. The
+prompt and optionally a fresh worktree, a worker, a route and a thinking level. The
 target group's stored New session defaults decide its directory, machine, Git
 environment and base ref; the call fills in only what the group leaves unset. A
-group chief's own group is the default, then the caller's cwd, group, worker,
-model and thinking. A group chief works in its own bot folder, so a group that
+group chief's own group is the default, then the caller's cwd, group and worker,
+but never its model or thinking level: the lead starts on the route's model, or
+on a raw model only when HUI's Settings selects it (the primary, the fallback,
+the utility or a configured route's model), else on the saved primary model, and
+its reasoning comes from the route, then the call, then the saved default. A
+group chief works in its own bot folder, so a group that
 names no directory is refused ("This group has no project directory. Set it in
 the group's New session defaults.") rather than place the session there. The brief reaches
 the new chat tagged from the calling bot, like every message a bot sends into a
