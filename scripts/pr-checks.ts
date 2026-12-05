@@ -33,24 +33,32 @@ export function checkTitle(title: string): string[] {
 }
 
 /** The Checks section must name a command; the template's comment alone is not a check. */
-function checksAreFilled(body: string): boolean {
+function checksSection(body: string): string | undefined {
   const start = body.indexOf("## Checks");
-  if (start < 0) return false;
+  if (start < 0) return undefined;
   const rest = body.slice(start + "## Checks".length);
   const end = rest.indexOf("\n## ");
-  const section = end < 0 ? rest : rest.slice(0, end);
+  return end < 0 ? rest : rest.slice(0, end);
+}
+
+function checksAreFilled(body: string): boolean {
+  const section = checksSection(body);
+  if (section === undefined) return false;
   const withoutComments = section.replace(/<!--[\s\S]*?-->/gu, "");
   return /(?:npm|node|npx|git|bun|pnpm)\s+\S+/u.test(withoutComments);
 }
 
-/** A pull request must not claim to have run a script this repository does not have. */
-export function checkScripts(body: string, scripts: Record<string, string>): string[] {
+/**
+ * A pull request must not claim to have run a script this repository does not have. Only the Checks section
+ * makes that claim: elsewhere a body may quote a dropped script while explaining that it was dropped.
+ */
+export function checkScripts(text: string, scripts: Record<string, string>): string[] {
   const missing = new Set<string>();
-  for (const match of body.matchAll(/npm run ([a-z][a-z0-9:-]*)/gu)) {
+  for (const match of text.matchAll(/npm run ([a-z][a-z0-9:-]*)/gu)) {
     const name = match[1]!;
     if (!(name in scripts)) missing.add(name);
   }
-  return [...missing].map((name) => `body cites \`npm run ${name}\`, which is not in package.json`);
+  return [...missing].map((name) => `\`npm run ${name}\` is not in package.json`);
 }
 
 export function checkBody(body: string, scripts: Record<string, string>): string[] {
@@ -59,17 +67,18 @@ export function checkBody(body: string, scripts: Record<string, string>): string
   for (const section of SECTIONS) {
     if (!body.includes(section)) problems.push(`description is missing the "${section.slice(3)}" section`);
   }
-  if (body.includes("## Checks") && !checksAreFilled(body)) {
-    problems.push("the Checks section names no command: list what ran, not the template comment");
+  const checks = checksSection(body);
+  if (checks !== undefined) {
+    if (!checksAreFilled(body)) problems.push("the Checks section names no command: list what ran, not the template comment");
+    for (const problem of checkScripts(checks, scripts)) problems.push(`the Checks section cites ${problem}`);
   }
-  problems.push(...checkScripts(body, scripts));
   return problems;
 }
 
 export function checkTemplate(template: string, scripts: Record<string, string>): string[] {
   const problems: string[] = [];
   for (const section of SECTIONS) if (!template.includes(section)) problems.push(`template lost its "${section.slice(3)}" section`);
-  for (const problem of checkScripts(template, scripts)) problems.push(`template ${problem}`);
+  for (const problem of checkScripts(template, scripts)) problems.push(`template cites ${problem}`);
   return problems;
 }
 

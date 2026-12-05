@@ -53,10 +53,18 @@ test("rejects a Checks section that keeps only the template comment", () => {
   assert.ok(checkBody(placeholder, scripts).some((problem) => problem.includes("names no command")));
 });
 
-test("rejects a body that cites an npm script the repository does not have", () => {
+test("rejects a Checks section that cites an npm script the repository does not have", () => {
   const stale = body.replace("- [x] `npm test`", "- [x] `npm test`\n- [x] `npm run ios:build`");
-  assert.deepEqual(checkScripts(stale, scripts), ["body cites `npm run ios:build`, which is not in package.json"]);
+  assert.deepEqual(checkScripts(stale, scripts), ["`npm run ios:build` is not in package.json"]);
   assert.ok(checkBody(stale, scripts).some((problem) => problem.includes("ios:build")));
+});
+
+test("allows a body to quote a dropped script while explaining that it was dropped", () => {
+  const explaining = body.replace(
+    "Adds the counts route.",
+    "Adds the counts route. Removes the stale `npm run ios:build` line, which names a script this repository dropped.",
+  );
+  assert.deepEqual(checkBody(explaining, scripts), [], "prose about a removal is not a claim that it ran");
 });
 
 test("accepts a body that satisfies every rule", () => {
