@@ -49,7 +49,7 @@ test("the panel reads its own daily and weekly crons back and leaves others to A
 });
 
 function task(id: string, sessionId: string, nextRunAt: string | null, name = id): AutomationTask {
-  return { id, name, description: "", sessionId, prompt: "p", schedule: { kind: "every", everyMs: 60_000 }, enabled: nextRunAt !== null, timeoutSeconds: 900, createdAt: "", updatedAt: "", nextRunAt };
+  return { id, name, description: "", sessionId, prompt: "p", kind: "prompt", schedule: { kind: "every", everyMs: 60_000 }, enabled: nextRunAt !== null, timeoutSeconds: 900, createdAt: "", updatedAt: "", nextRunAt };
 }
 
 function run(id: string, sessionId: string, createdAt: string): AutomationRun {

@@ -455,7 +455,7 @@ function queueHolds(h: Harness, id: string, count: number): Promise<void> {
 
 function task(sessionId: string, name: string, enabled = true): AutomationTask {
   return {
-    id: randomUUID(), name, description: "", sessionId, prompt: "check", schedule: { kind: "every", everyMs: 60_000 },
+    id: randomUUID(), name, description: "", sessionId, prompt: "check", kind: "prompt", schedule: { kind: "every", everyMs: 60_000 },
     enabled, timeoutSeconds: 900, createdAt: "2026-10-05T09:00:00.000Z", updatedAt: "2026-10-05T09:00:00.000Z",
     nextRunAt: enabled ? "2026-10-05T10:01:00.000Z" : null,
   };

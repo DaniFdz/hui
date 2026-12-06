@@ -358,6 +358,12 @@
         "deadlineAt": {
           "type": "string"
         },
+        "kind": {
+          "$ref": "#/$defs/AutomationTaskKind"
+        },
+        "output": {
+          "type": "string"
+        },
         "delivery": {
           "type": "object",
           "required": [
@@ -545,6 +551,7 @@
         "description",
         "sessionId",
         "prompt",
+        "kind",
         "schedule",
         "enabled",
         "timeoutSeconds",
@@ -566,6 +573,12 @@
           "type": "string"
         },
         "prompt": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AutomationTaskKind"
+        },
+        "script": {
           "type": "string"
         },
         "schedule": {
@@ -625,6 +638,12 @@
         "prompt": {
           "type": "string"
         },
+        "kind": {
+          "$ref": "#/$defs/AutomationTaskKind"
+        },
+        "script": {
+          "type": "string"
+        },
         "schedule": {
           "$ref": "#/$defs/AutomationSchedule"
         },
@@ -655,6 +674,18 @@
           ]
         }
       }
+    },
+    "AutomationTaskKind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "prompt"
+        },
+        {
+          "type": "string",
+          "const": "script"
+        }
+      ]
     },
     "BacklogBranchNameRequest": {
       "type": "object",
@@ -16314,7 +16345,8 @@
       "AutomationSchedule",
       "AutomationSnapshot",
       "AutomationTask",
-      "AutomationTaskInput"
+      "AutomationTaskInput",
+      "AutomationTaskKind"
     ],
     "updates": [
       "ReleaseInfo",
