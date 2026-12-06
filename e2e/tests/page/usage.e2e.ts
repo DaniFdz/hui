@@ -14,8 +14,30 @@ async function richTurn(screen: Screen, hui: Hui, title: string) {
   return session;
 }
 
+/**
+ * The range the control reports, read from the wrapper's own ISO attributes. A committed date renders in the page's
+ * locale format inside the fields, so their text is never a value to compare with an ISO day; the host carries the
+ * same value the page loads by, whichever side drew the fields.
+ */
 async function shownRange(screen: Screen) {
-  return { from: await screen.getByLabel("From").inputValue(), to: await screen.getByLabel("To").inputValue() };
+  const range = screen.getByTestId("usage-range");
+  return { from: (await range.getAttribute("from")) ?? "", to: (await range.getAttribute("to")) ?? "" };
+}
+
+/** A day written the way a locale-formatted field writes it: the day number, alone between its separators. */
+function showsDay(iso: string) {
+  return new RegExp(`(?:^|\\D)0?${Number(iso.slice(8))}(?:\\D|$)`, "u");
+}
+
+/** The ISO day `days` after `iso`. */
+function addDays(iso: string, days: number) {
+  return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** The same day of the next month; `iso` is always a mid-month day here, which every month has. */
+function nextMonth(iso: string) {
+  const [year, month] = iso.split("-").map(Number) as [number, number];
+  return `${month === 12 ? year + 1 : year}-${String(month === 12 ? 1 : month + 1).padStart(2, "0")}-${iso.slice(8)}`;
 }
 
 test("Usage reports a real turn's tokens, its recorded PI cost and its session", { tags: ["PAGE-021"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -42,8 +64,12 @@ test("Usage reports a real turn's tokens, its recorded PI cost and its session",
   await expect(totals).not.toContainText("Unavailable", { ignoreCase: true });
   await expect(chart.getByRole("button", /· [1-9][\d,]* tokens · \$0\.00 · /u)).toBeVisible();
   await expect(screen.getByText("hui-e2e/fixture", { exact: false })).toBeVisible();
-  await hui.peek(screen.getByTestId("usage-models").getByRole("button", /fixture/u));
-  await expect(screen.getByText(/· [\d,.]+ tokens · \d+% · Click to show only these sessions$/u)).toBeVisible();
+  // The row carries the model's share as its own text. The sentence that pressing it filters the list is the tooltip,
+  // which a touch pointer never opens, so it is read as the tooltip's content rather than as something on screen.
+  const modelRow = screen.getByTestId("usage-models").getByRole("button", /fixture/u);
+  await expect(modelRow).toContainText(/\d+ tokens/u);
+  await expect(modelRow).toContainText(/\d+%/u);
+  await expect(modelRow).toHaveAttribute("data-hui-tooltip", /· [\d,.]+ tokens · \d+% · Click to show only these sessions$/u);
 
   const beforeCompaction = await totals.allTextContents();
   await expect(rows().getByRole("button", /^Usage coverage/u)).toBeVisible();
@@ -109,9 +135,11 @@ test("Usage follows its range, its time zone and its chart", { tags: ["PAGE-021"
   await expect(screen.getByTestId("usage-heatmap")).toBeHidden();
   await screen.getByLabel("From").fill(month.to);
   await chooseRange("30d", 30);
-  await expect(screen.getByLabel("From")).toHaveValue(month.from);
+  // The preset rewrites the control, so the field it was typed into shows the preset's start again, in its own format.
+  await expect.poll(() => shownRange(screen)).toEqual(month);
+  await expect(screen.getByLabel("From")).toHaveValue(showsDay(month.from));
 
-  const zone = () => screen.getByRole("button", /^Time zone:/u);
+  const zone = () => hui.picker(screen, { prefix: "Time zone:" });
   const pickZone = async (option: string) => {
     await zone().tap();
     await screen.getByTestId("picker-list", { visible: true }).getByText(option, { exact: true }).tap();
@@ -152,6 +180,8 @@ test("Usage follows its range, its time zone and its chart", { tags: ["PAGE-021"
   await screen.getByLabel("From").fill(week.to);
   await screen.getByRole("button", "Apply range").tap();
   await expect(chart).toContainText(`${week.to} to ${week.to}`);
+  // A typed ISO date is still parsed by the field, and the range it applies is exactly that day at both ends.
+  await expect.poll(() => shownRange(screen)).toEqual({ from: week.to, to: week.to });
 
   await chooseRange("30d", 30);
   await expect(screen.getByRole("button", /No recorded usage/u).first()).toBeVisible();
@@ -160,12 +190,113 @@ test("Usage follows its range, its time zone and its chart", { tags: ["PAGE-021"
   await expect(screen.getByText("No usage in this range.")).toBeVisible();
 });
 
+test("Usage picks a day for each end of its range in the calendar beside From and To", { tags: ["PAGE-021"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const chart = screen.getByTestId("usage-chart");
+  const range = screen.getByTestId("usage-range");
+  const calendar = screen.getByRole("button", { name: /^Choose dates/u });
+  const dialog = screen.getByRole("dialog", { name: "Choose dates" });
+
+  await richTurn(screen, hui, "Usage calendar");
+  await hui.open("/usage");
+  await expect(chart).toBeVisible();
+
+  /**
+   * Every day the calendar draws, in order, with the ISO day it stands for. The library names a day in the page's locale
+   * (*Monday, November 30, 2026*), so the ISO it carries on the cell is what a test can compare with the range it reads
+   * back, on any machine.
+   */
+  const days = async () => Promise.all((await dialog.getByRole("gridcell").all()).map(async (cell) => ({
+    cell,
+    iso: (await cell.getAttribute("data-value")) ?? "",
+  })));
+  const dayCell = async (iso: string) => {
+    const cell = (await days()).find((day) => day.iso === iso)?.cell;
+    if (!cell) throw new Error(`the calendar drew no day for ${iso}`);
+    return cell;
+  };
+  /** The day the calendar acts on: its roving focus stop carries the tab stop, and a key press starts from it. */
+  const focusStop = async () => {
+    for (const cell of await dialog.getByRole("gridcell").all()) if ((await cell.getAttribute("tabindex")) === "0") return cell;
+    return undefined;
+  };
+  const focused = async () => {
+    const cell = await focusStop();
+    if (!cell) throw new Error("the calendar drew no focused day");
+    return cell;
+  };
+  const focusedIso = async () => {
+    const cell = await focusStop();
+    return cell === undefined ? null : (await cell.getAttribute("data-value")) ?? null;
+  };
+
+  // One day first: the calendar opens on the selected day's month, so today's usage is inside the range applied below.
+  await screen.getByRole("button", "Today").tap();
+  await expect.poll(async () => { const { from, to } = await shownRange(screen); return from.length > 0 && from === to; }).toBe(true);
+  const today = (await shownRange(screen)).from;
+  const month = today.slice(0, 7);
+  const middle = `${month}-15`;
+
+  await calendar.tap();
+  await expect(dialog).toBeVisible();
+  await expect.poll(async () => (await days()).some((day) => day.iso === middle)).toBe(true);
+
+  // The keyboard walks the calendar: a day at a time, a week at a time, to the ends of the week and a month at a time.
+  await (await dayCell(middle)).press("ArrowRight");
+  await expect.poll(focusedIso).toBe(addDays(middle, 1));
+  await (await dayCell(middle)).press("ArrowDown");
+  await expect.poll(focusedIso).toBe(addDays(middle, 7));
+  await (await dayCell(middle)).press("End");
+  await expect.poll(focusedIso).not.toBe(middle);
+  const weekEnd = (await focusedIso()) ?? "";
+  await (await focused()).press("Home");
+  const weekStart = (await focusedIso()) ?? "";
+  expect(Date.parse(weekEnd) - Date.parse(weekStart), "End and Home are the two ends of one week").toBe(6 * 86_400_000);
+  expect(weekStart <= middle && middle <= weekEnd, "the week they jumped to holds the day they started from").toBe(true);
+  await (await dayCell(middle)).press("PageDown");
+  await expect.poll(focusedIso).toBe(nextMonth(middle));
+  await (await focused()).press("PageUp");
+  await expect.poll(focusedIso).toBe(middle);
+
+  // A day for each end, one day apart: today and tomorrow, or today and yesterday when today is the month's last day.
+  const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate();
+  const start = Number(today.slice(8)) === lastDay ? addDays(today, -1) : today;
+  const end = addDays(start, 1);
+  await (await dayCell(start)).press("Enter");
+  // One end only: the calendar stays open and the field it filled shows that day.
+  await expect(dialog).toBeVisible();
+  await expect(screen.getByLabel("From")).toHaveValue(showsDay(start));
+  await (await focused()).press("ArrowRight");
+  await expect.poll(focusedIso).toBe(end);
+  await (await focused()).press("Enter");
+  await expect(dialog).toBeHidden();
+
+  // Both ends are set: each field shows its own day, the control reports exactly those ISO days and the calendar button
+  // names the range it would reopen on.
+  await expect(screen.getByLabel("From")).toHaveValue(showsDay(start));
+  await expect(screen.getByLabel("To")).toHaveValue(showsDay(end));
+  await expect.poll(() => shownRange(screen)).toEqual({ from: start, to: end });
+  await expect(range).toHaveAttribute("from", start);
+  await expect(range).toHaveAttribute("to", end);
+  await expect(calendar).toHaveAccessibleName(/^Choose dates, .+ to .+$/u);
+
+  await screen.getByRole("button", "Apply range").tap();
+  await expect(chart).toContainText(`${start} to ${end}`);
+  await expect.poll(() => shownRange(screen)).toEqual({ from: start, to: end });
+
+  // Escape closes it again and puts focus back on the button that opened it.
+  await calendar.tap();
+  await expect(dialog).toBeVisible();
+  await (await focused()).press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(calendar).toBeFocused();
+});
+
 test("Usage searches its sessions by title, id or model, sorts them and reads them again", { tags: ["PAGE-021"], platforms: ["web"] }, async ({ screen, hui }) => {
   const sessions = screen.getByTestId("usage-session-rows");
   const totals = screen.getByTestId("usage-totals");
   const filter = screen.getByLabel("Filter sessions");
   const clear = screen.getByRole("button", "Clear search");
-  const sort = screen.getByRole("button", /^Sort sessions:/u);
+  const sort = hui.picker(screen, { prefix: "Sort sessions:" });
   const sortBy = async (option: string) => {
     await sort.tap();
     await screen.getByTestId("picker-list", { visible: true }).getByText(option, { exact: true }).tap();

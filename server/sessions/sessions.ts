@@ -12,7 +12,10 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
 import { CONFIG_DIR } from "../paths.ts";
-import type { ProgressCard, SessionGoal, SessionGoalStatus, SessionStage, SessionStageSource } from "../api/sessions.ts";
+import type {
+  ProgressCard, SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus, SessionStage,
+  SessionStageSource,
+} from "../api/sessions.ts";
 import { parseProgressCard } from "./progress-card.ts";
 import { isSessionStage, isSessionStageSource } from "./session-stages.ts";
 
@@ -48,6 +51,8 @@ export type SessionRecord = {
   thinking?: string;
   /** Fast mode on, for the models that have one (`RuntimeModel.fast`). */
   fast?: boolean;
+  /** Autonomous mode on: the session leads its own task and reports each stop to its chief of staff. */
+  autonomous?: boolean;
   /** Durable crash-recovery marker. Set before HUI hands a new prompt to the
    * runtime and cleared only when that run settles or the operator stops it. */
   runStartedAt?: string;
@@ -57,6 +62,10 @@ export type SessionRecord = {
   /** Failed automatic restart admissions for the current interrupted run.
    * Cleared once a replacement backend turn starts or the run settles. */
   runRecoveryAttempts?: number;
+  /** When the last run ended on a failure HUI retries by itself. It outlives
+   * the gateway, so a run a shutdown or a slept Mac cut off is retried on the
+   * next start instead of waiting for the operator to continue each session. */
+  runFailedAt?: string;
   /** Pinned sessions sort to the top of their group. Persisted like the rest,
    * so a pin survives a gateway restart. */
   pinned?: boolean;
@@ -65,6 +74,10 @@ export type SessionRecord = {
   archived?: boolean;
   unread?: boolean;
   icon?: string;
+  /** A session created by a chief for one pull request: its prompt carries the PR-lead phase protocol. */
+  lead?: true;
+  /** Other sessions this session watches: they become visible to its sessions_list, sessions_history and sessions_send, so a heartbeat can read and continue them. Only HUI's session tools write this field. */
+  watches?: string[];
   /** Session that spawned this one through HUI's agent tools. Kept optional so
    * existing version-2 registries remain valid without a migration. */
   parentId?: string;
@@ -75,6 +88,14 @@ export type SessionRecord = {
    * `parentId`, so existing version-2 registries need no migration. The bot
    * registry decides: a record whose bot is gone is an ordinary session. */
   bot?: string;
+  /** The bot (bots.json id) that started this session with `create_session`.
+   * Optional and additive like `parentId`, so existing version-2 registries
+   * need no migration; a record whose bot is gone is an ordinary session. */
+  createdByBot?: string;
+  /** For a subagent under a bot's chat: the bot whose own skills its prompt
+   * loads (`botSkillsDoc`), so the staff pack reaches the workers that need it
+   * without loading into every session. */
+  botSkills?: string;
   /** Jira work items created for this session from HUI, oldest first. Only
    * the reference is stored; Jira facts are fetched and cached in memory. */
   jiraIssues?: { key: string; url: string }[];
@@ -125,7 +146,8 @@ export type SubagentRecord = {
   /** Absent on legacy tasks; pending until observed in the parent transcript. */
   completionDelivery?: "pending" | "delivered";
   /** Spawned with `collect: true`: the parent collects the result with `agents_wait`. A collected child waiting for
-   * a free slot is saved as `starting`; its queue is in memory, so a restart interrupts it like any active task. */
+   * a free slot is saved as `starting`; its queue is rebuilt at startup, in spawn order, for a runtime that continues
+   * its runs. */
   collect?: true;
 };
 
@@ -147,6 +169,31 @@ export type SessionGroupConfig = {
   /** Remote worker its sessions run on; absent runs them on this machine. */
   worker?: string;
 };
+
+/** A group's New session defaults as a request states them: an empty string
+ * clears a field, and an absent key leaves it as it was. */
+export type SessionGroupDefaults = {
+  cwd?: string;
+  workspaceMode?: "branch" | "worktree" | "";
+  baseRef?: string;
+  worker?: string;
+};
+
+/** The group with `defaults` applied; a cleared field is dropped rather than
+ * stored as an empty string, so the registry keeps no unset value. */
+function withGroupDefaults(group: SessionGroupConfig, defaults: SessionGroupDefaults): SessionGroupConfig {
+  const cwd = defaults.cwd === undefined ? group.cwd : defaults.cwd;
+  const workspaceMode = defaults.workspaceMode === undefined ? group.workspaceMode : defaults.workspaceMode || undefined;
+  const baseRef = defaults.baseRef === undefined ? group.baseRef : defaults.baseRef || undefined;
+  const worker = defaults.worker === undefined ? group.worker : defaults.worker || undefined;
+  return {
+    label: group.label,
+    ...(cwd ? { cwd } : {}),
+    ...(workspaceMode ? { workspaceMode } : {}),
+    ...(baseRef ? { baseRef } : {}),
+    ...(worker ? { worker } : {}),
+  };
+}
 
 type Registry = {
   version: number;
@@ -203,6 +250,62 @@ function toSubagent(raw: unknown): SubagentRecord | undefined {
 }
 
 const GOAL_STATUSES = new Set<SessionGoalStatus>(["active", "paused", "blocked", "complete"]);
+const GOAL_METRIC_DIRECTIONS = new Set<SessionGoalMetric["direction"]>(["lower", "higher"]);
+/** The decisions one attempt records, in the order a refused call names them back. */
+export const GOAL_ATTEMPT_DECISIONS = [
+  "baseline", "kept", "reverted", "discarded", "running",
+] as const satisfies readonly SessionGoalAttempt["decision"][];
+const GOAL_ATTEMPT_DECISION_SET = new Set<SessionGoalAttempt["decision"]>(GOAL_ATTEMPT_DECISIONS);
+
+/** The bounds a goal's metric and attempts are stored within. `recordGoalAttempt` refuses what a read would trim. */
+export const GOAL_ATTEMPT_LIMITS = {
+  hypothesis: 200, note: 200, commit: 40, metricLabel: 80, metricUnit: 8,
+} as const;
+
+/** Attempts a goal keeps: the baseline plus the newest 49. A goal's history never outgrows its payload. */
+export const MAX_GOAL_ATTEMPTS = 50;
+
+/**
+ * A goal's attempts bounded to what is stored: the baseline survives, and the newest attempts fill the rest of the
+ * window in recorded order. Appends and hand-edited files both come through here, so neither can outgrow the bound.
+ */
+export function capGoalAttempts(attempts: readonly SessionGoalAttempt[]): SessionGoalAttempt[] {
+  if (attempts.length <= MAX_GOAL_ATTEMPTS) return [...attempts];
+  const baseline = attempts.find((attempt) => attempt.decision === "baseline");
+  const rest = attempts.filter((attempt) => attempt !== baseline);
+  const room = MAX_GOAL_ATTEMPTS - (baseline ? 1 : 0);
+  return [...(baseline ? [baseline] : []), ...rest.slice(-room)];
+}
+
+/** What a goal's attempts measure; a metric without a label and a direction reads as none, and takes attempts with it. */
+function storedGoalMetric(raw: unknown): SessionGoalMetric | undefined {
+  if (!isRecord(raw)) return undefined;
+  const label = str(raw["label"]).trim().slice(0, GOAL_ATTEMPT_LIMITS.metricLabel);
+  const direction = str(raw["direction"]) as SessionGoalMetric["direction"];
+  if (!label || !GOAL_METRIC_DIRECTIONS.has(direction)) return undefined;
+  const unit = str(raw["unit"]).trim().slice(0, GOAL_ATTEMPT_LIMITS.metricUnit);
+  return { label, direction, ...(unit ? { unit } : {}) };
+}
+
+/** One stored attempt; a malformed one is dropped on its own, without the goal or its other attempts. */
+function storedGoalAttempt(raw: unknown): SessionGoalAttempt | undefined {
+  if (!isRecord(raw)) return undefined;
+  const n = raw["n"];
+  const hypothesis = str(raw["hypothesis"]).trim().slice(0, GOAL_ATTEMPT_LIMITS.hypothesis);
+  const decision = str(raw["decision"]) as SessionGoalAttempt["decision"];
+  const at = str(raw["at"]);
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || !hypothesis || !at
+    || !GOAL_ATTEMPT_DECISION_SET.has(decision)) return undefined;
+  const value = typeof raw["value"] === "number" && Number.isFinite(raw["value"]) ? raw["value"] : undefined;
+  const note = str(raw["note"]).trim().slice(0, GOAL_ATTEMPT_LIMITS.note);
+  const commit = str(raw["commit"]).trim().slice(0, GOAL_ATTEMPT_LIMITS.commit);
+  return {
+    n, hypothesis, decision, at,
+    ...(value !== undefined ? { value } : {}),
+    ...(note ? { note } : {}),
+    ...(commit ? { commit } : {}),
+  };
+}
 
 /** A stored goal the operator or the agent wrote; anything malformed reads as no goal. */
 function storedGoal(raw: unknown): SessionGoal | undefined {
@@ -215,7 +318,20 @@ function storedGoal(raw: unknown): SessionGoal | undefined {
   const note = str(raw["note"]).trim().slice(0, 2_000);
   const continuations = typeof raw["continuations"] === "number" && Number.isInteger(raw["continuations"])
     && raw["continuations"] >= 0 ? raw["continuations"] : 0;
-  return { objective, status, createdAt, updatedAt, continuations, ...(note ? { note } : {}) };
+  const metric = storedGoalMetric(raw["metric"]);
+  // An attempt without a metric measures nothing: the metric defines the value, so both stand or fall together. And a
+  // metric without a settled baseline measures nothing either: the log refuses a second baseline and every settled run
+  // before one, so keeping the pair would refuse every later call for good. The goal itself always survives.
+  const attempts = metric && Array.isArray(raw["attempts"])
+    ? capGoalAttempts(raw["attempts"].flatMap((each) => storedGoalAttempt(each) ?? []))
+    : [];
+  const measured = attempts.some((attempt) => attempt.decision === "baseline" && Number.isFinite(attempt.value));
+  return {
+    objective, status, createdAt, updatedAt, continuations,
+    ...(note ? { note } : {}),
+    ...(metric && measured ? { metric } : {}),
+    ...(measured ? { attempts } : {}),
+  };
 }
 
 /** Every field is checked, because the file is hand-editable and predates any
@@ -240,8 +356,11 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     && raw["runRecoveryAttempts"] >= 0
       ? raw["runRecoveryAttempts"]
       : undefined;
+  const runFailedAt = str(raw["runFailedAt"]).trim();
   const parentId = str(raw["parentId"]).trim();
   const bot = str(raw["bot"]).trim();
+  const createdByBot = str(raw["createdByBot"]).trim();
+  const botSkills = str(raw["botSkills"]).trim();
   const subagent = raw["subagent"] === undefined ? undefined : toSubagent(raw["subagent"]);
   if (raw["subagent"] !== undefined && !subagent) return undefined;
   const jiraIssues = Array.isArray(raw["jiraIssues"])
@@ -254,6 +373,10 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     : [];
   const source = str(raw["source"]);
   const icon = str(raw["icon"]).trim();
+  const lead = raw["lead"] === true;
+  const watches = Array.isArray(raw["watches"])
+    ? raw["watches"].filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 200).slice(0, 50)
+    : [];
   const stage = isSessionStage(raw["stage"]) ? raw["stage"] : undefined;
   const stageSource = stage && isSessionStageSource(raw["stageSource"]) ? raw["stageSource"] : undefined;
   const stagePullRequests = Array.isArray(raw["stagePullRequests"])
@@ -273,17 +396,23 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     ...(model ? { model } : {}),
     ...(thinking ? { thinking } : {}),
     ...(raw["fast"] === true ? { fast: true } : {}),
+    ...(raw["autonomous"] === true ? { autonomous: true } : {}),
     ...(runStartedAt ? { runStartedAt } : {}),
     ...(runPrompt ? { runPrompt } : {}),
     ...(runRecoveryAttempts !== undefined ? { runRecoveryAttempts } : {}),
+    ...(runFailedAt ? { runFailedAt } : {}),
     ...(raw["pinned"] === true ? { pinned: true } : {}),
     ...(raw["archived"] === true ? { archived: true } : {}),
     ...(raw["unread"] === true ? { unread: true } : {}),
     ...(icon ? { icon } : {}),
+    ...(lead ? { lead: true } : {}),
+    ...(watches.length ? { watches } : {}),
     ...(parentId ? { parentId } : {}),
     ...(progress ? { progress } : {}),
     ...(subagent ? { subagent } : {}),
     ...(bot ? { bot } : {}),
+    ...(createdByBot ? { createdByBot } : {}),
+    ...(botSkills ? { botSkills } : {}),
     ...(jiraIssues.length ? { jiraIssues } : {}),
     ...(stage ? { stage, stageSource: stageSource ?? "agent" } : {}),
     ...(stagePullRequests.length ? { stagePullRequests } : {}),
@@ -454,6 +583,10 @@ export async function writeRegistry(sessions: readonly SessionRecord[]): Promise
  */
 let registryMutation = Promise.resolve();
 
+/** Registry writes enqueued in this process. A settle compares it across its wait:
+ * a write that joined the queue while it waited has to be waited for too. */
+let registryEnqueues = 0;
+
 export function updateRegistry(
   mutate: (sessions: readonly SessionRecord[]) => readonly SessionRecord[],
 ): Promise<SessionRecord[]> {
@@ -472,7 +605,27 @@ export function updateRegistry(
     () => undefined,
     () => undefined,
   );
+  registryEnqueues += 1;
   return operation;
+}
+
+/**
+ * Resolves once no registry write is in flight and none is waiting behind
+ * another. Callers of the queue above are fire-and-forget: a settle
+ * continuation writes the unread flag and a compaction writes activity without
+ * anyone awaiting them. Shutdown has to be able to say that no write it started
+ * is still in flight — a development server restart, and a test removing the
+ * state directory, both act the moment it returns — so this waits for the
+ * queue, and waits again whenever a write joined while it waited. The queue
+ * swallows failures, so this never rejects.
+ */
+export async function settleRegistryWrites(): Promise<void> {
+  let enqueued = registryEnqueues;
+  for (;;) {
+    await registryMutation;
+    if (registryEnqueues === enqueued) return;
+    enqueued = registryEnqueues;
+  }
 }
 
 function updateRegistryState(
@@ -493,16 +646,22 @@ function updateRegistryState(
     () => undefined,
     () => undefined,
   );
+  registryEnqueues += 1;
   return operation;
 }
 
-export async function createSessionGroup(label: string): Promise<SessionGroupConfig> {
+/** Creates the group together with its New session defaults in one registry
+ * write: a refused name or default leaves no half-configured group behind. */
+export async function createSessionGroup(
+  label: string,
+  defaults: SessionGroupDefaults = {},
+): Promise<SessionGroupConfig> {
   let created: SessionGroupConfig | undefined;
   await updateRegistryState((registry) => {
     if (registry.groups.some((group) => group.label === label)) {
       throw new Error(`A group named "${label}" already exists.`);
     }
-    created = { label };
+    created = withGroupDefaults({ label }, defaults);
     return { ...registry, groups: [...registry.groups, created] };
   });
   if (!created) throw new Error("The group was not created.");
@@ -511,7 +670,7 @@ export async function createSessionGroup(label: string): Promise<SessionGroupCon
 
 export async function updateSessionGroup(
   label: string,
-  patch: { label?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string },
+  patch: SessionGroupDefaults & { label?: string },
 ): Promise<SessionGroupConfig> {
   let updated: SessionGroupConfig | undefined;
   await updateRegistryState((registry) => {
@@ -524,14 +683,7 @@ export async function updateSessionGroup(
     ) {
       throw new Error(`A group named "${nextLabel}" already exists.`);
     }
-    updated = {
-      ...current,
-      label: nextLabel,
-      ...(patch.workspaceMode !== undefined ? { workspaceMode: patch.workspaceMode || undefined } : {}),
-      ...(patch.baseRef !== undefined ? { baseRef: patch.baseRef || undefined } : {}),
-      ...(patch.worker !== undefined ? { worker: patch.worker || undefined } : {}),
-      ...(patch.cwd !== undefined ? (patch.cwd ? { cwd: patch.cwd } : { cwd: undefined }) : {}),
-    };
+    updated = { ...withGroupDefaults(current, patch), label: nextLabel };
     return {
       ...registry,
       groups: registry.groups.map((group) => (group.label === label ? updated! : group)),

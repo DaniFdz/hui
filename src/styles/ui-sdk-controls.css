@@ -1,0 +1,1072 @@
+/* HUI's own styling for the UI SDK parts HUI draws (src/components/ui-sdk/), loaded beside the other static sheets.
+ *
+ * The library's stylesheet is never imported: `@ui-sdk/core/web.css` would bring a second design system, so every part
+ * HUI draws starts from the browser's default boxes and is reset here to HUI's own tokens. A trigger wraps a native
+ * button and would otherwise paint the browser's grey button; the calendar's days are table cells with no box at all;
+ * a phone zooms into any field whose text is under 16px; a slider's parts carry their positions but no size at all. The
+ * pinned `.usage-date-input` rules still draw the fields themselves (src/styles/openclaw-reference/usage.css), and a
+ * page's own layout and paint stay in that page's stylesheet (src/styles/usage.css, src/styles/openclaw-chat.css).
+ *
+ * The library keeps its own minimum in a cascade layer, which HUI's unlayered rules here always win.
+ */
+
+/* The trigger's button: HUI's control, not the browser's. The library creates it inside the empty trigger, with its
+ * calendar glyph, so the size is fixed here rather than stretched: it is one control after the range's two fields. */
+hui-date-range ui-date-picker-trigger > button,
+hui-date-range ui-calendar-previous > button,
+hui-date-range ui-calendar-next > button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--muted);
+  font: inherit;
+  cursor: var(--cursor-action);
+  transition:
+    border-color 0.18s var(--ease-out),
+    background 0.18s var(--ease-out),
+    color 0.18s var(--ease-out);
+}
+
+hui-date-range ui-date-picker-trigger > button:hover,
+hui-date-range ui-calendar-previous > button:hover,
+hui-date-range ui-calendar-next > button:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+hui-date-range ui-date-picker-trigger > button > svg,
+hui-date-range ui-calendar-previous > button > svg,
+hui-date-range ui-calendar-next > button > svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The calendar the trigger opens: the library draws its grid and HUI gives the popup HUI's box, because the library's
+ * stylesheet is not loaded. */
+hui-date-range ui-date-picker-content {
+  z-index: 60;
+  min-width: 268px;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+/* The header the library renders: Previous, the month, Next. */
+hui-date-range ui-date-picker-content > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+hui-date-range ui-calendar-heading {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 620;
+}
+
+/* A grid, not the table the library's own layer lays out: seven equal columns of touchable cells. */
+hui-date-range ui-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: var(--space-2);
+}
+
+hui-date-range :is(ui-calendar-weekdays, ui-calendar-weeks, ui-calendar-weekdays > div, ui-calendar-week) {
+  display: contents;
+}
+
+hui-date-range ui-calendar-weekday {
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: var(--control-ui-text-xs);
+  text-align: center;
+}
+
+hui-date-range ui-calendar-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  cursor: var(--cursor-action);
+}
+
+hui-date-range ui-calendar-day:hover {
+  background: var(--bg-hover);
+}
+
+hui-date-range ui-calendar-day[data-outside] {
+  color: var(--muted);
+  opacity: 0.5;
+}
+
+hui-date-range ui-calendar-day[data-today] {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+hui-date-range ui-calendar-day[data-range-middle] {
+  border-radius: 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+hui-date-range ui-calendar-day:is([data-range-start], [data-range-end]) {
+  background: var(--accent-subtle);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--text-strong);
+  font-weight: 620;
+}
+
+hui-date-range ui-calendar-day[data-unavailable] {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+hui-date-range ui-calendar-day[data-disabled] {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.45;
+}
+
+/* HUI's focus ring, on every box the library wraps: the global rule in base.css would otherwise leave the ring on a box
+ * this stylesheet replaced. */
+hui-date-range ui-date-picker-trigger > button:focus-visible,
+hui-date-range ui-calendar-previous > button:focus-visible,
+hui-date-range ui-calendar-next > button:focus-visible,
+hui-date-range ui-calendar-day:focus-visible,
+hui-date-range .usage-date-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/* A phone: iOS zooms into a field whose text is smaller than 16px, and a finger needs a 44px target — the fields, the
+ * calendar button and the calendar's own controls. */
+@media (hover: none) and (pointer: coarse) {
+  hui-date-range .usage-date-input {
+    font-size: 16px;
+  }
+
+  hui-date-range ui-date-picker-trigger > button,
+  hui-date-range ui-calendar-previous > button,
+  hui-date-range ui-calendar-next > button,
+  hui-date-range ui-calendar-day {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* A slider: the library places the track and the thumb along it but gives neither a size, so both are HUI's. The control
+ * is the hit area and the box every page is laid out around; the native range below the SDK's floor takes the same box,
+ * so a control that upgrades never moves the page. */
+hui-slider {
+  display: block;
+  min-width: 0;
+}
+
+hui-slider ui-slider-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  cursor: var(--cursor-action);
+}
+
+hui-slider ui-slider-track {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+hui-slider ui-slider-thumb {
+  cursor: var(--cursor-action);
+  touch-action: none;
+}
+
+hui-slider > input[type="range"] {
+  box-sizing: border-box;
+  width: 100%;
+  height: 20px;
+  min-width: 0;
+  margin: 0;
+  cursor: var(--cursor-action);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  /* A finger needs a 44px target. The track stays where the page put it and the box around it grows, so the control
+   * reads the same before and after it upgrades. */
+  hui-slider ui-slider-control {
+    min-height: 44px;
+  }
+
+  hui-slider > input[type="range"] {
+    height: 44px;
+  }
+}
+
+/* A switch (`components/ui-sdk/switch.ts`): one 1.25em track, one thumb, and the host as the hit area. The library's root
+ * stands where HUI's own track does, so a control that upgrades never moves its row. Both paths keep their state on the
+ * host — `data-checked` and `data-disabled`, written by the wrapper either way — so one set of rules below paints them. An
+ * unchecked track is the page's own colour inside a `--muted` outline with a `--muted` thumb, so its edge and its thumb
+ * stay above 3:1 against the card in both themes; a checked one is the accent track with a `--bg-elevated` thumb. */
+hui-switch {
+  display: inline-flex;
+  position: relative;
+  flex: none;
+  justify-content: center;
+}
+
+hui-switch :is(.hui-switch__track, ui-switch) {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 2.1875em;
+  height: 1.25em;
+  border: 1px solid var(--muted);
+  border-radius: 999px;
+  background: var(--bg);
+  transition:
+    background-color 0.18s var(--ease-out),
+    border-color 0.18s var(--ease-out);
+}
+
+hui-switch[data-checked] :is(.hui-switch__track, ui-switch) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+hui-switch :is(.hui-switch__thumb, ui-switch-thumb) {
+  width: 0.75em;
+  height: 0.75em;
+  border-radius: 50%;
+  background: var(--muted);
+  translate: calc((2.1875em - 1.25em) / -2);
+  transition:
+    background-color 0.18s var(--ease-out),
+    translate 0.18s var(--ease-out);
+}
+
+hui-switch[data-checked] :is(.hui-switch__thumb, ui-switch-thumb) {
+  background: var(--bg-elevated);
+  translate: calc((2.1875em - 1.25em) / 2);
+}
+
+/* HUI's own box: the native checkbox is the interactive element and covers the whole host, so a press anywhere in the
+ * box toggles and the track beside it is only the drawing. */
+hui-switch > .hui-switch__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+/* HUI's focus ring on the track it draws: the native input is transparent over it, and the library's root is the box its
+ * own sheet would ring. */
+hui-switch > .hui-switch__input:focus-visible + .hui-switch__track,
+hui-switch ui-switch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+hui-switch[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* A row whose switch is disabled says so with its own cursor too: the whole row is the label, so the whole row is where
+ * the operator reads that it cannot press it. */
+.settings-row--toggle:has(hui-switch[disabled]) {
+  cursor: not-allowed;
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  /* A finger needs a 44px target. The host takes the box wherever a sheet sizes one (styles/openclaw-workspaces.css for
+   * Settings) and centres the track in it; the native input fills whatever box the host has, and the library's root — the
+   * track itself — carries the same 44px around its 1.25em draw: 13px above and below, 6.5 either side, which is exactly
+   * the host's box once the track is centred. The track never grows: only the target does. */
+  hui-switch ui-switch {
+    position: relative;
+  }
+
+  hui-switch ui-switch::before {
+    position: absolute;
+    inset: -13px -6.5px;
+    content: "";
+  }
+}
+
+/* A date or a time: HUI's native field below the SDK's floor, the library's segments above it, inside the caller's
+ * `.settings-input`. The host is the control the page laid out — its border, its height, its focus ring — and the field
+ * inside it fills that box without a second border, background or padding of its own. */
+hui-date-field.settings-input,
+hui-time-field.settings-input {
+  display: inline-flex;
+  align-items: center;
+  height: var(--settings-control-height);
+  box-sizing: border-box;
+  padding-block: 0;
+}
+
+hui-date-field.settings-input > input,
+hui-date-field.settings-input > ui-date-input,
+hui-time-field.settings-input > input,
+hui-time-field.settings-input > ui-time-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+  box-sizing: border-box;
+}
+
+/* The segments flow along the box the page drew, centred in it: the library places them, it does not size them. */
+hui-date-field.settings-input > ui-date-input,
+hui-time-field.settings-input > ui-time-input {
+  display: flex;
+  align-items: center;
+}
+
+/* A segment binds a native text input. Without the library's stylesheet it would paint as one, so the box is HUI's and
+ * the text is the host's font: the digits are the control, not a row of fields inside it. */
+hui-date-field ui-date-input > ui-date-input-segment > input,
+hui-time-field ui-time-input > ui-time-input-segment > input {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  outline: none;
+}
+
+/* The segment the operator is editing: the reset above drops the browser's outline, and the field is one control, so the
+ * segment itself is what says where the caret is. The host's ring below still marks the whole box. */
+hui-date-field ui-date-input > ui-date-input-segment > input:focus,
+hui-time-field ui-time-input > ui-time-input-segment > input:focus {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-radius: 4px;
+}
+
+/* A forced-colors theme paints that tint away, so the segment keeps its cue in the system's own text colour. */
+@media (forced-colors: active) {
+  hui-date-field ui-date-input > ui-date-input-segment > input:focus,
+  hui-time-field ui-time-input > ui-time-input-segment > input:focus {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+}
+
+/* HUI's focus ring, on the box the page drew: the pinned `.settings-input:focus-visible` rule, keyed on the host. */
+hui-date-field.settings-input:focus-within,
+hui-time-field.settings-input:focus-within {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border) 45%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* Time inputs hold HH:MM, and the shared 340px text width would stretch a row's field into a bar. The pinned rule is
+ * keyed on `input[type="time"]`, so the host that replaced it needs the same one. */
+.settings-row:not(.settings-row--stacked) .settings-row__control > hui-time-field.settings-input {
+  width: auto;
+}
+
+/* A phone: the pinned <=640px block stretches every control it lists, and its `:is()` carries the
+ * `:not([type="number"], [type="time"])` a native time input is excluded by. The host has no `type`, so it would take the
+ * full row and read as a bar. `:not([type])` — true of every host here — matches that block's specificity, and this sheet
+ * loads last, so the time field keeps its own width. */
+@media (max-width: 640px) {
+  .settings-row:not(.settings-row--stacked) .settings-row__control > hui-time-field.settings-input:not([type]) {
+    width: auto;
+  }
+}
+
+/* A phone: iOS zooms into a field whose text is smaller than 16px, and a finger needs a 44px target. */
+@media (hover: none) and (pointer: coarse) {
+  hui-date-field.settings-input,
+  hui-time-field.settings-input {
+    height: max(var(--settings-control-height), 44px);
+  }
+
+  hui-date-field.settings-input > input,
+  hui-time-field.settings-input > input {
+    font-size: max(16px, var(--control-ui-input-text-size, 1em));
+  }
+}
+
+/* The custom accent swatch: the host takes no box of its own, so the trigger fills the round swatch the page drew and the
+ * panel hangs off it. The trigger is the swatch's own `.settings-accent-swatch__input`, which the pinned sheet already
+ * positions and keeps invisible, so the focus ring on `.settings-accent-swatch--custom` still surrounds it. */
+hui-color-field {
+  display: contents;
+}
+
+hui-color-field .settings-accent-swatch__input {
+  cursor: var(--cursor-action);
+}
+
+/* The panel the trigger opens: HUI's box around the library's picker, which is drawn with neither. It floats over the
+ * page, so it carries the elevation a dialog needs. */
+hui-color-field .hui-color-field__panel {
+  display: grid;
+  gap: 10px;
+  width: 280px;
+  max-width: calc(100vw - 24px);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  box-sizing: border-box;
+}
+
+hui-color-field ui-color-picker {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The area: the library hands the two-channel surface as `--color-area-background`, and every size is HUI's. */
+hui-color-field ui-color-picker-area {
+  position: relative;
+  height: 120px;
+  border-radius: var(--radius-md);
+  background: var(--color-area-background);
+  cursor: var(--cursor-action);
+  touch-action: none;
+}
+
+/* Both thumbs are placed inline by the library, in percent: HUI gives them a size and centres them on that point. */
+hui-color-field ui-color-picker-area-thumb,
+hui-color-field ui-color-picker-slider-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px color-mix(in srgb, #000 45%, transparent);
+  cursor: var(--cursor-action);
+  touch-action: none;
+  translate: -50% -50%;
+}
+
+/* The track: the library hands the channel as `--color-slider-background` on the slider, which is also the hit area. */
+hui-color-field ui-color-picker-slider {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  cursor: var(--cursor-action);
+  touch-action: none;
+}
+
+hui-color-field ui-color-picker-slider::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--color-slider-background);
+  pointer-events: none;
+}
+
+hui-color-field ui-color-picker-slider-thumb {
+  position: absolute;
+  top: 50%;
+}
+
+/* The hex field: HUI's own input, labelled by HUI, in the library's slot. */
+hui-color-field ui-color-picker-input > input {
+  height: var(--settings-control-height);
+  box-sizing: border-box;
+}
+
+hui-color-field ui-color-picker-area-thumb:focus-visible,
+hui-color-field ui-color-picker-slider-thumb:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  /* A finger needs a 44px target. The track keeps its 12px band and the box around it grows, so the panel does not. */
+  hui-color-field ui-color-picker-slider {
+    height: 44px;
+  }
+
+  hui-color-field ui-color-picker-slider::before {
+    inset-block: calc(50% - 6px);
+  }
+}
+
+/* The menu seam (src/components/ui-sdk/menu.ts), above the overlay floor: the library renders the panel in the top layer
+ * and HUI styles it, because the library's stylesheet is not loaded. Below the floor the seam draws the Web Awesome
+ * markup the pinned reference stylesheet has always drawn, with the host's class mirrored onto the dropdown and its items,
+ * so those rules stay in force; above it the class reaches elements those rules never select, and this block is the
+ * mapping back. Every rule is scoped to the seam's own parts, so the Web Awesome path is drawn exactly as it was. */
+hui-menu,
+hui-menu-item {
+  /* The seam and one row of it: the panel is the only box the page lays out. */
+  display: contents;
+}
+
+/* A row draws in the panel, never beside it: the seam moves a view's children into the panel the moment it connects, and
+ * this holds anything it has not moved yet — a menu that is drawn before the element's first read, or a page where the
+ * module never ran — out of the page instead of letting a menu's rows read as loose text in a session row. A child inside
+ * the panel is not a direct child of either element, so the panel keeps every row visible. */
+hui-menu > :not([slot="trigger"]):not(wa-dropdown):not(ui-menu),
+hui-menu-item > * {
+  display: none;
+}
+
+/* `.app-shell wa-dropdown.session-menu { pointer-events: auto }`: a row's actions sit in an aside that takes no pointer
+ * until the row is hovered, and the dropdown host took one back for its panel. A popover in the top layer still inherits
+ * this from the elements it came from, so above the floor the seam's own host is what has to take one back. */
+hui-menu.session-menu {
+  pointer-events: auto;
+}
+
+/* The panel: `openclaw-reference/session-menu.css`'s `wa-dropdown.session-menu::part(menu)` box — padding, border,
+ * radius, paint and shadow from HUI's tokens — around the Web Awesome defaults that rule leaves alone: a column that hugs
+ * its content, no popover's centred margin, rows that take no selection, and the room the positioning measured. Web
+ * Awesome publishes that room as `--auto-size-available-width`/`-height` on a part HUI cannot reach, and the library
+ * publishes the same two as `--available-width`/`-height` on this element. */
+hui-menu ui-menu-content {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  margin: 0;
+  padding: var(--menu-padding);
+  overflow: auto;
+  border: 1px solid var(--overlay-border);
+  border-radius: var(--menu-radius);
+  background: var(--bg-elevated);
+  box-shadow: var(--overlay-shadow);
+  color: var(--wa-color-text-normal);
+  text-align: start;
+  user-select: none;
+  /* The seam moves a panel the library placed past an edge back inside (menu.ts, submenuShift), so a panel is not
+   * squeezed into the few pixels its chosen side had left. A viewport cap keeps one row from running off a phone. */
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+}
+
+/* `.app-shell wa-dropdown.session-menu::part(menu)`'s width. Web Awesome's own `max-width !important` beat the second
+ * half of that rule there too, so the room above is the ceiling on both paths. The library's content sits inside its
+ * `ui-menu`, never directly in the seam's host, so a rule for it is a descendant's. */
+hui-menu.session-menu ui-menu-content {
+  min-width: 224px;
+}
+
+/* A row: the Web Awesome item's own box — 0.5em by 1em of padding, a small radius, the condensed line height and the
+ * transition on its paint — before the reference's `.session-menu__item` rules override what it draws. Its class reaches
+ * this element, its type selector does not, so what the type selector alone carried is repeated here. The row that opens a
+ * submenu is a `ui-menu-sub-trigger`, not an item, and takes the same box so both paths draw one row. */
+hui-menu ui-menu-item,
+hui-menu ui-menu-sub-trigger {
+  box-sizing: border-box;
+  display: flex;
+  position: relative;
+  align-items: center;
+  isolation: isolate;
+  padding: 0.5em 1em;
+  border-radius: var(--wa-border-radius-s);
+  line-height: var(--wa-line-height-condensed);
+  color: var(--wa-color-text-normal);
+  cursor: var(--cursor-action);
+  transition:
+    var(--wa-transition-fast) background-color var(--wa-transition-easing),
+    var(--wa-transition-fast) color var(--wa-transition-easing);
+}
+
+/* `wa-dropdown-item.session-menu__item`: Web Awesome's shadow row adds a 0.75em inline-end margin to the icon it is given,
+ * which the reference turns into the icon's own rail by dropping the row's gap. The library keeps the glyph beside the
+ * label, so the rail is the rule below and the details rail keeps its 2em. */
+hui-menu ui-menu-item.session-menu__item,
+hui-menu ui-menu-item.sidebar-session-sort-menu__item,
+hui-menu ui-menu-sub-trigger.session-menu__item,
+hui-menu ui-menu-sub-trigger.sidebar-session-sort-menu__item {
+  gap: 0;
+}
+
+/* `wa-dropdown-item.session-menu__item::part(icon)`: the glyph sits in a flex column of its own, never on the text
+ * baseline. Web Awesome narrows it to the smaller font; a 14px HUI icon is narrower than that rail, so the rail is the
+ * margin and nothing else. */
+hui-menu ui-menu-item > [slot="icon"],
+hui-menu ui-menu-sub-trigger > [slot="icon"] {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  margin-inline-end: 0.75em;
+}
+
+/* `wa-dropdown-item::part(details) ::slotted(*)`: a shortcut or a checkmark starts 2em clear of the label it explains. */
+hui-menu ui-menu-item > [slot="details"],
+hui-menu ui-menu-sub-trigger > [slot="details"] {
+  margin-inline-start: 2em;
+}
+
+/* A submenu's own choice mark sat 1.5em clear of its label in Web Awesome's panel, not the 2em of a root row's details
+ * rail: the panel measured 92px with one group and grew 12px wider with the shared rail. */
+hui-menu ui-menu-sub-content ui-menu-item > [data-hui-menu-check] {
+  margin-inline-start: 1.5em;
+}
+
+/* The row the menu points at — the library's own hover and keyboard highlight — in the fill the reference gives an open,
+ * hovered or focused row, and Web Awesome's two disabled cues (`web-awesome.css` routes the cursor through the policy). */
+hui-menu ui-menu-item[data-highlighted],
+hui-menu ui-menu-sub-trigger[data-highlighted] {
+  background: var(--bg-hover);
+}
+
+hui-menu ui-menu-item[data-disabled],
+hui-menu ui-menu-sub-trigger[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The chevron a row that opens a submenu carries. Web Awesome draws one in its own shadow row, and the reference sets it 10px
+ * in from the row's end in the muted ink (`::part(submenu-icon)`, `openclaw-reference/session-menu.css`); the library draws
+ * that marker from a stylesheet HUI does not load, so the same glyph is drawn here, in the same place. */
+hui-menu ui-menu-sub-trigger::after {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  background: currentColor;
+  color: var(--muted);
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18l6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18l6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* The submenu panel: `base.css` paints Web Awesome's `wa-dropdown-item::part(submenu)` over its own defaults, and the
+ * library draws the same panel as `ui-menu-sub-content` in the top layer. HUI repeats the box Web Awesome's shadow sheet
+ * gave it — the 0.25em inset of `#submenu`, its radius and its paint-into-a-column — because neither sheet is loaded. */
+hui-menu ui-menu-sub-content {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  margin: 0;
+  padding: 0.25em;
+  border: var(--wa-border-style) var(--wa-border-width-s) var(--overlay-border);
+  border-radius: var(--wa-border-radius-m);
+  background: var(--popover);
+  box-shadow: var(--overlay-shadow);
+  color: var(--wa-color-text-normal);
+  text-align: start;
+  user-select: none;
+  max-width: var(--available-width);
+  max-height: var(--available-height);
+  overflow: auto;
+}
+
+/* A phone: `openclaw-shell.css` sizes the session menu for a finger on the dropdown the seam no longer draws, so the
+ * variables it sets on that host are set where the library reads them — and the item's radius with them, because that
+ * calc() is resolved where `--menu-padding` is declared. The reference's separator spacing still matches: its `.session-menu`
+ * ancestor is the seam's host. */
+@media (max-width: 768px) {
+  hui-menu.session-menu ui-menu-content {
+    --menu-item-height: 40px;
+    --menu-padding: 3px;
+    --menu-item-radius: calc(var(--menu-radius) - var(--menu-padding));
+  }
+}
+
+/* A suggestion's two start menus: `openclaw-chat.css` sizes them on the element names it knew, because their 12px actions
+ * would read oversized beside a 13px row. Same rules, scoped to the library's panel and row. */
+hui-menu.task-suggestion__start-menu ui-menu-content {
+  --menu-item-height: 26px;
+}
+
+hui-menu.task-suggestion__start-menu ui-menu-item.session-menu__item {
+  font-size: 12px;
+  padding: 0 7px;
+}
+
+@media (max-width: 768px) {
+  hui-menu.task-suggestion__start-menu ui-menu-content {
+    --menu-item-height: 36px;
+  }
+}
+
+/* Where the engine can draw a superellipse, `base.css` gives every Web Awesome panel the shared radius: the library's
+ * content takes the same one, and the seam's host — which carries the reference's `.session-menu` radius — has no box for
+ * the corner shape to round. */
+@supports (corner-shape: superellipse(1.5)) {
+  hui-menu ui-menu-content {
+    border-radius: calc(10px * var(--openclaw-corner-radius-scale));
+    corner-shape: superellipse(1.5);
+  }
+}
+
+/* The library caps a popup at the room left on the side it chose. A submenu has no side with room on a phone — the parent
+ * panel takes the width — and the seam moves the placed panel back inside the viewport itself (menu.ts, `submenuShift`).
+ * The cap has to go for that to reveal anything: a 103px box cannot show the 224px icon grid however far it moves. */
+hui-menu ui-menu-sub-content {
+  max-width: none;
+}
+
+/* ---- <hui-select-picker>: the library's select inside HUI's existing picker box --------------------------------
+ *
+ * The picker keeps every class the pinned reference sheet draws (styles/openclaw-reference/select-picker.css), on the
+ * parts the library renders: `.picker-select__trigger` is its button, `.picker-select__menu` its content, and
+ * `.picker-select__option` each item. Only the library's own state names differ, and they are mapped here.
+ */
+
+/* The library sizes the panel to its content and exposes the trigger's width as `--anchor-width`; the picker used to
+ * sync its popup to the trigger, so the panel must never be narrower than the button it hangs from. */
+hui-select-picker ui-select-content {
+  min-width: var(--anchor-width, 0px);
+}
+
+/* The library moves the empty part's text out while rows match instead of hiding the part, so the part remains in the
+ * flow with nothing to say. Show it only when the library marks it empty. */
+hui-select-picker ui-select-empty:not([data-empty]) {
+  display: none;
+}
+
+/* The row the keys or the pointer are on is `data-highlighted`; the pinned sheet keys that ink off the old
+ * `data-active`, so the same ring is drawn here. Selection stays `aria-selected`, which the sheet already draws. */
+hui-select-picker ui-select-item[data-highlighted] {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  hui-select-picker ui-select-item[data-highlighted] {
+    outline: 2px solid SelectedItem;
+  }
+}
+
+
+/* The tab strips (`components/ui-sdk/tabs.ts`): the library's root and list are not boxes of their own, so a surface's
+ * strip class still lays out its tabs, and each tab's own box class (`hui-pane-tab`, `work-pane__tab`) still paints the
+ * same box on either path. A panel is a box, and a surface's own view class keeps the size it gives it. */
+ui-tabs,
+ui-tabs-list {
+  display: contents;
+}
+
+ui-tabs-tab {
+  display: contents;
+}
+
+ui-tabs-panel {
+  display: block;
+}
+
+/* The tab's select control is a real button on both paths (the library's tab is a button), so it is reset to the tab's
+ * own look here rather than in the pinned surface sheets; the Work pane's `work-pane__tab-select` already says this. */
+.hui-pane-tab__select {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* The sidebar session tree (`components/ui-sdk/tree.ts`): the marker, the library's root and its groups add no box, so
+ * the list's padding and every row's own box are the same before and after the elements upgrade. The item's label is a
+ * wrapper around the row link, and the row's own controls sit in a wrapper the tree must not read as a press on the row. */
+hui-tree-view,
+ui-tree-group {
+  display: contents;
+}
+
+ui-tree {
+  display: block;
+}
+
+ui-tree-item-label,
+[data-hui-tree-actions] {
+  display: contents;
+}
+
+/* The roving tab stop is the item; its focus ring is the row's own, drawn by the row box. */
+ui-tree-item {
+  display: block;
+  outline: none;
+}
+
+ui-tree-item:focus-visible > .session-row-wrap {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+ui-tree:focus-visible {
+  outline: none;
+
+}
+
+/*
+ * The split divider (`components/ui-sdk/resizable.ts`): the library's group is a proxy laid over the two panes HUI's
+ * layout actually draws. The group spans the pair — its own `display: flex` direction and the panels' flex bases are the
+ * library's — and it and its panels draw nothing, so they are hidden outright: `visibility: hidden` keeps their boxes for
+ * `getBoundingClientRect` and `ResizeObserver`, which is how the library measures and drags, while nothing but the handle
+ * is a hit target — not even for a node lookup that ignores `pointer-events`, which is how a browser tool finds what it is
+ * about to press. The handle is what the group owns: the divider's old six pixels plus the four either side that the
+ * fallback's `:host::before` hit band gave it, fourteen in all, on every pointer. The library adds five pixels to a
+ * handle it was pressed inside for a finger or a pen, so a row divider's handle stops short of a column divider by the
+ * fifteen pixels `session-multiplexer.ts` writes on the host, eleven clear of the column handle's own edge.
+ */
+hui-resizable-divider {
+  display: block;
+}
+
+/* The wrapper's own six pixels are not the divider once the group is drawn: the handle inside it is, and the wrapper is
+ * laid over its neighbours — a row divider after the first column overlaps the column divider before it, whose handle
+ * reaches four pixels into that column. A press on those pixels belongs to the column, never to a box that starts
+ * nothing. Below the floor HUI's own divider fills this host and keeps its own events. */
+hui-resizable-divider:has(> ui-resizable) {
+  pointer-events: none;
+}
+
+hui-resizable-divider > ui-resizable,
+hui-resizable-divider > ui-resizable > ui-resizable-panel {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* `--hui-divider-before` is the before pane's share and `--hui-divider-extent` both panes together, in pixels, written
+ * on the host by the wrapper. The group is placed so that it spans those two tracks: its left edge is the before pane's
+ * first pixel and its width the room both panes have, so the handle — four pixels into each pane, either side of the
+ * divider — covers the divider's own six pixels. `ratio` is the share the tracks really show
+ * (`lib/session/pane-geometry.ts`), so the pair sits under the group at any split, with no part of the workspace's own
+ * scroll range. */
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] {
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--hui-divider-before, 0px));
+  width: var(--hui-divider-extent, 0px);
+  height: 100%;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] {
+  position: absolute;
+  left: 0;
+  top: calc(-1 * var(--hui-divider-before, 0px));
+  height: var(--hui-divider-extent, 0px);
+  width: 100%;
+}
+
+/* The one part of the group the page draws and the one part it hits, so it takes its visibility back from the root. */
+hui-resizable-divider ui-resizable-handle {
+  position: absolute;
+  visibility: visible;
+  pointer-events: auto;
+  cursor: col-resize;
+}
+
+hui-resizable-divider ui-resizable-handle:focus {
+  outline: none;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle {
+  top: 0;
+  left: calc(var(--hui-divider-before, 0px) - 4px);
+  width: 14px;
+  height: 100%;
+}
+
+/* A row divider's handle stops short of a column divider at either end by the insets `session-multiplexer.ts` writes on
+ * the host, so the column's own band owns the crossing for every pointer; its line still spans the column through the
+ * pseudo-element below. */
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle {
+  top: calc(var(--hui-divider-before, 0px) - 4px);
+  left: var(--hui-divider-inset-start, 0px);
+  height: 14px;
+  width: calc(100% - var(--hui-divider-inset-start, 0px) - var(--hui-divider-inset-end, 0px));
+  cursor: row-resize;
+}
+
+/* The line the fallback drew on its host: one pixel at rest, two while hovered, dragged or focused, in the theme's own
+ * divider colours and their fallbacks. */
+hui-resizable-divider ui-resizable-handle::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  background: var(--resize-handle-rest-color, var(--border, #1e2028));
+  transition:
+    background 150ms ease-out,
+    width 150ms ease-out,
+    height 150ms ease-out;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle::after {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle::after {
+  top: 50%;
+  left: calc(-1 * var(--hui-divider-inset-start, 0px));
+  right: calc(-1 * var(--hui-divider-inset-end, 0px));
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+hui-resizable-divider ui-resizable-handle:hover::after,
+hui-resizable-divider ui-resizable-handle[data-hovering]::after,
+hui-resizable-divider ui-resizable-handle[data-dragging]::after,
+hui-resizable-divider ui-resizable-handle:focus-visible::after {
+  background: var(--resize-handle-active-color, currentColor);
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle:hover::after,
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle[data-hovering]::after,
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle[data-dragging]::after,
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle:focus-visible::after {
+  width: 2px;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle:hover::after,
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle[data-hovering]::after,
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle[data-dragging]::after,
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle:focus-visible::after {
+  height: 2px;
+}
+
+/* The focus ring the fallback drew around its six pixels, on the same six pixels inside the fourteen: two pixels of
+ * accent, two pixels clear. The row's ring spans the full line, insets included, because the line does. */
+hui-resizable-divider ui-resizable-handle::before {
+  content: none;
+  position: absolute;
+  pointer-events: none;
+}
+
+hui-resizable-divider ui-resizable-handle:focus-visible::before {
+  content: "";
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle:focus-visible::before {
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 6px;
+}
+
+hui-resizable-divider > ui-resizable[data-orientation="vertical"] > ui-resizable-handle:focus-visible::before {
+  top: 4px;
+  height: 6px;
+  left: calc(-1 * var(--hui-divider-inset-start, 0px));
+  right: calc(-1 * var(--hui-divider-inset-end, 0px));
+}
+
+/* The command palette's seam (`components/ui-sdk/command.ts`): the host is the block the palette's field and rows sit
+ * in, exactly as the field and the list did when `views/command-palette.ts` drew them itself. The library's field wrapper
+ * takes no box of its own either, so the field fills the palette's width before and after the elements upgrade — above
+ * the entry's download, `ui-command-input` is an unknown tag and would otherwise wrap the field in an inline box. */
+hui-command-palette,
+ui-command-list,
+ui-command-group {
+  display: block;
+}
+
+ui-command-input {
+  display: contents;
+}
+
+/* The row the keys or the pointer are on. Below the floor, and in the SDK path until the entry's parts are registered,
+ * the seam marks it with the palette's own `.cmd-palette__item--active` (styles/openclaw-reference/components.css); once
+ * the library's rows are live it marks the row itself with `data-highlighted`, which the pinned sheet never selects, so
+ * the same fill is drawn here. There is one marker at a time: the seam stops writing its class when the library takes the
+ * rows, so the two cannot disagree for a frame. */
+hui-command-palette ui-command-item[data-highlighted] {
+  background: var(--bg-hover);
+}
+
+/* The library moves the empty part's text out while rows match instead of hiding the part, so the part stays in the flow
+ * with nothing to say — and its padding would leave a band above the rows. It marks itself `data-empty` while it is
+ * empty, but only once its parts are registered, which is after the entry's download: before that, a cold palette with
+ * no matches would show a blank gap where `No results` belongs. So the seam writes its own marker, `data-hui-empty`,
+ * whenever the palette has no rows, and the part is hidden only while neither marker is there — the library's own rule
+ * for the same part in `select-picker.ts`, widened by the marker HUI can write before the entry lands. */
+hui-command-palette ui-command-empty:not([data-empty]):not([data-hui-empty]) {
+  display: none;
+}
+
+/* The hover card seam (src/components/ui-sdk/hover-card.ts), above the overlay floor: HUI's card — a pull request's, a
+ * Jira work item's, a GitHub embed's, a tooltip's — is drawn inside the library's `ui-hover-card-content`, a popover in the
+ * top layer. The library clears the browser's popover box off that content itself, in its own `@layer ui-sdk` reset for
+ * `[data-slot="hover-card-content"][popover]` (no inset, border, padding, background or scroll), so the box the page sees
+ * is still HUI's card, drawn by `openclaw-shell.css`. The seam's two wrappers add no box of their own. */
+ui-hover-card,
+ui-hover-card-trigger {
+  display: contents;
+}
+
+/* The content is a bare positioned container: the card inside it is the box, so nothing here paints or takes a pointer of
+ * its own, and nothing here clips the bridge that reaches from the card over the gap. The library's own `@layer ui-sdk`
+ * reset says the same about this popover (`inset: auto`, no border, padding, background or scroll); HUI states it here so
+ * the card's frame belongs to the card whatever the library's layer does, which is also why the pointer is HUI's to leave
+ * through: a tooltip never took one. */
+ui-hover-card-content {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+  color: inherit;
+  pointer-events: none;
+  /* The room the library measured on the side it chose is published as `--available-height` on this element, registered
+   * non-inheriting, so this is the copy the card inside reads: a preview that would overflow the viewport scrolls its own
+   * body instead, exactly as it does below the floor. */
+  --hui-hovercard-available-height: var(--available-height);
+}
+
+/* HUI's card, on the library's surface: no longer the viewport's fixed box, because the content it sits in is what the
+ * library places, and still the containing block its pointer bridge is drawn from. */
+ui-hover-card-content > :is(.pr-hovercard, .hui-tooltip) {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+}
+
+/* A preview card keeps the pointer, so a long description can be scrolled; a tooltip has always let it through. */
+ui-hover-card-content > .pr-hovercard {
+  pointer-events: auto;
+  max-height: min(480px, var(--hui-hovercard-available-height, calc(100vh - 24px)));
+}
+
+/* A tooltip is capped on the library's surface at the room the library measured on the side it chose, matching the
+ * fallback: `.hui-tooltip` has no cap in `openclaw-shell.css` of its own, and the popover the fallback tooltip is placed
+ * in already clips it to that available height, so the `480px` floor HUI's own card uses would leave a long tooltip 88px
+ * short of it and painting past the box. The overflow scrolls inside the card instead. */
+ui-hover-card-content > .hui-tooltip {
+  max-height: var(--hui-hovercard-available-height, calc(100vh - 24px));
+  overflow: auto;
+}

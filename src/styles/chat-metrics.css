@@ -1,0 +1,9 @@
+/* The latest model request, read inside the chat header's context popover (renderModelMetricSection in views/home.ts):
+   the decode speed and time to first token the composer's old speed chip showed, then the prefill, cache, token and
+   timing detail HUI measured behind them. The composer's bottom bar holds only attach, dictate and one primary action,
+   so this detail lives where the context ring already reads the same request's occupancy. */
+.chat-metrics__stats { display: grid; gap: 7px; margin: 8px 0 0; }
+.chat-metrics__stats div { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr); align-items: baseline; gap: 8px; min-width: 0; }
+.chat-metrics__stats dt { color: var(--muted); font-size: 11px; }
+.chat-metrics__stats dd { margin: 0; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.chat-metrics__note { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }

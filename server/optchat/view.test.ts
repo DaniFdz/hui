@@ -187,28 +187,16 @@ test("a forced batch merges a view under its high mark down to its low mark, and
   assert.deepEqual([resumed.parts(), resumed.batching], [[[2, 0], [2, 1]], false], "a batch saved under way goes on");
 });
 
-test("an unsummarized message counts and renders as its placeholder; settle waits for it and aborts", async () => {
+test("an unsummarized message counts and renders as its placeholder, and settled says whether it is built", () => {
   const tree = new Tree();
   const { view, append } = folded(tree, { high: 1_000, low: 500 });
   append(); append();
   assert.equal(view.size, 2 * Buffer.byteLength(PLACEHOLDER));
   assert.deepEqual([view.first(), view.settled(0), view.settled(1)], [0, true, false]);
-  const waited = view.settle(1);
-  const controller = new AbortController();
-  const aborted = view.settle(2, controller.signal);
-  assert.equal(view.waiting, 2);
-  controller.abort();
-  assert.equal(await aborted, false);
-  assert.equal(view.waiting, 1);
   tree.set(0, 0, "user: hi\nthere");
   view.built(0, 0);
-  assert.equal(await waited, true);
-  assert.deepEqual([view.waiting, view.first(), view.size], [0, 1, Buffer.byteLength("user: hi\nthere") + Buffer.byteLength(PLACEHOLDER)]);
+  assert.deepEqual([view.settled(1), view.settled(2), view.first(), view.size], [true, false, 1, Buffer.byteLength("user: hi\nthere") + Buffer.byteLength(PLACEHOLDER)]);
   assert.equal(view.render(), `<chat>\n0+1|user: hi there\n1+1|${PLACEHOLDER}\n</chat>`);
-  assert.equal(await view.settle(1, AbortSignal.abort()), true, "already settled");
-  const late = view.settle(2);
-  view.close();
-  assert.equal(await late, false, "closing releases waiters");
 });
 
 test("a compaction's context is the bare lines before its end, up to the first line not built", () => {
@@ -220,6 +208,58 @@ test("a compaction's context is the bare lines before its end, up to the first l
   assert.deepEqual(view.context(2), ["user: line 0 wrapped", "user: line 1 wrapped"]);
   assert.deepEqual(view.context(4), ["user: line 0 wrapped", "user: line 1 wrapped"], "line 2 is not built: line 3 is left out too");
   assert.deepEqual(view.context(0), []);
+});
+
+test("a stalled compaction batch caps context to recent built lines without changing the view", () => {
+  const tree = new Tree();
+  for (const i of [0, 1, 2, 3, 5]) tree.set(0, i, `user: ${i} ${"é".repeat(12)}`);
+  const { view, append } = folded(tree, { high: 80, low: 40 });
+  for (let i = 0; i < 6; i++) append();
+  const before = view.parts();
+  assert(view.size > 80 && view.batching, "no built parents: the batch cannot fit the view yet");
+  const lines = view.context(6);
+  assert.equal(lines[0], "[Context shortened to fit the memory budget.]");
+  assert.deepEqual(lines.slice(1), [`user: 3 ${"é".repeat(12)}`], "keep the most recent built line, but nothing past the unbuilt line 4");
+  assert(Buffer.byteLength(lines.join("\n")) <= 80);
+  assert.deepEqual(view.parts(), before, "truncating a request never edits the view or tree");
+  assert.equal(tree.text(0, 0), `user: 0 ${"é".repeat(12)}`);
+
+  const oversized = new Tree();
+  oversized.set(0, 0, `user: ${"😀".repeat(100)}`);
+  const huge = folded(oversized, { high: 80, low: 40 });
+  huge.append();
+  const capped = huge.view.context(1);
+  assert.equal(capped[0], "[Context shortened to fit the memory budget.]");
+  assert(capped[1]?.startsWith("user: 😀"));
+  assert(!capped[1]?.includes("�"), "a UTF-8 boundary never splits a character");
+  assert(Buffer.byteLength(capped.join("\n")) <= 80);
+});
+
+test("bounded contexts do not rescan a long built prefix, and advance when a gap is built", () => {
+  class CountingTree extends Tree {
+    hasReads = 0;
+    textReads = 0;
+    override has(l: number, i: number): boolean { this.hasReads++; return super.has(l, i); }
+    override text(l: number, i: number): string | undefined { this.textReads++; return super.text(l, i); }
+  }
+  const tree = new CountingTree();
+  const count = 5_000;
+  for (let i = 0; i < count; i++) if (i !== 2_500) tree.set(0, i, `line ${i} ${"x".repeat(48)}`);
+  const { view, append } = folded(tree, { high: 1_000_000, low: 500_000 });
+  for (let i = 0; i < count; i++) append();
+  view.limits = { high: 300, low: 150 };
+  const before = view.context(count);
+  assert(before.at(-1)?.startsWith("line 2499 "), "context stops at the unbuilt gap");
+  tree.hasReads = 0;
+  tree.textReads = 0;
+  for (let n = 0; n < 8; n++) assert.deepEqual(view.context(count), before);
+  assert(tree.hasReads <= 8, `repeated calls rechecked ${tree.hasReads} nodes`);
+  assert(tree.textReads < 80, `repeated calls read ${tree.textReads} lines rather than the entire prefix`);
+  tree.set(0, 2_500, `line 2500 ${"x".repeat(48)}`);
+  view.built(0, 2_500);
+  const after = view.context(count);
+  assert(after.at(-1)?.startsWith("line 4999 "), "building the gap advances the cursor to the newly available prefix");
+  assert(Buffer.byteLength(after.join("\n")) <= 300);
 });
 
 test("a frozen prefix tiles exactly the messages before its bound", () => {

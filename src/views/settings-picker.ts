@@ -4,8 +4,12 @@ import type { PickerOption } from "../lib/picker-options.ts";
 
 export type PickerParams<Option extends PickerOption = PickerOption> = {
   id?: string;
+  /** The form field this choice submits under, when it is read with `FormData` instead of a callback. */
+  name?: string;
   label: string;
   value: string | null;
+  /** The text the trigger shows while no option is chosen; the label stays the accessible name. */
+  placeholder?: string;
   options: readonly Option[];
   disabled?: boolean;
   className?: string;
@@ -20,7 +24,8 @@ export type PickerParams<Option extends PickerOption = PickerOption> = {
   showOptionTooltips?: boolean;
   showSelectedDescription?: boolean;
   onOpen?: () => void;
-  onChange: (value: string) => void;
+  /** The pick. Omitted for a field a form reads through `name` instead. */
+  onChange?: (value: string) => void;
   onChangeTarget?: (value: string, select: HTMLElement) => void;
   renderLeading?: (option: Option) => unknown;
 };
@@ -38,6 +43,10 @@ export function renderSettingsPicker(
   value: string,
   options: readonly { value: string; label: string; style?: string }[],
   onChange: (value: string) => void,
+  /** The rest of the picker's own parameters, such as keeping option values out of the browser's tooltip. */
+  extra: Pick<PickerParams, "showOptionTooltips" | "onChangeTarget"> = {},
 ) {
-  return renderPicker({ label, value, options: options.map(({ style, ...option }) => ({ ...option, labelStyle: style })), onChange });
+  return renderPicker({
+    label, value, options: options.map(({ style, ...option }) => ({ ...option, labelStyle: style })), onChange, ...extra,
+  });
 }

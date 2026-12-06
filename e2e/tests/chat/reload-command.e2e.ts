@@ -25,8 +25,7 @@ test("/reload lists skills and commands added since the session started and keep
   await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
-  await expect(screen.getByLabel("Model: HUI SDK Fixture", { visible: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: low", { visible: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: Low$/u, { visible: true })).toBeVisible();
 
   await message.fill("/");
   await expect(menu.getByText("/reload", { exact: true })).toBeVisible();
@@ -44,8 +43,7 @@ test("/reload lists skills and commands added since the session started and keep
   await expect(screen.getByText("Reloaded extensions, skills, prompts and context files.")).toBeVisible();
   await expect(transcript.getByText("Before the reload")).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
-  await expect(screen.getByLabel("Model: HUI SDK Fixture", { visible: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: low", { visible: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: Low$/u, { visible: true })).toBeVisible();
 
   await message.fill("/");
   for (const description of added) await expect(menu.getByText(description)).toBeVisible();

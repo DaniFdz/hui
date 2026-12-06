@@ -27,8 +27,9 @@ the old dialog.
    eleventh, Old, archived. States come from messages
    (`POST /__hui/bots/:id/messages`): `E2E_REPLAY` holds a streaming reply
    (thinking), `E2E_COMMAND_RUNNING` holds a tool (working in the chat), a
-   667-character message ending in `E2E_HOLD_MEMORY` and then a short one hold
-   a memory summary (memory), `E2E_ERROR` fails a turn (error in the chat), and
+   667-character message ending in `E2E_HOLD_MEMORY` holds its memory summary
+   (memory: the face shows it while the summaries are built, no turn waiting
+   on them), `E2E_ERROR` fails a turn (error in the chat), and
    `/hui-e2e-question confirm` asks a question (waiting).
    `POST <providerUrl>/control/release-replay` releases every hold.
 3. Desktop runs use `--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2`
@@ -98,9 +99,9 @@ Browser tool only opened the captures to inspect them.
    the summary read *Hexagon · Bunny ears · Mint*, then *Star · Bunny ears ·
    Mint*; `GET /__hui/bots/hex` stored `{ shape: "star", ears: "bunny" }`, and
    the roster, header and empty-chat faces followed at once.
-3. Memory state (a 667-character message ending in `E2E_HOLD_MEMORY`, then a
-   short one): Cubo (antenna) shows its thought dots beside the antenna; Boo
-   (horns, a pair) shows sleepy eyes without them.
+3. Memory state (a 667-character message ending in `E2E_HOLD_MEMORY`, whose
+   summary the fixture holds until release): Cubo (antenna) shows its thought
+   dots beside the antenna; Boo (horns, a pair) shows sleepy eyes without them.
 4. 390×844 (mobile emulation, DPR 2): the empty chat's face, and the Look in the
    sheet (`scrollWidth` 390, the card 353 px).
 5. Console: Lit's development-mode warnings only, as on `main`.

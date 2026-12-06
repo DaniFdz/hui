@@ -413,6 +413,15 @@ export function transcriptFrom(messages: readonly unknown[], timings = new Runti
     });
     const metricsPart = normalizedParts.findLast(part => (part.type === "text" && part.text) || (part.type === "thinking" && part.thinking))
       ?? normalizedParts.findLast(part => part.type === "toolCall");
+    // The message's own start and finish, which every reasoning and call it carries shares: a trail spans from the
+    // reasoning it opened with to the call that finished it, so a part without them cannot be measured at all. The
+    // duration, tokens and cost stay with `metricsPart`, the one part the message's own measurement is about.
+    const partTimestamp = sanitizeMetrics({ timestamp: raw["timestamp"] }).timestamp;
+    const partCompletedAt = metrics.completedAt;
+    const sharedMetrics = {
+      ...(partTimestamp !== undefined ? { timestamp: partTimestamp } : {}),
+      ...(partCompletedAt !== undefined ? { completedAt: partCompletedAt } : {}),
+    };
     const entryId = typeof raw["entryId"] === "string" ? { entryId: raw["entryId"] } : {};
     let firstMessagePart = true;
     for (const part of normalizedParts) {
@@ -427,14 +436,26 @@ export function transcriptFrom(messages: readonly unknown[], timings = new Runti
         });
         firstMessagePart = false;
       } else if (part.type === "thinking" && typeof part.thinking === "string" && part.thinking) {
-        entries.push({ kind: "thinking", text: part.thinking, ...(part === metricsPart && Object.keys(metrics).length ? { metrics } : {}) });
+        entries.push({ kind: "thinking", text: part.thinking,
+          ...(part === metricsPart && Object.keys(metrics).length ? { metrics } : Object.keys(sharedMetrics).length ? { metrics: sharedMetrics } : {}) });
       } else if (
         part.type === "toolCall" &&
         typeof part.id === "string" &&
         typeof part.name === "string"
       ) {
-        const { durationMs: _modelDuration, completedAt: _modelCompleted, ...callUsage } = metrics;
-        const toolMetrics = { ...(part === metricsPart ? callUsage : {}), ...timings.get("tool", part.id, raw["timestamp"]) };
+        // A call card is not a model request: the message's own span and the first-token wait and decode rate its
+        // request measured stay with the answer, never with the call the answer declared.
+        const {
+          durationMs: _modelDuration, completedAt: _modelCompleted,
+          ttftMs: _modelTtft, tokensPerSecond: _modelRate, ...callUsage
+        } = metrics;
+        // The call's own measurement when one was observed, and the message's start under every call the message
+        // declared: a call that reported no end still proves when its turn began. Its completion stays its own, never
+        // the message's.
+        const toolMetrics = {
+          ...(part === metricsPart ? callUsage : partTimestamp !== undefined ? { timestamp: partTimestamp } : {}),
+          ...timings.get("tool", part.id, raw["timestamp"]),
+        };
         tools.set(part.id, entries.length);
         entries.push({
           kind: "tool",
@@ -1313,9 +1334,12 @@ export class PiSession implements RuntimeSession {
 
 export type HostLaunch = {
   disabledSkills: { name: string; path: string }[];
+  /** The gateway's `~/.agents/skills`, as this host's mirror holds it. */
+  hostSkillPaths: string[];
   bundledSkillPaths: string[];
   disabledPluginIds: string[];
   browserTool: boolean;
+  screenTool: boolean;
   fallbackAuth: string;
 };
 
@@ -1346,10 +1370,13 @@ async function startPi(options: {
   const hostLaunch = options.hostLaunch;
   const huiSettings = options.safeProbe ? undefined : await readHuiSettings();
   const browserTool = !options.safeProbe && (hostLaunch ? hostLaunch.browserTool : huiSettings?.browser.enabled !== false);
+  // The screen tool photographs this machine's own desktop: off unless the operator turned it on.
+  const screenTool = !options.safeProbe && (hostLaunch ? hostLaunch.screenTool === true : huiSettings?.screen.enabled === true);
   if (!options.safeProbe) {
     args.push("--extension", fileURLToPath(new URL("./agent-tools-extension.mjs", import.meta.url)));
     args.push("--extension", fileURLToPath(new URL("./show-widget-extension.mjs", import.meta.url)));
     if (browserTool) args.push("--extension", fileURLToPath(new URL("./browser-tool-extension.mjs", import.meta.url)));
+    if (screenTool) args.push("--extension", fileURLToPath(new URL("./screen-tool-extension.mjs", import.meta.url)));
     args.push("--extension", fileURLToPath(new URL("./skill-policy-extension.mjs", import.meta.url)));
   }
   if (options.noSession) {
@@ -1374,8 +1401,10 @@ async function startPi(options: {
   // Bundled opt-out controls only the fallback. A PI/user/project skill with
   // the same name remains independently configurable through its own path.
   const disabledSkills = hostLaunch?.disabledSkills ?? disabled.filter((entry) => !isBundledSkillPreference(entry));
+  const hostSkillPaths = options.safeProbe ? [] : hostLaunch?.hostSkillPaths ?? [];
   const bundledSkillPaths = options.safeProbe ? [] : hostLaunch?.bundledSkillPaths ?? enabledBundledSkillPaths(disabled);
-  for (const path of bundledSkillPaths) args.push("--skill", path);
+  // Host paths first, then HUI's bundled skills: PI keeps the first of a shared name.
+  for (const path of [...hostSkillPaths, ...bundledSkillPaths]) args.push("--skill", path);
   const disabledPluginIds = hostLaunch?.disabledPluginIds ?? huiSettings?.disabledPlugins.map((plugin) => plugin.id) ?? [];
   const agentToolEnv = options.huiSessionId && !options.safeProbe
     ? await agentToolEnvironment(options.huiSessionId)
@@ -1399,7 +1428,7 @@ async function startPi(options: {
   const child = backend === "sdk"
     ? spawn(process.execPath, [fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./pi-sdk-worker.ts" : "./pi-sdk-worker.js", import.meta.url))], {
         cwd: options.cwd, stdio: ["pipe", "pipe", "pipe", "ipc"],
-        env: { ...env, HUI_PI_WORKER_LAUNCH: JSON.stringify({ ...withoutHostLaunch(options), agentDir, disabledPluginIds, bundledSkillPaths, browserTool }) },
+        env: { ...env, HUI_PI_WORKER_LAUNCH: JSON.stringify({ ...withoutHostLaunch(options), agentDir, disabledPluginIds, hostSkillPaths, bundledSkillPaths, browserTool, screenTool }) },
       }) as ChildProcessWithoutNullStreams
     : spawn(cli.command, cli.args, { cwd: options.cwd, stdio: ["pipe", "pipe", "pipe"], env });
   if (hostLaunch && backend === "sdk") relayCredentials(child);

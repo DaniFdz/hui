@@ -2,9 +2,11 @@
  * Remote workers: other machines this gateway runs sessions on.
  *
  * A worker is a name and a connect command — any argv prefix that yields a
- * stdio pipe to a POSIX shell there (`ssh devbox`, `docker exec -i box`,
- * `kubectl exec -i pod --`). Through it HUI installs its own worker release,
- * starts the durable host (worker/host.ts), mirrors the user's PI resources and
+ * stdio pipe to a shell there (`ssh devbox`, `docker exec -i box`,
+ * `kubectl exec -i pod --`): a POSIX shell, or PowerShell on a Windows machine,
+ * whichever the first probe answers with (`worker/bootstrap.ts`). Through it
+ * HUI installs its own worker release, starts the durable host (worker/host.ts),
+ * mirrors the user's PI resources and
  * then multiplexes every remote session over that one connection; the host
  * runs the session's own runtime adapter and `runtimes/remote.ts` drives it. The gateway
  * answers the host's credential and agent tool requests, so no PI credential is
@@ -30,7 +32,7 @@ import { BROKERED_PROVIDER_FILE } from "./worker/credentials.ts";
 import { writeAtomic, type SyncResult } from "./worker/sync-apply.ts";
 import { bundledSkills, enabledBundledSkillPaths, isBundledSkillPreference } from "./pi/bundled-skills.ts";
 import { readHuiSettings } from "./hui-settings.ts";
-import { BootstrapError, connectScript, markers, nodeInstallScript, probeScript, releaseInstallScript, runScript } from "./worker/bootstrap.ts";
+import { BootstrapError, connectStep, detectShellKind, markers, nodeInstallStep, probeStep, releaseInstallStep, runScript, type ShellDetection, type ShellKind } from "./worker/bootstrap.ts";
 import { remoteReleasePath, workerRelease, type WorkerRelease } from "./worker/release.ts";
 import { brokeredModels, buildSyncPlan, contentFile, mirrorPath } from "./worker/sync.ts";
 import { gatherIntegrationLogins } from "./worker/integration-logins.ts";
@@ -44,6 +46,7 @@ import { GATEWAY_ONLY_TOOLS, HOST_BROWSER_FEATURE } from "./worker/gateway-tools
 import { BrowserMirrorStore } from "./browser/mirror.ts";
 import { normalizeBrowserState, sizeOf } from "./browser/state.ts";
 import { readRegistry } from "./sessions/sessions.ts";
+import { recordDiagnosticEvent } from "./observability.ts";
 import type { TranscriptHit } from "./runtimes/transcript-search.ts";
 import type { GitCheckoutInfo } from "./api/local-paths.ts";
 import type { WorktreeProgress } from "./api/sessions.ts";
@@ -66,6 +69,8 @@ const SYNC_BATCH_BYTES = 8 * 1024 * 1024;
 /** A session start re-checks the mirror at most this often. */
 const SYNC_INTERVAL_MS = 30_000;
 const RECONNECT_MS = [5_000, 30_000, 60_000, 300_000];
+/** How long the first question to a remote may take: a slow SSH login, not a wedged machine. */
+const PROBE_TIMEOUT_MS = 90_000;
 
 export type WorkerConfig = {
   id: string;
@@ -213,6 +218,9 @@ class WorkerConnection {
   #sync: SyncState | undefined;
   #syncedAt = 0;
   #syncing: Promise<SyncState> | undefined;
+  /** The shell this remote answers with, detected when the connection opens and kept for its lifetime only: it is
+   * never written to disk, so a machine that gains a POSIX shell is asked again. */
+  #kind: ShellKind | undefined;
   /** Sessions were attached when the connection was lost. */
   lostSessions = false;
   /** Closed on purpose (a disconnect), so nothing reconnects by itself. */
@@ -241,16 +249,16 @@ class WorkerConnection {
     const command = this.worker.command;
     this.release = await workerRelease();
     this.#onPhase("Checking the remote");
-    const probe = markers((await runScript(command, probeScript(this.release), 90_000)).stdout);
+    const { kind, probe } = await this.#detect();
     let node = probe["NODE"];
     if (!node) {
       this.#onPhase("Installing Node.js on the remote");
-      node = markers((await runScript(command, nodeInstallScript(process.version), 600_000)).stdout)["NODE"];
+      node = markers((await runScript(nodeInstallStep(kind, command, process.version), 600_000)).stdout)["NODE"];
       if (!node) throw new BootstrapError("Node.js could not be installed on the remote.");
     }
     if (probe["RELEASE"] !== "ready") {
       this.#onPhase("Installing the HUI worker on the remote");
-      await runScript(command, releaseInstallScript(this.release, node), 900_000);
+      await runScript(releaseInstallStep(kind, command, this.release, node), 900_000);
     }
     this.#onPhase("Starting the worker host");
     await this.#connect(node);
@@ -274,9 +282,23 @@ class WorkerConnection {
     await this.syncNow().catch(() => undefined);
   }
 
+  /** Which shell this remote answers with, asked once per connection: a POSIX shell first, as every worker was one
+   * before Windows, and PowerShell only when that fails or when the shell that answered is a POSIX one on a Windows
+   * kernel (`detectShellKind`). Nothing about the answer reaches the disk; the kind belongs to this connection. */
+  async #detect(): Promise<ShellDetection> {
+    const command = this.worker.command;
+    const ask = async (kind: ShellKind) => markers((await runScript(probeStep(kind, command, this.release), PROBE_TIMEOUT_MS)).stdout);
+    if (this.#kind) return { kind: this.#kind, probe: await ask(this.#kind) };
+    const detected = await detectShellKind(ask);
+    this.#kind = detected.kind;
+    if (detected.kind === "windows") this.#onPhase("Windows remote detected: running its commands with PowerShell");
+    return detected;
+  }
+
   #connect(node: string): Promise<void> {
     const command = this.worker.command;
-    const transport = spawn(command[0]!, [...command.slice(1), "sh", "-s"], { stdio: ["pipe", "pipe", "pipe"] });
+    const step = connectStep(this.#kind ?? "posix", command, this.release, node);
+    const transport = spawn(step.argv[0]!, step.argv.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
     this.#transport = transport;
     transport.stderr.setEncoding("utf8").on("data", (chunk: string) => { this.#stderr = (this.#stderr + chunk).slice(-8192); });
     transport.stdin.on("error", () => undefined);
@@ -328,7 +350,8 @@ class WorkerConnection {
         for (const sink of sinks) sink.lost(new RuntimeUnreachableError(`Lost the connection to ${this.worker.name}.`, !this.#closing));
         transport.kill();
       });
-      transport.stdin.write(connectScript(this.release, node));
+      // A script that travelled in argv leaves stdin to the bridge, which owns it from here.
+      if (step.stdin) transport.stdin.write(step.stdin);
     });
   }
 
@@ -441,13 +464,14 @@ class WorkerConnection {
     };
   }
 
-  async startSession(key: string, tool: string, options: { cwd: string; sessionFile?: string; model?: string; thinking?: string; title?: string }, sink: RemoteSessionSink): Promise<RemoteSessionLink> {
+  async startSession(key: string, tool: string, options: { cwd: string; sessionFile?: string; model?: string; thinking?: string; title?: string; botSkills?: string }, sink: RemoteSessionSink): Promise<RemoteSessionLink> {
     const launch: RemoteLaunch = {
       ...await this.#launchDefaults(this.#sync?.pluginIds ?? new Map()), cwd: options.cwd,
       ...(options.sessionFile ? { sessionFile: options.sessionFile } : {}),
       ...(options.model ? { model: options.model } : {}),
       ...(options.thinking ? { thinking: options.thinking } : {}),
       ...(options.title ? { title: options.title } : {}),
+      ...(options.botSkills ? { botSkills: options.botSkills } : {}),
     };
     // Registered before the request: events can arrive in the same chunk as
     // the reply, before the awaiting code below resumes.
@@ -666,6 +690,23 @@ export class WorkerService {
     return connection && !connection.closed ? connection.host.features ?? [] : undefined;
   }
 
+  /** Resolves once this worker's connection is registered here, or rejects with why opening it failed. A host sends its
+   * own requests as soon as its socket is up, which is before the gateway has finished connecting: anything that must
+   * reach the worker's chats waits for this instead of failing on a connection it cannot see yet. */
+  async ready(id: string): Promise<void> {
+    const connection = this.#connections.get(id);
+    if (connection && !connection.closed) return;
+    await this.#connecting.get(id);
+  }
+
+  /** The loopback port a connected worker's host listens on for the reports of listeners running on that machine:
+   * undefined while HUI is not connected, for a host that predates the endpoint, and for one that could not bind it. */
+  hookPort(id: string): number | undefined {
+    const connection = this.#connections.get(id);
+    const port = connection && !connection.closed ? connection.host.hookPort : undefined;
+    return typeof port === "number" && port > 0 ? port : undefined;
+  }
+
   /** One request to the host of a connected worker. Never connects: without a live connection it fails at once. */
   hostRequest<T>(id: string, op: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
     const connection = this.#connections.get(id);
@@ -795,6 +836,15 @@ export class WorkerService {
         const output = error instanceof BootstrapError && error.output.trim() ? ` ${error.output.trim().split("\n").slice(-3).join(" ")}` : "";
         this.#status.set(id, { state: "error", error: `${error instanceof Error ? error.message : String(error)}${output}`.slice(0, 2000) });
         this.#changed();
+        // A remote that refused both shells keeps the POSIX error in its row, which is the attempt that says what the
+        // connect command did; the PowerShell attempt's own cause would be lost there, so Logs keeps it.
+        if (error instanceof BootstrapError && error.attempts) {
+          recordDiagnosticEvent({
+            area: "runtime", level: "warning", action: "worker_shell_failed",
+            summary: `${worker.name} refused the POSIX shell and PowerShell too, so HUI could not detect a shell there`,
+            detail: error.attempts,
+          });
+        }
         throw error;
       }
       if ((this.#generation.get(id) ?? 0) !== generation) {
@@ -876,7 +926,7 @@ export class WorkerService {
   }
 
   /** Starts (or reattaches to) one HUI session's runtime on the worker. */
-  async startSession(id: string, key: string, tool: string, options: { cwd: string; sessionFile?: string; model?: string; thinking?: string; title?: string }, sink: RemoteSessionSink): Promise<RemoteSessionLink> {
+  async startSession(id: string, key: string, tool: string, options: { cwd: string; sessionFile?: string; model?: string; thinking?: string; title?: string; botSkills?: string }, sink: RemoteSessionSink): Promise<RemoteSessionLink> {
     // An unreachable (or removed) worker says nothing about the session, which
     // may well be running there.
     const unreachable = (error: unknown) => new RuntimeUnreachableError(error instanceof Error ? error.message : String(error), this.#reconnect.has(id));

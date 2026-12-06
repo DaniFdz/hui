@@ -14,7 +14,10 @@ import {
 } from "../../lib/vscode.ts";
 import type { VscodeAction, VscodeProvider, VscodeStatus } from "../../api/schema/vscode.ts";
 import type { VscodeProviderPreference } from "../../api/schema/settings.ts";
-import { renderPicker } from "../../views/settings-picker.ts";
+import {
+  renderSettingsAction, renderSettingsChoice, renderSettingsGroup, renderSettingsInput, renderSettingsRow, renderSettingsSection,
+  renderSettingsStatus, renderSettingsValue,
+} from "../../views/settings-layout.ts";
 import { loadViewAssets } from "../../lib/view-assets.ts";
 
 loadViewAssets(() => import("../../styles/tools.css"));
@@ -144,43 +147,35 @@ export class HuiVscodeSettings extends LitElement {
         : status.setup.desktop
           ? `${vscodeProviderCaption(status.setup.desktop)} is installed; accept its license in a VS Code view to use it.`
           : "No VS Code found yet. Open a VS Code view to install a server, or set a path below.";
-    return html`<div class="settings-row" data-vscode-provider=${active?.kind ?? "none"}>
-      <div class="settings-row__text">
-        <span class="settings-row__title">VS Code in use</span>
-        <span class="settings-row__desc vscode-settings__detail">${detail}</span>
-        ${preferred ? html`<span class="settings-row__desc browser-settings__problem">The chosen VS Code is not available here; HUI uses the first that is.</span>` : nothing}
-        ${status.problems.length ? html`<ul class="settings-row__desc vscode-settings__problems">${status.problems.map((problem) => html`<li>${problem}</li>`)}</ul>` : nothing}
-      </div>
-      <div class="settings-row__control">
-        ${status.providers.length > 1
-          ? renderPicker({
-            label: "VS Code to use", value: preference, className: "vscode-settings__picker",
-            options: vscodeProviderOptions(status),
-            onChange: (value) => void this.#save({ provider: value as VscodeProviderPreference }),
-          })
-          : html`<span class="settings-row__desc">${status.providers.length === 1 ? "The only VS Code found here" : "Nothing to choose from yet"}</span>`}
-      </div>
-    </div>`;
+    return renderSettingsRow({
+      data: { "data-vscode-provider": active?.kind ?? "none" },
+      title: "VS Code in use",
+      description: html`<span class="vscode-settings__detail">${detail}</span>${preferred ? html`<br /><span class="browser-settings__problem">The chosen VS Code is not available here; HUI uses the first that is.</span>` : nothing}${status.problems.length ? html`<ul class="vscode-settings__problems">${status.problems.map((problem) => html`<li>${problem}</li>`)}</ul>` : nothing}`,
+      control: status.providers.length > 1
+        ? renderSettingsChoice({
+          label: "VS Code to use", value: preference, className: "vscode-settings__picker",
+          options: vscodeProviderOptions(status),
+          onChange: (value) => void this.#save({ provider: value as VscodeProviderPreference }),
+        })
+        : renderSettingsValue(status.providers.length === 1 ? "The only VS Code found here" : "Nothing to choose from yet"),
+    });
   }
 
   #renderLicense(status: VscodeStatus) {
     const desktop = status.providers.some((provider) => provider.flavor === "serve-web");
     if (!desktop && !status.license.accepted) return nothing;
     const accepted = status.license.accepted ? new Date(status.license.acceptedAt) : undefined;
-    return html`<div class="settings-row" data-vscode-license=${status.license.accepted ? "accepted" : "pending"}>
-      <div class="settings-row__text">
-        <span class="settings-row__title">VS Code Server license</span>
-        <span class="settings-row__desc">${accepted
-          ? `Accepted ${accepted.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}. HUI runs your VS Code as Microsoft's web server (code serve-web), which needs it. Revoking stops it.`
-          : "Not accepted. Your VS Code runs here only after you accept Microsoft's license in a VS Code view."}
-          <a class="hui-vscode-view__link" href=${VSCODE_SERVER_LICENSE_URL} target="_blank" rel="noopener noreferrer">Read the license</a></span>
-      </div>
-      <div class="settings-row__control">
-        ${status.license.accepted
-          ? html`<button type="button" class="btn btn--sm" ?disabled=${Boolean(this.#busy)} @click=${() => void this.#act("revoke-license")}>${this.#busy === "revoke-license" ? "Revoking…" : "Revoke"}</button>`
-          : html`<span class="settings-row__desc">Not accepted</span>`}
-      </div>
-    </div>`;
+    return renderSettingsRow({
+      data: { "data-vscode-license": status.license.accepted ? "accepted" : "pending" },
+      title: "VS Code Server license",
+      description: html`${accepted
+        ? `Accepted ${accepted.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}. HUI runs your VS Code as Microsoft's web server (code serve-web), which needs it. Revoking stops it.`
+        : "Not accepted. Your VS Code runs here only after you accept Microsoft's license in a VS Code view."}
+        <a class="hui-vscode-view__link" href=${VSCODE_SERVER_LICENSE_URL} target="_blank" rel="noopener noreferrer">Read the license</a>`,
+      control: status.license.accepted
+        ? renderSettingsAction({ label: this.#busy === "revoke-license" ? "Revoking…" : "Revoke", size: "sm", disabled: Boolean(this.#busy), onClick: () => void this.#act("revoke-license") })
+        : renderSettingsValue("Not accepted"),
+    });
   }
 
   #renderInstall(status: VscodeStatus) {
@@ -192,20 +187,16 @@ export class HuiVscodeSettings extends LitElement {
     else if (task) description = task.phase === "downloading" ? `Downloading openvscode-server ${install.version}: ${formatVscodeBytes(task.received)} of ${formatVscodeBytes(task.total)}` : task.phase === "verifying" ? "Checking the download…" : "Unpacking…";
     else if (installed) description = html`openvscode-server ${installed.version} (MIT, by Gitpod) · <code class="browser-settings__path">${installed.path}</code>`;
     else description = `Not installed. HUI can download openvscode-server ${install.version} (MIT, by Gitpod, about ${formatVscodeBytes(install.size)}) into its own folder.`;
-    return html`<div class="settings-row" data-vscode-install=${task ? "running" : installed ? "installed" : "absent"}>
-      <div class="settings-row__text">
-        <span class="settings-row__title">Server installed by HUI</span>
-        <span class="settings-row__desc vscode-settings__detail">${description}</span>
-        ${install.supported ? html`<span class="settings-row__desc"><a class="hui-vscode-view__link" href=${OPENVSCODE_SERVER_LICENSE_URL} target="_blank" rel="noopener noreferrer">openvscode-server's MIT license</a>${install.hint ? ` · ${install.hint}` : ""}</span>` : nothing}
-        ${install.error ? html`<span class="settings-row__desc browser-settings__problem" role="alert">${install.error}</span>` : nothing}
-      </div>
-      <div class="settings-row__control jira-settings__actions">
-        ${!install.supported ? nothing
-          : task ? html`<button type="button" class="btn btn--sm" ?disabled=${this.#busy === "cancel-install"} @click=${() => void this.#act("cancel-install")}>Cancel</button>`
-            : installed ? html`<button type="button" class="btn btn--sm danger" ?disabled=${Boolean(this.#busy)} @click=${() => { this.#confirmRemove = true; this.requestUpdate(); }}>Remove</button>`
-              : html`<button type="button" class="btn btn--sm" ?disabled=${Boolean(this.#busy)} @click=${() => void this.#act("install")}>Install (≈${formatVscodeBytes(install.size)})</button>`}
-      </div>
-    </div>`;
+    return renderSettingsRow({
+      data: { "data-vscode-install": task ? "running" : installed ? "installed" : "absent" },
+      title: "Server installed by HUI",
+      description: html`<span class="vscode-settings__detail">${description}</span>${install.supported ? html`<br /><span><a class="hui-vscode-view__link" href=${OPENVSCODE_SERVER_LICENSE_URL} target="_blank" rel="noopener noreferrer">openvscode-server's MIT license</a>${install.hint ? ` · ${install.hint}` : ""}</span>` : nothing}${install.error ? html`<br /><span class="browser-settings__problem" role="alert">${install.error}</span>` : nothing}`,
+      controlClassName: "jira-settings__actions",
+      control: html`${!install.supported ? nothing
+        : task ? renderSettingsAction({ label: "Cancel", size: "sm", disabled: this.#busy === "cancel-install", onClick: () => void this.#act("cancel-install") })
+          : installed ? renderSettingsAction({ label: "Remove", size: "sm", variant: "danger", disabled: Boolean(this.#busy), onClick: () => { this.#confirmRemove = true; this.requestUpdate(); } })
+            : renderSettingsAction({ label: `Install (≈${formatVscodeBytes(install.size)})`, size: "sm", disabled: Boolean(this.#busy), onClick: () => void this.#act("install") })}`,
+    });
   }
 
   #renderRemoveDialog(status: VscodeStatus) {
@@ -237,21 +228,25 @@ export class HuiVscodeSettings extends LitElement {
 
   #renderExecutable() {
     const settings = this.settings;
-    return html`<form class="settings-row pi-install-form browser-settings__executable" @submit=${(event: SubmitEvent) => {
-      event.preventDefault();
-      const value = String(new FormData(event.currentTarget as HTMLFormElement).get("vscodeExecutable") ?? "").trim();
-      void this.#save({ executable: value });
-    }}>
-      <div class="settings-row__text">
-        <span class="settings-row__title">Custom path</span>
-        <span class="settings-row__desc">An openvscode-server (or compatible) executable, or VS Code's <code>code</code> CLI installed somewhere else. It takes precedence; leave empty to find one.</span>
-      </div>
-      <div class="settings-row__control">
-        <input class="settings-input" name="vscodeExecutable" aria-label="VS Code executable" spellcheck="false" autocomplete="off"
-          placeholder="Find automatically" .value=${settings.executable} />
-        <button type="submit" class="btn">Save</button>
-      </div>
-    </form>`;
+    return renderSettingsRow({
+      as: "form",
+      className: "pi-install-form browser-settings__executable",
+      onSubmit: (event: SubmitEvent) => {
+        event.preventDefault();
+        const value = String(new FormData(event.currentTarget as HTMLFormElement).get("vscodeExecutable") ?? "").trim();
+        void this.#save({ executable: value });
+      },
+      title: "Custom path",
+      description: html`An openvscode-server (or compatible) executable, or VS Code's <code>code</code> CLI installed somewhere else. It takes precedence; leave empty to find one.`,
+      control: html`${renderSettingsInput({
+        label: "VS Code executable",
+        name: "vscodeExecutable",
+        spellcheck: false,
+        autocomplete: "off",
+        placeholder: "Find automatically",
+        value: settings.executable,
+      })}<button type="submit" class="btn">Save</button>`,
+    });
   }
 
   #renderProcess(status: VscodeStatus) {
@@ -261,53 +256,45 @@ export class HuiVscodeSettings extends LitElement {
     const description = running
       ? `${status.running ? `${status.running.name} · ` : ""}${started ? `started ${started.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ` : ""}${connections} · stops ${status.idleMinutes} minutes after the last one closes`
       : `Starts when a VS Code view opens, on 127.0.0.1 behind HUI only. It stops ${status.idleMinutes} minutes after its last connection closes, and with the gateway.`;
-    return html`<div class="settings-row" data-vscode-process=${status.state}>
-      <div class="settings-row__text">
-        <span class="settings-row__title">Server</span>
-        <span class="settings-row__desc">${description}</span>
-        ${!running && status.lastError ? html`<span class="settings-row__desc browser-settings__problem">${status.lastError}</span>` : nothing}
-      </div>
-      <div class="settings-row__control jira-settings__actions">
-        ${running
-          ? html`<button type="button" class="btn btn--sm" ?disabled=${Boolean(this.#busy)} @click=${() => void this.#act("stop")}>Stop</button>`
-          : html`<span class="settings-row__desc">${status.state === "failed" ? "The next VS Code view starts it again." : "Not running"}</span>`}
-      </div>
-    </div>`;
+    return renderSettingsRow({
+      data: { "data-vscode-process": status.state },
+      title: "Server",
+      description: html`${description}${!running && status.lastError ? html`<br /><span class="browser-settings__problem">${status.lastError}</span>` : nothing}`,
+      controlClassName: "jira-settings__actions",
+      control: html`${running
+        ? renderSettingsAction({ label: "Stop", size: "sm", disabled: Boolean(this.#busy), onClick: () => void this.#act("stop") })
+        : renderSettingsValue(status.state === "failed" ? "The next VS Code view starts it again." : "Not running")}`,
+    });
   }
 
   override render() {
     const status = this.#status;
     const pill = vscodeStatusLabel(status);
-    return html`
-      <section class="settings-section browser-settings" id="vscode" data-settings-section="vscode">
-        <div class="settings-section__header">
-          <div class="settings-section__copy">
-            <h2 class="settings-section__heading">VS Code</h2>
-            <p class="settings-section__desc">Open a conversation's folder in VS Code inside the Work pane. HUI runs one VS Code server on this machine, reachable only through HUI; nothing starts or downloads until a VS Code view opens.</p>
-          </div>
-          <div class="settings-section__actions">
-            <span class="settings-status ${pill.kind === "muted" ? "" : `settings-status--${pill.kind}`}" data-vscode-status=${pill.kind} role="status">
-              <span class="settings-status__dot" aria-hidden="true"></span>${pill.label}
-            </span>
-          </div>
-        </div>
+    return html`${renderSettingsSection({
+      className: "browser-settings",
+      section: "vscode",
+      data: { id: "vscode" },
+      card: "none",
+      reason: "the section's failure line sits between its header and its card, so the body draws the card itself",
+      heading: "VS Code",
+      description: "Open a conversation's folder in VS Code inside the Work pane. HUI runs one VS Code server on this machine, reachable only through HUI; nothing starts or downloads until a VS Code view opens.",
+      actions: renderSettingsStatus({ tone: pill.kind, label: pill.label, data: { "data-vscode-status": pill.kind } }),
+      body: html`
         ${this.#error ? html`<p class="jira-settings__error" role="alert">${this.#error}</p>` : nothing}
-        <div class="settings-group">
-          ${this.#renderProvider(status)}
-          ${status ? this.#renderLicense(status) : nothing}
-          ${status ? this.#renderInstall(status) : nothing}
-          ${this.#renderExecutable()}
-          ${status && status.state !== "setup" ? this.#renderProcess(status) : nothing}
-          ${status?.dataDir ? html`<div class="settings-row">
-            <div class="settings-row__text">
-              <span class="settings-row__title">Data</span>
-              <span class="settings-row__desc">VS Code's settings, extensions and state stay in this HUI-only directory.</span>
-            </div>
-            <div class="settings-row__control"><code class="settings-row__value settings-row__value--mono browser-settings__path">${status.dataDir}</code></div>
-          </div>` : nothing}
-        </div>
-        ${status ? this.#renderRemoveDialog(status) : nothing}
-      </section>`;
+        ${renderSettingsGroup({
+          body: html`
+            ${this.#renderProvider(status)}
+            ${status ? this.#renderLicense(status) : nothing}
+            ${status ? this.#renderInstall(status) : nothing}
+            ${this.#renderExecutable()}
+            ${status && status.state !== "setup" ? this.#renderProcess(status) : nothing}
+            ${status?.dataDir ? renderSettingsRow({
+              title: "Data",
+              description: "VS Code's settings, extensions and state stay in this HUI-only directory.",
+              control: renderSettingsValue(status.dataDir, { mono: true, className: "browser-settings__path" }),
+            }) : nothing}`,
+        })}`,
+    })}${status ? this.#renderRemoveDialog(status) : nothing}`;
   }
 }
 

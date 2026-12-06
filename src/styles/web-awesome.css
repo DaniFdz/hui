@@ -1,9 +1,4 @@
 /* OpenClaw v2026.9.5 base.css Web Awesome bridge (MIT). */
-wa-switch {
-  --wa-form-control-activated-color: var(--accent);
-  --wa-color-focus: var(--ring);
-}
-
 wa-dropdown-item {
   --wa-color-neutral-fill-normal: var(--bg-hover);
   cursor: var(--cursor-action);

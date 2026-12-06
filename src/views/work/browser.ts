@@ -1,7 +1,7 @@
 /**
  * The browser Work view kind: the conversation's managed-browser live view, drawn by `<hui-browser-pane>`. A
- * conversation has at most one (its key is constant), and it is view-only: the agent drives the browser. The browser
- * itself belongs to the gateway (`server/browser/`).
+ * conversation has at most one (its key is constant). It shows the agent's browser and lets the operator drive a
+ * handoff or take control. The browser itself belongs to the gateway (`server/browser/`).
  */
 import { html, svg } from "lit";
 import type { WorkViewKind } from "../../lib/work-pane.ts";
