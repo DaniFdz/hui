@@ -84,10 +84,16 @@ function assertRestoredTranscript(restored: TranscriptEntry[], live: TranscriptE
 
 test("SDK owns schemas and prompt, executes tools, preserves history, models, thinking and attachments", { timeout: 45_000 }, async (t) => {
   const f = await fixture(t);
+  // The shipped catalog is what a session gets with HUI's own tool switches on; the screen tool is off by default, so
+  // this session turns it on and the parity below is real.
+  const settingsPath = join(configDir, "hui", "settings.json");
+  await mkdir(join(configDir, "hui"), { recursive: true });
+  await writeFile(settingsPath, JSON.stringify({ screen: { enabled: true } }));
+  t.onTestFinished(() => writeFile(settingsPath, "{}"));
   const session = await f.start();
   const initial = await session.inspect!();
   assert.deepEqual(initial.tools.map((tool) => tool.name).sort(), shippedTools().map((tool) => tool.name).sort());
-  assert.equal(initial.tools.filter((tool) => tool.active).length, 22);
+  assert.equal(initial.tools.filter((tool) => tool.active).length, 27);
   assert.equal(initial.tools.find((tool) => tool.name === "terminal")?.source, "HUI");
   assert.equal(initial.tools.find((tool) => tool.name === "browser")?.source, "HUI");
   assert.equal(initial.tools.find((tool) => tool.name === "show_widget")?.source, "HUI");

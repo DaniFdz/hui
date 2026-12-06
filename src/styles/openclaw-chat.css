@@ -1,6 +1,6 @@
 /* OpenClaw v2026.9.5, ec9c1a13db8938e5a3eaa51fca2e981cde2395a9.
  * Reference sheets are verbatim MIT-licensed source; keep geometry there.
- * Only HUI's native-control/PI protocol adapters belong below the imports. */
+ * HUI's controls, runtime protocol and browser adaptations belong below the imports. */
 @import "./openclaw-reference/chat/startup-layout.css";
 @import "./openclaw-reference/chat/layout.css";
 @import "./openclaw-reference/chat/message-layout.css";
@@ -18,6 +18,13 @@
 @import "./openclaw-reference/chat/sidebar.css";
 @import "./openclaw-reference/chat/split-view.css";
 
+@import "./chat-metrics.css";
+@import "./chat-run-status.css";
+@import "./composer-dictation.css";
+
+/* Keep compact tables intrinsic: forced column stretching can round their last cell past the scroll viewport in
+   WebKit. Wide tables still scroll as a unit. This is HUI's adaptation, not a change to the reviewed snapshot. */
+.chat-thread .chat-bubble .chat-text :where(table) { min-width: auto; }
 /* HUI recovery state: this is product-specific and intentionally stays out of
    the versioned OpenClaw reference snapshot above. */
 /* A settled run error reuses OpenClaw's composer-neighbor error card; HUI only
@@ -148,6 +155,62 @@
   );
 }
 
+/* The user turn the reader has scrolled past: one line over the transcript's top edge that jumps back to it. */
+.chat-sticky-prompt {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: 4px;
+  inset-inline: calc(var(--chat-thread-gutter) + var(--chat-thread-side-inset));
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.chat-sticky-prompt__jump {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(100%, var(--chat-thread-max-width));
+  min-width: 0;
+  padding: 4px 12px;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--panel-strong);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-sm);
+  font: 500 var(--control-ui-text-sm)/1.4 var(--font-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: var(--cursor-action);
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-in-out),
+    visibility 0s linear var(--duration-fast);
+}
+
+.chat-sticky-prompt[data-visible="true"] { pointer-events: auto; }
+
+.chat-sticky-prompt[data-visible="true"] .chat-sticky-prompt__jump {
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0s, 0s;
+}
+
+.chat-sticky-prompt__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.chat-sticky-prompt__icon { display: inline-flex; flex: none; width: 14px; height: 14px; color: var(--muted); }
+
+.chat-sticky-prompt__icon svg { width: 100%; height: 100%; stroke: currentColor; fill: none; stroke-width: 2px; stroke-linecap: round; stroke-linejoin: round; }
+
+.chat-sticky-prompt__jump:hover { background: var(--bg-hover); }
+.chat-sticky-prompt__jump:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 28%, transparent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-sticky-prompt__jump { transition: none; }
+}
+
 /* Native command options reuse the reference command sheet's geometry. */
 .slash-menu-item { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
 .slash-menu-item--active { background: var(--bg-hover); }
@@ -223,6 +286,127 @@
 .chat-attachments-preview { list-style: none; }
 .chat-tool-msg-summary__icon svg { width: 16px; height: 16px; }
 .chat-controls__model-option[hidden] { display: none; }
+/* The model picker's own two-step popover (views/home.ts): the providers, then one provider's models, with the reasoning
+   controls below a rule in the same box. A search replaces the steps with every provider's matches, so a power user
+   still reaches any model in one click. The popover is a flex column with one scoring box: the browse area scrolls, the
+   reasoning controls keep their room, and `--auto-size-available-height` (positionNativePicker) caps the whole box to
+   the side of the trigger it opens on. */
+.chat-pane__model-menu {
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(460px, var(--auto-size-available-height, calc(100vh - 96px)));
+}
+.chat-pane__model-browse { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.chat-pane__model-browse .chat-controls__model-options { overflow: visible; }
+.chat-pane__model-step { display: block; }
+/* Two author rules beat the attribute's own UA style, so each pane says what hidden means for it. */
+.chat-pane__model-step[hidden], .chat-pane__model-head[hidden], .chat-pane__model-empty[hidden] { display: none; }
+.chat-pane__model-section { padding: 6px 16px 4px; }
+/* The pinned row keeps its provider mark invisible so grouped rows line up under a heading; here the row is the model
+   itself, and in a search the provider it belongs to is the one thing the row has to say. */
+.chat-pane__model-menu .chat-controls__model-option-provider { visibility: visible; }
+.chat-pane__model-menu .chat-controls__model-option-meta { display: none; }
+.chat-pane__model-menu[data-model-step="search"] .chat-controls__model-option-meta { display: inline-flex; }
+.chat-pane__model-menu[data-model-step="search"] .chat-controls__model-option-meta::before { margin-inline-end: 5px; color: var(--muted); content: "·"; }
+.chat-pane__model-provider-count { margin-inline-start: 6px; flex: none; color: var(--muted); font-size: 10px; font-weight: 450; }
+.chat-pane__model-chevron { display: inline-flex; width: 14px; height: 14px; color: var(--muted); }
+.chat-pane__model-chevron svg { width: 100%; height: 100%; }
+/* The models pane's head: the way back to the providers, then whose models these are. It keeps the row's own stem so a
+   reader sees one list that changed depth rather than two panels. */
+.chat-pane__model-head { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 12px 2px 8px; }
+.chat-pane__model-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.chat-pane__model-back:hover, .chat-pane__model-back:focus-visible { background: var(--bg-hover); color: var(--text-strong); outline: none; }
+.chat-pane__model-back svg { width: 13px; height: 13px; }
+.chat-pane__model-head-label { min-width: 0; overflow: hidden; color: var(--text); font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.chat-pane__model-empty { margin: 0; padding: 18px 14px 22px; color: var(--muted); font-size: 12px; text-align: center; }
+/* The reasoning controls in the same box: the panel keeps its own anatomy and loses only the tint it wore inside the
+   composer's effort menu, where it sat on the menu's own surface. */
+.chat-pane__model-reasoning { flex: 0 0 auto; }
+.chat-pane__model-reasoning .chat-controls__reasoning-panel { border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: transparent; }
+/* The chat header's model chip and context ring. Both left the composer's bottom bar, so the header is where a
+   conversation now says which model and reasoning it runs on, and what its context holds. They lead the actions group:
+   the chip names the model, the ring its occupancy, then the run's own status. */
+.chat-pane__model-chip { display: flex; flex: 0 1 auto; min-width: 0; max-width: 260px; }
+.chat-pane__model-chip .chat-controls__model-picker { flex: 0 1 auto; min-width: 0; }
+.chat-pane__model-chip .chat-controls__model-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  max-width: 100%;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1;
+}
+.chat-pane__model-chip .chat-controls__model-trigger:hover, .chat-pane__model-chip .chat-controls__model-picker[open] > .chat-controls__model-trigger { border-color: var(--border-strong); background: var(--elevated); }
+.chat-pane__model-chip .chat-controls__model-trigger:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* The model's name is what gives way: the mark, the gauge and the level keep their boxes. */
+.chat-pane__model-chip .chat-controls__inline-select-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-pane__model-chip .chat-controls__trigger-provider-icon { --chat-composer-chip-icon: 14px; }
+/* The header's chip opens downward, so its chevron turns the other way from the composer's. */
+.chat-pane__model-chip .chat-controls__inline-select-chevron { transform: none; }
+.chat-pane__model-chip .chat-controls__inline-select[open] > .chat-controls__inline-select-trigger .chat-controls__inline-select-chevron { transform: rotate(180deg); }
+.chat-pane__model-effort { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--muted); font-size: 11.5px; }
+.chat-pane__model-effort .chat-controls__effort-gauge { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: 0 0 14px; }
+.chat-pane__model-effort .chat-controls__effort-gauge svg { width: 100%; height: 100%; }
+.chat-pane__model-effort .chat-controls__effort-gauge[data-effort-boost="max"], .chat-pane__model-effort .chat-controls__effort-gauge[data-effort-boost="ultra"] { color: var(--accent); }
+.chat-pane__model-effort-word { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-pane__context-chip { display: flex; flex: none; align-items: center; }
+.chat-pane__context-chip .context-ring { width: 28px; height: 28px; border-radius: var(--radius-full); }
+.chat-pane__context-chip .context-ring:hover, .chat-pane__context-chip .context-usage details[open] .context-ring { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.chat-pane__context-chip .context-ring:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.chat-pane__context-chip .context-ring__dial { width: 16px; height: 16px; }
+/* The header's context popover lands under its ring and inside the viewport: `positionNativePicker` pins its `left`
+   and `top` and writes the room it found as an inline `max-width`, so this only names the reading width a wide screen
+   gets — that cap narrows it on a phone, and the box scrolls itself so Compact now stays reachable. */
+.chat-pane__context-popover {
+  width: 320px;
+  max-height: min(70dvh, var(--auto-size-available-height, calc(100dvh - 96px)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.chat-pane__context-popover .context-usage__bar { margin-bottom: 10px; }
+/* A header short of room keeps the model's name and drops the level word, which the same popover still says one tap away.
+   Under 560px the chip takes a share of the header rather than its own content, because the cluster beside it is sized by
+   what it holds: a phone's header then writes both names, each ellipsizing to its own floor, and the row never wraps, so
+   it stays one line under 70px at 360px. */
+@container session-header (max-width: 720px) {
+  .chat-pane__model-effort-word { display: none; }
+}
+@container session-header (max-width: 560px) {
+  .chat-pane__model-chip { min-width: 0; max-width: 20cqi; }
+  .chat-pane__model-chip .chat-controls__model-trigger { gap: 5px; padding: 0 7px; }
+}
+@container session-header (max-width: 420px) {
+  /* A phone's header has no room for two names: the chip becomes its marks — the provider the model comes from, the
+     reasoning level and the chevron — while its accessible name and the popover one tap away still say both. That is
+     what keeps the header's leading group, a bot's chat above all, its room for the name it exists to write. */
+  .chat-pane__model-chip .chat-controls__inline-select-label { display: none; }
+}
+@media (max-width: 560px) {
+  /* The phone's own header: the ring keeps a finger's target beside the chip's 28px box. */
+  .chat-pane__context-chip .context-ring { width: 30px; height: 30px; }
+}
 /* HUI retains the user's runtime title and connection state in the header. */
 :is(.content--chat, .hui-session-multiplex__cell, .hui-embedded-session) > .transcript__head { flex: 0 0 auto; min-height: 48px; padding: 0 6px 0 12px; border-bottom: 0; background: var(--bg); user-select: none; }
 .chat-pane__header-leading { flex: 1 1 auto; min-width: 0; }
@@ -231,7 +415,7 @@
    HUI's metadata is longer than the reference breadcrumb segments. */
 .transcript__head { container-name: session-header; }
 .transcript__head .chat-pane__header-leading { flex: 1 1 0; }
-.transcript__head .chat-pane__header-trailing { flex: 0 0 auto; }
+.transcript__head .chat-pane__header-trailing { display: flex; flex: 0 0 auto; align-items: center; justify-content: flex-end; gap: 4px; margin-inline-start: auto; }
 .transcript__head .transcript__identity { flex: 1; min-width: 0; }
 .transcript__head .chat-pane__crumbs { display: flex; flex-direction: column; align-items: stretch; gap: 2px; }
 .transcript__head .session-row__dot { display: none; }
@@ -239,6 +423,46 @@
 .transcript__head .transcript__meta { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .transcript__head .transcript__title { margin: 0; }
 .transcript__head .transcript__meta { font-size: 11px; color: var(--muted); }
+/* The bot that started the session, beside its title (or a phone's panel chooser where that stands): one line at any
+   width, the title ellipsizing and the chip keeping the rest of the room for itself. */
+.chat-pane__title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* The title takes only the room its text needs, so the chip follows it instead of ending up at the header's edge; it
+   still ellipsizes when the two together outgrow the line. A phone's panel chooser keeps its own width — its picker
+   writes `min-width` inline, so no rule here can shrink it — and the chip takes the room that is left. */
+.chat-pane__title-line > .transcript__title { flex: 0 1 auto; min-width: 0; }
+.chat-pane__title-line > .picker-select { flex: 1 1 auto; }
+.chat-pane__creator {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 45%;
+  height: 20px;
+  padding: 0 7px 0 3px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.chat-pane__creator:hover { background: color-mix(in srgb, var(--muted) 20%, transparent); color: var(--text); }
+.chat-pane__creator:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chat-pane__creator-face { display: grid; flex: none; place-items: center; width: 16px; height: 16px; }
+/* A chip's mark is small on purpose: the same two knobs the message handoff's face uses. */
+.chat-pane__creator-face .bot-avatar--face hui-bot-face { --bot-face-size: 16px; }
+.chat-pane__creator-face .bot-avatar--emoji { width: 16px; height: 16px; margin: 0; font-size: 10px; }
+.chat-pane__creator-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The chip's two halves read as one sentence where the line has room. Where it does not — the drawer layout, whose
+   chooser takes the line at any width, and a narrow header by its own container rule below — the chip drops
+   "Started by" and keeps the bot's name, the one thing it exists to say, and stops shrinking so the squeeze lands on
+   the title or the chooser, which ellipsize by their own rules; `max-width` still caps a long name. The link carries
+   the whole sentence in its aria-label, so nothing is lost to a reader that does not see the chip. */
+.transcript__head .chat-pane__crumbs--picker .chat-pane__creator { flex: none; }
+.transcript__head .chat-pane__crumbs--picker .chat-pane__creator-prefix { display: none; }
 .transcript__head .session-history-action { flex-shrink: 0; }
 /* A phone shows the destination chooser where the title was, so the conversation keeps its row
    (panel-selector.ts). The chooser's kind word is dropped: this header only ever names the chat. */
@@ -276,6 +500,9 @@
 @container session-header (max-width: 600px) {
   .session-history-action { width: 28px; height: 28px; justify-content: center; padding: 0; }
   .session-history-action__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* A narrow header repeats what the drawer layout already does above: the chip keeps the bot's name alone. */
+  .chat-pane__creator { flex: none; }
+  .chat-pane__creator-prefix { display: none; }
 }
 .chat .transcript__note { width: calc(100% - 36px); max-width: 48rem; margin: 6px auto; }
 .chat-composer-neighbor-card__actions { display: inline-flex; align-items: center; gap: 8px; }
@@ -289,17 +516,68 @@
 .agent-chat__creating { gap: 12px; color: var(--text-strong); font-size: var(--control-ui-text-md); }
 .agent-chat__creating-copy { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; width: min(260px, 100%); }
 .agent-chat__creating-copy strong { color: var(--accent); font-variant-numeric: tabular-nums; }
-.agent-chat__creating wa-progress-bar { width: min(260px, 100%); --track-height: 4px; --track-color: color-mix(in srgb, var(--text-strong) 10%, transparent); --indicator-color: var(--accent); }
+.agent-chat__creating hui-progress { display: block; width: min(260px, 100%); }
+/* The track: HUI's own div below the UI SDK's floor, the library's part above it. Both are one 4px band in the panel's
+   own ink, and the part the value fills sits inside either one. */
+.agent-chat__creating hui-progress :is(.hui-progress__track, [data-slot="progress-track"]) { position: relative; display: flex; width: 100%; height: 4px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--text-strong) 10%, transparent); }
+.agent-chat__creating hui-progress ui-progress { display: block; width: 100%; }
+.agent-chat__creating hui-progress :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { background: var(--accent); transition: width 200ms var(--ease-out); }
+/* Nothing can say how far the work is: a half-track sweeps across it, as Web Awesome's own bar did, until a percent
+   arrives and the indicator becomes that share of the track. */
+.agent-chat__creating hui-progress[data-indeterminate] :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { position: absolute; inset-block: 0; inset-inline-start: -50%; width: 50%; animation: hui-progress-indeterminate 2.5s infinite cubic-bezier(0.37, 0, 0.63, 1); }
+@keyframes hui-progress-indeterminate {
+  0% { inset-inline-start: -50%; }
+  75%, 100% { inset-inline-start: 100%; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .agent-chat__creating wa-progress-bar::part(indicator) { transition-duration: 0ms; }
-  .agent-chat__creating wa-progress-bar[indeterminate]::part(indicator) { inset-inline-start: 0; width: 100%; animation: none; opacity: .45; }
+  .agent-chat__creating hui-progress :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { transition-duration: 0ms; }
+  .agent-chat__creating hui-progress[data-indeterminate] :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { inset-inline-start: 0; width: 100%; animation: none; opacity: .45; }
+}
+/* The transcript's place while a session opens or its runtime starts. The rows
+   take the conversation's own width, so watcher and activity cards below stay
+   in their column instead of following a centered empty state. */
+.chat-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  padding: 6px 0 2px;
+  --skeleton-base: color-mix(in srgb, var(--muted) 14%, transparent);
+  --skeleton-highlight: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.chat-skeleton__status { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--text-strong); font-size: var(--control-ui-text-sm); }
+.chat-skeleton__status .hui-orbit { width: 14px; height: 14px; }
+.chat-skeleton__note { margin: -8px 0 0; color: var(--muted); font-size: var(--control-ui-text-sm); text-align: center; }
+.chat-skeleton__rows { display: grid; gap: 20px; width: 100%; }
+.chat-skeleton__row { display: grid; gap: 8px; width: 84%; }
+.chat-skeleton__row--user { justify-self: end; width: 38%; }
+.chat-skeleton__row .skeleton { height: 12px; border-radius: 6px; }
+.chat-skeleton__row--user .skeleton { height: 14px; }
+.chat-starting { display: flex; align-items: center; gap: 7px; margin: 2px 0 14px; color: var(--muted); font-size: var(--control-ui-text-sm); }
+.chat-cached-tail {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0 2px;
+  --skeleton-base: color-mix(in srgb, var(--muted) 14%, transparent);
+  --skeleton-highlight: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.chat-cached-tail__rows { display: grid; gap: 8px; width: 100%; }
+.chat-cached-tail .skeleton { height: 12px; border-radius: 6px; }
+.chat-cached-tail__line { width: 72%; }
+.chat-cached-tail__line--short { width: 44%; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-cached-tail .skeleton::after { animation: none; }
+}
+.chat-starting { display: flex; align-items: center; gap: 7px; margin: 2px 0 14px; color: var(--muted); font-size: var(--control-ui-text-sm); }
+.chat-starting .hui-orbit { width: 14px; height: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-skeleton .skeleton::after { animation: none; }
+}
+@media (max-width: 640px) {
+  .chat-skeleton__row { width: 88%; }
+  .chat-skeleton__row--user { width: 52%; }
 }
 .chat-session-rail { display: flex; flex: 0 0 min(360px, 36vw); min-width: 280px; min-height: 0; flex-direction: column; border-left: 1px solid var(--border); background: var(--panel); }
-.chat-session-rail__header { display: flex; min-height: 52px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--border); }
-.chat-session-rail__header > div { display: grid; gap: 2px; min-width: 0; }
-.chat-session-rail__header strong { color: var(--text-strong); font-size: 13px; }
-.chat-session-rail__header span, .chat-session-rail__note { color: var(--muted); font-size: 11px; }
-.chat-session-rail__thread { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 16px; overflow: auto; padding: 18px 14px; }
 .chat-pane__header-actions { display: flex; flex: none; align-items: center; gap: 4px; }
 .session-history-action { gap: 6px; }
 .session-history-action__icon { display: inline-flex; width: 16px; height: 16px; }
@@ -353,12 +631,6 @@
     --chat-persistent-footer-opacity: 1;
   }
 }
-.chat-session-rail__question { align-self: flex-end; max-width: 92%; padding: 9px 12px; border-radius: 14px 14px 4px 14px; background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--text-strong); font-size: 13px; }
-.chat-session-rail__answer { color: var(--chat-text); font: var(--chat-text-size)/1.55 var(--font-chat); }
-.chat-session-rail__answer > :first-child { margin-top: 0; }
-.chat-session-rail__answer > :last-child { margin-bottom: 0; }
-.chat-session-rail__error { color: var(--danger); font-size: 13px; }
-.chat-session-rail__note { margin: 0; padding: 10px 14px; border-top: 1px solid var(--border); }
 @media (max-width: 760px) {
   .chat-session-rail { position: absolute; z-index: 8; inset: 0; min-width: 0; border-left: 0; background: var(--bg); }
 }
@@ -403,6 +675,12 @@ hui-widget-card { display: block; width: 100%; }
 .hui-widget-card__notice { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--chat-attachment-border); color: var(--warn); font-size: 12px; line-height: 1.45; }
 .hui-widget-card__notice svg { flex: none; width: 14px; height: 14px; margin-top: 1px; }
 .hui-widget-card__notice span { min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+/* A questionnaire option's HTML mockup: the same sandbox frame without the
+   widget card's header or full-screen control, inside a preview that already
+   bounds and scrolls it. */
+.hui-widget-card--compact .hui-widget-card__body { min-height: 0; padding: 0; }
+.hui-widget-card--compact .hui-widget-card__frame { height: var(--hui-widget-height, 120px); }
+.hui-widget-card--compact .hui-widget-card__loading { background: transparent; }
 .hui-widget-card__guard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .hui-widget-card[data-expanded] {
   position: fixed; inset: 0; z-index: 1000; width: 100%; max-width: none; height: 100%; max-height: none;
@@ -448,6 +726,49 @@ hui-file-ref.is-linked:focus-visible {
    gone when the card renders keep only Download. */
 hui-file-ref.chat-presented-media__reveal:not(.is-linked) { display: none; }
 
+/* A session another message named (components/session-ref.ts): the text that was
+   typed until the registry resolves it, then a chip whose long title truncates
+   and whose status stays whole beside it. */
+hui-session-ref { display: inline; }
+
+hui-session-ref a.session-ref {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 22rem;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--link);
+  text-decoration: none;
+  vertical-align: baseline;
+}
+
+hui-session-ref a.session-ref:hover {
+  border-color: var(--border-strong);
+  color: var(--link-hover, var(--link));
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+hui-session-ref a.session-ref:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.session-ref__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-ref__status {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
 /* Rich Markdown embeds stay bounded by the transcript and fail locally: one
    malformed diagram or blocked provider must not blank the assistant turn. */
 hui-mermaid,
@@ -479,7 +800,11 @@ hui-vega-chart {
 hui-vega-chart > svg { display: block; max-width: 100%; height: auto; margin: auto; }
 hui-mermaid:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 hui-vega-chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-hui-mermaid > svg { display: block; width: auto; min-width: min(100%, 360px); max-width: none; height: auto; max-height: 660px; margin: auto; }
+hui-mermaid > svg { display: block; width: auto; min-width: min(100%, 360px); max-width: 100%; height: auto; max-height: 660px; margin: auto; }
+/* An embed takes its width from the turn, so the turn must have one: a bubble sized to its content resolves the
+   embed's percentages against itself, which collapses the drawing into a stamp (a flowchart measured 92x27 px in a
+   768 px transcript). A turn holding an embed takes the transcript's width, the way one holding attachments does. */
+:is(.chat-bubble, .chat-text):has(hui-mermaid, hui-vega-chart) { width: 100%; }
 .markdown-rich-embed__status,
 .markdown-rich-embed__error {
   display: flex;
@@ -839,12 +1164,80 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 }
 .action-toast[data-level="error"] .app-toast__icon { color: var(--danger); }
 .action-toast .app-toast__dismiss svg { width: 16px; height: 16px; }
+/* The archive notice's dismiss is a flat × of its own, so only its triangle takes the level's colour. */
+.session-archive-toast[data-level="warning"] .app-toast__icon { color: var(--warn); }
+.session-archive-toast[data-level="error"] .app-toast__icon { color: var(--danger); }
 
-/* Suggested task card (OpenClaw task-suggestion port). HUI adds a secondary
-   Jira action beside the primary start action instead of a split button.
-   The tray is 50px wider than OpenClaw's 450px so both split buttons share one
-   row even in a monospace interface font; narrower panes still wrap them. */
-.chat-gutter-stack { width: min(500px, calc(100% - 28px)); }
+/* Suggested task rows (OpenClaw task-suggestion port). Each suggestion is a
+   folded row at the transcript's live edge; opening it shows where the work
+   would run, the problem, the proposed fix and the actions. HUI adds a
+   secondary Jira action beside the primary start action instead of a split
+   button. The row is the disclosure, so there is no pager and no Show details
+   step, and no overlay geometry or shadow is left from the card. */
+.chat-suggestion {
+  /* The vendored `.task-suggestion__start` rules read these from the card
+     wrapper the rows replaced; the row owns them now. */
+  --task-suggestion-path-bg: color-mix(in srgb, var(--panel-hover) 84%, var(--text) 16%);
+  --task-suggestion-action-bg: oklch(from var(--accent) min(l, 0.5) c h);
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+}
+/* The first row clears the last transcript row; rows that follow stay tight. */
+.chat-thread-inner > :not(.chat-suggestion) + .chat-suggestion { margin-top: 8px; }
+.chat-suggestion + .chat-suggestion { margin-top: 6px; }
+.chat-suggestion__row {
+  display: flex; align-items: center; gap: 6px;
+  min-height: 34px; padding: 4px 8px;
+  border-radius: 11px;
+  cursor: var(--cursor-action, pointer);
+  list-style: none;
+}
+.chat-suggestion__row::-webkit-details-marker { display: none; }
+.chat-suggestion__row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.chat-suggestion__mark { display: inline-flex; flex: 0 0 auto; color: var(--accent); }
+.chat-suggestion__mark svg { width: 12px; height: 12px; }
+.chat-suggestion__label {
+  flex: 0 0 auto; color: var(--muted);
+  font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+}
+.chat-suggestion__title {
+  flex: 1 1 auto; min-width: 0; overflow: hidden;
+  color: var(--text); font-size: 12.5px; font-weight: 600;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-suggestion__chevron { display: inline-flex; flex: 0 0 auto; color: var(--muted); transition: transform 140ms var(--ease-out, ease-out); }
+.chat-suggestion__chevron svg { width: 12px; height: 12px; }
+.chat-suggestion[open] .chat-suggestion__chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .chat-suggestion__chevron { transition: none; } }
+.chat-suggestion__body { display: grid; gap: 10px; padding: 2px 10px 10px; }
+/* The summary line ellipsizes its title, so the opened body repeats it whole, readable on a phone. */
+.chat-suggestion__full-title {
+  color: var(--text); font-size: 12.5px; font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.chat-suggestion__meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.chat-suggestion__path {
+  min-width: 0; padding: 1px 5px; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 5px;
+  background: var(--task-suggestion-path-bg); color: var(--muted);
+  font: 11px var(--font-mono); text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-suggestion__tools { display: flex; flex: 0 0 auto; align-items: center; }
+.chat-suggestion__field { display: grid; gap: 2px; min-width: 0; }
+.chat-suggestion__body .task-suggestion__section { margin: 0; }
+.chat-suggestion__body .chat-text { font-size: 12.5px; line-height: 1.45; }
+/* The header flag is how the rows are found again once they scroll away. */
+.chat-suggestions-toggle { position: relative; }
+/* Keeps the geometry of the vendored `.chat-tasks-toggle__badge` it replaces. */
+.chat-suggestions-toggle__badge {
+  position: absolute; top: 0; right: -2px;
+  min-width: 14px; height: 14px; padding: 0 3px;
+  border-radius: var(--radius-full);
+  background: var(--primary); color: var(--primary-foreground);
+  font-size: 9px; font-weight: 650; line-height: 14px; text-align: center;
+  pointer-events: none;
+}
 .task-suggestion__actions { gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .task-suggestion__actions .task-suggestion__start { cursor: var(--cursor-action, pointer); }
 .task-suggestion__actions .task-suggestion__start:disabled { cursor: not-allowed; opacity: .6; }
@@ -867,39 +1260,19 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 .task-suggestion__jira-icon { display: inline-flex; color: #2684ff; }
 .task-suggestion__jira-icon svg { width: 13px; height: 13px; }
 .task-suggestion__start .hui-orbit { transform: scale(.7); }
-/* Problem / proposed fix sit where OpenClaw shows its instruction prompt. */
-.task-suggestion__details {
-  position: relative; z-index: 1; max-height: 14rem; margin-top: -5px; padding: 10px 13px;
-  overflow: auto; border: 1px solid var(--border); border-radius: 10px;
-  background: var(--task-suggestion-prompt-bg); font-size: 12.5px; line-height: 1.45;
-}
-.task-suggestion__details:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .task-suggestion__section {
   margin: 10px 0 4px; color: var(--muted); font-size: 11px; font-weight: 700;
   letter-spacing: .04em; text-transform: uppercase;
 }
 .task-suggestion__section:first-child { margin-top: 0; }
-.task-suggestion__markdown { font-size: inherit; }
-.task-suggestion__markdown > :first-child { margin-top: 0; }
-.task-suggestion__markdown > :last-child { margin-bottom: 0; }
 .task-suggestion__unknown { margin: 0; color: var(--muted); font-style: italic; }
-/* The vendored `.task-suggestion__instruction-body code` rule styles the path
-   chip; inline and block code inside the Markdown keep ordinary chat styling. */
-.task-suggestion__details code {
-  position: static; z-index: auto; width: auto; max-width: none;
-  padding: 1px 5px; overflow: visible; border: 1px solid var(--border);
-  border-radius: 5px; background: var(--task-suggestion-path-bg);
-  font-size: 11.5px; white-space: normal; mask-image: none;
-}
-.task-suggestion__details pre { max-height: none; margin: 6px 0; padding: 8px 10px; }
-.task-suggestion__details pre code { padding: 0; border: 0; background: none; white-space: pre-wrap; }
 
 /* OpenClaw's split start button: primary action plus a chevron menu. */
 .task-suggestion__start-group { display: inline-flex; align-items: stretch; }
 .task-suggestion__start-menu { display: inline-flex; }
 .task-suggestion__actions .task-suggestion__start--options { padding: 0 8px; }
 .task-suggestion__start--options svg { width: 13px; height: 13px; }
-/* The start menu belongs to the card, whose actions are 12px; the generic
+/* The start menu belongs to the row, whose actions are 12px; the generic
    session menu (13px, 28px rows) reads oversized next to them. */
 wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px; }
 .task-suggestion__start-menu wa-dropdown-item.session-menu__item { font-size: 12px; padding: 0 7px; }
@@ -935,61 +1308,150 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
 }
 
 /* HUI's `ask_user_question` card (components/questionnaire-card.ts): OpenClaw's
-   question panel with a question strip and a preview of the focused option. */
-.questionnaire-card__tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.questionnaire-card__tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-full);
-  background: transparent;
+   question panel, stepped like ChatGPT's questionnaire: a segmented progress
+   bar, one question at a time, and Back/Next with a preview of the focused
+   option. */
+.questionnaire-card__step-label {
+  margin-left: auto;
   color: var(--muted);
-  font: inherit;
+  font-family: var(--mono);
   font-size: var(--control-ui-text-sm);
-  cursor: var(--cursor-action);
+  letter-spacing: 0.06em;
 }
 
-.questionnaire-card__tab:hover,
-.questionnaire-card__tab:focus-visible {
-  background: var(--panel-hover);
-  color: var(--text);
-  outline: none;
+.questionnaire-card__progress {
+  display: flex;
+  gap: 4px;
 }
 
-.questionnaire-card__tab:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
+.questionnaire-card__segment {
+  flex: 1 1 0;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text-strong) 14%, transparent);
 }
 
-.questionnaire-card__tab[aria-selected="true"] {
-  border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
-  background: color-mix(in srgb, var(--accent-subtle) 55%, var(--panel));
+.questionnaire-card__segment:is([data-state="done"], [data-state="current"]) {
+  background: var(--accent);
+}
+
+.questionnaire-card__section {
+  margin-top: -2px;
   color: var(--text-strong);
-  font-weight: 600;
-}
-
-.questionnaire-card__tab-check {
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.questionnaire-card__tab-check:empty {
-  display: none;
+  font-size: var(--control-ui-text-md);
+  font-weight: 650;
+  line-height: 1.3;
 }
 
 .questionnaire-card__hint {
   margin-top: -6px;
   color: var(--muted);
   font-size: var(--control-ui-text-sm);
+}
+
+.questionnaire-card__answer {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.questionnaire-card__value {
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The answer's slider is HUI's `<hui-slider>`: the SDK's parts, or HUI's own native range below the floor, painted as the
+ * browser's accent-coloured range drew it — a thin rail, the accent up to the thumb, and an accent knob. */
+.questionnaire-card__slider {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.questionnaire-card__slider ui-slider-track {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text-strong) 14%, transparent);
+}
+
+.questionnaire-card__slider ui-slider-indicator {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+
+.questionnaire-card__slider ui-slider-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--text-strong) 28%, transparent);
+  transition: box-shadow 160ms var(--ease-out);
+}
+
+/* The ring the native input drew around its box now sits on the thumb: the range that takes the focus is inside it. */
+.questionnaire-card__slider ui-slider-thumb:has(:focus-visible) {
+  border-radius: var(--radius-full);
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+/* A browser without `:has()` keeps a ring on the same thumb through `:focus-within`. It cannot tell a keyboard from a
+ * pointer, so it is the fallback rather than the rule; `support.ts` keeps the SDK off such browsers anyway. */
+@supports not selector(:has(*)) {
+  .questionnaire-card__slider ui-slider-thumb:focus-within {
+    border-radius: var(--radius-full);
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+
+  .chat-controls__reasoning-range ui-slider-thumb:focus-within {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+}
+
+/* A drag shows on the knob before the answer is read back, as the browser's own range showed it. */
+.questionnaire-card__slider ui-slider-thumb[data-dragging] {
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.questionnaire-card__range {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: var(--control-ui-text-sm);
+}
+
+.questionnaire-card__text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 6.5rem;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: calc(11px * var(--openclaw-corner-radius-scale));
+  corner-shape: superellipse(1.5);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--control-ui-text-sm);
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.questionnaire-card__text:focus-visible {
+  border-color: var(--border);
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.questionnaire-card__text::placeholder {
+  color: var(--muted);
 }
 
 .questionnaire-card__body--preview {
@@ -1010,11 +1472,31 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   font-size: var(--control-ui-text-sm);
 }
 
+.questionnaire-card__preview--widget { padding: 8px; }
+
 .questionnaire-card__preview .chat-text > :first-child { margin-top: 0; }
 .questionnaire-card__preview .chat-text > :last-child { margin-bottom: 0; }
 
-/* The question card dock is as wide as the composer: a wide card makes room
-   for its preview, a narrow one stacks it under the options. */
+/* The pending question is the transcript's last row, not a dock sharing the
+   composer's frame: it scrolls with the conversation, so scrolling back for
+   context neither hides nor moves it, and the composer stays a free input. */
+.chat-question-dock {
+  display: block;
+  min-width: 0;
+  margin-block-start: 4px;
+  padding-block-end: 6px;
+}
+
+/* The reference card blurs what is behind it, for a dock over the transcript's
+   fade. In the transcript a blurred row left whole rows blank while scrolling a
+   long chat, and the card's own surface is opaque, so the blur only cost paint. */
+.chat-question-dock .chat-question-panel {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* The question card follows the transcript's content width, which leaves room
+   for its preview; a narrow one stacks the preview under the options. */
 @media (max-width: 720px) {
   .questionnaire-card__body--preview {
     grid-template-columns: minmax(0, 1fr);
@@ -1050,6 +1532,71 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
     margin: 0 -12px -12px;
     padding: 10px 12px 12px;
   }
+}
+
+/* The card's top line is its fold control: a button wearing the panel's own
+   topline row, so the open header and the folded bar read as the same handle. */
+.questionnaire-card__fold {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: var(--cursor-action);
+}
+
+.questionnaire-card__fold:hover {
+  background: var(--panel-hover);
+}
+
+.questionnaire-card__fold:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Folded to one row, the card's bar fills the panel: its corners and focus ring
+   stay inside the panel's own, and it reads as the button it is. */
+.questionnaire-card.chat-question-panel--collapsed {
+  /* One child: the panel's second column and gap would leave a strip beside it. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.questionnaire-card--collapsed .chat-question-panel__collapsed-button {
+  border-radius: inherit;
+}
+
+.questionnaire-card--collapsed .chat-question-panel__collapsed-button:hover {
+  background: var(--panel-hover);
+}
+
+.questionnaire-card--collapsed .chat-question-panel__collapsed-button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* What a folded card keeps: its title and, beside it, the tally of answered
+   questions, or the question itself when the call asked only one. Chosen
+   answers never show here, only how many there are. */
+.questionnaire-card__collapsed-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.questionnaire-card__collapsed-copy > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.questionnaire-card__collapsed-note {
+  flex: 0 1 auto;
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .chat-question-summary--expired { border-left-color: color-mix(in srgb, var(--warn) 70%, var(--border)); }
@@ -1236,38 +1783,121 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   content: "";
 }
 
-.chat-controls__reasoning-range::-webkit-slider-runnable-track {
-  border-color: transparent;
+/* The effort slider is HUI's `<hui-slider>`: the SDK's parts, or HUI's own native range below the SDK's floor. The
+ * spectrum layer draws the gradual fill, so the library's track and indicator stay clear and only the thumb is painted.
+ * The old `::-webkit-slider-thumb` rules of the reference stop matching here and these parts take their place. */
+/* The lane the native range filled, and now the box around the SDK's control: the control is centred in it, so the
+ * thumb sits on the rail's centre line as the native thumb did instead of the three pixels above it that a top-aligned
+ * control put it. */
+.chat-controls__reasoning-range {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+/* The lane's width goes to the library's root inside `<hui-slider>` (src/components/ui-sdk/slider.ts), not to the host:
+ * a flex item takes its content's width unless something grows it, so the control and its rail collapsed to the thumb's
+ * own 34 px. The host is the flex container; `<ui-slider>` is the flex item that fills it. */
+.chat-controls__reasoning-range > ui-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The thumb travels between the spectrum's rounded ends, as the native range's did inside its own track. */
+.chat-controls__reasoning-range ui-slider-track {
+  margin-inline: 17px;
+}
+
+.chat-controls__reasoning-range ui-slider-track,
+.chat-controls__reasoning-range ui-slider-indicator {
+  border-radius: var(--radius-full);
   background: transparent;
 }
 
-.chat-controls__reasoning-range::-moz-range-track,
-.chat-controls__reasoning-range::-moz-range-progress {
-  border-color: transparent;
-  background: transparent;
-}
-
-.chat-controls__reasoning-range::-webkit-slider-thumb {
+.chat-controls__reasoning-range ui-slider-thumb {
   width: calc(24px + 10px * var(--effort-fill, 0));
   height: calc(18px + 4px * var(--effort-fill, 0));
-  margin-top: calc((26px - (18px + 4px * var(--effort-fill, 0))) / 2);
+  border-radius: var(--radius-full);
   background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
-  transition: width 180ms ease, height 180ms ease, margin-top 180ms ease;
-}
-
-.chat-controls__reasoning-range::-moz-range-thumb {
-  width: calc(24px + 10px * var(--effort-fill, 0));
-  height: calc(18px + 4px * var(--effort-fill, 0));
-  background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
   transition: width 180ms ease, height 180ms ease;
 }
 
-.chat-controls__reasoning-range--unset::-webkit-slider-thumb {
+.chat-controls__reasoning-range--unset ui-slider-thumb {
   background: var(--muted);
 }
 
-.chat-controls__reasoning-range--unset::-moz-range-thumb {
+/* The ring sits on the thumb, because the range that takes the focus is inside it. */
+.chat-controls__reasoning-range ui-slider-thumb:has(:focus-visible) {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.chat-controls__reasoning-range[disabled] ui-slider-control {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* A browser below the SDK's floor keeps HUI's native range: the same transparent track over the spectrum, and the same
+ * thumb, sized by the same fill. */
+.chat-controls__reasoning-range > input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 26px;
+  margin: 0;
+  background: transparent;
+}
+
+/* One pseudo-element per rule: a list mixing `::-webkit-slider-*` and `::-moz-range-*` is dropped whole by whichever engine
+ * does not know one of them, which is why the development server painted no track and the minified bundle did. */
+.chat-controls__reasoning-range > input[type="range"]::-webkit-slider-runnable-track {
+  border-color: transparent;
+  background: transparent;
+}
+
+.chat-controls__reasoning-range > input[type="range"]::-moz-range-track,
+.chat-controls__reasoning-range > input[type="range"]::-moz-range-progress {
+  border-color: transparent;
+  background: transparent;
+}
+
+.chat-controls__reasoning-range > input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: calc(24px + 10px * var(--effort-fill, 0));
+  height: calc(18px + 4px * var(--effort-fill, 0));
+  border: 0;
+  border-radius: var(--radius-full);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: width 180ms ease, height 180ms ease;
+}
+
+.chat-controls__reasoning-range > input[type="range"]::-moz-range-thumb {
+  appearance: none;
+  width: calc(24px + 10px * var(--effort-fill, 0));
+  height: calc(18px + 4px * var(--effort-fill, 0));
+  border: 0;
+  border-radius: var(--radius-full);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: width 180ms ease, height 180ms ease;
+}
+
+.chat-controls__reasoning-range--unset > input[type="range"]::-webkit-slider-thumb {
   background: var(--muted);
+}
+
+.chat-controls__reasoning-range--unset > input[type="range"]::-moz-range-thumb {
+  background: var(--muted);
+}
+
+.chat-controls__reasoning-range > input[type="range"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .chat-controls__reasoning-dot {
@@ -1472,17 +2102,183 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
     animation: chat-effort-ultra-shine 2.6s linear infinite;
   }
 
-  .chat-controls__reasoning-slider[data-effort-boost="ultra"] .chat-controls__reasoning-range::-webkit-slider-thumb {
-    animation: chat-effort-ultra-thumb 1.8s ease-in-out infinite;
-  }
-
-  .chat-controls__reasoning-slider[data-effort-boost="ultra"] .chat-controls__reasoning-range::-moz-range-thumb {
+  .chat-controls__reasoning-slider[data-effort-boost="ultra"] .chat-controls__reasoning-range ui-slider-thumb {
     animation: chat-effort-ultra-thumb 1.8s ease-in-out infinite;
   }
 }
 
-/* One card for a turn's tool calls (src/views/chat/tool-call-group.ts): a mark stack and a live "Using N tools"
- * header over one row per call. Rows are 40px so a long run stays scannable; only the row's own body opens. */
+/* One trail for a turn's activity (src/lib/activity-trail.ts, src/views/home.ts): one disclosure whose summary carries
+the turn's clock, what its calls did, a failed mark and the chips its calls proved, and whose opened body lists the
+reasoning and each run of calls — in the base app's own tool card — in transcript order. The summary's label ellipsises
+and the chips take a line of their own when room runs out; the body scrolls the stretch, and an opened call keeps its
+own card cap below. */
+.chat-activity-trail {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chat-activity-trail__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 0;
+}
+
+.chat-activity-trail__label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--text) 88%, transparent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A failed call is named in the collapsed header, never only inside the fold: the mark carries the danger colour and
+the count stays whole, so the label's ellipsis never eats it. */
+.chat-activity-trail__failed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--danger);
+  font-size: calc(var(--control-ui-text-xs) + 1px);
+  white-space: nowrap;
+}
+
+.chat-activity-trail__failed-mark {
+  display: inline-flex;
+  align-items: center;
+}
+
+.chat-activity-trail__failed-mark svg {
+  width: 13px;
+  height: 13px;
+}
+
+.chat-activity-trail__head .tool-call-group__marks {
+  flex: none;
+  padding-left: 0;
+}
+
+/* The chips a stretch's calls proved: its file, its pull requests and issues, and the sessions it named. They hang on the
+summary, on a line of their own when the header runs out of room, so a folded trail says what it touched while the label
+keeps the room it has on a phone. */
+.chat-activity-trail__chips {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+/* An opened call inside a trail keeps the cap it always had: the trail scrolls the stretch, and a call taller than its
+   own card still scrolls inside the card it owns (`views/chat/tool-call-group.ts`). */
+.chat-activity-group__body .tool-call-row .chat-tool-msg-body {
+  max-height: min(520px, 60vh);
+  overflow-y: auto;
+}
+
+/* The trail's one body keeps the cap it already had and opens at its end, where the newest call is, so the reader lands
+on what the turn is doing now instead of its first line. It carries the trail's one scale — the 14px a call row draws —
+so reasoning and calls read as one list rather than two type sizes. */
+.chat-activity-group__body {
+  overscroll-behavior: contain;
+  font-size: calc(var(--control-ui-text-sm) + 2px);
+  line-height: 1.5;
+}
+
+.chat-activity-group__body:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Folded reasoning keeps the reading face its own rule gives it (`--font-chat`) and takes only the trail's scale and
+   its quieter colour: the one body declares the size, never a second family. */
+.chat-activity-group__body .chat-activity-message {
+  font-size: inherit;
+  line-height: inherit;
+  color: color-mix(in srgb, var(--text) 88%, transparent);
+}
+
+.chat-activity-group__body .chat-activity-message > :first-child { margin-top: 0; }
+.chat-activity-group__body .chat-activity-message > :last-child { margin-bottom: 0; }
+
+.tool-call-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--panel-strong) 55%, transparent);
+  color: var(--muted);
+  font-size: calc(var(--control-ui-text-xs) + 1px);
+  line-height: 1.6;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+a.tool-call-chip {
+  color: var(--link);
+}
+
+a.tool-call-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--link-hover, var(--link));
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+a.tool-call-chip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.tool-call-chip--file hui-file-ref {
+  color: inherit;
+}
+
+/* A file chip is a pill only where it goes somewhere: before the gateway confirms the file it is the plain reference the
+card draws, so a temp or missing path reads as the text it is. */
+.tool-call-chip--file:not(:has(hui-file-ref.is-linked)) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+/* A session chip already draws its own pill; the trail keeps that pill and only stops it outgrowing the row. */
+.tool-call-chip--session {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.tool-call-chip--session a.session-ref {
+  max-width: min(22rem, 100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-activity-trail__label--live {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--text) 62%, transparent) 0%, var(--text-strong) 40%, color-mix(in srgb, var(--text) 62%, transparent) 70%);
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: tool-call-shimmer 1.6s ease-in-out infinite;
+  }
+}
+
+/* One card for a run of consecutive calls inside a trail (src/views/chat/tool-call-group.ts): the base app's own
+disclosure, a mark stack and a live "Using N tools" header that settles to "Used N tools", over one row per call. Rows
+are 42px so a long run stays scannable; only the row's own body opens. The trail opens the card with itself; the card's
+own toggle still closes it. */
 .tool-call-group {
   width: 100%;
   min-width: 0;
@@ -1663,7 +2459,8 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
 .tool-call-row .chat-tool-term__cmd,
 .tool-call-row .chat-tool-term__out { min-width: 0; max-width: 100%; }
 
-.tool-call-row .chat-tool-msg-body { overflow: hidden; }
+/* The well is the card's one scroll container: a call taller than its cap scrolls inside it instead of clipping. */
+.tool-call-row .chat-tool-msg-body { overflow-x: hidden; overflow-y: auto; }
 .tool-call-row .chat-tool-term__out { overflow-x: auto; }
 .tool-call-row .chat-tool-card__block-content { max-width: 100%; overflow-x: auto; }
 
@@ -1679,7 +2476,6 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   padding: 10px 14px;
   font-size: calc(var(--control-ui-text-sm) + 2px);
 }
-
 .tool-call-group__rows { padding: 5px 0 8px; }
 
 .tool-call-row__toggle {
@@ -1692,10 +2488,13 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
 .tool-call-row__meta { font-size: calc(var(--control-ui-text-xs) + 1px); }
 .tool-call-group__mark { width: 23px; height: 23px; }
 
-/* A file body is reference material, not the answer: it scrolls inside the well instead of stretching the card. */
-.tool-call-row .chat-tool-card__block-content {
-  max-height: min(38vh, 380px);
-  overflow: auto;
+/* The well scrolls the whole body, so no inner block keeps a vertical scrollbar of its own: a nested one would hide the
+   tail a second time. A line too long for the card still scrolls sideways inside its own block. */
+.tool-call-row .chat-tool-term__out,
+.tool-call-row .chat-tool-card__block-content,
+.tool-call-row .chat-tool-codemode__calls {
+  max-height: none;
+  overflow-y: hidden;
 }
 
 /* A CLI's own tint: the mark keeps its brand color, the chip behind it only borrows 12% of it. */
@@ -1726,16 +2525,16 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   display: grid;
   place-items: center;
   font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
-  font-size: 14px;
   line-height: 1;
   font-variant-emoji: emoji;
 }
 
-.tool-call-group__emoji { font-size: 13px; }
-
 /* Emoji read best a touch larger than the stroke marks at the same box. */
 .tool-call-row__icon--emoji { font-size: 15px; }
-.tool-call-group__emoji { font-size: 14px; }
+
+/* Inside a group's 24px ring an emoji's ink covers all but the ring itself at 14px, so three marks read as three
+   different sizes. Its ink is about 1.28em, which leaves the ring clear at 10px. */
+.tool-call-group__emoji { font-size: 10px; }
 
 /* HUI sends a run's queued steers now, so the queue carries one row above them: a blocking tool call can hold a steer
    for minutes, and stopping the turn is the only way past it. */
@@ -1850,7 +2649,61 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   .session-progress-card--composer .session-progress-card__summary { padding: 5px 8px; }
   .agent-chat__input--mobile-toolbar { --chat-composer-min-height: 90px; }
   .agent-chat__input--mobile-toolbar .agent-chat__composer-footer { padding-block: 0; }
-  .agent-chat__composer-combobox > :is(textarea, input) { padding-top: 7px; padding-bottom: 7px; }
+  .agent-chat__composer-combobox { --chat-composer-editor-pad-block: 7px; }
+}
+
+/* The composer's primary fill holds its glyph the way a button holds its label: one ink pair, stated by the button
+ * (`color: var(--primary-foreground)` on the fill). The reference draws that glyph at 2 units on a 24-unit grid, which a
+ * 21px box renders as a 1.75px stroke — the colour clears AA in both modes (5.17:1 on light `--primary`, 4.75:1 on dark)
+ * while the arrow itself reads as a pale sketch of one at 1x. 2.5 units gives every stroke a solid core. */
+.agent-chat__input .chat-send-btn--send > svg { stroke-width: 2.5px; }
+
+/* An unavailable Send keeps the muted wash that says "not yet", and its arrow keeps enough ink to be read on it: the
+ * reference's tertiary step measured 2.62:1 on that wash in the light theme (3.65:1 in the dark one), a glyph to hunt
+ * for. The quiet tier the microphone and the plus already wear is the same reserved ink, so the row keeps one ramp. */
+.agent-chat__input .chat-send-btn:disabled { color: var(--chat-composer-secondary); }
+
+/* The phone's footer paints one glyph tier (`--muted`) over every icon it holds (`openclaw-reference/chat/
+ * composer-surface.css`), and that tier outranks the two fills which state their own ink: Send's arrow read 1.05:1 on
+ * `--primary` at 390px, and Stop's square lost the `--danger` that says "interrupt". Both pairs are restated here for the
+ * narrower cascade; an unavailable Send keeps the muted tier, because its fill is then a step of the surface, not the
+ * accent. */
+@media (max-width: 560px) {
+  .agent-chat__input--mobile-toolbar
+    .agent-chat__composer-footer
+    .chat-send-btn--send:not(:disabled)
+    > svg {
+    color: var(--primary-foreground);
+  }
+
+  .agent-chat__input--mobile-toolbar
+    .agent-chat__composer-footer
+    .chat-send-btn--stop
+    > svg {
+    color: var(--danger);
+  }
+}
+
+/* The phone's keyboard ends the page: nothing sits below it, so the home-indicator gap (and the composer's own
+ * breathing room above it) would read as a strip between the composer and the keys. `installNativeShell` marks the
+ * root from the keyboard plugin's show/hide events; while it is open the composer sits directly on the keyboard.
+ * New Session centres its hero, draft and recent chats in the scroll, so the same state gives that free space back
+ * and lets the draft reach the bottom of the visible page; the recent chats below the composer are not reachable while
+ * the keyboard covers them, and they return when it closes. */
+:root[data-hui-keyboard="open"] {
+  --safe-area-bottom: 0px;
+}
+:root[data-hui-keyboard="open"] .agent-chat__composer-shell {
+  margin-bottom: 0;
+}
+:root[data-hui-keyboard="open"] .new-session-page__scroll {
+  padding-bottom: 0;
+}
+:root[data-hui-keyboard="open"] .new-session-page__scroll .agent-chat__welcome {
+  padding-bottom: 0;
+}
+:root[data-hui-keyboard="open"] .new-session-page__scroll .agent-chat__welcome-secondary {
+  display: none;
 }
 
 @media (max-width: 560px) {
@@ -1863,3 +2716,43 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
 .chat-skill-invoked { display: inline-flex; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1); color: var(--muted); font: var(--control-ui-text-xs)/1.4 var(--font-mono); }
 .chat-skill-invoked__label { border: 1px solid var(--border); border-radius: 999px; padding: 0 var(--space-2); }
 .chat-skill-invoked code { color: var(--text); }
+
+/* HUI's context meter splits the upstream bar by what the context carries. The upstream bar, header and rows'
+ * spacing stay; these segments, dots and rows are HUI's own, so they live outside the pinned reference snapshot. */
+/* Segments share the bar by their tokens alone: a gap or a minimum width would paint more of it than the meter says,
+ * most visibly when the context is nearly empty. */
+.context-usage__bar--breakdown { display: flex; }
+.context-usage__bar--breakdown span { flex-basis: 0; border-radius: 0; box-shadow: none; }
+.context-usage__dot { flex: none; align-self: center; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--part-color, var(--muted)); }
+.context-usage__bar-segment--system, .context-usage__part--system { --part-color: var(--info); }
+.context-usage__bar-segment--tools, .context-usage__part--tools { --part-color: var(--warn); }
+.context-usage__bar-segment--conversation, .context-usage__part--conversation { --part-color: var(--ok); }
+.context-usage__bar-segment--summary, .context-usage__part--summary,
+.context-usage__bar-segment--memory, .context-usage__part--memory { --part-color: color-mix(in srgb, var(--danger) 70%, var(--muted)); }
+.context-usage__bar--breakdown .context-usage__bar-segment { background: var(--part-color); }
+.context-usage__bar--breakdown .context-usage__bar-remaining { background: transparent; }
+.context-usage__breakdown { display: flex; flex-direction: column; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.context-usage__part { display: flex; align-items: baseline; gap: 7px; font-size: 12px; }
+.context-usage__part-label { color: var(--text); }
+.context-usage__part-detail { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.context-usage__part-tokens { margin-inline-start: auto; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.context-usage__part-percent { min-width: 26px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: end; }
+.context-usage__note { margin: 8px 0 0; color: var(--muted); font-size: 11px; font-style: italic; }
+
+/* The operator's own prompt is the Markdown the composer wrote, so its fence is code in the transcript too. The
+ * reference sheet strips a user bubble's `pre` back to the body face — a fence typed into a message reads as the prose
+ * around it — and that is what a bot's, a session's, a routine's or a trigger's message (`chat-group--peer`) keeps. */
+.chat-group.user:not(.chat-group--peer) .chat-text :is(.code-block-wrapper pre, pre code) {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+  overflow: auto;
+}
+
+/* A code block the operator asked to wrap still wraps: its own control outranks the rule above, as it does for every
+ * other message's fence. */
+.chat-group.user:not(.chat-group--peer) .chat-text .code-block-wrapper.is-wrapped pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -1,12 +1,15 @@
 /**
- * The effort selector shared by the chat composer, New Session and Settings → Models: a gauge trigger that reads the
- * level at a glance, and a slider whose fill, dots and thumb grow steadily from the cheapest reasoning to the model's
- * highest. It renders the same markup everywhere; each caller owns the panel's placement and dismissal so the composer
- * keeps its popover lane and Settings anchors the panel under its row.
+ * The effort controls shared by the chat's model chip, New Session and Settings → Models: the gauge that reads a level
+ * at a glance, the panel body (Effort, Speed and Autonomy), and the standalone trigger Settings draws. The panel body is
+ * rendered on its own inside the model picker's popover, so Effort, Speed and Autonomy stay one click from the chip,
+ * and behind a trigger of its own for Settings' row; each caller owns that panel's placement and dismissal.
  */
 import { html, nothing } from "lit";
 import { icons } from "../lib/icons.ts";
 import { THINKING_LABELS, isThinkingLevel, PI_THINKING_LEVELS, THINKING_LEVELS, type ThinkingLevel } from "../lib/thinking.ts";
+import type { SliderChange } from "../components/ui-sdk/slider.ts";
+// Registers `<hui-slider>`, HUI's slider: the SDK's where the browser supports it, HUI's own native range below it.
+import "../components/ui-sdk/slider.ts";
 
 /** The trigger's gauge arc: a 240° dial from the lower left to the lower right. */
 const GAUGE_ARC = "M3.34 17a10 10 0 1 1 17.32 0";
@@ -23,7 +26,10 @@ export type EffortState = {
   boost: "" | "max" | "ultra";
 };
 
-export type EffortSelectorOptions = {
+/** What the panel itself needs: the level it shows, the choices it offers and what a choice does. A caller that owns a
+ * popover already (the model picker) renders this inside it; `renderEffortSelector` draws the same panel behind a
+ * trigger of its own. */
+export type EffortPanelOptions = {
   /** The control's name, before the colon: "Thinking" or "Default reasoning". */
   label: string;
   /** The current level; "" is the unset state when `unset` is given. */
@@ -36,15 +42,20 @@ export type EffortSelectorOptions = {
   /** What the accessible name names after the colon; defaults to the raw level (Thinking: low). */
   ariaValue?: string;
   fast?: { on: boolean; onSelect: (fast: boolean) => void };
+  /** Autonomous mode: the session leads its own task and reports each stop to its chief of staff. */
+  autonomy?: { on: boolean; onSelect: (on: boolean) => void };
+  /** Close the panel after a selection (Settings) or leave it open for another adjustment (composer, model picker). */
+  closeOnSelect?: boolean;
+  onSelect: (level: string) => void;
+};
+
+export type EffortSelectorOptions = EffortPanelOptions & {
   /** The panel is light-dismissed (Settings), or stays until its trigger closes it (composer). */
   dismissable?: boolean;
-  /** Close the panel after a selection (Settings) or leave it open for another adjustment (composer). */
-  closeOnSelect?: boolean;
   /** Extra class on the picker, for a caller's own trigger treatment (Settings' bordered row control). */
   className?: string;
   /** The trigger's chevron points where the panel opens. */
   chevron?: "up" | "down";
-  onSelect: (level: string) => void;
   onToggle: (event: Event) => void;
   onKeydown?: (event: KeyboardEvent) => void;
   onOpen?: (event: MouseEvent) => void;
@@ -129,42 +140,76 @@ function closePanel(element: Element): void {
   }
 }
 
-export function renderEffortSelector(options: EffortSelectorOptions) {
+/**
+ * What the slider announces at each step: the effort word, so a screen reader reads "Ultra" and never the index 5. It is
+ * kept per list of levels, because the library would otherwise be handed a new format on every render of the panel.
+ */
+const effortTexts = new Map<string, (at: number) => string>();
+
+/**
+ * The format the panel hands its slider. A caller with no level of its own sits on the first stop while its header says
+ * the unset state (Settings' "PI default"), so that stop must be announced with the same words: a screen reader that
+ * heard "Off" there would read a level the operator never chose.
+ */
+function effortText(levels: readonly ThinkingLevel[], unset: string | undefined): (at: number) => string {
+  const key = `${unset ?? ""}|${levels.join("/")}`;
+  const known = effortTexts.get(key);
+  if (known) return known;
+  const text = (at: number) => {
+    const index = Math.round(at);
+    if (unset !== undefined && index === 0) return unset;
+    return THINKING_LABELS[levels[index] ?? levels.at(-1) ?? "off"];
+  };
+  effortTexts.set(key, text);
+  return text;
+}
+
+/**
+ * How far Page Up and Page Down move: one level, as the native range moved on a scale this short. The library's own ten
+ * would jump from Off to Ultra on the two to six levels a model offers.
+ */
+function effortLargeStep(levels: readonly ThinkingLevel[]): number {
+  return Math.max(1, Math.round((levels.length - 1) / 10));
+}
+
+/** The dial that reads a level at a glance: the arc filled to the fraction, the needle at its angle, Ultra's orbit and
+ * the bolt fast mode adds. The model chip, the standalone trigger and Settings' row all draw this one. */
+export function renderEffortGauge(state: EffortState, fast: boolean) {
+  const angle = -120 + state.fraction * 240;
+  return html`<span class="chat-controls__effort-gauge ${state.unset ? "chat-controls__effort-gauge--unset" : ""} ${state.level === "off" ? "chat-controls__effort-gauge--off" : ""}" style=${`--effort-fill: ${state.fraction}`} data-effort-boost=${state.boost || nothing} aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path class="chat-controls__effort-gauge-dial" d=${GAUGE_ARC} pathLength="100"></path>
+      <path class="chat-controls__effort-gauge-arc" d=${GAUGE_ARC} pathLength="100" stroke-dasharray="100" stroke-dashoffset=${100 - state.fraction * 100}></path>
+      <path class="chat-controls__effort-gauge-needle" d="M12 12V6" style=${`transform: rotate(${angle}deg)`}></path>
+      <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"></circle>
+      ${state.boost === "ultra" ? html`<circle class="chat-controls__effort-gauge-orbit" cx="12" cy="12" r="10" pathLength="100" stroke-dasharray="7 93"></circle>` : nothing}
+    </svg>
+    ${fast ? html`<span class="chat-controls__effort-fast-badge">${icons.zap}</span>` : nothing}
+  </span>`;
+}
+
+/** The word a trigger, the panel's head and the accessible name say for a level: its own label, or the caller's name for
+ * a level that is unset (Settings' "PI default"). */
+export function effortLevelLabel(level: string, levels: readonly string[] | undefined, unset?: { label: string }): string {
+  const state = effortState(level, levels);
+  return state.unset && unset ? unset.label : THINKING_LABELS[state.level];
+}
+
+/** The panel's own body: Effort, then Speed and Autonomy where the runtime carries them. It is placement-free markup, so
+ * the model picker's popover and `renderEffortSelector`'s own panel draw the same controls. */
+export function renderEffortPanelBody(options: EffortPanelOptions) {
   const state = effortState(options.level, options.levels);
   const unset = state.unset && Boolean(options.unset);
-  const shown = unset ? options.unset!.label : THINKING_LABELS[state.level];
-  const ariaValue = options.ariaValue ?? (unset ? options.unset!.label : options.level || state.level);
+  const shown = effortLevelLabel(options.level, options.levels, options.unset);
   const known = (options.levels ?? []).filter(isThinkingLevel);
   const levels: readonly ThinkingLevel[] = known.length ? known : PI_THINKING_LEVELS;
-  const angle = -120 + state.fraction * 240;
-  const fast = options.fast;
-  const disabled = options.disabled || (levels.length < 2 && !fast);
-  const label = `${options.label}: ${ariaValue}${fast?.on ? ", fast" : ""}`;
+  const { fast, autonomy } = options;
   const setValue = (at: number, element: Element) => {
     const next = levels[at] ?? state.level;
     options.onSelect(next);
     if (options.closeOnSelect) closePanel(element);
   };
-  return html`<details class=${`chat-controls__inline-select chat-controls__effort-picker ${options.className ?? ""}`} @keydown=${options.onKeydown} @toggle=${options.onToggle}>
-    <summary class="chat-controls__inline-select-trigger chat-controls__effort-trigger ${disabled ? "chat-controls__inline-select-trigger--disabled" : ""}" aria-label=${label} aria-disabled=${String(disabled)} @click=${(event: MouseEvent) => {
-      if (disabled) event.preventDefault();
-      else options.onOpen?.(event);
-    }}>
-      <span class="chat-controls__effort-gauge ${unset ? "chat-controls__effort-gauge--unset" : ""} ${state.level === "off" ? "chat-controls__effort-gauge--off" : ""}" style=${`--effort-fill: ${state.fraction}`} data-effort-boost=${state.boost || nothing} aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path class="chat-controls__effort-gauge-dial" d=${GAUGE_ARC} pathLength="100"></path>
-          <path class="chat-controls__effort-gauge-arc" d=${GAUGE_ARC} pathLength="100" stroke-dasharray="100" stroke-dashoffset=${100 - state.fraction * 100}></path>
-          <path class="chat-controls__effort-gauge-needle" d="M12 12V6" style=${`transform: rotate(${angle}deg)`}></path>
-          <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"></circle>
-          ${state.boost === "ultra" ? html`<circle class="chat-controls__effort-gauge-orbit" cx="12" cy="12" r="10" pathLength="100" stroke-dasharray="7 93"></circle>` : nothing}
-        </svg>
-        ${fast?.on ? html`<span class="chat-controls__effort-fast-badge">${icons.zap}</span>` : nothing}
-      </span>
-      ${fast?.on ? html`<span class="chat-controls__effort-zap" aria-hidden="true">${icons.zap}</span>` : nothing}
-      <span class="chat-controls__inline-select-label">${shown}</span>
-      <span class="chat-controls__inline-select-chevron" aria-hidden="true">${options.chevron === "down" ? icons.chevronDown : icons.chevronUp}</span>
-    </summary>
-    <div class="chat-controls__inline-select-menu chat-controls__effort-menu" popover=${options.dismissable ? "auto" : "manual"} @toggle=${options.onPanelToggle ?? nothing}>
+  return html`
       ${levels.length > 1 ? html`<div class="chat-controls__reasoning-panel">
         <div class="chat-controls__reasoning-head">
           <span class="chat-controls__effort-heading">Effort</span>
@@ -175,36 +220,37 @@ export function renderEffortSelector(options: EffortSelectorOptions) {
           <div class="chat-controls__reasoning-dots" aria-hidden="true">
             ${levels.map((_, at) => html`<span class="chat-controls__reasoning-dot" data-state=${at < state.index ? "passed" : at === state.index ? "current" : "ahead"}></span>`)}
           </div>
-          <input
-            class="chat-controls__reasoning-range ${unset ? "chat-controls__reasoning-range--unset" : ""}"
-            type="range"
+          <hui-slider
+            class=${`chat-controls__reasoning-range ${unset ? "chat-controls__reasoning-range--unset" : ""}`}
             min="0"
-            max=${String(levels.length - 1)}
+            max=${levels.length - 1}
             step="1"
-            .value=${String(state.index)}
-            style=${`--effort-fill: ${state.fraction}`}
+            largeStep=${effortLargeStep(levels)}
+            .value=${state.index}
+            .fill=${state.fraction}
             data-effort-boost=${state.boost || nothing}
-            aria-label="Thinking effort"
-            aria-valuetext=${shown}
+            label="Thinking effort"
+            .valueText=${effortText(levels, unset ? options.unset!.label : undefined)}
             ?disabled=${options.disabled}
-            @input=${(event: Event) => {
-              const input = event.currentTarget as HTMLInputElement;
-              const at = Number(input.value);
+            @hui-input=${(event: CustomEvent<SliderChange>) => {
+              // A drag paints itself: the fill, the header's word, the dots and the glow follow the thumb without waiting
+              // for the re-render the commit's selection causes.
+              const slider = event.currentTarget as HTMLElement;
+              const at = Math.round(event.detail.value);
               const next = levels[at] ?? state.level;
               const fraction = levels.length > 1 ? at / (levels.length - 1) : 0;
-              input.style.setProperty("--effort-fill", String(fraction));
-              input.setAttribute("aria-valuetext", THINKING_LABELS[next]);
-              input.dataset["effortBoost"] = next === "ultra" ? "ultra" : at === levels.length - 1 && next !== "off" ? "max" : "";
-              const panel = input.closest(".chat-controls__reasoning-panel");
-              const slider = input.closest<HTMLElement>(".chat-controls__reasoning-slider");
-              if (slider) slider.style.setProperty("--effort-fill", String(fraction));
+              slider.style.setProperty("--effort-fill", String(fraction));
+              slider.dataset["effortBoost"] = next === "ultra" ? "ultra" : at === levels.length - 1 && next !== "off" ? "max" : "";
+              const panel = slider.closest(".chat-controls__reasoning-panel");
+              const rail = slider.closest<HTMLElement>(".chat-controls__reasoning-slider");
+              if (rail) rail.style.setProperty("--effort-fill", String(fraction));
               const value = panel?.querySelector(".chat-controls__effort-value");
               if (value) value.textContent = THINKING_LABELS[next];
               const dots = panel?.querySelectorAll(".chat-controls__reasoning-dot");
               dots?.forEach((dot, index) => dot.setAttribute("data-state", index < at ? "passed" : index === at ? "current" : "ahead"));
             }}
-            @change=${(event: Event) => setValue(Number((event.currentTarget as HTMLInputElement).value), event.currentTarget as HTMLInputElement)}
-          />
+            @hui-change=${(event: CustomEvent<SliderChange>) => setValue(Math.round(event.detail.value), event.currentTarget as Element)}
+          ></hui-slider>
         </div>
         <div class="chat-controls__effort-scale" aria-hidden="true"><span>Faster</span><span>Smarter</span></div>
         ${options.unset ? html`<div class="chat-controls__effort-default">
@@ -222,6 +268,40 @@ export function renderEffortSelector(options: EffortSelectorOptions) {
             @click=${() => { if (fast.on !== value) fast.onSelect(value); }}>${text}</button>`)}
         </div>
       </div>` : nothing}
+      ${autonomy ? html`<div class="chat-controls__speed-panel">
+        <span class="chat-controls__effort-heading">Autonomy</span>
+        <div class="chat-controls__speed-options" role="radiogroup" aria-label="Autonomy">
+          ${([[false, "Supervised"], [true, "Autonomous"]] as const).map(([value, text]) => html`<button type="button" role="radio"
+            class="chat-controls__speed-option" aria-checked=${String(autonomy.on === value)} ?disabled=${options.disabled}
+            @click=${() => { if (autonomy.on !== value) autonomy.onSelect(value); }}>${text}</button>`)}
+        </div>
+      </div>` : nothing}
+  `;
+}
+
+/** The selector with a trigger of its own, for a caller that has no popover to put the panel in (Settings → Models). */
+export function renderEffortSelector(options: EffortSelectorOptions) {
+  const state = effortState(options.level, options.levels);
+  const unset = state.unset && Boolean(options.unset);
+  const shown = effortLevelLabel(options.level, options.levels, options.unset);
+  const ariaValue = options.ariaValue ?? (unset ? options.unset!.label : options.level || state.level);
+  const known = (options.levels ?? []).filter(isThinkingLevel);
+  const levels: readonly ThinkingLevel[] = known.length ? known : PI_THINKING_LEVELS;
+  const { fast, autonomy } = options;
+  const disabled = options.disabled || (levels.length < 2 && !fast && !autonomy);
+  const label = `${options.label}: ${ariaValue}${fast?.on ? ", fast" : ""}${autonomy?.on ? ", autonomous" : ""}`;
+  return html`<details class=${`chat-controls__inline-select chat-controls__effort-picker ${options.className ?? ""}`} @keydown=${options.onKeydown} @toggle=${options.onToggle}>
+    <summary class="chat-controls__inline-select-trigger chat-controls__effort-trigger ${disabled ? "chat-controls__inline-select-trigger--disabled" : ""}" aria-label=${label} aria-disabled=${String(disabled)} @click=${(event: MouseEvent) => {
+      if (disabled) event.preventDefault();
+      else options.onOpen?.(event);
+    }}>
+      ${renderEffortGauge(state, Boolean(fast?.on))}
+      ${fast?.on ? html`<span class="chat-controls__effort-zap" aria-hidden="true">${icons.zap}</span>` : nothing}
+      <span class="chat-controls__inline-select-label">${shown}</span>
+      <span class="chat-controls__inline-select-chevron" aria-hidden="true">${options.chevron === "down" ? icons.chevronDown : icons.chevronUp}</span>
+    </summary>
+    <div class="chat-controls__inline-select-menu chat-controls__effort-menu" popover=${options.dismissable ? "auto" : "manual"} @toggle=${options.onPanelToggle ?? nothing}>
+      ${renderEffortPanelBody(options)}
     </div>
   </details>`;
 }

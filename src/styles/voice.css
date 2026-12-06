@@ -1,4 +1,4 @@
-/* Calls with bots (HUI-18): the call cards in the chat, the bot header's Call,
+/* Calls with bots: the call cards in the chat, the bot header's Call,
  * and the call view with its minimized bar. Built on the shared tokens and the
  * chat classes; only what calls add is here. */
 
@@ -31,6 +31,12 @@
 
 /* ── bot header: Call ── */
 @keyframes voice-dot { 50% { opacity: 0.35; } }
+/* A phone shows the control's word beside the glyph: among the header's icon-only buttons this is the one action an
+   operator has to find without hovering anything. */
+.bot-call-toggle--labelled { gap: 6px; padding-inline: 10px; white-space: nowrap; }
+.bot-call-toggle--labelled svg { width: 16px; height: 16px; }
+.bot-call-toggle__label { font-size: var(--text-sm, 13px); font-weight: 600; }
+
 /* Above the theme's ghost-icon color (:root[data-theme-mode] .btn--icon). */
 :root .chat-icon-btn.bot-call-toggle--active { color: var(--ok); }
 .bot-call-toggle--active svg { animation: voice-dot 1.6s ease-in-out infinite; }
@@ -149,19 +155,36 @@
 .bot-call__control:focus-visible svg { box-shadow: var(--focus-ring); }
 .bot-call__privacy { margin: 0; color: var(--muted); font-size: var(--font-size-xs, 12px); text-align: center; }
 
-/* ── the minimized call ── */
+/* ── the minimized call, a strip: the bar's own line and the newest thing said ── */
 .bot-call-bar {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  flex-direction: column;
+  gap: 2px;
   margin: 6px 12px 0;
-  padding: 4px 4px 4px 6px;
+  padding: 4px 4px 5px 6px;
   border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--border));
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-lg, 14px);
   background: color-mix(in srgb, var(--ok) 10%, var(--card, var(--panel)));
   color: var(--text);
   font-size: var(--text-sm, 13px);
 }
+.bot-call-bar__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+/* The newest caption, one bounded line: what is being said stays readable without opening the call. */
+.bot-call-bar__caption {
+  margin: 0;
+  padding: 0 10px 1px 34px;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-xs, 12px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-call-bar__caption[data-empty="true"] { color: var(--muted); }
 /* Away from the bot's chat the bar takes a band at the top of the shell's content cell, and the page moves down
  * to make room (`shell--call-bar`), so it never covers a header, a title or the navigation button. */
 .shell > .bot-call-bar--floating {
@@ -174,7 +197,10 @@
   margin: 8px 0 0;
   box-shadow: var(--shadow-md, 0 4px 18px rgb(0 0 0 / 0.18));
 }
-.shell.shell--call-bar > .content { margin-top: 58px; }
+/* The strip's second line makes it taller: the page starts below the band the shell reserves for it. */
+.shell.shell--call-bar > .content { margin-top: 78px; }
+/* A conversation's own call, open over the chat it belongs to: the view a bot's call draws, in the content cell. */
+.shell > .shell-call-view { grid-area: content; position: relative; z-index: 25; min-height: 0; display: grid; }
 .bot-call-bar__open {
   display: flex;
   align-items: center;

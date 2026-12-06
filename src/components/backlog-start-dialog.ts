@@ -28,6 +28,7 @@ import {
 } from "../lib/backlog-start.ts";
 import { icons } from "../lib/icons.ts";
 import { ensureModal } from "../lib/modal-dialog.ts";
+import "./ui-sdk/dialog.ts";
 import { loadGitCheckout, type GitCheckoutInfo, type SessionView } from "../api/sessions.ts";
 import { sessionGroupLabel } from "../lib/session/sessions.ts";
 import { loadWorkingDirectorySuggestions } from "../api/working-directories.ts";
@@ -81,7 +82,7 @@ export class HuiBacklogStartDialog extends LitElement {
   }
 
   override updated() {
-    const dialog = this.querySelector("dialog");
+    const dialog = this.querySelector("hui-dialog");
     if (dialog && this.isConnected && dialog.isConnected) ensureModal(dialog);
   }
 
@@ -182,7 +183,7 @@ export class HuiBacklogStartDialog extends LitElement {
 
   #close = () => {
     if (this.#starting) return;
-    this.querySelector("dialog")?.close();
+    this.querySelector("hui-dialog")?.close();
     this.onClose();
   };
 
@@ -198,7 +199,7 @@ export class HuiBacklogStartDialog extends LitElement {
     try {
       const { session } = await startBacklogItem(item.id, { ...request, stage: target.stage, group: target.group });
       this.#starting = false;
-      this.querySelector("dialog")?.close();
+      this.querySelector("hui-dialog")?.close();
       this.onStarted(session, item);
     } catch (error) {
       this.#error = error instanceof Error ? error.message : "The session could not be started.";
@@ -286,7 +287,10 @@ export class HuiBacklogStartDialog extends LitElement {
     const item = this.item;
     const target = this.target;
     if (!item || !target) return nothing;
-    return html`<dialog class="hui-modal-dialog group-action-dialog backlog-start-dialog" aria-labelledby="backlog-start-title"
+    // Escape is refused while the session starts, as the Cancel button is disabled: the dialog's own `cancel` guard below
+    // the SDK's overlay floor, said the way the SDK box reads it.
+    return html`<hui-dialog class="hui-modal-dialog group-action-dialog backlog-start-dialog" aria-labelledby="backlog-start-title"
+      dismissible=${this.#starting ? "false" : nothing}
       @cancel=${(event: Event) => { event.preventDefault(); this.#close(); }}>
       <form class="exec-approval-card backlog-start" @submit=${this.#submit}>
         <div class="exec-approval-title" id="backlog-start-title">Start session</div>
@@ -304,7 +308,7 @@ export class HuiBacklogStartDialog extends LitElement {
           <button type="button" class="btn" ?disabled=${this.#starting} @click=${this.#close}>Cancel</button>
         </div>
       </form>
-    </dialog>`;
+    </hui-dialog>`;
   }
 }
 

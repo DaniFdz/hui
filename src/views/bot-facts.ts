@@ -6,6 +6,7 @@ import type { BotFactKind } from "../api/schema/bots.ts";
 import { BOT_FACT_KINDS, BOT_FACT_LIMITS, type BotFactsActions, type BotFactsState } from "../lib/bots/facts.ts";
 import { closeModal, ensureModal } from "../lib/modal-dialog.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import { renderPicker } from "./settings-picker.ts";
 loadViewAssets(() => import("../styles/bot-facts.css"));
 export function renderBotFacts(controller: { state: BotFactsState } & BotFactsActions) {
   const { state } = controller;
@@ -36,7 +37,14 @@ export function renderBotFacts(controller: { state: BotFactsState } & BotFactsAc
       if (saved) form.reset();
     }}>
       <h3 class="bot-panel__heading">${editing ? "Edit memory" : "Add memory"}</h3>
-      <label>Kind<select class="settings-select" name="kind" ?disabled=${disabled}>${BOT_FACT_KINDS.map((kind) => html`<option value=${kind} ?selected=${kind === (editing?.kind ?? "fact")}>${kind[0]!.toUpperCase() + kind.slice(1)}</option>`)}</select></label>
+      <label>Kind${renderPicker({
+        label: "Kind",
+        name: "kind",
+        value: editing?.kind ?? "fact",
+        disabled,
+        showOptionTooltips: false,
+        options: BOT_FACT_KINDS.map((kind) => ({ value: kind, label: kind[0]!.toUpperCase() + kind.slice(1) })),
+      })}</label>
       <label>Memory<textarea class="settings-input" name="text" rows="3" required maxlength=${BOT_FACT_LIMITS.text} .value=${editing?.text ?? ""} ?disabled=${disabled}></textarea></label>
       ${editing ? html`<p class="muted">Original source is kept: ${editing.source}</p>` : html`<label>Source (optional)<input class="settings-input" name="source" maxlength=${BOT_FACT_LIMITS.source} placeholder="For example: our planning conversation" ?disabled=${disabled}></label>`}
       <div class="bot-facts__actions"><button type="submit" class="btn primary" ?disabled=${disabled}>${state.pending ? "Saving…" : editing ? "Save changes" : "Save memory"}</button>

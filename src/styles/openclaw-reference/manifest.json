@@ -62,8 +62,8 @@
     {
       "file": "chat/composer-surface.css",
       "source": "ui/src/styles/chat/composer-surface.css",
-      "kind": "verbatim",
-      "sha256": "5fd1c343992971fc686ab42b8c109258895f275c5346a8fedf0e6bd3b1864655",
+      "kind": "excerpt",
+      "sha256": "2e8588a71acb8b29b2e9febfe090d6de550a3c7bba01233a3de882686e89398e",
       "sourceSha256": "5fd1c343992971fc686ab42b8c109258895f275c5346a8fedf0e6bd3b1864655"
     },
     {
