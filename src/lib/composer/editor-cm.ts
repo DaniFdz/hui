@@ -18,8 +18,9 @@
  * Keys keep the semantics the controller and the view were built on: `onBeforeKeyDown` sees every keydown first (the
  * completion menus), then `Mod+B`/`I`/`E`, `Mod+Shift+X` toggle a Slack mark, Tab indents inside a fence or list and
  * otherwise keeps native focus movement, and Enter follows the Markdown block rules before it asks
- * `composerEnterMode`, which is what `Mod+Enter` always sends or queues through. Paste keeps the view's attachment
- * hook, and a URL pasted over a selection becomes a link.
+ * `composerEnterMode`, which is what `Mod+Enter` always sends or queues through. Every Enter that inserts a line break
+ * is one change this module dispatches, never a native contenteditable insertion, so the same keys write the same draft
+ * on every engine. Paste keeps the view's attachment hook, and a URL pasted over a selection becomes a link.
  */
 import { history, historyKeymap } from "@codemirror/commands";
 import { Compartment, EditorSelection, EditorState, type Range } from "@codemirror/state";
@@ -311,6 +312,16 @@ class MarkdownComposerEditor implements ComposerEditor {
     });
   }
 
+  /**
+   * A line break the draft owes, as one CodeMirror change and never a native contenteditable insertion: each engine
+   * mutates the content DOM differently there (WebKit's paragraph break arrives as two line breaks), so a browser-made
+   * newline makes the draft depend on the engine typing it. Every newline-producing Enter lands here.
+   */
+  #insertNewline(): void {
+    const view = this.#view;
+    view.dispatch(view.state.replaceSelection("\n"), { scrollIntoView: true });
+  }
+
   #replaceRange(from: number, to: number, insert: string, caret: number): void {
     const source = this.#source();
     const head = Math.max(0, Math.min(from, source.length));
@@ -413,7 +424,11 @@ class MarkdownComposerEditor implements ComposerEditor {
     }
 
     // Unfinished fenced code: Enter and Shift+Enter are content, never a send.
-    if (!submits && isInsideOpenCodeFence(source, activeOffset)) return false;
+    if (!submits && isInsideOpenCodeFence(source, activeOffset)) {
+      event.preventDefault();
+      this.#insertNewline();
+      return true;
+    }
 
     if (event.shiftKey && !submits && collapsed) {
       const continuation = continueBlockOnShiftEnter(source, activeOffset);
@@ -447,7 +462,7 @@ class MarkdownComposerEditor implements ComposerEditor {
 
     event.preventDefault();
     if (mode === "newline") {
-      this.#applyEdit({ text: `${source.slice(0, start)}\n${source.slice(end)}`, start: start + 1, end: start + 1 });
+      this.#insertNewline();
       return true;
     }
     this.#options.onSubmit(mode);
