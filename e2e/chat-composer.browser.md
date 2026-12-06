@@ -56,18 +56,29 @@ page errors before starting. Use fresh snapshots after every rerender.
 
 The shared tests in `e2e/tests/chat/` cover the attachment limits (CHAT-014), a reload
 mid-turn (CHAT-015), the run error card (CHAT-020), Sending… (CHAT-066), a send the
-gateway rejects (CHAT-012), Copy response (CHAT-030), and the plain-Markdown composer's
-blocks with the Markdown shortcuts (CHAT-091, CHAT-092), so their steps are gone from
-here. The composer's own Enter is theirs to prove: it sends from prose, and inside a
+gateway rejects (CHAT-012), Copy response (CHAT-030), and the composer's Slack-marked
+Markdown blocks with the Markdown shortcuts (CHAT-091, CHAT-092), so their steps are gone
+from here. The composer's own Enter is theirs to prove: it sends from prose, and inside a
 fence, a list item or a quote it edits instead, with Shift+Enter on a block's empty last
 line leaving the block.
+
+The composer is the control this journey drives most, so its box needs stating. The
+visible editor is the labelled `Message` control (New Session's is `What should this
+session work on?`): it draws the Slack markers the operator types — `*bold*`,
+`_italic_`, `~strike~` and `` `code` `` — as bold, italic, strikethrough and inline code
+with the markers hidden, keeps a marker visible and muted on the lines the selection
+touches, and leaves a fence, a `- ` bullet, a `> ` quote, an ordered item and a table as
+the characters typed. What the box holds is `data-testid="composer-markdown"`, the
+hidden input the form submits: the whole Markdown, markers and all. Type through the
+labelled control and read the draft back from that test id, so a drawn line and what a
+send would carry can be compared instead of assumed.
 
 1. Create `Browser E2E chat and composer` with **Project directory** set to the isolated
    workspace. Wait for `Idle` and model `HUI E2E Fixture`.
 2. Send `E2E_RICH`. Assert **Running**, visible thinking, a running then
    completed `read` tool card with `fixture contents`, the final `Tool complete`
    Markdown heading/list/code, then **Idle**.
-3. Upload a tiny PNG and `notes.txt` through **Attach images or files**. Assert
+3. Upload a tiny PNG and `notes.txt` through **Add attachment** → **File**. Assert
    thumbnail/names/removal controls; send `E2E_ATTACHMENTS`. Assert names on the
    user turn and `Attachment received by PI.`. The provider log must contain an
    image block; the stored file must be below the isolated
@@ -103,23 +114,90 @@ line leaving the block.
 
 ## Stable selectors
 
-- labels: `Project directory`, `Message`, `Attach images or files`, `Search models`,
-  `Thinking effort`, `Context window: …`
+- labels: `Project directory`, `Message`, `Add attachment` (offering `Take photo`,
+  `Photo` and `File`), `Search models`, `Thinking effort`, `Context window: …`
+- the composer's box: the labelled `Message` control, a multiline combobox once the rich
+  surface draws, and the value it submits, `data-testid="composer-markdown"`
 - the header's chip: `Model: <name> · Thinking: <level>`, opening the models list
   (the `Model` listbox, and `Providers` with `Back to providers` when the
   catalog has more than one) and the `Reasoning` controls in the same popover
 - buttons: `Start session`, `Send message`, `Stop`, `Start a live call`,
   `Copy response`, `Steer`, `Follow up`
-- the composer's callout: the `Note` aside and its title
-- the selection toolbar: role `toolbar` named `Format selection`, with `Bold`, `Italic`,
-  `Strikethrough`, `Inline code`, `Quote`, `Note`, `Bullet list`, `Code block`, `Text`,
-  `Cut`, `Copy` and `Paste`
 - attachment removal: `Remove <filename>`
 - tool cards: accessible name `Tool <name>: running|succeeded|failed`
 - the composer's one primary action: `data-testid="composer-primary-action"`, whose
   `data-state` reads `live`, `send`, `stop` or `idle`
 - question: dialog name `HUI E2E question`
 - failures: `role=alert`; copy/connection/queue feedback: `role=status`
+
+## A real input-method composition
+
+The shared suite proves typing, not composing: Playwright's `fill` and `type` send no
+input-method composition, and the phone targets have no soft keyboard. This is therefore
+not provable in the shared suite, and a real iOS or Android keyboard stays unproven here.
+What is reproducible is the composer's own side of a composition — the marked text, its
+commit, and the draft the box ends up holding — on a Chromium driven over CDP.
+
+Start the isolated app above, then open the printed URL in a Chromium you can attach to
+and keep the chat on screen. The Browser tool drives a page but sends no CDP commands, so
+this check runs its own Chromium with a debugging port:
+
+```bash
+chromium --headless=new --remote-debugging-port=9333 --user-data-dir="$(mktemp -d)" "<printed URL>"
+```
+
+Save this to `/tmp/hui-ime.mjs`, outside the repository, and run
+`node /tmp/hui-ime.mjs 9333 こんにちは`:
+
+```js
+const [port, text] = process.argv.slice(2);
+const target = (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())).find((t) => t.type === "page");
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((open) => ws.addEventListener("open", open, { once: true }));
+let id = 0;
+const waiting = new Map();
+ws.addEventListener("message", (event) => {
+  const message = JSON.parse(event.data);
+  if (message.id === undefined) return;
+  const settle = waiting.get(message.id);
+  waiting.delete(message.id);
+  message.error ? settle.reject(new Error(message.error.message)) : settle.resolve(message.result);
+});
+const cdp = (method, params = {}) => new Promise((resolve, reject) => {
+  waiting.set(++id, { resolve, reject });
+  ws.send(JSON.stringify({ id, method, params }));
+});
+const evaluate = async (expression) =>
+  (await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
+// The visible box, never the hidden field the form submits; HUI keeps inactive chats mounted and hidden.
+const box = `[...document.querySelectorAll('[aria-label="Message"]')].find((e) => !e.closest('[aria-hidden="true"]'))`;
+const until = async (expression, label, ms = 30_000) => {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    const value = await evaluate(expression).catch(() => undefined);
+    if (value) return value;
+    await new Promise((wait) => setTimeout(wait, 100));
+  }
+  throw new Error(`timed out: ${label}`);
+};
+const rect = await until(`(() => { const e = ${box}; if (!e) return; e.focus(); const r = e.getBoundingClientRect(); return r.width && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`, "the composer's box");
+for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x: rect.x, y: rect.y, button: "left", clickCount: 1 });
+// What a Japanese keyboard sends: a marked composition, then its commit.
+await cdp("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+await cdp("Input.insertText", { text });
+const drawn = await evaluate(`(() => { const e = ${box}; return e.matches("textarea") ? e.value : e.textContent; })()`);
+const source = await evaluate(`document.querySelector('[data-testid="composer-markdown"]').value`);
+const copies = (value) => value.split(text).length - 1;
+console.log({ drawn, source, drawnCopies: copies(drawn), sourceCopies: copies(source) });
+```
+
+Assert `sourceCopies` is 1 and `drawnCopies` is 1: the committed text lands in the source
+field once, and the box never draws it twice. A `source` that is empty or holds two
+copies, or a `drawn` still showing half the composition, means the composition was taken
+away or reported twice. Run it twice: once with the rich box already drawn, and once
+after a reload with `Network.enable` and `Network.emulateNetworkConditions` set to a few
+seconds of latency, so the composition starts while the plain textarea is still the
+surface that draws — the numbers must be the same, which is what proves the swap keeps an
+in-flight composition.
 
 ## Diagnostics and cleanup
 
