@@ -1961,6 +1961,67 @@ test("an opened tool call scrolls inside its own card, and no inner block adds a
   );
 });
 
+test("suggested tasks are folded rows at the transcript's live edge, not an overlay", async () => {
+  const picker = { id: "s1", title: "Fix the picker", problem: "It differs.", fix: "", cwd: "/repo/web", createdAt: "2026-09-26T00:00:00.000Z" };
+  const terminal = { id: "s2", title: "Drop the native select", problem: "It ignores the theme.", fix: "Use the HUI picker.", cwd: "/repo/cli", createdAt: "2026-09-26T01:00:00.000Z" };
+  const suggestions = (suggestions: readonly unknown[], expanded = new Set<string>()) => ({ suggestions, pendingId: "", copiedId: "", expanded, jiraConfigured: false });
+  const html = await renderWorkerSession("idle", { taskSuggestions: suggestions([terminal, picker]) });
+  assert.doesNotMatch(html, /chat-gutter-stack/u);
+  const inner = html.slice(html.indexOf('class="chat-thread-inner"'), html.indexOf('class="chat-scroll-to-bottom-wrap"'));
+  assert.equal(inner.split('class="chat-suggestion"').length - 1, 2, "both rows sit inside the transcript's own column");
+  assert.ok(inner.indexOf("Fix the picker") < inner.indexOf("Drop the native select"), "rows read oldest first");
+  assert.match(html, /class="btn btn--ghost btn--icon chat-icon-btn chat-suggestions-toggle"/u, "the header's flag is its own button");
+  assert.match(html, /aria-label=2 suggested tasks data-hui-tooltip=2 suggested tasks/u, "it names how many are pending");
+  assert.match(html, /class="chat-suggestions-toggle__badge" aria-hidden="true">2<\/span>/u);
+
+  const one = await renderWorkerSession("idle", { taskSuggestions: suggestions([picker]) });
+  assert.match(one, /aria-label=1 suggested task data-hui-tooltip=1 suggested task/u);
+  assert.match(one, /class="chat-suggestions-toggle__badge" aria-hidden="true">1<\/span>/u);
+  assert.doesNotMatch(await renderWorkerSession("idle"), /chat-suggestions-toggle/u, "no badge without suggestions");
+});
+
+test("a suggestion request in flight holds every row's actions, and Copy alone stays live", async () => {
+  const picker = { id: "s1", title: "Fix the picker", problem: "It differs.", fix: "", cwd: "/repo/web", createdAt: "2026-09-26T00:00:00.000Z" };
+  const terminal = { id: "s2", title: "Drop the native select", problem: "It ignores the theme.", fix: "", cwd: "/repo/cli", createdAt: "2026-09-26T01:00:00.000Z" };
+  /** The row whose request is not in flight, from its own opening tag to that row's close. */
+  const other = (html: string) => {
+    const start = html.indexOf("data-suggestion-id=s2");
+    assert.notEqual(start, -1, "the row that is not held is drawn");
+    return html.slice(start, html.indexOf("</details>", start));
+  };
+  const render = async (pendingId: string) => other(await renderWorkerSession("idle", {
+    taskSuggestions: { suggestions: [terminal, picker], pendingId, copiedId: "", expanded: new Set(["suggestion:s1", "suggestion:s2"]), jiraConfigured: true },
+  }));
+
+  const held = await render("s1");
+  for (const control of [
+    /class="task-suggestion__start task-suggestion__start--primary task-suggestion__start--run" \?disabled=true/u,
+    /class="task-suggestion__start task-suggestion__start--primary task-suggestion__jira" \?disabled=true/u,
+    /aria-label="More filing options" data-hui-tooltip="More filing options" \?disabled=true/u,
+    /aria-label="More start options" data-hui-tooltip="More start options" \?disabled=true/u,
+    /aria-label="Dismiss suggestion" data-hui-tooltip="Dismiss suggestion" \?disabled=true/u,
+  ]) assert.match(held, control, control.source);
+  assert.equal(held.split("?disabled=true").length - 1, 5, "no other control of the row is disabled, Copy task included");
+  assert.doesNotMatch(held, /Starting…/u, "the spinner stays on the row whose request is in flight");
+  assert.equal((await render("")).split("?disabled=true").length - 1, 0, "a row is live again once no request is pending");
+});
+
+test("a folded suggested task draws none of its Markdown", async () => {
+  const suggestion = { id: "s1", title: "Fix the picker", problem: "It **differs** from the docs.", fix: "Use the HUI picker.", cwd: "/repo/web", createdAt: "2026-09-26T00:00:00.000Z" };
+  const props = (expanded: ReadonlySet<string>) => ({ suggestions: [suggestion], pendingId: "", copiedId: "", expanded, jiraConfigured: false });
+  const folded = await renderWorkerSession("idle", { taskSuggestions: props(new Set()) });
+  assert.match(folded, /class="chat-suggestion__row"/u);
+  // The transcript's own rows draw `chat-text`; only the suggested task's own markup is read here.
+  const foldedRow = folded.slice(folded.indexOf('data-testid="suggested-task"'));
+  assert.doesNotMatch(foldedRow, /class="chat-text"/u);
+  assert.doesNotMatch(foldedRow, /Problem<\/h4>/u);
+  assert.doesNotMatch(folded, /<strong>differs<\/strong>/u);
+  const opened = await renderWorkerSession("idle", { taskSuggestions: props(new Set(["suggestion:s1"])) });
+  assert.match(opened, /Problem<\/h4>/u);
+  assert.match(opened, /<strong>differs<\/strong>/u);
+  assert.match(opened, /Use the HUI picker\./u);
+});
+
 test("subagent and watcher cards blur nothing behind them, so a long chat keeps painting as it scrolls", () => {
   const styles = readStyles("../styles/openclaw-chat.css").replace(/\/\*[\s\S]*?\*\//gu, "");
   const cardRules = styles.match(/(?<=^|[{}])[^{}]*\.chat-subagents[^{}]*\{[^}]*\}/gu) ?? [];

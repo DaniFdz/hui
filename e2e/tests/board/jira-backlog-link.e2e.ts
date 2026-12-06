@@ -9,8 +9,11 @@ test("Link existing Jira work item… links a local task to the chosen work item
   const source = await world.createSession({ title: "Link task source" });
   await world.prompt(source, call("suggest_task", { title: "Linkable task", problem: "A local task with no Jira key.", fix: "Link it to a work item." }));
   await hui.open(`${world.url}/sessions/${source.id}`);
-  // With Jira connected, saving a task is the second filing option.
-  await screen.getByRole("button", "More filing options").tap();
+  // With Jira connected, saving a task is the second filing option, and a suggestion's own actions are drawn once its
+  // folded row is open.
+  const suggestion = screen.getByTestId("suggested-task").filter({ hasText: "Linkable task" });
+  await suggestion.getByText("Linkable task").tap();
+  await suggestion.getByRole("button", "More filing options").tap();
   await screen.getByText("Add to backlog", { visible: true }).tap();
   await expect(screen.getByText("Added “Linkable task” to the Kanban backlog.")).toBeVisible();
 

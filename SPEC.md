@@ -216,10 +216,11 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   asks for one ("let's add a follow-up for this"). Unlike OpenClaw's
   instruction prompt, a card describes the problem (what happens, where,
   evidence) and a proposed fix only when one is known; otherwise the fix reads
-  "Not known yet". The open session shows a *Suggested task · in <directory>*
-  card in the transcript's top-right gutter (OpenClaw's task suggestion design,
-  stacked with a position counter when there are several): title, problem
-  preview, collapsible directory with Markdown Problem / Proposed fix, Copy and
+  "Not known yet". The open session draws one folded *Suggested task* row per
+  pending suggestion at the end of the transcript, oldest first, so every row
+  reads at once and the newest sits nearest the composer; a flag in the session
+  header counts them. Opening a row expands it in place: directory, the problem
+  and the proposed fix as Markdown (OpenClaw's problem/fix anatomy), Copy and
   Dismiss. *Start in a new session* creates a session in that directory whose
   first turn is the problem plus the fix, or a request to confirm the root
   cause first; its arrow menu, as in OpenClaw, also offers *Start in a new

@@ -1168,11 +1168,76 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 .session-archive-toast[data-level="warning"] .app-toast__icon { color: var(--warn); }
 .session-archive-toast[data-level="error"] .app-toast__icon { color: var(--danger); }
 
-/* Suggested task card (OpenClaw task-suggestion port). HUI adds a secondary
-   Jira action beside the primary start action instead of a split button.
-   The tray is 50px wider than OpenClaw's 450px so both split buttons share one
-   row even in a monospace interface font; narrower panes still wrap them. */
-.chat-gutter-stack { width: min(500px, calc(100% - 28px)); }
+/* Suggested task rows (OpenClaw task-suggestion port). Each suggestion is a
+   folded row at the transcript's live edge; opening it shows where the work
+   would run, the problem, the proposed fix and the actions. HUI adds a
+   secondary Jira action beside the primary start action instead of a split
+   button. The row is the disclosure, so there is no pager and no Show details
+   step, and no overlay geometry or shadow is left from the card. */
+.chat-suggestion {
+  /* The vendored `.task-suggestion__start` rules read these from the card
+     wrapper the rows replaced; the row owns them now. */
+  --task-suggestion-path-bg: color-mix(in srgb, var(--panel-hover) 84%, var(--text) 16%);
+  --task-suggestion-action-bg: oklch(from var(--accent) min(l, 0.5) c h);
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+}
+/* The first row clears the last transcript row; rows that follow stay tight. */
+.chat-thread-inner > :not(.chat-suggestion) + .chat-suggestion { margin-top: 8px; }
+.chat-suggestion + .chat-suggestion { margin-top: 6px; }
+.chat-suggestion__row {
+  display: flex; align-items: center; gap: 6px;
+  min-height: 34px; padding: 4px 8px;
+  border-radius: 11px;
+  cursor: var(--cursor-action, pointer);
+  list-style: none;
+}
+.chat-suggestion__row::-webkit-details-marker { display: none; }
+.chat-suggestion__row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.chat-suggestion__mark { display: inline-flex; flex: 0 0 auto; color: var(--accent); }
+.chat-suggestion__mark svg { width: 12px; height: 12px; }
+.chat-suggestion__label {
+  flex: 0 0 auto; color: var(--muted);
+  font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+}
+.chat-suggestion__title {
+  flex: 1 1 auto; min-width: 0; overflow: hidden;
+  color: var(--text); font-size: 12.5px; font-weight: 600;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-suggestion__chevron { display: inline-flex; flex: 0 0 auto; color: var(--muted); transition: transform 140ms var(--ease-out, ease-out); }
+.chat-suggestion__chevron svg { width: 12px; height: 12px; }
+.chat-suggestion[open] .chat-suggestion__chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .chat-suggestion__chevron { transition: none; } }
+.chat-suggestion__body { display: grid; gap: 10px; padding: 2px 10px 10px; }
+/* The summary line ellipsizes its title, so the opened body repeats it whole, readable on a phone. */
+.chat-suggestion__full-title {
+  color: var(--text); font-size: 12.5px; font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.chat-suggestion__meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.chat-suggestion__path {
+  min-width: 0; padding: 1px 5px; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 5px;
+  background: var(--task-suggestion-path-bg); color: var(--muted);
+  font: 11px var(--font-mono); text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-suggestion__tools { display: flex; flex: 0 0 auto; align-items: center; }
+.chat-suggestion__field { display: grid; gap: 2px; min-width: 0; }
+.chat-suggestion__body .task-suggestion__section { margin: 0; }
+.chat-suggestion__body .chat-text { font-size: 12.5px; line-height: 1.45; }
+/* The header flag is how the rows are found again once they scroll away. */
+.chat-suggestions-toggle { position: relative; }
+/* Keeps the geometry of the vendored `.chat-tasks-toggle__badge` it replaces. */
+.chat-suggestions-toggle__badge {
+  position: absolute; top: 0; right: -2px;
+  min-width: 14px; height: 14px; padding: 0 3px;
+  border-radius: var(--radius-full);
+  background: var(--primary); color: var(--primary-foreground);
+  font-size: 9px; font-weight: 650; line-height: 14px; text-align: center;
+  pointer-events: none;
+}
 .task-suggestion__actions { gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .task-suggestion__actions .task-suggestion__start { cursor: var(--cursor-action, pointer); }
 .task-suggestion__actions .task-suggestion__start:disabled { cursor: not-allowed; opacity: .6; }
@@ -1195,39 +1260,19 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 .task-suggestion__jira-icon { display: inline-flex; color: #2684ff; }
 .task-suggestion__jira-icon svg { width: 13px; height: 13px; }
 .task-suggestion__start .hui-orbit { transform: scale(.7); }
-/* Problem / proposed fix sit where OpenClaw shows its instruction prompt. */
-.task-suggestion__details {
-  position: relative; z-index: 1; max-height: 14rem; margin-top: -5px; padding: 10px 13px;
-  overflow: auto; border: 1px solid var(--border); border-radius: 10px;
-  background: var(--task-suggestion-prompt-bg); font-size: 12.5px; line-height: 1.45;
-}
-.task-suggestion__details:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .task-suggestion__section {
   margin: 10px 0 4px; color: var(--muted); font-size: 11px; font-weight: 700;
   letter-spacing: .04em; text-transform: uppercase;
 }
 .task-suggestion__section:first-child { margin-top: 0; }
-.task-suggestion__markdown { font-size: inherit; }
-.task-suggestion__markdown > :first-child { margin-top: 0; }
-.task-suggestion__markdown > :last-child { margin-bottom: 0; }
 .task-suggestion__unknown { margin: 0; color: var(--muted); font-style: italic; }
-/* The vendored `.task-suggestion__instruction-body code` rule styles the path
-   chip; inline and block code inside the Markdown keep ordinary chat styling. */
-.task-suggestion__details code {
-  position: static; z-index: auto; width: auto; max-width: none;
-  padding: 1px 5px; overflow: visible; border: 1px solid var(--border);
-  border-radius: 5px; background: var(--task-suggestion-path-bg);
-  font-size: 11.5px; white-space: normal; mask-image: none;
-}
-.task-suggestion__details pre { max-height: none; margin: 6px 0; padding: 8px 10px; }
-.task-suggestion__details pre code { padding: 0; border: 0; background: none; white-space: pre-wrap; }
 
 /* OpenClaw's split start button: primary action plus a chevron menu. */
 .task-suggestion__start-group { display: inline-flex; align-items: stretch; }
 .task-suggestion__start-menu { display: inline-flex; }
 .task-suggestion__actions .task-suggestion__start--options { padding: 0 8px; }
 .task-suggestion__start--options svg { width: 13px; height: 13px; }
-/* The start menu belongs to the card, whose actions are 12px; the generic
+/* The start menu belongs to the row, whose actions are 12px; the generic
    session menu (13px, 28px rows) reads oversized next to them. */
 wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px; }
 .task-suggestion__start-menu wa-dropdown-item.session-menu__item { font-size: 12px; padding: 0 7px; }
