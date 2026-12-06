@@ -121,7 +121,8 @@ export class WorkerHookEndpoint {
   /** A retry waiting for its turn; none while a drain runs. */
   #retry: NodeJS.Timeout | undefined;
   #closed = false;
-  /** Queue writes, one at a time, so each report gets its own place in line. */
+  /** Queue writes, one at a time: the `HOOK_QUEUE_LIMIT` count one takes and the write it makes cannot interleave with
+   * another's and overshoot, and one report is renamed into line at a time. */
   #writes: Promise<unknown> = Promise.resolve();
   /** Reports being written into the queue now: one is in line from the moment its write starts, so a report that
    * arrives while it is still being written waits behind it instead of reaching the gateway first. */
@@ -311,9 +312,13 @@ export class WorkerHookEndpoint {
     return listing.length > 0 || this.#publishing > 0 || this.#published !== published;
   }
 
-  /** The reports in the queue, oldest first: their final names only, never one being written. */
+  /** The reports in the queue, oldest first: their final names only, never one being written. Ordered by the number a
+   * name carries, never by its text, which would put a place of ten digits before every nine-digit one; the text only
+   * breaks a tie no writer makes. */
   async #queued(): Promise<string[]> {
-    return (await readdir(this.#dir).catch(() => [] as string[])).filter((name) => QUEUED.test(name)).sort();
+    const queued = (await readdir(this.#dir).catch(() => [] as string[])).filter((name) => QUEUED.test(name));
+    return queued.sort((a, b) =>
+      Number(QUEUED.exec(a)![1]) - Number(QUEUED.exec(b)![1]) || (a < b ? -1 : a > b ? 1 : 0));
   }
 
   /** Writes one report, at the place in line it was given when it arrived, under a private temporary name and renames

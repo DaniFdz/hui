@@ -48,8 +48,11 @@ async function endpoint(t: TestContext, relay: Relay, options: {
   canRelay?: () => boolean;
   retryMs?: number;
   pause?: (point: "admitting" | "publishing" | "listed", listing: readonly string[]) => Promise<void> | void;
+  /** Reports already in the queue before the endpoint listens, as a host that stopped left them. */
+  seed?: (dir: string) => Promise<void>;
 } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "hui-hook-endpoint-"));
+  if (options.seed) await options.seed(dir);
   let activity = 0;
   const ep = new WorkerHookEndpoint({
     dir, port: options.port ?? 0, relay, onActivity: () => { activity += 1; },
@@ -66,6 +69,12 @@ async function endpoint(t: TestContext, relay: Relay, options: {
 }
 
 const names = (dir: string): Promise<string[]> => readdir(dir).catch(() => [] as string[]);
+
+/** A report a stopped host left on disk: its place in line, then an id no other report shares. A place past nine digits
+ * keeps all ten, as `#writeReport` writes it. */
+async function queuedReport(dir: string, place: number, body: string): Promise<void> {
+  await writeFile(join(dir, `${String(place).padStart(9, "0")}-${randomUUID()}.json`), JSON.stringify({ token: TOKEN, body }), { mode: 0o600 });
+}
 
 test("a report is relayed as it came, and the gateway's decision is the listener's answer", async (t) => {
   const seen: Array<{ token: string; body: string }> = [];
@@ -212,6 +221,61 @@ test("what waited goes in order, one report at a time, and each file goes once t
   await waitFor("the queue to drain", async () => (await names(dir)).length === 0);
   assert.deepEqual(relayed, reports, "the order they came in");
   assert.equal(most, 1, "one relay at a time");
+});
+
+test("a restart continues above the queue it finds, clears a cut-off write, and sends what already waited first", async (t) => {
+  let attached = false;
+  const relayed: string[] = [];
+  const older = [1, 2].map((index) => JSON.stringify({ events: [{ id: `older-${index}`, summary: `older ${index}` }] }));
+  const { ep, dir, url } = await endpoint(t, async (_token, body) => {
+    if (!attached) throw new HookRelayUnavailable("no gateway attached");
+    relayed.push(body);
+    return { status: 202, body: { status: "fired" } };
+  }, {
+    seed: async (dir) => {
+      await queuedReport(dir, 900_001, older[0]!);
+      await queuedReport(dir, 900_002, older[1]!);
+      // A write the last stop cut off: it was never a report, and nothing else reads a temporary name.
+      await writeFile(join(dir, `.tmp-${randomUUID()}`), JSON.stringify({ token: TOKEN, body: "half a report" }), { mode: 0o600 });
+    },
+  });
+  assert.deepEqual((await names(dir)).filter((name) => name.startsWith(".tmp-")), [], "the temporary name a stopped write left is cleared");
+
+  const report = JSON.stringify({ events: [{ id: "after-the-restart", summary: "after the restart" }] });
+  assert.deepEqual((await post(`${url}/__hui/hooks/${TOKEN}`, report)).body, { status: "queued" }, "no gateway took it");
+  const waiting = await names(dir);
+  assert.equal(waiting.length, 3, "the two it found and the one it took");
+  assert.deepEqual(waiting.filter((name) => !/^\d{9,}-[0-9a-f-]{36}\.json$/u.test(name)), [], "only final names wait");
+  const read = await Promise.all(waiting.map(async (name) =>
+    ({ name, body: (JSON.parse(await readFile(join(dir, name), "utf8")) as { body: string }).body })));
+  const place = (name: string): number => Number(name.slice(0, name.indexOf("-")));
+  const newest = read.find(({ body }) => body === report);
+  assert.ok(newest, "the report posted after the restart is in the queue");
+  assert.equal(place(newest.name) > 900_002, true, `it goes above every place it found: ${newest.name}`);
+
+  attached = true;
+  ep.drain();
+  await waitFor("the queue to drain", async () => (await names(dir)).length === 0);
+  assert.deepEqual(relayed, [...older, report], "what was already waiting went first, in its file order, then the new report once");
+});
+
+test("the queue is ordered by the numbers its names carry: a tenth digit goes behind nine, not before them", async (t) => {
+  const relayed: string[] = [];
+  const oldest = JSON.stringify({ events: [{ id: "nine-digits", summary: "nine digits" }] });
+  const newer = JSON.stringify({ events: [{ id: "ten-digits", summary: "ten digits" }] });
+  const { ep, dir } = await endpoint(t, async (_token, body) => {
+    relayed.push(body);
+    return { status: 202, body: { status: "fired" } };
+  }, {
+    seed: async (dir) => {
+      // Read as text, `1000000000-…` sorts before `999999999-…`: the numbers say the other way round.
+      await queuedReport(dir, 999_999_999, oldest);
+      await queuedReport(dir, 1_000_000_000, newer);
+    },
+  });
+  ep.drain();
+  await waitFor("the queue to drain", async () => (await names(dir)).length === 0);
+  assert.deepEqual(relayed, [oldest, newer], "the nine-digit place is the older one, whatever the ten-digit name looks like");
 });
 
 test("40 reports posted while a drain runs are kept whole, relayed once each, and leave no temporary name behind", async (t) => {
