@@ -17,6 +17,8 @@ test("the pane shortcut hides and shows the Work pane from the composer, a termi
   const session = await hui.createSession({ title: "Toggle the pane", cwd: repository.path });
   const pane = screen.getByLabel("Work pane");
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const show = screen.getByRole("button", "Show Work pane");
   const hidden = async () => {
     await expect(show).toBeVisible();
@@ -40,7 +42,7 @@ test("the pane shortcut hides and shows the Work pane from the composer, a termi
   await expect(message).toBeFocused();
   await hui.workChord("P");
   await shownOn("Files");
-  await expect(message).toHaveValue("A draft beside the work");
+  await expect(wire).toHaveValue("A draft beside the work");
 
   await launch(screen, "New terminal");
   const terminal = screen.getByRole("textbox", "Terminal input", { visible: true });
@@ -81,6 +83,7 @@ test("the maximize shortcut fills the pane over the chat and restores the chat b
   const session = await hui.createSession({ title: "Maximize with a chord", cwd: repository.path });
   const pane = screen.getByLabel("Work pane");
   const message = screen.getByLabel("Message");
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const transcript = screen.getByTestId("transcript");
 
   await hui.wideScreen();
@@ -99,7 +102,7 @@ test("the maximize shortcut fills the pane over the chat and restores the chat b
 
   await hui.workChord("M");
   await expect(transcript).toBeVisible();
-  await expect(message).toHaveValue("A draft under the pane");
+  await expect(wire).toHaveValue("A draft under the pane");
   await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(Math.round(beside));
 });
 
@@ -128,13 +131,14 @@ test("the terminal shortcut adds a terminal tab with focus in it from the compos
   const repository = await openWork(hui, screen, "Terminal shortcut");
   const pane = screen.getByLabel("Work pane");
   const message = screen.getByLabel("Message");
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const keys = () => screen.getByRole("textbox", "Terminal input", { visible: true });
 
   await message.fill("A draft in the composer");
   await hui.workChord("T");
   await expect(pane.getByRole("tab", "Terminal 1")).toHaveAttribute("aria-selected", "true");
   await expect(keys()).toBeFocused();
-  await expect(message).toHaveValue("A draft in the composer");
+  await expect(wire).toHaveValue("A draft in the composer");
 
   await hui.workChord("T");
   await expect(pane.getByRole("tab", "Terminal 2")).toHaveAttribute("aria-selected", "true");
@@ -146,7 +150,7 @@ test("the terminal shortcut adds a terminal tab with focus in it from the compos
   await expect(keys()).toBeFocused();
   await pane.getByRole("tab", "notes.txt").tap();
   await expect(editor).toHaveText("one");
-  await expect(message).toHaveValue("A draft in the composer");
+  await expect(wire).toHaveValue("A draft in the composer");
   expect(await readFile(join(repository.path, "notes.txt"), "utf8")).toBe("one\n");
 });
 
@@ -178,12 +182,13 @@ test("the files shortcut adds a Files tab from the composer, a terminal and the 
   const repository = await openWork(hui, screen, "Files shortcut");
   const pane = screen.getByLabel("Work pane");
   const message = screen.getByLabel("Message");
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
 
   await message.fill("A draft in the composer");
   await hui.workChord("F");
   await expect(pane.getByRole("tab", "Files")).toHaveAttribute("aria-selected", "true");
   await expect(pane.getByRole("tab")).toHaveCount(1);
-  await expect(message).toHaveValue("A draft in the composer");
+  await expect(wire).toHaveValue("A draft in the composer");
 
   await hui.workChord("T");
   await expect(screen.getByRole("textbox", "Terminal input", { visible: true })).toBeFocused();
@@ -203,7 +208,7 @@ test("the files shortcut adds a Files tab from the composer, a terminal and the 
   await expect(pane.getByRole("tab", "notes.txt")).toHaveAttribute("aria-selected", "false");
   await pane.getByRole("tab", "notes.txt").tap();
   await expect(editor).toHaveText("one");
-  await expect(message).toHaveValue("A draft in the composer");
+  await expect(wire).toHaveValue("A draft in the composer");
   expect(await readFile(join(repository.path, "notes.txt"), "utf8")).toBe("one\n");
 });
 

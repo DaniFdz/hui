@@ -21,6 +21,8 @@ test("the composer lists the files and folders a typed path matches, opens a cho
   await hui.open(`/sessions/${session.id}`);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps the inserted path while the visible editor draws markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
 
   // `@` lists the workspace: its folders first, then its files, and never a hidden one.
   await message.fill("Review @");
@@ -35,12 +37,12 @@ test("the composer lists the files and folders a typed path matches, opens a cho
   await expect(entry(screen, ".git/", "directory")).toHaveCount(0);
   // Choosing a folder keeps the list open inside it, and the token becomes that folder.
   await entry(screen, "sub/", "directory").tap();
-  await expect(message).toHaveValue("Review @sub/");
+  await expect(wire).toHaveValue("Review @sub/");
   await expect(entry(screen, "sub/keep.txt", "file")).toBeVisible();
   await expect(entry(screen, "sub/notes.md", "file")).toBeVisible();
   // Choosing a file inserts it in place of the token and closes the list.
   await entry(screen, "sub/notes.md", "file").tap();
-  await expect(message).toHaveValue("Review @sub/notes.md");
+  await expect(wire).toHaveValue("Review @sub/notes.md");
   await expect(paths(screen)).toBeHidden();
 
   // A path typed as it is, after a space, completes from the session's own workspace.

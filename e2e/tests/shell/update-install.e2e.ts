@@ -81,6 +81,8 @@ test("Reload HUI comes back on the same session with its transcript, tool result
   const banner = screen.getByLabel("HUI update available");
   const transcript = screen.getByTestId("transcript");
   const message = () => screen.getByLabel("Message", { visible: true });
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = () => screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const read = () => transcript.getByRole("button", /^Read fixture\.txt/u);
 
   await hui.clearOffline();
@@ -116,7 +118,7 @@ test("Reload HUI comes back on the same session with its transcript, tool result
   await hui.scrollTo(transcript, transcript.getByText(trail));
   if (!(await read().isVisible())) await transcript.getByText(trail).tap();
   await expect(read()).toBeVisible();
-  await expect(message()).toHaveValue("/update");
+  await expect(wire()).toHaveValue("/update");
   await expect(banner).toBeHidden();
   await settled.stop();
   await installed.stop();

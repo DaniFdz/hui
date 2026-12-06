@@ -14,6 +14,8 @@ test("a session whose worker is out of reach says so once under the composer, ke
 
   await hui.open(`/sessions/${created.session.id}`);
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
   const idle = screen.getByLabel("Session status: Idle");
@@ -36,7 +38,7 @@ test("a session whose worker is out of reach says so once under the composer, ke
   await statusLine.getByRole("button", { name: "Reconnect" }).tap();
   await expect(statusLine).toHaveCount(0);
   await expect(idle).toBeVisible();
-  await expect(message).toHaveValue("Draft kept while the worker is away");
+  await expect(wire).toHaveValue("Draft kept while the worker is away");
   await send.tap();
   await expect(transcript.getByText("Fixture response.")).toHaveCount(2);
 });
