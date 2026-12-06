@@ -233,3 +233,21 @@ test("a routine a bot adds is a prompt task, and the tool takes no script", asyn
     (error: unknown) => error instanceof BotInputError && /routines does not take script/u.test(error.message),
   );
 });
+
+test("a bot cannot rewrite a script routine: only the operator can, in Settings → Automation", async (t) => {
+  const h = await harness(t);
+  const script = await h.automation.create({
+    kind: "script", script: "return {};", prompt: "", name: "Quiet", sessionId: h.ada.sessionId,
+    schedule: { kind: "every", everyMs: 3_600_000 },
+  });
+  // The tool sends no kind, so an update would normalize the script routine into a prompt task with no prompt.
+  for (const params of [{ routine: "Quiet", name: "Louder" }, { routine: "Quiet", prompt: "Say something." }, { routine: "Quiet", enabled: false }]) {
+    await assert.rejects(
+      h.as(h.ada, { action: "update", ...params }),
+      (error: unknown) => error instanceof BotInputError && /only the operator can edit a script routine, in Settings → Automation/u.test(error.message),
+      JSON.stringify(params),
+    );
+  }
+  const after = (await h.tasks()).find((task) => task.id === script.id)!;
+  assert.deepEqual([after.kind, after.script, after.name, after.prompt, after.enabled], ["script", "return {};", "Quiet", "", true]);
+});

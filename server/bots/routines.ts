@@ -231,6 +231,8 @@ export class BotRoutines {
     const task = this.#find(own, params);
     const changes = ["name", "prompt", "every", "cron", "timezone", "at", "until", "runs", "enabled"].filter((key) => params[key] !== undefined);
     if (!changes.length) throw new BotInputError("Say what to change: name, prompt, every, cron, timezone, at, until, runs or enabled.");
+    // The tool knows no `kind`: sending an update without one would make a script routine a prompt task.
+    if (task.kind === "script") throw new BotInputError(`"${task.name}" is a script routine, and only the operator can edit a script routine, in Settings → Automation.`);
     if (params["enabled"] !== undefined && typeof params["enabled"] !== "boolean") throw new BotInputError("enabled must be true or false.");
     const name = textField(params["name"], "name", 200) ?? task.name;
     if (name !== task.name && own.some((other) => other.id !== task.id && other.name === name)) throw new BotConflictError(`You already have a routine named "${name}".`);

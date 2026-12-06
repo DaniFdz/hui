@@ -280,8 +280,11 @@ export const bots = new BotService({
     // A broken automation store is a storage failure (500), not the caller's.
     tasks: async () => (await automation.snapshot().catch(automationStoreFailure)).tasks,
     disable: async (task) => {
+      // An update replaces what a task is: a script routine keeps its kind and source, or archiving a bot whose
+      // routine is a script would fail on an empty prompt.
       await automation.update(task.id, {
-        name: task.name, description: task.description, sessionId: task.sessionId, prompt: task.prompt,
+        name: task.name, description: task.description, sessionId: task.sessionId, prompt: task.prompt, kind: task.kind,
+        ...(task.kind === "script" ? { script: task.script ?? "" } : {}),
         schedule: task.schedule, enabled: false, timeoutSeconds: task.timeoutSeconds,
       }).catch(automationStoreFailure);
     },

@@ -67,6 +67,9 @@ export type AutomationExecutionContext = {
   remainingMs: number;
   /** Flush before dispatch. A failed checkpoint must prevent sending the prompt. */
   checkpoint: (delivery: NonNullable<AutomationRun["delivery"]>) => Promise<void>;
+  /** Set by a script's `hui.prompt` when the refusal was the target being busy, which the sandbox would otherwise
+   * flatten into a plain script error: the run is then `skipped`, as a busy prompt task's run is. */
+  conflict?: boolean;
 };
 
 /** Only an executor that knows input was NOT dispatched may request another attempt. */
@@ -103,6 +106,17 @@ export class AutomationInputError extends Error {}
 export class AutomationNotFoundError extends Error {}
 export class AutomationConflictError extends Error {}
 export class AutomationStoreError extends Error {}
+
+/** A script run that failed after the script printed something: the error carries that output, so the run records both. */
+export class AutomationScriptError extends Error {
+  override name = "AutomationScriptError";
+  /** What the script wrote through `text()` and `console` before it failed, if anything. */
+  readonly output: string | undefined;
+  constructor(message: string, output?: string) {
+    super(message);
+    this.output = output;
+  }
+}
 
 export type Clock = {
   now: () => number;
@@ -461,6 +475,8 @@ const DEFAULT_BASH_TIMEOUT_SECONDS = 120;
 export const CODEMODE_OFF = "Settings → Tools → Codemode is off. Turn it on to run a script automation.";
 /** A resumed script run whose prompt already went out: the script is never run twice. */
 export const SCRIPT_ALREADY_DELIVERED = "HUI restarted after this run produced its prompt. It was not run again; check the chat before running it again.";
+/** A script runs in the gateway's own shell, so its target has to be a session this machine runs. */
+export const SCRIPT_NEEDS_LOCAL_SESSION = "A script runs on the gateway, so it needs a session on this machine.";
 
 /** What normalization answers: a task input whose kind is always known, so a task is written with its own kind. */
 type NormalizedTaskInput = Omit<AutomationTaskInput, "kind"> & { kind: AutomationTaskKind };
@@ -517,10 +533,18 @@ export class AutomationService {
     this.#codemodeEnabled = options.codemodeEnabled ?? (async () => true);
   }
 
-  /** A script task needs codemode on: with it off, creating, editing or running one is refused rather than silent. */
-  async #checkKind(input: AutomationTaskInput): Promise<void> {
+  /**
+   * What makes a script task possible, checked where one is made or changed: codemode on, and a target this machine runs
+   * (a worker session's `cwd` is a path on another machine, so `tools.bash` could only ever run in the wrong place).
+   * `stored` is the task as it is now: an update that leaves its kind and its script alone is not introducing a script,
+   * so pausing a script task keeps working with codemode off instead of being refused with the task still firing.
+   */
+  async #checkKind(input: NormalizedTaskInput, stored?: AutomationTask): Promise<void> {
     if (input.kind !== "script") return;
+    if (stored?.kind === "script" && (stored.script ?? "") === input.script) return;
     if (!(await this.#codemodeEnabled())) throw new AutomationInputError(CODEMODE_OFF);
+    const record = (await readRegistry()).find((session) => session.id === input.sessionId);
+    if (record?.worker) throw new AutomationInputError(SCRIPT_NEEDS_LOCAL_SESSION);
   }
 
   async #read(): Promise<AutomationFile> {
@@ -586,6 +610,12 @@ export class AutomationService {
       const runs = file.runs.map((run): AutomationRun => {
         if (run.status !== "queued" && run.status !== "running") return run;
         const task = file.tasks.find((task) => task.id === run.taskId) ?? (run.delivery ? observationTask(run) : undefined);
+        // A script run that already produced its prompt is never re-attached: running its script again could send a
+        // second prompt, and re-attaching one whose deadline passed would record a timeout, whose wording never says a
+        // prompt may already have gone out. The run reads as interrupted, and its error names the prompt.
+        if (run.delivery && (task?.kind ?? run.kind) === "script") {
+          return { ...run, status: "failed", finishedAt: now, error: SCRIPT_ALREADY_DELIVERED, failure: { kind: "interrupted", needsAttention: true } };
+        }
         const deadline = run.deadlineAt ?? (task ? iso(Date.parse(run.createdAt) + task.timeoutSeconds * 1000) : now);
         // A saved delivery can only be observed, not sent anew. A retry was explicitly safe before dispatch.
         if (task && (run.delivery || (run.retryAt && nowMs < waitLimit(task, run)))) {
@@ -661,7 +691,9 @@ export class AutomationService {
    * clears them), so a client from before them keeps a task's limits. */
   async update(id: string, value: unknown): Promise<AutomationTask> {
     const { until: untilInput, runs, ...input } = normalizeTaskInput(value);
-    await this.#checkKind(input);
+    // Read the task as it is before validating: a pause of a script task changes nothing about the script.
+    const stored = (await this.#read()).tasks.find((task) => task.id === id);
+    await this.#checkKind(input, stored);
     const nowMs = this.#clock.now();
     if (input.schedule.kind === "at" && input.enabled !== false && Date.parse(input.schedule.at) <= nowMs) {
       throw new AutomationInputError("Run at must be in the future.");
@@ -764,6 +796,8 @@ export class AutomationService {
     let current = run;
     let retrying = false;
     let timedOut = false;
+    /** Set the moment `#execute` answers: from then on its tools may still reach the checkpoint, and none may write. */
+    let closed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const nowMs = this.#clock.now();
@@ -791,11 +825,13 @@ export class AutomationService {
         run: current,
         remainingMs: remaining,
         checkpoint: async (delivery) => {
-          if (abort.signal.aborted || !this.#started || generation !== this.#generation) throw new DOMException("Run cancelled.", "AbortError");
+          // A tool call the script left un-awaited can still be running when the run ends, and its checkpoint would
+          // write `running` (and a delivery) over the ending already recorded: a closed run writes nothing.
+          if (closed || abort.signal.aborted || !this.#started || generation !== this.#generation) throw new DOMException("Run cancelled.", "AbortError");
           current = { ...current, delivery };
           await this.#update((file) => ({ ...file, runs: file.runs.map((item) => item.id === run.id ? current : item) }));
         },
-      });
+      }).finally(() => { closed = true; });
       if (!this.#started || generation !== this.#generation) return;
       await this.#finish(task.id, run.id, timedOut ? "failed" : abort.signal.aborted ? "cancelled" : "completed", result.summary,
         timedOut ? "Run timed out. Check its chat before running it again." : undefined,
@@ -827,6 +863,8 @@ export class AutomationService {
         undefined,
         timedOut ? "Run timed out. Check its chat before running it again." : cancelled ? "Run cancelled." : error instanceof Error ? error.message : "Automation failed.",
         !cancelled || timedOut ? { kind, needsAttention: true } : undefined,
+        // What a failing script printed before it failed belongs to its run too.
+        error instanceof AutomationScriptError ? error.output : undefined,
       );
     } finally {
       if (timer) clearTimeout(timer);
@@ -1140,6 +1178,25 @@ function boundedStream() {
   };
 }
 
+/** A process group one `tools.bash` call left behind, and the start time of the shell that led it (Linux): a group
+ * whose id now belongs to a task that started at another time is not the one we started. */
+type ScriptGroup = { pgid: number; leaderStart: number | undefined };
+
+/**
+ * The start time of a pid: Linux `/proc/<pid>/stat` field 22, in clock ticks since boot, which tells a process we started
+ * from one the kernel later gave the same number to. `undefined` where there is no `/proc`, and when no task has that pid
+ * any more (the shell that led a group has exited, and its background children hold the group).
+ */
+async function processStartTime(pid: number): Promise<number | undefined> {
+  const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "");
+  if (!stat) return undefined;
+  // `pid (comm) state …`, and a command name may hold spaces and parentheses: count from its last `)`.
+  const fields = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/u);
+  // Field 22 is the twentieth after the command name: field 3 (state) is index 0.
+  const start = Number(fields[19]);
+  return Number.isFinite(start) ? start : undefined;
+}
+
 /** Whether anything of a process group is left. A failed signal says none of it is reachable any more. */
 function groupGone(pgid: number): boolean {
   try {
@@ -1171,13 +1228,54 @@ async function waitGroupGone(pgid: number, budgetMs: number): Promise<boolean> {
  * Nothing a script's shell started may outlive the run. The execution environment spawns every command as its own
  * process group and kills that group when the command is cancelled, so this is the certainty on top: ask, then insist,
  * and answer only once the whole group is gone (`server/agent-tools/watchers.ts` follows the same discipline).
+ *
+ * The group is signalled only while it is provably the one we started. Its leader is the shell the environment spawned,
+ * and `leaderStart` is that shell's start time as it was recorded; a leader present now with another start time is a
+ * process the kernel gave the freed number of ours, so it is left alone. A leader that is gone reads `undefined`, which
+ * is the ordinary case of a command that backgrounded something and exited: the kernel keeps a group's id reserved
+ * while members remain, so the group under that id is still ours. Platforms without `/proc` get no extra kill here: PI's
+ * own `killProcessTree` ends a command on abort or timeout, and no group identity can be compared without `/proc`.
  */
-async function endGroup(pgid: number | undefined): Promise<void> {
-  if (pgid === undefined || groupGone(pgid)) return;
+async function endGroup({ pgid, leaderStart }: ScriptGroup): Promise<void> {
+  if (process.platform !== "linux" || groupGone(pgid)) return;
+  const leader = await processStartTime(pgid);
+  if (leader !== undefined && leader !== leaderStart) return;
   signalGroup(pgid, "SIGTERM");
   if (await waitGroupGone(pgid, 2_000)) return;
   signalGroup(pgid, "SIGKILL");
   await waitGroupGone(pgid, 5_000);
+}
+
+/** The groups one run's `tools.bash` calls leave behind. A call can still resolve while the sandbox closes, so the set is
+ * drained until a drain adds nothing, and a group reported after that is ended as it arrives. */
+class ScriptGroups {
+  readonly #groups = new Map<number, number | undefined>();
+  #drained = false;
+
+  add(pgid: number, leaderStart: number | undefined): void {
+    if (this.#drained) {
+      void endGroup({ pgid, leaderStart });
+      return;
+    }
+    this.#groups.set(pgid, leaderStart);
+  }
+
+  delete(pgid: number): void {
+    this.#groups.delete(pgid);
+  }
+
+  async endAll(): Promise<void> {
+    for (;;) {
+      const remaining = [...this.#groups];
+      this.#groups.clear();
+      // Nothing left and nothing added: a later call is ended by `add`, and this drain is over.
+      if (!remaining.length) {
+        this.#drained = true;
+        return;
+      }
+      for (const [pgid, leaderStart] of remaining) await endGroup({ pgid, leaderStart });
+    }
+  }
 }
 
 /** What one `tools.bash` call answers: the command's exit code and its bounded output. */
@@ -1185,7 +1283,7 @@ async function runScriptBash(
   env: NodeExecutionEnv,
   args: unknown,
   signal: AbortSignal,
-  groups: Set<number>,
+  groups: ScriptGroups,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   if (!isRecord(args) || typeof args["command"] !== "string" || !args["command"].trim()) {
     throw new Error("bash takes a command to run.");
@@ -1203,13 +1301,15 @@ async function runScriptBash(
   try {
     const result = await env.exec(
       `printf '%s\\n' "$$" > '${pidFile}'\n${command}`,
-      { timeout: timeoutSeconds * 1_000, onOutput: (chunk, _context, info) => (info.stream === "stderr" ? stderr : stdout).write(chunk) },
+      // `ShellExecOptions.timeout` is in seconds, and the environment turns it into its own deadline.
+      { timeout: timeoutSeconds, onOutput: (chunk, _context, info) => (info.stream === "stderr" ? stderr : stdout).write(chunk) },
       withAbortSignal(signal, BACKGROUND_CONTEXT),
     );
     const pgid = Number((await readFile(pidFile, "utf8").catch(() => "")).trim()) || undefined;
+    const leaderStart = pgid === undefined ? undefined : await processStartTime(pgid);
     if (!result.ok) {
       // A cancelled, timed-out or failed command leaves nothing behind, whatever it started.
-      await endGroup(pgid);
+      if (pgid !== undefined) await endGroup({ pgid, leaderStart });
       if (result.error.code === "timeout") throw new Error(`The command ran past its ${timeoutSeconds}-second timeout and was stopped.`);
       if (result.error.code === "aborted") throw new Error("The run ended, so the command was stopped.");
       throw new Error(result.error.message);
@@ -1217,7 +1317,7 @@ async function runScriptBash(
     // A group the command already ended needs no tracking; one a background child still holds is ended with the run.
     if (pgid !== undefined) {
       if (groupGone(pgid)) groups.delete(pgid);
-      else groups.add(pgid);
+      else groups.add(pgid, leaderStart);
     }
     return { exitCode: result.value.exitCode, stdout: stdout.text(), stderr: stderr.text() };
   } finally {
@@ -1226,7 +1326,7 @@ async function runScriptBash(
 }
 
 /** `tools.bash`: the session's own shell environment, rooted at the directory its session runs in. */
-function scriptBashTool(cwd: string, groups: Set<number>): CodemodeTool {
+function scriptBashTool(cwd: string, groups: ScriptGroups): CodemodeTool {
   const env = new NodeExecutionEnv({ cwd });
   return {
     name: "bash",
@@ -1287,7 +1387,9 @@ function scriptPromptGlobal(
     name: "hui.prompt",
     description: "Send one prompt to this task's session. At most once per run.",
     signature: "(text: string): Promise<void>",
-    execute: async (args) => {
+    // The sandbox aborts `signal` when the script finishes, un-awaited calls included, and the run's own ends with the
+    // run: a call that only gets going after either must not wait, checkpoint or dispatch.
+    execute: async (args, { signal: toolSignal }) => {
       const prompt = typeof args === "string" ? args : isRecord(args) ? args["text"] : undefined;
       if (typeof prompt !== "string") throw new Error("hui.prompt takes the text to send.");
       if (!prompt.trim() || prompt.length > MAX_SCRIPT_CHARS) {
@@ -1295,7 +1397,14 @@ function scriptPromptGlobal(
       }
       if (delivered) throw new Error("A script run delivers one prompt.");
       delivered = true;
-      await promptAutomationSession(task, record, prompt, signal, context, deps);
+      try {
+        await promptAutomationSession(task, record, prompt, AbortSignal.any([signal, toolSignal]), context, deps);
+      } catch (error) {
+        // The sandbox hands a script plain error messages, so a busy target would read as a failure: remember that this
+        // was a conflict so the run is `skipped`, as a prompt task's busy run is.
+        if (error instanceof AutomationConflictError) context.conflict = true;
+        throw error;
+      }
     },
   };
 }
@@ -1312,9 +1421,10 @@ function scriptOutput(items: readonly CodemodeOutputItem[]): string | undefined 
 
 /**
  * A script task's run. One sandbox per run, because the tools close over this run's session and checkpoint and the
- * gateway's own sandbox belongs to conversations. Its only capabilities are `tools.bash` and `hui.prompt`: no
- * `/__hui/` route, no `fetch`, no filesystem and no process, which is what the codemode environment offers a script.
- * The script runs in its worker thread, so a busy or endless one never blocks the gateway's event loop.
+ * gateway's own sandbox belongs to conversations. Its only capabilities are `tools.bash` and `hui.prompt`, plus the
+ * sandbox's own `text`, `console`, `store` and `load`: what a script is handed is decided here, while a shell reaches
+ * everything a shell reaches. The script runs in its worker thread, so a busy or endless one never blocks the gateway's
+ * event loop.
  */
 async function executeAutomationScript(
   task: AutomationTask,
@@ -1323,10 +1433,12 @@ async function executeAutomationScript(
   context: AutomationExecutionContext,
   deps: AutomationTaskDeps,
 ): Promise<AutomationExecution> {
+  // A worker session's `cwd` is a path on another machine, so its `tools.bash` could only ever run in the wrong place.
+  if (record.worker) throw new AutomationInputError(SCRIPT_NEEDS_LOCAL_SESSION);
   // A run that already produced a prompt is never run again: its script might send a second one.
   if (context.run.delivery) throw new Error(SCRIPT_ALREADY_DELIVERED);
   if (!(await deps.readSettings()).codemode.enabled) throw new Error(CODEMODE_OFF);
-  const groups = new Set<number>();
+  const groups = new ScriptGroups();
   const sandbox = new CodemodeSandbox({
     memoryLimitBytes: 256 * 1024 * 1024,
     tools: [scriptBashTool(record.cwd || process.cwd(), groups)],
@@ -1334,12 +1446,15 @@ async function executeAutomationScript(
   });
   try {
     const result = await sandbox.execute(task.script ?? "", { signal, timeoutMs: Math.max(1, context.remainingMs) });
-    if (!result.ok) throw new Error(result.error.message);
     const output = scriptOutput(result.output);
+    if (!result.ok) {
+      // A busy target is not the script failing: the run is skipped, and nothing was delivered.
+      if (context.conflict) throw new AutomationConflictError(result.error.message);
+      throw new AutomationScriptError(result.error.message, output);
+    }
     return output ? { output } : {};
   } finally {
     await sandbox.close();
-    for (const pgid of groups) await endGroup(pgid);
-    groups.clear();
+    await groups.endAll();
   }
 }

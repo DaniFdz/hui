@@ -4643,27 +4643,38 @@ task sends `prompt` and its run completes when that turn settles. A **script**
 task holds `script` (JavaScript run in the gateway's codemode sandbox, 1–20000
 characters) and an empty `prompt`; its run executes the script, reports what it
 printed through `text()` or `console` as `output`, and completes at dispatch, not
-when the model settles. A script that sends nothing delivers
-nothing and spends no model turn, and a script that calls `hui.prompt(text)`
-sends that one prompt (1–20000 characters; a second call is refused). A task
-written before scripts, or by hand without `kind`, is a `"prompt"` task and loads
-unchanged. `script` is absent from every prompt task.
+when the model settles. What a script is handed is `tools.bash` and
+`hui.prompt` (plus the sandbox's own `text`, `console`, `store` and `load`);
+`tools.bash` is a shell, so a script reaches what its shell reaches. A script
+that sends nothing delivers nothing and spends no model turn, and a script that
+calls `hui.prompt(text)` sends that one prompt (1–20000 characters; a second
+call is refused), or skips the run when the target session is busy. A bot's chat
+keeps its own routine delivery, which waits for the turn. A failing script
+records its error and the output it printed first. A task written before
+scripts, or by hand without `kind`, is a `"prompt"` task and loads unchanged.
+`script` is absent from every prompt task.
 
-Script tasks need Settings → Tools → Codemode on. With it off, creating or
-editing one is a 400 ("Settings → Tools → Codemode is off. Turn it on to run a
-script automation."), and a run of one already stored fails with the same words
-recorded as its error. A script run that produced a prompt is never run again:
-a gateway that restarts mid-run ends it `failed` with `failure.kind`
-`"interrupted"` and `needsAttention`, and its error says the chat has to be
-checked before running it again. A script run that sent nothing is marked
-`failed` like any other interrupted run and may be run again.
+Script tasks need Settings → Tools → Codemode on. With it off, creating one,
+changing its script or turning a prompt task into one is a 400 ("Settings →
+Tools → Codemode is off. Turn it on to run a script automation."); editing a
+script task without touching its kind or script (pausing it, say) is allowed,
+and a run of one already stored fails with the same words recorded as its error.
+A script runs in the gateway's own shell, so its target must be a session this
+machine runs: a worker session is a 400 ("A script runs on the gateway, so it
+needs a session on this machine."), and a run of such a task already stored
+fails with the same words. A script run that produced a prompt is never run
+again: a gateway that restarts mid-run ends it `failed` with `failure.kind`
+`"interrupted"` and `needsAttention`, and its error names the prompt and says
+the chat has to be checked before running it again. A script run that sent
+nothing is marked `failed` like any other interrupted run and may be run again.
 
 ### `POST /__hui/automation/tasks`
 
 Body: `{ "name", "description"?, "sessionId", "prompt", "kind"?, "script"?, "schedule", "enabled"?, "timeoutSeconds"? }`.
 `kind` is `"prompt"` (the default when absent) or `"script"`. A prompt task needs
-`prompt`; a script task needs `script` and must leave `prompt` empty ("A script
-task sends what its script asks for; leave the prompt empty.").
+`prompt`; a script task needs `script` and leaves `prompt` empty or omitted — a
+non-empty one is refused ("A script task sends what its script asks for; leave
+the prompt empty.").
 `schedule` is one of `{ "kind": "at", "at": ISO }`,
 `{ "kind": "every", "everyMs": number }` (one minute minimum) or
 `{ "kind": "cron", "expression": "m h dom mon dow", "timezone": IANA }`.
@@ -4713,7 +4724,10 @@ task: `list [--bot <bot> | --session <session>]`, `show`, `add`, `edit` (only th
 flags given; `--bot` or `--session` moves a task, `--until ""` and `--runs ""`
 clear the limits), `pause`, `resume`, `run` and `remove`, naming a task by id or
 exact name and a session by id or exact title (from `GET /__hui/sessions`).
-`hui bot routine …` runs on the same code.
+Every update it sends carries the task's own `kind` (and `script`), so pausing or
+rescheduling a script task keeps it one. It never rewrites what a script task
+says: `edit --prompt` or `--description` on one is refused, pointing at Settings →
+Automation. `hui bot routine …` runs on the same code.
 
 ### `POST /__hui/automation/tasks/:id/run`
 

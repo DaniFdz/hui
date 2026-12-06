@@ -567,11 +567,16 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   rather than cut short) once the target session is idle and the run is checkpointed.
   A script that sends nothing delivers nothing and spends no model turn: its run
   completes with what it printed as its output and Run history reads **No prompt
-  sent**, where a delivered one reads **Prompt sent**. A script run finishes at
-  dispatch, not when the model settles, and no process it started outlives it. With
-  Settings → Tools → Codemode off a script task cannot be made, edited or run, and
-  the refusal says so; a gateway that restarted after a script run produced its
-  prompt never runs that script again.
+  sent**, where a delivered one reads **Prompt sent**. An ordinary session's script
+  run finishes at dispatch, not when the model settles. A command's whole process
+  group is ended and awaited when the run ends, except a child that leaves that
+  group (`setsid`, daemonizing), a group whose leader's pid the kernel has since
+  given to another process, and platforms without process groups; nothing is
+  promised past the gateway's own life. With Settings → Tools → Codemode off a script
+  task cannot be made or rewritten, and one already stored cannot be run, and the
+  refusal says so — pausing it still works, so a script task never has to keep
+  firing. A gateway that restarted after a script run produced its prompt never runs
+  that script again.
 - A conversation of more than 50 rows opens on its latest 50, under **Show
   earlier messages**, which adds up to 50 rows before them without moving what
   is on screen; **Scroll to latest** goes back to the latest 50. A folded
@@ -5782,30 +5787,51 @@ nothing needs saying is the wrong shape for it. A task therefore has a `kind`:
   `CodemodeSandbox` (`@earendil-works/pi-codemode`) of its own and closes it when
   the run ends. It is per run because the tools close over that run's target
   session and checkpoint, and the gateway's own sandbox belongs to conversations.
-  The script's whole surface is `tools.bash` and `hui.prompt`, plus the sandbox's
-  own `text`, `console`, `store` and `load`: no `/__hui/` route, no `fetch`, no
-  filesystem, no process, no subagent, no nested codemode and no POST.
+  What a script is handed is `tools.bash` and `hui.prompt`, plus the sandbox's own
+  `text`, `console`, `store` and `load`: no `fetch` global, no filesystem API, no
+  process, no subagent, no nested codemode and no POST of its own. The tool surface
+  decides what is handed to a script, not what a shell can reach: `tools.bash` is a
+  shell, so a script has everything its shell has — files, network, and the
+  gateway's own `/__hui/` routes. A script the operator wrote is trusted like a
+  scheduled command; the sandbox is not a boundary against that command.
 - **A script that says nothing spends nothing.** Its run completes with what it
   printed and no delivery, so the scheduler never wakes a model to find out that
   nothing happened.
 - **One prompt, at dispatch.** `hui.prompt` waits for the target session to be
   idle, flushes the run's checkpoint and only then delivers, exactly as a prompt
   task does; a second call in the same run is refused, and text over the 20000
-  character bound is refused rather than cut short. A bot's chat keeps its own
-  delivery path, so its prompt still arrives as a routine's. The run finishes at
-  dispatch rather than when the model settles, so a long turn never holds the
-  task's next occurrence.
-- **No process outlives the run.** `tools.bash` runs through the same execution
-  environment a session's shell uses, rooted at the session's own directory, as
-  its own process group; a cancel, the run's deadline or the end of the run ends
-  that whole group and waits until nothing of it is left.
+  character bound is refused rather than cut short. A prompt the script never
+  awaited cannot dispatch once its run is over. An ordinary session's run finishes
+  at dispatch rather than when the model settles, so a long turn never holds the
+  task's next occurrence; a bot's chat keeps its own routine delivery, which waits
+  for the turn, exactly as a routine does. A target session that is busy skips the
+  run, as a prompt task's busy run is skipped.
+- **Nothing outlives the run, within what a process group promises.** `tools.bash`
+  runs through the same execution environment a session's shell uses, rooted at the
+  session's own directory, as its own process group; a cancel, the run's deadline or
+  the end of the run ends that group and waits until nothing of it is left. Three
+  things stay outside that promise: a child that leaves the group (`setsid`, a
+  daemon), a group whose leader's pid the kernel has since given to another process
+  (it is left alone rather than signalled blind), and platforms without process
+  groups. The promise holds while the gateway lives: nothing survives the machine
+  dying under it.
 - **A restart never repeats a prompt.** A resumed script run that carries a
-  delivery fails as `interrupted` and needs attention, because running its script
-  again could send a second prompt. One with no delivery provably sent nothing, so
-  the existing restart rule — `failed`, run it again — applies unchanged.
-- **Codemode off means no script.** With Settings → Tools → Codemode off, making,
-  editing or running a script task is refused with one sentence naming that
-  setting, never a silent success.
+  delivery fails as `interrupted` and needs attention, and its message names the
+  prompt, because running its script again could send a second prompt. One with no
+  delivery provably sent nothing, so the existing restart rule — `failed`, run it
+  again — applies unchanged.
+- **A failing script keeps what it printed.** A run that fails records its error and
+  the output the script wrote before it failed, so a script that checks something
+  and then breaks says what it found.
+- **A script runs where its session runs, which is here.** `tools.bash` uses a local
+  shell, so a script task needs a session this gateway runs: a worker session's
+  directory is a path on another machine. Making or running one on a worker session
+  is refused with one sentence saying so.
+- **Codemode off means no new script.** With Settings → Tools → Codemode off, making
+  a script task, changing its script, or turning a prompt task into one is refused
+  with one sentence naming that setting, never a silent success; running one already
+  stored fails with the same words. Pausing such a task, or changing its schedule,
+  name or target, is not blocked by it.
 - **Stored without a migration.** The store stays version 1 and a task written
   without a `kind` is a prompt task, so nothing has to be rewritten and
   `hui doctor` has nothing to fix.

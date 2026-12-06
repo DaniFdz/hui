@@ -1,9 +1,10 @@
 /**
  * `hui schedule` (or `schedules`): every scheduled task from a terminal (SPEC.md, "Schedules are a CLI, and
  * bots schedule their own routines"). A schedule is an Automation task: a prompt HUI sends a session, or a bot's chat
- * (where it is one of the bot's routines), on a schedule. Everything goes through the running gateway's Automation
- * routes, as the Automations page does; the session list names each target. `hui bot routine …` runs on the same
- * code, scoped to one bot.
+ * (where it is one of the bot's routines), on a schedule; a script task runs a codemode script instead, and this file
+ * carries its `kind` and `script` through every update without ever rewriting them, because its text belongs to
+ * Settings → Automation. Everything goes through the running gateway's Automation routes, as the Automations page does;
+ * the session list names each target. `hui bot routine …` runs on the same code, scoped to one bot.
  */
 import type { BotView } from "../server/api/bots.ts";
 import type { AutomationRun, AutomationSchedule, AutomationSnapshot, AutomationTask } from "../server/automation.ts";
@@ -93,7 +94,7 @@ export function formatSchedule(task: AutomationTask, session: ScheduleSession | 
     `timeout: ${task.timeoutSeconds}s`,
     `last run: ${lastRun ? `${lastRun.status} · ${lastRun.source} · ${lastRun.startedAt ?? lastRun.createdAt}${lastRun.error ? ` · ${lastRun.error}` : ""}` : "none yet"}`,
     ...(task.description ? [`description: ${task.description}`] : []),
-    `prompt: ${task.prompt}`,
+    task.kind === "script" ? `script: ${task.script ?? ""}` : `prompt: ${task.prompt}`,
     `id: ${task.id}`,
   ].join("\n");
 }
@@ -161,8 +162,18 @@ function limits(flags: ScheduleFlags): { until?: string | null; runs?: number | 
 function putBody(task: AutomationTask, change: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     name: task.name, description: task.description, sessionId: task.sessionId, prompt: task.prompt,
+    // What the task does, as it is now: an update replaces it, so leaving `kind`/`script` out would turn a script task
+    // into a prompt task (and refuse it, or drop the script) on the way through.
+    kind: task.kind,
+    ...(task.kind === "script" ? { script: task.script ?? "" } : {}),
     schedule: task.schedule, enabled: task.enabled, timeoutSeconds: task.timeoutSeconds, ...change,
   };
+}
+
+/** A script task's text is the form's business: the CLI cannot read or rewrite a script, so it never changes what one
+ * says. Scheduling, the target and pausing stay available. */
+function refuseScriptText(task: AutomationTask, flag: string): never {
+  throw new Error(`${task.name} is a script task: the CLI does not change its text (--${flag}). Edit it in Settings → Automation.`);
 }
 
 async function updateTask(base: string, task: AutomationTask, change: Record<string, unknown>): Promise<AutomationTask> {
@@ -223,6 +234,10 @@ export async function scheduleCommand(base: string, action: string, operands: re
       return 0;
     }
     case "edit": {
+      if (task.kind === "script") {
+        if (flags.prompt !== undefined) refuseScriptText(task, "prompt");
+        if (flags.description !== undefined) refuseScriptText(task, "description");
+      }
       const change: Record<string, unknown> = { ...limits(flags) };
       if (flags.name !== undefined) change["name"] = flags.name;
       if (flags.prompt !== undefined) change["prompt"] = flags.prompt;

@@ -16,6 +16,12 @@ async function userMessages(hui: Pick<Hui, "api">, sessionId: string): Promise<s
     .map((entry) => entry.text ?? "");
 }
 
+/**
+ * Daily, and never due while the test runs: every run in this spec is manual, so a schedule that fires on its own would
+ * add a second user message to the session and break the exact count this use case is about.
+ */
+const EVERY_WEEKDAY_AT_NINE = "0 9 * * 1-5";
+
 test("a silent script automation sends nothing, and one that prompts sends one message", { tags: ["SET-106"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Script automation session" });
   // Opening it first is the baseline the quiet run must not move.
@@ -31,7 +37,7 @@ test("a silent script automation sends nothing, and one that prompts sends one m
   await expect(screen.getByPlaceholder("await hui.prompt(\"Summarise today\")")).toBeVisible();
   await expect(screen.getByPlaceholder("What should the session do?")).toBeHidden();
   await screen.getByPlaceholder("await hui.prompt(\"Summarise today\")").fill("text(\"nothing to report\");");
-  await screen.getByPlaceholder("0 9 * * 1-5").fill("*/5 * * * *");
+  await screen.getByPlaceholder("0 9 * * 1-5").fill(EVERY_WEEKDAY_AT_NINE);
   await screen.getByRole("button", "Create task").tap();
 
   // The task row says what it is, where the other task facts are drawn.
@@ -53,7 +59,7 @@ test("a silent script automation sends nothing, and one that prompts sends one m
   await hui.picker(screen, { prefix: "Task kind" }).tap();
   await screen.getByRole("listbox", "Task kind").getByRole("option", { name: "Script" }).tap();
   await screen.getByPlaceholder("await hui.prompt(\"Summarise today\")").fill("await hui.prompt(\"E2E_SCRIPT_PROMPT: summarise today\");");
-  await screen.getByPlaceholder("0 9 * * 1-5").fill("*/5 * * * *");
+  await screen.getByPlaceholder("0 9 * * 1-5").fill(EVERY_WEEKDAY_AT_NINE);
   await screen.getByRole("button", "Create task").tap();
 
   const prompting = screen.getByTestId("automation-run").filter({ hasText: "Prompting script" }).first();
