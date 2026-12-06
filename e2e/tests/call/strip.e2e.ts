@@ -54,8 +54,10 @@ test("The minimized call is a strip with the bot's face, status, timer and newes
     const below = (await header.boundingBox())!;
     expect(below.y).toBeGreaterThanOrEqual(band.y + band.height);
     const composer = screen.getByLabel("Message");
+    // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+    const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
     await composer.fill("A note while the call runs");
-    await expect(composer).toHaveValue("A note while the call runs");
+    await expect(wire).toHaveValue("A note while the call runs");
     // The call goes on while it is minimized: the strip's timer counts a minute and five seconds.
     await hui.advanceClock(65_000);
     await expect(strip.getByText("1:05", { exact: true })).toBeVisible();

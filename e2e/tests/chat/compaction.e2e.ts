@@ -10,6 +10,8 @@ const LONG = `COMPACT_THREE ${"kept ".repeat(400)}`;
 
 const chat = (screen: Screen) => ({
   message: screen.getByLabel("Message"),
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  wire: screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown"),
   send: screen.getByRole("button", "Send message"),
   transcript: screen.getByTestId("transcript"),
   idle: screen.getByLabel("Session status: Idle"),
@@ -31,14 +33,14 @@ async function send(screen: Screen, text: string) {
 }
 
 test("/compact with focus text adds a Context compacted divider after the last turn, keeps every turn above it and shows the summary, while the session stays Idle; with attachments it is refused", { tags: ["CHAT-036"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const { message, transcript, idle, compacted } = chat(screen);
+  const { message, wire, transcript, idle, compacted } = chat(screen);
   await startSession(screen, hui, "Compact a session", ["COMPACT_ONE first turn E2E_SLOW_COMPACT", "COMPACT_TWO second turn", LONG]);
 
   await message.fill("/compact keep the API decisions");
   await hui.attach(screen.getByLabel("Choose files"), ["notes.txt"]);
   await chat(screen).send.tap();
   await expect(screen.getByText("Use /compact without attachments.")).toBeVisible();
-  await expect(message).toHaveValue("/compact keep the API decisions");
+  await expect(wire).toHaveValue("/compact keep the API decisions");
   await screen.getByRole("button", "Remove notes.txt").tap();
 
   await chat(screen).send.tap();

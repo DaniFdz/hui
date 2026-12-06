@@ -2649,7 +2649,7 @@ own toggle still closes it. */
   .session-progress-card--composer .session-progress-card__summary { padding: 5px 8px; }
   .agent-chat__input--mobile-toolbar { --chat-composer-min-height: 90px; }
   .agent-chat__input--mobile-toolbar .agent-chat__composer-footer { padding-block: 0; }
-  .agent-chat__composer-combobox > :is(textarea, input) { padding-top: 7px; padding-bottom: 7px; }
+  .agent-chat__composer-combobox { --chat-composer-editor-pad-block: 7px; }
 }
 
 /* The composer's primary fill holds its glyph the way a button holds its label: one ink pair, stated by the button

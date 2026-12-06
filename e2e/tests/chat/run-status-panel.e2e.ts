@@ -40,6 +40,8 @@ test("Run status stays shut through a run until the operator opens it, and then 
   const session = await hui.createSession({ title: "Run status panel" });
   await hui.open(`/sessions/${session.id}`);
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
   const trigger = screen.getByTestId("run-status-trigger");
@@ -76,7 +78,7 @@ test("Run status stays shut through a run until the operator opens it, and then 
   await expect(trigger).not.toBeExpanded();
   await expect(popover).toBeHidden();
   // The send landed: the composer took the prompt and emptied itself, and it is usable again.
-  await expect(message).toHaveValue("");
+  await expect(wire).toHaveValue("");
   await expect(message).toBeEnabled();
 
   // The operator's own press is what opens it, and the pill morphs into the panel it opens: the head reads the same state

@@ -1408,11 +1408,13 @@ async function dictatingApp() {
 test("holding the microphone inserts what the gateway heard at the caret, focuses the composer and sends nothing", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
-    const { app, edits, dictation } = await dictatingApp();
+    const { app, edits, microphone, dictation } = await dictatingApp();
     assert.equal(dictation().state.enabled, true, "the gateway can transcribe");
     dictation().press();
     await settle();
     assert.equal(dictation().state.phase, "recording");
+    // A real microphone has delivered its first audio frame by the time the operator lets go.
+    microphone.engines()[0]!.emit(4);
     vi.setSystemTime(Date.now() + 1_000);
     dictation().release();
     await settle();

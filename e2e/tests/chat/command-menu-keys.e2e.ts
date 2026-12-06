@@ -21,6 +21,8 @@ test("ArrowDown and ArrowUp walk the menu across groups and wrap, Enter and Tab 
   const session = await hui.createSession({ title: "Menu keys", cwd: repository.path });
   await hui.open(`/sessions/${session.id}`);
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps the inserted reference while the visible editor draws markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const menu = screen.getByLabel("Commands and paths");
   const active = (name: RegExp) => menu.getByRole("option", { name, selected: true });
   const before = await hui.providerRequests();
@@ -50,20 +52,20 @@ test("ArrowDown and ArrowUp walk the menu across groups and wrap, Enter and Tab 
   await highlighted(/^\$key-skill/u);
 
   await message.press("Enter");
-  await expect(message).toHaveValue("$key-skill ");
+  await expect(wire).toHaveValue("$key-skill ");
   await expect(menu).toBeHidden();
   await message.fill("/key");
   await message.press("Tab");
-  await expect(message).toHaveValue("$key-check ");
+  await expect(wire).toHaveValue("$key-check ");
   await expect(menu).toBeHidden();
   await message.fill("$key");
   await message.press("ArrowDown");
   await message.press("Enter");
-  await expect(message).toHaveValue("$key-skill ");
+  await expect(wire).toHaveValue("$key-skill ");
   await message.fill("/key");
   await message.press("Escape");
   await expect(menu).toBeHidden();
-  await expect(message).toHaveValue("/key");
+  await expect(wire).toHaveValue("/key");
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   expect(await hui.providerRequests()).toBe(before);
 });

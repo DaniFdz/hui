@@ -74,7 +74,7 @@ test("Send shortcut set to Command or Ctrl + Enter makes Enter break the line, a
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   await message.fill("Sent with the button");
   await message.press("Enter");
-  await expect(message).toHaveValue("Sent with the button\n");
+  await expect(wire).toHaveValue("Sent with the button\n");
   await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText("Sent with the button")).toBeVisible();
   await expect(replies).toHaveCount(2);

@@ -25,6 +25,8 @@ test("starting in a missing directory explains why, keeps the draft and starts o
   const detail = `No such directory: ${missing}`;
   const directory = screen.getByLabel("Project directory");
   const message = screen.getByPlaceholder("What should this session work on?");
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("new-session-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const start = screen.getByRole("button", "Start session");
   const transcript = screen.getByTestId("transcript");
 
@@ -36,7 +38,7 @@ test("starting in a missing directory explains why, keeps the draft and starts o
   await expect(screen.getByText("Could not start session")).toBeVisible();
   await expect(screen.getByText(detail)).toBeVisible();
   expect(await titles()).toEqual(before);
-  await expect(message).toHaveValue("Ping the project");
+  await expect(wire).toHaveValue("Ping the project");
   await expect(message).toBeEnabled();
   await expect.poll(() => placement(detail)).toEqual(placed);
   await hui.phoneScreen();

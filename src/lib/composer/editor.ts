@@ -1,17 +1,26 @@
 /**
- * ChatGPT-style plain Markdown composer editor mounted into `.agent-chat__composer-combobox`.
+ * The composer mounted into `.agent-chat__composer-combobox`: the plain Markdown `<textarea>` it boots with, and the
+ * swap to the Slack-marked CodeMirror editor (`editor-cm.ts`) on the same host once that chunk has arrived.
  *
- * Uses one native `<textarea>` as both the editable surface and the form's submitted field (`name="text"` in chat,
- * `name="prompt"` on New Session, `data-testid="composer-markdown"`), with auto-grow and scroll fades from
- * `textarea.ts`. Markdown stays raw editable text while typing so the operator can never be trapped inside a block,
- * while sent prompts render as Markdown in the transcript. Plain Enter inside an unclosed fenced code block inserts a
- * newline instead of sending half-written code; inside a list it continues the list and on an empty item it ends it;
- * Shift+Enter adds a line inside a list item or a quote, and on a block's empty last line it leaves the fence or the
- * quote. `Mod+Enter` always sends or queues. `Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, `Mod+K`,
- * paste-URL-on-selection, and list/fence `Tab` work as plain Markdown edits with native browser undo.
+ * The textarea comes first because the chat screen is the phone's main screen and it must not wait for an editor to
+ * draw. It is one native `<textarea>` that is also the form's submitted field (`name="text"` in chat, `name="prompt"`
+ * on New Session, `data-testid="composer-markdown"`), with auto-grow and scroll fades from `textarea.ts`. Markdown stays
+ * raw editable text while typing so the operator can never be trapped inside a block, while sent prompts render as
+ * Markdown in the transcript. Plain Enter inside an unclosed fenced code block inserts a newline instead of sending
+ * half-written code; inside a list it continues the list and on an empty item it ends it; Shift+Enter adds a line
+ * inside a list item or a quote, and on a block's empty last line it leaves the fence or the quote. `Mod+Enter` always
+ * sends or queues. `Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, `Mod+K`, paste-URL-on-selection, and list/fence `Tab` work
+ * as plain Markdown edits with native browser undo.
+ *
+ * `SwappableComposerEditor` is the composer everything else holds — the view, the composer controller, dictation and the
+ * app — and it hands every call, `control` included, to whichever surface draws the draft, so a holder never reaches a
+ * surface the swap has already destroyed. The swap itself carries the live draft (never a render's stale one), its
+ * selection, its focus and the latest options; it waits for an input method's composition to finish, because that
+ * marked text lives in the DOM it would take away; and it leaves the textarea mounted for good if the chunk cannot
+ * load, because the chunk is a nicety and the composer is not.
  */
-import type { PromptMode } from "../../api/sessions.ts";
 import { APPLE_PLATFORM } from "../shortcut-binding.ts";
+import type { ComposerCarry, ComposerControl, ComposerEditor, ComposerEditorOptions } from "./editor-contract.ts";
 import {
   continueBlockOnShiftEnter,
   continueListOnEnter,
@@ -31,50 +40,16 @@ import {
   scheduleTextareaHeightAdjustment,
 } from "./textarea.ts";
 
-/** The composer as the controller and the view's own glue see it. */
-export type ComposerControl = {
-  markdown(): string;
-  text(): string;
-  selection(): { start: number; end: number };
-  replaceRange(from: number, to: number, insert: string, caret: number): void;
-  focus(): void;
-  caretAtEnd(): void;
-  editable(): boolean;
-  isTarget(target: Node | null): boolean;
-};
-
-/** Everything one render hands the editor. A changed `markdown` reloads the draft; anything else patches in place. */
-export type ComposerEditorOptions = {
-  name: "text" | "prompt";
-  label: string;
-  placeholder: string;
-  markdown: string;
-  locked: boolean;
-  streaming: boolean;
-  sendShortcut?: "enter" | "modifierEnter";
-  keyShortcuts?: string;
-  ariaExpanded?: boolean;
-  ariaControls?: string;
-  ariaActiveDescendant?: string;
-  id?: string;
-  onChange(markdown: string): void;
-  onSelection(): void;
-  onBeforeKeyDown(event: KeyboardEvent): void;
-  onSubmit(mode: PromptMode): void;
-  onPaste(event: ClipboardEvent): boolean;
-  onFocus?(): void;
-  onBlur?(event: FocusEvent): void;
-};
-
-/** One mounted composer. `update` is idempotent: a render may call it as often as it likes. */
-export type ComposerEditor = {
-  control: ComposerControl;
-  update(options: ComposerEditorOptions): void;
-  setMarkdown(source: string): void;
-  focus(): void;
-  caretAtEnd(): void;
-  destroy(): void;
-};
+/**
+ * Everything here is the composer's own contract, re-exported so its holders keep importing one module: the two
+ * surfaces that draw it and what a swap carries between them live in `editor-contract.ts`.
+ */
+export type {
+  ComposerCarry,
+  ComposerControl,
+  ComposerEditor,
+  ComposerEditorOptions,
+} from "./editor-contract.ts";
 
 const editors = new WeakMap<HTMLElement, ComposerEditor>();
 
@@ -88,9 +63,199 @@ export function mountComposerEditor(host: HTMLElement, options: ComposerEditorOp
     existing.update(options);
     return existing;
   }
-  const editor = new MarkdownTextareaEditor(host, options);
+  const editor = new SwappableComposerEditor(host, options, (surface) => new MarkdownTextareaEditor(host, surface));
   editors.set(host, editor);
+  warmUp(host, editor);
   return editor;
+}
+
+/**
+ * The editor everything else holds. It draws with one surface at a time and hands every call, `control` included, to
+ * the surface mounted at that moment, so the controller, the view, dictation and the app can hold it across the swap
+ * and never touch a surface the swap destroyed.
+ */
+export class SwappableComposerEditor implements ComposerEditor {
+  readonly control: ComposerControl = {
+    markdown: () => this.#surface.control.markdown(),
+    text: () => this.#surface.control.text(),
+    selection: () => this.#surface.control.selection(),
+    replaceRange: (from, to, insert, caret) => this.#surface.control.replaceRange(from, to, insert, caret),
+    focus: () => this.#surface.control.focus(),
+    caretAtEnd: () => this.#surface.control.caretAtEnd(),
+    editable: () => this.#surface.control.editable(),
+    isTarget: (target) => this.#surface.control.isTarget(target),
+  };
+
+  readonly #host: HTMLElement;
+  /** How the immediate surface is made, so a failed mount can fall back to it with the draft the live one held. */
+  readonly #mount: (options: ComposerEditorOptions) => ComposerEditor;
+  #surface: ComposerEditor;
+  #options: ComposerEditorOptions;
+  /** The last draft the consumer was told about, so a swap reports the carried one once and never twice. */
+  #reported: string;
+  #destroyed = false;
+
+  constructor(
+    host: HTMLElement,
+    options: ComposerEditorOptions,
+    mount: (options: ComposerEditorOptions) => ComposerEditor,
+  ) {
+    this.#host = host;
+    this.#mount = mount;
+    this.#options = options;
+    // A fresh mount hands the consumer its own draft: nothing has to be reported about it.
+    this.#reported = options.markdown;
+    this.#surface = mount(this.#surfaceOptions(options));
+  }
+
+  update(options: ComposerEditorOptions): void {
+    if (this.#destroyed) return;
+    this.#options = options;
+    this.#surface.update(this.#surfaceOptions(options));
+  }
+
+  setMarkdown(source: string): void {
+    if (this.#destroyed) return;
+    // Code owns this draft — a send's clear, a rewind, a reply, a session switch — so it already knows the value: only
+    // the operator's own typing has to come back through `onChange`.
+    this.#reported = source;
+    this.#surface.setMarkdown(source);
+  }
+
+  focus(): void {
+    if (!this.#destroyed) this.#surface.focus();
+  }
+
+  caretAtEnd(): void {
+    if (!this.#destroyed) this.#surface.caretAtEnd();
+  }
+
+  destroy(): void {
+    if (this.#destroyed) return;
+    this.#destroyed = true;
+    this.#surface.destroy();
+    if (editors.get(this.#host) === this) editors.delete(this.#host);
+  }
+
+  /**
+   * Draws with the surface `build` returns from now on, carrying the live draft, its caret and — when the operator was
+   * typing in it — the focus into it. The mounted surface goes first, so the new one measures the box it actually draws
+   * in; a `build` that throws keeps a fresh textarea holding the carried draft, because a chunk that cannot mount never
+   * leaves the composer empty.
+   */
+  swap(focused: boolean, build: (options: ComposerEditorOptions, carry: ComposerCarry) => ComposerEditor): void {
+    if (this.#destroyed) return;
+    const carry: ComposerCarry = {
+      markdown: this.#surface.control.markdown(),
+      selection: this.#surface.control.selection(),
+      focused,
+    };
+    this.#surface.destroy();
+    try {
+      this.#surface = build(this.#surfaceOptions(this.#options), carry);
+    } catch (error: unknown) {
+      console.warn("HUI: the composer's rich editor could not mount; the textarea keeps the draft.", error);
+      this.#surface = this.#mount(this.#surfaceOptions({ ...this.#options, markdown: carry.markdown }));
+    }
+    // Anything typed while the chunk downloaded reached the consumer through the surface that drew it; a draft it has
+    // not heard about is reported here, once, from the text the new surface starts with.
+    if (carry.markdown !== this.#reported) {
+      this.#reported = carry.markdown;
+      this.#options.onChange(carry.markdown);
+    }
+  }
+
+  /** The options a surface gets: the render's own callbacks, with `onChange` noted so a swap knows what was reported. */
+  #surfaceOptions(options: ComposerEditorOptions): ComposerEditorOptions {
+    return {
+      ...options,
+      onChange: (markdown) => {
+        this.#reported = markdown;
+        options.onChange(markdown);
+      },
+    };
+  }
+}
+
+/**
+ * Whether an input method owns the draft right now. Composition events bubble from whichever surface draws to the host,
+ * so this hears them without holding the surface, and a swap waits for the composition to end: the marked text being
+ * composed lives in the DOM the swap would take away.
+ */
+class Composing {
+  #running = false;
+  #waiting: (() => void)[] = [];
+
+  constructor(host: HTMLElement, signal: AbortSignal) {
+    host.addEventListener("compositionstart", () => {
+      this.#running = true;
+    }, { capture: true, signal });
+    host.addEventListener("compositionend", () => {
+      this.#running = false;
+      const waiting = this.#waiting;
+      this.#waiting = [];
+      // The composition's final text lands in an `input` event right after this one, so the swap reads the draft after
+      // that event has been seen rather than in the same breath as the marker going away.
+      for (const end of waiting) setTimeout(end, 0);
+    }, { capture: true, signal });
+  }
+
+  /** Runs `end` now, or once the draft is free: a composition in flight is never interrupted by a swap. */
+  whenFree(end: () => void): void {
+    if (this.#running) this.#waiting.push(end);
+    else end();
+  }
+}
+
+/** The chunk that draws the warm surface: one fetch for the whole page, asked for by the first composer to mount. */
+let codeMirrorChunk: Promise<typeof import("./editor-cm.ts")> | undefined;
+let codeMirrorWarned = false;
+
+function codeMirrorEditor(): Promise<typeof import("./editor-cm.ts")> {
+  codeMirrorChunk ??= import("./editor-cm.ts").catch((error: unknown) => {
+    // Tried once, and the textarea stays for good: a composer that keeps asking for a file that is not there is worse
+    // than a plain one, and losing the box over a download is not a trade this makes.
+    if (!codeMirrorWarned) {
+      codeMirrorWarned = true;
+      console.warn("HUI: the composer's rich editor could not load; it stays a plain textarea.", error);
+    }
+    throw error;
+  });
+  return codeMirrorChunk;
+}
+
+/**
+ * Whether the operator's caret is inside `host` right now. The composer draws in the page's own tree today, but a
+ * shadow boundary above it would stop the document's pointer at its host element, so both are read.
+ */
+function caretInside(host: HTMLElement): boolean {
+  let active: Element | null = host.getRootNode() instanceof ShadowRoot
+    ? (host.getRootNode() as ShadowRoot).activeElement
+    : document.activeElement;
+  // A shadow root inside a shadow root reports its own active element, one boundary at a time.
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active !== null && host.contains(active);
+}
+
+/**
+ * Fetches the warm editor while the textarea already draws, and swaps it in when it can: the host keeps the draft, the
+ * caret and the focus, and a chunk that never arrives leaves the composer as the textarea drew it.
+ */
+function warmUp(host: HTMLElement, editor: SwappableComposerEditor): void {
+  const events = new AbortController();
+  const composing = new Composing(host, events.signal);
+  void codeMirrorEditor().then(
+    (module) => {
+      composing.whenFree(() => {
+        events.abort();
+        editor.swap(
+          caretInside(host),
+          (options, carry) => module.mountCodeMirrorComposer(host, options, carry),
+        );
+      });
+    },
+    () => events.abort(),
+  );
 }
 
 function coarsePointer(): boolean {
@@ -324,8 +489,6 @@ class MarkdownTextareaEditor implements ComposerEditor {
         return;
       }
     }
-
-    if (event.key !== "Enter" || event.altKey) return;
 
     if (event.key !== "Enter" || event.altKey) return;
 

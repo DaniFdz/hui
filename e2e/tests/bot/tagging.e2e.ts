@@ -62,6 +62,8 @@ test("typing @ suggests the bots that may be tagged with their titles, never an 
   await hui.api("PATCH", `/__hui/bots/${quiet.id}`, { tagging: "nobody" });
 
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps the Slack markers the visible editor draws away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const transcript = screen.getByTestId("transcript");
   await hui.open(`/sessions/${session.id}`);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
@@ -78,7 +80,7 @@ test("typing @ suggests the bots that may be tagged with their titles, never an 
   await expect(option).toBeVisible();
   await expect(option).toHaveText(/Helper · Fixture helper/u);
   await message.press("Enter");
-  await expect(message).toHaveValue(`@${helper.handle} `);
+  await expect(wire).toHaveValue(`@${helper.handle} `);
   await expect(transcript.getByText("Fixture response.")).toHaveCount(0);
 
   // Sent, the session hands the bot the work and keeps a row for it.

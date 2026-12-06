@@ -4,7 +4,8 @@ import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
 test("a file alone is a prompt", { tags: ["CHAT-098"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const send = screen.getByRole("button", "Send message");
   const status = (value: string) => screen.getByLabel(`Session status: ${value}`);
   const composerAttachments = screen.getByLabel("Attached files");
@@ -22,7 +23,7 @@ test("a file alone is a prompt", { tags: ["CHAT-098"], platforms: ["web"] }, asy
   await expect(composerAttachments.getByRole("button", `Remove ${file.name}`)).toBeVisible();
 
   // No words at all: the attachment is the whole prompt, so Send message opens for it.
-  await expect(message).toHaveValue("");
+  await expect(wire).toHaveValue("");
   await expect(send).toBeEnabled();
   await send.tap();
 
@@ -40,7 +41,7 @@ test("a file alone is a prompt", { tags: ["CHAT-098"], platforms: ["web"] }, asy
 
   // Nothing typed and nothing attached is still not a prompt: the composer's one primary slot is the conversation's call
   // until there is something to send, so there is no Send message to press at all.
-  await expect(message).toHaveValue("");
+  await expect(wire).toHaveValue("");
   await expect(composerAttachments.getByRole("button", `Remove ${file.name}`)).toBeHidden();
   await expect(screen.getByTestId("composer-primary-action")).toHaveAttribute("data-state", "live");
   await expect(send).toHaveCount(0);

@@ -24,6 +24,8 @@ async function providerRequests(providerUrl: string): Promise<number> {
 
 test("holding the microphone records, letting go puts the transcript at the caret, and nothing is sent", { tags: ["CHAT-101"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message", { visible: true });
+  // The draft's source: the form field takes the transcript; the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const dictate = screen.getByRole("button", "Dictate", { visible: true });
   const status = screen.getByTestId("dictation-status");
   const send = screen.getByRole("button", "Send message", { visible: true });
@@ -45,7 +47,7 @@ test("holding the microphone records, letting go puts the transcript at the care
   await held.release();
 
   // The recording becomes text beside what was typed, with the space that keeps the words apart.
-  await expect(message).toHaveValue(`Please ${DICTATION_FIXTURE_TEXT}`);
+  await expect(wire).toHaveValue(`Please ${DICTATION_FIXTURE_TEXT}`);
   await expect(dictate).toBeVisible();
   await expect(status).toHaveText("");
   await expect(send).toBeEnabled();
@@ -58,6 +60,7 @@ test("holding the microphone records, letting go puts the transcript at the care
 
 test("Escape drops a recording under way: nothing is transcribed and the draft stays as it was", { tags: ["CHAT-101"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message", { visible: true });
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const dictate = screen.getByRole("button", "Dictate", { visible: true });
   const status = screen.getByTestId("dictation-status");
 
@@ -78,12 +81,13 @@ test("Escape drops a recording under way: nothing is transcribed and the draft s
   // Letting go of a hold Escape already ended starts nothing.
   await held.release();
   await expect(dictate).toBeEnabled();
-  await expect(message).toHaveValue("Keep this");
+  await expect(wire).toHaveValue("Keep this");
   expect(await providerRequests(hui.provider.url)).toBe(before);
 });
 
 test("a transcription the gateway refuses says so in the composer and keeps the draft", { tags: ["CHAT-101"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message", { visible: true });
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const dictate = screen.getByRole("button", "Dictate", { visible: true });
   const status = screen.getByTestId("dictation-status");
 
@@ -105,7 +109,7 @@ test("a transcription the gateway refuses says so in the composer and keeps the 
   await refused.reject(502, "The provider could not transcribe that recording.");
 
   await expect(status).toHaveText("The provider could not transcribe that recording.");
-  await expect(message).toHaveValue("Still here");
+  await expect(wire).toHaveValue("Still here");
   // The microphone is ready for another try.
   await expect(dictate).toBeEnabled();
 });
