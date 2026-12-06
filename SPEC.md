@@ -4836,7 +4836,8 @@ and everything built on it.
   chain with the choice of conversation model, and a bot's VoiceStudio voice
   and speed. The CLI refuses `--voice` and `--voice-speed` and says what
   replaced them.
-- **What stays.** Calls with GPT-Live: the header's Call whenever a ChatGPT
+- **What stays.** Calls with GPT-Live: the Call entry in the bot header's ⋯
+  menu and the panel's own Call button, whenever a ChatGPT
   login is there, the call view and its bar, the bot's call voice (its own,
   else Settings') and language, the call helper, hand-offs and call cards. The
   faces listen and speak on calls.

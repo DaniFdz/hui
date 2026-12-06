@@ -2795,9 +2795,19 @@ export class HuiApp extends HuiElement {
           .paneBotCost=${this.botCost()}
           .onPaneBotPanel=${this.toggleBotPanel}
           .onPaneBotAction=${(action: BotHeaderAction) => {
-            if (action === "edit") this.openEditBot(bot);
-            else if (action === "archive") this.requestArchiveBot(bot);
-            else this.bots.requestDelete(bot);
+            // Named one by one: a new menu entry must be handled here rather than fall through to deleting the bot.
+            switch (action) {
+              // The action the header's own Call button ran, read again by the bot's id when it fires.
+              case "call": this.paneCallAction(bot)(); break;
+              case "edit": this.openEditBot(bot); break;
+              case "archive": this.requestArchiveBot(bot); break;
+              case "delete": this.bots.requestDelete(bot); break;
+              default: {
+                // Every BotHeaderAction is named above, so this is unreachable: a new one fails the typecheck here.
+                const unhandled: never = action;
+                throw new Error(`Unhandled bot header action: ${String(unhandled)}`);
+              }
+            }
           }}
           .onPaneNavigate=${(id: string) => {
             const target = this.listedSession(id);
@@ -2903,13 +2913,13 @@ export class HuiApp extends HuiElement {
     void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call__control--hangup, .bot-call__close")?.focus());
   };
 
-  /** After the call view closes, focus returns to the chat it covered. */
+  /** After the call view closes, focus returns to the chat it covered: the bot header's ⋯ menu, else the editor. */
   private focusBotChat() {
     void this.updateComplete.then(() => this.botPaneApp()?.updateComplete).then(() => {
       const pane = this.botPaneApp();
-      const toggle = pane?.renderRoot.querySelector<HTMLElement>(".bot-call-toggle");
-      if (toggle) {
-        toggle.focus();
+      const menu = pane?.renderRoot.querySelector<HTMLElement>(".bot-header-menu__trigger");
+      if (menu) {
+        menu.focus();
         return;
       }
       const host = pane?.renderRoot.querySelector<HTMLElement>("[data-composer-editor]");
@@ -3460,7 +3470,7 @@ export class HuiApp extends HuiElement {
       question: this.conversation.question,
       connection: this.conversation.connection,
       copiedId: this.conversation.copiedId,
-      ...(this.paneCall && this.onPaneCall ? { call: { inCall: this.paneCall.inCall, onCall: this.onPaneCall } } : {}),
+      ...(this.paneCall && this.onPaneCall ? { call: { inCall: this.paneCall.inCall } } : {}),
       expandedActivityIds: this.expandedActivityIds,
       transcriptWindowStart: this.transcriptWindowStart,
       showScrollToBottom: this.showScrollToBottom,
@@ -3473,7 +3483,6 @@ export class HuiApp extends HuiElement {
       noteLevel: this.launchNoteLevel,
       connectionNote: this.conversation.connectionNote,
       savedCopy: this.conversation.savedCopy,
-      offlineSupported: typeof window === "undefined" || (window.isSecureContext && "serviceWorker" in navigator),
       onForgetSaved: () => void this.conversation.forgetSaved(),
       onLaunch: this.requestLaunch,
       onSelectSession: this.selectSession,

@@ -223,7 +223,18 @@ test("+ creates a bot at once, without a name, and opens its chat, as in Grok Bo
 
 test("a bot chat offers a call whenever GPT-Live can run, and nothing of VoiceStudio", () => {
   const home = read("./home.ts");
-  assert.match(home, /renderCallButton\(\{ botName: props\.bot\.bot\.name, inCall: props\.call\.inCall, onCall: props\.call\.onCall, labelled: Boolean\(props\.mobileNavLayout\) \}\)/u, "the phone button, with its word beside the glyph");
+  assert.doesNotMatch(home, /renderCallButton|bot-call-toggle/u, "the chat header draws no call control of its own: the ⋯ menu carries the chat's one Call entry");
+  assert.match(home, /renderBotHeaderMenu\(props\.bot, props\.call\)/u, "and that menu is handed the call state");
+  const menu = between(home, "function renderBotHeaderMenu(", "/** Where HUI started a new bot's first turn");
+  assert.match(menu, /<hui-menu-item value="call" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">\$\{voiceIcons\.phone\}<\/span><span class="session-menu__text">\$\{call\.inCall \? "Return to the call" : `Call \$\{bot\.bot\.name\}`\}<\/span><\/hui-menu-item>/u, "the call entry names the bot it calls, and returns to a call under way");
+  assert.ok(menu.indexOf('value="call"') < menu.indexOf('value="edit"'), "drawn first, before what edits the bot");
+  assert.match(menu, /Call \$\{bot\.bot\.name\}`\}<\/span><\/hui-menu-item>\n\s*<div class="session-menu__separator" role="separator"><\/div>/u, "then a separator, as the menu sets its own actions apart");
+  const voice = read("./bot-voice.ts");
+  assert.match(voice, /export function renderCallButton\(options: \{ botName: string; inCall: boolean; onCall: \(\) => void \}\)/u, "the bot panel's own Call button stays, without a phone-only word beside its glyph");
+  assert.doesNotMatch(voice, /labelled|bot-call-toggle__label/u, "nothing draws the labelled variant any more");
+  const voiceStyles = read("../styles/voice.css");
+  assert.doesNotMatch(voiceStyles, /bot-call-toggle--labelled|bot-call-toggle__label/u, "and its styles are gone with it");
+  assert.match(voiceStyles, /:root \.chat-icon-btn\.bot-call-toggle--active \{ color: var\(--ok\); \}/u, "while a call under way still marks its button");
   assert.doesNotMatch(home, /renderVoiceNoteButton|renderVoiceNoteStatus|renderReadAloud|chat-read-aloud|chat-voice-btn/u, "voice-note buttons and Read aloud stay gone; a bot chat's one microphone is dictation, which none of these names match");
 });
 

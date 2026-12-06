@@ -1,7 +1,9 @@
 /**
- * Calls with bots, rendering only: the bot header's Call button, the
- * call view and its minimized strip. State and actions come from props owned by
- * `hui-app.ts` (src/lib/voice/live-call.ts and src/controllers/voice-controller.ts hold the logic).
+ * Calls with bots, rendering only: the bot panel's Call button, the call view and
+ * its minimized strip. A bot's chat header carries no Call of its own: its ⋯ menu
+ * holds the one Call entry (`renderBotHeaderMenu` in `home.ts`). State and actions
+ * come from props owned by `hui-app.ts` (src/lib/voice/live-call.ts and
+ * src/controllers/voice-controller.ts hold the logic).
  */
 import { html, nothing, svg, type SVGTemplateResult, type TemplateResult } from "lit";
 import { botLook, type BotView } from "../lib/bots/bots.ts";
@@ -29,16 +31,16 @@ export const voiceIcons = {
   minimize: lucide(svg`<path d="M4 14h6v6" /><path d="M20 10h-6V4" /><path d="m14 10 7-7" /><path d="m3 21 7-7" />`),
 };
 
-/* ── bot header ── */
+/* ── bot panel: Call ── */
 
 /**
- * The bot header's Call control. A phone shows it with its word beside the glyph: the header already holds five icon-only
- * buttons there, and a call is the one action an operator has to find without hovering anything (`labelled`).
+ * The bot panel's Call control: the icon-only button its own actions row draws. The chat header reaches a call through
+ * its ⋯ menu instead, so a bot chat keeps one Call entry.
  */
-export function renderCallButton(options: { botName: string; inCall: boolean; onCall: () => void; labelled?: boolean }) {
-  return html`<button type="button" class="btn btn--ghost ${options.labelled ? "btn--sm bot-call-toggle--labelled" : "btn--icon chat-icon-btn"} bot-call-toggle ${options.inCall ? "bot-call-toggle--active" : ""}"
+export function renderCallButton(options: { botName: string; inCall: boolean; onCall: () => void }) {
+  return html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-call-toggle ${options.inCall ? "bot-call-toggle--active" : ""}"
     aria-label=${options.inCall ? `Return to the call with ${options.botName}` : `Call ${options.botName}`} title=${options.inCall ? "Return to the call" : "Call"}
-    @click=${options.onCall}>${voiceIcons.phone}${options.labelled ? html`<span class="bot-call-toggle__label">${options.inCall ? "Return" : "Call"}</span>` : nothing}</button>`;
+    @click=${options.onCall}>${voiceIcons.phone}</button>`;
 }
 
 /* ── the call ── */

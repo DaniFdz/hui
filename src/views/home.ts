@@ -83,7 +83,7 @@ import { renderWatcherEvent, type WatcherActivityProps } from "./chat/watcher-ac
 import { toggleNavigationDrawer } from "./shell.ts";
 import { renderBotAvatar } from "./bots.ts";
 import { chatFaceState, hasRunningTool, type BotFaceState } from "../lib/bots/face.ts";
-import { renderCallButton } from "./bot-voice.ts";
+import { voiceIcons } from "./bot-voice.ts";
 import { renderCallCard } from "./chat-call.ts";
 import { botLook, previewLine, type BotView } from "../lib/bots/bots.ts";
 import { botActivity } from "../lib/bots/roster.ts";
@@ -382,7 +382,6 @@ export type HomeProps = {
   /** The composer status line under the editor: why the stream stopped, when it is not simply reconnecting. */
   connectionNote: string;
   savedCopy?: { savedAt: number; truncated: boolean };
-  offlineSupported?: boolean;
   onForgetSaved?: () => void;
   onLaunch: (intent: LaunchIntent, form: HTMLFormElement) => void;
   onSelectSession: (session: SessionView) => void;
@@ -518,12 +517,12 @@ export type HomeProps = {
   bots?: readonly Pick<BotView, "id" | "handle" | "name" | "avatar">[];
   /** Opens a bot's chat; without it a bot's name is not a link. */
   onOpenBot?: (botId: string) => void;
-  /** The bot header's Call button: present while the bot can be called; starts a call or returns to the one under way. */
-  call?: { inCall: boolean; onCall: () => void };
+  /** The bot header's ⋯ menu Call entry: present while the bot can be called, and says whether a call is under way. */
+  call?: { inCall: boolean };
 };
 
 /** What the bot header's ⋯ menu asks the app to do. */
-export type BotHeaderAction = "edit" | "archive" | "delete";
+export type BotHeaderAction = "call" | "edit" | "archive" | "delete";
 
 /** The bot view's header: who the bot is, its panel (Routines | Memory | Soul | Tools | Settings) and its ⋯ menu. */
 export type HomeBot = {
@@ -531,7 +530,7 @@ export type HomeBot = {
   panelOpen: boolean;
   panelId: string;
   onTogglePanel: () => void;
-  /** The ⋯ menu: Edit bot…, Archive…, Delete…; without it the header has none. */
+  /** The ⋯ menu: Call (while the bot can be called), Edit bot…, Archive…, Delete…; without it the header has none. */
   onAction?: (action: BotHeaderAction) => void;
 };
 
@@ -1367,17 +1366,19 @@ function compactionRule(label: string, options: { metric?: string; glyph?: boole
   </div>`;
 }
 
-/** The bot header's ⋯ menu, like a roster row's: Edit bot…, Archive…, Delete… (both confirmed in a dialog). */
-function renderBotHeaderMenu(bot: HomeBot): TemplateResult {
+/** The bot header's ⋯ menu, like a roster row's: Call, Edit bot…, Archive…, Delete… (both confirmed in a dialog). */
+function renderBotHeaderMenu(bot: HomeBot, call: HomeProps["call"]): TemplateResult {
   return html`<hui-menu class="session-menu bot-header-menu" placement="bottom-end" distance="4"
     @keydown=${closeDropdownOnEscape}
     @wa-show=${labelDropdown}
     @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
       (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[slot="trigger"]')?.focus();
       const action = event.detail.item.value;
-      if (action === "edit" || action === "archive" || action === "delete") bot.onAction?.(action);
+      if (action === "call" || action === "edit" || action === "archive" || action === "delete") bot.onAction?.(action);
     }}>
     <button slot="trigger" type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-header-menu__trigger" aria-label=${`Actions for ${bot.bot.name}`} title="More">${icons.moreHorizontal}</button>
+    ${call ? html`<hui-menu-item value="call" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${voiceIcons.phone}</span><span class="session-menu__text">${call.inCall ? "Return to the call" : `Call ${bot.bot.name}`}</span></hui-menu-item>
+    <div class="session-menu__separator" role="separator"></div>` : nothing}
     <hui-menu-item value="edit" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Edit bot…</span></hui-menu-item>
     <div class="session-menu__separator" role="separator"></div>
     <hui-menu-item value="archive" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive…</span></hui-menu-item>
@@ -2990,12 +2991,11 @@ function renderHeader(props: HomeProps, session: SessionView) {
             panelOpen: props.runStatusPanelOpen,
             onPanelOpenChange: props.onRunStatusPanelOpenChange,
           })}
-          ${props.bot && props.call ? renderCallButton({ botName: props.bot.bot.name, inCall: props.call.inCall, onCall: props.call.onCall, labelled: Boolean(props.mobileNavLayout) }) : nothing}
           ${props.bot ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-panel-toggle"
             aria-label=${props.bot.panelOpen ? "Hide the bot panel" : "Show the bot panel"} title="Bot panel"
             aria-expanded=${String(props.bot.panelOpen)} aria-controls=${props.bot.panelOpen ? props.bot.panelId : nothing}
             @click=${props.bot.onTogglePanel}>${icons.panelRightOpen}</button>` : nothing}
-          ${props.bot?.onAction ? renderBotHeaderMenu(props.bot) : nothing}
+          ${props.bot?.onAction ? renderBotHeaderMenu(props.bot, props.call) : nothing}
           ${session.tool === "pi" ? html`<button type="button" class="btn btn--ghost btn--sm session-history-action" ?disabled=${props.connection !== "live" || props.opening || props.streaming || props.continuing || props.transcript.length === 0} @click=${props.onContinue} aria-label="Continue without a prompt">
             <span class="session-history-action__icon">${continueIcon}</span><span class="session-history-action__label">${props.continuing ? "Continuing…" : "Continue"}</span>
           </button>` : nothing}
@@ -3041,7 +3041,6 @@ function renderTranscript(props: HomeProps, session: SessionView) {
             <div class="chat-main">
               <div class="chat-main__conversation-column">
                 ${props.powerNotice ? renderPowerNotice({ ...props.powerNotice, inert: false }) : nothing}
-                ${props.offlineSupported === false ? html`<p class="transcript__note" role="status">Offline reload needs HTTPS or localhost.</p>` : nothing}
                 ${session.status === "error" && !props.worktreeError
                   ? html`<div class="chat-error" role="alert"><div class="chat-error__content">The runtime could not start.</div><button type="button" class="btn btn--sm retry-session" @click=${props.onRetry}>Retry session</button></div>`
                   : nothing}
