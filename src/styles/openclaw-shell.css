@@ -1541,11 +1541,15 @@
 }
 
 @media (max-width: 768px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape) {
+  /* Real top space above a chat's header row on a phone, declared once: the device inset is the shell's
+     (`--safe-area-top`, applied as the shell's own padding), and a chat column keeps this much of its own under it
+     instead of starting on the page's top edge. A column that draws its own chrome reads the same number
+     (`bots.css`), so there is one top pad and no second `env()` anywhere. */
+  .app-shell { --chat-phone-top-pad: 12px; }
+
   .app-shell > .content--chat {
     gap: 2px;
-    /* Real top space above the header row: the device inset is the shell's (`--safe-area-top`), and the chat column
-       keeps 12px of its own under it instead of starting on the page's top edge. */
-    padding: 12px 4px 0;
+    padding: var(--chat-phone-top-pad) 4px 0;
   }
 
   .app-shell .sidebar-shell {

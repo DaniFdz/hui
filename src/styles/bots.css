@@ -387,6 +387,14 @@
 
 /* ── bot view: the chat with its docked panel ── */
 .app-shell > .content--chat:has(> .bot-workspace) { gap: 0; padding: 0; }
+/* A bot's chat draws its own chrome over a full-height workspace, so on a wide layout its column keeps no padding.
+ * A phone still needs the one top pad the shell's chat column keeps (`--chat-phone-top-pad`, openclaw-shell.css), and
+ * that rule lives here because this selector carries one more class (`:has(> .bot-workspace)`) than the shell's
+ * `.app-shell > .content--chat`: the shell's phone rule can never beat the `padding: 0` above it, whatever loads last.
+ * Following that rule in source order makes this the later declaration of the same selector, so only the phone moves. */
+@media (max-width: 768px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape) {
+  .app-shell > .content--chat:has(> .bot-workspace) { padding-top: var(--chat-phone-top-pad, 12px); }
+}
 .bot-workspace {
   position: relative;
   display: flex;

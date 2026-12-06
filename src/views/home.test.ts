@@ -626,16 +626,30 @@ test("a bot chat keeps one Call entry, in its ⋯ menu, and says whether a call 
 
 test("a phone's chat column keeps space above its header, and no wider layout moves with it", () => {
   const css = readStyles("../styles/openclaw-shell.css");
+  const bots = readStyles("../styles/bots.css");
+  const phoneQuery = "@media (max-width: 768px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape)";
+  const preludeAt = (source: string, index: number) => source.slice(source.lastIndexOf("@media", index), source.indexOf("{", source.lastIndexOf("@media", index))).trim();
   const column = [...css.matchAll(/\.app-shell > \.content--chat \{([^}]*)\}/gu)];
   const topOf = (rule: string) => /padding-top:\s*([^;]+);/u.exec(rule)?.[1]?.trim() ?? /(?:^|[^-])padding:\s*([^;]+);/u.exec(rule)?.[1]?.trim().split(/\s+/u)[0];
-  assert.deepEqual(column.map((match) => topOf(match[1]!)), ["0", undefined, "12px"],
+  assert.deepEqual(column.map((match) => topOf(match[1]!)), ["0", undefined, "var(--chat-phone-top-pad)"],
     "only the phone's rule pads the column's top: the base rule and the 769–900px one keep none, so a 1440x900 window is untouched");
+  // One number for a phone's top pad, written once and read by both chat columns.
+  const declared = [...css.matchAll(/--chat-phone-top-pad:\s*([^;]+);/gu)];
+  assert.deepEqual(declared.map((match) => match[1]!.trim()), ["12px"], "the top pad is declared once, as 12px");
+  assert.equal(preludeAt(css, declared[0]!.index!), phoneQuery, "and it is the phone's number, so no wider layout gets it");
   const phone = column.at(-1)!;
-  assert.match(phone[1]!, /padding: 12px 4px 0;/u, "the phone's header row starts 12px under the inset, not 4px");
+  assert.match(phone[1]!, /padding: var\(--chat-phone-top-pad\) 4px 0;/u, "the phone's header row starts 12px under the inset, not 4px");
   assert.doesNotMatch(phone[1]!, /env\(safe-area-inset-top\)/u, "the device inset stays the shell's one: the chat column never applies it twice");
-  assert.equal(css.slice(css.lastIndexOf("@media", phone.index!), css.indexOf("{", css.lastIndexOf("@media", phone.index!))).trim(),
-    "@media (max-width: 768px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape)", "the padding lives in the phone query alone");
+  assert.equal(preludeAt(css, phone.index!), phoneQuery, "the padding lives in the phone query alone");
   assert.match(css, /@media \(display-mode: browser\) and \(max-width: 900px\)[^]*?\.app-shell,\s*\.settings-shell \{\s*padding-top: var\(--safe-area-top, 0px\);/u, "and the shell keeps the single `--safe-area-top` inset it had");
+  // A bot's chat is its own column (`bots.css`): the same two rules, in the one file whose rule can reach it.
+  const botColumn = [...bots.matchAll(/\.app-shell > \.content--chat:has\(> \.bot-workspace\) \{([^}]*)\}/gu)];
+  assert.deepEqual(botColumn.map((match) => topOf(match[1]!)), ["0", "var(--chat-phone-top-pad, 12px)"],
+    "a bot's chat keeps no pad of its own on a wide layout, and the phone's pad on a phone");
+  assert.match(botColumn[0]![1]!, /gap: 0; padding: 0;/u, "the wide rule still zeroes every side, so 1440x900 does not move");
+  assert.equal(preludeAt(bots, botColumn[1]!.index!), phoneQuery, "a bot's pad is the phone's, and it lives beside the rule that zeroes the padding");
+  assert.ok(botColumn[0]!.index! < botColumn[1]!.index!, "after it in source order, so this padding-top is the one that applies");
+  for (const rule of [...column, ...botColumn]) assert.doesNotMatch(rule[1]!, /env\(/u, "no column writes a second `env()` for the device inset");
 });
 
 test("Run status counts live child sessions while closed and draws capped session rows only while open", async () => {
