@@ -1241,7 +1241,14 @@ export const sessionActionRoutes = createSessionActionRoutes({
 });
 
 export const automationClockBinding = createAutomationClockBinding();
-export const automation = new AutomationService(AUTOMATION_FILE, (task, signal, context) => executeAutomationTask(task, signal, context, { liveSessions, bots }), automationClockBinding.clock);
+/** Settings → Tools → Codemode is the one setting an automation task kind depends on: a script task needs it on. */
+const codemodeEnabled = async () => (await readHuiSettings()).codemode.enabled;
+export const automation = new AutomationService(
+  AUTOMATION_FILE,
+  (task, signal, context) => executeAutomationTask(task, signal, context, { liveSessions, bots, readSettings: readHuiSettings }),
+  automationClockBinding.clock,
+  { codemodeEnabled },
+);
 export const automationRoutes = createAutomationRoutes({ automation });
 /** A bot's `routines` tool: its own chat's Automation tasks, behind its guards. */
 const botRoutines = new BotRoutines({

@@ -4616,9 +4616,10 @@ Returns the whole scheduler snapshot:
 The scheduler and its store are HUI-owned (`~/.config/hui/automation.json`); PI
 has no scheduler contract to reuse. A malformed store is reported and never
 replaced by a later mutation. Each task (`AutomationTask` in `server/api/automation.ts`) has
-`id`, `name`, `description`, `sessionId`, `prompt`, `schedule`, `enabled`,
-`timeoutSeconds`, `createdAt`, `updatedAt` and `nextRunAt`, and three optional
-fields, absent from tasks written before them (which load unchanged; a value
+`id`, `name`, `description`, `sessionId`, `prompt`, `kind`, `schedule`, `enabled`,
+`timeoutSeconds`, `createdAt`, `updatedAt` and `nextRunAt`, one optional field of
+its own (`script`, on a `"script"` task), and three optional fields, absent from
+tasks written before them (which load unchanged; a value
 that isn't valid is left out rather than failing the store):
 
 - `createdBy`: `{ "kind": "operator" }` for a task made through these routes (the
@@ -4630,14 +4631,39 @@ that isn't valid is left out rather than failing the store):
 
 Runs retain their existing statuses. Optional additive fields are `attempt`
 (one-based), `deadlineAt` (ISO), `retryAt` (ISO while safely waiting for another
-attempt), `failure: { kind, needsAttention }`, and `delivery: { text, before,
-requestId? }` (the persisted dispatch checkpoint, not a public mutation input).
+attempt), `failure: { kind, needsAttention }`, `delivery: { text, before,
+requestId? }` (the persisted dispatch checkpoint, not a public mutation input),
+`kind` (what the task that produced the run does, `"prompt"` or `"script"`) and
+`output` (what a script run printed, at most 8000 characters).
 Old records remain readable without these fields. The store version remains 1;
 there is no separate scheduler, migration or abandoned state.
 
+`kind` is `"prompt"` or `"script"` and decides what a run does. A **prompt**
+task sends `prompt` and its run completes when that turn settles. A **script**
+task holds `script` (JavaScript run in the gateway's codemode sandbox, 1–20000
+characters) and an empty `prompt`; its run executes the script, reports what it
+printed through `text()` or `console` as `output`, and completes at dispatch, not
+when the model settles. A script that sends nothing delivers
+nothing and spends no model turn, and a script that calls `hui.prompt(text)`
+sends that one prompt (1–20000 characters; a second call is refused). A task
+written before scripts, or by hand without `kind`, is a `"prompt"` task and loads
+unchanged. `script` is absent from every prompt task.
+
+Script tasks need Settings → Tools → Codemode on. With it off, creating or
+editing one is a 400 ("Settings → Tools → Codemode is off. Turn it on to run a
+script automation."), and a run of one already stored fails with the same words
+recorded as its error. A script run that produced a prompt is never run again:
+a gateway that restarts mid-run ends it `failed` with `failure.kind`
+`"interrupted"` and `needsAttention`, and its error says the chat has to be
+checked before running it again. A script run that sent nothing is marked
+`failed` like any other interrupted run and may be run again.
+
 ### `POST /__hui/automation/tasks`
 
-Body: `{ "name", "description"?, "sessionId", "prompt", "schedule", "enabled"?, "timeoutSeconds"? }`.
+Body: `{ "name", "description"?, "sessionId", "prompt", "kind"?, "script"?, "schedule", "enabled"?, "timeoutSeconds"? }`.
+`kind` is `"prompt"` (the default when absent) or `"script"`. A prompt task needs
+`prompt`; a script task needs `script` and must leave `prompt` empty ("A script
+task sends what its script asks for; leave the prompt empty.").
 `schedule` is one of `{ "kind": "at", "at": ISO }`,
 `{ "kind": "every", "everyMs": number }` (one minute minimum) or
 `{ "kind": "cron", "expression": "m h dom mon dow", "timezone": IANA }`.
@@ -4678,6 +4704,8 @@ returns 404; deleting a task whose run is still in flight returns 409 (a bot
 removing its own routine from that routine's turn is the one exception, above).
 Changing an in-flight task's target, name or prompt also returns 409: stop its
 run first, so a pending retry cannot silently become a different occurrence.
+Changing what it does (`kind` or `script`) is refused the same way while a run is
+in flight.
 Pausing or changing future scheduling/limits remains allowed.
 
 `hui schedule` (alias `schedules`) drives these routes from a terminal for every

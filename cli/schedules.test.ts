@@ -16,7 +16,7 @@ function bot(id: string, handle: string): BotView {
 
 function task(id: string, name: string, sessionId: string, extra: Partial<AutomationTask> = {}): AutomationTask {
   return {
-    id, name, description: "", sessionId, prompt: `${name} prompt`, schedule: { kind: "every", everyMs: 86_400_000 }, enabled: true,
+    id, name, description: "", sessionId, prompt: `${name} prompt`, kind: "prompt", schedule: { kind: "every", everyMs: 86_400_000 }, enabled: true,
     timeoutSeconds: 900, createdAt: "2026-10-05T10:00:00.000Z", updatedAt: "2026-10-05T10:00:00.000Z", nextRunAt: "2026-10-08T07:00:00.000Z", ...extra,
   };
 }

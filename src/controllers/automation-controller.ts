@@ -125,6 +125,10 @@ export class AutomationController implements ReactiveController {
         description: task.description,
         sessionId: task.sessionId,
         prompt: task.prompt,
+        // An update replaces what the task does: the switch re-sends its kind and its source, or a script task
+        // would come back as a prompt task with no prompt.
+        kind: task.kind,
+        ...(task.script === undefined ? {} : { script: task.script }),
         schedule: task.schedule,
         enabled,
         timeoutSeconds: task.timeoutSeconds,

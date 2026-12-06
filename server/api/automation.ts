@@ -19,8 +19,13 @@ export const AutomationCreator = Type.Union([
 ], { $id: "AutomationCreator" });
 export type AutomationCreator = Static<typeof AutomationCreator>;
 
+/** What a task does: send its prompt, or run a codemode script that may send one. */
+export const AutomationTaskKind = Type.Union([Type.Literal("prompt"), Type.Literal("script")], { $id: "AutomationTaskKind" });
+export type AutomationTaskKind = Static<typeof AutomationTaskKind>;
+
 export const AutomationTask = Type.Object({
-  id: Type.String(), name: Type.String(), description: Type.String(), sessionId: Type.String(), prompt: Type.String(),
+  id: Type.String(), name: Type.String(), description: Type.String(), sessionId: Type.String(), prompt: Type.String(), kind: AutomationTaskKind,
+  script: Type.Optional(Type.String()),
   schedule: AutomationSchedule, enabled: Type.Boolean(), timeoutSeconds: Type.Number(), createdAt: Type.String(), updatedAt: Type.String(),
   nextRunAt: Type.Union([Type.String(), Type.Null()]), createdBy: Type.Optional(AutomationCreator), until: Type.Optional(Type.String()), runsLeft: Type.Optional(Type.Number()),
 }, { $id: "AutomationTask" });
@@ -35,6 +40,7 @@ export const AutomationRun = Type.Object({
   id: Type.String(), taskId: Type.String(), taskName: Type.String(), sessionId: Type.String(), source: Type.Union([Type.Literal("manual"), Type.Literal("scheduled")]),
   status: AutomationRunStatus, createdAt: Type.String(), startedAt: Type.Optional(Type.String()), finishedAt: Type.Optional(Type.String()),
   summary: Type.Optional(Type.String()), error: Type.Optional(Type.String()), attempt: Type.Optional(Type.Number()), retryAt: Type.Optional(Type.String()), deadlineAt: Type.Optional(Type.String()),
+  kind: Type.Optional(AutomationTaskKind), output: Type.Optional(Type.String()),
   delivery: Type.Optional(Type.Object({ text: Type.String(), before: Type.Number(), requestId: Type.Optional(Type.String()) })),
   failure: Type.Optional(Type.Object({ kind: AutomationFailureKind, needsAttention: Type.Boolean() })),
 }, { $id: "AutomationRun" });
@@ -47,7 +53,8 @@ export const AutomationSnapshot = Type.Object({
 export type AutomationSnapshot = Static<typeof AutomationSnapshot>;
 
 export const AutomationTaskInput = Type.Object({
-  name: Type.String(), description: Type.Optional(Type.String()), sessionId: Type.String(), prompt: Type.String(), schedule: AutomationSchedule,
+  name: Type.String(), description: Type.Optional(Type.String()), sessionId: Type.String(), prompt: Type.String(),
+  kind: Type.Optional(AutomationTaskKind), script: Type.Optional(Type.String()), schedule: AutomationSchedule,
   enabled: Type.Optional(Type.Boolean()), timeoutSeconds: Type.Optional(Type.Number()), until: Type.Optional(Type.Union([Type.String(), Type.Null()])), runs: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
 }, { $id: "AutomationTaskInput" });
 export type AutomationTaskInput = Static<typeof AutomationTaskInput>;

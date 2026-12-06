@@ -49,6 +49,20 @@
 .hui-automation-form:not([data-schedule="cron"]) .automation-field--cron,
 .hui-automation-form:not([data-schedule="every"]) .automation-field--every,
 .hui-automation-form:not([data-schedule="at"]) .automation-field--at { display: none; }
+/* A task sends a prompt or runs a script: only the chosen kind's field is drawn. */
+.hui-automation-form:not([data-task-kind="prompt"]) .automation-field--prompt,
+.hui-automation-form:not([data-task-kind="script"]) .automation-field--script { display: none; }
+/* A script is code: it reads in the terminal's own face, never the prose one. */
+.automation-script { font-family: var(--font-mono); font-size: var(--control-ui-text-sm); line-height: 1.45; }
+/* What a script run printed: code, wrapped, inside the run body that scrolls. */
+.cron-script-output {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--control-ui-text-sm);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .observability-stream--dense .log-row { padding-block: var(--space-1); }
 
 /* A failure's redacted cause sits under its summary in Logs and Activity. */

@@ -144,8 +144,13 @@ export function taskInputFromForm(form: FormData): AutomationTaskInput {
   if (!name) throw new AutomationFormError("Name the task.");
   const sessionId = field(form, "sessionId");
   if (!sessionId) throw new AutomationFormError("Choose the session the task runs in.");
+  // What the task does: a prompt, or a script that sends its own. A script task sends no prompt of its own.
+  const kind: AutomationTaskInput["kind"] = field(form, "kind") === "script" ? "script" : "prompt";
   const prompt = field(form, "prompt");
-  if (!prompt) throw new AutomationFormError("Write the prompt the task sends.");
+  const script = field(form, "script");
+  if (kind === "script" ? !script : !prompt) {
+    throw new AutomationFormError(kind === "script" ? "Write the script the task runs." : "Write the prompt the task sends.");
+  }
   const timeoutSeconds = Number(field(form, "timeoutSeconds") || "900");
   if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 10 || timeoutSeconds > 86_400) {
     throw new AutomationFormError("Timeout must be a whole number between 10 and 86400 seconds.");
@@ -154,7 +159,9 @@ export function taskInputFromForm(form: FormData): AutomationTaskInput {
     name,
     description: field(form, "description"),
     sessionId,
-    prompt,
+    kind,
+    ...(kind === "script" ? { script } : {}),
+    prompt: kind === "script" ? "" : prompt,
     schedule: scheduleFromForm(form),
     timeoutSeconds,
   };
@@ -181,7 +188,10 @@ function renderTask(props: AutomationProps, task: AutomationTask) {
   // Bot routines read as their bot's panel shows them; other tasks keep the generic summary.
   const routine = props.sessions.some((session) => session.id === task.sessionId && session.bot);
   // Who made it when a bot did, by its handle now, and a temporary task's limits.
-  const facts = routineFacts(task, { handle: (botId) => props.sessions.find((session) => session.bot?.id === botId)?.bot?.handle });
+  const facts = [
+    ...(task.kind === "script" ? ["script"] : []),
+    ...routineFacts(task, { handle: (botId) => props.sessions.find((session) => session.bot?.id === botId)?.bot?.handle }),
+  ];
   return html`
     <article class="cron-table__row ${task.enabled ? "" : "cron-table__row--paused"}" data-task=${task.id}>
       <button type="button" class="cron-table__name" @click=${() => props.onEditAutomationTask(task)} aria-label=${`Edit ${task.name}`}>
@@ -225,8 +235,14 @@ function renderRun(props: AutomationProps, run: AutomationRun) {
         ${run.source === "manual" ? "Manual" : "Scheduled"} · started ${formatTimestamp(run.startedAt ?? run.createdAt)}
         ${run.finishedAt ? html` · finished ${formatTimestamp(run.finishedAt)}` : nothing}
       </p>
+      ${run.kind === "script"
+        ? html`<p class="cron-run-entry__facts">${run.delivery ? "Prompt sent" : "No prompt sent"}</p>`
+        : nothing}
       ${recovery ? html`<p class="cron-run-entry__body">${recovery}</p>` : nothing}
       ${run.summary ? html`<p class="cron-run-entry__body">${run.summary}</p>` : nothing}
+      ${run.kind === "script" && run.output
+        ? html`<div class="cron-run-entry__body"><pre class="cron-script-output" data-testid="automation-script-output">${run.output}</pre></div>`
+        : nothing}
       ${run.error ? html`<p class="cron-run-entry__body" role="alert">${run.error}</p>` : nothing}
       ${runIsActive(run)
         ? html`<div class="automation-actions cron-detail-actions">
@@ -262,6 +278,8 @@ function renderTaskForm(props: AutomationProps) {
   // Bot chats are not offered as targets, except the one a bot routine being edited already uses.
   const targets = props.sessions.filter((session) => !session.bot || session.id === editing?.sessionId);
   const initialKind = editing?.schedule.kind ?? "cron";
+  // What the task does: a prompt, or a codemode script that sends its own. A new task sends a prompt.
+  const initialTaskKind = editing?.kind ?? "prompt";
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
@@ -286,6 +304,8 @@ function renderTaskForm(props: AutomationProps) {
         if (timeout instanceof HTMLInputElement) timeout.value = "900";
         form.setAttribute("data-schedule", "cron");
         syncScheduleVisibility(form, "cron");
+        form.setAttribute("data-task-kind", "prompt");
+        syncTaskKindVisibility(form, "prompt");
       });
     } catch (error) {
       props.onAutomationFormError(
@@ -299,15 +319,27 @@ function renderTaskForm(props: AutomationProps) {
     form?.setAttribute("data-schedule", value);
     if (form) syncScheduleVisibility(form, value);
   };
+  const selectTaskKind = (value: string, select: HTMLElement) => {
+    const form = select.closest("form");
+    form?.setAttribute("data-task-kind", value);
+    if (form) syncTaskKindVisibility(form, value);
+  };
   // One labelled row whose control is the form's own cluster: the row slot stays the row slot, and the kind
-  // classes `syncScheduleVisibility` and the fallback CSS address stay on the row.
-  const field = (args: { title: string; control: unknown; kind?: AutomationSchedule["kind"]; stacked?: boolean }) =>
+  // classes `syncScheduleVisibility`, `syncTaskKindVisibility` and the fallback CSS address stay on the row.
+  const field = (args: {
+    title: string;
+    control: unknown;
+    kind?: AutomationSchedule["kind"] | AutomationTask["kind"];
+    stacked?: boolean;
+  }) =>
     renderSettingsRow({
       as: "label",
       className: args.kind === undefined ? "automation-field" : `automation-field automation-field--${args.kind}`,
       stacked: args.stacked,
       title: args.title,
-      hidden: args.kind === undefined ? undefined : initialKind !== args.kind,
+      hidden: args.kind === undefined
+        ? undefined
+        : args.kind === "prompt" || args.kind === "script" ? initialTaskKind !== args.kind : initialKind !== args.kind,
       control: html`<span class="cron-control">${args.control}</span>`,
     });
   return renderSettingsSection({
@@ -320,7 +352,7 @@ function renderTaskForm(props: AutomationProps) {
     reason: "the create form is the card, so its rows and actions share one surface and it stays one form",
     body: renderSettingsForm({
       className: "hui-automation-form",
-      data: { id: "automation-task-form", "data-schedule": initialKind },
+      data: { id: "automation-task-form", "data-schedule": initialKind, "data-task-kind": initialTaskKind },
       novalidate: true,
       onSubmit: submit,
       body: html`
@@ -351,7 +383,19 @@ function renderTaskForm(props: AutomationProps) {
         ${field({ kind: "cron", title: "Cron timezone", control: renderSettingsInput({ label: "Cron timezone", name: "cronTimezone", spellcheck: false, value: editing?.schedule.kind === "cron" ? editing.schedule.timezone : localTimezone() }) })}
         ${field({ kind: "every", title: "Repeat every (minutes)", control: renderSettingsInput({ label: "Repeat every (minutes)", name: "everyMinutes", type: "number", min: 1, step: 1, placeholder: "60", value: scheduleValue(editing, "every") }) })}
         ${field({ kind: "at", title: "Run once at", control: renderSettingsInput({ label: "Run once at", name: "at", type: "datetime-local", value: scheduleValue(editing, "at") }) })}
-        ${field({ stacked: true, title: "Prompt", control: renderSettingsTextarea({ label: "Prompt", name: "prompt", maxLength: 20000, placeholder: "What should the session do?", value: editing?.prompt ?? "" }) })}
+        ${field({ title: "Task kind", control: renderSettingsChoice({
+          label: "Task kind",
+          name: "kind",
+          value: initialTaskKind,
+          options: [
+            { value: "prompt", label: "Prompt" },
+            { value: "script", label: "Script" },
+          ],
+          onChangeTarget: selectTaskKind,
+          showOptionTooltips: false,
+        }) })}
+        ${field({ stacked: true, kind: "prompt", title: "Prompt", control: renderSettingsTextarea({ label: "Prompt", name: "prompt", maxLength: 20000, placeholder: "What should the session do?", value: editing?.prompt ?? "" }) })}
+        ${field({ stacked: true, kind: "script", title: "Script", control: renderSettingsTextarea({ label: "Script", className: "automation-script", name: "script", maxLength: 20000, spellcheck: false, placeholder: "await hui.prompt(\"Summarise today\")", value: editing?.script ?? "" }) })}
         ${field({ title: "Timeout (seconds)", control: renderSettingsInput({ label: "Timeout (seconds)", name: "timeoutSeconds", type: "number", min: 10, max: 86400, step: 1, value: String(editing?.timeoutSeconds ?? 900) }) })}
         <div class="automation-actions cron-editor-actions">
           <button type="submit" class="btn" ?disabled=${props.automationPending || !targets.length}>${editing ? "Update task" : "Create task"}</button>
@@ -369,6 +413,14 @@ function syncScheduleVisibility(form: HTMLFormElement, kind: string) {
   for (const schedule of ["cron", "every", "at"]) {
     for (const field of form.querySelectorAll<HTMLElement>(`.automation-field--${schedule}`)) {
       field.hidden = schedule !== kind;
+    }
+  }
+}
+
+function syncTaskKindVisibility(form: HTMLFormElement, kind: string) {
+  for (const taskKind of ["prompt", "script"]) {
+    for (const row of form.querySelectorAll<HTMLElement>(`.automation-field--${taskKind}`)) {
+      row.hidden = taskKind !== kind;
     }
   }
 }

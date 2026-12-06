@@ -220,3 +220,16 @@ test("a routine removed from its own turn goes and that turn finishes; one remov
   await eventually(async () => (await h.automation.snapshot()).runs.find((each) => each.id === waiting.id)?.status === "cancelled", "withdrawn");
   assert.equal((await h.tasks()).length, 0);
 });
+
+test("a routine a bot adds is a prompt task, and the tool takes no script", async (t) => {
+  const h = await harness(t);
+  await h.as(h.ada, { action: "add", name: "Morning", prompt: "Plan the day.", cron: "0 9 * * 1-5" });
+  const routine = (await h.tasks())[0]!;
+  assert.equal(routine.kind, "prompt", "a routine is a prompt task, whatever the operator's tasks may be");
+  assert.equal(routine.script, undefined);
+  // A model cannot make a script routine: `script` is not one of the fields the tool knows.
+  await assert.rejects(
+    h.as(h.ada, { action: "add", name: "Clever", prompt: "x", script: "return {};", every: "1h" }),
+    (error: unknown) => error instanceof BotInputError && /routines does not take script/u.test(error.message),
+  );
+});
