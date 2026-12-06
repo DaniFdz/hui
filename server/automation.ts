@@ -1186,8 +1186,9 @@ type ScriptGroup = { pgid: number; leaderStart: number | undefined };
  * The start time of a pid: Linux `/proc/<pid>/stat` field 22, in clock ticks since boot, which tells a process we started
  * from one the kernel later gave the same number to. `undefined` where there is no `/proc`, and when no task has that pid
  * any more (the shell that led a group has exited, and its background children hold the group).
+ * Exported for its own test: the identity it reads is the whole safety property of the group kill.
  */
-async function processStartTime(pid: number): Promise<number | undefined> {
+export async function processStartTime(pid: number): Promise<number | undefined> {
   const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "");
   if (!stat) return undefined;
   // `pid (comm) state …`, and a command name may hold spaces and parentheses: count from its last `)`.
@@ -1247,8 +1248,11 @@ async function endGroup({ pgid, leaderStart }: ScriptGroup): Promise<void> {
 }
 
 /** The groups one run's `tools.bash` calls leave behind. A call can still resolve while the sandbox closes, so the set is
- * drained until a drain adds nothing, and a group reported after that is ended as it arrives. */
-class ScriptGroups {
+ * drained until a drain adds nothing, and a group reported after that is ended as it arrives.
+ * Exported for its own test: a group whose leader started at another time must be left alone, and that is the one path a
+ * process-group test can prove without waiting for the kernel to recycle a number.
+ */
+export class ScriptGroups {
   readonly #groups = new Map<number, number | undefined>();
   #drained = false;
 

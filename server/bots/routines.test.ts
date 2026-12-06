@@ -6,8 +6,8 @@ import { test, type TestContext } from "vitest";
 import { botKickoffText, type BotRecord } from "../bots-format.ts";
 import type { BotTurnOrigin } from "../runtimes/turn-origins.ts";
 import type { AutomationTask } from "../automation.ts";
-import { AutomationService } from "../automation.ts";
-import { BotRoutines } from "./routines.ts";
+import { AutomationService, normalizeTaskInput } from "../automation.ts";
+import { BotRoutines, routineDisableBody } from "./routines.ts";
 import { BotConflictError, BotInputError } from "./bots.ts";
 import { BOT_ROUTINE_LIMITS } from "./durable-routines.ts";
 import type { SessionRecord } from "../sessions/sessions.ts";
@@ -250,4 +250,30 @@ test("a bot cannot rewrite a script routine: only the operator can, in Settings 
   }
   const after = (await h.tasks()).find((task) => task.id === script.id)!;
   assert.deepEqual([after.kind, after.script, after.name, after.prompt, after.enabled], ["script", "return {};", "Quiet", "", true]);
+});
+
+test("archiving a bot disables its routine without rewriting what the routine is", () => {
+  const scripted: AutomationTask = {
+    id: "task-script", name: "Logs", description: "Reads CI", sessionId: "s-ada", prompt: "", kind: "script",
+    script: "await hui.prompt(\"summarise\")", schedule: { kind: "every", everyMs: 60_000 }, enabled: true,
+    timeoutSeconds: 900, createdAt: "2026-10-05T09:00:00.000Z", updatedAt: "2026-10-05T09:00:00.000Z", nextRunAt: null,
+  };
+  const body = routineDisableBody(scripted);
+  assert.deepEqual(body, {
+    name: "Logs", description: "Reads CI", sessionId: "s-ada", prompt: "", kind: "script",
+    script: "await hui.prompt(\"summarise\")", schedule: { kind: "every", everyMs: 60_000 }, enabled: false, timeoutSeconds: 900,
+  });
+  // The store's own rule: what `routineDisableBody` sends is an update the service accepts, so a script routine is
+  // never rewritten into a prompt task whose prompt is empty.
+  assert.equal(normalizeTaskInput(body).kind, "script");
+  assert.equal(normalizeTaskInput(body).script, "await hui.prompt(\"summarise\")");
+
+  // A prompt routine is unchanged by the same path, and carries no script.
+  const prompted: AutomationTask = {
+    ...scripted, id: "task-prompt", name: "Morning", kind: "prompt", script: undefined, prompt: "Plan the day.",
+  };
+  const promptBody = routineDisableBody(prompted);
+  assert.equal(promptBody.kind, "prompt");
+  assert.equal(promptBody.prompt, "Plan the day.");
+  assert.equal("script" in promptBody, false);
 });

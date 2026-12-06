@@ -9,6 +9,7 @@ import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 import { test, vi } from "vitest";
 
 import {
@@ -17,6 +18,8 @@ import {
   CODEMODE_OFF,
   SCRIPT_ALREADY_DELIVERED,
   SCRIPT_NEEDS_LOCAL_SESSION,
+  ScriptGroups,
+  processStartTime,
   executeAutomationTask,
   type AutomationRun,
   type AutomationTask,
@@ -573,3 +576,45 @@ test("a successful command that backgrounded something leaves nothing behind whe
     h.service.dispose();
   }
 });
+
+test.skipIf(process.platform !== "linux")("a group whose leader started at another time is not signalled", async () => {
+  // The kernel handing a freed number to a new process group is not something a test can arrange, so the identity the
+  // safety check reads is exercised directly: the same pid, recorded twice with two start times.
+  const child = spawn("/bin/sh", ["-c", "sleep 30"], { detached: true, stdio: "ignore" });
+  child.on("error", () => undefined);
+  child.unref();
+  const pgid = child.pid;
+  assert.ok(pgid !== undefined, "the shell was spawned");
+  try {
+    const started = await waitFor("the shell's start time to be readable", () => processStartTime(pgid));
+    // A recorded start time that is not this leader's: the number was reused, and nothing may be signalled.
+    const reused = new ScriptGroups();
+    reused.add(pgid, started + 1);
+    await reused.endAll();
+    assert.doesNotThrow(() => process.kill(pgid, 0), "the group is left alone");
+    // The start time this leader really has: the group is ours, and the run's end ends it.
+    const ours = new ScriptGroups();
+    ours.add(pgid, started);
+    await ours.endAll();
+    await waitFor("our own group to be gone", () => {
+      try {
+        process.kill(-pgid, 0);
+        return false;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ESRCH";
+      }
+    });
+    assert.throws(() => process.kill(-pgid, 0), /ESRCH/u, "the group's own start time ends it");
+  } finally {
+    signalGroupForTest(pgid);
+  }
+});
+
+/** Ends a group a test started, so a failed assertion cannot leave it running. */
+function signalGroupForTest(pgid: number): void {
+  try {
+    process.kill(-pgid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+}

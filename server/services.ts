@@ -57,7 +57,7 @@ import { liveSessions } from "./sessions/live-sessions.ts";
 import type { TranscriptEntry } from "./runtimes/types.ts";
 import { AutomationService, automationStoreFailure, executeAutomationTask } from "./automation.ts";
 import { createAutomationClockBinding } from "./automation-clock.ts";
-import { BotRoutines } from "./bots/routines.ts";
+import { BotRoutines, routineDisableBody } from "./bots/routines.ts";
 import { ROUTINES_TOOL } from "./bots/durable-routines.ts";
 import { resolveWorkingDirectory } from "./git/working-directories.ts";
 import { aggregateUsage, readObservability, recordDiagnosticEvent } from "./observability.ts";
@@ -282,11 +282,7 @@ export const bots = new BotService({
     disable: async (task) => {
       // An update replaces what a task is: a script routine keeps its kind and source, or archiving a bot whose
       // routine is a script would fail on an empty prompt.
-      await automation.update(task.id, {
-        name: task.name, description: task.description, sessionId: task.sessionId, prompt: task.prompt, kind: task.kind,
-        ...(task.kind === "script" ? { script: task.script ?? "" } : {}),
-        schedule: task.schedule, enabled: false, timeoutSeconds: task.timeoutSeconds,
-      }).catch(automationStoreFailure);
+      await automation.update(task.id, routineDisableBody(task)).catch(automationStoreFailure);
     },
     remove: async (task) => {
       await automation.remove(task.id).catch(automationStoreFailure);
