@@ -138,12 +138,13 @@ class MarkdownComposerEditor implements ComposerEditor {
   #destroyed = false;
   #reported: string | null = null;
   #attributes: Record<string, string> = {};
+  #locked: boolean;
   readonly #editable = new Compartment();
-  readonly #attributesCompartment = new Compartment();
 
   constructor(host: HTMLElement, options: ComposerEditorOptions, carry: ComposerCarry) {
     this.#host = host;
     this.#options = options;
+    this.#locked = options.locked;
     this.#attributes = this.#contentAttributes(options);
     const selection = clampSelection(carry.selection, carry.markdown.length);
     this.#view = new EditorView({ parent: host, state: this.#createState(carry.markdown, selection) });
@@ -151,7 +152,9 @@ class MarkdownComposerEditor implements ComposerEditor {
     this.#input.type = "hidden";
     this.#input.name = options.name;
     this.#input.dataset.testid = "composer-markdown";
-    this.#input.value = carry.markdown;
+    // What the state holds, not the bytes it started from: `EditorState.create` splits a `\r\n` draft on every line
+    // break, so the field the form submits carries exactly the text the editor draws.
+    this.#input.value = this.#view.state.doc.toString();
     this.#placeholder = document.createElement("div");
     this.#placeholder.className = "agent-chat__composer-placeholder";
     this.#placeholder.setAttribute("aria-hidden", "true");
@@ -171,6 +174,7 @@ class MarkdownComposerEditor implements ComposerEditor {
     // must never rewrite a box the operator is typing into: its props can trail the live value by a frame.
     if (options.markdown !== this.#source() && !this.#view.hasFocus) this.setMarkdown(options.markdown);
     this.#syncAttributes();
+    this.#syncEditable();
     this.#syncPlaceholder();
   }
 
@@ -182,7 +186,7 @@ class MarkdownComposerEditor implements ComposerEditor {
     // A fresh state, so a new draft never undoes into the one before it and the caret starts where the new text ends.
     this.#view.setState(this.#createState(source, { anchor: caret, head: caret }));
     if (hadFocus) this.#view.focus();
-    this.#input.value = source;
+    this.#input.value = this.#source();
     this.#syncPlaceholder();
     this.#updateScrollFades();
   }
@@ -220,7 +224,7 @@ class MarkdownComposerEditor implements ComposerEditor {
         keymap.of([...historyKeymap]),
         EditorView.lineWrapping,
         markerLayer,
-        this.#attributesCompartment.of(EditorView.contentAttributes.of(this.#contentAttributes(this.#options))),
+        // The only compartment: `editable` is the locked state, which changes at most twice in a message's life.
         this.#editable.of(EditorView.editable.of(!this.#options.locked)),
         EditorView.domEventHandlers({
           keydown: (event, view) => this.#onKeyDown(event, view),
@@ -254,18 +258,30 @@ class MarkdownComposerEditor implements ComposerEditor {
     return attributes;
   }
 
+  /**
+   * Writes the presentation attributes (label, role, the combobox contract, placeholder, id, `dir`) straight onto the
+   * content DOM. They are not document state, so a render that only changes one — a completion menu opening, a
+   * directory filled in beside the box — must dispatch nothing: a transaction there re-applies CodeMirror's own
+   * selection to the DOM, which moves the caret out from under a selection the operator made with the mouse.
+   */
   #syncAttributes(): void {
+    const content = this.#view.contentDOM;
     const attributes = this.#contentAttributes(this.#options);
-    const unchanged = Object.keys(attributes).length === Object.keys(this.#attributes).length
-      && Object.entries(attributes).every(([name, value]) => this.#attributes[name] === value);
+    for (const [name, value] of Object.entries(attributes)) {
+      if (content.getAttribute(name) !== value) content.setAttribute(name, value);
+    }
+    // An attribute the last render stated and this one does not — a lock released — must not linger.
+    for (const name of Object.keys(this.#attributes)) {
+      if (!(name in attributes)) content.removeAttribute(name);
+    }
     this.#attributes = attributes;
-    if (unchanged) return;
-    this.#view.dispatch({
-      effects: [
-        this.#attributesCompartment.reconfigure(EditorView.contentAttributes.of(attributes)),
-        this.#editable.reconfigure(EditorView.editable.of(!this.#options.locked)),
-      ],
-    });
+  }
+
+  /** The locked state is real document state (it takes typing away), so it is the one compartment, dispatched once. */
+  #syncEditable(): void {
+    if (this.#options.locked === this.#locked) return;
+    this.#locked = this.#options.locked;
+    this.#view.dispatch({ effects: this.#editable.reconfigure(EditorView.editable.of(!this.#locked)) });
   }
 
   #syncPlaceholder(): void {

@@ -22,12 +22,12 @@ export type ComposerPreview = {
   styled: readonly ComposerStyledRange[];
 };
 
-/** A fenced block's opening run: a block, which stays literal text, against inline code's single backtick. */
-const FENCE_RE = /^(`{3,}|~{3,})/u;
+/** A fenced block's opening run: three or more backticks or tildes, against inline code's single backtick. */
+const FENCE_OPENS = ["```", "~~~"] as const;
 
 /** Whether the code span at `from` opens a fence rather than an inline span. */
 function isFence(source: string, from: number): boolean {
-  return FENCE_RE.test(source.slice(from));
+  return FENCE_OPENS.some((run) => source.startsWith(run, from));
 }
 
 /** The line numbers each offset in the document falls on, so a marker knows whether the selection touches its line. */
@@ -75,13 +75,12 @@ export function composerPreview(source: string, lines: { from: number; to: numbe
   for (const code of scanned.code) {
     // A fence is a block the operator edits; only its inline sibling reads as code inside a line.
     if (isFence(source, code.from)) continue;
+    // One backtick at each end and nothing between them is two adjacent backticks: a send leaves that literal text, so
+    // the preview hides no marker there and formats no body.
+    if (code.to - code.from < 3) continue;
     const target = touching(code.from) ? markers : hidden;
-    if (code.from + 1 < code.to - 1) {
-      target.push({ from: code.from, to: code.from + 1 }, { from: code.to - 1, to: code.to });
-      styled.push({ from: code.from + 1, to: code.to - 1, kind: "code" });
-    } else {
-      target.push({ from: code.from, to: code.to });
-    }
+    target.push({ from: code.from, to: code.from + 1 }, { from: code.to - 1, to: code.to });
+    styled.push({ from: code.from + 1, to: code.to - 1, kind: "code" });
   }
 
   const byPosition = (a: TextRange, b: TextRange): number => a.from - b.from || a.to - b.to;

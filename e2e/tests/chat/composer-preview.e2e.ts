@@ -109,7 +109,7 @@ test("sending a marked draft renders its bold, italic, strikethrough and code wi
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 });
 
-test("every block key edits the draft rather than sending it: fence Enter, list Enter, quote Shift+Enter, list Tab and Cmd/Ctrl+Enter", { tags: ["CHAT-091", "CHAT-092"] }, async ({ screen, hui }) => {
+test("every block key edits the draft rather than sending it: fence Enter, list Enter, quote Shift+Enter, list Tab and Cmd/Ctrl+Enter", { tags: ["CHAT-091"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
   const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const transcript = screen.getByTestId("transcript", { visible: true });

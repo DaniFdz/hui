@@ -439,17 +439,30 @@ test("both composers boot on a plain Markdown textarea and swap to the Slack-mar
 
 test("composer keys run completion menus first, then Markdown shortcuts and Enter policy", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
+  const plain = readFileSync(new URL("../lib/composer/editor.ts", import.meta.url), "utf8");
   const warm = readFileSync(new URL("../lib/composer/editor-cm.ts", import.meta.url), "utf8");
   const options = source.slice(source.indexOf("function composerEditorOptions"), source.indexOf("function hasDraggedFiles"));
   const order = ["props.onLocalPathKeydown(event)", "props.onCommandKeydown(event)"].map((marker) => options.indexOf(marker));
   assert.ok(order.every((index, at) => index > 0 && (at === 0 || index > order[at - 1]!)), String(order));
 
-  const keydown = warm.slice(warm.indexOf("#onKeyDown(event: KeyboardEvent"), warm.indexOf("#onPaste(event: ClipboardEvent)"));
-  const menu = keydown.indexOf("this.#options.onBeforeKeyDown(event);");
-  const prevented = keydown.indexOf("if (event.defaultPrevented || event.isComposing)");
-  const fence = keydown.indexOf("isInsideOpenCodeFence(source, activeOffset)");
-  const submit = keydown.indexOf("this.#options.onSubmit(mode);");
-  assert.ok(menu > 0 && prevented > menu && fence > prevented && submit > fence, `${menu}, ${prevented}, ${fence}, ${submit}`);
+  // Both surfaces keep the same order of decisions, so swapping one in for the other never changes a key's meaning.
+  for (const surface of [
+    { name: "textarea", file: plain, draft: "el.value", handler: "#onKeyDown(event: KeyboardEvent)" },
+    { name: "CodeMirror", file: warm, draft: "source", handler: "#onKeyDown(event: KeyboardEvent" },
+  ]) {
+    const keydown = surface.file.slice(
+      surface.file.indexOf(surface.handler),
+      surface.file.indexOf("#onPaste(event: ClipboardEvent)", surface.file.indexOf(surface.handler)),
+    );
+    assert.match(keydown, /composerEnterMode\(\{/u, `${surface.name} asks the Enter policy`);
+    assert.match(keydown, /coarsePointer: coarsePointer\(\)/u, `${surface.name} gives the policy the pointer it was typed on`);
+    const menu = keydown.indexOf("this.#options.onBeforeKeyDown(event);");
+    const prevented = keydown.indexOf("if (event.defaultPrevented || event.isComposing)");
+    const fence = keydown.indexOf(`isInsideOpenCodeFence(${surface.draft}, activeOffset)`);
+    const submit = keydown.indexOf("this.#options.onSubmit(mode);");
+    assert.ok(menu > 0 && prevented > menu && fence > prevented && submit > fence,
+      `${surface.name}: ${menu}, ${prevented}, ${fence}, ${submit}`);
+  }
 });
 
 test("long user prompts collapse and user rows offer Copy prompt", async () => {

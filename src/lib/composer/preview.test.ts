@@ -67,6 +67,17 @@ test("inline code hides its backticks and reads as code; a fence's own run does 
   assert.deepEqual(untouched("``").styled, [], "empty code is no body to format");
 });
 
+test("an empty inline span stays literal text, exactly as a send leaves it", () => {
+  // Two adjacent backticks are no code span to the conversion, so the preview must not hide them either.
+  for (const source of ["``", "a `` b", "`` `x` ``"]) {
+    const preview = untouched(source);
+    assert.equal(preview.hidden.some((range) => source.slice(range.from, range.to).includes("``")), false, source);
+    assert.equal(slackToMarkdown(source), source, source);
+  }
+  // The span that does have a body keeps its own markers and formats only that body.
+  assert.deepEqual(untouched("`` `x` ``").hidden, [{ from: 3, to: 4 }, { from: 5, to: 6 }]);
+});
+
 test("literal markers and padding stay plain text", () => {
   for (const source of ["read_text_file", "2 * 3 * 4", "a * b", "a*b*", "a_b_c", "price~tag", "* bullet", ""]) {
     assert.deepEqual({ ...untouched(source), styled: [] }, { hidden: [], markers: [], styled: [] }, source);

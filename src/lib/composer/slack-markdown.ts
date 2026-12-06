@@ -99,8 +99,10 @@ function spanOf(
     markers.push({ kind: marker.kind, from: opening, to: opening + marker.length });
     opening += marker.length;
   }
+  // The closing run mirrors the opening one in reading order: the innermost marker closes first, so the outermost —
+  // `rule.markers`'s first — is the run's rightmost character.
   let closing = to;
-  for (const marker of [...rule.markers].reverse()) {
+  for (const marker of rule.markers) {
     markers.push({ kind: marker.kind, from: closing - marker.length, to: closing });
     closing -= marker.length;
   }

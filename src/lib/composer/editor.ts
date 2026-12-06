@@ -184,7 +184,7 @@ export class SwappableComposerEditor implements ComposerEditor {
  */
 class Composing {
   #running = false;
-  #waiting: (() => void) | undefined;
+  #waiting: (() => void)[] = [];
 
   constructor(host: HTMLElement, signal: AbortSignal) {
     host.addEventListener("compositionstart", () => {
@@ -193,16 +193,16 @@ class Composing {
     host.addEventListener("compositionend", () => {
       this.#running = false;
       const waiting = this.#waiting;
-      this.#waiting = undefined;
+      this.#waiting = [];
       // The composition's final text lands in an `input` event right after this one, so the swap reads the draft after
       // that event has been seen rather than in the same breath as the marker going away.
-      if (waiting) setTimeout(waiting, 0);
+      for (const end of waiting) setTimeout(end, 0);
     }, { capture: true, signal });
   }
 
   /** Runs `end` now, or once the draft is free: a composition in flight is never interrupted by a swap. */
   whenFree(end: () => void): void {
-    if (this.#running) this.#waiting = end;
+    if (this.#running) this.#waiting.push(end);
     else end();
   }
 }
@@ -489,8 +489,6 @@ class MarkdownTextareaEditor implements ComposerEditor {
         return;
       }
     }
-
-    if (event.key !== "Enter" || event.altKey) return;
 
     if (event.key !== "Enter" || event.altKey) return;
 
