@@ -357,6 +357,49 @@ test("a report that arrives while an older one is still being written queues beh
   assert.deepEqual(relayed, reports, "oldest first, as they came in");
 });
 
+test("a report admitted after a slower directory read still keeps its arrival place", async (t) => {
+  let attached = false;
+  let admitting = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const relayed: string[] = [];
+  const reports = ["older", "newer"].map((text) => JSON.stringify({ events: [{ id: text, summary: text }] }));
+  const { ep, dir, url } = await endpoint(t, async (_token, body) => {
+    // No gateway takes a report while they are posted: both end up in line.
+    if (!attached) throw new HookRelayUnavailable("no gateway attached");
+    relayed.push(body);
+    return { status: 202, body: { status: "fired" } };
+  }, {
+    canRelay: () => attached,
+    pause: async (point) => {
+      // The older report has listed the queue and has left it empty; it has not decided yet. The newer report arrives,
+      // admits itself and is written while the older one stands here, so nothing but the place each took when it
+      // arrived keeps them in the order they were posted.
+      if (point === "admitting" && ++admitting === 1) await held;
+    },
+  });
+  try {
+    const older = post(`${url}/__hui/hooks/${TOKEN}`, reports[0]!);
+    await waitFor("the older report to have listed the queue", () => admitting === 1 || undefined);
+    assert.deepEqual((await post(`${url}/__hui/hooks/${TOKEN}`, reports[1]!)).body, { status: "queued" },
+      "the newer report is admitted and written while the older one stands in its admission");
+    release();
+    assert.deepEqual((await older).body, { status: "queued" }, "the older report goes into line behind what it did not list");
+  } finally {
+    release();
+  }
+  const waiting = await names(dir);
+  assert.equal(waiting.length, 2, "both reports are on disk, whole");
+  assert.deepEqual(waiting.filter((name) => !/^\d{9}-[0-9a-f-]{36}\.json$/u.test(name)), [], "only final names wait, never a report still being written");
+  const inNameOrder = await Promise.all(waiting.sort().map(async (name) =>
+    (JSON.parse(await readFile(join(dir, name), "utf8")) as { body: string }).body));
+  assert.deepEqual(inNameOrder, reports, "the numbered names are in the order the reports arrived, not the order they were written");
+  attached = true;
+  ep.drain();
+  await waitFor("the queue to drain", async () => (await names(dir)).length === 0);
+  assert.deepEqual(relayed, reports, "the older report reaches the gateway first, then the newer one, each exactly once");
+});
+
 test("a report whose reading of the queue missed one renamed into it meanwhile waits behind that one", async (t) => {
   let attached = false;
   let publishing = 0;

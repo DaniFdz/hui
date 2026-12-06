@@ -13,10 +13,13 @@
  * verbatim. With no gateway attached, or one too old to serve `hooks.report`,
  * the report waits in this host's queue instead of being lost: one JSON file
  * per report, `{ token, body }`, named by its place in line and a random id,
- * never by the token, which is a secret. A report is written under a private
- * temporary name and renamed to its place in line, so a drain reading the
- * queue sees whole reports only, and one that arrives while older ones wait —
- * or while an older one is still being written — goes behind them instead of
+ * never by the token, which is a secret. A report takes that place in line when
+ * it arrives — before the relay is attempted and before its body is read — so
+ * the order is the order the reports were posted in, never the order a
+ * directory read or a write happened to return in. A report is written under a
+ * private temporary name and renamed to its place in line, so a drain reading
+ * the queue sees whole reports only, and one that arrives while older ones wait
+ * — or while an older one is still being written — goes behind them instead of
  * overtaking the queue. A report that waited is relayed, in order, when the
  * next gateway attaches, and an answer of 500 or more (the gateway could not
  * decide) keeps it, with the rest behind it, for the next attach or for the
@@ -127,8 +130,10 @@ export class WorkerHookEndpoint {
    * so one whose rename lands between those two steps is in neither the listing nor the count: a number that changed
    * during the listing says a report may have gone into line unlisted, and this report waits behind it. */
   #published = 0;
-  /** The newest place in line handed out, also read back from the queue so a restart keeps the order. */
-  #sequence = 0;
+  /** The newest place in line handed out: a report takes one when it arrives, so the number is the arrival order,
+   * never the order a directory read or a write happened to finish. Read back from the queue when it listens, so a
+   * restart continues above the reports already on disk. */
+  #place = 0;
   /** In-flight work, waited for by `close()`. */
   readonly #work = new Set<Promise<unknown>>();
 
@@ -169,9 +174,12 @@ export class WorkerHookEndpoint {
   async listen(): Promise<void> {
     if (this.#server) return;
     // A write cut off by the last stop left a temporary name behind: it was never a report, and nothing else writes
-    // in this directory yet.
+    // in this directory yet. What did go into line keeps its name, and the newest place in line is read back from those
+    // names so the first report of this run goes above them.
     for (const name of await readdir(this.#dir).catch(() => [] as string[])) {
-      if (name.startsWith(TEMPORARY)) await rm(join(this.#dir, name), { force: true }).catch(() => undefined);
+      if (name.startsWith(TEMPORARY)) { await rm(join(this.#dir, name), { force: true }).catch(() => undefined); continue; }
+      const queued = QUEUED.exec(name);
+      if (queued) this.#place = Math.max(this.#place, Number(queued[1]));
     }
     const server = createServer((request, response) => { this.#track(this.#handle(request, response)); });
     this.#server = server;
@@ -239,6 +247,9 @@ export class WorkerHookEndpoint {
       const path = (request.url ?? "/").split("?")[0]!;
       const token = HOOK_ROUTE.exec(path)?.[1];
       if (!token) return this.#answer(response, 404, { error: "No trigger has this URL." });
+      // Its place in line, taken here and before anything awaits: a report that has to wait is then numbered by when it
+      // arrived, however long its body takes to arrive behind another one's.
+      const place = ++this.#place;
       let body: string;
       try {
         body = await readHookText(request);
@@ -247,13 +258,13 @@ export class WorkerHookEndpoint {
         return this.#answer(response, 400, { error: "The report could not be read." });
       }
       // A report that arrives while older ones wait goes behind them: relayed now, it would overtake the queue.
-      if (await this.#waiting()) return await this.#queue(response, token, body);
+      if (await this.#waiting()) return await this.#queue(response, token, body, place);
       try {
         const answer = await this.#relay(token, body);
         return this.#answer(response, answer.status, answer.body);
       } catch {
         // Nothing took it: it waits here for the next gateway instead of the listener losing it.
-        return await this.#queue(response, token, body);
+        return await this.#queue(response, token, body, place);
       }
     } finally {
       this.#handling -= 1;
@@ -261,14 +272,15 @@ export class WorkerHookEndpoint {
     }
   }
 
-  /** Keeps one report for the next gateway, or tells the listener to report again later. */
-  async #queue(response: ServerResponse, token: string, body: string): Promise<void> {
+  /** Keeps one report, at the place in line it took when it arrived, for the next gateway; or tells the listener to
+   * report again later. */
+  async #queue(response: ServerResponse, token: string, body: string, place: number): Promise<void> {
     let result: "queued" | "full";
     // In line from here: counted across the write, so a report that arrives between the temporary write and the rename
     // that makes this one readable already waits behind it.
     this.#publishing += 1;
     try {
-      const write = this.#writes.then(() => this.#writeReport(token, body));
+      const write = this.#writes.then(() => this.#writeReport(token, body, place));
       this.#writes = write.catch(() => undefined);
       result = await write;
     } catch {
@@ -304,19 +316,19 @@ export class WorkerHookEndpoint {
     return (await readdir(this.#dir).catch(() => [] as string[])).filter((name) => QUEUED.test(name)).sort();
   }
 
-  /** Writes one report under a private temporary name and renames it to its place in line, mode 0600 in a directory
-   * only this user reads. The rename is what makes it a report: a drain reading the queue never sees half of one. */
-  async #writeReport(token: string, body: string): Promise<"queued" | "full"> {
+  /** Writes one report, at the place in line it was given when it arrived, under a private temporary name and renames
+   * it there, mode 0600 in a directory only this user reads. The rename is what makes it a report: a drain reading the
+   * queue never sees half of one. A place is spent when the report arrives, so one the gateway relayed instead of this
+   * queue keeping it leaves a gap in the numbers, which the sorted names do not mind. */
+  async #writeReport(token: string, body: string, place: number): Promise<"queued" | "full"> {
     await mkdir(this.#dir, { recursive: true, mode: 0o700 });
     // A directory that already existed keeps its mode until it is set: 0700, as the host's own state.
     await chmod(this.#dir, 0o700);
     const names = (await readdir(this.#dir)).filter((name) => QUEUED.test(name));
     if (names.length >= HOOK_QUEUE_LIMIT) return "full";
-    for (const name of names) this.#sequence = Math.max(this.#sequence, Number(QUEUED.exec(name)![1]));
-    const sequence = ++this.#sequence;
     const report: QueuedReport = { token, body };
     const temporary = join(this.#dir, `${TEMPORARY}${randomUUID()}`);
-    const final = join(this.#dir, `${String(sequence).padStart(9, "0")}-${randomUUID()}.json`);
+    const final = join(this.#dir, `${String(place).padStart(9, "0")}-${randomUUID()}.json`);
     try {
       // `wx`: a name two writers somehow shared is never overwritten by one of them.
       await writeFile(temporary, JSON.stringify(report), { mode: 0o600, flag: "wx" });
