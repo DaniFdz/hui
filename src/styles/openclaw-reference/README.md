@@ -4,9 +4,12 @@ Reference: OpenClaw **2026.9.5**, source commit
 [`ec9c1a13db8938e5a3eaa51fca2e981cde2395a9`](https://github.com/openclaw/openclaw/tree/ec9c1a13db8938e5a3eaa51fca2e981cde2395a9).
 License: MIT; see [third-party notices](../../../THIRD_PARTY_NOTICES.md).
 
-`manifest.json` records the source path and SHA-256 of every sheet. **32 sheets
+`manifest.json` records the source path and SHA-256 of every sheet. **31 sheets
 are verbatim** after removing the provenance comment and outer whitespace.
-Five contain selected rules: Appearance from `config.css`, implemented plugin
+Six contain selected rules: the composer surface from
+`chat/composer-surface.css` (HUI's Slack-marked textarea and the CodeMirror
+editor that replaces it draw where OpenClaw draws one plain textarea),
+Appearance from `config.css`, implemented plugin
 inventory rules from `plugins.css`, and Settings sidebar/page chrome from
 `layout.css`, plus the session title/indicator rules from that same sheet.
 The source hash is retained separately for these excerpts.
@@ -40,6 +43,11 @@ detects unreviewed changes to this versioned snapshot.
   every keystroke and streamed token lay out the whole conversation again. The
   position rail's controller measures the thread's content box for the rail's
   height and its 960 × 360 px hide rule instead of `chat-transcript` queries.
+- The composer's writing surface is HUI's own: a plain Markdown textarea at once,
+  then the Slack-marked CodeMirror editor (`src/lib/composer/editor-cm.ts`) the
+  chat screen downloads after it draws. Both are drawn by the same box rules, so
+  the swap moves neither the text nor the shape of the composer; the placeholder
+  is HUI's own element beside the editor, never text inside it.
 
 ## Verification
 

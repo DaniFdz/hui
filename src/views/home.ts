@@ -285,7 +285,8 @@ function clearComposerDrag(surface: HTMLElement) {
 function focusComposerFromSurface(event: MouseEvent) {
   const target = event.target;
   // A click inside the editor is already where the caret belongs; re-focusing would move it to the last selection.
-  if (!(target instanceof Element) || target.closest("button, summary, select, input, textarea, details, a, [contenteditable]")) return;
+  if (!(target instanceof Element)
+    || target.closest("button, summary, select, input, textarea, details, a, [contenteditable], [data-composer-editor]")) return;
   const host = (event.currentTarget as HTMLElement).querySelector<HTMLElement>("[data-composer-editor]");
   if (host) composerEditorFor(host)?.focus();
 }

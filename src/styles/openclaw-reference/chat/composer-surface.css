@@ -175,14 +175,18 @@
 
 /* Focus is a neutral state, not an accent/status signal. Keep it within one
    subtle luminance step of the resting hairline; a second ring or outer spread
-   would make the composer look thicker as soon as the operator starts typing. */
-.agent-chat__input:has(.agent-chat__composer-combobox > :is(textarea, input):focus) {
+   would make the composer look thicker as soon as the operator starts typing.
+   The editor reports its own focus with `.cm-focused` on the CodeMirror root. */
+.agent-chat__input:has(.agent-chat__composer-combobox > :is(textarea, input):focus),
+.agent-chat__input:has(.agent-chat__composer-combobox > .cm-editor.cm-focused) {
   border-color: color-mix(in srgb, var(--chat-composer-hairline) 94%, var(--text-strong));
   box-shadow: 0 4px 16px rgb(0 0 0 / 5%);
 }
 
 :root[data-theme-mode="light"]
-  .agent-chat__input:has(.agent-chat__composer-combobox > :is(textarea, input):focus) {
+  .agent-chat__input:has(.agent-chat__composer-combobox > :is(textarea, input):focus),
+:root[data-theme-mode="light"]
+  .agent-chat__input:has(.agent-chat__composer-combobox > .cm-editor.cm-focused) {
   border-color: transparent;
   box-shadow:
     0 0 0 1px rgb(0 0 0 / 8%),
@@ -257,9 +261,15 @@
   flex-direction: column;
   flex: 1 1 auto;
   min-width: 0;
+  /* One block inset for the writing surface and the placeholder that stands in
+     its first line, so the two can never drift apart as a surface reshapes. */
+  --chat-composer-editor-pad-block: var(--chat-composer-editor-inset-block);
 }
 
-.agent-chat__composer-combobox > :is(textarea, input) {
+/* The box starts on a plain textarea and keeps it until the editor's chunk has
+   arrived, or for good when it cannot. Both surfaces are drawn here, so the swap
+   never changes the shape of the box or where its text begins. */
+.agent-chat__composer-combobox > textarea {
   --control-ui-touch-input-size: var(--chat-composer-editor-size);
 
   width: 100%;
@@ -268,10 +278,10 @@
      past this the surface stops moving and the draft scrolls inside it. */
   max-height: min(
     25dvh,
-    calc(var(--chat-composer-editor-line) * 6 + var(--chat-composer-editor-inset-block) * 2)
+    calc(var(--chat-composer-editor-line) * 6 + var(--chat-composer-editor-pad-block) * 2)
   );
   resize: none;
-  padding-block: var(--chat-composer-editor-inset-block);
+  padding-block: var(--chat-composer-editor-pad-block);
   /* The horizontal inset belongs to the row, so the text keeps one origin while
      the surface changes shape; the control adds none of its own. */
   padding-inline: 0;
@@ -308,7 +318,7 @@
   box-shadow: none;
 }
 
-.agent-chat__composer-combobox > :is(textarea, input)::placeholder {
+.agent-chat__composer-combobox > textarea::placeholder {
   color: var(--chat-composer-tertiary);
 }
 
@@ -316,10 +326,146 @@
    placeholder, grow the box, and surface the overlay scrollbar as a stray
    gray pill. On the control (not ::placeholder) so Firefox honors it too;
    typing unsets :placeholder-shown, restoring normal wrapping. */
-.agent-chat__composer-combobox > :is(textarea, input):placeholder-shown {
+.agent-chat__composer-combobox > textarea:placeholder-shown {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The draft is a CodeMirror view: one editor root, one scrollport and one content
+   element, sized like the textarea it replaced. The scrollport carries the cap, so
+   the box grows with the draft up to six lines and scrolls past it. */
+.agent-chat__composer-combobox > .cm-editor {
+  --control-ui-touch-input-size: var(--chat-composer-editor-size);
+
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-strong);
+  font-family: inherit;
+  font-size: var(--chat-composer-editor-size);
+  line-height: var(--chat-composer-editor-line);
+  outline: none;
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-scroller {
+  min-height: calc(var(--chat-composer-editor-line) + var(--chat-composer-editor-pad-block) * 2);
+  max-height: min(
+    25dvh,
+    calc(var(--chat-composer-editor-line) * 6 + var(--chat-composer-editor-pad-block) * 2)
+  );
+  padding-block: var(--chat-composer-editor-pad-block);
+  /* The horizontal inset belongs to the row, so the text keeps one origin while
+     the surface changes shape; the editor adds none of its own. */
+  padding-inline: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  overscroll-behavior: contain;
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-content {
+  padding: 0;
+  outline: none;
+  caret-color: var(--text-strong);
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-line {
+  padding: 0;
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-cursor,
+.agent-chat__composer-combobox > .cm-editor .cm-dropCursor {
+  border-left-color: var(--text-strong);
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-selectionBackground,
+.agent-chat__composer-combobox
+  > .cm-editor.cm-focused
+  > .cm-scroller
+  > .cm-selectionLayer
+  .cm-selectionBackground,
+.agent-chat__composer-combobox > .cm-editor .cm-content ::selection {
+  background: var(--selection-bg, color-mix(in srgb, var(--accent) 28%, transparent));
+}
+
+/* What the marker layer draws: a Slack marker on the line being edited (muted,
+   because that is where the operator edits it), and the text it formats. */
+.agent-chat__composer-combobox > .cm-editor .cm-md-marker {
+  color: var(--chat-composer-tertiary);
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-md-bold {
+  font-weight: 700;
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-md-italic {
+  font-style: italic;
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-md-strike {
+  text-decoration: line-through;
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-md-code {
+  font-family: var(--mono, var(--font-mono, ui-monospace, monospace));
+  font-size: 0.92em;
+}
+
+/* The empty-draft placeholder is HUI's own element beside the editor, never text
+   inside it: an empty composer still reads as holding no value, and one long line
+   ellipsizes instead of wrapping the box taller. */
+.agent-chat__composer-placeholder {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: var(--chat-composer-editor-pad-block);
+  inset-inline: 0;
+  overflow: hidden;
+  color: var(--chat-composer-tertiary);
+  font-size: var(--chat-composer-editor-size);
+  line-height: var(--chat-composer-editor-line);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+}
+
+.agent-chat__composer-placeholder[hidden] {
+  display: none;
+}
+
+.agent-chat__composer-combobox > .cm-editor:is([data-scroll-fade-top], [data-scroll-fade-bottom]) > .cm-scroller {
+  --chat-composer-scroll-mask-top: currentColor;
+  --chat-composer-scroll-mask-bottom: currentColor;
+
+  mask-image: linear-gradient(
+    to bottom,
+    var(--chat-composer-scroll-mask-top) 0,
+    currentColor 16px,
+    currentColor calc(100% - 16px),
+    var(--chat-composer-scroll-mask-bottom) 100%
+  );
+}
+
+.agent-chat__composer-combobox > .cm-editor[data-scroll-fade-top] > .cm-scroller {
+  --chat-composer-scroll-mask-top: transparent;
+}
+
+.agent-chat__composer-combobox > .cm-editor[data-scroll-fade-bottom] > .cm-scroller {
+  --chat-composer-scroll-mask-bottom: transparent;
+}
+
+/* The editor draws its own caret and selection, so the browser's focus ring would
+   be a second frame inside the composer's hairline. */
+.agent-chat__composer-combobox > .cm-editor:focus-visible,
+.agent-chat__composer-combobox > .cm-editor.cm-focused {
+  box-shadow: none;
+  outline: none;
 }
 
 .agent-chat__composer-input-row {
@@ -855,12 +1001,7 @@
 
   .agent-chat__composer-combobox {
     align-self: stretch;
-  }
-
-  .agent-chat__composer-combobox > :is(textarea, input) {
-    flex: 1 1 auto;
-    padding-top: 10px;
-    padding-bottom: 10px;
+    --chat-composer-editor-pad-block: 10px;
   }
 
   /* Touch controls already carry their own 44px of height, so the footer keeps
@@ -910,10 +1051,19 @@
     background: var(--chat-composer-surface);
   }
 
-  .agent-chat__composer-combobox > :is(textarea, input) {
+  .agent-chat__composer-combobox > textarea,
+  .agent-chat__composer-combobox > .cm-editor {
     min-height: 48px;
+  }
+
+  .agent-chat__composer-combobox > textarea {
+    flex: 1 1 auto;
     max-height: 56px;
     overflow-y: auto;
+  }
+
+  .agent-chat__composer-combobox > .cm-editor .cm-scroller {
+    max-height: 56px;
   }
 }
 

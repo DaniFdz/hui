@@ -1,0 +1,84 @@
+/**
+ * The composer preview's own contract: which characters it hides, which it keeps visible on the edited line, what it
+ * formats, and the one thing that must never drift — the text it reads as a marker is the text a send converts.
+ */
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import { composerPreview } from "./preview.ts";
+import { slackToMarkdown } from "./slack-markdown.ts";
+
+/** The draft with every marker hidden: no line is being edited. */
+const untouched = (source: string) => composerPreview(source, { from: 1, to: 0 });
+
+/** The draft with the caret on `line`, whose markers therefore stay visible. */
+const caretOn = (source: string, line: number) => composerPreview(source, { from: line, to: line });
+
+test("a formatted span hides its markers and formats the text between them", () => {
+  const preview = untouched("*bold* and _italic_ and ~gone~");
+  assert.deepEqual(preview.hidden, [
+    { from: 0, to: 1 }, { from: 5, to: 6 },
+    { from: 11, to: 12 }, { from: 18, to: 19 },
+    { from: 24, to: 25 }, { from: 29, to: 30 },
+  ]);
+  assert.deepEqual(preview.styled, [
+    { from: 1, to: 5, kind: "bold" },
+    { from: 12, to: 18, kind: "italic" },
+    { from: 25, to: 29, kind: "strike" },
+  ]);
+  assert.deepEqual(preview.markers, []);
+});
+
+test("a both-formatted span carries both kinds over one body, in either marker order", () => {
+  for (const source of ["*_both_*", "_*both*_"]) {
+    const preview = untouched(source);
+    assert.deepEqual(preview.styled.map((range) => range.kind).sort(), ["bold", "italic"], source);
+    assert.deepEqual(preview.styled.map((range) => [range.from, range.to]), [[2, 6], [2, 6]], source);
+    assert.equal(preview.hidden.length, 4, source);
+  }
+});
+
+test("markers on the line the caret is on stay visible, and the others are replaced", () => {
+  const source = "*one* plain\n*two* plain";
+  const second = caretOn(source, 2);
+  assert.deepEqual(second.hidden, [{ from: 0, to: 1 }, { from: 4, to: 5 }], "the first line's markers hide");
+  assert.deepEqual(second.markers, [{ from: 12, to: 13 }, { from: 16, to: 17 }], "the caret's own line keeps them");
+  assert.deepEqual(caretOn(source, 1).markers, [{ from: 0, to: 1 }, { from: 4, to: 5 }]);
+  // A selection spanning both lines shows every marker it covers.
+  const both = composerPreview(source, { from: 1, to: 2 });
+  assert.deepEqual(both.hidden, []);
+  assert.equal(both.markers.length, 4);
+});
+
+test("fenced blocks, bullets, quotes, ordered items and tables stay literal text", () => {
+  const cell = "*a*";
+  const source = `* a bullet\n> a quote\n1. an item\n\n\`\`\`\n*bold in code*\n\`\`\`\n\n| ${cell} | b |`;
+  const preview = untouched(source);
+  const at = source.indexOf(cell);
+  // Only the table cell's own emphasis is a span: a block's markers are not, nor is anything inside a fence.
+  assert.deepEqual(preview.styled, [{ from: at + 1, to: at + 2, kind: "bold" }]);
+  assert.deepEqual(preview.hidden, [{ from: at, to: at + 1 }, { from: at + 2, to: at + 3 }]);
+});
+
+test("inline code hides its backticks and reads as code; a fence's own run does not", () => {
+  const preview = untouched("run `npm test` now");
+  assert.deepEqual(preview.hidden, [{ from: 4, to: 5 }, { from: 13, to: 14 }]);
+  assert.deepEqual(preview.styled, [{ from: 5, to: 13, kind: "code" }]);
+  assert.deepEqual(untouched("```\n`x`\n```").styled, [], "nothing inside a fence is a span of its own");
+  assert.deepEqual(untouched("``").styled, [], "empty code is no body to format");
+});
+
+test("literal markers and padding stay plain text", () => {
+  for (const source of ["read_text_file", "2 * 3 * 4", "a * b", "a*b*", "a_b_c", "price~tag", "* bullet", ""]) {
+    assert.deepEqual({ ...untouched(source), styled: [] }, { hidden: [], markers: [], styled: [] }, source);
+  }
+});
+
+test("the preview reads exactly the characters a send converts", () => {
+  for (const source of ["*bold*", "_italic_", "*_both_*", "_*both*_", "~strike~", "a *b* c", "`a` *b* `c`", "a * b"]) {
+    const preview = untouched(source);
+    // What the preview leaves visible carries the words a send writes, marker for marker.
+    const visible = [...preview.hidden].reverse()
+      .reduce((text, range) => text.slice(0, range.from) + text.slice(range.to), source);
+    assert.equal(visible.replaceAll(/[*_~`]/gu, ""), slackToMarkdown(source).replaceAll(/[*_~`]/gu, ""), source);
+  }
+});
