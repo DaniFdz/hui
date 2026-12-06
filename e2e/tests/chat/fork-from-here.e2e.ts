@@ -15,12 +15,12 @@ test("Fork from here offers a new worktree or the same checkout, keeps a refusal
   const sourceGroup = (await hui.textOf(header)).split("·")[1]?.trim();
 
   // The fork inherits the model and the reasoning level the session runs on.
-  await screen.getByLabel("Model: HUI SDK Fixture").tap();
-  await screen.getByRole("listbox", "Model").getByRole("option", { name: /Opus fixture/u }).tap();
-  await screen.getByLabel("Thinking: high").tap();
+  await screen.getByTestId("model-picker-trigger").tap();
+  await screen.getByRole("listbox", { name: "Model" }).getByRole("option", { name: /Opus fixture/u }).tap();
+  await screen.getByTestId("model-picker-trigger").tap();
   await screen.getByLabel("Thinking effort").fill("4");
-  await expect(screen.getByLabel("Thinking: max")).toBeVisible();
-  await screen.getByLabel("Thinking: max").tap();
+  await expect(screen.getByTestId("model-picker-trigger")).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Maximum$/u);
+  await screen.getByTestId("model-picker-trigger").tap();
   await screen.getByLabel("Message").fill("Keep this turn");
   await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
@@ -61,16 +61,14 @@ test("Fork from here offers a new worktree or the same checkout, keeps a refusal
 
   await expect(screen.getByRole("heading", { name: "Fork the reply (fork)" })).toBeVisible();
   await expect.poll(async () => (await hui.textOf(screen.getByTestId("chat-header", { visible: true }))).split("·")[1]?.trim()).toBe(sourceGroup);
-  await expect(screen.getByLabel("Model: Opus fixture", { visible: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: max", { visible: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: Opus fixture · Thinking: Maximum$/u, { visible: true })).toBeVisible();
   await expect(screen.getByTestId("transcript", { visible: true }).getByText("Keep this turn")).toBeVisible();
   await expect(screen.getByTestId("transcript", { visible: true }).getByText("Fixture response.")).toBeVisible();
 
   // The source is untouched: its own history, model and level are what they were.
   await hui.open(`/sessions/${source.id}`);
   await expect(header.getByRole("heading", { name: "Fork the reply" })).toBeVisible();
-  await expect(screen.getByLabel("Model: Opus fixture", { visible: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: max", { visible: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: Opus fixture · Thinking: Maximum$/u, { visible: true })).toBeVisible();
   await expect(transcript.getByText("Keep this turn")).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toHaveCount(1);
 

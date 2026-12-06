@@ -49,10 +49,10 @@ twice in one turn: `route: "deep"` (accepted) and `route: "no-such-route"`
    shows two `sessions_spawn` calls: one *Completed* whose input carries
    `route: "deep"` and no model, and one *Failed* whose output reads
    `Unknown route: no-such-route. Configured routes are fast, deep.`
-5. The sidebar nests **Routed worker** under its parent. The child's composer
-   reads **Model: HUI Route Fixture** and **Thinking: high** while the parent
-   reads **Model: HUI SDK Fixture**, so the route resolved to its model and the
-   pinned level, and the spawn never named either.
+5. The sidebar nests **Routed worker** under its parent. The child's header chip
+   reads **Model: HUI Route Fixture · Thinking: High** while the parent reads
+   **Model: HUI SDK Fixture · Thinking: High**, so the route resolved to its
+   model and the pinned level, and the spawn never named either.
 6. The parent's own prompt, read through `GET /__hui/sessions/<id>/tools`,
    carries a route block that opens with *Model routes for `sessions_spawn`* and
    then lists one line per route: `- fast: Cheap and quick: lookups, summaries,

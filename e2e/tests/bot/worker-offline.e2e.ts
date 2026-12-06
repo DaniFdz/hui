@@ -15,7 +15,9 @@ test("a worker bot's chat reads Disconnected from its worker with Reconnect, its
   // The bot runs on the worker, so its chat comes up there.
   await hui.open(`/bots/${bot.id}`);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
-  await expect(header.getByText(name)).toBeVisible();
+  // The header names the machine in the bot's identity; its closed Context popover names it again in the bot's cost, so
+  // what this reads is the text the header paints.
+  await expect(header).toContainText(name);
 
   // The worker goes away from Settings → Workers, as the operator does it.
   await hui.open("/settings/workers");
@@ -45,7 +47,7 @@ test("a worker bot's chat reads Disconnected from its worker with Reconnect, its
   await expect(screen.getByTestId("settings-page").getByText("Connected", { exact: true })).toBeVisible();
   await hui.open(`/bots/${bot.id}`);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
-  await expect(header.getByText(name)).toBeVisible();
+  await expect(header).toContainText(name);
   await roster(screen, hui);
   await expect(screen.getByLabel(new RegExp(`^Sentinel, on ${name}, `, "u"))).toBeVisible();
   await expect(screen.getByLabel(new RegExp(`^Sentinel, on ${name}, unreachable`, "u"))).toBeHidden();

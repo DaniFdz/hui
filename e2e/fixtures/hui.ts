@@ -141,9 +141,11 @@ export type Hui = {
    * the shell fits the physical WebView frame and zeroes page tokens. Use safeDisplay for positive native evidence.
    */
   insets(insets: { top?: number; right?: number; bottom?: number; left?: number }): Promise<void>;
-  /** Measures safe display bounds and control boxes in one coordinate space. Browser insets are synthetic; Android uses real system overlays and its physical WebView frame. */
+  /** Measures safe display bounds and control boxes in one coordinate space. Browser insets are synthetic; Android uses real system overlays and its physical WebView frame. It waits for the page to come to rest first, reading that state itself rather than awaiting an animation's `finished`, which no engine guarantees when a target stops being rendered. */
   safeDisplay(insets?: Insets): Promise<DisplayArea>;
-  wideScreen(width?: number): Promise<void>;
+  /** Lays the page out at this CSS viewport, 1440×900 by default: a width no device has (a 360px phone's header) is
+   * proven here rather than at a target's own size. The phone targets refuse it: they own their viewport. */
+  wideScreen(width?: number, height?: number): Promise<void>;
   paletteChord(): Promise<void>;
   /** A bot's Settings chord: ⇧⌘, on Apple platforms and Ctrl+Shift+, elsewhere. */
   settingsChord(): Promise<void>;
@@ -915,7 +917,41 @@ function huiTest(offline: boolean) {
       safeDisplay: async (insets = {}) => {
         await webSteps.insets(insets);
         await browser().evaluate(async () => {
-          await Promise.all(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished.catch(() => undefined)));
+          // A display read is only its own once nothing is still moving a box into place, and this reads that state frame
+          // by frame instead of awaiting `animation.finished`. `finished` is not a state a page reports: an engine may
+          // keep an animation in `document.getAnimations()` whose target has stopped being rendered, and then it never
+          // settles — WebKit does, which is how a phone chat's first display read hung for the whole action timeout. An
+          // animation that can move no box either is not waited on at all: one that never ends (a spinner, the effort
+          // gauge's boost breathing), one paused, idle or finished, and one whose effect carries no end time.
+          const canMoveBox = (animation: Animation) => {
+            const state: string = animation.playState;
+            if (state !== "running" && state !== "pending") return false;
+            return Number.isFinite(animation.effect?.getComputedTiming().endTime);
+          };
+          // Two consecutive frames with nothing moving: a transition that starts on a later frame (a render answering
+          // the same style change) appears with no time behind it and resets the count, so a page that is still settling
+          // never reads as quiet.
+          await new Promise<void>((settled) => {
+            let times = new Map<Animation, number | null>();
+            let quiet = 0;
+            const frame = () => {
+              const next = new Map<Animation, number | null>();
+              let moved = 0;
+              for (const animation of document.getAnimations()) {
+                const current = animation.currentTime;
+                const at = typeof current === "number" ? current : null;
+                next.set(animation, at);
+                if (!canMoveBox(animation)) continue;
+                const before = times.get(animation);
+                if (before === undefined || before !== at) moved += 1;
+              }
+              quiet = moved === 0 ? quiet + 1 : 0;
+              times = next;
+              if (quiet >= 2) settled();
+              else requestAnimationFrame(frame);
+            };
+            requestAnimationFrame(frame);
+          });
           return null;
         });
         const size = await browser().evaluate(() => ({ width: innerWidth, height: innerHeight }));
@@ -946,7 +982,7 @@ function huiTest(offline: boolean) {
           return matched;
         }, box);
       },
-      wideScreen: (width = 1440) => browser().setViewport({ width, height: 900 }),
+      wideScreen: (width = 1440, height = 900) => browser().setViewport({ width, height }),
       paletteChord: () => chord((apple) => apple ? "Meta+K" : "Control+K"),
       settingsChord: () => chord((apple) => apple ? "Meta+Shift+Comma" : "Control+Shift+Comma"),
       workChord: (code) => chord((apple) => [apple ? "Meta" : "Control", "Alt", "Shift", code].join("+")),

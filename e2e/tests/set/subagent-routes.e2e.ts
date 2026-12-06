@@ -185,8 +185,7 @@ test("a routed spawn uses its model and thinking; invalid routes create no child
   };
 
   await hui.open(`/sessions/${session.id}`);
-  await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true, visible: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: high", { exact: true, visible: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: High$/u, { visible: true })).toBeVisible();
   await expect(sessions).toHaveCount(1);
   await send({ task: "E2E_SUBAGENT_CHILD unknown", label: "Unknown worker", route: "no-such-route" });
   await expect(transcript.getByText(/^tool answered:.*Unknown route: no-such-route\. Configured routes are fast, deep\./su)).toBeVisible();
@@ -203,14 +202,12 @@ test("a routed spawn uses its model and thinking; invalid routes create no child
   const child = screen.getByRole("link", { name: /^Routed worker, status idle,/u });
   await expect(child).toBeVisible();
   await expect(sessions).toHaveCount(2);
-  await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: High$/u)).toBeVisible();
   await child.tap();
-  await expect(screen.getByLabel("Model: HUI Route Fixture", { exact: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: low", { exact: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI Route Fixture · Thinking: Low$/u)).toBeVisible();
   await expect(transcript.getByText("Subagent child result: the fixture contract is working.", { exact: true, visible: true })).toBeVisible();
   await screen.getByRole("link", { name: /^Route parent, status idle,/u }).tap();
-  await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: high", { exact: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: High$/u)).toBeVisible();
 });
 
 test("a route without a model runs its child on the caller's model and thinking", { tags: ["SET-079"] }, async ({ screen, hui }) => {
@@ -222,8 +219,7 @@ test("a route without a model runs its child on the caller's model and thinking"
   const session = await hui.createSession({ title: "Inherit parent" });
   const sessions = screen.getByLabel(/, tool durable, stage investigation/u);
   await hui.open(`/sessions/${session.id}`);
-  await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true, visible: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: high", { exact: true, visible: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: High$/u, { visible: true })).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   await screen.getByLabel("Message").fill(`E2E_CALL:${Buffer.from(JSON.stringify({ name: "sessions_spawn", input: {
     task: "E2E_SUBAGENT_CHILD inherited", label: "Inherited worker", route: "inherit",
@@ -232,6 +228,5 @@ test("a route without a model runs its child on the caller's model and thinking"
   await screen.getByRole("button", "Expand subagents of Inherit parent").tap();
   await expect(sessions).toHaveCount(2);
   await screen.getByRole("link", { name: /^Inherited worker, status idle,/u }).tap();
-  await expect(screen.getByLabel("Model: HUI SDK Fixture", { exact: true, visible: true })).toBeVisible();
-  await expect(screen.getByLabel("Thinking: high", { exact: true, visible: true })).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: High$/u, { visible: true })).toBeVisible();
 });

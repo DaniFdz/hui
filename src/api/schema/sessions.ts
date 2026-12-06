@@ -77,6 +77,6 @@ export type SubagentStatus = ("starting") | ("running") | ("completed") | ("fail
 
 export type ThinkingLevel = ("off") | ("minimal") | ("low") | ("medium") | ("high") | ("xhigh") | ("max") | ("ultra");
 
-export type TranscriptMetrics = { "timestamp"?: number; "completedAt"?: number; "durationMs"?: number; "inputTokens"?: number; "outputTokens"?: number; "cacheReadTokens"?: number; "cacheWriteTokens"?: number; "costUsd"?: number; };
+export type TranscriptMetrics = { "timestamp"?: number; "completedAt"?: number; "durationMs"?: number; "inputTokens"?: number; "outputTokens"?: number; "cacheReadTokens"?: number; "cacheWriteTokens"?: number; "costUsd"?: number; "ttftMs"?: number; "tokensPerSecond"?: number; };
 
 export type WorktreeProgress = { "phase": ("naming") | ("preparing") | ("checkout") | ("filtering") | ("finalizing"); "percent"?: number; "completed"?: number; "total"?: number; };

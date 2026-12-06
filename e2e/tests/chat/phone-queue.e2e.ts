@@ -39,7 +39,15 @@ test("the queue, Message field, composer controls and Stop stay on a 390 px scre
   inside((await queue.boundingBox())!);
   inside((await message.boundingBox())!);
   inside((await screen.getByRole("button", "Stop").boundingBox())!);
-  for (const control of [screen.getByLabel("Add attachment").first(), screen.getByLabel(/^Model: /u), screen.getByLabel(/^Thinking: /u)]) {
+  // The composer holds the attachment control, the microphone and its one primary action; the model, its reasoning and
+  // the context ring are the header's, and they stay on the screen too.
+  for (const control of [
+    screen.getByLabel("Add attachment").first(),
+    screen.getByLabel("Dictate"),
+    screen.getByTestId("composer-primary-action"),
+    screen.getByTestId("chat-model-chip"),
+    screen.getByTestId("chat-context-chip"),
+  ]) {
     await expect(control).toBeVisible();
     inside((await control.boundingBox())!);
   }

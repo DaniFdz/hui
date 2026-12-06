@@ -35,7 +35,7 @@ const cases: UseCase[] = [
   {
     id: "SESS-004",
     title: "Choose the model and thinking level for a new session",
-    behaviour: "New Session's model picker (with Search models) and effort picker (Thinking effort, plus Speed when the model offers Fast) set what the session starts on. The session runs on the chosen model, including a model ID that contains slashes after its provider.",
+    behaviour: "New Session's one model chip (\"Model: <name> · Thinking: <level>\") opens its model picker (with Search models) and, in the same popover, the reasoning controls: Thinking effort, Speed when the model offers Fast and Autonomy, whose choice is offered there and not carried into the next New Session. Together they set what the session starts on, and the session's own header chip reads the same. The session runs on the chosen model, including a model ID that contains slashes after its provider.",
     spec: ["docs/api.md#post-__huisessions", "docs/api.md#model-catalog-selection"],
     surfaces: ["page:new-session", "route:POST /__hui/sessions"],
     journeys: ["session-launch"],
@@ -541,7 +541,7 @@ const cases: UseCase[] = [
   {
     id: "SESS-056",
     title: "Keep pane controls reachable with a long title",
-    behaviour: "A long session title and its metadata each shorten to one line with the full title in the heading's tooltip, and Open parent and Continue become labeled icons when the header is narrow. At the 320px pane minimum and on a phone, the surviving header controls, Continue and Close session pane, stay inside the header and reachable by Tab.",
+    behaviour: "A long session title and its metadata each shorten to one line with the full title in the heading's tooltip, and Open parent and Continue become labeled icons when the header is narrow. At the 320px pane minimum and on a phone, the surviving header controls — the model chip, the context ring, Continue and Close session pane, or Open parent instead where the pane is a subagent's — stay inside the header and reachable by Tab in the header's own order. A bot's chat is the same header with its own controls: at 360px it still writes the bot's name wide enough to read while the model chip, the context ring, its panel and its menu stay inside one row under 70px and work where they sit.",
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     journeys: ["session-header-overflow"],

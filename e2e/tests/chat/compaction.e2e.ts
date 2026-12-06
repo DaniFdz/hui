@@ -76,10 +76,17 @@ test("The context ring opens Context usage with occupancy over the estimate of w
   await emptyRing.tap();
   await expect(usage).toBeHidden();
 
-  const session = await startSession(screen, hui, "Check context usage", ["A short turn"]);
+  // E2E_SLOW_TTFT keeps the fixture's first token in a partial of its own, which is the request HUI measures a first-token
+  // wait from: the popover then reads every row the measurement has, not only the ones a whole-handed answer fills.
+  const session = await startSession(screen, hui, "Check context usage", ["A short turn E2E_SLOW_TTFT"]);
 
   await ring.tap();
   await expect(usage).toHaveText(/Context window\s*\S+ \/ \S+ · \d+%.*System prompt\s+\S+\s+\d+%.*Tool definitions\s+\d[\d,]* tools\s+\S+\s+\d+%.*Conversation\s+\d+ messages\s+\S+\s+\d+%.*Category breakdown is estimated.*Session total\s*All model calls\s*\S+ tokens · \$\d+\.\d\d\s*Checked\s*.+?\s*Compact now/isu);
+  // The same popover carries the latest request HUI measured itself: its decode speed and its wait to the first token,
+  // then the prompt rate, cache split and call detail behind them.
+  await expect(usage).toContainText(/Last model request\s*Speed\s*\d+(?:\.\d)? tok\/s\s*TTFT\s*(?:\d+\.\d+|\d+) s/iu);
+  await expect(usage).toContainText(/Prefill\s*\S+ tok\/s prompt \(est\.\)/iu);
+  await expect(usage).toContainText(/Duration\s*\S+ s\s*Status\s*OK/iu);
   await expect(compactNow).toBeEnabled();
   await compactNow.tap();
   await expect(chat(screen).compacted).toBeVisible();

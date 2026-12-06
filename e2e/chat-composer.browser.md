@@ -89,22 +89,35 @@ line leaving the block.
    checking the same focus/cleanup behavior.
 7. Send `E2E_TOOL_FAILURE`; assert the `read` card is visibly failed and keeps
    its error output.
-8. Change **Thinking level**, reload the direct session URL, and assert the
-   choice persisted. Resize to 390×844 and 844×390; assert document, main,
-   header and composer have no horizontal overflow and every composer control
-   remains inside the viewport.
+8. Open the header's model chip (**Model: <name> · Thinking: <level>**), move the
+   **Thinking effort** slider in the same popover, and assert the chip names the
+   new level without closing the popover. Reload the direct session URL and
+   assert the choice persisted. Resize to 390×844 and 844×390; assert document,
+   main, header and composer have no horizontal overflow, that the header stays
+   one row under 70px, that each header popover opens inside the viewport under
+   its own trigger, and that the composer's three controls (the attachment
+   picker, the microphone and the one primary action) remain inside the
+   viewport. With the draft empty that primary action is the conversation's
+   call; typing words turns it into **Send message** and clearing them gives the
+   call back.
 
 ## Stable selectors
 
-- labels: `Project directory`, `Message`, `Attach images or files`, `Model`
-- buttons: `Start session`, `Send`, `Stop`, `Copy response`, `Steer`, `Follow up`
+- labels: `Project directory`, `Message`, `Attach images or files`, `Search models`,
+  `Thinking effort`, `Context window: …`
+- the header's chip: `Model: <name> · Thinking: <level>`, opening the models list
+  (the `Model` listbox, and `Providers` with `Back to providers` when the
+  catalog has more than one) and the `Reasoning` controls in the same popover
+- buttons: `Start session`, `Send message`, `Stop`, `Start a live call`,
+  `Copy response`, `Steer`, `Follow up`
 - the composer's callout: the `Note` aside and its title
 - the selection toolbar: role `toolbar` named `Format selection`, with `Bold`, `Italic`,
   `Strikethrough`, `Inline code`, `Quote`, `Note`, `Bullet list`, `Code block`, `Text`,
   `Cut`, `Copy` and `Paste`
 - attachment removal: `Remove <filename>`
 - tool cards: accessible name `Tool <name>: running|succeeded|failed`
-- thinking: accessible name `Thinking`
+- the composer's one primary action: `data-testid="composer-primary-action"`, whose
+  `data-state` reads `live`, `send`, `stop` or `idle`
 - question: dialog name `HUI E2E question`
 - failures: `role=alert`; copy/connection/queue feedback: `role=status`
 

@@ -1,4 +1,4 @@
-/** A bot's chat lists and runs /clear and offers Rewind to here on the operator's messages, while it never offers /compact, Compact now or a fork; its model and thinking level still change (BOT-012). */
+/** A bot's chat lists and runs /clear and offers Rewind to here on the operator's messages, while it never offers /compact, Compact now or a fork; its model, thinking level and speed still change from the header's chip (BOT-012). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -30,11 +30,14 @@ test("a bot's chat lists and runs /clear and offers Rewind to here, while it nev
   await expect(screen.getByText("Bot cost")).toBeVisible();
   await expect(screen.getByText("Compact now")).toHaveCount(0);
 
-  await screen.getByLabel(/^Model: /u).tap();
-  await screen.getByLabel("Search models").fill("opus");
-  await screen.getByLabel("Model", { exact: true }).getByText("Opus fixture").tap();
-  await expect(screen.getByLabel("Model: Opus fixture")).toBeVisible();
-  await screen.getByLabel(/^Thinking: /u).tap();
-  await screen.getByLabel("Thinking effort").fill("0");
-  await expect(screen.getByLabel("Thinking: low")).toBeVisible();
+  // A bot's chat keeps the same model chip: the model, its reasoning and its speed still change from there.
+  const picker = screen.getByTestId("model-picker-trigger");
+  await picker.tap();
+  const popover = screen.getByTestId("model-picker-popover");
+  await popover.getByLabel("Search models").fill("opus");
+  await popover.getByRole("listbox", { name: "Model" }).getByRole("option", { name: /Opus fixture/u }).tap();
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High$/u);
+  await picker.tap();
+  await popover.getByLabel("Thinking effort").fill("0");
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Low$/u);
 });

@@ -1,11 +1,16 @@
 /**
- * A live call from a normal conversation's composer (CALL-033): beside the dictation microphone, the primary round
- * button starts a live call with the conversation — not with a bot — and the call it places is the one a bot's chat
- * already draws: the same full view, the same minimized strip, the same controls and the same sentence when it fails.
+ * A live call from a normal conversation's composer (CALL-033): the composer's one primary slot starts a live call with
+ * the conversation while the draft is empty — not with a bot — and the call it places is the one a bot's chat already
+ * draws: the same full view, the same minimized strip, the same controls and the same sentence when it fails. Words
+ * typed into the draft take that slot as Send and give it back when they are gone.
  *
  * The gateway's start is held, so the call keeps the surface it has before it connects; the browser engine carries no
  * audio and no GPT-Live session, so what this cannot prove is a real conversation. `src/hui-app.test.ts` proves what a
- * send does while a call hears it, and CALL-033's entry keeps the phone on the backlog for the microphone's reason.
+ * send does while a call hears it. Placing the call needs the microphone `hui.allowMedia()` grants, which both headless
+ * phone targets refuse (they have no capture device to grant), so CALL-033's entry excludes the phone from this proof
+ * for the microphone's reason, as dictation's does, and the phone's own composer row is SHELL-047's test. The action
+ * row's colours are read at the desktop's width and at a phone's, since the phone footer's narrower cascade is where
+ * the fills lost their ink.
  */
 import assert from "node:assert/strict";
 import { expect } from "e2e";
@@ -37,17 +42,77 @@ test("A normal conversation's composer places the live call, draws the same view
   await expect(screen.getByTestId("chat-header")).toBeVisible();
   await expect(screen.getByRole("combobox", { name: "Message" })).toBeVisible();
 
-  // Both controls sit in the composer's action row: the microphone, and the conversation's call as the primary one.
+  // The call is the composer's primary action: the action row holds the attachment control, the microphone and one
+  // primary slot, and an empty draft leaves that slot to the conversation's call.
   const dictate = screen.getByTestId("dictate-button");
   await expect(dictate).toBeVisible();
+  const slot = screen.getByTestId("composer-primary-action");
+  await expect(slot).toHaveAttribute("data-state", "live");
   const live = screen.getByTestId("live-voice-button");
   await expect(live).toBeVisible();
   await expect(live).toHaveAttribute("aria-label", "Start a live call");
-  // Its own pair, not the composer chrome's: --bg on --text, the page's strongest. The composer's base rule paints an
-  // input button's icon at a 65% secondary mix, which on this fill measured about 2:1; the ratio is what must hold.
-  const iconColor = await hui.styleOf('[data-testid="live-voice-button"]', "color");
-  const fillColor = await hui.styleOf('[data-testid="live-voice-button"]', "background-color");
-  assert.ok(contrast(iconColor, fillColor) >= 4.5, `the conversation control's icon on its fill reads ${contrast(iconColor, fillColor)}:1 (${iconColor} on ${fillColor})`);
+  // A control waiting on the session's own boot is drawn but not yet operable, and a disabled button wears the muted
+  // pair below instead of the primary one: the pair to measure is the one the operator presses.
+  await expect(live).toBeEnabled();
+
+  // Every glyph on the action row keeps its ink in both colour modes and at the widths the row is drawn at, measured from
+  // the page rather than from a stylesheet. The row's quiet tier paints one muted colour over the icons it holds, and on
+  // a phone it outranked both fills that state their own ink: Send's arrow fell to 1.05:1 on --primary and the waveform to
+  // 2.01:1 on --text, in every palette and both modes. The two primary pairs hold 4.5:1, and each fill holds 3:1 against
+  // the surface it sits on, so the button reads as a control and not just as a glyph.
+  const message = screen.getByRole("combobox", { name: "Message" });
+  const started = await hui.appearance();
+  const surface = () => hui.styleOf(".agent-chat__input", "background-color");
+  // A reloaded chat reboots the row's controls, and each control fades from its locked paint to its resting one: a pair
+  // sampled mid-fade is neither. Each reading waits for the paint the operator is left with, then asserts that same paint
+  // once more with both colours in the message, so a failure names what was actually drawn.
+  const inkOf = (button: string) => hui.styleOf(`${button} svg`, "color");
+  const fillOf = (button: string) => hui.styleOf(button, "background-color");
+  const pair = async (button: string, label: string) => {
+    await expect.poll(async () => contrast(await inkOf(button), await fillOf(button)))
+      .toBeGreaterThanOrEqual(4.5);
+    await expect.poll(async () => contrast(await fillOf(button), await surface()))
+      .toBeGreaterThanOrEqual(3);
+    const [ink, fill, behind, mode] = [await inkOf(button), await fillOf(button), await surface(), await hui.appearance()];
+    assert.ok(contrast(ink, fill) >= 4.5, `${label} ${mode}: its glyph on its fill reads ${contrast(ink, fill)}:1 (${ink} on ${fill})`);
+    assert.ok(contrast(fill, behind) >= 3, `${label} ${mode}: its fill on the composer reads ${contrast(fill, behind)}:1 (${fill} on ${behind})`);
+  };
+  const quiet = async (control: string, label: string) => {
+    await expect.poll(async () => contrast(await inkOf(control), await surface())).toBeGreaterThanOrEqual(4.5);
+    const [ink, behind, mode] = [await inkOf(control), await surface(), await hui.appearance()];
+    assert.ok(contrast(ink, behind) >= 4.5, `${label} ${mode}: its glyph on the composer reads ${contrast(ink, behind)}:1 (${ink} on ${behind})`);
+  };
+
+  for (const mode of ["light", "dark"] as const) {
+    await hui.saveAppearance({ themeMode: mode });
+    await hui.reload();
+    await expect.poll(() => hui.appearance()).toBe(mode);
+    // A reloaded chat boots its controls locked: the pair to measure is the one the operator presses, so the row settles
+    // into an idle session before any of it is read.
+    await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+    await expect(slot).toHaveAttribute("data-state", "live");
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      await hui.wideScreen(width, height);
+      await expect(live).toBeVisible();
+      await expect(live).toBeEnabled();
+      await pair('[data-testid="live-voice-button"]', `the call at ${width}px`);
+      await quiet('[data-testid="dictate-button"]', `the microphone at ${width}px`);
+      await quiet(".agent-chat__input-btn--attach", `the attachment control at ${width}px`);
+      // Words take the same slot as Send, whose arrow is the row's other inked glyph.
+      await message.fill("A turn to keep");
+      await expect(slot).toHaveAttribute("data-state", "send");
+      await pair(".chat-send-btn--send", `Send at ${width}px`);
+      await message.fill("");
+      await expect(slot).toHaveAttribute("data-state", "live");
+    }
+  }
+  await hui.saveAppearance({ themeMode: started });
+  await hui.reload();
+  await expect.poll(() => hui.appearance()).toBe(started);
+  await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+  await hui.wideScreen();
+  await expect(live).toBeVisible();
+  await expect(slot).toHaveAttribute("data-state", "live");
 
   const start = await hui.intercept("POST", /\/__hui\/sessions\/[^/]+\/live$/u);
   await live.tap();
@@ -74,9 +139,15 @@ test("A normal conversation's composer places the live call, draws the same view
   await expect(strip.getByText("Fix the parser")).toBeVisible();
   await expect(strip.getByText("Connecting…")).toBeVisible();
   await expect(strip.getByText("Talk whenever you like; you can interrupt.")).toBeVisible();
-  // The chat under it stays usable, and the composer still offers the call it can return to.
-  await screen.getByRole("combobox", { name: "Message" }).fill("A note while the call is placed");
-  await expect(screen.getByRole("combobox", { name: "Message" })).toHaveValue("A note while the call is placed");
+  // The chat under it stays usable, and the composer still offers the call it can return to — until there are words to
+  // send, which take the one primary slot; clearing them gives it back.
+  await message.fill("A note while the call is placed");
+  await expect(message).toHaveValue("A note while the call is placed");
+  await expect(slot).toHaveAttribute("data-state", "send");
+  await expect(screen.getByRole("button", "Send message")).toBeVisible();
+  await expect(live).toBeHidden();
+  await message.fill("");
+  await expect(slot).toHaveAttribute("data-state", "live");
   await expect(screen.getByTestId("live-voice-button")).toHaveAttribute("aria-label", "Return to the live call");
 
   // Back in the full view, the held start is refused: no ChatGPT login, and the strip's own sentence says so.

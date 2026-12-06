@@ -286,6 +286,127 @@
 .chat-attachments-preview { list-style: none; }
 .chat-tool-msg-summary__icon svg { width: 16px; height: 16px; }
 .chat-controls__model-option[hidden] { display: none; }
+/* The model picker's own two-step popover (views/home.ts): the providers, then one provider's models, with the reasoning
+   controls below a rule in the same box. A search replaces the steps with every provider's matches, so a power user
+   still reaches any model in one click. The popover is a flex column with one scoring box: the browse area scrolls, the
+   reasoning controls keep their room, and `--auto-size-available-height` (positionNativePicker) caps the whole box to
+   the side of the trigger it opens on. */
+.chat-pane__model-menu {
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(460px, var(--auto-size-available-height, calc(100vh - 96px)));
+}
+.chat-pane__model-browse { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.chat-pane__model-browse .chat-controls__model-options { overflow: visible; }
+.chat-pane__model-step { display: block; }
+/* Two author rules beat the attribute's own UA style, so each pane says what hidden means for it. */
+.chat-pane__model-step[hidden], .chat-pane__model-head[hidden], .chat-pane__model-empty[hidden] { display: none; }
+.chat-pane__model-section { padding: 6px 16px 4px; }
+/* The pinned row keeps its provider mark invisible so grouped rows line up under a heading; here the row is the model
+   itself, and in a search the provider it belongs to is the one thing the row has to say. */
+.chat-pane__model-menu .chat-controls__model-option-provider { visibility: visible; }
+.chat-pane__model-menu .chat-controls__model-option-meta { display: none; }
+.chat-pane__model-menu[data-model-step="search"] .chat-controls__model-option-meta { display: inline-flex; }
+.chat-pane__model-menu[data-model-step="search"] .chat-controls__model-option-meta::before { margin-inline-end: 5px; color: var(--muted); content: "·"; }
+.chat-pane__model-provider-count { margin-inline-start: 6px; flex: none; color: var(--muted); font-size: 10px; font-weight: 450; }
+.chat-pane__model-chevron { display: inline-flex; width: 14px; height: 14px; color: var(--muted); }
+.chat-pane__model-chevron svg { width: 100%; height: 100%; }
+/* The models pane's head: the way back to the providers, then whose models these are. It keeps the row's own stem so a
+   reader sees one list that changed depth rather than two panels. */
+.chat-pane__model-head { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 12px 2px 8px; }
+.chat-pane__model-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.chat-pane__model-back:hover, .chat-pane__model-back:focus-visible { background: var(--bg-hover); color: var(--text-strong); outline: none; }
+.chat-pane__model-back svg { width: 13px; height: 13px; }
+.chat-pane__model-head-label { min-width: 0; overflow: hidden; color: var(--text); font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.chat-pane__model-empty { margin: 0; padding: 18px 14px 22px; color: var(--muted); font-size: 12px; text-align: center; }
+/* The reasoning controls in the same box: the panel keeps its own anatomy and loses only the tint it wore inside the
+   composer's effort menu, where it sat on the menu's own surface. */
+.chat-pane__model-reasoning { flex: 0 0 auto; }
+.chat-pane__model-reasoning .chat-controls__reasoning-panel { border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: transparent; }
+/* The chat header's model chip and context ring. Both left the composer's bottom bar, so the header is where a
+   conversation now says which model and reasoning it runs on, and what its context holds. They lead the actions group:
+   the chip names the model, the ring its occupancy, then the run's own status. */
+.chat-pane__model-chip { display: flex; flex: 0 1 auto; min-width: 0; max-width: 260px; }
+.chat-pane__model-chip .chat-controls__model-picker { flex: 0 1 auto; min-width: 0; }
+.chat-pane__model-chip .chat-controls__model-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  max-width: 100%;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1;
+}
+.chat-pane__model-chip .chat-controls__model-trigger:hover, .chat-pane__model-chip .chat-controls__model-picker[open] > .chat-controls__model-trigger { border-color: var(--border-strong); background: var(--elevated); }
+.chat-pane__model-chip .chat-controls__model-trigger:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* The model's name is what gives way: the mark, the gauge and the level keep their boxes. */
+.chat-pane__model-chip .chat-controls__inline-select-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-pane__model-chip .chat-controls__trigger-provider-icon { --chat-composer-chip-icon: 14px; }
+/* The header's chip opens downward, so its chevron turns the other way from the composer's. */
+.chat-pane__model-chip .chat-controls__inline-select-chevron { transform: none; }
+.chat-pane__model-chip .chat-controls__inline-select[open] > .chat-controls__inline-select-trigger .chat-controls__inline-select-chevron { transform: rotate(180deg); }
+.chat-pane__model-effort { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--muted); font-size: 11.5px; }
+.chat-pane__model-effort .chat-controls__effort-gauge { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: 0 0 14px; }
+.chat-pane__model-effort .chat-controls__effort-gauge svg { width: 100%; height: 100%; }
+.chat-pane__model-effort .chat-controls__effort-gauge[data-effort-boost="max"], .chat-pane__model-effort .chat-controls__effort-gauge[data-effort-boost="ultra"] { color: var(--accent); }
+.chat-pane__model-effort-word { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-pane__context-chip { display: flex; flex: none; align-items: center; }
+.chat-pane__context-chip .context-ring { width: 28px; height: 28px; border-radius: var(--radius-full); }
+.chat-pane__context-chip .context-ring:hover, .chat-pane__context-chip .context-usage details[open] .context-ring { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.chat-pane__context-chip .context-ring:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.chat-pane__context-chip .context-ring__dial { width: 16px; height: 16px; }
+/* The header's context popover lands under its ring and inside the viewport: `positionNativePicker` pins its `left`
+   and `top` and writes the room it found as an inline `max-width`, so this only names the reading width a wide screen
+   gets — that cap narrows it on a phone, and the box scrolls itself so Compact now stays reachable. */
+.chat-pane__context-popover {
+  width: 320px;
+  max-height: min(70dvh, var(--auto-size-available-height, calc(100dvh - 96px)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.chat-pane__context-popover .context-usage__bar { margin-bottom: 10px; }
+/* A header short of room keeps the model's name and drops the level word, which the same popover still says one tap away.
+   Under 560px the chip takes a share of the header rather than its own content, because the cluster beside it is sized by
+   what it holds: a phone's header then writes both names, each ellipsizing to its own floor, and the row never wraps, so
+   it stays one line under 70px at 360px. */
+@container session-header (max-width: 720px) {
+  .chat-pane__model-effort-word { display: none; }
+}
+@container session-header (max-width: 560px) {
+  .chat-pane__model-chip { min-width: 0; max-width: 20cqi; }
+  .chat-pane__model-chip .chat-controls__model-trigger { gap: 5px; padding: 0 7px; }
+}
+@container session-header (max-width: 420px) {
+  /* A phone's header has no room for two names: the chip becomes its marks — the provider the model comes from, the
+     reasoning level and the chevron — while its accessible name and the popover one tap away still say both. That is
+     what keeps the header's leading group, a bot's chat above all, its room for the name it exists to write. */
+  .chat-pane__model-chip .chat-controls__inline-select-label { display: none; }
+}
+@media (max-width: 560px) {
+  /* The phone's own header: the ring keeps a finger's target beside the chip's 28px box. */
+  .chat-pane__context-chip .context-ring { width: 30px; height: 30px; }
+}
 /* HUI retains the user's runtime title and connection state in the header. */
 :is(.content--chat, .hui-session-multiplex__cell, .hui-embedded-session) > .transcript__head { flex: 0 0 auto; min-height: 48px; padding: 0 6px 0 12px; border-bottom: 0; background: var(--bg); user-select: none; }
 .chat-pane__header-leading { flex: 1 1 auto; min-width: 0; }
@@ -2529,6 +2650,38 @@ own toggle still closes it. */
   .agent-chat__input--mobile-toolbar { --chat-composer-min-height: 90px; }
   .agent-chat__input--mobile-toolbar .agent-chat__composer-footer { padding-block: 0; }
   .agent-chat__composer-combobox > :is(textarea, input) { padding-top: 7px; padding-bottom: 7px; }
+}
+
+/* The composer's primary fill holds its glyph the way a button holds its label: one ink pair, stated by the button
+ * (`color: var(--primary-foreground)` on the fill). The reference draws that glyph at 2 units on a 24-unit grid, which a
+ * 21px box renders as a 1.75px stroke — the colour clears AA in both modes (5.17:1 on light `--primary`, 4.75:1 on dark)
+ * while the arrow itself reads as a pale sketch of one at 1x. 2.5 units gives every stroke a solid core. */
+.agent-chat__input .chat-send-btn--send > svg { stroke-width: 2.5px; }
+
+/* An unavailable Send keeps the muted wash that says "not yet", and its arrow keeps enough ink to be read on it: the
+ * reference's tertiary step measured 2.62:1 on that wash in the light theme (3.65:1 in the dark one), a glyph to hunt
+ * for. The quiet tier the microphone and the plus already wear is the same reserved ink, so the row keeps one ramp. */
+.agent-chat__input .chat-send-btn:disabled { color: var(--chat-composer-secondary); }
+
+/* The phone's footer paints one glyph tier (`--muted`) over every icon it holds (`openclaw-reference/chat/
+ * composer-surface.css`), and that tier outranks the two fills which state their own ink: Send's arrow read 1.05:1 on
+ * `--primary` at 390px, and Stop's square lost the `--danger` that says "interrupt". Both pairs are restated here for the
+ * narrower cascade; an unavailable Send keeps the muted tier, because its fill is then a step of the surface, not the
+ * accent. */
+@media (max-width: 560px) {
+  .agent-chat__input--mobile-toolbar
+    .agent-chat__composer-footer
+    .chat-send-btn--send:not(:disabled)
+    > svg {
+    color: var(--primary-foreground);
+  }
+
+  .agent-chat__input--mobile-toolbar
+    .agent-chat__composer-footer
+    .chat-send-btn--stop
+    > svg {
+    color: var(--danger);
+  }
 }
 
 /* The phone's keyboard ends the page: nothing sits below it, so the home-indicator gap (and the composer's own

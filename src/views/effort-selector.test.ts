@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { effortState, renderEffortSelector, shownThinking } from "./effort-selector.ts";
+import { effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, renderEffortSelector, shownThinking } from "./effort-selector.ts";
 
 const source = readFileSync(new URL("./effort-selector.ts", import.meta.url), "utf8");
 const styles = readFileSync(new URL("../styles/openclaw-chat.css", import.meta.url), "utf8");
@@ -138,4 +138,62 @@ test("the unset level is announced as the state the header shows, never as the s
   // A panel with no unset state announces its levels only.
   assert.equal(valueText("high", levels)(0), "Off");
   assert.equal(valueText("high", levels)(3), "High");
+});
+
+/** The markup a render function draws, with its bound values written out. */
+function markup(value: unknown): string {
+  if (Array.isArray(value)) return value.map(markup).join("");
+  if (!value || typeof value !== "object") return ["string", "number", "boolean"].includes(typeof value) ? String(value) : "";
+  const template = value as { strings?: readonly string[]; values?: unknown[] };
+  if (!template.strings || !template.values) return "";
+  return template.strings.map((part, index) => part + markup(template.values?.[index])).join("");
+}
+
+test("the panel body is placement-free, so the model picker and Settings draw the same controls", () => {
+  const body = markup(renderEffortPanelBody({
+    label: "Thinking",
+    level: "high",
+    levels: ["off", "low", "medium", "high"],
+    disabled: false,
+    fast: { on: true, onSelect: () => {} },
+    autonomy: { on: false, onSelect: () => {} },
+    onSelect: () => {},
+  })).replace(/\s+/gu, " ");
+  assert.doesNotMatch(body, /<details|<summary/u, "the body brings no trigger and no popover of its own");
+  assert.match(body, /class="chat-controls__reasoning-panel"/u);
+  assert.match(body, /<span class="chat-controls__effort-heading">Effort<\/span> <span class="chat-controls__effort-value" aria-hidden="true" \.textContent=High>/u);
+  assert.match(body, /label="Thinking effort"/u);
+  assert.match(body, /role="radiogroup" aria-label="Speed"/u);
+  assert.match(body, /role="radiogroup" aria-label="Autonomy"/u);
+  // The same body, unaltered, is what the standalone trigger holds.
+  const standalone = markup(renderEffortSelector({
+    label: "Thinking", level: "high", levels: ["off", "low", "medium", "high"], disabled: false,
+    fast: { on: true, onSelect: () => {} }, autonomy: { on: false, onSelect: () => {} }, onSelect: () => {}, onToggle: () => {},
+  })).replace(/\s+/gu, " ");
+  assert.ok(standalone.includes(body.trim()), "the trigger's panel is the body, not a second copy of it");
+  assert.match(standalone, /^<details class=chat-controls__inline-select chat-controls__effort-picker /u);
+});
+
+test("the panel leaves out Effort, Speed or Autonomy where the model or the session does not carry them", () => {
+  const one = markup(renderEffortPanelBody({ label: "Thinking", level: "high", levels: ["high"], disabled: false, onSelect: () => {} }));
+  assert.doesNotMatch(one, /chat-controls__reasoning-panel/u, "one level is nothing to slide");
+  assert.doesNotMatch(one, /Speed|Autonomy/u);
+});
+
+test("the gauge reads a level at a glance and carries the bolt only in fast mode", () => {
+  const slow = markup(renderEffortGauge(effortState("high", ["off", "low", "high"]), false)).replace(/\s+/gu, " ");
+  assert.match(slow, /class="chat-controls__effort-gauge [^"]*" style=--effort-fill: 1 data-effort-boost=max aria-hidden="true"/u);
+  assert.match(slow, /stroke-dashoffset=0/u, "the arc fills to the level");
+  assert.doesNotMatch(slow, /chat-controls__effort-fast-badge/u);
+  const fast = markup(renderEffortGauge(effortState("high", ["off", "low", "high"]), true)).replace(/\s+/gu, " ");
+  assert.match(fast, /chat-controls__effort-fast-badge/u);
+  // Ultra is its own mark: the orbit joins the dial.
+  assert.match(markup(renderEffortGauge(effortState("ultra", ["off", "high", "ultra"]), false)), /chat-controls__effort-gauge-orbit/u);
+});
+
+test("a level reads as its own word, and an unset one as the caller's name for it", () => {
+  assert.equal(effortLevelLabel("high", ["off", "low", "high"]), "High");
+  assert.equal(effortLevelLabel("max", ["off", "low", "high"]), "High", "a level the model lacks reads what PI sends instead");
+  assert.equal(effortLevelLabel("", ["off", "low", "high"], { label: "PI default" }), "PI default");
+  assert.equal(effortLevelLabel("", ["off", "low", "high"]), "Off", "without an unset state the first stop is its own word");
 });

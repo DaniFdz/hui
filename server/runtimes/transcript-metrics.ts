@@ -1,5 +1,5 @@
-/** Optional transcript measurements, never inferred from neighbouring messages: sanitizing them, and what each
- * runtime's own events carry. */
+/** Optional transcript measurements, never inferred from neighbouring messages: sanitizing them, what each runtime's
+ * own events carry, and the first-token wait and decode rate a message's own model request measured. */
 import type { TranscriptMetrics } from "../api/sessions.ts";
 
 export type { TranscriptMetrics };
@@ -11,7 +11,10 @@ export function validMetric(value: unknown): number | undefined {
 export function sanitizeMetrics(value: unknown): TranscriptMetrics {
   if (!value || typeof value !== "object") return {};
   const result: TranscriptMetrics = {};
-  for (const key of ["timestamp", "completedAt", "durationMs", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "costUsd"] as const) {
+  for (const key of [
+    "timestamp", "completedAt", "durationMs", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens",
+    "costUsd", "ttftMs", "tokensPerSecond",
+  ] as const) {
     const number = validMetric((value as Record<string, unknown>)[key]);
     if (number !== undefined && (!(key === "timestamp" || key === "completedAt") || number <= 8.64e15)) result[key] = number;
   }
@@ -56,6 +59,9 @@ export class RuntimeTimings {
    * it, so no message is known yet when the call begins. */
   private toolStarts = new Map<string, number>();
   private completed = new Map<string, TranscriptMetrics>();
+  /** The request measurements of a message's own model call, keyed by that message's timestamp: what
+   * `ModelRequestTimer.finish` measured, kept on the row it belongs to rather than only in the provider's sample. */
+  private requests = new Map<string, TranscriptMetrics>();
   observe(raw: Record<string, unknown>, now = Date.now()): void {
     const message = raw.message as Record<string, unknown> | undefined;
     const type = raw.type;
@@ -89,8 +95,24 @@ export class RuntimeTimings {
       ...(start !== undefined && now >= start ? { durationMs: now - start } : {}),
     });
   }
+  /** Keeps the first-token wait and the output throughput a finished model request measured for the message with this
+   * timestamp: the same numbers the model-metrics sample carries, so a row and the metrics dialog never disagree. A
+   * request HUI saw no first token of measures neither, and leaves its message as it was. */
+  noteModel(timestamp: unknown, metric: { readonly ttftMs?: number; readonly tokensPerSecond?: number }): void {
+    const id = validMetric(timestamp);
+    if (id === undefined) return;
+    const ttftMs = validMetric(metric.ttftMs);
+    const tokensPerSecond = validMetric(metric.tokensPerSecond);
+    if (ttftMs === undefined && tokensPerSecond === undefined) return;
+    this.requests.set(`message:${id}`, {
+      ...(ttftMs === undefined ? {} : { ttftMs }),
+      ...(tokensPerSecond === undefined ? {} : { tokensPerSecond }),
+    });
+  }
   get(kind: "message" | "tool", id: unknown, messageTimestamp?: unknown): TranscriptMetrics {
     const key = kind === "message" ? `message:${id}` : `tool:${messageTimestamp}:${id}`;
-    return this.completed.get(key) ?? {};
+    const measured = this.completed.get(key) ?? {};
+    const request = kind === "message" ? this.requests.get(key) : undefined;
+    return request ? { ...measured, ...request } : measured;
   }
 }

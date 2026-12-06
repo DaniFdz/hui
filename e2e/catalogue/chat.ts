@@ -45,7 +45,7 @@ const cases: UseCase[] = [
     id: "CHAT-004",
     title: "Stop a running turn",
     behaviour:
-      "While a run is busy and the draft is empty, Stop replaces Send. Stop ends the run: the session returns to Idle, Stop disappears, the composer is enabled and the next message is answered normally.",
+      "The composer spends one primary action, never two: while a run is busy and the draft is empty that action is Stop, and a draft holding words turns it back into the send control. Stop ends the run: the session returns to Idle, Stop disappears, the composer's one action is the conversation's call again and the next message is answered normally.",
     spec: [
       "SPEC.md#live-chat-projection",
       "docs/api.md#post-__huisessionsidabort",
@@ -406,7 +406,7 @@ const cases: UseCase[] = [
     id: "CHAT-033",
     title: "See when a message was sent and what it cost",
     behaviour:
-      'Each message footer shows a relative time ("just now", then "1m ago") whose tooltip gives the exact completion or creation time. A finished model call shows output tokens and duration, with a disclosure for input, cache tokens and reported cost, once per call; tool cards show their own duration, measured per call by both Durable and PI\'s worker, and a call that reports no timing shows none. Live timings survive a reconnect but not a runtime restart.',
+      'Each message footer shows a relative time ("just now", then "1m ago") whose tooltip gives the exact completion or creation time. A finished model call\'s own line reads its output tokens, duration, the decode speed HUI measured for that request and its time to first token, with a disclosure naming the same speed and first-token rows beside the input, cache tokens and reported cost, once per call; a call HUI timed no first token of keeps the line it had. Tool cards show their own duration, measured per call by both Durable and PI\'s worker, and a call that reports no timing shows none. Live timings survive a reconnect but not a runtime restart.',
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     journeys: ["message-metadata"],
@@ -494,7 +494,7 @@ const cases: UseCase[] = [
     id: "CHAT-039",
     title: "Check context usage and compact from the meter",
     behaviour:
-      'The context ring ("Context window: N% used") opens Context usage with the window occupancy over a stacked bar of what the context carries: the estimated split between System prompt, Tool definitions (with its tool count), Conversation (with its message count) and Summarized conversation, labelled "Category breakdown is estimated"; a session whose runtime reports no split draws the plain bar. Below it are Compact now, disabled while busy and absent in a bot\'s chat, and the spend: Session total for a Durable session, what every model call it made cost with compaction summaries and tool-side calls included, updated while the run streams as the ledger records each call and otherwise when it was last read; it says "No calls recorded yet" while the ledger holds none. A runtime that reports no total shows the latest run\'s input and output tokens and estimated cost instead, and a bot\'s chat also shows Bot cost, the total its panel keeps for the bot\'s chat, its subagents and its memory summaries, or where that total is kept when the bot runs on a worker. When there is nothing new to summarize, a "Compaction failed" divider shows the reason while idle and goes away when the next turn starts.',
+      'The context ring ("Context window: N% used") opens Context usage with the window occupancy over a stacked bar of what the context carries: the estimated split between System prompt, Tool definitions (with its tool count), Conversation (with its message count) and Summarized conversation, labelled "Category breakdown is estimated"; a session whose runtime reports no split draws the plain bar. Below it are Compact now, disabled while busy and absent in a bot\'s chat, and the spend: Session total for a Durable session, what every model call it made cost with compaction summaries and tool-side calls included, updated while the run streams as the ledger records each call and otherwise when it was last read; it says "No calls recorded yet" while the ledger holds none. The same popover carries the latest request HUI measured from its own stream: its Speed and TTFT, then the estimated prompt (Prefill) rate, the cache hit share, and the call\'s tokens, duration and status. A runtime that reports no total shows the latest run\'s input and output tokens and estimated cost instead, and a bot\'s chat also shows Bot cost, the total its panel keeps for the bot\'s chat, its subagents and its memory summaries, or where that total is kept when the bot runs on a worker. When there is nothing new to summarize, a "Compaction failed" divider shows the reason while idle and goes away when the next turn starts.',
     spec: ["SPEC.md#behaviour", "docs/api.md#post-__huisessionsidcompact"],
     surfaces: ["route:POST /__hui/sessions/:id/compact"],
     journeys: ["compaction-rewind"],
@@ -678,7 +678,7 @@ const cases: UseCase[] = [
     id: "CHAT-053",
     title: "Switch the session's model",
     behaviour:
-      'The model picker ("Model: <name>") opens a searchable list (Search models) of the models the session can use, matching every typed word against name, provider and ID ("SONNET anthropic" finds only Sonnet); choosing one switches the session for the rest of the conversation, keeping the transcript, and is remembered. It is disabled while a run is busy, a failed switch shows an error toast, and without a catalog the picker shows the current model as disabled.',
+      'The chat header\'s model chip ("Model: <name> · Thinking: <level>") opens the session\'s models and its reasoning controls in one popover. A catalog on several providers opens on the list of Providers, each row naming how many models it holds; a provider opens its own models in place, under Back to providers, while a catalog on one provider opens on its models directly. Search models searches every provider\'s models at once, matching every typed word against name, provider and ID ("SONNET anthropic" finds only Sonnet), and says when nothing matches. Choosing a model switches the session for the rest of the conversation, keeping the transcript, closes the popover and is remembered. The models are disabled while a run is busy, a failed switch shows an error toast, and without a catalog the chip says the runtime reported none and the popover offers the reasoning controls alone.',
     spec: [
       "docs/api.md#get-__huisessionsidmodels",
       "docs/api.md#post-__huisessionsidmodel",
@@ -690,13 +690,13 @@ const cases: UseCase[] = [
     ],
     journeys: ["chat-composer", "configured-models"],
     web: "required",
-    phone: "backlog",
+    phone: "required",
   },
   {
     id: "CHAT-054",
     title: "Change the thinking effort",
     behaviour:
-      'The thinking picker ("Thinking: <level>") opens an Effort slider (Thinking effort, Faster to Smarter) with only the current model\'s levels, Ultra only in Durable sessions. The choice applies live and persists across a reload; switching to a model without that level shows the level it fits to.',
+      'The chat header\'s model chip names the model and the level it runs at ("Model: <name> · Thinking: <level>"), and its popover holds the reasoning controls below the list: an Effort slider (Thinking effort, Faster to Smarter) with only the current model\'s levels, Ultra only in Durable sessions. A chosen level applies live, leaves the popover open and reads on the chip, and it persists across a reload; switching to a model without that level shows the level it fits to.',
     spec: ["docs/api.md#post-__huisessionsidthinking"],
     surfaces: ["route:POST /__hui/sessions/:id/thinking"],
     journeys: ["chat-composer"],
@@ -707,7 +707,7 @@ const cases: UseCase[] = [
     id: "CHAT-055",
     title: "Turn on a model's fast mode",
     behaviour:
-      'For a model with a fast mode, the thinking picker adds a Speed choice of Standard or Fast. Fast marks the picker with a lightning badge and reads "Thinking: <level>, fast", and the choice stays with the session.',
+      'For a model with a fast mode, the model chip\'s popover adds a Speed choice of Standard or Fast beside Effort. Fast paints the chip\'s gauge with a lightning badge, reads on its name ("Model: <name> · Thinking: <level>, fast") and keeps the popover open, and the choice stays with the session.',
     spec: ["docs/api.md#post-__huisessionsidfast"],
     surfaces: ["route:POST /__hui/sessions/:id/fast"],
     web: "required",
@@ -717,7 +717,7 @@ const cases: UseCase[] = [
     id: "CHAT-088",
     title: "Let a session run its task autonomously",
     behaviour:
-      'The thinking picker adds an Autonomy choice under Speed, Supervised or Autonomous, in the composer of a Durable session, one on a worker included, and on New Session. Autonomous reads "Thinking: <level>, autonomous", applies live, stays with the session across a reload, and New Session starts on Supervised again. An Autonomous session stops on its plan and waits for approval before it changes anything. When the operator supervises it, the plan takes the form that explains the change: a before/after `show_widget` card for a screen or control change, a `mermaid` diagram for an architecture or flow change, a table or chart for numbers, or a short text plan when no picture helps; a visual is never mandatory. It gives the goal, the changes, the evidence, the risks and where it stops, and ends on the question asking for approval or a change. A session a Chief of Staff started writes the plan as text in its reply instead, because the chief cannot see a widget, though a `mermaid` diagram or table still reads. A session a Chief of Staff starts with `create_session` runs Autonomous by default, and its plan reaches that chief\'s chat as "Autonomous session \"<title>\" is …" with its last reply and a line saying it reports to that chief; the session then carries on only once the chief or the operator answers. A session the operator started reports in its own chat, and no chief is given it. Supervised turns the mode off, and pull requests stay drafts until the operator says otherwise.',
+      'The model chip\'s popover adds an Autonomy choice under Speed, Supervised or Autonomous, in the header of a Durable session, one on a worker included, and on New Session. Autonomous reads on the chip ("Model: <name> · Thinking: <level>, autonomous"), applies live, keeps the popover open, stays with the session across a reload, and New Session starts on Supervised again. An Autonomous session stops on its plan and waits for approval before it changes anything. When the operator supervises it, the plan takes the form that explains the change: a before/after `show_widget` card for a screen or control change, a `mermaid` diagram for an architecture or flow change, a table or chart for numbers, or a short text plan when no picture helps; a visual is never mandatory. It gives the goal, the changes, the evidence, the risks and where it stops, and ends on the question asking for approval or a change. A session a Chief of Staff started writes the plan as text in its reply instead, because the chief cannot see a widget, though a `mermaid` diagram or table still reads. A session a Chief of Staff starts with `create_session` runs Autonomous by default, and its plan reaches that chief\'s chat as "Autonomous session \"<title>\" is …" with its last reply and a line saying it reports to that chief; the session then carries on only once the chief or the operator answers. A session the operator started reports in its own chat, and no chief is given it. Supervised turns the mode off, and pull requests stay drafts until the operator says otherwise.',
     spec: ["docs/api.md#post-__huisessionsidautonomous", "SPEC.md#autonomous-mode-drives-a-session-to-a-draft-pull-request-2026-11-12", "SPEC.md#an-autonomy-plan-takes-the-form-its-change-needs-2026-11-14"],
     surfaces: ["route:POST /__hui/sessions/:id/autonomous"],
     journeys: ["chat-composer"],
@@ -1123,7 +1123,7 @@ const cases: UseCase[] = [
     id: "CHAT-098",
     title: "Send a file with no text as the whole prompt",
     behaviour:
-      "With one file attached and the composer empty, Send message is enabled and posts the prompt. The sent row shows the file's card and no text bubble, and the agent's reply names the file's absolute path, so the agent can open it with its own read tool. An empty composer with nothing attached keeps Send message disabled.",
+      "With one file attached and the composer empty, Send message is enabled and posts the prompt. The sent row shows the file's card and no text bubble, and the agent's reply names the file's absolute path, so the agent can open it with its own read tool. An empty composer with nothing attached holds no Send message at all: its one primary slot is the conversation's call (CALL-033) until there is something to send.",
     spec: [
       "SPEC.md#live-chat-projection",
       "docs/api.md#post-__huisessionsidprompt",

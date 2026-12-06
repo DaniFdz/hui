@@ -443,7 +443,12 @@ export function transcriptFrom(messages: readonly unknown[], timings = new Runti
         typeof part.id === "string" &&
         typeof part.name === "string"
       ) {
-        const { durationMs: _modelDuration, completedAt: _modelCompleted, ...callUsage } = metrics;
+        // A call card is not a model request: the message's own span and the first-token wait and decode rate its
+        // request measured stay with the answer, never with the call the answer declared.
+        const {
+          durationMs: _modelDuration, completedAt: _modelCompleted,
+          ttftMs: _modelTtft, tokensPerSecond: _modelRate, ...callUsage
+        } = metrics;
         // The call's own measurement when one was observed, and the message's start under every call the message
         // declared: a call that reported no end still proves when its turn began. Its completion stays its own, never
         // the message's.

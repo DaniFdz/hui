@@ -194,13 +194,21 @@ test("a provider's Models disclosure lists its models with their limits, filters
     await expect(screen.getByText("Models 2 selected", { exact: true })).toBeVisible();
     expect((await configured(hui))!.selected).toEqual([first!.id, second!.id]);
 
-    // Only the saved models reach the model pickers.
+    // Only the saved models reach the model pickers. A catalog that spans providers opens on Providers and folds the
+    // model rows away, so the chip's own search — which reaches every provider's models at once — is what answers.
     const offered = (await hui.api<Pi>("GET", "/__hui/pi")).model.catalog.filter((model) => model.provider === PROVIDER);
     expect(offered.map((model) => model.id).toSorted()).toEqual([first!.id, second!.id].toSorted());
     await hui.open("/");
     await screen.getByLabel(/^Model: /u).first().tap();
-    await expect(screen.getByText(first!.name, { exact: true }).first()).toBeVisible();
-    await expect(screen.getByText(catalog[2]!.name, { exact: true })).toHaveCount(0);
+    const chipSearch = screen.getByLabel("Search models");
+    const rows = screen.getByTestId("model-picker-popover").getByRole("listbox", { name: "Model" }).getByRole("option");
+    for (const kept of [first!, second!]) {
+      await chipSearch.fill(kept.name);
+      await expect(rows.filter({ hasText: kept.name })).toHaveCount(1);
+    }
+    await chipSearch.fill(catalog[2]!.name);
+    await expect(rows.filter({ hasText: catalog[2]!.name })).toHaveCount(0);
+    await expect(screen.getByText("No model matches that search.", { exact: true })).toBeVisible();
   } finally {
     await disconnect(hui);
   }
