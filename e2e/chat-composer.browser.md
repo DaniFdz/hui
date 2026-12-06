@@ -133,71 +133,93 @@ send would carry can be compared instead of assumed.
 ## A real input-method composition
 
 The shared suite proves typing, not composing: Playwright's `fill` and `type` send no
-input-method composition, and the phone targets have no soft keyboard. This is therefore
-not provable in the shared suite, and a real iOS or Android keyboard stays unproven here.
-What is reproducible is the composer's own side of a composition — the marked text, its
-commit, and the draft the box ends up holding — on a Chromium driven over CDP.
+input-method composition, and the phone targets have no soft keyboard. A real iOS or
+Android keyboard therefore stays unproven here. What is reproducible is the composer's
+own side of a composition — the marked text, its commit, and the draft the box ends up
+holding — on a Chromium driven over CDP, because the composer is what the keyboard writes
+into.
 
-Start the isolated app above, then open the printed URL in a Chromium you can attach to
-and keep the chat on screen. The Browser tool drives a page but sends no CDP commands, so
-this check runs its own Chromium with a debugging port:
+Start the isolated app above. Save this to `/tmp/hui-ime.mjs`, outside the repository,
+and run it from the checkout:
 
 ```bash
-chromium --headless=new --remote-debugging-port=9333 --user-data-dir="$(mktemp -d)" "<printed URL>"
+HUI_CHECKOUT="$PWD" node /tmp/hui-ime.mjs http://127.0.0.1:<port>        # rich box already drawn
+HUI_CHECKOUT="$PWD" node /tmp/hui-ime.mjs http://127.0.0.1:<port> cold   # composition during the swap
 ```
 
-Save this to `/tmp/hui-ime.mjs`, outside the repository, and run
-`node /tmp/hui-ime.mjs 9333 こんにちは`:
+On this host Playwright's own WebKit cannot launch; the browser bundle from
+`playwright-driver` does, so prefix `PLAYWRIGHT_BROWSERS_PATH=<browsers>` there. The
+script launches its own Chromium, opens a fresh session, types a draft with a Slack
+marker in it, sends the marked composition a Japanese keyboard sends (`にほん`), then its
+commit (`日本`), and prints what the box draws and what the source field holds:
 
 ```js
-const [port, text] = process.argv.slice(2);
-const target = (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())).find((t) => t.type === "page");
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((open) => ws.addEventListener("open", open, { once: true }));
-let id = 0;
-const waiting = new Map();
-ws.addEventListener("message", (event) => {
-  const message = JSON.parse(event.data);
-  if (message.id === undefined) return;
-  const settle = waiting.get(message.id);
-  waiting.delete(message.id);
-  message.error ? settle.reject(new Error(message.error.message)) : settle.resolve(message.result);
-});
-const cdp = (method, params = {}) => new Promise((resolve, reject) => {
-  waiting.set(++id, { resolve, reject });
-  ws.send(JSON.stringify({ id, method, params }));
-});
-const evaluate = async (expression) =>
-  (await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
-// The visible box, never the hidden field the form submits; HUI keeps inactive chats mounted and hidden.
-const box = `[...document.querySelectorAll('[aria-label="Message"]')].find((e) => !e.closest('[aria-hidden="true"]'))`;
-const until = async (expression, label, ms = 30_000) => {
-  for (const end = Date.now() + ms; Date.now() < end;) {
-    const value = await evaluate(expression).catch(() => undefined);
-    if (value) return value;
-    await new Promise((wait) => setTimeout(wait, 100));
-  }
-  throw new Error(`timed out: ${label}`);
-};
-const rect = await until(`(() => { const e = ${box}; if (!e) return; e.focus(); const r = e.getBoundingClientRect(); return r.width && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`, "the composer's box");
-for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x: rect.x, y: rect.y, button: "left", clickCount: 1 });
-// What a Japanese keyboard sends: a marked composition, then its commit.
-await cdp("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
-await cdp("Input.insertText", { text });
-const drawn = await evaluate(`(() => { const e = ${box}; return e.matches("textarea") ? e.value : e.textContent; })()`);
-const source = await evaluate(`document.querySelector('[data-testid="composer-markdown"]').value`);
-const copies = (value) => value.split(text).length - 1;
-console.log({ drawn, source, drawnCopies: copies(drawn), sourceCopies: copies(source) });
+const { chromium } = await import(`${process.env.HUI_CHECKOUT}/node_modules/playwright-core/index.mjs`);
+
+const [base, mode] = process.argv.slice(2);
+const cold = mode === "cold";
+const browser = await chromium.launch();
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const page = await context.newPage();
+const cdp = await context.newCDPSession(page);
+
+// The cold run holds the editor's chunk so the composition starts while the textarea draws.
+let release;
+const gate = new Promise((resolve) => { release = resolve; });
+if (cold) await page.route(/editor-cm/, async (route) => { await gate; await route.continue(); });
+
+const created = await (await fetch(`${base}/__hui/sessions`, {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-hui": "1" },
+  body: JSON.stringify({ cwd: process.env.HUI_WORKSPACE ?? process.cwd(), title: cold ? "IME cold" : "IME warm" }),
+})).json();
+
+await page.goto(`${base}/sessions/${created.session.id}`);
+const box = page.locator('[aria-label="Message"]').first();
+await box.waitFor();
+if (!cold) await page.waitForTimeout(1200);
+await box.click();
+await page.keyboard.type("keep *bold* and ");
+const before = await page.locator('[data-testid="composer-markdown"]').first().inputValue();
+
+await cdp.send("Input.imeSetComposition", { text: "にほん", selectionStart: 3, selectionEnd: 3 });
+await page.waitForTimeout(cold ? 1200 : 150);
+const during = await page.locator('[data-testid="composer-markdown"]').first().inputValue();
+const drawnDuring = (await page.locator(".cm-content").count())
+  ? await page.locator(".cm-content").innerText()
+  : "(textarea)";
+if (cold) release();
+await cdp.send("Input.insertText", { text: "日本" });
+await page.waitForTimeout(1500);
+
+const wire = await page.locator('[data-testid="composer-markdown"]').first().inputValue();
+const drawn = (await page.locator(".cm-content").count())
+  ? await page.locator(".cm-content").innerText()
+  : "(textarea)";
+console.log(JSON.stringify({
+  before, during, drawnDuring, wire, drawn,
+  formerWordCopies: wire.split("日本").length - 1,
+  preEditLeftBehind: wire.includes("にほん"),
+  doubled: ["にほん日本", "日本日本", "にほんにほん"].filter((value) => wire.includes(value) || drawn.includes(value)),
+}, null, 1));
+await browser.close();
 ```
 
-Assert `sourceCopies` is 1 and `drawnCopies` is 1: the committed text lands in the source
-field once, and the box never draws it twice. A `source` that is empty or holds two
-copies, or a `drawn` still showing half the composition, means the composition was taken
-away or reported twice. Run it twice: once with the rich box already drawn, and once
-after a reload with `Network.enable` and `Network.emulateNetworkConditions` set to a few
-seconds of latency, so the composition starts while the plain textarea is still the
-surface that draws — the numbers must be the same, which is what proves the swap keeps an
-in-flight composition.
+The commit must land once: `formerWordCopies` 1, `preEditLeftBehind` false, `doubled`
+empty, and `before` (the draft's own words and marker) still at the front. In `cold`, the
+swap may only happen after `compositionend`, so the same numbers must come out.
+
+Run on 2026-12-06 against `b77dd856` (Chromium 156, WebKit 27.2), both modes:
+
+```text
+warm: {"before":"keep *bold* and ","during":"keep *bold* and にほん","drawnDuring":"keep *bold* and にほん","wire":"keep *bold* and 日本","drawn":"keep *bold* and 日本","formerWordCopies":1,"preEditLeftBehind":false,"doubled":[]}
+cold: {"before":"keep *bold* and ","during":"keep *bold* and にほん","drawnDuring":"(textarea)","wire":"keep *bold* and 日本","drawn":"keep *bold* and 日本","formerWordCopies":1,"preEditLeftBehind":false,"doubled":[]}
+```
+
+A `wire` that is empty, holds the pre-edit text, or holds the commit twice means the
+composition was taken away, left behind or reported twice. What none of this proves is a
+real iOS or Android soft keyboard: no device here sends one, so that stays a proof gap in
+every PR that changes this box.
 
 ## Diagnostics and cleanup
 
