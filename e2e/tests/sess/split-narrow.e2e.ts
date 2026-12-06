@@ -35,7 +35,7 @@ test("a narrow split shows only the active pane, switches with the Active panel 
   await screen.getByTestId("picker-list").getByText("2 · Chat", { exact: true }).tap();
   await expect(shown()).toHaveCount(1);
   await expect.poll(shownTitle).toBe("Pane two");
-  await expect(shown().getByLabel("Message")).toHaveValue("Draft in the second chat");
+  await expect(shown().getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown")).toHaveValue("Draft in the second chat");
 
   await hui.sessionList();
   // Activating the focused row from the keyboard keeps clear of the drawer's backdrop while it slides in; a pointer
@@ -49,7 +49,8 @@ test("a narrow split shows only the active pane, switches with the Active panel 
 
   await selector.tap();
   await screen.getByTestId("picker-list").getByText("2 · Chat", { exact: true }).tap();
-  await expect(shown().getByLabel("Message")).toHaveValue("Draft in the second chat");
+  // The pane's draft is read from its form field: the visible editor draws the Slack markers away.
+  await expect(shown().getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown")).toHaveValue("Draft in the second chat");
   expect(await hui.overflowsSideways()).toBe(false);
 
   await hui.provider.release();

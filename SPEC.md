@@ -1931,12 +1931,21 @@ following OpenClaw's durable-draft model. Text and attachments survive navigatio
 between chats; a successful send retires only that session's draft, while a
 rejected send restores its exact payload ahead of any newer draft.
 
-The composer in both places it appears (a chat and New Session) is a plain-text box
+The composer in both places it appears (a chat and New Session) is a plain Markdown box
 with no formatting header and no WYSIWYG block traps: what the operator types stays
 directly editable, and the sent prompt renders as Markdown in the transcript. It writes
 Slack's markers, because that is where the operator's habits come from: `*bold*`,
-`_italic_`, `*_both_*` and `~strike~`. A prompt crosses the boundary once, when it is
-sent: the composer's Slack markers become the Markdown they mean (`**bold**`, `*italic*`,
+`_italic_`, `*_both_*` and `~strike~`. The box draws that inline formatting where the
+operator typed it — bold, italic, strikethrough and inline `` `code` `` read as the words
+they format, and the markers around them are not drawn — except on the lines the
+selection touches, the caret's line or every line a selection spans, which reveal their
+markers again, muted, so the operator can edit them where they are working. Block
+structure stays the characters the operator typed: a fence line, a `- ` bullet, a `> `
+quote, an ordered item and a table keep their own markers as literal text and are never
+drawn as a block. What is drawn never changes the source: the draft, the stored draft,
+the value the form sends and the Markdown that leaves the box all keep the markers, and
+only the drawing hides them. A prompt crosses the boundary once, when it is sent: the
+composer's Slack markers become the Markdown they mean (`**bold**`, `*italic*`,
 `***both***`, `~~strike~~`), so the agent, the transcript and every Markdown reader get
 the same words. Text returning to the composer is converted back (`**bold**` to `*bold*`),
 for a rewound message, a quoted reply and a restored prompt, so the box always reads as

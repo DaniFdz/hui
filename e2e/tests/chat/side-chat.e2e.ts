@@ -5,6 +5,8 @@ import { expectWorkPaneHidden, hideWork, reopenWork } from "../work/work-views.t
 
 test("/btw answers in the Side chat Work view, which stays out of the transcript and closes with its tab", { tags: ["CHAT-043"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const transcript = screen.getByTestId("transcript");
   const pane = screen.getByLabel("Work pane");
   const settings = await hui.api<{ models: Record<string, string> }>("GET", "/__hui/settings");
@@ -21,7 +23,7 @@ test("/btw answers in the Side chat Work view, which stays out of the transcript
   await expect(screen.getByText("Asking utility model…")).toBeVisible();
   await expect(screen.getByText("which file are we editing?")).toBeVisible();
   await expect(screen.getByText("This exchange is not added to the main transcript.")).toBeVisible();
-  await expect(message).toHaveValue("");
+  await expect(wire).toHaveValue("");
   await asked.deliver();
   await expect(screen.getByText("Fixture response.")).toBeVisible();
   await expect(screen.getByText("Ephemeral · hui-e2e/fixture")).toBeVisible();

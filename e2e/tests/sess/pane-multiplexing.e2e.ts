@@ -30,8 +30,9 @@ test("two panes keep their own transcript, draft, queue and stream with their ow
   // Each composer holds a draft of its own while both run.
   await first.getByLabel("Message").fill("Alpha draft");
   await second.getByLabel("Message").fill("Beta draft");
-  await expect(first.getByLabel("Message")).toHaveValue("Alpha draft");
-  await expect(second.getByLabel("Message")).toHaveValue("Beta draft");
+  // Each pane's draft is read from its own form field: the visible editors draw the Slack markers away.
+  await expect(first.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown")).toHaveValue("Alpha draft");
+  await expect(second.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown")).toHaveValue("Beta draft");
   await first.getByLabel("Message").fill("");
   await second.getByLabel("Message").fill("");
 

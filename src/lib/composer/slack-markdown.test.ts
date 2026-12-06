@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { markdownToSlack, slackToMarkdown, toggleSlackMark } from "./slack-markdown.ts";
+import { markdownToSlack, scanSlack, slackToMarkdown, toggleSlackMark } from "./slack-markdown.ts";
 
 test("Slack's bold, italic and both become the Markdown those words mean", () => {
   assert.equal(slackToMarkdown("*bold*"), "**bold**");
@@ -64,4 +64,14 @@ test("the Slack shortcut markers wrap, unwrap and convert inner Markdown", () =>
   assert.deepEqual(toggleSlackMark("_inner_", 0, 7, "bold"), {
     text: "*_inner_*", start: 1, end: 8,
   });
+});
+
+test("a both-formatted span labels each of its four marker runs with the kind that run is", () => {
+  const labelled = (source: string) => scanSlack(source).spans[0]!.markers
+    .map((marker) => `${source.slice(marker.from, marker.to)}:${marker.kind}@${marker.from}`)
+    .sort((a, b) => Number(a.slice(a.lastIndexOf("@") + 1)) - Number(b.slice(b.lastIndexOf("@") + 1)));
+  // `*_x_*`: bold outside, italic inside. The closing run reads `_` then `*`, so the underscore closes the italic
+  // and the asterisk closes the bold — a reversed list paired with forward offsets swapped those two labels.
+  assert.deepEqual(labelled("*_x_*"), ["*:bold@0", "_:italic@1", "_:italic@3", "*:bold@4"]);
+  assert.deepEqual(labelled("_*x*_"), ["_:italic@0", "*:bold@1", "*:bold@3", "_:italic@4"]);
 });

@@ -51,6 +51,8 @@ test("/reload lists skills and commands added since the session started and keep
 
 test("/reload refuses arguments and active work", { tags: ["CHAT-042"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps the refused command while the visible editor draws markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const transcript = screen.getByTestId("transcript");
   const session = await hui.createSession({ title: "Reload refused" });
   await hui.open(`/sessions/${session.id}`);
@@ -68,7 +70,7 @@ test("/reload refuses arguments and active work", { tags: ["CHAT-042"] }, async 
   await message.fill("/reload everything");
   await screen.getByRole("button", "Send message").tap();
   await expect(screen.getByText("Use /reload without arguments or attachments.")).toBeVisible();
-  await expect(message).toHaveValue("/reload everything");
+  await expect(wire).toHaveValue("/reload everything");
   await screen.getByRole("button", "Dismiss notification").tap();
   await expect(screen.getByText("Use /reload without arguments or attachments.")).toBeHidden();
 });
