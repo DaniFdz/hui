@@ -9,7 +9,10 @@ const backlogItem = async (screen: Screen, hui: Hui, title: string, cwd?: string
   const source = await hui.createSession({ title: `${title} source` });
   await hui.prompt(source, call("suggest_task", { title, problem: `${title} needs a look.`, ...(cwd ? { cwd } : {}) }));
   await hui.open(`/sessions/${source.id}`);
-  await screen.getByRole("button", "Add to backlog").tap();
+  // A suggestion's own actions are drawn once its folded row is open.
+  const suggestion = screen.getByTestId("suggested-task").filter({ hasText: title });
+  await suggestion.getByText(title).tap();
+  await suggestion.getByRole("button", "Add to backlog").tap();
   await expect(screen.getByText(`Added “${title}” to the Kanban backlog.`)).toBeVisible();
 };
 

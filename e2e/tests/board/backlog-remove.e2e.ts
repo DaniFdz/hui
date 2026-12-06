@@ -11,7 +11,10 @@ test("Remove from backlog… asks first, Cancel keeps the task, and Remove delet
   const source = await hui.createSession({ title: "Removable task source" });
   await hui.prompt(source, call("suggest_task", { title: "Removable task", problem: "Removable task needs a look." }));
   await hui.open(`/sessions/${source.id}`);
-  await screen.getByRole("button", "Add to backlog").tap();
+  // A suggestion's own actions are drawn once its folded row is open.
+  const suggestion = screen.getByTestId("suggested-task").filter({ hasText: "Removable task" });
+  await suggestion.getByText("Removable task").tap();
+  await suggestion.getByRole("button", "Add to backlog").tap();
   await expect(screen.getByText("Added “Removable task” to the Kanban backlog.")).toBeVisible();
 
   await hui.open("/kanban");

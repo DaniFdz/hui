@@ -10,7 +10,10 @@ test("Options → Copy copies the backlog item as Markdown and shows Copied “<
   const source = await hui.createSession({ title: "Copy task source" });
   await hui.prompt(source, call("suggest_task", { title: "Copyable task", problem, fix }));
   await hui.open(`/sessions/${source.id}`);
-  await screen.getByRole("button", "Add to backlog").tap();
+  // A suggestion's own actions are drawn once its folded row is open.
+  const suggestion = screen.getByTestId("suggested-task").filter({ hasText: "Copyable task" });
+  await suggestion.getByText("Copyable task").tap();
+  await suggestion.getByRole("button", "Add to backlog").tap();
   await expect(screen.getByText("Added “Copyable task” to the Kanban backlog.")).toBeVisible();
 
   await hui.clipboard();
