@@ -23,6 +23,8 @@ export class FakeEngine implements RecorderEngine {
     FakeEngine.instances.push(this);
   }
   start(timeslice?: number): void { this.state = "recording"; this.timeslice = timeslice; }
+  /** A browser asks for the audio it holds; a device that has not produced a frame yet answers with nothing. */
+  requestData(): void {}
   /** A chunk the browser would deliver while recording. */
   emit(size: number): void { this.ondataavailable?.({ data: new Blob([new Uint8Array(size).fill(1)], { type: this.mimeType }) }); }
   /** The real recorder flushes a last chunk, then reports it stopped. */
