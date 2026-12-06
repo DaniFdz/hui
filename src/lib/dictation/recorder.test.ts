@@ -93,3 +93,30 @@ test("base64 is canonical", async () => {
   const large = new Uint8Array(70_000).fill(255);
   assert.equal(Buffer.from(await blobToBase64(new Blob([large])), "base64").length, 70_000);
 });
+
+test("a stop before the microphone delivered a frame keeps it open until that frame, then sends it", async () => {
+  const mic = fakeMicrophone();
+  const recording = await startRecording(mic.platform);
+  const engine = mic.engines()[0]!;
+  // The operator released within the device's own latency: nothing has arrived yet.
+  const stopping = recording.stop();
+  assert.deepEqual(mic.tracks.map((track) => track.stopped), [0], "the microphone is still open while the frame arrives");
+  engine.emit(80);
+  const audio = await stopping;
+  assert.equal(audio.bytes, 84, "the first frame is in the recording, with the flush that ends it");
+  assert.deepEqual(mic.tracks.map((track) => track.stopped), [1]);
+});
+
+test("a device that never delivers a frame ends at the bound and reports the empty recording", async () => {
+  const mic = fakeMicrophone();
+  const recording = await startRecording(mic.platform, { firstAudioGraceMs: 5 });
+  const engine = mic.engines()[0]!;
+  // A microphone that is open but silent: the stop still has to end, or the composer would wait forever.
+  engine.stop = function stop(this: typeof engine) {
+    this.state = "inactive";
+    this.onstop?.();
+  } as typeof engine.stop;
+  const audio = await recording.stop();
+  assert.equal(audio.bytes, 0);
+  assert.deepEqual(mic.tracks.map((track) => track.stopped), [1]);
+});

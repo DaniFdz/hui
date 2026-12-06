@@ -18,6 +18,8 @@ export type RecorderEngine = {
   onerror: ((event: unknown) => void) | null;
   start(timeslice?: number): void;
   stop(): void;
+  /** Asks the encoder for the audio it holds before the next chunk is due, where the browser implements it. */
+  requestData?(): void;
 };
 
 export type RecorderConstructor = {
@@ -59,6 +61,14 @@ export class RecordingCancelled extends Error {
 /** What `stop()` hands back: the one place audio leaves a recording. */
 export type RecordedAudio = { blob: Blob; mimeType: string; bytes: number; durationMs: number };
 
+/**
+ * How long a stop keeps the microphone open when nothing has been captured yet. A hold shorter than the device's first
+ * audio frame used to end with a 0-byte recording and the sentence "Nothing was recorded", even though the microphone
+ * was open the whole time; the first frame lands within a few tens of milliseconds, so this waits for it (and for the
+ * chunk the encoder flushes with it) instead of guessing. It is only a bound on a device that never delivers.
+ */
+const FIRST_AUDIO_GRACE_MS = 250;
+
 export type RecordingOptions = {
   /** The recording reached `AUTO_STOP_BYTES`: stop it and send what it holds. Called once. */
   onLimit?: () => void;
@@ -66,6 +76,8 @@ export type RecordingOptions = {
   onError?: (message: string) => void;
   /** How often the recorder hands over a chunk, which is how the size is watched. */
   timesliceMs?: number;
+  /** The bound on waiting for a first audio frame at `stop()`. Tests shorten it. */
+  firstAudioGraceMs?: number;
 };
 
 /** A recording in progress: `stop()` ends it and returns the audio, `cancel()` ends it and returns nothing. */
@@ -80,6 +92,8 @@ export class Recording {
   #bytes = 0;
   #state: "recording" | "stopping" | "done" | "dropped" = "recording";
   #limited = false;
+  #grace: ReturnType<typeof setTimeout> | undefined;
+  #ending = false;
   #pending: { resolve(audio: RecordedAudio): void; reject(error: Error): void } | undefined;
 
   constructor(platform: RecorderPlatform, stream: RecorderStream, engine: RecorderEngine, requested: string | undefined, options: RecordingOptions) {
@@ -105,12 +119,40 @@ export class Recording {
     this.#state = "stopping";
     return new Promise<RecordedAudio>((resolve, reject) => {
       this.#pending = { resolve, reject };
-      try {
-        this.#engine.stop();
-      } catch {
-        this.#fail("Recording stopped unexpectedly. Try again.");
+      // A release that lands before the device's first audio frame would end with nothing to transcribe. Ask for the
+      // audio the encoder holds and keep recording until the first frame arrives, so the microphone's own latency is
+      // not reported as the operator having said nothing. A recording that already holds audio ends at once.
+      if (this.#bytes === 0) {
+        this.#grace = setTimeout(() => this.#endEngine(), this.#options.firstAudioGraceMs ?? FIRST_AUDIO_GRACE_MS);
+        try {
+          this.#engine.requestData?.();
+          return;
+        } catch {
+          this.#fail("Recording stopped unexpectedly. Try again.");
+          return;
+        }
       }
+      this.#endEngine();
     });
+  }
+
+  /** Ends the engine once the audio to keep is in hand, on the first frame or at the grace's bound. */
+  #endEngine(): void {
+    // A chunk may arrive from inside `engine.stop()` itself; ending twice would recurse or throw on an inactive engine.
+    if (this.#ending) return;
+    this.#ending = true;
+    this.#clearGrace();
+    try {
+      this.#engine.stop();
+    } catch {
+      this.#fail("Recording stopped unexpectedly. Try again.");
+    }
+  }
+
+  #clearGrace(): void {
+    if (this.#grace === undefined) return;
+    clearTimeout(this.#grace);
+    this.#grace = undefined;
   }
 
   /** Drops the audio and releases the microphone. Safe to call at any time, more than once. */
@@ -131,9 +173,12 @@ export class Recording {
       this.#limited = true;
       this.#options.onLimit?.();
     }
+    // The first frame a stop was waiting for has arrived: end now, so a healthy device never waits the whole bound.
+    if (this.#state === "stopping" && this.#pending) this.#endEngine();
   }
 
   #onStop(): void {
+    this.#clearGrace();
     if (this.#state !== "stopping" || !this.#pending) return;
     const { resolve } = this.#pending;
     this.#pending = undefined;
@@ -158,6 +203,7 @@ export class Recording {
     this.#state = "dropped";
     this.#chunks = [];
     this.#bytes = 0;
+    this.#clearGrace();
     this.#releaseMicrophone();
   }
 
