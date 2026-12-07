@@ -34,7 +34,7 @@ test("a call the gateway refuses because two are already running shows Call fail
     const chat = await hui.textOf(transcript);
 
     const start = await hui.intercept("POST", /\/__hui\/bots\/[^/]+\/calls$/u);
-    await screen.getByTestId("chat-header").getByRole("button", "Call Juno").tap();
+    await screen.getByRole("button", "Start a live call").tap();
     const view = screen.getByLabel("Call with Juno");
     await expect(view).toBeVisible();
     await start.arrived();

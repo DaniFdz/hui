@@ -1,7 +1,8 @@
 /**
- * A call gets past the microphone (CALL-003's first half): with the page allowed a microphone, tapping Call opens the
- * call view over the bot's chat and asks the gateway to start the call, showing the surface a call has before it is
- * connected — the status *Connecting…*, the timer, the controls and the privacy line — and no microphone alert.
+ * A call gets past the microphone (CALL-003's first half): with the page allowed a microphone, tapping the composer's
+ * *Start a live call* opens the call view over the bot's chat and asks the gateway to start the call, showing the
+ * surface a call has before it is connected — the status *Connecting…*, the timer, the controls and the privacy line —
+ * and no microphone alert.
  *
  * The web target's Chromium carries a fake camera and microphone (`fixtures/web-browser.ts`), so `hui.allowMedia()`
  * grants a device that answers instead of a headless "No microphone was found". What is still out of reach is a
@@ -35,7 +36,7 @@ test("a call opens its view and asks the gateway to start once the microphone is
     // The gateway's start is held, so the call stays in the state it has before it connects: what a test can read
     // without a ChatGPT login and its realtime route.
     const start = await hui.intercept("POST", /\/__hui\/bots\/[^/]+\/calls$/u);
-    await screen.getByTestId("chat-header").getByRole("button", "Call Juno").tap();
+    await screen.getByRole("button", "Start a live call").tap();
 
     const view = screen.getByLabel("Call with Juno");
     await expect(view).toBeVisible();
