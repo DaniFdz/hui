@@ -2500,3 +2500,115 @@ test("both composers draw the microphone before their send button, with the stat
   idleEscape?.handleEvent(key("Escape"));
   assert.deepEqual(calls.splice(0), [], "an idle Escape is the editor's own");
 });
+
+/* ── the composer's rewrite button ──────────────────────────────────────── */
+
+/** The rewrite's own markup, whitespace collapsed the way `renderWorkerSession` does it. */
+function rewriteMarkup(value: unknown): string {
+  return markup(value).replace(/\s+/gu, " ");
+}
+
+test("the rewrite button is a real button that names itself, rests while it works and says so out loud", async () => {
+  const { renderRewriteDraftButton } = await import("../components/rewrite-draft-button.ts");
+  const draw = (state: { phase: "idle" | "running" | "applied" | "failed"; error?: string }, options: { hasDraft: boolean; locked?: boolean }) =>
+    rewriteMarkup(renderRewriteDraftButton(state, { ...options, onRewrite: () => {} }));
+
+  assert.equal(draw({ phase: "idle" }, { hasDraft: false }), "", "a draft that trims to empty draws no button at all");
+
+  const idle = draw({ phase: "idle" }, { hasDraft: true });
+  assert.match(idle, /<span class="agent-chat__rewrite" data-hui-tooltip=Rewrite this prompt with the utility model>/u, "the wrapper carries HUI's tooltip");
+  assert.match(idle, /<button type="button" class="agent-chat__input-btn agent-chat__input-btn--rewrite" data-testid="rewrite-draft-button" data-state=idle aria-label=Rewrite this prompt with the utility model/u);
+  assert.match(idle, /aria-disabled=false aria-busy=false/u);
+  assert.match(idle, /\?disabled=false/u);
+  assert.doesNotMatch(idle, /title=/u, "HUI's tooltip, never the browser's");
+  assert.match(idle, /<span class="sr-only" role="status" aria-live="polite"><\/span>/u, "the polite line is always drawn, so its first change is announced");
+  assert.match(idle, /agent-chat__input-btn--rewrite"[^>]*> <svg /u, "an icon from the repo's own set, not a new drawing");
+
+  const running = draw({ phase: "running" }, { hasDraft: true });
+  assert.match(running, /data-state=running/u);
+  assert.match(running, /\?disabled=true/u, "the element stays, resting while it works");
+  assert.match(running, /aria-disabled=true/u);
+  assert.match(running, /aria-busy=true/u);
+  assert.match(running, /<span class="hui-orbit" aria-hidden="true" data-testid="rewrite-orbit"><i><\/i><i><\/i><i><\/i><\/span>/u);
+  assert.match(running, /<span class="sr-only" role="status" aria-live="polite">Rewriting your prompt…<\/span>/u);
+  assert.doesNotMatch(running, /<svg /u, "the orbit replaces the pencil in the same box");
+
+  for (const locked of [draw({ phase: "idle" }, { hasDraft: true, locked: true }), draw({ phase: "failed", error: "no" }, { hasDraft: true, locked: true })]) {
+    assert.match(locked, /\?disabled=true/u, "a send, a start or a booting chat rests the button");
+    assert.match(locked, /aria-disabled=true/u);
+  }
+  assert.equal(await (async () => rewriteMarkup(renderRewriteDraftButton(undefined, { hasDraft: true })))(), "", "nothing is drawn where nothing is wired");
+});
+
+test("the rewrite's two cards are the composer's neighbour cards: Undo for a rewrite that landed, Retry and the message for one that failed", async () => {
+  const { renderRewriteNotice } = await import("../components/rewrite-draft-button.ts");
+  const calls: string[] = [];
+  const handlers = { onUndo: () => calls.push("undo"), onRetry: () => calls.push("retry") };
+
+  assert.equal(markup(renderRewriteNotice({ phase: "idle" }, handlers)), "", "no card while it is idle");
+  assert.equal(markup(renderRewriteNotice({ phase: "running" }, handlers)), "", "no card while it works");
+
+  const appliedView = renderRewriteNotice({ phase: "applied" }, handlers);
+  const applied = rewriteMarkup(appliedView);
+  assert.match(applied, /class="chat-composer-neighbor-card chat-composer-neighbor-card--info chat-composer-rewrite-notice"/u);
+  assert.match(applied, /<strong>Prompt rewritten<\/strong>/u);
+  assert.match(applied, /<button type="button" class="btn btn--sm chat-composer-rewrite-notice__action" @click=[^>]*>Undo<\/button>/u);
+  listener(appliedView, "click")({});
+  assert.deepEqual(calls.splice(0), ["undo"]);
+
+  const failedView = renderRewriteNotice({ phase: "failed", error: "Choose a utility model in Settings → Models before rewriting a prompt." }, handlers);
+  const failed = rewriteMarkup(failedView);
+  assert.match(failed, /class="chat-composer-neighbor-card chat-composer-neighbor-card--danger chat-composer-rewrite-notice"/u);
+  assert.match(failed, /role="alert"/u);
+  assert.match(failed, /Choose a utility model in Settings → Models before rewriting a prompt\./u, "the gateway's sentence reaches the card verbatim");
+  assert.match(failed, /<button type="button" class="btn btn--sm chat-composer-rewrite-notice__action" @click=[^>]*>Retry<\/button>/u);
+  listener(failedView, "click")({});
+  assert.deepEqual(calls.splice(0), ["retry"]);
+});
+
+test("both composers draw the rewrite button in their action row, and neither draws one the draft cannot use", async () => {
+  const chat = await renderWorkerSession("idle", { promptRewrite: { phase: "idle" } });
+  const button = chat.indexOf('data-testid="rewrite-draft-button"');
+  assert.ok(button > 0, "the chat composer draws it");
+  assert.match(chat, /data-hui-tooltip=Rewrite this prompt with the utility model/u);
+  assert.ok(button < chat.indexOf("aria-label=Send message"), "it sits in the action row before the primary button");
+  assert.doesNotMatch(chat, /chat-composer-rewrite-notice/u, "an idle rewrite draws no card");
+
+  const launch = await renderWorkerSession("idle", {
+    session: undefined, workers: [], directorySuggestions: [], launchModels: [], groups: [], promptRewrite: { phase: "idle" },
+  });
+  const launchButton = launch.indexOf('data-testid="rewrite-draft-button"');
+  assert.ok(launchButton > 0, "New Session's own row draws it too");
+  assert.ok(launchButton < launch.indexOf('aria-label="Start session"'), "right before Start");
+
+  assert.doesNotMatch(await renderWorkerSession("idle", { draft: "   \n ", promptRewrite: { phase: "idle" } }), /rewrite-draft-button/u, "nothing to rewrite, no button");
+  assert.doesNotMatch(await renderWorkerSession("idle"), /rewrite-draft-button/u, "and nothing where nothing is wired");
+});
+
+test("the chat shows a working rewrite, its Undo card and its failure card where the composer's other notices sit", async () => {
+  const running = await renderWorkerSession("idle", { promptRewrite: { phase: "running" } });
+  assert.match(running, /data-state=running/u);
+  assert.match(running, /aria-busy=true/u);
+  assert.match(running, /\?disabled=true/u, "a running rewrite cannot be asked twice");
+  assert.match(running, /<span class="hui-orbit" aria-hidden="true" data-testid="rewrite-orbit"><i><\/i><i><\/i><i><\/i><\/span>/u, "the working rewrite draws the shared orbit inside its button");
+  assert.match(running, /aria-live="polite">Rewriting your prompt…<\/span>/u);
+  assert.doesNotMatch(running, /chat-composer-rewrite-notice/u, "a running rewrite draws no card yet");
+
+  const applied = await renderWorkerSession("idle", { promptRewrite: { phase: "applied" } });
+  assert.match(applied, /class="chat-composer-neighbor-card chat-composer-neighbor-card--info chat-composer-rewrite-notice"/u);
+  assert.match(applied, />Prompt rewritten</u);
+  assert.match(applied, />Undo<\/button>/u);
+  assert.ok(applied.indexOf("chat-composer-rewrite-notice") < applied.indexOf("<form class=\"agent-chat__input"), "the card sits above the composer it belongs to");
+
+  const REFUSAL = "Choose a utility model in Settings → Models before rewriting a prompt.";
+  const failed = await renderWorkerSession("idle", { promptRewrite: { phase: "failed", error: REFUSAL } });
+  assert.match(failed, /class="chat-composer-neighbor-card chat-composer-neighbor-card--danger chat-composer-rewrite-notice"/u);
+  assert.match(failed, /role="alert"/u);
+  assert.match(failed, /Choose a utility model in Settings → Models before rewriting a prompt\./u);
+  assert.match(failed, />Retry<\/button>/u);
+
+  const launch = await renderWorkerSession("idle", {
+    session: undefined, workers: [], directorySuggestions: [], launchModels: [], groups: [], promptRewrite: { phase: "applied" },
+  });
+  assert.match(launch, />Prompt rewritten</u, "New Session's composer offers the same Undo");
+});

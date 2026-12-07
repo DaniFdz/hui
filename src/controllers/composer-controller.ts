@@ -4,7 +4,8 @@
  * command menu and the commands it lists; local path and bot mention completion; sending a prompt, a steer, a
  * follow-up or a composer command (`/clear`, `/reload`, `/compact`, `/btw` with its side chat view), with the first prompt
  * of a launched session held until it is idle; stopping a turn, compacting, rewinding to a message, the Fork dialog's
- * target, answering a question and requesting a fresh progress card; and the session's message queue, with the edit of one queued message and the
+ * target, answering a question and requesting a fresh progress card; the rewrite of the draft through the gateway's
+ * utility model, with the Undo that puts its exact bytes back; and the session's message queue, with the edit of one queued message and the
  * requests that edit, remove, move and steer queued messages, or send the steered ones now. The shell reads its
  * props, hands it the queue from the conversation's snapshots and events, and points it at the mounted rich editor
  * (`lib/composer/editor.ts`), whose control is where a completion reads and writes the draft.
@@ -13,7 +14,9 @@ import type { LitElement, ReactiveControllerHost } from "lit";
 import { abortSession, answerQuestion as answerQuestionRequest, askSideQuestion, cancelCompaction, clearSession, compactSession, continueSession, followUpSession, loadCommands, mutateQueuedMessage, reloadSession, recomputeSessionProgress, rewindSession, sendPrompt, sendQueuedSteersNow, setSessionGoal, steerSession, type Attachment, type PromptMode, type QuestionResponse, type QueueSnapshot, type RewindTarget, type RuntimeCommand, type SessionSnapshot, type SessionStatus, type SessionView, type TranscriptAttachment } from "../api/sessions.ts";
 import { readTranscriptAttachments } from "../api/attachments.ts";
 import { loadLocalPathSuggestions } from "../api/local-paths.ts";
+import { improvePrompt } from "../api/prompt.ts";
 import type { ForkTarget } from "../components/fork-dialog.ts";
+import type { PromptRewriteProps } from "../components/rewrite-draft-button.ts";
 import { attachmentPreview, attachmentRefusal, readAttachment, validateAttachmentTotal, type AttachmentRefusalOptions } from "../lib/attachments.ts";
 import type { BotView } from "../lib/bots/bots.ts";
 import { listComposerDraftSessionIds, mayUseComposerDraftKey, mergeComposerDraft, NEW_SESSION_DRAFT_KEY, readComposerDraft, sessionDraftKey, sessionIdFromDraftKey, writeComposerDraft, type ComposerDraft } from "../lib/composer/drafts.ts";
@@ -96,6 +99,17 @@ export class ComposerController {
   #commandsRequest = 0;
   #localPathsRequest = 0;
   #localPathCwd = "";
+  /** What the composer's rewrite is doing, drawn by `components/rewrite-draft-button.ts`. */
+  promptRewrite: PromptRewriteProps = { phase: "idle" };
+  /** The rewrite request in flight, as its id and the abort that withdraws it: a reply that arrives after the draft
+   * moved is dropped, and a session switch or an unmount cancels the call itself. */
+  #rewriteRequest = 0;
+  #rewriteAbort: AbortController | undefined;
+  /** The draft's text before the rewrite that landed, kept byte-exact for Undo with the key it belonged to. */
+  #rewriteUndo: { text: string; key: string } | undefined;
+  /** Set while HUI writes a rewrite into the editor itself: that write fires the editor's own onChange, which would
+   * otherwise read as the operator typing and take away the card the write just set. */
+  #rewriteApplying = false;
 
   constructor(host: ComposerHost, deps: ComposerDeps) {
     this.#host = host;
@@ -149,6 +163,7 @@ export class ComposerController {
     }
     this.draftKey = key;
     this.draftHydrated = true;
+    this.#cancelPromptRewrite();
     const load = ++this.draftLoad;
     const edit = ++this.draftEdit;
     this.setDraft("");
@@ -170,6 +185,14 @@ export class ComposerController {
     const hadText = this.draft.trim() !== "";
     this.draftEdit += 1;
     this.draft = draft;
+    // A rewrite and its Undo write the draft through the editor's `replaceRange`, and that fires this same onChange:
+    // HUI's own edit is not the operator typing, so it neither takes away the card that edit just set nor the exact
+    // bytes its Undo has to give back. Every other keystroke does both, and a keystroke while the model still works
+    // withdraws that call: its answer is about text that is no longer on screen, so it is not worth waiting for.
+    if (!this.#rewriteApplying) {
+      if (this.promptRewrite.phase === "running") this.#cancelPromptRewrite();
+      else this.#clearPromptRewriteNotice();
+    }
     if ((draft.trim() !== "") !== hadText) this.#host.requestUpdate();
     void this.persistDraft();
   };
@@ -569,6 +592,7 @@ export class ComposerController {
     this.resetLocalPaths();
     this.pendingCommandBrowse = false;
     this.sending = false;
+    this.#cancelPromptRewrite();
     this.adoptQueue(EMPTY_QUEUE);
   }
 
@@ -630,6 +654,8 @@ export class ComposerController {
       this.#deps.showNote(action.note, "error");
       return;
     }
+    // From here the send takes the draft, so the rewrite's card and its undo target leave with it.
+    this.#cancelPromptRewrite();
     if (action.kind === "clear" || action.kind === "reload") {
       const command = action.kind;
       this.#deps.showNote("", "info");
@@ -814,6 +840,123 @@ export class ComposerController {
         this.#host.requestUpdate();
       });
   };
+
+  /**
+   * Rewrites the draft the operator is still writing through the gateway's utility model (docs/api.md#post-__huipromptimprove).
+   * The draft stays a draft: nothing is sent, the attachments and the editor are left as they are, and only the answer
+   * that still belongs to this draft lands — the key and the edit it was asked about are captured here, so typing, a
+   * session switch or an unmounted composer drops a reply about text that is no longer on screen. A second press while
+   * it works does nothing, and a draft that trims to nothing is refused before anything is spent.
+   */
+  rewritePrompt = () => {
+    if (this.promptRewrite.phase === "running") return;
+    const text = this.draft;
+    if (!text.trim()) return;
+    const key = this.draftKey;
+    const edit = this.draftEdit;
+    const request = ++this.#rewriteRequest;
+    this.#rewriteAbort?.abort();
+    const abort = new AbortController();
+    this.#rewriteAbort = abort;
+    this.promptRewrite = { phase: "running" };
+    this.#host.requestUpdate();
+    const sessionId = this.#conversation.selected?.id;
+    void improvePrompt({ prompt: text, ...(sessionId ? { sessionId } : {}) }, { signal: abort.signal })
+      .then((reply) => {
+        if (request !== this.#rewriteRequest) return;
+        this.#rewriteAbort = undefined;
+        // The reply is about text this composer no longer holds: it lands nowhere — no text, no card, no error — and the
+        // button goes back to resting rather than spinning for an answer that already came.
+        if (key !== this.draftKey || edit !== this.draftEdit) {
+          this.promptRewrite = { phase: "idle" };
+          this.#host.requestUpdate();
+          return;
+        }
+        // The text this rewrite replaces is captured byte-exact before the editor takes the new one, so Undo gives back
+        // exactly what was there, and a second rewrite replaces that target.
+        const previous = this.#rewriteUndo;
+        this.#rewriteUndo = { text, key };
+        if (!this.#writeDraftThroughEditor(reply.prompt)) {
+          this.#rewriteUndo = previous;
+          this.promptRewrite = { phase: "idle" };
+          this.#host.requestUpdate();
+          return;
+        }
+        this.promptRewrite = { phase: "applied" };
+        this.#host.requestUpdate();
+      })
+      .catch((error: unknown) => {
+        if (request !== this.#rewriteRequest) return;
+        this.#rewriteAbort = undefined;
+        // A request this controller withdrew says nothing at all: the state it belonged to is already gone.
+        if (abort.signal.aborted) return;
+        // The gateway's own sentence, verbatim: the one that says to choose a utility model is the operator's to act on.
+        this.promptRewrite = { phase: "failed", error: error instanceof Error ? error.message : "Could not rewrite that prompt." };
+        this.#host.requestUpdate();
+      });
+  };
+
+  /** Undo puts the exact bytes the last rewrite replaced back into the draft, caret at the end, and takes the card away. */
+  #undoPromptRewrite = () => {
+    const undo = this.#rewriteUndo;
+    if (!undo || undo.key !== this.draftKey) return;
+    if (!this.#writeDraftThroughEditor(undo.text)) return;
+    this.#rewriteUndo = undefined;
+    this.promptRewrite = { phase: "idle" };
+    this.#host.requestUpdate();
+  };
+
+  /**
+   * Writes a rewrite, or its Undo, into the live editor — never through `setDraft`/`setMarkdown`, which would replace the
+   * document the operator is typing in. The caret follows the text to its end and focus stays in the editor. This is a
+   * programmatic edit, so the onChange it fires is guarded: the draft is stored as typed text would be, and the card the
+   * edit belongs to survives it. False when no editor is mounted, where there is nothing to write into.
+   */
+  #writeDraftThroughEditor(text: string): boolean {
+    const control = this.#deps.editor()?.control;
+    if (!control) return false;
+    this.#rewriteApplying = true;
+    try {
+      control.replaceRange(0, control.text().length, text, text.length);
+    } finally {
+      this.#rewriteApplying = false;
+    }
+    control.focus();
+    control.caretAtEnd();
+    // A surface that reported no change would leave this controller's copy of the draft behind its editor's text.
+    if (control.text() !== this.draft) {
+      this.draft = control.text();
+      void this.persistDraft();
+      this.#host.requestUpdate();
+    }
+    return true;
+  }
+
+  /** Typing puts something else on screen, so whatever the rewrite has to say about the draft it saw — an Undo of
+   * exact bytes that are gone, a failure to retry from text that has moved on, a request still running — goes with it;
+   * the button itself stays, ready to ask again about what is there now. */
+  #clearPromptRewriteNotice(): void {
+    this.#rewriteUndo = undefined;
+    if (this.promptRewrite.phase === "idle") return;
+    this.promptRewrite = { phase: "idle" };
+    this.#host.requestUpdate();
+  }
+
+  /** Withdraws an unfinished rewrite and drops its card and undo target: the draft it was about is leaving. */
+  #cancelPromptRewrite(): void {
+    this.#rewriteRequest += 1;
+    this.#rewriteAbort?.abort();
+    this.#rewriteAbort = undefined;
+    this.#rewriteUndo = undefined;
+    if (this.promptRewrite.phase === "idle") return;
+    this.promptRewrite = { phase: "idle" };
+    this.#host.requestUpdate();
+  }
+
+  /** The composer is leaving the page: an unfinished rewrite applies nothing and its state goes with the element. */
+  dispose(): void {
+    this.#cancelPromptRewrite();
+  }
 
   /** The goal editor; a completed change and a session switch close it. */
   goalPanel: GoalPanelState = CLOSED_GOAL_PANEL;
@@ -1046,7 +1189,7 @@ export class ComposerController {
       });
   };
 
-  props(): Pick<HomeProps, "sending" | "rewindPending" | "forkPending" | "onSendPrompt" | "onContinueInterrupted" | "onAbort" | "onRewind" | "onFork" | "onCompact" | "onCancelCompaction" | "onAnswerQuestion" | "onGoalChange" | "goalPanel" | "progressRefresh" | "onRecomputeProgress" | "onGoalEdit" | "onGoalSave" | "onGoalCancelEdit" | "draft" | "attachments" | "onDraftChange" | "onDraftInput" | "commandMenu" | "onCommandQuery" | "onCommandKeydown" | "localPathMenu" | "onLocalPathQuery" | "onLocalPathKeydown" | "onAddAttachments" | "onRemoveAttachment" | "queue" | "queueEditingId" | "queueEditingText" | "onQueueEdit" | "onQueueEditChange" | "onQueueEditSubmit" | "onQueueEditCancel" | "onQueueRemove" | "onQueueMove" | "onQueueSteer" | "onQueueSteerNow"> {
+  props(): Pick<HomeProps, "sending" | "rewindPending" | "forkPending" | "onSendPrompt" | "onContinueInterrupted" | "onAbort" | "onRewind" | "onFork" | "onCompact" | "onCancelCompaction" | "onAnswerQuestion" | "onGoalChange" | "goalPanel" | "progressRefresh" | "onRecomputeProgress" | "onGoalEdit" | "onGoalSave" | "onGoalCancelEdit" | "draft" | "attachments" | "onDraftChange" | "onDraftInput" | "promptRewrite" | "onRewritePrompt" | "onUndoPromptRewrite" | "onRetryPromptRewrite" | "commandMenu" | "onCommandQuery" | "onCommandKeydown" | "localPathMenu" | "onLocalPathQuery" | "onLocalPathKeydown" | "onAddAttachments" | "onRemoveAttachment" | "queue" | "queueEditingId" | "queueEditingText" | "onQueueEdit" | "onQueueEditChange" | "onQueueEditSubmit" | "onQueueEditCancel" | "onQueueRemove" | "onQueueMove" | "onQueueSteer" | "onQueueSteerNow"> {
     const conversation = this.#conversation;
     const sending = this.sending;
     return {
@@ -1072,6 +1215,11 @@ export class ComposerController {
       attachments: this.attachments,
       onDraftChange: this.updateDraft,
       onDraftInput: this.#typeDraft,
+      promptRewrite: this.promptRewrite,
+      onRewritePrompt: this.rewritePrompt,
+      onUndoPromptRewrite: this.#undoPromptRewrite,
+      // A retry is the same request again, from whatever the draft holds when it is pressed.
+      onRetryPromptRewrite: this.rewritePrompt,
       commandMenu: {
         open: this.slashQuery !== null && !sending && !conversation.opening && !this.#deps.launching() && (!this.#deps.composerSession() || conversation.connection === "live"),
         commands: this.#menuCommands(),

@@ -685,6 +685,8 @@ export class HuiApp extends HuiElement {
 
   override disconnectedCallback() {
     void this.composer.persistDraft();
+    // An unfinished rewrite belongs to the composer that is leaving: its answer applies nothing.
+    this.composer.dispose();
     super.disconnectedCallback();
     // A pane leaving the page withdraws its chat note from the shell's one slot, so no note lingers over a page its pane
     // has left; a pane that comes back opens its session fresh, so this withdrawal is final. Archive and action notices

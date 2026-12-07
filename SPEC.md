@@ -1974,6 +1974,14 @@ Slack. Markdown already typed or carried over (`**bold**`, `__bold__`, `~~strike
 Slack. Lists, quotes, tables and fenced code blocks pass through as themselves.
 Prompts HUI writes for routines and triggers stay plain text.
 
+Beside the microphone the composer offers one more action, and only while its draft holds words: **Rewrite**
+hands that draft to Settings' utility model, which answers a deeper version of the prompt instead of an answer to
+it. The composer stays editable while the model works. The answer replaces the draft as an ordinary edit in the
+same box, with the caret at its end, and nothing is sent: the attachments, the pickers and the transcript stay as
+they were. The cards above the composer then offer **Undo**, which puts the exact bytes the rewrite replaced back.
+A rewrite whose draft changed while the model worked applies nothing, and keeps what the operator typed. A refused
+rewrite leaves the draft alone and says why in the composer's own error card, with a **Retry**.
+
 Enter sends (or steers while running) on a keyboard with the default Enter preference,
 except inside a Markdown block. In an unclosed fenced code block (```` ``` ```` or
 `~~~`, quoted or list-nested included) Enter inserts a newline instead of sending

@@ -66,6 +66,7 @@ const fake = vi.hoisted(() => ({
   aborts: [] as string[],
   steerNows: [] as { id: string; resolve: () => void; reject: (error: Error) => void }[],
   sideQuestions: [] as { id: string; question: string; resolve: (result: { question: string; answer: string; model: string }) => void; reject: (error: Error) => void }[],
+  rewrites: [] as { prompt: string; sessionId?: string; signal?: AbortSignal; resolve: (result: { prompt: string; model: string }) => void; reject: (error: Error) => void }[],
 }));
 vi.mock("../api/sessions.ts", () => ({
   recomputeSessionProgress: (id: string) => new Promise<void>((resolve, reject) => fake.progressRequests.push({ id, resolve, reject })),
@@ -89,6 +90,12 @@ vi.mock("../api/local-paths.ts", () => ({
     return [{ path: "src/", kind: "directory" }, { path: "src/app.ts", kind: "file" }];
   },
 }));
+vi.mock("../api/prompt.ts", () => ({
+  improvePrompt: (request: { prompt: string; sessionId?: string }, options: { signal?: AbortSignal } = {}) =>
+    new Promise<{ prompt: string; model: string }>((resolve, reject) => {
+      fake.rewrites.push({ prompt: request.prompt, sessionId: request.sessionId, signal: options.signal, resolve, reject });
+    }),
+}));
 vi.mock("../lib/composer/drafts.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../lib/composer/drafts.ts")>(),
   readComposerDraft: async (key: string) => fake.drafts.get(key) ?? { text: "", attachments: [] },
@@ -109,6 +116,7 @@ beforeEach(() => {
   fake.aborts = [];
   fake.steerNows = [];
   fake.sideQuestions = [];
+  fake.rewrites = [];
 });
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -845,4 +853,174 @@ test("switching sessions while a refused launch prompt is recovered keeps it out
   assert.equal(controller.draft, "", "the second conversation's composer is left alone");
   assert.deepEqual(controller.attachments, [], "the refused files never land in the second conversation");
   assert.deepEqual(fake.drafts.get(sessionDraftKey("s1")), { text: "first", attachments: files }, "the refused prompt waits on its own session's draft");
+});
+
+/* ── the composer's rewrite ─────────────────────────────────────────────── */
+
+/** Leading spaces and a trailing newline on purpose: Undo has to give back these exact bytes, not a trimmed copy. */
+const ORIGINAL_DRAFT = "  make the tests faster, then ship\n";
+
+/** A composer on `s1` whose editor fires its onChange into the draft, the way the view wires it. Every write the
+ * editor reports is counted, because that report is the only way the controller learns of an edit it made itself. */
+async function rewritable() {
+  const { editor, state, onChange } = fakeEditor();
+  const selected = { current: { id: "s1", status: "idle" } as SessionView };
+  const made = composer(selected, { editor });
+  const reports = { changes: 0 };
+  onChange((markdown) => {
+    reports.changes += 1;
+    made.controller.props().onDraftInput(markdown);
+  });
+  made.controller.switchDraft(sessionDraftKey("s1"));
+  await settle();
+  made.controller.setDraft(ORIGINAL_DRAFT);
+  return { ...made, editor, state, selected, reports, typed: (text: string) => {
+    state.value = text;
+    made.controller.props().onDraftInput(text);
+  } };
+}
+
+test("a rewrite lands in the editor itself with focus and the caret kept, and Undo gives back the exact bytes", async () => {
+  const { controller, state } = await rewritable();
+  const [start, end] = [state.start, state.end];
+  controller.props().onRewritePrompt();
+  assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "running" });
+  assert.deepEqual(fake.rewrites.map(({ prompt, sessionId }) => [prompt, sessionId]), [[ORIGINAL_DRAFT, "s1"]], "the draft goes as it is written, with its session");
+
+  fake.rewrites[0]?.resolve({ prompt: "Make the tests faster, then ship.", model: "utility-fixture" });
+  await settle();
+  assert.equal(state.value, "Make the tests faster, then ship.", "the answer reaches the editor, never a rendered draft");
+  assert.equal(controller.draft, "Make the tests faster, then ship.");
+  assert.equal(controller.props().promptRewrite.phase, "applied");
+  assert.equal(state.focused, 1, "focus stays in the editor the operator is typing in");
+  assert.deepEqual([state.start, state.end], [33, 33], "the caret sits at the end of the rewritten text");
+  assert.deepEqual([start, end], [ORIGINAL_DRAFT.length, ORIGINAL_DRAFT.length], "the editor was already at its end");
+  assert.deepEqual(fake.drafts.get(sessionDraftKey("s1")), { text: "Make the tests faster, then ship.", attachments: [] }, "the rewritten draft is stored");
+
+  controller.props().onUndoPromptRewrite();
+  assert.equal(state.value, ORIGINAL_DRAFT, "Undo restores the original bytes, spaces and newline included");
+  assert.equal(controller.draft, ORIGINAL_DRAFT);
+  assert.equal(controller.props().promptRewrite.phase, "idle", "and takes the card away with it");
+  assert.equal(state.focused, 2);
+  assert.deepEqual([state.start, state.end], [ORIGINAL_DRAFT.length, ORIGINAL_DRAFT.length], "the caret is at the end of the restored draft");
+  assert.deepEqual(fake.drafts.get(sessionDraftKey("s1")), { text: ORIGINAL_DRAFT, attachments: [] });
+  assert.equal(fake.rewrites.length, 1, "Undo asks the gateway nothing");
+});
+
+test("the programmatic apply is not typing: it stores the draft and leaves its own card and undo target alone", async () => {
+  const { controller, state, reports } = await rewritable();
+  const before = reports.changes;
+  controller.props().onRewritePrompt();
+  fake.rewrites[0]?.resolve({ prompt: "Rewritten.", model: "utility-fixture" });
+  await settle();
+  assert.equal(reports.changes - before, 1, "the editor did report the change, so the apply really did look like an edit");
+  assert.equal(state.value, "Rewritten.");
+  assert.equal(controller.props().promptRewrite.phase, "applied", "HUI's own edit never clears the card it just set");
+  assert.deepEqual(fake.drafts.get(sessionDraftKey("s1")), { text: "Rewritten.", attachments: [] }, "it is persisted like typed text");
+
+  controller.props().onUndoPromptRewrite();
+  assert.equal(state.value, ORIGINAL_DRAFT, "and the undo target survived it too");
+  assert.equal(controller.props().promptRewrite.phase, "idle");
+});
+
+test("a reply about a draft that moved lands nowhere: no text, no card", async () => {
+  const typed = "draft that moved";
+  const first = await rewritable();
+  first.controller.props().onRewritePrompt();
+  first.typed(typed);
+  assert.equal(fake.rewrites[0]?.signal?.aborted, true, "typing withdraws a call whose answer could not land");
+  fake.rewrites[0]?.resolve({ prompt: "REWRITTEN", model: "utility-fixture" });
+  await settle();
+  assert.equal(first.state.value, typed, "the editor keeps what was typed");
+  assert.equal(first.controller.draft, typed);
+  assert.deepEqual({ ...first.controller.props().promptRewrite }, { phase: "idle" }, "no error card and no undo offer: the button simply rests");
+  assert.equal(fake.drafts.get(sessionDraftKey("s1"))?.text, typed);
+
+  // The same draft text in another composer is not this composer's draft either.
+  const second = await rewritable();
+  second.controller.props().onRewritePrompt();
+  second.controller.draftKey = sessionDraftKey("s2");
+  fake.rewrites[1]?.resolve({ prompt: "REWRITTEN", model: "utility-fixture" });
+  await settle();
+  assert.equal(second.state.value, ORIGINAL_DRAFT, "a reply for another draft key changes no text");
+  assert.deepEqual({ ...second.controller.props().promptRewrite }, { phase: "idle" });
+});
+
+test("a second press while it works asks the utility model once, and an empty draft asks nothing", async () => {
+  const { controller } = await rewritable();
+  controller.props().onRewritePrompt();
+  controller.props().onRewritePrompt();
+  assert.equal(fake.rewrites.length, 1, "the running press does nothing");
+
+  const empty = await rewritable();
+  empty.controller.setDraft("   \n ");
+  empty.controller.props().onRewritePrompt();
+  assert.equal(fake.rewrites.length, 1, "a draft that trims to nothing is refused here, before anything is spent");
+  assert.deepEqual({ ...empty.controller.props().promptRewrite }, { phase: "idle" });
+});
+
+test("a send and a keystroke each take the rewrite card with them", async () => {
+  const { controller } = await rewritable();
+  controller.props().onRewritePrompt();
+  fake.rewrites[0]?.resolve({ prompt: "Rewritten.", model: "utility-fixture" });
+  await settle();
+  assert.equal(controller.props().promptRewrite.phase, "applied");
+  controller.send("Rewritten.");
+  assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "idle" }, "a sent prompt has nothing left to undo");
+  fake.prompts[0]?.resolve();
+  await settle();
+
+  controller.setDraft(ORIGINAL_DRAFT);
+  controller.props().onRewritePrompt();
+  fake.rewrites[1]?.resolve({ prompt: "Rewritten again.", model: "utility-fixture" });
+  await settle();
+  controller.props().onDraftInput("Rewritten again, plus this");
+  assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "idle" }, "typing takes a card whose draft has moved on");
+});
+
+test("a session switch or a leaving composer withdraws the request and clears the card", async () => {
+  const { controller } = await rewritable();
+  controller.props().onRewritePrompt();
+  const signal = fake.rewrites[0]?.signal;
+  controller.switchDraft(sessionDraftKey("s2"));
+  assert.equal(signal?.aborted, true, "the call in flight is withdrawn, so its answer never arrives");
+  assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "idle" });
+
+  const leaving = await rewritable();
+  leaving.controller.props().onRewritePrompt();
+  const second = fake.rewrites[1]?.signal;
+  leaving.controller.dispose();
+  assert.equal(second?.aborted, true);
+  assert.deepEqual({ ...leaving.controller.props().promptRewrite }, { phase: "idle" });
+});
+
+test("a refusal keeps the gateway's own sentence, leaves the draft as it was and retries from it", async () => {
+  const REFUSAL = "Choose a utility model in Settings → Models before rewriting a prompt.";
+  const { controller, state } = await rewritable();
+  controller.props().onRewritePrompt();
+  fake.rewrites[0]?.reject(new Error(REFUSAL));
+  await settle();
+  assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "failed", error: REFUSAL }, "the sentence reaches the card verbatim");
+  assert.equal(controller.draft, ORIGINAL_DRAFT, "a failed rewrite never touches the draft");
+  assert.equal(state.value, ORIGINAL_DRAFT);
+
+  controller.props().onRetryPromptRewrite();
+  assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "running" });
+  assert.equal(fake.rewrites.length, 2, "Retry asks the same question again");
+  assert.deepEqual(fake.rewrites[1]?.prompt, ORIGINAL_DRAFT);
+  fake.rewrites[1]?.resolve({ prompt: "Rewritten on the second ask.", model: "utility-fixture" });
+  await settle();
+  assert.equal(state.value, "Rewritten on the second ask.");
+  assert.equal(controller.props().promptRewrite.phase, "applied");
+});
+
+test("a reply that arrives after a withdrawal says nothing at all", async () => {
+  const { controller, notes } = await rewritable();
+  controller.props().onRewritePrompt();
+  const pending = fake.rewrites[0];
+  controller.switchDraft(sessionDraftKey("s2"));
+  pending?.reject(new Error("The client went away."));
+  await settle();
+  assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "idle" }, "a withdrawn request cards no failure");
+  assert.deepEqual(notes, [], "and shows no floating note either");
 });

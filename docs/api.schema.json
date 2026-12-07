@@ -8804,6 +8804,46 @@
         }
       }
     },
+    "PromptImproveError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "PromptImproveRequest": {
+      "type": "object",
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      }
+    },
+    "PromptImproveResponse": {
+      "type": "object",
+      "required": [
+        "prompt",
+        "model"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        }
+      }
+    },
     "ProviderAnswerRequest": {
       "type": "object",
       "required": [
@@ -16704,6 +16744,11 @@
       "ScreenStatus",
       "ScreenViewConnection",
       "ScreenViewState"
+    ],
+    "prompt": [
+      "PromptImproveError",
+      "PromptImproveRequest",
+      "PromptImproveResponse"
     ]
   },
   "x-hui-routes": [
@@ -17621,6 +17666,16 @@
       },
       "response": {
         "$ref": "#/$defs/PowerResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/prompt/improve",
+      "request": {
+        "$ref": "#/$defs/PromptImproveRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/PromptImproveResponse"
       }
     },
     {

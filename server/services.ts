@@ -119,6 +119,8 @@ import { createPowerRoutes } from "./routes/power.ts";
 import { createTranscriptionRoutes } from "./routes/transcriptions.ts";
 import { TranscriptionService } from "./transcriptions/service.ts";
 import { createAppRoutes } from "./routes/app.ts";
+import { createPromptRoutes } from "./routes/prompt.ts";
+import { runPiUtilityPrompt } from "./runtimes/pi.ts";
 import { openChatInApp } from "./desktop-app.ts";
 import { createHostMetricsRoutes } from "./routes/host-metrics.ts";
 import { createProviderRoutes } from "./routes/providers.ts";
@@ -665,6 +667,17 @@ export const notificationRoutes = createNotificationRoutes({
   sendTestPush,
 });
 export const appRoutes = createAppRoutes({ openChatInApp });
+/** The composer's rewrite: the utility model, one session's own working directory and the context its live snapshot
+ * already holds. A remote session's directory is not on this machine, so the rewrite runs in the home directory, as
+ * `/btw` does. */
+export const promptRoutes = createPromptRoutes({
+  settings: readHuiSettings,
+  session: async (id) => {
+    const record = (await readRegistry()).find((each) => each.id === id);
+    return record && { cwd: record.worker ? homedir() : record.cwd, transcript: liveSessions.transcript(id) };
+  },
+  run: runPiUtilityPrompt,
+});
 const hostMetrics = createHostMetrics();
 sampleInBackground(hostMetrics);
 export const hostMetricsRoutes = createHostMetricsRoutes({ hostMetrics, history: hostMetrics.history });
