@@ -1959,7 +1959,7 @@ export type LiveVoiceProps = {
 /**
  * The conversation's live call, in the composer's action row beside the microphone: the primary round button an
  * operator presses to start talking to the conversation hands-free (docs/api.md#post-__huisessionsidlive). It is the
- * same call the bot header's Call control places, so a chat that already has one returns to it instead of forking.
+ * same call the bot header's ⋯ menu entry places, so a chat that already has one returns to it instead of forking.
  */
 export function renderLiveVoiceButton(liveVoice: LiveVoiceProps | undefined, locked = false) {
   if (!liveVoice) return nothing;

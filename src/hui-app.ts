@@ -1674,8 +1674,8 @@ export class HuiApp extends HuiElement {
     if (moved || (this.callRunning() && (phase === "requesting" || phase === "recording"))) this.dictation.cancel();
   }
 
-  /** The conversation's call from its composer: no bot's chat (which keeps its header Call), and one live session at a
-   * time, so pressing it while another call runs ends that call with a sentence. */
+  /** The conversation's call from its composer: a bot's chat too (whose header holds the same call in its ⋯ menu),
+   * and one live session at a time, so pressing it while another call runs ends that call with a sentence. */
   private liveVoiceProps(): HomeProps["liveVoice"] {
     const session = this.conversation.selected;
     const shell = this.callShell();
@@ -1689,7 +1689,7 @@ export class HuiApp extends HuiElement {
   }
 
   /**
-   * The one call this app places: a bot's chat starts its bot's call (so the composer's button and the header's Call
+   * The one call this app places: a bot's chat starts its bot's call (so the composer's button and its ⋯ menu entry
    * are never two calls), and any other conversation starts its own live session through the gateway's session route.
    * A call already up elsewhere is replaced, and the new one opens with the sentence that says so: the operator
    * pressed this to talk now.
@@ -1703,9 +1703,9 @@ export class HuiApp extends HuiElement {
       this.sessions.notify(`Hang up the call with ${this.voice.call?.bot.name ?? "the other one"} first.`, true);
       return;
     }
-    // The composer's button is the call entry now, so the call it starts takes focus as the header's Call does: the
-    // overlay covers the editor that was focused, and leaving focus behind it would keep the chat typing into an editor
-    // nobody can see. A call is only placed from a composer on screen, so no panel is hiding this view.
+    // A call started from this button takes focus as the header's ⋯ menu entry (Call <bot> / Return to the call)
+    // does: the overlay covers the editor that was focused, and leaving focus behind it would keep the chat typing
+    // into an editor nobody can see. A call is only placed from a composer on screen, so no panel is hiding this view.
     void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call__control--hangup, .bot-call__close")?.focus());
   }
 
