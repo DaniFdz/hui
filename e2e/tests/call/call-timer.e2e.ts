@@ -38,7 +38,9 @@ test("Call over a bot's chat draws its colour, face, name, Connecting…, the ti
     await hui.allowMedia();
     await hui.controllableClock();
     const start = await hui.intercept("POST", /\/__hui\/bots\/[^/]+\/calls$/u);
-    await screen.getByTestId("chat-header").getByRole("button", "Call Juno").tap();
+    // The chat's primary call entry is its composer's round button, and the view takes the focus from whichever entry
+    // placed the call: it opens with the focus on Hang up.
+    await screen.getByRole("button", "Start a live call").tap();
 
     const view = screen.getByLabel("Call with Juno");
     await expect(view).toBeVisible();

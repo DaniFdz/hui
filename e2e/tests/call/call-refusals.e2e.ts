@@ -47,7 +47,7 @@ test("a call ChatGPT will not take shows Call failed with the gateway's message,
     const transcript = screen.getByTestId("transcript");
     await expect(transcript.getByText("Say hi to Juno")).toBeVisible();
     const chat = await hui.textOf(transcript);
-    const call = header.getByRole("button", "Call Juno");
+    const call = screen.getByRole("button", "Start a live call");
 
     // The gateway's own refusal, unasked for: this fixture has no ChatGPT login, and its message is what a caller reads.
     await call.tap();
@@ -71,11 +71,12 @@ test("a call ChatGPT will not take shows Call failed with the gateway's message,
       await expect(screen.getByLabel("Call with Juno")).toHaveCount(0);
     }
 
-    // A call that never started leaves nothing in the chat, and the focus goes back to the button that offers it.
+    // A call that never started leaves nothing in the chat, and the focus goes back to the chat's own call entries:
+    // the header's ⋯ menu, whose first item places the call.
     await expect(transcript).toBeVisible();
     await expect.poll(async () => hui.textOf(transcript)).toBe(chat);
     await expect(transcript.getByText(/^Call with Juno/u)).toHaveCount(0);
-    await expect(call).toBeFocused();
+    await expect(header.getByRole("button", "Actions for Juno")).toBeFocused();
   } finally {
     await signedIn.stop();
   }

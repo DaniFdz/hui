@@ -255,11 +255,20 @@ test("the bot panel saves each setting through its controller and only offers fo
   assert.deepEqual(props.settings.directory.suggestions, ["/box/project"]);
 });
 
-test("chat header actions use the same Edit, Archive and Delete paths as the roster", () => {
+test("chat header actions name each entry: Call calls, Edit edits, and only Delete deletes", () => {
   const app = setup();
   const { template } = workspace(app);
   const action = binding(template, ".onPaneBotAction");
   assert.ok(typeof action === "function");
+  const open = vi.fn();
+  app["openCall"] = open;
+  action("call");
+  assert.deepEqual(open.mock.calls, [[BOT]], "Call reaches the same openCall the header's own button did");
+  assert.equal(app["bots"].deleting, undefined, "and starting a call never deletes the bot");
+  assert.equal(app["bots"].archiving, undefined);
+  assert.throws(() => (action as (value: string) => void)("nonsense"), /Unhandled bot header action: nonsense/u,
+    "an action the menu cannot draw fails loudly instead of falling through to Delete");
+  assert.equal(app["bots"].deleting, undefined);
   app["openEditBot"] = vi.fn();
   action("edit");
   assert.deepEqual(vi.mocked(app["openEditBot"]).mock.calls, [[BOT]]);

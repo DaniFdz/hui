@@ -1,8 +1,8 @@
 /**
  * Minimizing a call and going back to it (CALL-009): **Minimize the call** shrinks the view to a bar above the chat with
  * the bot's face, its name, the call's status, its timer, a microphone button and Hang up, the chat underneath stays
- * usable, and either the bar's *Return to the call with <bot>* or the header's button of that name opens the view again
- * with the same call still up.
+ * usable, and either the bar's *Return to the call with <bot>* or its chat header's ⋯ menu, whose first item reads
+ * *Return to the call*, opens the view again with the same call still up.
  *
  * The gateway's start is held (`hui.intercept`), so the call keeps the surface it has before it connects — status
  * *Connecting…*, the timer running — which is all this outcome is about: the bar, the way back and the chat under it.
@@ -33,7 +33,7 @@ test("Minimize the call leaves a bar with the bot's face, name, status and timer
     // The call's timer is read on the app's own clock, so both sides of a minute are asserted instead of waited out.
     await hui.controllableClock();
     const start = await hui.intercept("POST", /\/__hui\/bots\/[^/]+\/calls$/u);
-    await header.getByRole("button", "Call Juno").tap();
+    await screen.getByRole("button", "Start a live call").tap();
 
     const view = screen.getByLabel("Call with Juno");
     await expect(view).toBeVisible();
@@ -76,10 +76,11 @@ test("Minimize the call leaves a bar with the bot's face, name, status and timer
     await expect(view.getByRole("status")).toHaveText("Connecting…");
     await expect(screen.getByLabel("Call with Juno, minimized")).toHaveCount(0);
 
-    // Minimized again, the header's button of the same name is the other way back, and it too keeps the call up.
+    // Minimized again, the ⋯ menu's Return is the other way back, and it too keeps the call up.
     await view.getByRole("button", "Minimize the call").tap();
     await expect(bar).toBeVisible();
-    await header.getByRole("button", "Return to the call with Juno").tap();
+    await header.getByRole("button", "Actions for Juno").tap();
+    await screen.getByRole("menuitem", "Return to the call", { visible: true }).tap();
     await expect(view).toBeVisible();
     await expect(view.getByLabel("Call time 1:05")).toBeVisible();
 

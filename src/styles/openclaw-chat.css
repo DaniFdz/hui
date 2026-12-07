@@ -504,7 +504,6 @@
   .chat-pane__creator { flex: none; }
   .chat-pane__creator-prefix { display: none; }
 }
-.chat .transcript__note { width: calc(100% - 36px); max-width: 48rem; margin: 6px auto; }
 .chat-composer-neighbor-card__actions { display: inline-flex; align-items: center; gap: 8px; }
 @media (max-width: 560px) {
   .chat-saved-copy-notice { grid-template-columns: 18px minmax(0, 1fr); }

@@ -32,7 +32,7 @@ test("The minimized call is a strip with the bot's face, status, timer and newes
     // The strip's timer is read on the app's own clock, so both sides of a minute are asserted instead of waited out.
     await hui.controllableClock();
     const start = await hui.intercept("POST", /\/__hui\/bots\/[^/]+\/calls$/u);
-    await header.getByRole("button", "Call Juno").tap();
+    await screen.getByRole("button", "Start a live call").tap();
     await start.arrived();
 
     await screen.getByLabel("Call with Juno").getByRole("button", "Minimize the call").tap();

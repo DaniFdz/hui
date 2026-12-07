@@ -42,7 +42,7 @@ test("a call whose microphone does not open says why and Back to the chat leaves
   await expect(transcript.getByText("Say hi to Juno")).toBeVisible();
   const chat = await hui.textOf(transcript);
 
-  await header.getByRole("button", "Call Juno").tap();
+  await screen.getByRole("button", "Start a live call").tap();
   const view = screen.getByLabel("Call with Juno");
   await expect(view).toBeVisible();
   await expect(view.getByText("Voice call")).toBeVisible();
@@ -69,7 +69,7 @@ test("a call in HUI's desktop app says it allows no microphone yet, and Back to 
   // at all: no permission, no device, nothing to ask for.
   await hui.spoofUserAgent(DESKTOP_AGENT);
   await hui.open(`/bots/${bot.id}`);
-  await header.getByRole("button", "Call Juno").tap();
+  await screen.getByRole("button", "Start a live call").tap();
   const view = screen.getByLabel("Call with Juno");
   await expect(view.getByText("Call failed")).toBeVisible();
   await expect(view.getByRole("alert")).toHaveText(DESKTOP);

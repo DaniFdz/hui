@@ -1474,13 +1474,13 @@ tree; a browser opens it from a link on HUI's own pages, such as the Bots tab
 
 ### Calls with GPT-Live
 
-The phone button in a bot's header calls the bot. Calls talk to GPT-Live in
-real time through the ChatGPT login you added in Settings → Models, so the
-button shows once there is one. The call opens over the chat with the bot's
-face in its color, a timer, captions of what you said and of the bot's answer,
-and **Mute**, **Speaker** and **Hang up**. **Minimize** leaves a bar above the
-chat, or at the top of any other page, with Mute and Hang up; it brings the call
-back. One call runs at a time.
+A bot's chat calls it from its ⋯ menu, and its panel from its own Call button.
+Calls talk to GPT-Live in real time through the ChatGPT login you added in
+Settings → Models, so both show once there is one. The call opens over the chat
+with the bot's face in its color, a timer, captions of what you said and of the
+bot's answer, and **Mute**, **Speaker** and **Hang up**. **Minimize** leaves a
+bar above the chat, or at the top of any other page, with Mute and Hang up; it
+brings the call back. One call runs at a time.
 
 Settings → Models → **Calls** shows the account calls use (the first one not
 waiting for its quota, as model turns choose) and the **default voice**. Each bot

@@ -442,7 +442,6 @@ export class HuiApp extends HuiElement {
   @property(paneCallback) onPaneOpenBot: ((botId: string) => void) | undefined;
   /** Set on the bot route's pane while the bot can be called. */
   @property(paneCallProperty) paneCall: PaneCall | undefined;
-  @property(paneCallback) onPaneCall: (() => void) | undefined;
   /** The app's calls (top-level only): the one live session, with a bot's chat or with a plain conversation, on
    * GPT-Live. A bot's call delegates to the bot; a conversation's call delegates to the conversation itself. */
   private readonly voice = new VoiceController(this, {
@@ -1674,8 +1673,8 @@ export class HuiApp extends HuiElement {
     if (moved || (this.callRunning() && (phase === "requesting" || phase === "recording"))) this.dictation.cancel();
   }
 
-  /** The conversation's call from its composer: no bot's chat (which keeps its header Call), and one live session at a
-   * time, so pressing it while another call runs ends that call with a sentence. */
+  /** The conversation's call from its composer: a bot's chat too (whose header holds the same call in its ⋯ menu),
+   * and one live session at a time, so pressing it while another call runs ends that call with a sentence. */
   private liveVoiceProps(): HomeProps["liveVoice"] {
     const session = this.conversation.selected;
     const shell = this.callShell();
@@ -1689,7 +1688,7 @@ export class HuiApp extends HuiElement {
   }
 
   /**
-   * The one call this app places: a bot's chat starts its bot's call (so the composer's button and the header's Call
+   * The one call this app places: a bot's chat starts its bot's call (so the composer's button and its ⋯ menu entry
    * are never two calls), and any other conversation starts its own live session through the gateway's session route.
    * A call already up elsewhere is replaced, and the new one opens with the sentence that says so: the operator
    * pressed this to talk now.
@@ -1699,7 +1698,14 @@ export class HuiApp extends HuiElement {
     const started = bot
       ? this.voice.startCall({ kind: "bot", id: bot.id, sessionId: bot.sessionId, name: bot.name }, { replace: true })
       : this.voice.startCall({ kind: "session", id: session.id, sessionId: session.id, name: session.title?.trim() || "This conversation" }, { replace: true });
-    if (!started) this.sessions.notify(`Hang up the call with ${this.voice.call?.bot.name ?? "the other one"} first.`, true);
+    if (!started) {
+      this.sessions.notify(`Hang up the call with ${this.voice.call?.bot.name ?? "the other one"} first.`, true);
+      return;
+    }
+    // A call started from this button takes focus as the header's ⋯ menu entry (Call <bot> / Return to the call)
+    // does: the overlay covers the editor that was focused, and leaving focus behind it would keep the chat typing
+    // into an editor nobody can see. A call is only placed from a composer on screen, so no panel is hiding this view.
+    void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call__control--hangup, .bot-call__close")?.focus());
   }
 
   /** What the composers draw for the microphone. */
@@ -2795,9 +2801,19 @@ export class HuiApp extends HuiElement {
           .paneBotCost=${this.botCost()}
           .onPaneBotPanel=${this.toggleBotPanel}
           .onPaneBotAction=${(action: BotHeaderAction) => {
-            if (action === "edit") this.openEditBot(bot);
-            else if (action === "archive") this.requestArchiveBot(bot);
-            else this.bots.requestDelete(bot);
+            // Named one by one: a new menu entry must be handled here rather than fall through to deleting the bot.
+            switch (action) {
+              // The action the header's ⋯ menu Call entry runs, read again by the bot's id when it fires.
+              case "call": this.paneCallAction(bot)(); break;
+              case "edit": this.openEditBot(bot); break;
+              case "archive": this.requestArchiveBot(bot); break;
+              case "delete": this.bots.requestDelete(bot); break;
+              default: {
+                // Every BotHeaderAction is named above, so this is unreachable: a new one fails the typecheck here.
+                const unhandled: never = action;
+                throw new Error(`Unhandled bot header action: ${String(unhandled)}`);
+              }
+            }
           }}
           .onPaneNavigate=${(id: string) => {
             const target = this.listedSession(id);
@@ -2808,7 +2824,6 @@ export class HuiApp extends HuiElement {
           .onPaneUpdate=${(text: string, attachments: readonly Attachment[]) => this.handleUpdateCommand(text, attachments)}
           .onPaneDraftChange=${(sessionId: string, hasDraft: boolean) => this.composer.markSessionDraft(sessionId, hasDraft)}
           .paneCall=${paneCall}
-          .onPaneCall=${paneCall ? this.paneCallAction(bot) : undefined}
           .paneBots=${this.mentionable()}
           .onPaneOpenBot=${this.openBot}
         ></hui-app>`)}
@@ -2903,13 +2918,13 @@ export class HuiApp extends HuiElement {
     void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call__control--hangup, .bot-call__close")?.focus());
   };
 
-  /** After the call view closes, focus returns to the chat it covered. */
+  /** After the call view closes, focus returns to the chat it covered: the bot header's ⋯ menu, else the editor. */
   private focusBotChat() {
     void this.updateComplete.then(() => this.botPaneApp()?.updateComplete).then(() => {
       const pane = this.botPaneApp();
-      const toggle = pane?.renderRoot.querySelector<HTMLElement>(".bot-call-toggle");
-      if (toggle) {
-        toggle.focus();
+      const menu = pane?.renderRoot.querySelector<HTMLElement>(".bot-header-menu__trigger");
+      if (menu) {
+        menu.focus();
         return;
       }
       const host = pane?.renderRoot.querySelector<HTMLElement>("[data-composer-editor]");
@@ -3429,8 +3444,8 @@ export class HuiApp extends HuiElement {
         : {}),
       groups: this.listedGroups,
       findSession: (id) => this.listedSession(id),
-      // The composer's call button belongs to the app that owns the one call, and only a plain conversation has one.
-      ...(!this.embeddedPane && this.liveVoiceProps() ? { liveVoice: this.liveVoiceProps() } : {}),
+      // The composer's round call button (liveVoice) is composerProps()'s, below: the app that owns the one call
+      // places it for a bot's chat and a plain conversation alike.
       ...(this.paneBot && this.onPaneBotPanel ? { bot: {
         ...this.paneBot,
         onTogglePanel: () => this.onPaneBotPanel?.(),
@@ -3460,7 +3475,7 @@ export class HuiApp extends HuiElement {
       question: this.conversation.question,
       connection: this.conversation.connection,
       copiedId: this.conversation.copiedId,
-      ...(this.paneCall && this.onPaneCall ? { call: { inCall: this.paneCall.inCall, onCall: this.onPaneCall } } : {}),
+      ...(this.paneCall ? { call: { inCall: this.paneCall.inCall } } : {}),
       expandedActivityIds: this.expandedActivityIds,
       transcriptWindowStart: this.transcriptWindowStart,
       showScrollToBottom: this.showScrollToBottom,
@@ -3473,7 +3488,6 @@ export class HuiApp extends HuiElement {
       noteLevel: this.launchNoteLevel,
       connectionNote: this.conversation.connectionNote,
       savedCopy: this.conversation.savedCopy,
-      offlineSupported: typeof window === "undefined" || (window.isSecureContext && "serviceWorker" in navigator),
       onForgetSaved: () => void this.conversation.forgetSaved(),
       onLaunch: this.requestLaunch,
       onSelectSession: this.selectSession,

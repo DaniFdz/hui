@@ -616,7 +616,7 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   const subagents = [{ taskId: "a", sessionId: "child", parentSessionId: "s", title: "Helper", status: "running", startedAt: new Date().toISOString() }];
   const html = await renderWorkerSession("idle", { session, subagents, mobileNavLayout: true,
     bot: { bot: { id: "b", name: "Ada" }, panelOpen: false, onTogglePanel: () => {}, onAction: () => {} },
-    call: { inCall: false, onCall: () => {} }, onClosePane: () => {},
+    call: { inCall: false }, onClosePane: () => {},
   });
   assert.equal(html.match(/class="chat-run-status__activity-dot" aria-hidden="true"/gu)?.length, 2);
   assert.equal(html.match(/class="chat-run-status__count"> · 1 helper</gu)?.length, 2);
@@ -636,13 +636,14 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   assert.match(css, /\.chat-run-status__activity-ping \{[^}]*position: absolute;/su);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.chat-run-status__activity-ping \{ animation: none;/su);
   const actions = html.slice(html.indexOf('class="chat-pane__actions chat-pane__header-actions"'));
-  const controls = ['data-testid="run-status-trigger"', 'aria-label=Call Ada', 'bot-panel-toggle', 'bot-header-menu__trigger', 'aria-label="Continue without a prompt"', 'aria-label="Close session pane"'];
+  const controls = ['data-testid="run-status-trigger"', 'bot-panel-toggle', 'bot-header-menu__trigger', 'aria-label="Continue without a prompt"', 'aria-label="Close session pane"'];
   let previous = -1;
   for (const control of controls) {
     const index = actions.indexOf(control);
     assert.ok(index > previous, "header control follows its predecessor: " + control);
     previous = index;
   }
+  assert.doesNotMatch(actions, /bot-call-toggle/u, "a bot chat's header draws no Call of its own: its ⋯ menu holds the one call entry");
   const leading = html.slice(html.indexOf('class="chat-pane__header-leading"'), html.indexOf('class="chat-pane__header-trailing"'));
   assert.match(leading, /class="chat-pane__header-leading">\s*<button class="btn btn--ghost btn--icon chat-icon-btn chat-pane__nav-toggle"/u, "navigation leads the header");
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
@@ -655,6 +656,54 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   const moveAt = movable.indexOf('aria-label="Move panel"');
   assert.ok(navigationAt > 0 && moveAt > 0 && navigationAt < moveAt, "navigation comes before the pane handle");
   assert.doesNotMatch(await renderWorkerSession("idle", { mobileNavLayout: false }), /Open navigation/u, "a wide window draws no navigation toggle");
+});
+
+test("a bot chat keeps one Call entry, in its ⋯ menu, and says whether a call is under way", async () => {
+  const bot = { bot: { id: "b", name: "Ada" }, panelOpen: false, onTogglePanel: () => {}, onAction: () => {} };
+  const menuOf = (html: string) => {
+    const start = html.indexOf('class="session-menu bot-header-menu"');
+    return start < 0 ? "" : html.slice(start, html.indexOf("</hui-menu>", start));
+  };
+  const idle = await renderWorkerSession("idle", { bot, call: { inCall: false } });
+  assert.doesNotMatch(idle, /bot-call-toggle/u, "the header draws no Call control of its own");
+  const menu = menuOf(idle);
+  const call = menu.indexOf('<hui-menu-item value="call"');
+  assert.ok(call > 0, "the ⋯ menu offers the call");
+  assert.ok(call < menu.indexOf('<hui-menu-item value="edit"'), "the call comes first in the menu, before what edits the bot");
+  assert.match(menu.slice(call), /^<hui-menu-item value="call" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true"><svg[^>]*><path d="M22 16\.92/u, "the entry carries the phone glyph");
+  assert.match(menu, /<span class="session-menu__text">Call Ada<\/span><\/hui-menu-item> <div class="session-menu__separator" role="separator"><\/div>/u, "Call Ada, then the separator that sets the bot's own actions apart");
+  const inCall = menuOf(await renderWorkerSession("idle", { bot, call: { inCall: true } }));
+  assert.match(inCall, /<span class="session-menu__text">Return to the call<\/span><\/hui-menu-item>/u);
+  assert.doesNotMatch(inCall, /Call Ada/u, "a call under way is returned to, not started twice");
+  assert.doesNotMatch(menuOf(await renderWorkerSession("idle", { bot })), /value="call"/u, "a bot that cannot be called has no such entry");
+});
+
+test("a phone's chat column keeps space above its header, and no wider layout moves with it", () => {
+  const css = readStyles("../styles/openclaw-shell.css");
+  const bots = readStyles("../styles/bots.css");
+  const phoneQuery = "@media (max-width: 768px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape)";
+  const preludeAt = (source: string, index: number) => source.slice(source.lastIndexOf("@media", index), source.indexOf("{", source.lastIndexOf("@media", index))).trim();
+  const column = [...css.matchAll(/\.app-shell > \.content--chat \{([^}]*)\}/gu)];
+  const topOf = (rule: string) => /padding-top:\s*([^;]+);/u.exec(rule)?.[1]?.trim() ?? /(?:^|[^-])padding:\s*([^;]+);/u.exec(rule)?.[1]?.trim().split(/\s+/u)[0];
+  assert.deepEqual(column.map((match) => topOf(match[1]!)), ["0", undefined, "var(--chat-phone-top-pad)"],
+    "only the phone's rule pads the column's top: the base rule and the 769–900px one keep none, so a 1440x900 window is untouched");
+  // One number for a phone's top pad, written once and read by both chat columns.
+  const declared = [...css.matchAll(/--chat-phone-top-pad:\s*([^;]+);/gu)];
+  assert.deepEqual(declared.map((match) => match[1]!.trim()), ["12px"], "the top pad is declared once, as 12px");
+  assert.equal(preludeAt(css, declared[0]!.index!), phoneQuery, "and it is the phone's number, so no wider layout gets it");
+  const phone = column.at(-1)!;
+  assert.match(phone[1]!, /padding: var\(--chat-phone-top-pad\) 4px 0;/u, "the phone's header row starts 12px under the inset, not 4px");
+  assert.doesNotMatch(phone[1]!, /env\(safe-area-inset-top\)/u, "the device inset stays the shell's one: the chat column never applies it twice");
+  assert.equal(preludeAt(css, phone.index!), phoneQuery, "the padding lives in the phone query alone");
+  assert.match(css, /@media \(display-mode: browser\) and \(max-width: 900px\)[^]*?\.app-shell,\s*\.settings-shell \{\s*padding-top: var\(--safe-area-top, 0px\);/u, "and the shell keeps the single `--safe-area-top` inset it had");
+  // A bot's chat is its own column (`bots.css`): the same two rules, in the one file whose rule can reach it.
+  const botColumn = [...bots.matchAll(/\.app-shell > \.content--chat:has\(> \.bot-workspace\) \{([^}]*)\}/gu)];
+  assert.deepEqual(botColumn.map((match) => topOf(match[1]!)), ["0", "var(--chat-phone-top-pad, 12px)"],
+    "a bot's chat keeps no pad of its own on a wide layout, and the phone's pad on a phone");
+  assert.match(botColumn[0]![1]!, /gap: 0; padding: 0;/u, "the wide rule still zeroes every side, so 1440x900 does not move");
+  assert.equal(preludeAt(bots, botColumn[1]!.index!), phoneQuery, "a bot's pad is the phone's, and it lives beside the rule that zeroes the padding");
+  assert.ok(botColumn[0]!.index! < botColumn[1]!.index!, "after it in source order, so this padding-top is the one that applies");
+  for (const rule of [...column, ...botColumn]) assert.doesNotMatch(rule[1]!, /env\(/u, "no column writes a second `env()` for the device inset");
 });
 
 test("Run status counts live child sessions while closed and draws capped session rows only while open", async () => {

@@ -16,7 +16,7 @@ const BADGE = `${TRIGGER} .chat-run-status__activity-dot`;
 const PING = `${BADGE} .chat-run-status__activity-ping`;
 const HEAD_BADGE = ".chat-run-status__head .chat-run-status__activity-dot";
 const HEAD_PING = `${HEAD_BADGE} .chat-run-status__activity-ping`;
-const controls = [".bot-call-toggle", ".bot-panel-toggle", ".bot-header-menu__trigger", "[aria-label='Continue without a prompt']", ".chat-pane__close-pane"];
+const controls = [".bot-panel-toggle", ".bot-header-menu__trigger", "[aria-label='Continue without a prompt']", ".chat-pane__close-pane"];
 
 async function utility(hui: Hui, enabled = true) {
   const settings = await hui.api<Settings>("GET", "/__hui/settings");
@@ -145,13 +145,6 @@ test("live watcher detail counts only running watchers and does not repeat the g
 
 test("growing live helper counts leave every control to the right fixed without clipping", { tags: ["AGENT-075"], platforms: ["web"] }, async ({ screen, hui }) => {
   await utility(hui);
-  const signedIn = await hui.answerAll("GET", /\/__hui\/calls$/u, JSON.stringify({
-    model: "gpt-live-1-codex",
-    voices: ["cove"],
-    chatgpt: { signedIn: true, account: { name: "Personal" } },
-    active: 0,
-    limit: 2,
-  }));
   const bot = (await hui.api<{ bot: { id: string } }>("POST", "/__hui/bots", { name: "Layout helper", soul: "# Who I am\nA fixture bot.\n" })).bot;
   await hui.open(`/bots/${bot.id}`);
   const check = async (scope: string) => {
@@ -229,7 +222,10 @@ test("growing live helper counts leave every control to the right fixed without 
   };
   const header = "[data-testid='chat-header']";
   const botHeader = screen.getByTestId("chat-header");
-  await expect(botHeader.getByRole("button", "Call Layout helper")).toBeVisible();
+  // A bot's chat header draws no Call of its own, so the fixed row is the same without one: the chat's call is its
+  // composer's round button, which the row must leave in its own place.
+  await expect(botHeader.getByRole("button", "Call Layout helper")).toHaveCount(0);
+  await expect(screen.getByRole("button", "Start a live call")).toBeVisible();
   await expect(botHeader.getByRole("button", "Actions for Layout helper")).toBeVisible();
   await check(header);
   await hui.phoneScreen();
@@ -238,5 +234,4 @@ test("growing live helper counts leave every control to the right fixed without 
   await hui.open(`/bots/${phoneBot.id}`);
   await expect(screen.getByRole("button", "Open navigation")).toBeVisible();
   await check(header);
-  await signedIn.stop();
 });

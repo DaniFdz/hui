@@ -24,7 +24,7 @@ test("leaving a bot's chat keeps its call in a bar above another session, and Re
   const signedIn = await hui.answerAll("GET", /\/__hui\/calls$/u, SIGNED_IN);
 
   await hui.open(`/bots/${bot.id}`);
-  await screen.getByTestId("chat-header").getByRole("button", "Call Juno").tap();
+  await screen.getByRole("button", "Start a live call").tap();
   await expect(screen.getByLabel("Call with Juno")).toBeVisible();
 
   // Another session, reached inside the page: the call stays in a bar above that session's chat.

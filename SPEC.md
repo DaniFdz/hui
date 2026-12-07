@@ -2109,7 +2109,7 @@ count and best facts. A fixed, aria-hidden dot follows live helper/session/watch
 there is no second count or “active” word. A changed active set replays one ping;
 streamed output with the same set retains its node and animation. Reduced motion
 disables the ping, not live detail updates.
-Header actions run left to right: Run status, Call, bot-panel toggle, bot menu, Continue, Close pane (where present).
+Header actions run left to right: the model chip, the context ring, Run status, bot-panel toggle, bot menu, Continue, Close pane (where present).
 On a phone the navigation toggle is the first control of the header's leading group, at the left edge. The actions
 group's right edge stays fixed as the pill grows, so every control in it keeps its position. On a narrow pane or a
 phone the trigger keeps only its mark and live detail.
@@ -3284,9 +3284,12 @@ everything the Bots tab can, through the same routes.
   Settings shows. The panel shows neither SOUL.md nor the memory: the bot keeps
   both, `hui bot soul` and `hui bot memory` read them, and a memory whose
   summaries keep failing still warns on the roster.
-- **Calls** talk through GPT-Live (see the decisions below): the header's
-  **Call** shows whenever HUI has a ChatGPT login. A bot has a call voice, its
-  own or Settings → Models → Calls' default, and a language it speaks on calls
+- **Calls** talk through GPT-Live (see the decisions below): a bot's chat reaches
+  its call from the first item of its header's ⋯ menu (**Call <bot>**, or
+  **Return to the call** while one is under way), from the panel's own **Call**
+  button, and from the composer's round button, whenever HUI has a ChatGPT
+  login. A bot has a call voice, its own or Settings → Models → Calls' default,
+  and a language it speaks on calls
   (its Settings page, or `--call-voice`/`--language`): one of Whisper's
   languages, never a translation, or Auto to answer in the language spoken. The
   call view takes the bot's color and shows its face listening to the
@@ -4864,7 +4867,8 @@ and everything built on it.
   chain with the choice of conversation model, and a bot's VoiceStudio voice
   and speed. The CLI refuses `--voice` and `--voice-speed` and says what
   replaced them.
-- **What stays.** Calls with GPT-Live: the header's Call whenever a ChatGPT
+- **What stays.** Calls with GPT-Live: the Call entry in the bot header's ⋯
+  menu and the panel's own Call button, whenever a ChatGPT
   login is there, the call view and its bar, the bot's call voice (its own,
   else Settings') and language, the call helper, hand-offs and call cards. The
   faces listen and speak on calls.

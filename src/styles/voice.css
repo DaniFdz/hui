@@ -1,4 +1,4 @@
-/* Calls with bots: the call cards in the chat, the bot header's Call,
+/* Calls with bots: the call cards in the chat, the bot panel's Call,
  * and the call view with its minimized bar. Built on the shared tokens and the
  * chat classes; only what calls add is here. */
 
@@ -29,13 +29,8 @@
 .chat-call-card__asked { color: var(--muted); font-size: var(--font-size-xs, 12px); font-style: italic; }
 .chat-call-card__line[data-role="handoff"] .chat-call-card__text { color: var(--accent); }
 
-/* ── bot header: Call ── */
+/* ── bot panel: Call ── */
 @keyframes voice-dot { 50% { opacity: 0.35; } }
-/* A phone shows the control's word beside the glyph: among the header's icon-only buttons this is the one action an
-   operator has to find without hovering anything. */
-.bot-call-toggle--labelled { gap: 6px; padding-inline: 10px; white-space: nowrap; }
-.bot-call-toggle--labelled svg { width: 16px; height: 16px; }
-.bot-call-toggle__label { font-size: var(--text-sm, 13px); font-weight: 600; }
 
 /* Above the theme's ghost-icon color (:root[data-theme-mode] .btn--icon). */
 :root .chat-icon-btn.bot-call-toggle--active { color: var(--ok); }

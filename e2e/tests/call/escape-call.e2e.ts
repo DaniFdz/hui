@@ -24,13 +24,14 @@ const NO_LOGIN = "Sign in to ChatGPT in Settings → Models → OpenAI → ChatG
 test("Escape in the call view minimizes the call as its own Minimize does, and a failed call does not minimize", { tags: ["CALL-010"], platforms: ["web"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string } }>("POST", "/__hui/bots", { name: "Juno", soul: "# Who I am\nA fixture bot.\n" })).bot;
   const signedIn = await hui.answerAll("GET", /\/__hui\/calls$/u, SIGNED_IN);
-  const header = screen.getByTestId("chat-header");
   try {
     await hui.open(`/bots/${bot.id}`);
     // The fake microphone answers, so the call is waiting on the gateway rather than on a device.
     await hui.allowMedia();
     const start = await hui.intercept("POST", /\/__hui\/bots\/[^/]+\/calls$/u);
-    await header.getByRole("button", "Call Juno").tap();
+    // The chat's primary call entry is its composer's round button, and the view takes the focus from it: it opens with
+    // the focus on Hang up, which is the control this test presses Escape on.
+    await screen.getByRole("button", "Start a live call").tap();
 
     // The call opens with the focus on Hang up, inside the view that owns the chord.
     const view = screen.getByLabel("Call with Juno");

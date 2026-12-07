@@ -19,7 +19,7 @@ test("the bot's chat header has a ⋯ menu: Edit bot…, Archive… and Delete�
     assert.match(menu, new RegExp(`<hui-menu-item value="${value}"[^\\n]*${label}<\\/span><\\/hui-menu-item>`, "u"), label);
   }
   assert.match(menu, /aria-label=\$\{`Actions for \$\{bot\.bot\.name\}`\}/u);
-  assert.match(home, /\$\{props\.bot\?\.onAction \? renderBotHeaderMenu\(props\.bot\) : nothing\}/u);
+  assert.match(home, /\$\{props\.bot\?\.onAction \? renderBotHeaderMenu\(props\.bot, props\.call\) : nothing\}/u, "the header hands the menu the call state it draws its Call entry from");
 });
 
 test("the delete confirmation says what goes and what stays", () => {
