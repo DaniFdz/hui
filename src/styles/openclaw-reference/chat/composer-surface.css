@@ -417,6 +417,19 @@
   font-size: 0.92em;
 }
 
+/* A fenced code block: the operator sees the block the moment the fence opens, while every character stays theirs. */
+.agent-chat__composer-combobox > .cm-editor .cm-md-code-line {
+  background: var(--chat-composer-code-bg, color-mix(in srgb, var(--card) 70%, transparent));
+  font-family: var(--mono, var(--font-mono, ui-monospace, monospace));
+  font-size: 0.92em;
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-md-fence-line {
+  color: var(--chat-composer-tertiary);
+  font-family: var(--mono, var(--font-mono, ui-monospace, monospace));
+  font-size: 0.92em;
+}
+
 /* The empty-draft placeholder is HUI's own element beside the editor, never text
    inside it: an empty composer still reads as holding no value, and one long line
    ellipsizes instead of wrapping the box taller. */

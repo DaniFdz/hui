@@ -6,11 +6,12 @@
  * draw. It is one native `<textarea>` that is also the form's submitted field (`name="text"` in chat, `name="prompt"`
  * on New Session, `data-testid="composer-markdown"`), with auto-grow and scroll fades from `textarea.ts`. Markdown stays
  * raw editable text while typing so the operator can never be trapped inside a block, while sent prompts render as
- * Markdown in the transcript. Plain Enter inside an unclosed fenced code block inserts a newline instead of sending
- * half-written code; inside a list it continues the list and on an empty item it ends it; Shift+Enter adds a line
- * inside a list item or a quote, and on a block's empty last line it leaves the fence or the quote. `Mod+Enter` always
- * sends or queues. `Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, `Mod+K`, paste-URL-on-selection, and list/fence `Tab` work
- * as plain Markdown edits with native browser undo.
+ * Markdown in the transcript. Typing a fence and pressing Enter closes it below the caret with the code going between
+ * the two lines, Enter inside a fence adds a line instead of sending half-written code, and the block's empty last line
+ * leaves it. Enter on a list item continues the list and on an empty item it ends it, while Shift+Enter writes the list
+ * the same way and adds a line inside a quote. `Mod+Enter` always sends or queues. `Mod+B`, `Mod+I`, `Mod+E`,
+ * `Mod+Shift+X`, paste-URL-on-selection and list/fence `Tab` work as plain Markdown edits with native browser undo;
+ * `Mod+K` stays the command palette's.
  *
  * `SwappableComposerEditor` is the composer everything else holds — the view, the composer controller, dictation and the
  * app — and it hands every call, `control` included, to whichever surface draws the draft, so a holder never reaches a
@@ -26,8 +27,8 @@ import {
   continueListOnEnter,
   exitBlockOnShiftEnter,
   indentMarkdownLines,
+  fenceEnterAt,
   isHttpUrl,
-  isInsideOpenCodeFence,
   wrapSelectionAsLink,
   type TextEdit,
 } from "./markdown-shortcuts.ts";
@@ -506,8 +507,20 @@ class MarkdownTextareaEditor implements ComposerEditor {
       }
     }
 
-    // Unfinished fenced code: Enter and Shift+Enter are content, never a send.
-    if (!submits && isInsideOpenCodeFence(el.value, activeOffset)) return;
+    // Fenced code is content, never a send: Enter closes an opening fence below the caret, adds a line in the body,
+    // and leaves the block from its empty last line.
+    if (!submits && collapsed) {
+      const fence = fenceEnterAt(el.value, activeOffset);
+      if (fence) {
+        if (fence.kind === "exit" || (fence.kind === "open" && !event.shiftKey)) {
+          event.preventDefault();
+          this.#applyEdit(fence.edit);
+          return;
+        }
+        // A body line: the textarea's own insertion is the newline.
+        return;
+      }
+    }
 
     if (event.shiftKey && !submits && collapsed) {
       const continuation = continueBlockOnShiftEnter(el.value, start);
@@ -518,7 +531,8 @@ class MarkdownTextareaEditor implements ComposerEditor {
       }
     }
 
-    // Enter on a list item continues the list; on an item holding no text it ends the list.
+    // Enter on a list item continues the list; on an item holding no text it ends the list. Shift+Enter reached the
+    // same helper above, so the two keys write Markdown identically.
     if (!event.shiftKey && !submits && collapsed) {
       const next = continueListOnEnter(el.value, start);
       if (next) {

@@ -118,11 +118,20 @@ test("every block key edits the draft rather than sending it: fence Enter, list 
   await hui.open(`/sessions/${session.id}`);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 
-  // Enter inside an unclosed fence is a line of code, never a send of unfinished code.
+  // Typing a fence and pressing Enter closes it below the caret at once, so the block exists before the code does.
   await message.pressSequentially("```");
   await message.press("Enter");
+  await expect(wire).toHaveValue("```\n\n```\n");
   await message.pressSequentially("code");
-  await expect(wire).toHaveValue("```\ncode");
+  await expect(wire).toHaveValue("```\ncode\n```\n");
+  // The block's lines draw as code, and the fences stay dimmed text the operator still owns.
+  expect(await hui.styleOf(".cm-md-code-line", "font-family")).toMatch(/mono/iu);
+  expect(await hui.styleOf(".cm-md-fence-line", "color")).not.toBe(await hui.styleOf(".cm-content", "color"));
+  // Enter in its body is one more line, and the block's empty last line leaves it for a paragraph below.
+  await message.press("Enter");
+  await expect(wire).toHaveValue("```\ncode\n\n```\n");
+  await message.press("Enter");
+  await expect(wire).toHaveValue("```\ncode\n```\n\n");
 
   // Enter continues a list on its next marker, and on an item holding no text it ends the list.
   await message.fill("- one");

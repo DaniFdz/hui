@@ -19,16 +19,18 @@ test("plain Markdown stays editable with open-fence Enter and renders once sent"
   await hui.open(`/sessions/${session.id}`);
   await expect(idle).toBeVisible();
 
-  // Typing raw Markdown keeps every marker in the draft's own source, and plain Enter inside an unclosed ``` fence adds
-  // a newline instead of sending unfinished code; closing ``` restores Enter-to-send.
+  // Typing raw Markdown keeps every marker in the draft's own source. A fence line plus Enter closes the block at
+  // once, so the code goes between its runs and nothing half-written is ever sent.
   await message.pressSequentially("Check **auth.ts** and `parseToken()`:");
   await message.press("Shift+Enter");
   await message.pressSequentially("```ts");
   await message.press("Enter");
   await message.pressSequentially("const ok = true;");
   await message.press("Enter");
-  await message.pressSequentially("```");
-  await expect(wire).toHaveValue("Check **auth.ts** and `parseToken()`:\n```ts\nconst ok = true;\n```");
+  await message.press("Enter");
+  await expect(wire).toHaveValue("Check **auth.ts** and `parseToken()`:\n```ts\nconst ok = true;\n```\n\n");
+  await message.pressSequentially("after the block");
+  await expect(wire).toHaveValue("Check **auth.ts** and `parseToken()`:\n```ts\nconst ok = true;\n```\nafter the block\n");
 
   // Sending renders the Markdown cleanly in the chat bubble (bold, inline code, fenced code block).
   await screen.getByRole("button", "Send message").tap();
@@ -74,9 +76,12 @@ test("Enter sends once the fence is closed, and the box keeps the Slack markers 
   await message.pressSequentially("```");
   await message.press("Enter");
   await message.pressSequentially("code");
-  await expect(wire).toHaveValue("```\ncode");
-  await message.pressSequentially("\n```");
-  await expect(wire).toHaveValue("```\ncode\n```");
+  // Enter inside the closed block is a line, never a send.
+  await message.press("Enter");
+  await expect(wire).toHaveValue("```\ncode\n\n```\n");
+  // Its empty last line leaves the block, where Enter sends as it always did.
+  await message.press("Enter");
+  await expect(wire).toHaveValue("```\ncode\n```\n\n");
   await message.press("Enter");
   await expect(transcript.getByText("code", { exact: true }).first()).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
@@ -140,16 +145,16 @@ test("Shift+Enter leaves a fence or a quote, and Enter continues and ends a list
   await hui.open(`/sessions/${session.id}`);
   await expect(idle).toBeVisible();
 
-  // Inside a fence, Enter is a line and never a send; Shift+Enter on the empty last line closes the fence below the code.
+  // A fence line plus Enter closes the block at once; its body takes lines, and its empty last line leaves it.
   await message.pressSequentially("```");
   await message.press("Enter");
   await message.pressSequentially("code");
   await message.press("Enter");
-  await expect(wire).toHaveValue("```\ncode\n");
-  await message.press("Shift+Enter");
-  await expect(wire).toHaveValue("```\ncode\n```\n");
+  await expect(wire).toHaveValue("```\ncode\n\n```\n");
+  await message.press("Enter");
+  await expect(wire).toHaveValue("```\ncode\n```\n\n");
   await message.pressSequentially("after the block");
-  await expect(wire).toHaveValue("```\ncode\n```\nafter the block");
+  await expect(wire).toHaveValue("```\ncode\n```\nafter the block\n");
 
   // Shift+Enter continues a quote with its own marker; on the empty quoted line it ends the quote one blank line below.
   await message.fill("> quoted");
@@ -160,14 +165,15 @@ test("Shift+Enter leaves a fence or a quote, and Enter continues and ends a list
   await message.pressSequentially("plain words");
   await expect(wire).toHaveValue("> quoted\n\nplain words");
 
-  // Enter continues a bullet list, keeps an ordered list's numbering, and ends the list on an empty item.
+  // Enter and Shift+Enter both continue a bullet list, keep an ordered list's numbering, and end the list on an item
+  // holding no text.
   await message.fill("- one");
-  await message.press("Enter");
+  await message.press("Shift+Enter");
   await expect(wire).toHaveValue("- one\n- ");
   await message.pressSequentially("two");
-  await message.press("Enter");
+  await message.press("Shift+Enter");
   await expect(wire).toHaveValue("- one\n- two\n- ");
-  await message.press("Enter");
+  await message.press("Shift+Enter");
   await expect(wire).toHaveValue("- one\n- two\n\n");
   await message.pressSequentially("outside the list");
   await expect(wire).toHaveValue("- one\n- two\n\noutside the list");
@@ -175,6 +181,9 @@ test("Shift+Enter leaves a fence or a quote, and Enter continues and ends a list
   await message.fill("1. first");
   await message.press("Enter");
   await expect(wire).toHaveValue("1. first\n2. ");
+  await message.pressSequentially("second");
+  await message.press("Shift+Enter");
+  await expect(wire).toHaveValue("1. first\n2. second\n3. ");
 
   // The whole draft, block markers and all, is one send: it renders as lists and a quote, the prose after each one
   // outside it.

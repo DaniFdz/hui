@@ -388,7 +388,7 @@ test("both composers boot on a plain Markdown textarea and swap to the Slack-mar
   assert.match(editor, /el\.name = this\.#options\.name;/u);
   assert.match(editor, /el\.dataset\.testid = "composer-markdown";/u);
   assert.match(editor, /setAttribute\("role", "combobox"\)/u);
-  assert.match(editor, /isInsideOpenCodeFence\(el\.value, activeOffset\)/u);
+  assert.match(editor, /fenceEnterAt\(el\.value, activeOffset\)/u);
   assert.match(editor, /observeTextareaOverflow\(el\)/u);
   // A render never rewrites the box the operator is typing into: props can trail the live value.
   assert.match(editor, /options\.markdown !== this\.#textarea\.value && document\.activeElement !== this\.#textarea/u);
@@ -424,7 +424,7 @@ test("both composers boot on a plain Markdown textarea and swap to the Slack-mar
   assert.match(warm, /history\(\),/u);
   assert.match(warm, /\.\.\.historyKeymap/u);
   assert.match(warm, /composerPreview\(source, \{/u);
-  assert.match(warm, /isInsideOpenCodeFence\(source, activeOffset\)/u);
+  assert.match(warm, /fenceEnterAt\(source, activeOffset\)/u);
   assert.match(warm, /options\.markdown !== this\.#source\(\) && !this\.#view\.hasFocus/u);
 
   assert.match(source, /label: chat \? "Message" : "What should this session work on\?",/u);
@@ -458,7 +458,7 @@ test("composer keys run completion menus first, then Markdown shortcuts and Ente
     assert.match(keydown, /coarsePointer: coarsePointer\(\)/u, `${surface.name} gives the policy the pointer it was typed on`);
     const menu = keydown.indexOf("this.#options.onBeforeKeyDown(event);");
     const prevented = keydown.indexOf("if (event.defaultPrevented || event.isComposing)");
-    const fence = keydown.indexOf(`isInsideOpenCodeFence(${surface.draft}, activeOffset)`);
+    const fence = keydown.indexOf(`fenceEnterAt(${surface.draft}, activeOffset)`);
     const submit = keydown.indexOf("this.#options.onSubmit(mode);");
     assert.ok(menu > 0 && prevented > menu && fence > prevented && submit > fence,
       `${surface.name}: ${menu}, ${prevented}, ${fence}, ${submit}`);

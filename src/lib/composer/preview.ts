@@ -3,10 +3,12 @@
  * (on the line being edited), and the runs whose text carries a format.
  *
  * It reads the source through the same scanner a send converts (`scanSlack` in `slack-markdown.ts`), so the box and the
- * Markdown that leaves it can never disagree about which characters are markers. Block structure stays literal, as it
- * always was: fenced blocks, `- ` bullets, `> ` quotes, ordered items and tables are text the operator edits, never a
- * rendered block. Inline code is the one span whose markers are backticks, and it carries the `code` format.
+ * Markdown that leaves it can never disagree about which characters are markers. Block structure stays literal text,
+ * as it always was: `- ` bullets, `> ` quotes, ordered items and tables are what the operator edits, and a fenced code
+ * block's lines are the one block the preview does draw — as the lines a code block covers, never as changed text.
+ * Inline code is the one span whose markers are backticks, and it carries the `code` format.
  */
+import { fenceLineNumbers } from "./markdown-shortcuts.ts";
 import { scanSlack, type MarkKind, type TextRange } from "./slack-markdown.ts";
 
 /** A run the marker draws nothing for, formatted by what it wraps. */
@@ -20,6 +22,10 @@ export type ComposerPreview = {
   markers: readonly TextRange[];
   /** The runs the markers format. */
   styled: readonly ComposerStyledRange[];
+  /** 1-based line numbers inside a fenced code block, which the box draws as code. */
+  codeLines: readonly number[];
+  /** 1-based line numbers of the fence lines themselves. */
+  fenceLines: readonly number[];
 };
 
 /** A fenced block's opening run: three or more backticks or tildes, against inline code's single backtick. */
@@ -61,7 +67,8 @@ export function composerPreview(source: string, lines: { from: number; to: numbe
     const line = lineOf(from);
     return line >= lines.from && line <= lines.to;
   };
-  if (source === "") return { hidden, markers, styled };
+  const fences = fenceLineNumbers(source);
+  if (source === "") return { hidden, markers, styled, codeLines: fences.code, fenceLines: fences.fences };
 
   const scanned = scanSlack(source);
   for (const span of scanned.spans) {
@@ -84,5 +91,11 @@ export function composerPreview(source: string, lines: { from: number; to: numbe
   }
 
   const byPosition = (a: TextRange, b: TextRange): number => a.from - b.from || a.to - b.to;
-  return { hidden: hidden.sort(byPosition), markers: markers.sort(byPosition), styled: styled.sort(byPosition) };
+  return {
+    hidden: hidden.sort(byPosition),
+    markers: markers.sort(byPosition),
+    styled: styled.sort(byPosition),
+    codeLines: fences.code,
+    fenceLines: fences.fences,
+  };
 }

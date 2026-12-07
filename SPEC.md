@@ -1976,7 +1976,8 @@ for a rewound message, a quoted reply and a restored prompt, so the box always r
 Slack. Markdown already typed or carried over (`**bold**`, `__bold__`, `~~strike~~`,
 `` `code` ``) keeps its meaning, and fenced and inline code are never rewritten.
 `read_text_file`, `2 * 3 * 4`, `a * b` and a `* bullet` stay literal, as they do in
-Slack. Lists, quotes, tables and fenced code blocks pass through as themselves.
+Slack. Lists, quotes, tables and fenced code blocks pass through as themselves, and a fence's
+lines draw as a code block while typing, without changing a character of the source.
 Prompts HUI writes for routines and triggers stay plain text.
 
 Beside the microphone the composer offers one more action, and only while its draft holds words: **Rewrite**
@@ -1988,19 +1989,20 @@ A rewrite whose draft changed while the model worked applies nothing, and keeps 
 rewrite leaves the draft alone and says why in the composer's own error card, with a **Retry**.
 
 Enter sends (or steers while running) on a keyboard with the default Enter preference,
-except inside a Markdown block. In an unclosed fenced code block (```` ``` ```` or
-`~~~`, quoted or list-nested included) Enter inserts a newline instead of sending
-unfinished code, and once the closing fence line is typed, Enter sends again. On a list
-item Enter continues the list with the same marker, and an ordered item's number is one
-higher; on an item holding no text Enter drops the marker and leaves the blank line that
-ends the list. Shift+Enter adds a line inside the fence, the list item or the quote, and
-on a block's empty last line it leaves that block the way a rich editor's escape does:
-the fence is closed on that line with the caret in a new paragraph below it, and an empty
-quote line becomes the blank line that ends the quote. In both cases the prose typed next
-is its own paragraph, not the block's lazy continuation.
+except inside a Markdown block. Typing a fence line (```` ``` ```` or `~~~`, with an optional
+language and quoted or list-nested included) and pressing Enter closes the block below the
+caret at once: the caret stays on the blank line between the two fence runs, so the code goes
+in the middle and those lines draw as a code block. Enter anywhere in a fence's body inserts
+a newline instead of sending unfinished code; on the block's empty last line it leaves the
+block for a paragraph below it, closing an open fence on that line first. On a list item
+Enter and Shift+Enter both continue the list with the same marker, and an ordered item's
+number is one higher; on an item holding no text either key drops the marker and leaves the
+blank line that ends the list. Shift+Enter adds a line inside a quote, and an empty quote line
+becomes the blank line that ends the quote. The prose typed next is its own paragraph, not the
+block's lazy continuation.
 Cmd/Ctrl+Enter always sends or queues from anywhere, and touch devices or the
-modifier-Enter preference keep plain Enter as a newline. Cmd/Ctrl+B, I, E, Shift+X and
-K wrap or unwrap the selection with the Slack markers (`*`, `_`, `` ` ``, `~`, `[](url)`),
+modifier-Enter preference keep plain Enter as a newline. Cmd/Ctrl+B, I, E and Shift+X
+wrap or unwrap the selection with the Slack markers (`*`, `_`, `` ` ``, `~`, `[](url)`),
 pasting an HTTP(S) URL over selected text creates `[text](url)`, and Tab / Shift+Tab
 indent or outdent by two spaces inside an open code fence or on a Markdown list line
 while leaving focus movement unchanged elsewhere. Pasted images and very long text

@@ -1,8 +1,9 @@
 /**
- * Pure plain-Markdown helpers for the ChatGPT-style composer textarea: detecting an unclosed fenced code block
- * (including inside quotes and lists) so plain Enter inserts a newline instead of sending unfinished code; entering and
- * leaving lists, quotes and fences with Enter and Shift+Enter; wrapping/unwrapping Markdown syntax on formatting chords
- * (`Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, `Mod+K`); paste-URL-onto-selection; and list/fence Tab indent.
+ * Pure plain-Markdown helpers for the ChatGPT-style composer: what Enter does inside a fenced code block (close the
+ * block on an opener line, add a line in its body, leave it from its empty last line) so unfinished code is never sent;
+ * continuing and leaving lists, quotes and fences with Enter and Shift+Enter; the fenced lines the composer draws as a
+ * block; wrapping/unwrapping Markdown syntax on formatting chords (`Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`);
+ * paste-URL-onto-selection; and list/fence Tab indent.
  */
 
 const HTTP_URL_RE = /^https?:\/\/[^\s<>]+$/iu;
@@ -74,6 +75,126 @@ export function isInsideOpenCodeFence(text: string, caret: number): boolean {
   return openFenceAt(text, caret) !== undefined;
 }
 
+/** A fenced code block the caret is in: its opening line, its closing line when it has one, and the markers it uses. */
+type FenceBlock = {
+  char: "`" | "~";
+  length: number;
+  prefix: string;
+  openLine: number;
+  openEnd: number;
+  closeLine?: number;
+  closeStart?: number;
+  closeEnd?: number;
+};
+
+/** Every fenced block in `text`, in document order, from the same scan a send reads. */
+function fencedBlocks(text: string): FenceBlock[] {
+  const blocks: FenceBlock[] = [];
+  let open: FenceBlock | undefined;
+  let start = 0;
+  let line = 1;
+  for (;;) {
+    const breakIndex = text.indexOf("\n", start);
+    const end = breakIndex === -1 ? text.length : breakIndex;
+    const content = text.slice(start, end);
+    const prefix = containerPrefixOf(content);
+    const body = content.slice(prefix.length);
+    if (!open) {
+      const match = FENCE_OPEN_RE.exec(body);
+      // A backtick fence cannot carry a backtick in its info string (CommonMark 4.5).
+      if (match && !(match[1]![0] === "`" && (match[2] ?? "").includes("`"))) {
+        open = { char: match[1]![0] as "`" | "~", length: match[1]!.length, prefix, openLine: line, openEnd: end };
+      }
+    } else {
+      const closeRe = open.char === "`" ? /^(`{3,})[ \t]*$/u : /^(~{3,})[ \t]*$/u;
+      const close = closeRe.exec(body);
+      if (close && close[1]!.length >= open.length) {
+        open.closeLine = line;
+        open.closeStart = start;
+        open.closeEnd = end;
+        blocks.push(open);
+        open = undefined;
+      }
+    }
+    if (breakIndex === -1) break;
+    start = breakIndex + 1;
+    line += 1;
+  }
+  if (open) blocks.push(open);
+  return blocks;
+}
+
+/** The block whose body holds `caret`: after its opening line and, when it has one, before its closing line. */
+function fenceBlockAt(text: string, caret: number): FenceBlock | undefined {
+  return fencedBlocks(text).find((block) => caret >= block.openEnd && (block.closeStart === undefined || caret < block.closeStart));
+}
+
+/** What Enter does inside a fenced code block: `open` its closing fence, add a `line` in its body, or `exit` it. */
+export type FenceEnter = { kind: "line" } | { kind: "open" | "exit"; edit: TextEdit };
+
+/**
+ * What Enter does inside a fenced code block, which is always content and never a send:
+ *
+ * - `open` on the opening line itself: the fence closes below the caret, which stays on the blank line between, so the
+ *   block exists the moment it is typed and the code goes in the middle. ChatGPT's own box does the same.
+ * - `line` anywhere in the body: a new line above the closing fence.
+ * - `exit` on the body's empty last line: the block is left for a paragraph below it, closing an open fence there
+ *   first, so prose typed next is its own paragraph and never a lazy continuation.
+ *
+ * `undefined` outside a fence, and on the closing fence line itself, where Enter sends as it always did.
+ */
+export function fenceEnterAt(text: string, caret: number): FenceEnter | undefined {
+  const at = Math.max(0, Math.min(caret, text.length));
+  const block = fenceBlockAt(text, at);
+  if (!block) return undefined;
+  if (at === block.openEnd) {
+    // A fence that already closed itself below the caret is a body line, not a second opening.
+    if (block.closeStart !== undefined) return { kind: "line" };
+    const closer = `${block.prefix}${block.char.repeat(block.length)}`;
+    const rest = text.slice(at);
+    // A paragraph after the block needs the closer's own line break, which the rest of the draft may not carry.
+    const tail = rest.startsWith("\n") ? "" : "\n";
+    return {
+      kind: "open",
+      edit: { text: `${text.slice(0, at)}\n\n${closer}${tail}${rest}`, start: at + 1, end: at + 1 },
+    };
+  }
+  const { start, end, line } = lineBounds(text, at);
+  const blank = line.slice(containerPrefixOf(line).length).trim() === "";
+  const lastLine = block.closeStart === undefined ? end === text.length : end + 1 === block.closeStart;
+  if (!blank || !lastLine || at !== end) return { kind: "line" };
+  if (block.closeStart === undefined) {
+    const edit = exitBlockOnShiftEnter(text, at);
+    return edit ? { kind: "exit", edit } : { kind: "line" };
+  }
+
+  // The block is already closed: drop the blank line and open one under the closer, so the caret leaves the block.
+  const withoutBlank = text.slice(0, start) + text.slice(end + 1);
+  const closerEnd = block.closeEnd! - (end + 1 - start);
+  const caretAt = closerEnd + 1;
+  return {
+    kind: "exit",
+    edit: { text: `${withoutBlank.slice(0, closerEnd)}\n${withoutBlank.slice(closerEnd)}`, start: caretAt, end: caretAt },
+  };
+}
+
+/**
+ * The fenced lines the composer draws as a code block: the 1-based line numbers of the code inside each fence, and of
+ * the fence lines themselves, so a box can show the block without changing a character the operator typed.
+ */
+export function fenceLineNumbers(text: string): { code: number[]; fences: number[] } {
+  const code: number[] = [];
+  const fences: number[] = [];
+  for (const block of fencedBlocks(text)) {
+    fences.push(block.openLine);
+    // An open fence draws to the end of the draft: one past its last line is where its closing line would be.
+    const last = block.closeLine ?? text.split("\n").length + 1;
+    for (let line = block.openLine + 1; line < last; line += 1) code.push(line);
+    if (block.closeLine !== undefined) fences.push(block.closeLine);
+  }
+  return { code, fences };
+}
+
 /**
  * Shift+Enter on a block's empty last line leaves that block, the way a rich editor's block escape does: an open fence
  * gets its closing run on that line and the caret steps into a new paragraph below it, and an empty quote line becomes
@@ -127,18 +248,15 @@ export function continueListOnEnter(text: string, caret: number): TextEdit | und
 }
 
 /**
- * Shift+Enter inside a list item or a quote adds a line that stays in it: a list item's continuation is indented to its
- * content column, and a quote's carries its `>` markers. `undefined` elsewhere, and on the empty lines the exit owns.
+ * Shift+Enter in a list continues it exactly as Enter does — the next item carries the marker, and an item holding no
+ * text ends the list — because the two keys differ in where a message goes, never in how Markdown is written. Inside a
+ * quote it adds a line that carries its `>` markers. `undefined` elsewhere, and on the empty lines the exit owns.
  */
 export function continueBlockOnShiftEnter(text: string, caret: number): TextEdit | undefined {
   const { end, line } = lineBounds(text, caret);
   if (caret !== end) return undefined;
-  const item = LIST_ITEM_RE.exec(line);
-  if (item) {
-    const indent = `${item[1] ?? ""}${" ".repeat((item[2] ?? "-").length + 1)}`;
-    const caretAt = caret + 1 + indent.length;
-    return { text: `${text.slice(0, caret)}\n${indent}${text.slice(caret)}`, start: caretAt, end: caretAt };
-  }
+  const item = continueListOnEnter(text, caret);
+  if (item) return item;
   const quote = QUOTE_LINE_RE.exec(line);
   if (!quote || (quote[2] ?? "").trim() === "") return undefined;
   const prefix = quote[1] ?? "> ";

@@ -80,8 +80,26 @@ test("an empty inline span stays literal text, exactly as a send leaves it", () 
 
 test("literal markers and padding stay plain text", () => {
   for (const source of ["read_text_file", "2 * 3 * 4", "a * b", "a*b*", "a_b_c", "price~tag", "* bullet", ""]) {
-    assert.deepEqual({ ...untouched(source), styled: [] }, { hidden: [], markers: [], styled: [] }, source);
+    assert.deepEqual(
+      { ...untouched(source), styled: [] },
+      { hidden: [], markers: [], styled: [], codeLines: [], fenceLines: [] },
+      source,
+    );
   }
+});
+
+test("a fenced block's lines are the ones it draws as code, fences included", () => {
+  const closed = untouched("```ts\nconst a = 1;\n```\nafter");
+  assert.deepEqual(closed.codeLines, [2]);
+  assert.deepEqual(closed.fenceLines, [1, 3]);
+  // An unclosed fence runs to the end of the draft, and a quoted one draws inside its container.
+  const open = untouched("> ```js\n> f()\n> g()");
+  assert.deepEqual(open.codeLines, [2, 3]);
+  assert.deepEqual(open.fenceLines, [1]);
+  // Prose, and inline code on a line of its own, draw no block: only a fence line opens one.
+  const prose = untouched("plain prose and `inline code`");
+  assert.deepEqual(prose.codeLines, []);
+  assert.deepEqual(prose.fenceLines, []);
 });
 
 test("the preview reads exactly the characters a send converts", () => {
