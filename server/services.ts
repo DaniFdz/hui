@@ -57,7 +57,7 @@ import { liveSessions } from "./sessions/live-sessions.ts";
 import type { TranscriptEntry } from "./runtimes/types.ts";
 import { AutomationService, automationStoreFailure, executeAutomationTask } from "./automation.ts";
 import { createAutomationClockBinding } from "./automation-clock.ts";
-import { BotRoutines } from "./bots/routines.ts";
+import { BotRoutines, routineDisableBody } from "./bots/routines.ts";
 import { ROUTINES_TOOL } from "./bots/durable-routines.ts";
 import { resolveWorkingDirectory } from "./git/working-directories.ts";
 import { aggregateUsage, readObservability, recordDiagnosticEvent } from "./observability.ts";
@@ -280,10 +280,9 @@ export const bots = new BotService({
     // A broken automation store is a storage failure (500), not the caller's.
     tasks: async () => (await automation.snapshot().catch(automationStoreFailure)).tasks,
     disable: async (task) => {
-      await automation.update(task.id, {
-        name: task.name, description: task.description, sessionId: task.sessionId, prompt: task.prompt,
-        schedule: task.schedule, enabled: false, timeoutSeconds: task.timeoutSeconds,
-      }).catch(automationStoreFailure);
+      // An update replaces what a task is: a script routine keeps its kind and source, or archiving a bot whose
+      // routine is a script would fail on an empty prompt.
+      await automation.update(task.id, routineDisableBody(task)).catch(automationStoreFailure);
     },
     remove: async (task) => {
       await automation.remove(task.id).catch(automationStoreFailure);
@@ -1241,7 +1240,14 @@ export const sessionActionRoutes = createSessionActionRoutes({
 });
 
 export const automationClockBinding = createAutomationClockBinding();
-export const automation = new AutomationService(AUTOMATION_FILE, (task, signal, context) => executeAutomationTask(task, signal, context, { liveSessions, bots }), automationClockBinding.clock);
+/** Settings → Tools → Codemode is the one setting an automation task kind depends on: a script task needs it on. */
+const codemodeEnabled = async () => (await readHuiSettings()).codemode.enabled;
+export const automation = new AutomationService(
+  AUTOMATION_FILE,
+  (task, signal, context) => executeAutomationTask(task, signal, context, { liveSessions, bots, readSettings: readHuiSettings }),
+  automationClockBinding.clock,
+  { codemodeEnabled },
+);
 export const automationRoutes = createAutomationRoutes({ automation });
 /** A bot's `routines` tool: its own chat's Automation tasks, behind its guards. */
 const botRoutines = new BotRoutines({

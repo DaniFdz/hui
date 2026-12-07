@@ -166,10 +166,43 @@ test("a task input carries the trimmed fields and the default timeout", () => {
     name: "Nightly review",
     description: "Summarize the day",
     sessionId: "session-1",
+    kind: "prompt",
     prompt: "Review open work",
     schedule: { kind: "cron", expression: "0 9 * * *", timezone: "Europe/Madrid" },
     timeoutSeconds: 900,
   });
+});
+
+test("a script task's input carries its script and an empty prompt", () => {
+  const input = taskInputFromForm(form({
+    name: "Logs",
+    sessionId: "session-1",
+    kind: "script",
+    script: "  await hui.prompt('Summarise today')  ",
+    scheduleKind: "cron",
+    cronExpression: "0 9 * * *",
+    cronTimezone: "UTC",
+  }));
+  assert.deepEqual(input, {
+    name: "Logs",
+    description: "",
+    sessionId: "session-1",
+    kind: "script",
+    script: "await hui.prompt('Summarise today')",
+    prompt: "",
+    schedule: { kind: "cron", expression: "0 9 * * *", timezone: "UTC" },
+    timeoutSeconds: 900,
+  });
+  // The prompt is the other kind's: a script task never carries one, typed or not.
+  const withPrompt = taskInputFromForm(form({
+    name: "Logs", sessionId: "session-1", kind: "script", script: "return {}", prompt: "typed by mistake",
+    scheduleKind: "cron", cronExpression: "0 9 * * *", cronTimezone: "UTC",
+  }));
+  assert.equal(withPrompt.prompt, "");
+  assert.throws(
+    () => taskInputFromForm(form({ name: "Logs", sessionId: "session-1", kind: "script", scheduleKind: "cron", cronExpression: "0 9 * * *" })),
+    (error: unknown) => error instanceof AutomationFormError && error.message === "Write the script the task runs.",
+  );
 });
 
 test("a task input rejects the fields the server would reject", () => {
@@ -218,21 +251,23 @@ test("the automation region renders real controls instead of a pending placehold
   assert.match(settings, /Exclude<SettingsPage, "appearance" \| "notifications" \| "skills" \| "tools" \| "models" \| "automation" \| "security" \| "worktrees" \| "workers" \| "extensions">/);
 });
 
-test("the automation form's two choices are the shared picker, never a Web Awesome select", () => {
+test("the automation form's choices are the shared picker, never a Web Awesome select", () => {
   const page = readyPage();
-  assert.equal(page.match(/<hui-select-picker\b/gu)?.length, 2, "the Session and Schedule rows draw the one choice control");
+  assert.equal(page.match(/<hui-select-picker\b/gu)?.length, 3, "the Task kind, Session and Schedule rows draw the one choice control");
   assert.doesNotMatch(page, /<wa-select\b/u, "no Web Awesome select is left in the form");
   assert.doesNotMatch(page, /<wa-option\b/u, "and none of its options");
 
-  // The two rows show a schedule kind and a session, and a picker draws each option's value as its own native `title`:
-  // hovering would read "every", "at" or a raw session id. Both choices turn that off.
+  // The rows show a task kind, a schedule kind and a session, and a picker draws each option's value as its own native
+  // `title`: hovering would read "prompt", "every", "at" or a raw session id. Every choice turns that off.
   const source = readFileSync(new URL("./settings-automation.ts", import.meta.url), "utf8");
   const calls = source.split("renderSettingsChoice({").slice(1).map((call) => call.slice(0, call.indexOf("}) }")));
-  assert.equal(calls.length, 2, "the form draws its two choices through the layout module");
+  assert.equal(calls.length, 3, "the form draws its three choices through the layout module");
   for (const [index, call] of calls.entries()) {
     assert.ok(call.length > 0, `choice ${index + 1} is one call the slice can read`);
     assert.match(call, /showOptionTooltips: false,/u, `choice ${index + 1} keeps its option values out of a native title`);
   }
+  assert.match(calls[0]!, /name: "sessionId"/u, "the session choice is still the form's own field");
+  assert.ok(calls.some((call) => /name: "kind"/u.test(call)), "the task kind is one of those choices, read by the form's FormData");
 });
 
 test("automation keeps the original row-control and field-control containers separate", () => {
@@ -241,8 +276,8 @@ test("automation keeps the original row-control and field-control containers sep
   assert.doesNotMatch(source, /class="settings-row__control/u);
   // And a field row is a row, not a row that carries the cluster's classes itself.
   assert.doesNotMatch(source, /class="settings-row__control cron-control"/);
-  // Every one of the form's ten fields keeps its own cluster inside the row's control slot.
-  assert.equal(readyPage().match(/class="settings-row__control"><span class="cron-control"/g)?.length, 10);
+  // Every one of the form's twelve fields keeps its own cluster inside the row's control slot.
+  assert.equal(readyPage().match(/class="settings-row__control"><span class="cron-control"/g)?.length, 12);
 });
 
 test("the create form opens on the task's kind and shows only that kind's fields", () => {
@@ -250,7 +285,7 @@ test("the create form opens on the task's kind and shows only that kind's fields
   const css = readFileSync(new URL("../styles/openclaw-workspaces.css", import.meta.url), "utf8");
 
   // The kind the form opens with reaches the form element itself, which is what the fallback CSS keys off.
-  assert.match(source, /data: \{ id: "automation-task-form", "data-schedule": initialKind \}/u);
+  assert.match(source, /data: \{ id: "automation-task-form", "data-schedule": initialKind, "data-task-kind": initialTaskKind \}/u);
   assert.match(source, /select\.closest\("form"\)/);
   assert.match(source, /form\?\.setAttribute\("data-schedule", value\)/);
   assert.match(source, /syncScheduleVisibility\(form, value\)/);
@@ -277,7 +312,7 @@ test("the create form opens on the task's kind and shows only that kind's fields
 
   // Editing a repeating task opens on "every", and the two cron fields and the once field are the hidden ones.
   const repeating: AutomationTask = {
-    id: "task-1", name: "Hourly review", description: "", sessionId: "session-1", prompt: "Review",
+    id: "task-1", name: "Hourly review", description: "", sessionId: "session-1", prompt: "Review", kind: "prompt",
     schedule: { kind: "every", everyMs: 3_600_000 }, enabled: true, timeoutSeconds: 900,
     createdAt: "2026-09-23T08:00:00.000Z", updatedAt: "2026-09-23T08:00:00.000Z", nextRunAt: null,
   };
@@ -285,7 +320,72 @@ test("the create form opens on the task's kind and shows only that kind's fields
   assert.match(edited, /class="settings-row automation-field automation-field--every" \?hidden="false"/u);
   assert.match(edited, /class="settings-row automation-field automation-field--cron" \?hidden="true"/u);
   assert.match(edited, /class="settings-row automation-field automation-field--at" \?hidden="true"/u);
-  assert.equal(edited.match(/\?hidden="true"/g)?.length, 3, "the two cron fields and the once field");
+  // The two cron fields, the once field and the script field a prompt task never shows.
+  assert.equal(edited.match(/\?hidden="true"/g)?.length, 4, "the two cron fields, the once field and the script field");
+});
+
+test("choosing Script swaps the prompt row for a script row, and neither is drawn for the other kind", () => {
+  const source = readFileSync(new URL("./settings-automation.ts", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../styles/openclaw-workspaces.css", import.meta.url), "utf8");
+  // A new task sends a prompt: its row is shown and the script's is the hidden one.
+  const created = readyPage();
+  assert.match(source, /"data-task-kind": initialTaskKind/u, "the kind the form opens with reaches the form itself");
+  assert.match(created, /class="settings-row settings-row--stacked automation-field automation-field--prompt" \?hidden="false"/u);
+  assert.match(created, /class="settings-row settings-row--stacked automation-field automation-field--script" \?hidden="true"/u);
+  assert.match(created, /placeholder="What should the session do\?"/u, "the prompt's own field stays");
+  assert.match(created, /placeholder="await hui\.prompt\("Summarise today"\)"/u, "and a script has one of its own");
+  assert.match(created, /name="script"/u);
+  assert.match(created, /maxlength="20000"/u);
+  assert.match(created, /class="settings-input automation-script"/u, "the script reads in the terminal's face");
+  // Choosing Script moves both the form's own mark and its rows, without a re-render.
+  assert.match(source, /const selectTaskKind = \(value: string, select: HTMLElement\) => \{/u);
+  assert.match(source, /form\?\.setAttribute\("data-task-kind", value\)/u);
+  assert.match(source, /syncTaskKindVisibility\(form, value\)/u);
+  assert.match(source, /row\.hidden = taskKind !== kind/u);
+  for (const kind of ["prompt", "script"]) {
+    assert.match(
+      css,
+      new RegExp(`\\.hui-automation-form:not\\(\\[data-task-kind="${kind}"\\]\\) \\.automation-field--${kind}`),
+    );
+  }
+  assert.match(css, /\.automation-script \{ font-family: var\(--font-mono\); /u);
+
+  // A script task opens with its script filled in and its prompt row hidden.
+  const scripted: AutomationTask = {
+    id: "task-2", name: "Logs", description: "", sessionId: "session-1", prompt: "", kind: "script",
+    script: "const out = await tools.bash({ command: 'ls' });\ntext(out.stdout);",
+    schedule: { kind: "cron", expression: "0 9 * * *", timezone: "UTC" }, enabled: true, timeoutSeconds: 900,
+    createdAt: "2026-09-23T08:00:00.000Z", updatedAt: "2026-09-23T08:00:00.000Z", nextRunAt: null,
+  };
+  const editing = readyPage({ automation: { ...READY, tasks: [scripted] }, automationEditingId: scripted.id });
+  assert.match(editing, /class="settings-row settings-row--stacked automation-field automation-field--script" \?hidden="false"/u);
+  assert.match(editing, /class="settings-row settings-row--stacked automation-field automation-field--prompt" \?hidden="true"/u);
+  assert.match(editing, /const out = await tools\.bash/u, "the script the task holds is what the field shows");
+  // A task row says it is a script, where the other facts are drawn.
+  assert.match(editing, /<span class="cron-table__fact">script<\/span>/u);
+});
+
+test("a script run shows what it printed and whether a prompt went out", () => {
+  const ran: AutomationRun = {
+    ...run("completed"), id: "run-script", kind: "script", output: "exit 0\nthree files",
+    delivery: { text: "Summarise today", before: 0 },
+  };
+  const quiet: AutomationRun = { ...run("completed"), id: "run-quiet", kind: "script", output: "nothing to report" };
+  const page = markup(renderAutomationPage({
+    automation: { ...READY, runs: [ran, quiet] }, sessions: [], automationEditingId: "",
+  } as unknown as AutomationProps));
+  assert.match(page, /<pre class="cron-script-output" data-testid="automation-script-output">exit 0\nthree files<\/pre>/u, "the run's output is drawn as code");
+  assert.match(page, /<pre class="cron-script-output" data-testid="automation-script-output">nothing to report<\/pre>/u);
+  assert.match(page, /cron-run-entry__body"><pre class="cron-script-output" data-testid="automation-script-output"/u, "inside the body, which scrolls");
+  assert.match(page, /Prompt sent/u);
+  assert.match(page, /No prompt sent/u);
+  // A prompt run has none of it: its summary is what it shows.
+  const prompted = markup(renderAutomationPage({
+    automation: { ...READY, runs: [{ ...run("completed"), summary: "Reviewed the day" }] }, sessions: [], automationEditingId: "",
+  } as unknown as AutomationProps));
+  assert.doesNotMatch(prompted, /cron-script-output/u);
+  assert.doesNotMatch(prompted, /No prompt sent/u);
+  assert.match(prompted, /Reviewed the day/u);
 });
 
 test("a refused task action is reported next to the list, not inside the create form", () => {

@@ -25,6 +25,8 @@ test("the / menu groups commands, narrows as you type, inserts a reference witho
   const session = await hui.createSession({ title: "Command menu", cwd: repository.path });
   await hui.open(`/sessions/${session.id}`);
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps the inserted reference while the visible editor draws markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const menu = screen.getByLabel("Commands and paths");
   const transcript = screen.getByTestId("transcript");
   const before = await hui.providerRequests();
@@ -44,13 +46,13 @@ test("the / menu groups commands, narrows as you type, inserts a reference witho
 
   await message.fill("/menu");
   await menu.getByText("$menu-skill", { exact: true }).tap();
-  await expect(message).toHaveValue("$menu-skill ");
+  await expect(wire).toHaveValue("$menu-skill ");
   await message.fill("/menu");
   await menu.getByText("$menu-check", { exact: true }).tap();
-  await expect(message).toHaveValue("$menu-check ");
+  await expect(wire).toHaveValue("$menu-check ");
   await message.fill("/menu");
   await menu.getByText("/menu-template", { exact: true }).tap();
-  await expect(message).toHaveValue("/menu-template ");
+  await expect(wire).toHaveValue("/menu-template ");
   await expect(transcript.getByText("Start a conversation")).toBeVisible();
   expect(await hui.providerRequests()).toBe(before);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();

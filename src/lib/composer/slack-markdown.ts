@@ -7,8 +7,18 @@
  * Markdown, with `*_both_*` for both. Each conversion is one left-to-right pass, so a rule never rewrites another
  * rule's output, and fenced or inline code is never rewritten. `read_text_file`, `2 * 3 * 4`, `a * b` and a `* bullet`
  * stay literal, as they do in Slack.
+ *
+ * One scanner answers both questions the dialect is asked: `convert` renders a span's markers, and `scanSlack` hands
+ * the same spans to the composer's live preview (`preview.ts`), so the box and the Markdown a send writes can never
+ * disagree about which characters are markers and which are text.
  */
 import { withoutEdgeSpaces, type TextEdit } from "./markdown-shortcuts.ts";
+
+/** A span's meaning, whether it is drawn as formatted text or written as markers. */
+export type MarkKind = "bold" | "italic" | "strike" | "code";
+
+/** A run of characters in the source text. */
+export type TextRange = { from: number; to: number };
 
 /** A span opens after the start of the text, whitespace, or one of the punctuation marks Slack accepts. */
 const OPEN = String.raw`(?<![^\s([{<"'])`;
@@ -19,54 +29,141 @@ const BODY = String.raw`([^\s_*~\n](?:[^_*~\n]*[^\s_*~\n])?)`;
 /** Fenced blocks, then inline code: the segments a conversion must leave byte for byte. */
 const CODE_SEGMENT_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/u;
 
-type Rule = readonly [RegExp, string];
+/** One marker run a rule claims: what the run means, and how many characters it is. */
+type Marker = { kind: MarkKind; length: number };
+
+/**
+ * One conversion rule. Its pattern is global and captures the body; `open` and `close` are the marker runs the match
+ * is written as, and `markers` names the source runs it claims, outermost first.
+ */
+type Rule = {
+  pattern: RegExp;
+  open: string;
+  close: string;
+  markers: readonly Marker[];
+};
+
+/** One span a rule claimed: its markers, the body they format, and the text the conversion writes for the whole span. */
+export type SlackSpan = {
+  from: number;
+  to: number;
+  /** Every source marker run the span claims: its opening run, then its closing run mirrored. */
+  markers: readonly (TextRange & { kind: MarkKind })[];
+  /** The characters between the markers, which the span formats. Empty for a span with no body. */
+  body: TextRange;
+  /** The meanings the body carries, so `*_x_*` is both at once. */
+  kinds: readonly MarkKind[];
+  /** What the conversion writes for `from`–`to`: the same body between the other dialect's markers. */
+  markdown: string;
+};
+
+/** Everything one scan found: the code no rule touches, and the spans the rules claimed, in document order. */
+export type SlackScan = {
+  /** Fenced blocks and inline code spans, byte for byte: no rule rewrites anything inside one. */
+  code: readonly TextRange[];
+  spans: readonly SlackSpan[];
+};
 
 /** Slack to Markdown, in the order spans claim characters: both, strike, italic, then bold. */
 const TO_MARKDOWN: readonly Rule[] = [
-  [new RegExp(`${OPEN}\\*_${BODY}_\\*${CLOSE}`, "gu"), "***$1***"],
-  [new RegExp(`${OPEN}_\\*${BODY}\\*_${CLOSE}`, "gu"), "***$1***"],
-  [new RegExp(`${OPEN}~([^\\s~_\\n](?:[^~_\\n]*[^\\s~_\\n])?)~${CLOSE}`, "gu"), "~~$1~~"],
-  [new RegExp(`${OPEN}_${BODY}_${CLOSE}`, "gu"), "*$1*"],
-  [new RegExp(`${OPEN}\\*${BODY}\\*${CLOSE}`, "gu"), "**$1**"],
+  { pattern: new RegExp(`${OPEN}\\*_${BODY}_\\*${CLOSE}`, "gu"), open: "***", close: "***", markers: [{ kind: "bold", length: 1 }, { kind: "italic", length: 1 }] },
+  { pattern: new RegExp(`${OPEN}_\\*${BODY}\\*_${CLOSE}`, "gu"), open: "***", close: "***", markers: [{ kind: "italic", length: 1 }, { kind: "bold", length: 1 }] },
+  { pattern: new RegExp(`${OPEN}~([^\\s~_\\n](?:[^~_\\n]*[^\\s~_\\n])?)~${CLOSE}`, "gu"), open: "~~", close: "~~", markers: [{ kind: "strike", length: 1 }] },
+  { pattern: new RegExp(`${OPEN}_${BODY}_${CLOSE}`, "gu"), open: "*", close: "*", markers: [{ kind: "italic", length: 1 }] },
+  { pattern: new RegExp(`${OPEN}\\*${BODY}\\*${CLOSE}`, "gu"), open: "**", close: "**", markers: [{ kind: "bold", length: 1 }] },
 ];
 
 /** Markdown to Slack, widening runs first so `***x***` is not read as bold around italic. */
 const TO_SLACK: readonly Rule[] = [
-  [new RegExp(`\\*\\*\\*${BODY}\\*\\*\\*`, "gu"), "*_$1_*"],
-  [new RegExp(`\\*\\*${BODY}\\*\\*`, "gu"), "*$1*"],
-  [new RegExp(`__${BODY}__`, "gu"), "*$1*"],
-  [new RegExp(`~~${BODY}~~`, "gu"), "~$1~"],
-  [new RegExp(`${OPEN}\\*${BODY}\\*${CLOSE}`, "gu"), "_$1_"],
-  [new RegExp(`${OPEN}_${BODY}_${CLOSE}`, "gu"), "_$1_"],
+  { pattern: new RegExp(`\\*\\*\\*${BODY}\\*\\*\\*`, "gu"), open: "*_", close: "_*", markers: [{ kind: "bold", length: 2 }, { kind: "italic", length: 1 }] },
+  { pattern: new RegExp(`\\*\\*${BODY}\\*\\*`, "gu"), open: "*", close: "*", markers: [{ kind: "bold", length: 2 }] },
+  { pattern: new RegExp(`__${BODY}__`, "gu"), open: "*", close: "*", markers: [{ kind: "bold", length: 2 }] },
+  { pattern: new RegExp(`~~${BODY}~~`, "gu"), open: "~", close: "~", markers: [{ kind: "strike", length: 2 }] },
+  { pattern: new RegExp(`${OPEN}\\*${BODY}\\*${CLOSE}`, "gu"), open: "_", close: "_", markers: [{ kind: "italic", length: 1 }] },
+  { pattern: new RegExp(`${OPEN}_${BODY}_${CLOSE}`, "gu"), open: "_", close: "_", markers: [{ kind: "italic", length: 1 }] },
 ];
 
-/** One segment's spans, each rule claiming its own characters: a rule never rewrites another rule's output. */
-function convertSegment(segment: string, rules: readonly Rule[]): string {
-  const edits: { start: number; end: number; text: string }[] = [];
-  for (const [pattern, template] of rules) {
-    for (const match of segment.matchAll(pattern)) {
+/** A rule's whole match, body included: its markers are `markers` long at each end. */
+function spanOf(
+  base: number,
+  match: RegExpExecArray,
+  rule: Rule,
+  body: string,
+): SlackSpan {
+  const from = base + match.index;
+  const to = from + match[0].length;
+  const openLength = rule.markers.reduce((total, marker) => total + marker.length, 0);
+  const markers: (TextRange & { kind: MarkKind })[] = [];
+  let opening = from;
+  for (const marker of rule.markers) {
+    markers.push({ kind: marker.kind, from: opening, to: opening + marker.length });
+    opening += marker.length;
+  }
+  // The closing run mirrors the opening one in reading order: the innermost marker closes first, so the outermost —
+  // `rule.markers`'s first — is the run's rightmost character.
+  let closing = to;
+  for (const marker of rule.markers) {
+    markers.push({ kind: marker.kind, from: closing - marker.length, to: closing });
+    closing -= marker.length;
+  }
+  return {
+    from,
+    to,
+    markers,
+    body: { from: from + openLength, to: to - openLength },
+    kinds: rule.markers.map((marker) => marker.kind),
+    markdown: `${rule.open}${body}${rule.close}`,
+  };
+}
+
+/** One stretch of text between code segments: the rules' matches inside it, in document order. */
+function scanSegment(text: string, from: number, to: number, rules: readonly Rule[]): SlackSpan[] {
+  const segment = text.slice(from, to);
+  const found: { start: number; end: number; span: SlackSpan }[] = [];
+  for (const rule of rules) {
+    for (const match of segment.matchAll(rule.pattern)) {
       const start = match.index;
       const end = start + match[0].length;
-      if (edits.some((edit) => start < edit.end && end > edit.start)) continue;
-      edits.push({ start, end, text: template.replace("$1", match[1] ?? "") });
+      if (found.some((earlier) => start < earlier.end && end > earlier.start)) continue;
+      found.push({ start, end, span: spanOf(from, match, rule, match[1] ?? "") });
     }
   }
-  if (edits.length === 0) return segment;
-  let out = "";
+  return found.sort((a, b) => a.start - b.start).map((entry) => entry.span);
+}
+
+/**
+ * One left-to-right pass over `text` with one dialect's rules: the code segments it leaves alone, and the spans the
+ * rules claim. The single source of truth behind both conversions and the composer's preview.
+ */
+function scan(text: string, rules: readonly Rule[]): SlackScan {
+  const code: TextRange[] = [];
+  const spans: SlackSpan[] = [];
   let cursor = 0;
-  for (const edit of edits.sort((a, b) => a.start - b.start)) {
-    out += segment.slice(cursor, edit.start) + edit.text;
-    cursor = edit.end;
+  for (const match of text.matchAll(new RegExp(CODE_SEGMENT_RE.source, "gu"))) {
+    const from = match.index;
+    const to = from + match[0].length;
+    code.push({ from, to });
+    spans.push(...scanSegment(text, cursor, from, rules));
+    cursor = to;
   }
-  return out + segment.slice(cursor);
+  spans.push(...scanSegment(text, cursor, text.length, rules));
+  return { code, spans };
+}
+
+/** The Slack spans a composer draws as formatted text: exactly the scan `slackToMarkdown` converts. */
+export function scanSlack(text: string): SlackScan {
+  return scan(text, TO_MARKDOWN);
 }
 
 function convert(text: string, rules: readonly Rule[]): string {
   if (!text.includes("*") && !text.includes("_") && !text.includes("~")) return text;
-  return text
-    .split(CODE_SEGMENT_RE)
-    .map((segment, index) => index % 2 === 1 ? segment : convertSegment(segment, rules))
-    .join("");
+  let out = "";
+  let cursor = 0;
+  for (const span of scan(text, rules).spans) {
+    out += text.slice(cursor, span.from) + span.markdown;
+    cursor = span.to;
+  }
+  return out + text.slice(cursor);
 }
 
 /** The Markdown a Slack-marked prompt means: `*bold*`, `_italic_`, `*_both_*`, `~strike~`. */
@@ -78,8 +175,6 @@ export function slackToMarkdown(text: string): string {
 export function markdownToSlack(text: string): string {
   return convert(text, TO_SLACK);
 }
-
-type MarkKind = "bold" | "italic" | "strike" | "code";
 
 /** The Slack marker a shortcut writes, and the runs around a wrapped selection it may unwrap. */
 const MARKS = {

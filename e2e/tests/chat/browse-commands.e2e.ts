@@ -24,6 +24,8 @@ test("New Session lists the project's plugin actions and templates before starti
   const launchMessage = screen.getByPlaceholder("What should this session work on?");
   const menu = screen.getByLabel("Commands and paths");
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const before = await hui.providerRequests();
 
   await hui.open("/");
@@ -35,7 +37,7 @@ test("New Session lists the project's plugin actions and templates before starti
   await expect(menu.getByText("$sdk-fixture", { exact: true })).toBeVisible();
   await screen.getByRole("button", "Start session & browse commands").tap();
 
-  await expect(message).toHaveValue("/");
+  await expect(wire).toHaveValue("/");
   await expect(message).toBeFocused();
   await expect(menu).toBeVisible();
   for (const group of ["HUI", "Plugin actions", "Skills", "Prompt templates"]) await expect(menu.getByText(group, { exact: true })).toBeVisible();

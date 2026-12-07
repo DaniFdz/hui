@@ -82,6 +82,8 @@ test("a session whose worker link is lost reads Reconnecting to <worker>… in i
 
   await hui.open(`/sessions/${created.session.id}`);
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   await expect(screen.getByTestId("chat-header")).toContainText("durable on build-box");
   await message.fill("Hello there");
   await screen.getByRole("button", "Send message").tap();
@@ -104,5 +106,5 @@ test("a session whose worker link is lost reads Reconnecting to <worker>… in i
   // Drafting stays open; only sending waits.
   await message.fill("Draft kept while HUI retries the worker");
   await expect(screen.getByRole("button", "Send message")).toBeDisabled();
-  await expect(message).toHaveValue("Draft kept while HUI retries the worker");
+  await expect(wire).toHaveValue("Draft kept while HUI retries the worker");
 });

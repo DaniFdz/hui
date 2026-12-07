@@ -1033,6 +1033,21 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "SET-106",
+    title: "Run an automation as a script",
+    behaviour:
+      "The task form's “Task kind” picker offers “Prompt” and “Script”; Script replaces the prompt field with one monospace script field, and a script task's row says “script”. A script asks for nothing and sends nothing: Run now completes it with what it printed drawn as code under “No prompt sent”, and the task's session gains no message. A script that calls hui.prompt sends exactly one prompt: its run then reads “Prompt sent” and the session's transcript grows by that one message.",
+    spec: [
+      "SPEC.md#an-automation-task-can-be-a-codemode-script-2026-12-06",
+      "docs/api.md#get-__huiautomation",
+      "docs/api.md#post-__huiautomationtasks",
+    ],
+    surfaces: ["settings-page:automation", "page:cron", "route:GET /__hui/automation", "route:POST /__hui/automation/tasks", "route:POST /__hui/automation/tasks/:id/run"],
+    journeys: ["visual-parity-2026-09-24"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

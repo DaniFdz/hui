@@ -12,6 +12,8 @@ const call = (name: string, input: Record<string, unknown>) => `E2E_CALL:${Buffe
 
 test("a session on PI's worker streams thinking, tools and replies, answers an extension's question, offers Continue without Fork, sits Cold after a restart until it is opened, and rewinds PI's branch", { tags: ["CHAT-065"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps the restored prompt while the visible editor draws markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
   const idle = screen.getByLabel("Session status: Idle");
@@ -82,7 +84,7 @@ test("a session on PI's worker streams thinking, tools and replies, answers an e
   await expect(rewind).toHaveCount(2);
   await rewind.nth(1).tap();
   await expect(screen.getByText("Message restored to the composer. The previous branch is kept.")).toBeVisible();
-  await expect(message).toHaveValue(/^E2E_CALL:/u);
+  await expect(wire).toHaveValue(/^E2E_CALL:/u);
   await expect(transcript.getByText(/^tool answered: /u)).toBeHidden();
   await expect(transcript.getByText("Thought it through.")).toBeVisible();
   await expect(idle).toBeVisible();

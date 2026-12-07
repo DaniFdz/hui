@@ -25,7 +25,8 @@ test("closing the pane of a streaming session leaves it running and the other at
   await panes.nth(1).getByRole("button", "Close session pane").tap();
   await expect(panes).toHaveCount(1);
   await expect(panes.nth(0).getByTestId("session-title")).toHaveText("Kept pane");
-  await expect(panes.nth(0).getByLabel("Message")).toHaveValue("Half-written note");
+  // The draft is read from the pane's form field: the visible editor draws the Slack markers away.
+  await expect(panes.nth(0).getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown")).toHaveValue("Half-written note");
 
   // The running session is still in the registry, which is what lets the split show it again.
   await hui.sessionList();

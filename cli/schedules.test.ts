@@ -16,7 +16,7 @@ function bot(id: string, handle: string): BotView {
 
 function task(id: string, name: string, sessionId: string, extra: Partial<AutomationTask> = {}): AutomationTask {
   return {
-    id, name, description: "", sessionId, prompt: `${name} prompt`, schedule: { kind: "every", everyMs: 86_400_000 }, enabled: true,
+    id, name, description: "", sessionId, prompt: `${name} prompt`, kind: "prompt", schedule: { kind: "every", everyMs: 86_400_000 }, enabled: true,
     timeoutSeconds: 900, createdAt: "2026-10-05T10:00:00.000Z", updatedAt: "2026-10-05T10:00:00.000Z", nextRunAt: "2026-10-08T07:00:00.000Z", ...extra,
   };
 }
@@ -231,4 +231,33 @@ test("the facts a schedule shows: who made it, until when and how many runs it h
   assert.equal(taskFacts({ createdBy: { kind: "bot", botId: "b", handle: "ada" }, until: "2026-10-07T16:00:00.000Z", runsLeft: 0 }), "made by @ada · until 2026-10-07T16:00:00.000Z · last run");
   assert.equal(formatSchedules([], new Map(), "None."), "None.");
   assert.equal(formatSchedules([task("t-1", "Gone", "s-missing")], new Map(), ""), "Gone  every 1d  next 2026-10-08T07:00:00.000Z  session s-missing (gone)  t-1");
+});
+
+test("a script task keeps its kind and source through pause and edit, and its own text is refused", async (t) => {
+  const gateway = await fakeGateway(t);
+  const script = "text(\"nothing to report\");";
+  gateway.tasks.push(task("t-script", "Quiet script", "s-docs", { kind: "script", script, prompt: "" }));
+
+  assert.equal((await hui(gateway.base, ["schedule", "pause", "Quiet script"])).out, "Paused schedule Quiet script.\n");
+  const paused = gateway.calls.at(-1)!.body!;
+  assert.deepEqual(
+    [paused["kind"], paused["script"], paused["prompt"], paused["enabled"]],
+    ["script", script, "", false],
+    "the PUT carries what the task is, so a script task does not come back as an empty prompt task",
+  );
+  assert.equal(gateway.tasks.find((each) => each.id === "t-script")?.kind, "script", "and it is still a script task");
+  assert.equal(gateway.tasks.find((each) => each.id === "t-script")?.script, script);
+
+  // A script's source is not editable from the CLI: `--prompt` would turn the task into a prompt task and drop it.
+  const puts = () => gateway.calls.filter((call) => call.method === "PUT").length;
+  const before = puts();
+  await assert.rejects(hui(gateway.base, ["schedule", "edit", "Quiet script", "--prompt", "Say hello"]), /Settings → Automation/u);
+  await assert.rejects(hui(gateway.base, ["schedule", "edit", "Quiet script", "--description", "Mine"]), /Settings → Automation/u);
+  assert.equal(puts(), before, "a refused edit sends no update");
+  assert.equal(gateway.tasks.find((each) => each.id === "t-script")?.script, script, "the script is still there");
+
+  // Scheduling and the target still change, with the kind and the source intact.
+  await hui(gateway.base, ["schedule", "edit", "Quiet script", "--every", "10m", "--session", "s-docs"]);
+  const edited = gateway.calls.at(-1)!.body!;
+  assert.deepEqual([edited["kind"], edited["script"], edited["schedule"]], ["script", script, { kind: "every", everyMs: 600_000 }]);
 });

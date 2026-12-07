@@ -17,6 +17,7 @@ const task = (overrides: Partial<AutomationTask> = {}): AutomationTask => ({
   description: "",
   sessionId: "session-1",
   prompt: "Review the diff",
+  kind: "prompt",
   schedule: { kind: "every", everyMs: 3_600_000 },
   enabled: true,
   timeoutSeconds: 900,

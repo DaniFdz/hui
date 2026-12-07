@@ -167,6 +167,8 @@ test("maximizing fills the content area with the panel selector above it and kee
   const session = await hui.createSession({ title: "Maximize the Work pane" });
   const pane = screen.getByLabel("Work pane");
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const transcript = screen.getByTestId("transcript");
   const selector = hui.picker(screen, { prefix: "Active panel" });
 
@@ -191,7 +193,7 @@ test("maximizing fills the content area with the panel selector above it and kee
   await expect(transcript).toBeVisible();
   await expect(selector).toBeHidden();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
-  await expect(message).toHaveValue("Kept while maximized");
+  await expect(wire).toHaveValue("Kept while maximized");
 
   await screen.getByRole("button", "Maximize Work pane").tap();
   await selector.tap();
@@ -210,6 +212,7 @@ test("on a narrow screen the Active panel selector lists the chat, the open view
   const session = await hui.createSession({ title: "The narrow panel selector" });
   const pane = screen.getByLabel("Work pane");
   const message = screen.getByLabel("Message");
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const selector = hui.picker(screen, { prefix: "Active panel" });
   // The chooser's own list, so what else the screen says "Open" or "Work" about is not counted as one of its options.
   const chooser = () => screen.getByRole("listbox");
@@ -229,7 +232,7 @@ test("on a narrow screen the Active panel selector lists the chat, the open view
   await expect(screen.getByRole("button", "Open Work view")).toBeVisible();
   await expect(screen.getByRole("button", "Back to chat")).toBeVisible();
   await screen.getByRole("button", "Back to chat").tap();
-  await expect(message).toHaveValue("Draft kept in the chat");
+  await expect(wire).toHaveValue("Draft kept in the chat");
   await expect(selector).toHaveAttribute("aria-label", /Chat/u);
 
   await selector.tap();

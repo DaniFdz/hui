@@ -229,7 +229,7 @@ test("the composer ports OpenClaw input interactions without unsupported control
   assert.match(source, /options\.id = "launch-prompt"/);
   assert.match(source, /options\.keyShortcuts = "Enter Control\+Enter Meta\+Enter"/);
   assert.match(source, /onBlur: \(event\) => \{/);
-  assert.match(styles, /\.agent-chat__composer-combobox > textarea\[data-scroll-fade-top\]/);
+  assert.match(styles, /\.agent-chat__composer-combobox > \.cm-editor\[data-scroll-fade-top\]/);
   assert.match(styles, /\.chat\[data-attachment-drop-active\]/);
   assert.doesNotMatch(source, /Full Access/);
 });
@@ -298,12 +298,12 @@ test("the primary chat uses the OpenClaw transcript and composer hierarchy", () 
   assert.match(readFileSync(new URL("./effort-selector.ts", import.meta.url), "utf8"), /class="chat-controls__effort-gauge-needle" d="M12 12V6"/);
   assert.match(source, /class="agent-chat__composer-footer"/);
   assert.match(source, /class="chat-controls__inline-select chat-controls__model-picker"/);
-  assert.match(styles, /\.agent-chat__composer-combobox > :is\(textarea, input\):focus-visible\s*\{\s*box-shadow: none;/);
+  assert.match(styles, /\.agent-chat__composer-combobox > \.cm-editor:focus-visible,\s*\.agent-chat__composer-combobox > \.cm-editor\.cm-focused\s*\{\s*box-shadow: none;/);
   assert.match(styles, /--chat-turn-gap: 28px;/);
   assert.match(styles, /\.chat-group\.user \.chat-bubble\s*\{[^}]*--chat-bubble-background: var\(--accent-subtle\);/s);
   assert.match(styles, /--chat-composer-surface: var\(--popover\);/);
   assert.match(styles, /--chat-composer-hairline: color-mix\(in srgb, var\(--text-strong\) 16%, transparent\);/);
-  assert.match(styles, /\.agent-chat__input:has\(\.agent-chat__composer-combobox > :is\(textarea, input\):focus\)/);
+  assert.match(styles, /\.agent-chat__input:has\(\.agent-chat__composer-combobox > \.cm-editor\.cm-focused\)/);
   assert.match(styles, /\.chat-text\s*\{[^}]*font-family: var\(--font-chat\);[^}]*color: var\(--chat-text\);/s);
   assert.doesNotMatch(styles, /--focus-ring-color/);
   assert.match(styles, /\.chat-text\s*\{[^}]*font-size: var\(--chat-text-size\);[^}]*line-height: 1\.5;/s);
@@ -373,15 +373,17 @@ test("a message's text box carries the test id a clip can be measured by, and ke
   assert.match(routine, /<div class="chat-text chat-text--plain" data-testid="message-text">first line<\/div>/u);
 });
 
-test("both composers mount one plain Markdown textarea editor with no formatting header", () => {
+test("both composers boot on a plain Markdown textarea and swap to the Slack-marked editor", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
   const editor = readFileSync(new URL("../lib/composer/editor.ts", import.meta.url), "utf8");
+  const warm = readFileSync(new URL("../lib/composer/editor-cm.ts", import.meta.url), "utf8");
   const styles = readStyles("../styles/openclaw-chat.css");
 
   assert.equal(source.match(/class="agent-chat__composer-combobox" data-composer-editor/gu)?.length, 2);
   assert.equal(source.match(/mountComposerEditor\(element, composerEditorOptions\(props, element, "/gu)?.length, 2);
   assert.doesNotMatch(source, /composer-mode|composer-toolbar|composer-formatting-bar|Format selection/u);
 
+  // The surface the chat screen boots on is the textarea, and it is the form's own field while it draws.
   assert.match(editor, /document\.createElement\("textarea"\)/u);
   assert.match(editor, /el\.name = this\.#options\.name;/u);
   assert.match(editor, /el\.dataset\.testid = "composer-markdown";/u);
@@ -390,25 +392,77 @@ test("both composers mount one plain Markdown textarea editor with no formatting
   assert.match(editor, /observeTextareaOverflow\(el\)/u);
   // A render never rewrites the box the operator is typing into: props can trail the live value.
   assert.match(editor, /options\.markdown !== this\.#textarea\.value && document\.activeElement !== this\.#textarea/u);
+  // The chat is the phone's main screen: nothing on the boot path may pull CodeMirror in, in any kind of import.
+  assert.doesNotMatch(editor, /from "@codemirror\//u);
+  assert.doesNotMatch(editor, /import\(.@codemirror/u);
+  assert.match(editor, /import\("\.\/editor-cm\.ts"\)/u, "the editor arrives through one dynamic import");
+  // Every holder of the composer reaches whichever surface draws, whatever the swap did in between.
+  assert.match(editor, /markdown: \(\) => this\.#surface\.control\.markdown\(\),/u);
+  assert.match(editor, /replaceRange: \(from, to, insert, caret\) => this\.#surface\.control\.replaceRange/u);
+  // An input method's marked text is never taken away by a swap.
+  assert.match(editor, /addEventListener\("compositionstart"/u);
+  assert.match(editor, /addEventListener\("compositionend"/u);
+
+  // The warm surface: one visible editor with a native caret, and one hidden input carrying the source to the form.
+  assert.match(warm, /new EditorView\(\{ parent: host, state: this\.#createState\(carry\.markdown, selection\) \}\)/u);
+  assert.match(warm, /this\.#input\.type = "hidden";/u);
+  assert.match(warm, /this\.#input\.name = options\.name;/u);
+  assert.match(warm, /this\.#input\.dataset\.testid = "composer-markdown";/u);
+  assert.match(warm, /this\.#input\.value = source;/u, "every change reaches the field the form submits");
+  // The combobox contract the completion menus, the a11y tree and the e2e suite read.
+  assert.match(warm, /role: "combobox",/u);
+  assert.match(warm, /"aria-label": options\.label,/u);
+  assert.match(warm, /"aria-multiline": "true",/u);
+  assert.match(warm, /"aria-autocomplete": "list",/u);
+  assert.match(warm, /"aria-haspopup": "listbox",/u);
+  assert.match(warm, /attributes\["aria-keyshortcuts"\] = options\.keyShortcuts;/u);
+  assert.match(warm, /attributes\["aria-activedescendant"\] = options\.ariaActiveDescendant;/u);
+  // A locked composer is refused typing and reads as disabled.
+  assert.match(warm, /attributes\["aria-disabled"\] = "true";/u);
+  assert.match(warm, /this\.#editable\.of\(EditorView\.editable\.of\(!this\.#options\.locked\)\)/u);
+  // Undo comes from the editor's own history, and the markers from the preview the send conversion feeds.
+  assert.match(warm, /history\(\),/u);
+  assert.match(warm, /\.\.\.historyKeymap/u);
+  assert.match(warm, /composerPreview\(source, \{/u);
+  assert.match(warm, /isInsideOpenCodeFence\(source, activeOffset\)/u);
+  assert.match(warm, /options\.markdown !== this\.#source\(\) && !this\.#view\.hasFocus/u);
+
   assert.match(source, /label: chat \? "Message" : "What should this session work on\?",/u);
   assert.match(source, /options\.id = "launch-prompt";/u);
-  assert.match(styles, /\.agent-chat__composer-combobox > :is\(textarea, input\)/u);
+  // Both surfaces are drawn as one box, so the swap never moves the text.
+  assert.match(styles, /\.agent-chat__composer-combobox > textarea/u);
+  assert.match(styles, /\.agent-chat__composer-combobox > \.cm-editor/u);
+  assert.match(styles, /\.agent-chat__composer-combobox > \.cm-editor \.cm-md-bold/u);
+  assert.match(styles, /\.agent-chat__composer-placeholder\s*\{/u);
   assert.match(styles, /\.chat-group\.user:not\(\.chat-group--peer\) \.chat-text :is\(\.code-block-wrapper pre, pre code\)/u);
 });
 
 test("composer keys run completion menus first, then Markdown shortcuts and Enter policy", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
-  const editor = readFileSync(new URL("../lib/composer/editor.ts", import.meta.url), "utf8");
+  const plain = readFileSync(new URL("../lib/composer/editor.ts", import.meta.url), "utf8");
+  const warm = readFileSync(new URL("../lib/composer/editor-cm.ts", import.meta.url), "utf8");
   const options = source.slice(source.indexOf("function composerEditorOptions"), source.indexOf("function hasDraggedFiles"));
   const order = ["props.onLocalPathKeydown(event)", "props.onCommandKeydown(event)"].map((marker) => options.indexOf(marker));
   assert.ok(order.every((index, at) => index > 0 && (at === 0 || index > order[at - 1]!)), String(order));
 
-  const keydown = editor.slice(editor.indexOf("#onKeyDown(event: KeyboardEvent)"), editor.indexOf("#onPaste(event: ClipboardEvent)"));
-  const menu = keydown.indexOf("this.#options.onBeforeKeyDown(event);");
-  const prevented = keydown.indexOf("if (event.defaultPrevented || event.isComposing) return;");
-  const fence = keydown.indexOf("isInsideOpenCodeFence(el.value, activeOffset)");
-  const submit = keydown.indexOf("this.#options.onSubmit(mode);");
-  assert.ok(menu > 0 && prevented > menu && fence > prevented && submit > fence, `${menu}, ${prevented}, ${fence}, ${submit}`);
+  // Both surfaces keep the same order of decisions, so swapping one in for the other never changes a key's meaning.
+  for (const surface of [
+    { name: "textarea", file: plain, draft: "el.value", handler: "#onKeyDown(event: KeyboardEvent)" },
+    { name: "CodeMirror", file: warm, draft: "source", handler: "#onKeyDown(event: KeyboardEvent" },
+  ]) {
+    const keydown = surface.file.slice(
+      surface.file.indexOf(surface.handler),
+      surface.file.indexOf("#onPaste(event: ClipboardEvent)", surface.file.indexOf(surface.handler)),
+    );
+    assert.match(keydown, /composerEnterMode\(\{/u, `${surface.name} asks the Enter policy`);
+    assert.match(keydown, /coarsePointer: coarsePointer\(\)/u, `${surface.name} gives the policy the pointer it was typed on`);
+    const menu = keydown.indexOf("this.#options.onBeforeKeyDown(event);");
+    const prevented = keydown.indexOf("if (event.defaultPrevented || event.isComposing)");
+    const fence = keydown.indexOf(`isInsideOpenCodeFence(${surface.draft}, activeOffset)`);
+    const submit = keydown.indexOf("this.#options.onSubmit(mode);");
+    assert.ok(menu > 0 && prevented > menu && fence > prevented && submit > fence,
+      `${surface.name}: ${menu}, ${prevented}, ${fence}, ${submit}`);
+  }
 });
 
 test("long user prompts collapse and user rows offer Copy prompt", async () => {
@@ -1291,7 +1345,7 @@ test("text inputs do not inherit the global focus halo", () => {
   const workspaceStyles = readStyles("../styles/openclaw-workspaces.css") + readStyles("../styles/openclaw-launch.css");
 
   assert.doesNotMatch(appStyles, /:where\(input, textarea, select\):focus-visible\s*\{[^}]*box-shadow:\s*var\(--focus-ring\)/s);
-  assert.match(readStyles("../styles/openclaw-chat.css"), /\.agent-chat__composer-combobox > :is\(textarea, input\):focus-visible\s*\{\s*box-shadow: none;/);
+  assert.match(readStyles("../styles/openclaw-chat.css"), /\.agent-chat__composer-combobox > \.cm-editor\.cm-focused\s*\{\s*box-shadow: none;/);
   assert.match(readStyles("../styles/openclaw-reference/components.css"), /\.data-table-search input:focus-visible\s*\{\s*border-color: var\(--border-strong\);\s*box-shadow: var\(--focus-ring\);/);
   assert.doesNotMatch(workspaceStyles, /\.sessions-toolbar__search input:focus\s*\{/);
   assert.doesNotMatch(workspaceStyles, /\.settings-shell \.settings-sidebar__search-input:focus\s*\{[^}]*var\(--focus-ring\)/s);

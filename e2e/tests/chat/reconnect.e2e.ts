@@ -4,6 +4,8 @@ import { test } from "../../fixtures/hui.ts";
 
 test("a dropped stream keeps the draft and holds sending until it is back, and an exited runtime stops the stream", { tags: ["CHAT-016"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps it across a dropped stream; the visible editor draws markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
   const reconnecting = screen.getByText("Reconnecting…");
@@ -24,7 +26,7 @@ test("a dropped stream keeps the draft and holds sending until it is back, and a
   await expect(transcript.getByText("Sent from elsewhere")).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
   await expect(reconnecting).toBeHidden();
-  await expect(message).toHaveValue("Written while away");
+  await expect(wire).toHaveValue("Written while away");
   await send.tap();
   await expect(transcript.getByText("Written while away")).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toHaveCount(2);
@@ -37,5 +39,4 @@ test("a dropped stream keeps the draft and holds sending until it is back, and a
   await message.fill("Kept through the exit");
   await hui.exitRuntimes();
   await expect(screen.getByText("The runtime exited — this session is no longer streaming.")).toBeVisible();
-  await expect(message).toHaveValue("Kept through the exit");
-});
+  await expect(wire).toHaveValue("Kept through the exit");});

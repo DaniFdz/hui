@@ -9,7 +9,7 @@ afterEach(() => {
 });
 
 const TASK: AutomationTask = {
-  id: "task-1", name: "Nightly review", description: "Reads the diff", sessionId: "session-1", prompt: "Review",
+  id: "task-1", name: "Nightly review", description: "Reads the diff", sessionId: "session-1", prompt: "Review", kind: "prompt",
   schedule: { kind: "every", everyMs: 60_000 }, enabled: true, timeoutSeconds: 900,
   createdAt: "2026-09-23T08:00:00.000Z", updatedAt: "2026-09-23T08:00:00.000Z", nextRunAt: null,
 };
@@ -124,7 +124,7 @@ test("switching a task on or off keeps every other field of it", async () => {
   const { controller, calls } = setup();
   controller.setEnabled(TASK, false);
   await settle();
-  assert.deepEqual(calls, [`update task-1 ${JSON.stringify({ name: TASK.name, description: TASK.description, sessionId: TASK.sessionId, prompt: TASK.prompt, schedule: TASK.schedule, enabled: false, timeoutSeconds: 900 })}`]);
+  assert.deepEqual(calls, [`update task-1 ${JSON.stringify({ name: TASK.name, description: TASK.description, sessionId: TASK.sessionId, prompt: TASK.prompt, kind: TASK.kind, schedule: TASK.schedule, enabled: false, timeoutSeconds: 900 })}`]);
 });
 
 test("editing a task names it, scrolls to the form and clears its error; cancelling forgets it", async () => {
@@ -193,4 +193,31 @@ test("the view's props carry the state and the actions", () => {
   assert.equal(props.onRetryAutomation, controller.load);
   assert.equal(props.onCreateAutomationTask, controller.create);
   assert.equal(props.onCancelAutomationRun, controller.cancelRun);
+});
+
+test("the enable switch re-sends what the task does, so a script task stays one", async () => {
+  const { controller, calls } = setup();
+  const scripted: AutomationTask = {
+    ...TASK, id: "task-script", name: "Logs", prompt: "", kind: "script", script: "await hui.prompt('Summarise')",
+  };
+  controller.setEnabled(scripted, false);
+  await settle();
+  const payload = JSON.parse(calls[0]!.slice(`update task-script `.length)) as Record<string, unknown>;
+  assert.deepEqual(payload, {
+    name: "Logs",
+    description: "Reads the diff",
+    sessionId: "session-1",
+    prompt: "",
+    kind: "script",
+    script: "await hui.prompt('Summarise')",
+    schedule: { kind: "every", everyMs: 60_000 },
+    enabled: false,
+    timeoutSeconds: 900,
+  });
+  // A prompt task sends no script at all: the server refuses one beside a prompt.
+  controller.setEnabled(TASK, false);
+  await settle();
+  const prompted = JSON.parse(calls[1]!.slice(`update task-1 `.length)) as Record<string, unknown>;
+  assert.equal(prompted["kind"], "prompt");
+  assert.equal("script" in prompted, false);
 });
