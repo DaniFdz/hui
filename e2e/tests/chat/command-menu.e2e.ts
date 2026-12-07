@@ -25,6 +25,8 @@ test("the / menu groups commands, narrows as you type, inserts a reference witho
   const session = await hui.createSession({ title: "Command menu", cwd: repository.path });
   await hui.open(`/sessions/${session.id}`);
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps the inserted reference while the visible editor draws markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const menu = screen.getByLabel("Commands and paths");
   const transcript = screen.getByTestId("transcript");
   const before = await hui.providerRequests();
@@ -44,13 +46,13 @@ test("the / menu groups commands, narrows as you type, inserts a reference witho
 
   await message.fill("/menu");
   await menu.getByText("$menu-skill", { exact: true }).tap();
-  await expect(message).toHaveValue("$menu-skill ");
+  await expect(wire).toHaveValue("$menu-skill ");
   await message.fill("/menu");
   await menu.getByText("$menu-check", { exact: true }).tap();
-  await expect(message).toHaveValue("$menu-check ");
+  await expect(wire).toHaveValue("$menu-check ");
   await message.fill("/menu");
   await menu.getByText("/menu-template", { exact: true }).tap();
-  await expect(message).toHaveValue("/menu-template ");
+  await expect(wire).toHaveValue("/menu-template ");
   await expect(transcript.getByText("Start a conversation")).toBeVisible();
   expect(await hui.providerRequests()).toBe(before);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
@@ -61,10 +63,19 @@ test("the / menu groups commands, narrows as you type, inserts a reference witho
   await expect(menu.getByText("/menu-template", { exact: true })).toBeHidden();
   await expect(menu.getByText("/clear", { exact: true })).toBeHidden();
 
-  const phone = await hui.phoneScreen();
+  await hui.phoneScreen();
   await message.fill("/menu-skill-");
   const first = menu.getByText("$menu-skill-01", { exact: true });
   const last = menu.getByText("$menu-skill-12", { exact: true });
+  await expect(first).toBeVisible();
+  // The one selected row is the row the composer's field points at, on a phone's width as on the desktop's.
+  const selected = menu.getByRole("option", { selected: true });
+  await expect(selected).toHaveCount(1);
+  const activeId = await selected.getAttribute("id");
+  expect(activeId, "the selected command has an id the field can point at").toBeTruthy();
+  expect(await message.getAttribute("aria-activedescendant")).toBe(activeId);
+  // Filling focuses the composer and can resize a real WebView for the IME; setup's earlier size is not its viewport.
+  const phone = await hui.viewportSize();
   const composer = (await message.boundingBox())!.y;
   const top = (await first.boundingBox())!;
   expect(top.y).toBeGreaterThanOrEqual(0);

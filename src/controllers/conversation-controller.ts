@@ -1,17 +1,20 @@
 /**
  * `ConversationController` owns the open conversation outside `hui-app.ts`: the session on screen, its transcript,
  * subagents, opening and connection state, with the request that opens it and the event stream that keeps it current;
- * the models it can switch to and the one it runs on, its context usage, thinking level and fast mode, with the
+ * the models it can switch to and the one it runs on, its context usage, thinking level, fast and Autonomous modes, with the
  * requests that change them and the once-per-selection model list request; the pending question with the focus it
  * returns to; the live compaction; and the copied-message mark. The shell reads its props and receives the stream's
  * frames that belong to the composer, the backlog and the sidebar.
  */
 import type { LitElement, ReactiveController, ReactiveControllerHost } from "lit";
-import { loadModels, openSession, setSessionFast, setSessionModel, setSessionThinking, subscribeSession, type RuntimeCompaction, type RuntimeEvent, type RuntimeModel, type RuntimeQuestion, type RuntimeUsage, type SessionConnection, type SessionStatus, type SessionStreamSnapshot, type SessionView, type SubagentTaskView, type TranscriptItem } from "../api/sessions.ts";
-import { isGatewayUnavailable } from "../api/request.ts";
+import { loadModels, openSession, setSessionAutonomous, setSessionFast, setSessionModel, setSessionThinking, subscribeSession, type RuntimeCompaction, type RuntimeEvent, type RuntimeModel, type RuntimeQuestion, type RuntimeUsage, type SessionConnection, type SessionStatus, type SessionStreamSnapshot, type SessionView, type SubagentTaskView, type TranscriptItem } from "../api/sessions.ts";
+import { loadSessionModelMetric } from "../api/model-metrics.ts";
+import type { ModelMetric } from "../api/schema/model-metrics.ts";
+import { isGatewayUnavailable, GatewayHttpError } from "../api/request.ts";
 import { OutdatedBuildError } from "../api/offline.ts";
 import { forgetConversation, readSavedConversation, saveConversation, type SavedConversation } from "../lib/session/offline-store.ts";
 import { writeClipboardText } from "../lib/clipboard.ts";
+import { composerEditorFor } from "../lib/composer/editor.ts";
 import { announceTurnEnd } from "../lib/session/turn-end.ts";
 import { emptySessionPresentation, isCurrentSessionRequest, isSelectedSession, modelRequestMarkerAfterFailure, shouldRequestModels, streamingAfterEvent, streamingForStatus } from "../lib/session/ui-state.ts";
 import { FINISHED_BATCH_VISIBLE_MS, isSubagentActive } from "../lib/subagent-activity.ts";
@@ -33,6 +36,37 @@ type ConversationDeps = {
 
 type ConversationHost = ReactiveControllerHost & Pick<LitElement, "renderRoot">;
 
+/** How long the browser waits before each retry after a failed or unanswered open. */
+const OPEN_RETRY_DELAYS_MS = [10_000, 30_000] as const;
+/** A stalled gateway usually answers the next attempt, so navigating retries before asking for an error. */
+const OPEN_ATTEMPTS = 3;
+
+/** A refusal stays refused; a request the gateway never answered may pass on the next attempt. A saved copy needs
+ * no retry: it is already on screen and its stream owns the reconnection. */
+function openFailureMayPass(error: unknown): boolean {
+  if (error instanceof GatewayHttpError) return [502, 503, 504].includes(error.status);
+  return isTimeoutFailure(error);
+}
+
+function isTimeoutFailure(error: unknown): boolean {
+  if (error instanceof DOMException) return error.name === "TimeoutError";
+  return error instanceof Error && error.cause !== undefined && error.cause !== error && isTimeoutFailure(error.cause);
+}
+
+/** Resolves after `ms`, or at once when the view was cancelled. */
+function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
 export class ConversationController implements ReactiveController {
   selected: SessionView | undefined;
   transcript: readonly TranscriptItem[] = [];
@@ -41,6 +75,10 @@ export class ConversationController implements ReactiveController {
   /** Why the selected session's open request failed; its view offers a retry. */
   openError = "";
   streaming = false;
+  /** When a turn this page watched begin started, for its activity trail's clock: absent while nothing runs, and for a
+   * session that was already running when it opened, so a settled, idle or merely reopened row never reads the wall
+   * clock. */
+  turnStartedAt: number | undefined;
   /** `sessionId\0errorKey` of run errors the operator dismissed this page load. */
   dismissedRunErrors: ReadonlySet<string> = new Set();
   stopping = false;
@@ -53,9 +91,13 @@ export class ConversationController implements ReactiveController {
   models: readonly RuntimeModel[] = [];
   currentModel: RuntimeModel | undefined;
   usage: RuntimeUsage | undefined;
+  /** HUI's latest completed model request for this session; absent before one completes. */
+  modelMetric: ModelMetric | undefined;
   thinking = "medium";
   /** Fast mode; undefined while the runtime cannot change speed. */
   fast: boolean | undefined;
+  /** Autonomous mode; undefined while the session cannot carry it. */
+  autonomous: boolean | undefined;
   question: RuntimeQuestion | undefined;
   compaction: RuntimeCompaction | undefined;
   readonly #host: ConversationHost;
@@ -67,6 +109,8 @@ export class ConversationController implements ReactiveController {
   #streamStop: (() => void) | undefined;
   /** Monotonic ownership token for open responses from the selected session. */
   #openRequestToken = 0;
+  /** Increments when an event supersedes a pending metric read. */
+  #metricGeneration = 0;
   #readAbort: AbortController | undefined;
   #subagentExpiryTimer: number | undefined;
   #frameUpdate: number | undefined;
@@ -79,6 +123,25 @@ export class ConversationController implements ReactiveController {
     host.addController(this);
   }
 
+  /** The one place the composer lock and its trail clock move together: the lock follows every frame that declares it,
+   * and the clock is dropped the moment the turn settles. Nothing starts a clock here: a status frame or an open of a
+   * session that was already running says a turn is live, never when it began, so its trail measures what it can instead
+   * of counting from this page's load. Only `started` — a turn this page watched begin — stamps one. */
+  #setStreaming(next: boolean, started = false): void {
+    this.streaming = next;
+    if (!next) {
+      this.turnStartedAt = undefined;
+      return;
+    }
+    if (started && this.turnStartedAt === undefined) this.turnStartedAt = Date.now();
+  }
+
+  /** The composer's way in: it reports the lock a submission settles on, and whether that submission starts a turn.
+   * A send that starts one stamps the trail's clock once; a refused send drops it again through the same call. */
+  setStreaming(next: boolean, options: { started?: boolean } = {}): void {
+    this.#setStreaming(next, options.started === true);
+  }
+
   hostConnected(): void {
     this.#disconnected = false;
   }
@@ -89,6 +152,7 @@ export class ConversationController implements ReactiveController {
     this.#cancelRead();
     this.#streamStop?.();
     this.#streamStop = undefined;
+    this.turnStartedAt = undefined;
     this.#clearSubagentExpiry();
     window.clearTimeout(this.#copyTimer);
     this.#copyTimer = undefined;
@@ -108,6 +172,9 @@ export class ConversationController implements ReactiveController {
     this.#streamStop?.();
     this.#streamStop = undefined;
     this.opening = false;
+    // No conversation is on screen: its lock and the clock that belongs to it go with it, so nothing off screen keeps
+    // redrawing for a turn it no longer owns.
+    this.#setStreaming(false);
     this.#host.requestUpdate();
   }
 
@@ -125,7 +192,7 @@ export class ConversationController implements ReactiveController {
     this.#clearSubagentExpiry();
     this.opening = empty.opening;
     this.openError = "";
-    this.streaming = empty.streaming;
+    this.#setStreaming(empty.streaming);
     this.connectionNote = empty.connectionNote;
     this.savedCopy = undefined;
     this.resetModels();
@@ -148,7 +215,7 @@ export class ConversationController implements ReactiveController {
     this.#streamStop = undefined;
     this.opening = true;
     this.openError = "";
-    this.streaming = false;
+    this.#setStreaming(false);
     this.transcript = [];
     this.subagents = [];
     this.connectionNote = "";
@@ -166,26 +233,28 @@ export class ConversationController implements ReactiveController {
     }
     const abort = new AbortController();
     this.#readAbort = abort;
-    const pending = openSession(id, abort.signal);
     let settled = false;
     const saved = readSavedConversation(id);
     void saved.then((copy) => {
       if (!settled && copy && isCurrentSessionRequest(id, this.selected?.id, requestToken, this.#openRequestToken)) this.#showSaved(copy);
     });
     try {
-      const opened = await pending;
+      const opened = await this.#openWithRetry(id, abort.signal, () =>
+        isCurrentSessionRequest(id, this.selected?.id, requestToken, this.#openRequestToken));
       settled = true;
       if (!isCurrentSessionRequest(id, this.selected?.id, requestToken, this.#openRequestToken)) return;
       this.savedCopy = undefined;
+      this.connectionNote = "";
       this.selected = opened.session;
       this.applySnapshot(opened.snapshot, true);
       this.thinking = opened.snapshot.thinking ?? opened.session.thinking ?? "medium";
-      this.streaming = streamingForStatus(opened.session.status);
+      this.#setStreaming(streamingForStatus(opened.session.status));
       this.connection = "live";
       this.#startStream(id, opened.revision);
       this.requestModelsWhenReady(id, opened.session.status);
     } catch (error) {
       settled = true;
+      this.connectionNote = "";
       const copy = await readSavedConversation(id);
       if (isCurrentSessionRequest(id, this.selected?.id, requestToken, this.#openRequestToken)) {
         if (error instanceof OutdatedBuildError) {
@@ -212,6 +281,31 @@ export class ConversationController implements ReactiveController {
     }
   }
 
+  /** Opens the session, retrying an answer the gateway never gave or a transient server failure. A refusal, a
+   * cancelled view or a session that is no longer selected stops at once. */
+  async #openWithRetry(
+    id: string,
+    signal: AbortSignal,
+    current: () => boolean,
+  ): Promise<Awaited<ReturnType<typeof openSession>>> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await openSession(id, signal);
+      } catch (error) {
+        if (signal.aborted || !current() || attempt >= OPEN_ATTEMPTS || this.savedCopy || !openFailureMayPass(error)) throw error;
+        const delay = OPEN_RETRY_DELAYS_MS[attempt - 1] ?? OPEN_RETRY_DELAYS_MS.at(-1)!;
+        this.connectionNote = `HUI did not answer. Trying again in ${Math.round(delay / 1_000)} seconds…`;
+        this.#host.requestUpdate();
+        await waitForRetry(delay, signal);
+        // A cached copy that arrived during the wait is already on screen; its stream owns the reconnection.
+        if (signal.aborted || !current() || this.savedCopy) throw error;
+        // The next attempt is in flight: the skeleton's own "Loading the conversation…" says so again.
+        this.connectionNote = "";
+        this.#host.requestUpdate();
+      }
+    }
+  }
+
   #showSaved(copy: SavedConversation): void {
     this.selected = copy.session;
     this.transcript = normalizeTranscript(copy.transcript);
@@ -219,7 +313,7 @@ export class ConversationController implements ReactiveController {
     this.connection = "saved";
     this.connectionNote = "Reconnecting; your draft stays on this device.";
     this.opening = false;
-    this.streaming = false;
+    this.#setStreaming(false);
     this.question = undefined;
     this.#host.requestUpdate();
   }
@@ -233,10 +327,24 @@ export class ConversationController implements ReactiveController {
     await this.#deps.refreshSessions();
   };
 
+  #loadMetric(id: string): Promise<void> {
+    const generation = ++this.#metricGeneration;
+    return loadSessionModelMetric(id)
+      .then(({ metric }) => {
+        if (generation !== this.#metricGeneration || this.selected?.id !== id) return;
+        this.modelMetric = metric;
+        this.#host.requestUpdate();
+      })
+      .catch(() => {
+        // Metrics are a convenience: an unavailable history never blocks the conversation.
+      });
+  }
+
   #startStream(id: string, heldRevision?: number): void {
     // An older attempt may have installed a stream while a newer open request
     // was pending. Replacing it is an ownership transfer, so close it first.
     this.#streamStop?.();
+    void this.#loadMetric(id);
     const requestToken = this.#openRequestToken;
     const current = () => isCurrentSessionRequest(id, this.selected?.id, requestToken, this.#openRequestToken);
     this.#streamStop = subscribeSession(id, {
@@ -278,6 +386,12 @@ export class ConversationController implements ReactiveController {
           this.#host.requestUpdate();
         }
       },
+      onAutonomous: (autonomous) => {
+        if (current()) {
+          this.autonomous = autonomous;
+          this.#host.requestUpdate();
+        }
+      },
       onConnection: (state, detail) => {
         if (!current()) {
           return;
@@ -290,7 +404,7 @@ export class ConversationController implements ReactiveController {
         if (state === "live") this.savedCopy = undefined;
         this.connectionNote = state === "live" ? "" : detail || (this.savedCopy ? "Reconnecting; your draft stays on this device." : "Reconnecting…");
         if (state === "stopped" || state === "outdated") {
-          this.streaming = false;
+          this.#setStreaming(false);
           if (state === "stopped" && this.savedCopy) {
             this.savedCopy = undefined;
             this.transcript = [];
@@ -359,6 +473,12 @@ export class ConversationController implements ReactiveController {
       this.#host.requestUpdate();
       return;
     }
+    if (event.type === "model_metric") {
+      this.#metricGeneration++;
+      this.modelMetric = event.metric;
+      this.#host.requestUpdate();
+      return;
+    }
     // Views of what the agent may have changed (the Files view) refresh once its turn is over.
     if (event.type === "settled" && this.selected) announceTurnEnd(this.selected.id);
     switch (event.type) {
@@ -371,7 +491,8 @@ export class ConversationController implements ReactiveController {
         this.transcript = reduceTranscript(this.transcript, event);
         break;
       case "turn_start":
-        this.streaming = streamingAfterEvent(this.streaming, event.type);
+        // The one frame that reports a turn beginning on this page: it stamps the trail's clock.
+        this.#setStreaming(streamingAfterEvent(this.streaming, event.type), true);
         if (this.compaction?.status !== "running") this.compaction = undefined;
         break;
       case "compaction_start":
@@ -390,12 +511,12 @@ export class ConversationController implements ReactiveController {
       case "turn_end":
         // pi emits turn_end before agent_end. The following status frame is
         // authoritative; unlocking here would accept a prompt PI still rejects.
-        this.streaming = streamingAfterEvent(this.streaming, event.type);
+        this.#setStreaming(streamingAfterEvent(this.streaming, event.type));
         break;
       case "settled":
         // `settled` explains why the next status may become idle, but the
         // status SSE remains the single authority that unlocks the composer.
-        this.streaming = streamingAfterEvent(this.streaming, event.type);
+        this.#setStreaming(streamingAfterEvent(this.streaming, event.type));
         break;
     }
     if (event.type === "text" || event.type === "thinking" || event.type === "tool_update") this.#requestFrameUpdate();
@@ -413,7 +534,7 @@ export class ConversationController implements ReactiveController {
     this.selected = { ...this.selected, status, interrupted };
     // The stream is the source of truth for a resumed or reconnected session,
     // so the composer lock follows the status rather than only turn events.
-    this.streaming = streamingForStatus(status);
+    this.#setStreaming(streamingForStatus(status));
     if (status !== "running" && status !== "waiting") this.stopping = false;
     this.#host.requestUpdate();
     this.requestModelsWhenReady(id, status);
@@ -447,6 +568,8 @@ export class ConversationController implements ReactiveController {
     this.models = [];
     this.currentModel = undefined;
     this.usage = undefined;
+    this.modelMetric = undefined;
+    this.#metricGeneration++;
     this.#modelsRequestedFor = "";
   }
 
@@ -463,19 +586,17 @@ export class ConversationController implements ReactiveController {
     this.compaction = snapshot.compaction;
     if (snapshot.thinking) this.thinking = snapshot.thinking;
     this.fast = snapshot.fast;
+    this.autonomous = snapshot.autonomous;
     this.#host.requestUpdate();
   }
 
   showQuestion(question: RuntimeQuestion): void {
     // Every snapshot re-sends the open question: keep it, and the operator's focus in it.
     if (this.question?.id === question.id) return;
+    // What had focus before the card opened is the fallback; the composer is where the answer returns to, and the rich
+    // editor is not a textarea, so it is reached through its own control rather than a selector over the DOM.
     if (!this.question) {
-      const composer = this.#host.renderRoot.querySelector?.(".agent-chat__composer-combobox textarea");
-      this.#questionReturnFocus = composer instanceof HTMLElement
-        ? composer
-        : document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : undefined;
+      this.#questionReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     }
     this.question = question;
     this.#host.requestUpdate();
@@ -485,12 +606,13 @@ export class ConversationController implements ReactiveController {
     const target = this.#questionReturnFocus;
     this.#questionReturnFocus = undefined;
     void this.#host.updateComplete.then(() => {
-      if (target?.isConnected) {
-        target.focus();
+      const host = this.#host.renderRoot.querySelector?.("[data-composer-editor]");
+      const editor = host instanceof HTMLElement ? composerEditorFor(host) : undefined;
+      if (editor) {
+        editor.focus();
         return;
       }
-      const composer = this.#host.renderRoot.querySelector?.(".agent-chat__composer-combobox textarea");
-      if (composer instanceof HTMLTextAreaElement) composer.focus();
+      if (target?.isConnected) target.focus();
     });
   }
 
@@ -539,6 +661,8 @@ export class ConversationController implements ReactiveController {
         }
         if (model) {
           this.currentModel = model;
+          this.modelMetric = undefined;
+          this.#metricGeneration++;
           this.#host.requestUpdate();
         }
         // The record now carries the choice, so the sidebar reflects it too.
@@ -588,16 +712,36 @@ export class ConversationController implements ReactiveController {
       });
   };
 
-  props(): Pick<HomeProps, "thinking" | "fast" | "models" | "currentModel" | "usage" | "onSelectModel" | "onSelectThinking" | "onSelectFast"> {
+  #selectAutonomous = (autonomous: boolean) => {
+    const session = this.selected;
+    if (!session || this.streaming || this.connection !== "live") return;
+    void setSessionAutonomous(session.id, autonomous)
+      .then((authoritative) => {
+        if (isSelectedSession(session.id, this.selected?.id)) {
+          this.autonomous = authoritative;
+          this.#host.requestUpdate();
+        }
+      })
+      .catch((error: unknown) => {
+        if (!isSelectedSession(session.id, this.selected?.id)) return;
+        // The gateway broadcasts the mode the session kept.
+        this.#deps.showError(error instanceof Error ? error.message : "Could not change the mode.");
+      });
+  };
+
+  props(): Pick<HomeProps, "thinking" | "fast" | "autonomous" | "models" | "currentModel" | "usage" | "modelMetric" | "onSelectModel" | "onSelectThinking" | "onSelectFast" | "onSelectAutonomous"> {
     return {
       thinking: this.thinking,
       ...(this.fast === undefined ? {} : { fast: this.fast }),
+      ...(this.autonomous === undefined ? {} : { autonomous: this.autonomous }),
       models: this.models,
       currentModel: this.currentModel,
       usage: this.usage,
+      modelMetric: this.modelMetric,
       onSelectModel: this.#selectModel,
       onSelectThinking: this.#selectThinking,
       onSelectFast: this.#selectFast,
+      onSelectAutonomous: this.#selectAutonomous,
     };
   }
 }

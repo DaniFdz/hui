@@ -2,21 +2,56 @@
  * The split workspace: lays out the layout's columns and stacks, and handles pane focus, resizing and drag and drop
  * of sessions and panes. It keeps recently shown sessions mounted per pane so switching back does not rebuild them.
  * The layout and each pane's contents belong to the caller, which renders panes and applies changes via callbacks.
+ *
+ * Each pane's cell carries `id="hui-pane-<pane>"`, the real element a divider points its `aria-controls` at, and each
+ * divider is `<hui-resizable-divider>` (`components/ui-sdk/resizable.ts`): HUI's own below the UI SDK's floor, the
+ * library's group above it. This file owns only where a divider sits and what a drag reports; the ratio's persistence
+ * stays the caller's.
  */
 import { html, nothing, render, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
+import { styleMap } from "lit/directives/style-map.js";
 import { HuiElement } from "../lit/hui-element.ts";
 import { SessionViewCache } from "../lib/session/view-cache.ts";
 import { HUI_PANE_DRAG_TYPE, HUI_SESSION_DRAG_TYPE, readSessionDragId } from "../lib/session/pane-layout.ts";
 import { SESSION_SPLIT_MEDIA, sessionDropRect, sessionDropZone, sessionPanes, sessionPaneMoveTarget, spotTabs, visibleSessionPanes, type DropZone, type PaneRect, type SessionLayout, type SessionPane, type SplitDirection } from "../lib/session/multiplexer.ts";
 import { icons } from "../lib/icons.ts";
-import { PANE_COLUMN_MIN_WIDTH, sessionPaneGeometry } from "../lib/session/pane-geometry.ts";
-import "./resizable-divider.ts";
+import { PANE_COLUMN_MIN_WIDTH, sessionPaneGeometry, type PaneDivider } from "../lib/session/pane-geometry.ts";
+import "./ui-sdk/resizable.ts";
+import "./ui-sdk/tabs.ts";
+import type { HuiTab, HuiTabs } from "./ui-sdk/tabs.ts";
 
 export type PanePresentation = { active: boolean; visible: boolean; narrow: boolean; split: boolean };
 type DropPreview = { paneId: string; zone: DropZone; rect: PaneRect; moving: boolean };
 const rectStyle = (rect: PaneRect) => `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
+/**
+ * A divider's rectangle, plus the insets its handle stops short by at a crossing, which the wrapper's sheet reads.
+ * These are individual properties, not one `style` attribute, so the numbers the wrapper writes on the same host —
+ * the pair's extent and the split's own position — survive every render of this file.
+ */
+const dividerStyle = (rect: PaneRect, insets: { start: number; end: number }) => ({
+  left: `${rect.left}px`,
+  top: `${rect.top}px`,
+  width: `${rect.width}px`,
+  height: `${rect.height}px`,
+  ...(insets.start ? { "--hui-divider-inset-start": `${insets.start}px` } : {}),
+  ...(insets.end ? { "--hui-divider-inset-end": `${insets.end}px` } : {}),
+});
+/**
+ * How far a row divider's handle stops short of a column divider at either end: fifteen pixels from the column's edge,
+ * which is eleven pixels clear of the column handle's own edge. The library adds five pixels to a handle it was pressed
+ * inside for a pointer that is not a mouse, so two handles eleven apart are never both within reach of one press — and
+ * a mouse, whose reach is the handle's own box, is not inside both either. One inset serves every pointer: a finger or
+ * a pen gets the same gap a mouse does, and the row's line and focus ring still span the full column through the
+ * negative insets `styles/ui-sdk-controls.css` draws.
+ */
+const ROW_DIVIDER_CROSSING_INSET = 15;
+/**
+ * Where a pane drag may start from: the move handle, and a tab's own select control. The tabs are buttons now that the
+ * strip is a UI SDK control (`components/ui-sdk/tabs.ts`), so a press on one is the tab's drag, not a control's.
+ */
+const DRAG_HANDLES = ".hui-pane-move-handle, .hui-pane-tab__select";
 
 /** Same columns/stacks, focus, drop geometry and narrow-layout policy as the
  * installed OpenClaw chat page. Session contents remain HUI/PI-owned. */
@@ -117,8 +152,8 @@ export class SessionMultiplexer extends HuiElement {
     // dragstart's target is the draggable header, not necessarily the button
     // under the original pointer. Preserve ordinary header controls.
     this.dragFromControl = event.composedPath().some((node) => node instanceof Element
-      && node.matches("button,a,input,textarea,select,wa-dropdown,[contenteditable=true]")
-      && !node.matches(".hui-pane-move-handle"));
+      && node.matches(`button,a,input,textarea,select,wa-dropdown,hui-menu,[contenteditable=true]`)
+      && !node.matches(DRAG_HANDLES));
   };
 
   private dragStart = (event: DragEvent) => {
@@ -127,9 +162,9 @@ export class SessionMultiplexer extends HuiElement {
     const header = tab ?? target?.closest(".chat-pane__header");
     if (!header) return;
     const cell = header.closest<HTMLElement>("[data-session-pane]");
-    const control = event.composedPath().find((node) => node instanceof Element && node.matches("button,a,input,textarea,select,wa-dropdown,[contenteditable=true]"));
+    const control = event.composedPath().find((node) => node instanceof Element && node.matches("button,a,input,textarea,select,wa-dropdown,hui-menu,[contenteditable=true]"));
     if (this.narrow || this.dragFromControl || !cell || !event.dataTransfer || sessionPanes(this.layout).length < 2
-      || (control instanceof Element && !control.matches(".hui-pane-move-handle"))) {
+      || (control instanceof Element && !control.matches(DRAG_HANDLES))) {
       event.preventDefault();
       return;
     }
@@ -214,33 +249,56 @@ export class SessionMultiplexer extends HuiElement {
 
   override updated() {
     if (!this.focusTab) return;
-    this.querySelector<HTMLElement>(`[data-tab-pane="${CSS.escape(this.focusTab)}"] [role="tab"]`)?.focus();
+    const id = this.focusTab;
     this.focusTab = "";
+    // Showing another tab moves the tab row to that tab's cell, where the strip now draws it: put the focus on it there.
+    void this.querySelector<HTMLElement>(`[data-tab-pane="${CSS.escape(id)}"]`)?.closest<HuiTabs>("hui-tabs")?.focusTab();
   }
 
+  /** The strip of one spot: every tab it holds, in tab order, and the pane it shows. */
   private renderTabs(tabs: SessionPane[], shownId: string) {
-    const activate = (id: string, focus = false) => {
-      // Showing another tab moves the tab row to that tab's cell; refocus it there.
-      if (focus && id !== shownId) this.focusTab = id;
+    const select = (id: string) => {
+      if (id !== shownId) this.focusTab = id;
       this.onFocusPane(id);
     };
-    return html`<div class="hui-pane-tabs" role="tablist" aria-label="Panel tabs">${tabs.map((tab, index) => {
-      const label = this.paneLabel(tab);
-      const shown = tab.id === shownId;
-      return html`<div class="hui-pane-tab ${shown ? "hui-pane-tab--active" : ""}" role="presentation" draggable="true" data-tab-pane=${tab.id} title=${label}>
-        <div class="hui-pane-tab__select" role="tab" aria-selected=${String(shown)} tabindex=${shown ? "0" : "-1"}
-          @click=${() => activate(tab.id)}
-          @keydown=${(event: KeyboardEvent) => {
-            const next = event.key === "ArrowLeft" ? tabs[index - 1] : event.key === "ArrowRight" ? tabs[index + 1] : event.key === "Enter" || event.key === " " ? tab : undefined;
-            if (!next) return;
-            event.preventDefault();
-            activate(next.id, true);
-          }}
-        >${icons.messageSquare}<span class="hui-pane-tab__label">${label}</span></div>
-        <button type="button" class="hui-pane-tab__close" aria-label=${`Close ${label}`} title="Close tab"
-          @click=${(event: Event) => { event.stopPropagation(); this.onClosePane(tab.id); }}>${icons.close}</button>
-      </div>`;
-    })}</div>`;
+    return html`<hui-tabs class="hui-pane-tabs" aria-label="Panel tabs" .value=${shownId}
+      .tabs=${tabs.map((tab): HuiTab => {
+        const label = this.paneLabel(tab);
+        const shown = tab.id === shownId;
+        return {
+          value: tab.id,
+          label,
+          icon: icons.messageSquare,
+          boxClass: `hui-pane-tab ${shown ? "hui-pane-tab--active" : ""}`,
+          boxAttributes: { "data-tab-pane": tab.id },
+          buttonClass: "hui-pane-tab__select",
+          labelClass: "hui-pane-tab__label",
+          closeClass: "hui-pane-tab__close",
+          tooltip: label,
+          closeLabel: `Close ${label}`,
+          draggable: true,
+          onClose: () => this.onClosePane(tab.id),
+        };
+      })} @hui-tab-select=${(event: CustomEvent<{ value: string }>) => select(event.detail.value)}></hui-tabs>`;
+  }
+
+  /**
+   * The pane a divider follows, for the handle's `aria-controls`, and how far a row handle stops short at either end.
+   * A column divider follows the last pane of the column on its left; a row divider follows the pane above it, and its
+   * handle gives way to the column dividers its column actually has.
+   */
+  private beforePane(layout: SessionLayout, divider: PaneDivider): { paneId: string | undefined; insets: { start: number; end: number } } {
+    if (divider.columnId) {
+      const columnIndex = layout.columns.findIndex(({ id }) => id === divider.columnId);
+      return {
+        paneId: layout.columns[columnIndex]?.panes[divider.index]?.id,
+        insets: {
+          start: columnIndex > 0 ? ROW_DIVIDER_CROSSING_INSET : 0,
+          end: columnIndex >= 0 && columnIndex < layout.columns.length - 1 ? ROW_DIVIDER_CROSSING_INSET : 0,
+        },
+      };
+    }
+    return { paneId: layout.columns[divider.index]?.panes.at(-1)?.id, insets: { start: 0, end: 0 } };
   }
 
   override render() {
@@ -275,7 +333,7 @@ export class SessionMultiplexer extends HuiElement {
             const rect = this.narrow ? { left: 0, top: 0, ...canvas } : geometry.panes.get(pane.id)!;
             return html`<div
               class="chat-split-view__cell ${split && active ? "chat-split-view__cell--active" : ""} ${!visible ? this.narrow ? "chat-split-view__cell--narrow-hidden" : "chat-split-view__cell--tab-hidden" : ""} ${rect.left === 0 && rect.top === 0 ? "chat-split-view__cell--origin" : ""}"
-              data-session-pane=${pane.id} data-testid="session-pane" aria-current=${split && active ? "true" : nothing}
+              id="hui-pane-${pane.id}" data-session-pane=${pane.id} data-testid="session-pane" aria-current=${split && active ? "true" : nothing}
               style=${rectStyle(rect)}
               @pointerdown=${() => this.onFocusPane(pane.id)} @focusin=${() => this.onFocusPane(pane.id)}
             >${!this.narrow && spot?.tabs ? this.renderTabs(spotTabs(spot), pane.id) : nothing}<div class="chat-pane-cache">
@@ -287,12 +345,16 @@ export class SessionMultiplexer extends HuiElement {
               })}
             </div></div>`;
           })}
-          ${this.narrow ? nothing : repeat(geometry.dividers, (divider) => divider.id, (divider) => html`<resizable-divider
-            data-testid="pane-divider" style=${rectStyle(divider)} orientation=${divider.columnId ? "horizontal" : "vertical"}
-            .splitRatio=${divider.ratio} .resizeExtent=${divider.extent} .minRatio=${divider.minRatio} .maxRatio=${divider.maxRatio} label="Resize"
-            @resize=${(event: CustomEvent<{ splitRatio: number }>) => this.onResize(divider.columnId, divider.index, event.detail.splitRatio)}
-            @resize-end=${this.onResizeEnd}
-          ></resizable-divider>`)}
+          ${this.narrow ? nothing : repeat(geometry.dividers, (divider) => divider.id, (divider) => {
+            const before = this.beforePane(layout, divider);
+            return html`<hui-resizable-divider
+              style=${styleMap(dividerStyle(divider, before.insets))} orientation=${divider.columnId ? "horizontal" : "vertical"}
+              .splitRatio=${divider.ratio} .resizeExtent=${divider.extent} .minRatio=${divider.minRatio} .maxRatio=${divider.maxRatio} label="Resize"
+              .beforePaneId=${before.paneId}
+              @resize=${(event: CustomEvent<{ splitRatio: number }>) => this.onResize(divider.columnId, divider.index, event.detail.splitRatio)}
+              @resize-end=${this.onResizeEnd}
+            ></hui-resizable-divider>`;
+          })}
         </div>
       </div>
       <div class="hui-pane-drop-host"></div>

@@ -18,8 +18,28 @@ export class CdpError extends Error {
   }
 }
 
+export type CdpLateSettlement = "ok" | "error" | "disposed";
+
+/** A timed-out input may still execute. Overflow requires quarantine until disposal. */
+export class CdpInputTimeoutError extends CdpError {
+  readonly completion: Promise<CdpLateSettlement> | undefined;
+  readonly overflow: boolean;
+  constructor(message: string, completion: Promise<CdpLateSettlement> | undefined, overflow: boolean) {
+    super(message);
+    this.completion = completion;
+    this.overflow = overflow;
+  }
+}
+
+type LateInput = { completion: Promise<CdpLateSettlement>; resolve: (value: CdpLateSettlement) => void; release: boolean };
+type LateInputs = { commands: Map<number, LateInput>; overflow: boolean };
+
 type Pending = {
   method: string;
+  sessionId?: string;
+  disposed?: boolean;
+  tracked?: LateInput;
+  overflow?: boolean;
   resolve: (value: Record<string, unknown>) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -28,6 +48,7 @@ type Pending = {
 /** A full-page screenshot is the largest legitimate message. */
 export const CDP_MAX_MESSAGE_BYTES = 128 * 1024 * 1024;
 export const CDP_COMMAND_TIMEOUT_MS = 30_000;
+export const CDP_MAX_LATE_INPUTS_PER_SESSION = 128;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -36,6 +57,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export class CdpConnection {
   readonly #writer: Writable;
   readonly #pending = new Map<number, Pending>();
+  readonly #lateInputs = new Map<string, LateInputs>();
   readonly #listeners = new Set<(event: CdpEvent) => void>();
   readonly #closeListeners = new Set<(reason: Error) => void>();
   #chunks: Buffer[] = [];
@@ -61,23 +83,68 @@ export class CdpConnection {
     params: Record<string, unknown> = {},
     sessionId?: string,
     timeoutMs = CDP_COMMAND_TIMEOUT_MS,
+    options?: { trackSettlement?: boolean },
   ): Promise<T> {
     if (this.#closed) return Promise.reject(this.#closed);
     const id = ++this.#nextId;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
+        const pending = this.#pending.get(id);
         this.#pending.delete(id);
-        reject(new CdpError(`The browser did not answer ${method} within ${Math.round(timeoutMs / 1000)} s.`));
+        const message = `The browser did not answer ${method} within ${Math.round(timeoutMs / 1000)} s.`;
+        if (pending && sessionId && (options?.trackSettlement ?? method.startsWith("Input."))) {
+          reject(new CdpInputTimeoutError(message, pending.disposed ? Promise.resolve("disposed") : pending.tracked?.completion, pending.disposed ? false : pending.overflow ?? false));
+        } else reject(new CdpError(message));
       }, timeoutMs);
-      this.#pending.set(id, { method, resolve: resolve as (value: Record<string, unknown>) => void, reject, timer });
+      const pending: Pending = { method, sessionId, resolve: resolve as (value: Record<string, unknown>) => void, reject, timer };
+      this.#pending.set(id, pending);
       try {
-        this.#writer.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
+        const frame = `${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`;
+        if (sessionId && (options?.trackSettlement ?? method.startsWith("Input."))) {
+          let state = this.#lateInputs.get(sessionId);
+          if (!state) {
+            state = { commands: new Map(), overflow: false };
+            this.#lateInputs.set(sessionId, state);
+          }
+          if (state.commands.size >= CDP_MAX_LATE_INPUTS_PER_SESSION) {
+            state.overflow = true;
+            pending.overflow = true;
+          } else {
+            let settle!: (value: CdpLateSettlement) => void;
+            const completion = new Promise<CdpLateSettlement>((resolveLate) => { settle = resolveLate; });
+            const release = (method === "Input.dispatchMouseEvent" && params["type"] === "mouseReleased") ||
+              (method === "Input.dispatchKeyEvent" && params["type"] === "keyUp");
+            pending.tracked = { completion, resolve: settle, release };
+            state.commands.set(id, pending.tracked);
+          }
+        }
+        // A throwing write can have partially delivered the frame; retain its tracker.
+        this.#writer.write(frame);
       } catch (error) {
         clearTimeout(timer);
         this.#pending.delete(id);
         reject(error instanceof Error ? error : new CdpError("The browser connection is not writable."));
       }
     });
+  }
+
+  /** Snapshot of dispatched, unsettled mutations; overflow stays set until disposal.
+   * Input commands are tracked by default; opt other operator mutations in with
+   * send's trackSettlement option. Unrelated Runtime.evaluate calls stay untracked. */
+  lateInputs(sessionId: string): { completions: readonly Promise<CdpLateSettlement>[]; releases?: readonly Promise<CdpLateSettlement>[]; overflow: boolean } {
+    const state = this.#lateInputs.get(sessionId);
+    const commands = state ? [...state.commands.values()] : [];
+    const releases = commands.filter((item) => item.release).map((item) => item.completion);
+    return { completions: commands.map((item) => item.completion), ...(releases.length ? { releases } : {}), overflow: state?.overflow ?? false };
+  }
+
+  /** Call when a tab is discarded, even if Chrome has not emitted a detach event. */
+  disposeSession(sessionId: string): void {
+    for (const pending of this.#pending.values()) if (pending.sessionId === sessionId) pending.disposed = true;
+    const state = this.#lateInputs.get(sessionId);
+    if (!state) return;
+    this.#lateInputs.delete(sessionId);
+    for (const item of state.commands.values()) item.resolve("disposed");
   }
 
   on(listener: (event: CdpEvent) => void): () => void {
@@ -132,6 +199,14 @@ export class CdpConnection {
     const id = message["id"];
     if (typeof id === "number") {
       const pending = this.#pending.get(id);
+      for (const [sessionId, state] of this.#lateInputs) {
+        const item = state.commands.get(id);
+        if (!item) continue;
+        state.commands.delete(id);
+        if (!state.commands.size && !state.overflow) this.#lateInputs.delete(sessionId);
+        item.resolve(isRecord(message["error"]) ? "error" : "ok");
+        break;
+      }
       if (!pending) return;
       this.#pending.delete(id);
       clearTimeout(pending.timer);
@@ -151,6 +226,9 @@ export class CdpConnection {
       params: isRecord(message["params"]) ? message["params"] : {},
       ...(typeof message["sessionId"] === "string" ? { sessionId: message["sessionId"] } : {}),
     };
+    if (method === "Target.detachedFromTarget" && typeof event.params["sessionId"] === "string") {
+      this.disposeSession(event.params["sessionId"]);
+    }
     for (const listener of [...this.#listeners]) {
       try {
         listener(event);
@@ -169,6 +247,7 @@ export class CdpConnection {
       pending.reject(reason);
     }
     this.#pending.clear();
+    for (const sessionId of this.#lateInputs.keys()) this.disposeSession(sessionId);
     const listeners = [...this.#closeListeners];
     this.#closeListeners.clear();
     this.#listeners.clear();

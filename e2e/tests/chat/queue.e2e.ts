@@ -4,6 +4,8 @@ import { test, type Hui } from "../../fixtures/hui.ts";
 
 const chat = (screen: Screen) => ({
   message: screen.getByLabel("Message"),
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  wire: screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown"),
   steer: screen.getByRole("button", "Steer message; touch and hold to enqueue"),
   enqueue: screen.getByText("Enqueue"),
   queue: screen.getByLabel("Queued messages"),
@@ -29,7 +31,7 @@ async function enqueue(screen: Screen, hui: Hui, text: string) {
 }
 
 test("Send steers a busy run, and PI takes the steer before a follow-up queued ahead of it", { tags: ["CHAT-005"] }, async ({ screen, hui }) => {
-  const { message, steer, queue, transcript, idle } = chat(screen);
+  const { message, wire, steer, queue, transcript, idle } = chat(screen);
 
   await startHeldRun(screen, hui, "Steer a run");
   await enqueue(screen, hui, "Queued before the steer");
@@ -37,9 +39,9 @@ test("Send steers a busy run, and PI takes the steer before a follow-up queued a
   await steer.tap();
   await expect.poll(() => hui.textOf(queue)).toMatch(/^\s*Send now\s*Use tabs, not spaces\s*Steer\s*Queued before the steer\s*Follow up/u);
   await expect(queue.getByRole("button", "Edit queued message")).toHaveCount(1);
-  await expect(message).toHaveValue("");
+  await expect(wire).toHaveValue("");
   await message.fill("The next draft");
-  await expect(message).toHaveValue("The next draft");
+  await expect(wire).toHaveValue("The next draft");
   await expect(transcript.getByText("Use tabs, not spaces")).toBeHidden();
 
   await hui.provider.release();
@@ -47,7 +49,7 @@ test("Send steers a busy run, and PI takes the steer before a follow-up queued a
   await expect.poll(() => hui.textOf(transcript)).toMatch(/Replay prefix — replay suffix.*Use tabs, not spaces.*Fixture response\..*Queued before the steer.*Fixture response\./su);
   await expect(idle).toBeVisible();
   await expect(queue).toBeHidden();
-  await expect(message).toHaveValue("The next draft");
+  await expect(wire).toHaveValue("The next draft");
 });
 
 test("Holding Send enqueues follow-ups, which PI takes in order once the run settles", { tags: ["CHAT-006"] }, async ({ screen, hui }) => {

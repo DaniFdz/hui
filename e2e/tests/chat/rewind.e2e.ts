@@ -1,9 +1,11 @@
-/** Rewind to here gives a settled or running user message back to the composer, and is offered only on the operator's own sent prompts outside a bot's chat (CHAT-034). */
+/** Rewind to here gives a settled or running user message back to the composer, and is offered on the operator's own sent prompts, in a bot's chat too, but not on a message a bot or session sent (CHAT-034). */
 import { expect, type Screen } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
 const chat = (screen: Screen) => ({
   message: screen.getByLabel("Message"),
+  // The draft's source: the form field keeps the restored prompt while the visible editor draws markers away.
+  wire: screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown"),
   send: screen.getByRole("button", "Send message"),
   transcript: screen.getByTestId("transcript"),
   rewind: screen.getByTestId("transcript").getByRole("button", "Rewind to here"),
@@ -13,7 +15,7 @@ const chat = (screen: Screen) => ({
 const call = (name: string, input: unknown) => `E2E_CALL:${Buffer.from(JSON.stringify({ name, input })).toString("base64url")}`;
 
 test("Rewind to here gives a settled message's text and attachment back to the focused composer at once", { tags: ["CHAT-034"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const { message, send, transcript, rewind, idle } = chat(screen);
+  const { message, wire, send, transcript, rewind, idle } = chat(screen);
   const session = await hui.createSession({ title: "Rewind a message" });
   await hui.open(`/sessions/${session.id}`);
   await expect(idle).toBeVisible();
@@ -34,7 +36,7 @@ test("Rewind to here gives a settled message's text and attachment back to the f
 
   await rewind.nth(1).tap();
   await expect(screen.getByText("Message restored to the composer. The previous branch is kept.")).toBeVisible();
-  await expect(message).toHaveValue("Summarize these notes");
+  await expect(wire).toHaveValue("Summarize these notes");
   await expect(message).toBeFocused();
   await expect(screen.getByRole("button", "Remove notes.txt")).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toHaveCount(1);
@@ -44,7 +46,7 @@ test("Rewind to here gives a settled message's text and attachment back to the f
 });
 
 test("Rewind to here on a running prompt stops the run and gives the prompt back", { tags: ["CHAT-034"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const { message, send, transcript, rewind, idle } = chat(screen);
+  const { message, wire, send, transcript, rewind, idle } = chat(screen);
   const session = await hui.createSession({ title: "Rewind a running prompt" });
   await hui.open(`/sessions/${session.id}`);
   await expect(idle).toBeVisible();
@@ -54,7 +56,7 @@ test("Rewind to here on a running prompt stops the run and gives the prompt back
   await expect(screen.getByLabel("Session status: Running")).toBeVisible();
 
   await rewind.tap();
-  await expect(message).toHaveValue("E2E_REPLAY");
+  await expect(wire).toHaveValue("E2E_REPLAY");
   await expect(message).toBeFocused();
   await expect(idle).toBeVisible();
   await expect(transcript.getByText("E2E_REPLAY")).toBeHidden();
@@ -90,7 +92,7 @@ test("Rewind to here is not offered on a session's message to its subagent", { t
   await expect(chat(screen).rewind).toHaveCount(0);
 });
 
-test("Rewind to here is not offered on a bot's message in a session, nor anywhere in a bot's chat", { tags: ["CHAT-034"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Rewind to here is not offered on a bot's message in a session, nor on what a bot sent in its own chat", { tags: ["CHAT-034"], platforms: ["web"] }, async ({ screen, hui }) => {
   const { message, send, transcript, rewind, idle } = chat(screen);
   const { bot } = await hui.api<{ bot: { id: string; handle: string } }>("POST", "/__hui/bots", { name: "Grace", soul: "You babysit pull requests." });
   const session = await hui.createSession({ title: "Tag a bot" });
@@ -109,5 +111,30 @@ test("Rewind to here is not offered on a bot's message in a session, nor anywher
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
   await expect(idle).toBeVisible();
   await expect(transcript.getByText("Hello Grace")).toBeVisible();
-  await expect(rewind).toHaveCount(0);
+  // Only the operator's own message is offered, not what the bot was sent.
+  await expect(rewind).toHaveCount(1);
+});
+
+test("Rewind to here in a bot's chat keeps the bot and its chat before the rewound message", { tags: ["CHAT-034"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const { message, wire, send, transcript, rewind, idle } = chat(screen);
+  const { bot } = await hui.api<{ bot: { id: string } }>("POST", "/__hui/bots", { name: "Rowan", soul: "You keep the week in order." });
+  await hui.open(`/bots/${bot.id}`);
+  await message.fill("First note");
+  await send.tap();
+  await expect(transcript.getByText("Fixture response.")).toBeVisible();
+  await expect(idle).toBeVisible();
+  await message.fill("Second note");
+  await send.tap();
+  await expect(transcript.getByText("Fixture response.")).toHaveCount(2);
+  await expect(idle).toBeVisible();
+  await expect(rewind).toHaveCount(2);
+
+  await rewind.nth(1).tap();
+  await expect(screen.getByText("Message restored to the composer. The previous branch is kept.")).toBeVisible();
+  await expect(wire).toHaveValue("Second note");
+  await expect(message).toBeFocused();
+  await expect(transcript.getByText("Fixture response.")).toHaveCount(1);
+  await expect(transcript.getByText("First note")).toBeVisible();
+  await expect(transcript.getByText("Second note")).toBeHidden();
+  await expect(screen.getByLabel("Fork into a new session from here")).toHaveCount(0);
 });

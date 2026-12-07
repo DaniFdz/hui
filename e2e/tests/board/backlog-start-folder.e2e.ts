@@ -9,7 +9,10 @@ test("a folder outside Git ends the form with Not a Git repository and Start ses
   const source = await hui.createSession({ title: "Folder switch source" });
   await hui.prompt(source, call("suggest_task", { title: "Folder switch task", problem: "The folder steps need a look." }));
   await hui.open(`/sessions/${source.id}`);
-  await screen.getByRole("button", "Add to backlog").tap();
+  // A suggestion's own actions are drawn once its folded row is open.
+  const suggestion = screen.getByTestId("suggested-task").filter({ hasText: "Folder switch task" });
+  await suggestion.getByText("Folder switch task").tap();
+  await suggestion.getByRole("button", "Add to backlog").tap();
   await expect(screen.getByText("Added “Folder switch task” to the Kanban backlog.")).toBeVisible();
 
   await hui.open("/kanban");
@@ -17,7 +20,7 @@ test("a folder outside Git ends the form with Not a Git repository and Start ses
   const folder = screen.getByPlaceholder("~/");
   const start = screen.getByRole("button", "Start session", { visible: true });
   const suffix = screen.getByText("Branch suffix");
-  const branch = screen.getByRole("button", "Branch: main");
+  const branch = hui.picker(screen, "Branch: main");
 
   const plain = screen.getByText("Not a Git repository; the session works in this folder as it is.");
   await expect(plain).toBeVisible();

@@ -12,6 +12,8 @@ test("ArrowDown, Enter and Tab complete local paths in the New Session message w
   const count = async () => (await hui.api<Listed>("GET", "/__hui/sessions")).groups.flatMap((group) => group.sessions).length;
   const before = await count();
   const message = screen.getByPlaceholder("What should this session work on?");
+  // The draft's source: the form field keeps the path and its markers as the box inserts them.
+  const wire = screen.getByTestId("new-session-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const active = (name: RegExp) => screen.getByLabel("Local paths").getByRole("option", { name, selected: true });
 
   await hui.open("/");
@@ -22,16 +24,16 @@ test("ArrowDown, Enter and Tab complete local paths in the New Session message w
   await message.press("ArrowDown");
   await expect(active(/^sub\/notes\.md/u)).toBeVisible();
   await message.press("Enter");
-  await expect(message).toHaveValue("Review @sub/notes.md");
+  await expect(wire).toHaveValue("Review @sub/notes.md");
   await expect(screen.getByLabel("Local paths")).toBeHidden();
 
   await message.pressSequentially(" and @sub/k");
   await expect(active(/^sub\/keep\.txt/u)).toBeVisible();
   await message.press("Tab");
-  await expect(message).toHaveValue("Review @sub/notes.md and @sub/keep.txt");
+  await expect(wire).toHaveValue("Review @sub/notes.md and @sub/keep.txt");
   await expect(message).toBeFocused();
   await message.pressSequentially(" now");
-  await expect(message).toHaveValue("Review @sub/notes.md and @sub/keep.txt now");
+  await expect(wire).toHaveValue("Review @sub/notes.md and @sub/keep.txt now");
   await expect(screen.getByRole("button", "Start session")).toBeEnabled();
   expect(await count()).toBe(before);
 });

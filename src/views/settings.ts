@@ -1,38 +1,63 @@
 /**
- * The Settings shell: its page list, drawer and search, and the render functions for the built-in pages. Edits leave
+ * The Settings shell: its page list, drawer and search, and the render functions for the built-in pages. Its rail is
+ * the same sidebar at the shared stored width (lib/sidebar-width.ts), drag handle included. Edits leave
  * through prop callbacks to the app; the pi-backed pages only report pi's configuration, and self-contained sections
- * (providers, model routes, integrations, tools, browser, workers, calls) are their own elements.
+ * (providers, model routes, integrations, tools, browser, workers, calls) are their own elements. Every page draws its
+ * anatomy through the one vocabulary in settings-layout.ts, so this file passes content and never a layout class.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { TERMINAL_FONTS, normalizeTerminalFont, terminalFontStack } from "../lib/terminal/font.ts";
-import { ACCENTS, TEXT_SCALE_STOPS, TYPEFACES } from "../lib/theme/appearance.ts";
+import { ACCENTS, STYLES, TEXT_SCALE_STOPS, TYPEFACES, normalizeStyle, styleChange } from "../lib/theme/appearance.ts";
 import { modeIsSelectable, THEME_MODES, type ThemeMode, type ThemeVariant } from "../lib/theme/theme.ts";
 import { QUESTION_TIMEOUTS, type Settings } from "../lib/settings/settings.ts";
+import { MESSAGE_WIDTHS, SEND_SHORTCUTS, type ChatAppearance, type DeviceAppearance } from "../lib/appearance/store.ts";
+import { useModelRoles } from "../lib/provider-choices.ts";
 import { PI_THINKING_LEVELS, THINKING_LABELS } from "../lib/thinking.ts";
 import { closeEffortSelector, placeEffortPanel, renderEffortSelector } from "./effort-selector.ts";
-import { SETTINGS_COPY, SETTINGS_GROUPS, SETTINGS_PAGES, type SettingsPage } from "../lib/settings/pages.ts";
+import { SETTINGS_COPY, SETTINGS_GROUPS, SETTINGS_PAGES, describePushDevices, type SettingsPage } from "../lib/settings/pages.ts";
 import type { PowerState, PowerStatus } from "../api/schema/power.ts";
 import type { ThemePreview } from "../lib/theme/theme-store.ts";
 import type { ThemeSwatches } from "../lib/theme/shadcn-theme.ts";
 import { skillIsEnabled, type PiMutationState, type PiSnapshot } from "../lib/pi.ts";
 import type { GatewayHealth, WorkspaceInspection } from "../api/control-surfaces.ts";
+import { lastSeenLabel, type GatewayView } from "../lib/gateways/gateway-list.ts";
+import type { PushDeviceState } from "../lib/notifications/web-push.ts";
 import { formatGatewayUptime } from "../lib/gateway-presentation.ts";
 import type { ObservabilitySnapshot } from "../api/observability.ts";
 import { icons } from "../lib/icons.ts";
+import { resizeSidebarWithKeys, sidebarWidth, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, startSidebarResize } from "../lib/sidebar-width.ts";
 import { hasOpenWebAwesomePopup } from "../lib/web-awesome.ts";
-import { renderPicker, renderSettingsPicker } from "./settings-picker.ts";
 import { renderListFilter } from "../components/list-filter.ts";
-import { renderSettingsToggle } from "./settings-toggle.ts";
+// The custom accent swatch: HUI's control, the SDK's colour picker once it loads (src/components/ui-sdk/color-field.ts).
+import "../components/ui-sdk/color-field.ts";
+import {
+  renderSettingsChoice,
+  renderSettingsInput,
+  renderSettingsIntro,
+  renderSettingsMuted,
+  renderSettingsRow,
+  renderSettingsRows,
+  renderSettingsSection,
+  renderSettingsState,
+  renderSettingsStatus,
+  renderSettingsStatusDot,
+  renderSettingsSwitch,
+  renderSettingsValue,
+  type SettingsTone,
+} from "./settings-layout.ts";
 import "../components/settings/tools.ts";
 import "../components/settings/browser.ts";
 import "../components/settings/vscode.ts";
 import "../components/settings/jira.ts";
 import "../components/settings/calls.ts";
+import "../components/settings/dictation.ts";
 import "../components/settings/github.ts";
 import "../components/settings/datadog.ts";
 import "../components/settings/providers.ts";
+import "../components/settings/local-providers.ts";
 import "../components/settings/subagent-routes.ts";
 import "../components/settings/workers.ts";
+import "../components/settings/extensions.ts";
 import { renderAutomationPage, type AutomationProps } from "./settings-automation.ts";
 import { renderWorktreesPage, type WorktreesPageProps } from "./worktrees.ts";
 import {
@@ -64,12 +89,27 @@ export type SettingsProps = AutomationProps & {
   workspaceError: string;
   observability: ObservabilitySnapshot | undefined;
   observabilityError: string;
+  /** A Work pane exists to show an extension panel in. */
+  canOpenExtensionPanel: boolean;
+  /** This device's gateways: the one serving this page first, then the saved ones. */
+  gateways: readonly GatewayView[];
+  /** Opens the Add gateway dialog, also reachable from the sidebar's gateway menu. */
+  onAddGateway: () => void;
+  /** Opens the Edit gateway dialog on one row. */
+  onEditGateway: (gateway: GatewayView) => void;
+  onSwitchGateway: (url: string) => void;
+  onRemoveGateway: (url: string) => void;
+  onRetryGateway: (url: string) => void;
   onRefreshObservability: () => void;
   onExportDiagnostics: () => void;
   onRetryPi: () => void;
   onSelectPage: (page: SettingsPage) => void;
   previews: readonly ThemePreview[];
   settings: Settings;
+  /** This device's style, theme, accent, typefaces, text size and chat preferences: never the gateway's. */
+  appearance: DeviceAppearance;
+  /** The browser refused to store this device's appearance, so the change is gone after a reload. */
+  appearanceSaveFailed: boolean;
   themeId: string;
   variant: ThemeVariant;
   saveFailed: boolean;
@@ -79,18 +119,38 @@ export type SettingsProps = AutomationProps & {
   onSelectMode: (mode: ThemeMode) => void;
   onSelectAccent: (accent: string) => void;
   onChangeBranchPrefix: (prefix: string) => void;
-  onChangeAppearance: (next: Partial<Pick<Settings, "fontUi" | "fontChat" | "fontTerminal" | "textScale">>) => void;
-  onChangeChat: (next: Settings["chat"]) => void;
+  onChangeAppearance: (next: Partial<DeviceAppearance>) => void;
+  onChangeChat: (next: ChatAppearance) => void;
   /** Resolves once the settings write lands, so the Browser section can re-read status. */
   onChangeBrowser: (next: Settings["browser"]) => Promise<unknown> | void;
   /** Resolves once the settings write lands, so the VS Code section can re-read status. */
   onChangeVscode: (next: Settings["vscode"]) => Promise<unknown> | void;
   onChangeCodemode: (next: Settings["codemode"]) => void;
+  onChangeScreen: (next: Settings["screen"]) => void;
   onChangeNotifications: (next: Settings["notifications"]) => void;
+  /** Resolves once the saved ntfy relay lands, so the test button never reports the previous topic. */
+  onSaveNtfy: (ntfy: Settings["notifications"]["ntfy"]) => Promise<boolean>;
+  /** Saves the relay the form names, publishes one test message, and reports through the shell toast. */
+  onTestNtfy: (ntfy: Settings["notifications"]["ntfy"]) => Promise<void>;
+  onCopyNtfyAddress: () => void;
+  /** What this browser can do about Web Push; the controller reads it from the page, never from the gateway. */
+  pushDevice: PushDeviceState;
+  /** Whether this device already subscribed, so the button offers the other direction after a reload. */
+  pushSubscribed: boolean;
+  /** How many devices the gateway pushes to; `undefined` until it answers. */
+  pushDevices: number | undefined;
+  /** A failed read of the push state, shown instead of a count the gateway did not give. */
+  pushStatusError: string;
+  onEnablePush: () => void;
+  onDisablePush: () => void;
+  onTestPush: () => void;
   onChangeQuestions: (next: Settings["questions"]) => void;
   onChangeModels: (next: Settings["models"]) => void;
+  /** Opens New Session the way the app's own New Session control does. */
+  onStartChat: () => void;
   onSaveSubagentRoute: (route: Settings["models"]["routes"][number], originalName?: string) => Promise<boolean>;
   onChangeCalls: (next: Settings["calls"]) => void;
+  onChangeDictation: (next: Settings["dictation"]) => Promise<unknown> | void;
   onChangePower: (next: Settings["power"]) => void;
   onSetLidAwake: (on: boolean) => void;
   onImportTheme: (url: string) => void;
@@ -132,57 +192,29 @@ function renderThemeCard(
   `;
 }
 
-/** Heading and description sit outside the card, so rows own their inset. */
-function renderSection(heading: string, description: string, body: TemplateResult, section?: string) {
-  return html`
-    <section class="settings-section" data-settings-section=${section ?? nothing}>
-      <div class="settings-section__header">
-        <div class="settings-section__copy">
-          <h2 class="settings-section__heading">${heading}</h2>
-          ${description ? html`<p class="settings-section__desc">${description}</p>` : nothing}
-        </div>
-      </div>
-      <div class="settings-group">${body}</div>
-    </section>
-  `;
-}
-
-function renderRow(title: string, description: string, control: TemplateResult) {
-  return html`
-    <div class="settings-row">
-      <div class="settings-row__text">
-        <span class="settings-row__title">${title}</span>
-        <span class="settings-row__desc">${description}</span>
-      </div>
-      <div class="settings-row__control">${control}</div>
-    </div>
-  `;
-}
-
 function renderImportRow(props: SettingsProps) {
-  return html`
-    <div class="settings-row settings-row--stacked">
-      <p class="settings-theme-import__inline-hint">Choose <strong>Import</strong> to load a theme from tweakcn.</p>
-      <form class="settings-theme-import" id="theme-import" hidden @submit=${onImportSubmit(props)}>
-        <div class="settings-theme-import__copy">
-          <div class="settings-theme-import__title">Import from tweakcn</div>
-          <p class="settings-theme-import__hint">Paste a theme link or id. Saved to <code>~/.config/hui/themes/</code>.</p>
-        </div>
-        <a class="settings-theme-import__external" href="https://tweakcn.com/editor/theme" target="_blank" rel="noopener noreferrer">Browse tweakcn ${icons.externalLink}</a>
-        <label class="settings-theme-import__field">
-          <span class="settings-theme-import__label">Theme link</span>
-          <input class="settings-theme-import__input" type="text" name="url" placeholder="https://tweakcn.com/themes/..." aria-label="tweakcn theme link"
-            @input=${(event: Event) => {
-              const input = event.currentTarget as HTMLInputElement;
-              const button = input.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
-              if (button) button.disabled = !input.value.trim();
-            }} />
-        </label>
-        <div class="settings-theme-import__actions"><button type="submit" class="btn btn--sm primary" disabled>Import theme</button></div>
-        ${renderImportNote(props)}
-      </form>
-    </div>
-  `;
+  return renderSettingsRow({
+    stacked: true,
+    description: html`<span class="settings-theme-import__inline-hint" id="theme-import-hint">Choose <strong>Import</strong> to load a theme from tweakcn.</span>`,
+    control: html`<form class="settings-theme-import" id="theme-import" hidden @submit=${onImportSubmit(props)}>
+      <div class="settings-theme-import__copy">
+        <div class="settings-theme-import__title">Import from tweakcn</div>
+        <p class="settings-theme-import__hint">Paste a theme link or id. Saved to <code>~/.config/hui/themes/</code>.</p>
+      </div>
+      <a class="settings-theme-import__external" href="https://tweakcn.com/editor/theme" target="_blank" rel="noopener noreferrer">Browse tweakcn ${icons.externalLink}</a>
+      <label class="settings-theme-import__field">
+        <span class="settings-theme-import__label">Theme link</span>
+        <input class="settings-theme-import__input" type="text" name="url" placeholder="https://tweakcn.com/themes/..." aria-label="tweakcn theme link"
+          @input=${(event: Event) => {
+            const input = event.currentTarget as HTMLInputElement;
+            const button = input.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+            if (button) button.disabled = !input.value.trim();
+          }} />
+      </label>
+      <div class="settings-theme-import__actions"><button type="submit" class="btn btn--sm primary" disabled>Import theme</button></div>
+      ${renderImportNote(props)}
+    </form>`,
+  });
 }
 
 function onImportSubmit(props: SettingsProps) {
@@ -211,43 +243,52 @@ function renderImportNote(props: SettingsProps) {
   </p>`;
 }
 
+/** The device's style: type, corners and label voice. It never moves a colour, so the sections below keep theirs. */
+function renderStyleSection(props: SettingsProps) {
+  return renderSettingsSection({
+    heading: "Style",
+    body: renderSettingsRow({
+      title: "Style",
+      description: "Type, corners and label voice. Colors, theme and accent stay as you set them.",
+      control: renderSettingsChoice({
+        id: "settings-style",
+        label: "Style",
+        value: props.appearance.style,
+        options: STYLES.map((style) => ({ value: style.id, label: style.label, description: style.note })),
+        onChange: (style) => props.onChangeAppearance(styleChange(normalizeStyle(style), props.appearance)),
+      }),
+    }),
+  });
+}
+
 function renderThemeSection(props: SettingsProps) {
   const selectable = modeIsSelectable(props.variant);
   // With a single-mode theme the preference is moot, so show what is actually
   // in effect rather than highlighting a button that does not match the screen.
-  const shownMode = selectable ? props.settings.themeMode : props.variant;
+  const shownMode = selectable ? props.appearance.themeMode : props.variant;
   const body = html`
     ${
       props.previews.length > 0
-        ? html`<div class="settings-row settings-row--stacked">
-            <div class="settings-theme-grid">
+        ? renderSettingsRow({
+            stacked: true,
+            control: html`<div class="settings-theme-grid">
               ${props.previews.map((preview) =>
                 renderThemeCard(preview, preview.id === props.themeId, props.onSelectTheme),
               )}
               <button type="button" class="settings-theme-card settings-theme-card--custom" aria-controls="theme-import" aria-expanded="false"
-                @click=${(event: Event) => {
-                  const button = event.currentTarget as HTMLButtonElement;
-                  const group = button.closest(".settings-group");
-                  const form = group?.querySelector<HTMLFormElement>(".settings-theme-import");
-                  if (!form) return;
-                  form.hidden = false;
-                  const hint = group?.querySelector<HTMLElement>(".settings-theme-import__inline-hint");
-                  if (hint) hint.hidden = true;
-                  button.setAttribute("aria-expanded", "true");
-                  form.querySelector<HTMLInputElement>("input")?.focus();
-                }}>
+                @click=${(event: Event) => revealThemeImport(event.currentTarget)}>
                 <span class="settings-theme-card__icon" aria-hidden="true">${icons.download}</span><span class="settings-theme-card__label">Import</span>
               </button>
-            </div>
-          </div>`
+            </div>`,
+          })
         : nothing
     }
-    ${renderRow(
-      "Color mode",
-      selectable
+    ${renderSettingsRow({
+      title: "Color mode",
+      description: selectable
         ? "Follows your system setting unless you pick one."
         : `This theme only carries a ${props.variant} variant, so the mode follows the theme.`,
-      html`
+      control: html`
         <div class="settings-segmented" role="group" aria-label="Color mode">
           ${THEME_MODES.map(
             (mode) => html`
@@ -264,73 +305,72 @@ function renderThemeSection(props: SettingsProps) {
           )}
         </div>
       `,
-    )}
+    })}
     ${renderImportRow(props)}
   `;
-  return renderSection(
-    "Theme",
-    props.previews.length > 0
-      ? "Choose a theme family for this Control UI client."
+  return renderSettingsSection({
+    heading: "Theme",
+    description: props.previews.length > 0
+      ? "Choose a theme family for this device."
       : "No themes could be loaded; the built-in defaults are in use.",
     body,
-  );
+  });
+}
+
+/** The Import card names the form it reveals, so it addresses it by id and puts the caret in its field. */
+function revealThemeImport(target: EventTarget | null) {
+  const button = target instanceof HTMLButtonElement ? target : undefined;
+  const form = document.getElementById("theme-import");
+  if (!(form instanceof HTMLFormElement)) return;
+  form.hidden = false;
+  const hint = document.getElementById("theme-import-hint");
+  if (hint) hint.hidden = true;
+  button?.setAttribute("aria-expanded", "true");
+  form.querySelector<HTMLInputElement>("input")?.focus();
 }
 
 function renderAccentSection(props: SettingsProps) {
   const inherited = props.previews.find((preview) => preview.id === props.themeId)?.accent ?? "var(--accent)";
-  const preset = ACCENTS.find((item) => item.value === props.settings.accent);
-  const custom = Boolean(props.settings.accent && !preset);
-  return renderSection(
-    "Accent",
-    "Choose the accent color used by buttons, highlights and focus controls.",
-    html`
-      <div class="settings-row settings-row--stacked">
-        <div class="settings-accent-swatches" role="group" aria-label="Accent color">
+  const preset = ACCENTS.find((item) => item.value === props.appearance.accent);
+  const custom = Boolean(props.appearance.accent && !preset);
+  return renderSettingsSection({
+    heading: "Accent",
+    description: "Choose the accent color used by buttons, highlights and focus controls.",
+    body: html`
+      ${renderSettingsRow({
+        stacked: true,
+        control: html`<div class="settings-accent-swatches" role="group" aria-label="Accent color">
           ${ACCENTS.map((item) => html`<button
             type="button"
-            class="settings-accent-swatch ${props.settings.accent === item.value ? "settings-accent-swatch--active" : ""}"
+            class="settings-accent-swatch ${props.appearance.accent === item.value ? "settings-accent-swatch--active" : ""}"
             style=${`--settings-accent-swatch: ${item.value || inherited}`}
             aria-label=${item.label}
-            aria-pressed=${String(props.settings.accent === item.value)}
-            title=${item.label}
+            aria-pressed=${String(props.appearance.accent === item.value)}
+            data-hui-tooltip=${item.label}
             @click=${() => props.onSelectAccent(item.value)}
-          >${props.settings.accent === item.value
+          >${props.appearance.accent === item.value
             ? html`<span class="settings-accent-swatch__check" aria-hidden="true">${icons.check}</span>`
             : item.id === "default"
               ? html`<span class="settings-accent-swatch__reset" aria-hidden="true">${icons.rotateCcw}</span>`
               : nothing}</button>`)}
-          <label
+          <span
             class="settings-accent-swatch settings-accent-swatch--custom ${custom ? "settings-accent-swatch--active" : ""}"
-            style=${`--settings-accent-swatch: ${props.settings.accent || "#ff5c5c"}`}
-            title="Custom color"
+            style=${`--settings-accent-swatch: ${props.appearance.accent || "#ff5c5c"}`}
+            data-hui-tooltip="Custom color"
           >
-            <input class="settings-accent-swatch__input" type="color" aria-label="Custom accent color" .value=${props.settings.accent || "#ff5c5c"}
-              @change=${(event: Event) => props.onSelectAccent((event.currentTarget as HTMLInputElement).value)} />
+            <hui-color-field label="Custom accent color" .value=${props.appearance.accent || "#ff5c5c"}
+              @change=${(event: Event) => props.onSelectAccent((event.currentTarget as HTMLElement & { value: string }).value)}></hui-color-field>
             <span class="settings-accent-swatch__picker" aria-hidden="true">${icons.pipette}</span>
-          </label>
-        </div>
-      </div>
-      <div class="settings-row">
-        <div class="settings-row__text"><span class="settings-row__title">Current accent</span><span class="settings-row__desc">Saved locally in HUI and applied over the active theme.</span></div>
-        <div class="settings-row__control"><span class="settings-row__value" data-testid="settings-current-accent">${preset?.label ?? "Custom color"}</span></div>
-      </div>
+          </span>
+        </div>`,
+      })}
+      ${renderSettingsRow({
+        title: "Current accent",
+        description: "Stored on this device and applied over the active theme.",
+        control: renderSettingsValue(preset?.label ?? "Custom color", { testId: "settings-current-accent" }),
+      })}
     `,
-  );
-}
-
-function renderLanguageSection() {
-  return renderSection(
-    "Language",
-    "",
-    renderRow(
-      "Language",
-      "Default: System. Saved locally for this browser.",
-      html`<wa-select class="settings-select" size="s" value="system" disabled>
-        <span slot="label" class="settings-control__sr-label">Language</span>
-        <wa-option value="system">System</wa-option>
-      </wa-select>`,
-    ),
-  );
+  });
 }
 
 const terminalFontOptions = TERMINAL_FONTS.map((font) => ({
@@ -346,49 +386,48 @@ function renderFontSection(props: SettingsProps) {
     description: face.note,
     labelStyle: `font-family: ${face.stack}`,
   }));
-  return renderSection(
-    "Typography",
-    "",
-    html`
-      ${renderRow(
-        "Interface",
-        "Chrome, navigation, settings, and controls.",
-        renderPicker({
+  return renderSettingsSection({
+    heading: "Typography",
+    body: html`
+      ${renderSettingsRow({
+        title: "Interface",
+        description: "Chrome, navigation, settings, and controls.",
+        control: renderSettingsChoice({
           id: "settings-font-ui",
           label: "Interface font",
-          value: props.settings.fontUi,
+          value: props.appearance.fontUi,
           options,
           searchable: true,
           onChange: (fontUi) => props.onChangeAppearance({
-            fontUi: fontUi as Settings["fontUi"],
-            fontChat: props.settings.fontChat,
-            textScale: props.settings.textScale,
+            fontUi: fontUi as DeviceAppearance["fontUi"],
+            fontChat: props.appearance.fontChat,
+            textScale: props.appearance.textScale,
           }),
         }),
-      )}
-      ${renderRow(
-        "Chat prose",
-        "Conversation messages and reading surfaces.",
-        renderPicker({
+      })}
+      ${renderSettingsRow({
+        title: "Chat prose",
+        description: "Conversation messages and reading surfaces.",
+        control: renderSettingsChoice({
           id: "settings-font-chat",
           label: "Chat prose font",
-          value: props.settings.fontChat,
+          value: props.appearance.fontChat,
           options,
           searchable: true,
           onChange: (fontChat) => props.onChangeAppearance({
-            fontUi: props.settings.fontUi,
-            fontChat: fontChat as Settings["fontChat"],
-            textScale: props.settings.textScale,
+            fontUi: props.appearance.fontUi,
+            fontChat: fontChat as DeviceAppearance["fontChat"],
+            textScale: props.appearance.textScale,
           }),
         }),
-      )}
-      ${renderRow(
-        "Terminal",
-        "Monospace or Nerd Font installed on this device. Type to use any family name.",
-        renderPicker({
+      })}
+      ${renderSettingsRow({
+        title: "Terminal",
+        description: "Monospace or Nerd Font installed on this device. Type to use any family name.",
+        control: renderSettingsChoice({
           id: "settings-font-terminal",
           label: "Terminal font",
-          value: props.settings.fontTerminal,
+          value: props.appearance.fontTerminal,
           options: terminalFontOptions,
           searchable: true,
           searchPlaceholder: "Search or type a font name",
@@ -397,37 +436,39 @@ function renderFontSection(props: SettingsProps) {
             : null,
           onChange: (fontTerminal) => props.onChangeAppearance({ fontTerminal }),
         }),
-      )}
-      <div class="settings-row settings-row--stacked">
-        <div class="settings-typography-preview">
+      })}
+      ${renderSettingsRow({
+        stacked: true,
+        control: html`<div class="settings-typography-preview">
           <div class="settings-typography-preview__caption">HUI · A little clarity goes a long way</div>
           <p class="settings-typography-preview__prose">
             Good typography makes room for the conversation. Choose a face that feels comfortable to read.
           </p>
           <code class="settings-typography-preview__code">const greeting = "Hello, world!";</code>
-          <div style=${`font-family: ${terminalFontStack(props.settings.fontTerminal)}; margin-top: 16px; overflow-wrap: anywhere;`} aria-label="Terminal font preview">❯ ~/project ⎇ main &#xe0b0; &#xf07c; &#xf120; git status</div>
-        </div>
-      </div>
+          <div style=${`font-family: ${terminalFontStack(props.appearance.fontTerminal)}; margin-top: 16px; overflow-wrap: anywhere;`} aria-label="Terminal font preview">❯ ~/project ⎇ main &#xe0b0; &#xf07c; &#xf120; git status</div>
+        </div>`,
+      })}
     `,
-  );
+  });
 }
 
 function renderTextSizeSection(props: SettingsProps) {
-  return renderSection(
-    "Text size",
-    "Scales every text size in the interface together. Using default: 100%.",
-    html`<div class="settings-row settings-row--stacked">
-      <div class="settings-text-scale">
+  return renderSettingsSection({
+    heading: "Text size",
+    description: "Scales every text size in the interface together. Using default: 100%.",
+    body: renderSettingsRow({
+      stacked: true,
+      control: html`<div class="settings-text-scale">
         <div class="settings-text-scale__options" role="group" aria-label="Text size">
           ${TEXT_SCALE_STOPS.map(
             (stop) => html`
               <button
                 type="button"
-                class="settings-text-scale__btn ${stop === props.settings.textScale ? "active" : ""}"
-                aria-pressed=${String(stop === props.settings.textScale)}
+                class="settings-text-scale__btn ${stop === props.appearance.textScale ? "active" : ""}"
+                aria-pressed=${String(stop === props.appearance.textScale)}
                 @click=${() => props.onChangeAppearance({
-                  fontUi: props.settings.fontUi,
-                  fontChat: props.settings.fontChat,
+                  fontUi: props.appearance.fontUi,
+                  fontChat: props.appearance.fontChat,
                   textScale: stop,
                 })}
               >
@@ -437,51 +478,45 @@ function renderTextSizeSection(props: SettingsProps) {
             `,
           )}
         </div>
-      </div>
-    </div>`,
-  );
+      </div>`,
+    }),
+  });
 }
 
 function renderChatSection(props: SettingsProps) {
-  const chat = props.settings.chat;
-  return renderSection(
-    "Chat",
-    "Composer and conversation preferences. Stored for this HUI client.",
-    html`
-      ${renderRow(
-        "Message width",
-        "Controls the maximum width of the conversation and composer.",
-        renderSettingsPicker("Message width", chat.messageWidth,
-          [{ value: "compact", label: "Compact" }, { value: "comfortable", label: "Comfortable" }, { value: "wide", label: "Wide" }],
-          (value) => props.onChangeChat({ ...chat, messageWidth: value as Settings["chat"]["messageWidth"] })),
-      )}
-      ${renderRow(
-        "Collapse task progress",
-        "Start active task progress cards collapsed.",
-        renderSettingsToggle("Collapse task progress", chat.collapseTaskProgress,
-          (checked) => props.onChangeChat({ ...chat, collapseTaskProgress: checked })),
-      )}
-      ${renderRow(
-        "Send shortcut",
-        "Choose whether Enter sends or inserts a new line.",
-        renderSettingsPicker("Send shortcut", chat.sendShortcut,
-          [{ value: "enter", label: "Enter" }, { value: "modifierEnter", label: "⌘/Ctrl + Enter" }],
-          (value) => props.onChangeChat({ ...chat, sendShortcut: value as Settings["chat"]["sendShortcut"] })),
-      )}
-      ${renderRow(
-        "GitHub link previews",
-        "Show up to three cards for GitHub repositories, pull requests and issues after a message, using the GitHub login from Integrations.",
-        renderSettingsToggle("GitHub link previews", chat.githubEmbeds,
-          (checked) => props.onChangeChat({ ...chat, githubEmbeds: checked })),
-      )}
-      ${renderRow(
-        "Datadog link previews",
-        "Show up to three cards for Datadog share links and dashboard widgets after a message, through the orgs in Integrations. Drawing a widget makes Datadog keep a snapshot image at an unguessable link, as its own sharing does.",
-        renderSettingsToggle("Datadog link previews", chat.datadogEmbeds,
-          (checked) => props.onChangeChat({ ...chat, datadogEmbeds: checked })),
-      )}
+  const chat = props.appearance.chat;
+  return renderSettingsSection({
+    heading: "Chat",
+    description: "Composer and conversation preferences, stored on this device.",
+    body: html`
+      ${renderSettingsRow({
+        title: "Message width",
+        description: "Controls the maximum width of the conversation and composer.",
+        control: renderSettingsChoice({ label: "Message width", value: chat.messageWidth,
+          options: MESSAGE_WIDTHS.map((width) => ({ value: width, label: SETTINGS_COPY.messageWidths[width] })),
+          onChange: (value) => props.onChangeChat({ ...chat, messageWidth: value as ChatAppearance["messageWidth"] }) }),
+      })}
+      ${renderSettingsRow({
+        title: "Send shortcut",
+        description: "Choose whether Enter sends or inserts a new line.",
+        control: renderSettingsChoice({ label: "Send shortcut", value: chat.sendShortcut,
+          options: SEND_SHORTCUTS.map((shortcut) => ({ value: shortcut, label: SETTINGS_COPY.sendShortcuts[shortcut] })),
+          onChange: (value) => props.onChangeChat({ ...chat, sendShortcut: value as ChatAppearance["sendShortcut"] }) }),
+      })}
+      ${renderSettingsRow({
+        title: "GitHub link previews",
+        description: "Show up to three cards for GitHub repositories, pull requests and issues after a message, using the GitHub login from Integrations.",
+        control: renderSettingsSwitch({ label: "GitHub link previews", checked: chat.githubEmbeds,
+          onChange: (checked) => props.onChangeChat({ ...chat, githubEmbeds: checked }) }),
+      })}
+      ${renderSettingsRow({
+        title: "Datadog link previews",
+        description: "Show up to three cards for Datadog share links and dashboard widgets after a message, through the orgs in Integrations. Drawing a widget makes Datadog keep a snapshot image at an unguessable link, as its own sharing does.",
+        control: renderSettingsSwitch({ label: "Datadog link previews", checked: chat.datadogEmbeds,
+          onChange: (checked) => props.onChangeChat({ ...chat, datadogEmbeds: checked }) }),
+      })}
     `,
-  );
+  });
 }
 
 /**
@@ -500,37 +535,39 @@ export function piSettingsState(props: Pick<SettingsProps, "pi" | "piLoading" | 
 function renderPiMissing(props: SettingsProps) {
   const state = piSettingsState(props);
   if (state === "loading") {
-    return html`<p class="settings-page__note settings-page__intro" role="status">Reading pi configuration…</p>`;
+    return renderSettingsState({ kind: "loading", content: "Reading pi configuration…" });
   }
   if (state === "error") {
-    return html`
-      <div class="settings-page__note settings-page__intro" role="alert">
-        <p>Could not read pi configuration: ${props.piError}</p>
-        <button type="button" class="btn" @click=${props.onRetryPi}>Retry</button>
-      </div>
-    `;
+    return renderSettingsState({
+      kind: "error",
+      content: html`<p>Could not read pi configuration: ${props.piError}</p>`,
+      retry: { label: "Retry", onClick: props.onRetryPi },
+    });
   }
-  return html`<p class="settings-page__note settings-page__intro">Pi configuration has not been loaded yet.</p>`;
+  return renderSettingsState({ kind: "notice", content: "Pi configuration has not been loaded yet." });
 }
 
 function renderPiOrigin(props: SettingsProps) {
   if (!props.pi) {
     return nothing;
   }
-  return html`${props.piError ? html`<div class="settings-page__note settings-page__intro" role="alert">Refresh failed: ${props.piError}</div>` : nothing}<p class="settings-page__note settings-page__intro">
-    Read from <code>${props.pi.settings.path}</code>
-    ${props.pi.settings.exists ? nothing : html`(not written yet, so pi is on its defaults)`}.
-    HUI never writes here.
-  </p>`;
+  return html`${props.piError ? renderSettingsState({ kind: "error", content: html`Refresh failed: ${props.piError}` }) : nothing}${renderSettingsState({
+    kind: "notice",
+    content: html`Read from <code>${props.pi.settings.path}</code>
+      ${props.pi.settings.exists ? nothing : html`(not written yet, so pi is on its defaults)`}.
+      HUI never writes here.`,
+  })}`;
 }
 
 function renderPiOperation(props: SettingsProps, kind: PiMutationState["kind"]) {
   const operation = props.piOperation;
   if (!operation || operation.kind !== kind) return nothing;
-  return html`<div class="settings-page__note settings-page__intro pi-operation pi-operation--${operation.status}" role=${operation.status === "error" ? "alert" : "status"}>
-    <strong>${operation.status === "running" ? "Working…" : operation.status === "ok" ? "OK" : "Error"}</strong>
-    <span>${operation.message}</span>
-  </div>`;
+  return renderSettingsState({
+    kind: operation.status === "error" ? "error" : "notice",
+    className: `pi-operation pi-operation--${operation.status}`,
+    content: html`<strong>${operation.status === "running" ? "Working…" : operation.status === "ok" ? "OK" : "Error"}</strong>
+      <span>${operation.message}</span>`,
+  });
 }
 
 function renderPiUrlForm(
@@ -541,19 +578,25 @@ function renderPiUrlForm(
   submit: (url: string) => void,
 ) {
   const running = props.piOperation?.status === "running";
-  return html`<form class="settings-row pi-install-form" @submit=${(event: SubmitEvent) => {
-    event.preventDefault();
-    submit(String(new FormData(event.currentTarget as HTMLFormElement).get("url") ?? "").trim());
-  }}>
-    <div class="settings-row__text">
-      <span class="settings-row__title">${label}</span>
-      <span class="settings-row__desc">${label === "Skill URL" ? "Use a clean HTTPS URL containing an Agent Skill." : "PI installs the matching npm source."}</span>
-    </div>
-    <div class="settings-row__control">
-      <input class="settings-input" name="url" aria-label=${label} type="url" inputmode="url" autocomplete="url" placeholder=${placeholder} ?disabled=${running} />
-      <button type="submit" class="btn" ?disabled=${running}>${button}</button>
-    </div>
-  </form>`;
+  return renderSettingsRow({
+    as: "form",
+    className: "pi-install-form",
+    onSubmit: (event: SubmitEvent) => {
+      event.preventDefault();
+      submit(String(new FormData(event.currentTarget as HTMLFormElement).get("url") ?? "").trim());
+    },
+    title: label,
+    description: label === "Skill URL" ? "Use a clean HTTPS URL containing an Agent Skill." : "PI installs the matching npm source.",
+    control: html`${renderSettingsInput({
+      label,
+      name: "url",
+      type: "url",
+      inputmode: "url",
+      autocomplete: "url",
+      placeholder,
+      disabled: running,
+    })}<button type="submit" class="btn" ?disabled=${running}>${button}</button>`,
+  });
 }
 
 function renderSkillsPage(props: SettingsProps) {
@@ -562,52 +605,49 @@ function renderSkillsPage(props: SettingsProps) {
     return renderPiMissing(props);
   }
   return html`
-    <p class="settings-page__intro">
+    ${renderSettingsIntro(html`
       PI skills and HUI defaults. Disable one to hide it from HUI runtimes while keeping its files
       and PI configuration intact. Changes apply when a session runtime next starts.
-    </p>
-    ${renderSection(
-      "Install from URL",
-      "A short-lived low-cost PI agent installs one skill and HUI verifies that PI discovers it.",
-      renderPiUrlForm(props, "Skill URL", "https://github.com/owner/skill", "Install skill", props.onInstallSkill),
-    )}
+    `)}
+    ${renderSettingsSection({
+      heading: "Install from URL",
+      description: "A short-lived low-cost PI agent installs one skill and HUI verifies that PI discovers it.",
+      body: renderPiUrlForm(props, "Skill URL", "https://github.com/owner/skill", "Install skill", props.onInstallSkill),
+    })}
     ${renderPiOperation(props, "skill-install")}
     ${pi.skills.length ? renderListFilter("Search skills") : nothing}
-    ${renderSection(
-      "Installed skills",
-      pi.skills.length === 1 ? "1 skill available" : `${pi.skills.length} skills available`,
-      pi.skills.length === 0
-        ? renderRow(
-            "No skills found",
-            `Searched ${pi.settings.skillRoots.join(", ")}`,
-            html`<span class="settings-row__muted">—</span>`,
-          )
+    ${renderSettingsSection({
+      heading: "Installed skills",
+      description: pi.skills.length === 1 ? "1 skill available" : `${pi.skills.length} skills available`,
+      body: pi.skills.length === 0
+        ? renderSettingsRow({
+            title: "No skills found",
+            description: `Searched ${pi.settings.skillRoots.join(", ")}`,
+            control: renderSettingsMuted("—"),
+          })
         : html`<div>
             ${pi.skills.map(
               (skill) => {
                 const enabled = skillIsEnabled(skill, props.settings.disabledSkills);
-                return html`
-                <article class="settings-row plugins-item" data-filter=${`${skill.name} ${skill.description} ${skill.tags?.join(" ") ?? ""}`}>
-                  <div class="settings-row__text" title=${skill.path}>
-                    <span class="settings-row__title">${skill.name} ${skill.tags?.map((tag) => html`<span class="capability-badge">${tag}</span>`)}</span>
-                    <span class="settings-row__desc">${skill.description || "No description provided."}</span>
-                    ${skill.origin === "hui" ? html`<span class="settings-row__desc">Included with HUI · enabled by default · optional</span>` : nothing}
-                  </div>
-                  <div class="settings-row__control pi-package-actions">
-                    <button type="button" class="btn btn--icon pi-resource-read-button" aria-label=${`Read ${skill.name}`} title=${`Read ${skill.name}`} @click=${() => props.onReadSkill(skill)}>${icons.eye}</button>
-                    ${skill.origin === "hui" ? nothing : html`<a class="btn btn--icon pi-resource-read-button" href=${`vscode://file${skill.path.split("/").map(encodeURIComponent).join("/")}`} aria-label=${`Edit ${skill.name} in VS Code`} title=${`Edit ${skill.name} in VS Code`}>${icons.edit}</a>`}
-                    ${renderSettingsToggle(
-                      `Enable ${skill.name} in HUI`,
-                      enabled,
-                      (checked) => props.onSetSkillEnabled(skill, checked),
-                    )}
-                  </div>
-                </article>
-              `;
+                return renderSettingsRow({
+                  as: "article",
+                  className: "plugins-item",
+                  controlClassName: "pi-package-actions",
+                  data: { "data-filter": `${skill.name} ${skill.description} ${skill.tags?.join(" ") ?? ""}`, "data-hui-tooltip": skill.path },
+                  title: html`${skill.name} ${skill.tags?.map((tag) => html`<span class="capability-badge">${tag}</span>`)}`,
+                  description: html`${skill.description || "No description provided."}${skill.origin === "hui" ? html`<br /><span>Included with HUI · enabled by default · optional</span>` : nothing}`,
+                  control: html`<button type="button" class="btn btn--icon pi-resource-read-button" aria-label=${`Read ${skill.name}`} data-hui-tooltip=${`Read ${skill.name}`} @click=${() => props.onReadSkill(skill)}>${icons.eye}</button>
+                    ${skill.origin === "hui" ? nothing : html`<a class="btn btn--icon pi-resource-read-button" href=${`vscode://file${skill.path.split("/").map(encodeURIComponent).join("/")}`} aria-label=${`Edit ${skill.name} in VS Code`} data-hui-tooltip=${`Edit ${skill.name} in VS Code`}>${icons.edit}</a>`}
+                    ${renderSettingsSwitch({
+                      label: `Enable ${skill.name} in HUI`,
+                      checked: enabled,
+                      onChange: (checked) => props.onSetSkillEnabled(skill, checked),
+                    })}`,
+                });
               },
             )}
           </div>`,
-    )}
+    })}
     ${renderPiOrigin(props)}
   `;
 }
@@ -615,7 +655,7 @@ function renderSkillsPage(props: SettingsProps) {
 /** One section per external service: Jira, GitHub, then Datadog. */
 function renderIntegrationsPage() {
   return html`
-    <p class="settings-page__intro">${SETTINGS_COPY.intros.integrations}</p>
+    ${renderSettingsIntro(SETTINGS_COPY.intros.integrations)}
     <hui-jira-settings></hui-jira-settings>
     <hui-github-settings></hui-github-settings>
     <hui-datadog-settings></hui-datadog-settings>
@@ -624,58 +664,114 @@ function renderIntegrationsPage() {
 
 function renderToolsPage(props: SettingsProps) {
   return html`
-    <p class="settings-page__intro">HUI owns the tools, the managed browser, the VS Code server and the default prompt. Inspect the shipped catalog without opening a session, or inspect an already-running session.</p>
+    ${renderSettingsIntro("HUI owns the tools, the managed browser, the VS Code server and the default prompt. Inspect the shipped catalog without opening a session, or inspect an already-running session.")}
     <hui-browser-settings .settings=${props.settings.browser} .onChange=${props.onChangeBrowser}></hui-browser-settings>
-    <section class="settings-section" data-settings-section="codemode">
-      <div class="settings-section__header"><div class="settings-section__copy">
-        <h2 class="settings-section__heading">Codemode</h2>
-        <p class="settings-section__desc">Agents can write one JavaScript script that calls their other tools, several at once, and get back only what the script prints. The chat shows each script as one card with the calls it made.</p>
-      </div></div>
-      <div class="settings-group"><div class="settings-row">
-        <div class="settings-row__text">
-          <span class="settings-row__title">Codemode tool</span>
-          <span class="settings-row__desc">Offer codemode to every session, from its next request. A script that is already running finishes. Sessions still on the older PI worker don't get it.</span>
-        </div>
-        <div class="settings-row__control">${renderSettingsToggle("Codemode tool", props.settings.codemode.enabled, (enabled) => props.onChangeCodemode({ enabled }))}</div>
-      </div></div>
-    </section>
-    ${renderSection("Notifications", "Agents can send you a desktop notification that opens their chat, through the HUI app on macOS.", renderRow(
-      "Notification tool",
-      "Offer notify_user to every session from its next request. A bot's own tool settings can still turn it off. Sessions still on the older PI worker list it but can't use it while this is off.",
-      renderSettingsToggle("Notification tool", props.settings.notifications.tool, (tool) => props.onChangeNotifications({ ...props.settings.notifications, tool })),
-    ))}
-    ${renderSection("Questions", "When an agent asks you questions in a card and you are away, it can go on without your answer.", renderRow(
-      "Question timeout",
-      "How long a question card waits for you. Then the agent continues without your answer, told to take its recommended option and list the decisions still open for you in its final reply. Applies to questions asked from now on.",
-      renderSettingsPicker("Question timeout", String(props.settings.questions.timeoutMinutes),
-        QUESTION_TIMEOUTS.map((minutes) => ({ value: String(minutes), label: minutes ? `${minutes} minutes` : "Off" })),
-        (value) => props.onChangeQuestions({ timeoutMinutes: Number(value) })),
-    ))}
+    ${renderSettingsSection({
+      section: "screen",
+      heading: "Screen",
+      description: "Agents can look at this gateway's own desktop, read-only, the machine their commands run on. Nothing is stored and nothing can be clicked.",
+      body: renderSettingsRow({
+        title: "Screen tool",
+        description: "Offer the screen tool to every session, from its next request, so an agent can see what this machine shows. It reads one still or waits for the screen to change; a still stays in the conversation it was taken in, like any image it presents. Off by default.",
+        control: renderSettingsSwitch({ label: "Screen tool", checked: props.settings.screen.enabled, onChange: (enabled) => props.onChangeScreen({ enabled }) }),
+      }),
+    })}
+    ${renderSettingsSection({
+      section: "codemode",
+      heading: "Codemode",
+      description: "Agents can write one JavaScript script that calls their other tools, several at once, and get back only what the script prints. The chat shows each script as one card with the calls it made.",
+      body: renderSettingsRow({
+        title: "Codemode tool",
+        description: "Offer codemode to every session, from its next request. A script that is already running finishes. Sessions still on the older PI worker don't get it.",
+        control: renderSettingsSwitch({ label: "Codemode tool", checked: props.settings.codemode.enabled, onChange: (enabled) => props.onChangeCodemode({ enabled }) }),
+      }),
+    })}
+    ${renderSettingsSection({
+      heading: "Notifications",
+      description: "Agents can send you a desktop notification that opens their chat, through the HUI app on macOS.",
+      body: renderSettingsRow({
+        title: "Notification tool",
+        description: "Offer notify_user to every session from its next request. A bot's own tool settings can still turn it off. Sessions still on the older PI worker list it but can't use it while this is off.",
+        control: renderSettingsSwitch({ label: "Notification tool", checked: props.settings.notifications.tool, onChange: (tool) => props.onChangeNotifications({ ...props.settings.notifications, tool }) }),
+      }),
+    })}
+    ${renderSettingsSection({
+      heading: "Questions",
+      description: "When an agent asks you questions in a card and you are away, it can go on without your answer.",
+      body: renderSettingsRow({
+        title: "Question timeout",
+        description: "How long a question card waits for you. Then the agent continues without your answer, told to take its recommended option and list the decisions still open for you in its final reply. Applies to questions asked from now on.",
+        control: renderSettingsChoice({ label: "Question timeout", value: String(props.settings.questions.timeoutMinutes),
+          options: QUESTION_TIMEOUTS.map((minutes) => ({ value: String(minutes), label: minutes ? `${minutes} minutes` : "Off" })),
+          onChange: (value) => props.onChangeQuestions({ timeoutMinutes: Number(value) }) }),
+      }),
+    })}
+    <hui-dictation-settings .settings=${props.settings.dictation} .onChange=${props.onChangeDictation}></hui-dictation-settings>
     <hui-vscode-settings .settings=${props.settings.vscode} .onChange=${props.onChangeVscode}></hui-vscode-settings>
     ${renderListFilter("Search tools")}
     <hui-tools-settings .sessions=${props.sessions.filter((session) => !session.bot)}></hui-tools-settings>`;
 }
 
-/** Settings → Models → Calls: GPT-Live through the ChatGPT login above (HUI-18). */
+/** Settings → Models → Calls: GPT-Live through the ChatGPT login above. */
 function renderCallsSection(props: SettingsProps) {
   return html`<hui-call-settings .calls=${props.settings.calls} .onChange=${props.onChangeCalls}></hui-call-settings>`;
 }
 
+/** The Model providers area: the setup wizard and the folded local model servers share one section, as main's Models
+ * page expects. A verified model fills the roles new sessions use where nothing is chosen yet; existing choices are
+ * never overwritten. */
+function renderProviderSection(props: SettingsProps) {
+  // The provider element draws its own heading inside itself so a sign-in keeps its focus; the section therefore
+  // declines the card and the header, as the layout module allows only with a reason.
+  return renderSettingsSection({
+    className: "hui-providers",
+    card: "none",
+    reason: "hui-provider-settings owns its own heading and focus restoration",
+    body: html`<hui-provider-settings
+    @providers-changed=${props.onRetryPi}
+    .onUseModel=${(target: string) => {
+      const next = useModelRoles(props.settings.models, target);
+      props.onChangeModels({ ...props.settings.models, primary: next.primary, utility: next.utility });
+      return next;
+    }}
+    .onStartChat=${props.onStartChat}
+  ></hui-provider-settings><hui-local-provider-settings></hui-local-provider-settings>`,
+  });
+}
+
 function renderModelsPage(props: SettingsProps) {
   const pi = props.pi;
-  if (!pi) {
-    return html`<hui-provider-settings @providers-changed=${props.onRetryPi}></hui-provider-settings>${renderCallsSection(props)}${renderPiMissing(props)}`;
-  }
+  // One template shape with or without PI's configuration: the intro joins it once the catalog lands, but the
+  // provider wizard keeps its element, so a sign-in opened while the page was loading is never closed underfoot.
+  return html`
+    ${pi ? renderSettingsIntro("Connect providers and choose models without changing PI's configuration. Three roles: the primary model does the real work, the utility model the quick work, and GPT-Live (Calls, below) talks on calls. Default reasoning is the effort new sessions start with.") : nothing}
+    <div class="settings-stack">
+      ${renderProviderSection(props)}
+      ${pi ? renderModelRouting(props, pi) : html`${renderCallsSection(props)}${renderPiMissing(props)}`}
+    </div>
+  `;
+}
+
+/** The Fallback model row's read-only value: it is the primary, shown by the catalog's name when the catalog has it and
+ * by the ref that was saved otherwise, and as PI default while nothing is selected. */
+function primaryModelName(catalog: readonly { provider: string; id: string; name: string }[], primary: string): string {
+  if (!primary) return "PI default";
+  return catalog.find((entry) => `${entry.provider}/${entry.id}` === primary)?.name ?? primary;
+}
+
+/** The half of Models that waits for PI: model routing, subagent routes, the catalog and its diagnostics. */
+function renderModelRouting(props: SettingsProps, pi: NonNullable<SettingsProps["pi"]>) {
   const model = pi.model;
   const modelOptions = [
     { value: "", label: "Use PI default" },
     ...model.catalog.map((entry) => ({ value: `${entry.provider}/${entry.id}`, label: entry.name })),
   ];
-  const routePicker = (label: string, key: "primary" | "fallback" | "utility") =>
-    renderSettingsPicker(label, props.settings.models[key], modelOptions, (value) => {
+  const routePicker = (label: string, key: "primary" | "utility") =>
+    renderSettingsChoice({ label, value: props.settings.models[key], options: modelOptions, onChange: (value) => {
       props.onChangeModels({ ...props.settings.models, [key]: value });
-    });
+    } });
   const reasoningLevel = props.settings.models.thinking;
+  const retryAttempts = props.settings.models.retryAttempts;
   const reasoningSelector = renderEffortSelector({
     label: "Default reasoning",
     level: reasoningLevel,
@@ -701,65 +797,76 @@ function renderModelsPage(props: SettingsProps) {
     },
   });
   return html`
-    <p class="settings-page__intro">
-      Connect providers and choose models without changing PI's configuration. Three roles: the primary model does the real work, the utility model the quick work, and GPT-Live (Calls, below) talks on calls. Default reasoning is the effort new sessions start with.
-    </p>
-    <hui-provider-settings @providers-changed=${props.onRetryPi}></hui-provider-settings>
-    ${renderSection(
-      "HUI model routing",
-      "Saved by HUI and applied to new sessions.",
-      html`
-        ${renderRow(
-          "Primary model",
-          `The smartest model you have. Speed doesn't matter: it does the real work of new sessions and bots.`,
-          routePicker("Primary model", "primary"),
-        )}
-        ${renderRow(
-          "Fallback model",
-          "Tried when the primary fails before producing useful output. Example: Anthropic Sonnet when OpenAI is unavailable.",
-          routePicker("Fallback model", "fallback"),
-        )}
-        ${renderRow(
-          "Utility model",
-          `The fastest model you have, ideally a cheap one. It names sessions and branches, drafts Jira items and answers /btw; for bots without their own, it writes memory summaries, answers quick questions on calls and writes call summaries.`,
-          routePicker("Utility model", "utility"),
-        )}
-        ${renderRow(
-          "Default reasoning",
-          "The effort new sessions and new bots start with. A model that supports fewer levels uses the closest one it has. PI's own default applies while this is unset.",
-          reasoningSelector,
-        )}
+    ${renderSettingsSection({
+      heading: "HUI model routing",
+      description: "Saved by HUI. Model choices apply to new sessions; retries apply to every Durable session.",
+      body: html`
+        ${renderSettingsRow({
+          title: "Primary model",
+          description: `The smartest model you have. Speed doesn't matter: it does the real work of new sessions and bots.`,
+          control: routePicker("Primary model", "primary"),
+        })}
+        ${renderSettingsRow({
+          title: "Fallback model",
+          description: "Always the primary model: a failed primary turn is never handed to another model, and Provider retries below decides whether it is tried again on the same one.",
+          control: renderSettingsValue(primaryModelName(model.catalog, props.settings.models.primary), { testId: "settings-fallback-model" }),
+        })}
+        ${renderSettingsRow({
+          title: "Provider retries",
+          description: "How many times a failed model request is retried on the same model before the error reaches the run. Retries keep the same model and cached context, and wait as long as the provider asks.",
+          control: renderSettingsChoice({ label: "Provider retries", value: String(retryAttempts),
+            options: [0, 1, 2, 3, 4, 5].map((attempts) => ({ value: String(attempts), label: attempts ? String(attempts) : "Off" })),
+            onChange: (value) => props.onChangeModels({ ...props.settings.models, retryAttempts: Number(value) }) }),
+        })}
+        ${renderSettingsRow({
+          title: "Utility model",
+          description: `The fastest model you have, ideally a cheap one. It names sessions and branches, drafts Jira items and answers /btw; for bots without their own, it writes memory summaries, answers quick questions on calls and writes call summaries.`,
+          control: routePicker("Utility model", "utility"),
+        })}
+        ${renderSettingsRow({
+          title: "Default reasoning",
+          description: "The effort new sessions and new bots start with. A model that supports fewer levels uses the closest one it has. PI's own default applies while this is unset.",
+          control: reasoningSelector,
+        })}
       `,
-    )}
+    })}
     <hui-subagent-routes .routes=${props.settings.models.routes} .models=${modelOptions.filter((option) => option.value)}
-      .primary=${props.settings.models.primary} .onSave=${props.onSaveSubagentRoute}
+      .onSave=${props.onSaveSubagentRoute}
       .onRemove=${(name: string) => props.onChangeModels({ ...props.settings.models, routes: props.settings.models.routes.filter((route) => route.name !== name) })}
     ></hui-subagent-routes>
     ${renderCallsSection(props)}
     <details class="hui-provider-catalog"><summary>Available catalog · ${model.catalog.length} models</summary>
-    ${renderSection(
-      "Available catalog",
-      model.catalog.length === 0
+    ${renderSettingsSection({
+      heading: "Available catalog",
+      description: model.catalog.length === 0
         ? "No available models match your PI configuration."
         : `${model.catalog.length} available model${model.catalog.length === 1 ? "" : "s"}. Includes HUI selections and PI custom providers.`,
-      model.catalog.length === 0
-        ? renderRow("No models", "Check PI provider configuration and refresh.", html`<span class="settings-row__muted">—</span>`)
-        : html`${model.catalog.map((entry) => renderRow(entry.name, `${entry.provider}/${entry.id}`, html`<span class="settings-row__muted">${entry.contextWindow ? `${entry.contextWindow.toLocaleString()} context` : "Context not reported"}${entry.maxTokens ? ` · ${entry.maxTokens.toLocaleString()} max output` : ""}</span>`))}`,
-    )}
+      body: model.catalog.length === 0
+        ? renderSettingsRow({ title: "No models", description: "Check PI provider configuration and refresh.", control: renderSettingsMuted("—") })
+        : renderSettingsRows(model.catalog.map((entry) => ({
+            title: entry.name,
+            description: `${entry.provider}/${entry.id}`,
+            control: renderSettingsMuted(`${entry.contextWindow ? `${entry.contextWindow.toLocaleString()} context` : "Context not reported"}${entry.maxTokens ? ` · ${entry.maxTokens.toLocaleString()} max output` : ""}`),
+          }))),
+    })}
     </details>
     ${pi.diagnostics.length > 0
-      ? renderSection(
-          "Diagnostics",
-          "Problems reading pi's configuration.",
-          html`${pi.diagnostics.map((note) => renderRow("Configuration diagnostic", note, html`<span class="settings-row__muted">Review</span>`))}`,
-        )
+      ? renderSettingsSection({
+          heading: "Diagnostics",
+          description: "Problems reading pi's configuration.",
+          body: renderSettingsRows(pi.diagnostics.map((note) => ({
+            title: "Configuration diagnostic",
+            description: note,
+            control: renderSettingsMuted("Review"),
+          }))),
+        })
       : nothing}
     ${renderPiOrigin(props)}
   `;
 }
 
-const POWER_PILLS: Record<PowerState["state"], { label: string; tone: string }> = {
-  off: { label: "Off", tone: "" },
+const POWER_PILLS: Record<PowerState["state"], { label: string; tone: SettingsTone }> = {
+  off: { label: "Off", tone: "muted" },
   pending: { label: "Pending", tone: "warn" },
   active: { label: "Active", tone: "ok" },
   error: { label: "Failed", tone: "danger" },
@@ -768,63 +875,127 @@ const POWER_PILLS: Record<PowerState["state"], { label: string; tone: string }> 
 /** The switch is the operator's choice; the pill is what the gateway actually holds. */
 function renderPowerRow(title: string, notes: TemplateResult, status: PowerState, checked: boolean, onChange: (checked: boolean) => void) {
   const pill = POWER_PILLS[status.state];
-  return html`
-    <div class="settings-row power-row">
-      <div class="settings-row__text">
-        <span class="settings-row__title">${title}</span>
-        ${notes}
-        ${status.detail ? html`<span class="settings-row__desc">${status.detail}</span>` : nothing}
-      </div>
-      <div class="settings-row__control">
-        <span class="settings-status ${pill.tone ? `settings-status--${pill.tone}` : ""}" role="status"><span class="settings-status__dot" aria-hidden="true"></span>${pill.label}</span>
-        ${renderSettingsToggle(title, checked, onChange)}
-      </div>
-    </div>
-  `;
+  return renderSettingsRow({
+    className: "power-row",
+    title,
+    description: html`${notes}${status.detail ? html`<br /><span>${status.detail}</span>` : nothing}`,
+    control: html`${renderSettingsStatus({ tone: pill.tone, label: pill.label })}${renderSettingsSwitch({ label: title, checked, onChange })}`,
+  });
 }
 
 function renderPowerSection(props: SettingsProps, status: PowerStatus) {
   const power = props.settings.power;
-  return renderSection("Power", "macOS only. Both apply only while this gateway is running.", html`
+  return renderSettingsSection({
+    heading: "Power",
+    description: "macOS only. Both apply only while this gateway is running.",
+    body: html`
     ${renderPowerRow(
       "Keep Mac awake",
-      html`<span class="settings-row__desc">Prevents idle sleep, like <code>caffeinate -i</code>. The display can still turn off.</span>`,
+      html`<span>Prevents idle sleep, like <code>caffeinate -i</code>. The display can still turn off.</span>`,
       status.keepAwake,
       power.keepAwake,
       (keepAwake) => props.onChangePower({ ...power, keepAwake }),
     )}
     ${renderPowerRow(
       "Stay awake with the lid closed",
-      html`<span class="settings-row__desc">Like <code>sudo pmset -a disablesleep 1</code>. Lasts until you turn it off or the gateway stops; every gateway start begins with it off.</span>
-        <span class="settings-row__desc"><strong>Requires administrator permission.</strong> macOS asks for your password each time you turn this on.</span>`,
+      html`<span>Like <code>sudo pmset -a disablesleep 1</code>. Lasts until you turn it off or the gateway stops; every gateway start begins with it off.</span>
+        <br /><span><strong>Requires administrator permission.</strong> macOS asks for your password each time you turn this on.</span>`,
       status.lidAwake,
       status.lidOn,
       props.onSetLidAwake,
     )}
-  `);
+  `,
+  });
 }
 
+/** The gateways this device keeps: the one serving this page, the ones added here, and the dialog that adds or edits
+ * one. Switching opens that gateway in this page; the current one is never offered a Remove, and its Edit changes only
+ * its own name. */
+function renderGatewaysSection(props: SettingsProps) {
+  const now = Date.now();
+  return renderSettingsSection({
+    heading: "Gateways",
+    description: "This page's gateway, and the others this device knows. Switching opens that gateway here.",
+    body: html`
+      <div class="settings-gateway-list" role="list">
+        ${props.gateways.map((gateway) => renderSettingsRow({
+          className: "settings-gateway",
+          data: { role: "listitem", "data-state": gateway.state, "data-url": gateway.url, "data-hui-tooltip": gateway.url },
+          title: html`<span class="settings-gateway__name">${gateway.name}</span>`,
+          description: html`<span class="settings-gateway__address">${gateway.url}</span>`,
+          control: html`${renderSettingsStatus({
+            tone: "muted",
+            label: gateway.state === "current" ? "Current" : gateway.state === "offline" ? "Offline" : `last seen ${lastSeenLabel(gateway.lastSeen ?? now, now)}`,
+            className: `settings-gateway__state settings-gateway__state--${gateway.state}`,
+          })}
+            <button type="button" class="btn" aria-label=${`Edit ${gateway.name}`}
+              @click=${() => props.onEditGateway(gateway)}>Edit</button>
+            ${gateway.state === "current" ? nothing : html`<button type="button" class="btn" aria-label=${`Switch to ${gateway.name}`}
+              @click=${() => props.onSwitchGateway(gateway.url)}>Switch</button>`}
+            ${gateway.state === "offline" ? html`<button type="button" class="btn" aria-label=${`Retry ${gateway.name}`}
+              @click=${() => props.onRetryGateway(gateway.url)}>Retry</button>` : nothing}
+            ${gateway.state === "current" ? nothing : html`<button type="button" class="btn danger" aria-label=${`Remove ${gateway.name}`}
+              @click=${() => props.onRemoveGateway(gateway.url)}>Remove</button>`}`,
+        }))}
+      </div>
+    `,
+    actions: html`<button type="button" class="btn btn--sm" @click=${props.onAddGateway}>Add gateway</button>`,
+  });
+}
+
+/** The gateway's own name is saved by the current gateway's Edit dialog, reported on `/__hui/health`, and shown on
+ * About and in every client that keeps more than one gateway. */
 export function renderConnectionPage(props: SettingsProps) {
   const health = props.health;
   const failed = Boolean(props.healthError);
-  const tone = failed ? "danger" : health ? "ok" : "warn";
+  const tone: SettingsTone = failed ? "danger" : health ? "ok" : "warn";
   const label = failed ? "Disconnected" : health ? "Connected" : "Connecting…";
   return html`
-    <p class="settings-page__intro">${SETTINGS_COPY.intros.connection}</p>
-    ${renderSection(
-      "Access",
-      "Connection checked every 3 seconds while this page is visible.",
-      html`${renderRow("Gateway", health?.transport ?? "The HUI backend serving this page.", html`<span class="settings-status gateway-status gateway-status--${tone}" role="status"><span class="settings-status__dot" aria-hidden="true"></span>${label}</span>`)}
-        ${renderRow("Permissions", "HUI does not add approval prompts.", html`<span class="settings-row__value">${health?.access ?? "Full Access"}</span>`)}`,
-    )}
-    ${failed ? html`<div class="settings-page__note settings-page__intro gateway-error" role="alert">Could not reach gateway: ${props.healthError}<button type="button" class="btn" @click=${props.onRetryPi}>Retry connection</button></div>` : nothing}
-    ${health ? renderSection(
-      "Runtime",
-      failed ? "Last known values · waiting to reconnect." : "Live process state · updates automatically.",
-      html`${renderRow("Uptime", "Current gateway process.", html`<span class="settings-row__value gateway-metric" title=${`${health.uptimeSeconds} seconds`}>${formatGatewayUptime(health.uptimeSeconds)}</span>`)}
-        ${renderRow("Registered sessions", "HUI session registry.", html`<span class="settings-row__value gateway-metric">${health.sessions.registered.toLocaleString()}</span>`)}
-        ${renderRow("Running", "PI sessions processing a turn.", html`<span class="settings-status gateway-status gateway-status--${failed || !health.sessions.running ? "idle" : "ok"}"><span class="settings-status__dot" aria-hidden="true"></span>${health.sessions.running ? `${health.sessions.running.toLocaleString()} active` : "Idle"}</span>`)}`,
-    ) : nothing}
+    ${renderSettingsIntro(SETTINGS_COPY.intros.connection)}
+    ${renderGatewaysSection(props)}
+    ${renderSettingsSection({
+      heading: "Access",
+      description: "Connection checked every 3 seconds while this page is visible.",
+      body: html`${renderSettingsRow({
+          title: "Gateway",
+          description: health?.transport ?? "The HUI backend serving this page.",
+          control: renderSettingsStatus({ tone, label, className: `gateway-status gateway-status--${tone}` }),
+        })}
+        ${renderSettingsRow({
+          title: "Permissions",
+          description: "HUI does not add approval prompts.",
+          control: renderSettingsValue(health?.access ?? "Full Access"),
+        })}`,
+    })}
+    ${failed ? renderSettingsState({
+      kind: "error",
+      className: "gateway-error",
+      content: html`Could not reach gateway: ${props.healthError}`,
+      retry: { label: "Retry connection", onClick: props.onRetryPi },
+    }) : nothing}
+    ${health ? renderSettingsSection({
+      heading: "Runtime",
+      description: failed ? "Last known values · waiting to reconnect." : "Live process state · updates automatically.",
+      body: html`${renderSettingsRow({
+          title: "Uptime",
+          description: "Current gateway process.",
+          control: renderSettingsValue(formatGatewayUptime(health.uptimeSeconds), { className: "gateway-metric", tooltip: `${health.uptimeSeconds} seconds` }),
+        })}
+        ${renderSettingsRow({
+          title: "Registered sessions",
+          description: "HUI session registry.",
+          control: renderSettingsValue(health.sessions.registered.toLocaleString(), { className: "gateway-metric" }),
+        })}
+        ${renderSettingsRow({
+          title: "Running",
+          description: "PI sessions processing a turn.",
+          control: renderSettingsStatus({
+            tone: failed || !health.sessions.running ? "idle" : "ok",
+            label: health.sessions.running ? `${health.sessions.running.toLocaleString()} active` : "Idle",
+            className: `gateway-status gateway-status--${failed || !health.sessions.running ? "idle" : "ok"}`,
+          }),
+        })}`,
+    }) : nothing}
     ${props.power ? renderPowerSection(props, props.power) : nothing}
     ${renderPiOrigin(props)}
   `;
@@ -835,130 +1006,373 @@ function renderPluginsPage(props: SettingsProps) {
   if (!pi) return renderPiMissing(props);
   const resources = pi.settings.resources;
   return html`
-    <p class="settings-page__intro">${SETTINGS_COPY.intros.plugins}</p>
-    ${renderSection(
-      "Add package",
-      "Paste a package page from pi.dev/packages.",
-      renderPiUrlForm(props, "pi.dev package URL", "https://pi.dev/packages/package-name", "Install package", props.onInstallPackage),
-    )}
+    ${renderSettingsIntro(SETTINGS_COPY.intros.plugins)}
+    ${renderSettingsSection({
+      heading: "Add package",
+      description: "Paste a package page from pi.dev/packages.",
+      body: renderPiUrlForm(props, "pi.dev package URL", "https://pi.dev/packages/package-name", "Install package", props.onInstallPackage),
+    })}
     ${renderPiOperation(props, "package-install")}
     ${renderPiOperation(props, "package-remove")}
     ${resources.length ? renderListFilter("Search plugins") : nothing}
-    ${renderSection(
-      "Installed",
-      resources.length ? `${resources.length} configured source${resources.length === 1 ? "" : "s"}` : "No packages or extensions configured.",
-      resources.length
+    ${renderSettingsSection({
+      heading: "Installed",
+      description: resources.length ? `${resources.length} configured source${resources.length === 1 ? "" : "s"}` : "No packages or extensions configured.",
+      body: resources.length
         ? html`<div>${resources.map((resource) => {
           const enabled = !props.settings.disabledPlugins.some((entry) => entry.id === resource.id);
-          return html`<article class="settings-row plugins-item" data-filter=${resource.label}><div class="settings-row__text"><span class="settings-row__title">${resource.label}</span><span class="settings-row__desc">${resource.kind === "package" ? "Managed by PI" : "Direct extension"} · applies on next runtime start</span></div><div class="settings-row__control pi-package-actions">
-            <button type="button" class="btn btn--icon pi-resource-read-button" aria-label=${`Read ${resource.label}`} title=${`Read ${resource.label}`} @click=${() => props.onReadPlugin(resource)}>${icons.eye}</button>
-            ${renderSettingsToggle(`Enable ${resource.label} in HUI`, enabled, (checked) => props.onSetPluginEnabled(resource, checked))}
+          return renderSettingsRow({
+            as: "article",
+            className: "plugins-item",
+            controlClassName: "pi-package-actions",
+            data: { "data-filter": resource.label },
+            title: resource.label,
+            description: `${resource.kind === "package" ? "Managed by PI" : "Direct extension"} · applies on next runtime start`,
+            control: html`<button type="button" class="btn btn--icon pi-resource-read-button" aria-label=${`Read ${resource.label}`} data-hui-tooltip=${`Read ${resource.label}`} @click=${() => props.onReadPlugin(resource)}>${icons.eye}</button>
+            ${renderSettingsSwitch({ label: `Enable ${resource.label} in HUI`, checked: enabled, onChange: (checked) => props.onSetPluginEnabled(resource, checked) })}
             ${resource.kind === "package" ? props.piRemoveCandidate === resource.label
               ? html`<button type="button" class="btn" @click=${props.onCancelRemovePackage}>Cancel</button><button type="button" class="btn danger" ?disabled=${props.piOperation?.status === "running"} @click=${() => props.onConfirmRemovePackage(resource.label)}>Remove</button>`
               : html`<button type="button" class="btn" ?disabled=${props.piOperation?.status === "running"} @click=${() => props.onRequestRemovePackage(resource.label)} aria-label=${`Remove ${resource.label}`}>Remove</button>`
-              : nothing}
-          </div></article>`;
+              : nothing}`,
+          });
         })}</div>`
-        : renderRow("No extensions", "Add a package from pi.dev above.", html`<span class="settings-row__muted">—</span>`),
-    )}
-    ${props.piError ? html`<div class="settings-page__note settings-page__intro" role="alert">Refresh failed: ${props.piError}<button type="button" class="btn" @click=${props.onRetryPi}>Retry</button></div>` : nothing}
+        : renderSettingsRow({ title: "No extensions", description: "Add a package from pi.dev above.", control: renderSettingsMuted("—") }),
+    })}
+    ${props.piError ? renderSettingsState({
+      kind: "error",
+      content: html`Refresh failed: ${props.piError}`,
+      retry: { label: "Retry", onClick: props.onRetryPi },
+    }) : nothing}
   `;
 }
 
 function renderMemoryPage(props: SettingsProps) {
   const data = props.workspaces;
-  if (!data) return html`<div class="settings-page__note settings-page__intro" role=${props.workspaceError ? "alert" : "status"}>${props.workspaceError || "Reading workspace inventory…"}${props.workspaceError ? html`<button type="button" class="btn" @click=${props.onRetryPi}>Retry</button>` : nothing}</div>`;
+  if (!data) return renderSettingsState({
+    kind: props.workspaceError ? "error" : "loading",
+    content: props.workspaceError || "Reading workspace inventory…",
+    retry: props.workspaceError ? { label: "Retry", onClick: props.onRetryPi } : undefined,
+  });
   return html`
-    <p class="settings-page__intro">${SETTINGS_COPY.intros.memory}</p>
-    ${renderSection(
-      "Sources",
-      data.memory.length ? `${data.memory.length} file${data.memory.length === 1 ? "" : "s"} discovered` : "No workspace memory sources found.",
-      data.memory.length
-        ? html`<div>${data.memory.map((source) => renderRow(source.relativePath, source.workspace, html`<span class="settings-row__value">${source.kind}</span>`))}</div>`
-        : renderRow("Nothing found", "Only workspaces already registered by HUI are inspected.", html`<span class="settings-row__muted">—</span>`),
-    )}
-    ${props.workspaceError ? html`<div class="settings-page__note settings-page__intro" role="alert">Refresh failed: ${props.workspaceError}</div>` : nothing}
-    <p class="settings-page__note settings-page__intro">Read-only: HUI has no invented long-term-memory store.</p>
+    ${renderSettingsIntro(SETTINGS_COPY.intros.memory)}
+    ${renderSettingsSection({
+      heading: "Sources",
+      description: data.memory.length ? `${data.memory.length} file${data.memory.length === 1 ? "" : "s"} discovered` : "No workspace memory sources found.",
+      body: data.memory.length
+        ? html`<div>${renderSettingsRows(data.memory.map((source) => ({
+            title: source.relativePath,
+            description: source.workspace,
+            control: renderSettingsValue(source.kind),
+          })))}</div>`
+        : renderSettingsRow({ title: "Nothing found", description: "Only workspaces already registered by HUI are inspected.", control: renderSettingsMuted("—") }),
+    })}
+    ${props.workspaceError ? renderSettingsState({ kind: "error", content: html`Refresh failed: ${props.workspaceError}` }) : nothing}
+    ${renderSettingsState({ kind: "notice", content: "Read-only: HUI has no invented long-term-memory store." })}
   `;
 }
 
-function renderNotificationsPage(props: SettingsProps) {
+export function renderNotificationsPage(props: SettingsProps) {
   const notifications = props.settings.notifications;
   const toggle = (label: string, key: "runFinished" | "runFailed" | "needsInput") =>
-    renderSettingsToggle(label, notifications[key], (on) => props.onChangeNotifications({ ...notifications, [key]: on }));
+    renderSettingsSwitch({ label, checked: notifications[key], onChange: (on) => props.onChangeNotifications({ ...notifications, [key]: on }) });
   return html`
-    <p class="settings-page__intro">The HUI app on macOS shows these notifications. Clicking one opens its chat, and HUI shows none for the chat that is already in front.</p>
-    ${renderSection("Notify me when", "", html`
-      ${renderRow("A run finishes", "A run you started has ended and its chat is waiting for you. Subagents, bot routines and triggers don't count. Silent.", toggle("Run finished", "runFinished"))}
-      ${renderRow("A run fails", "A run you started has stopped with an error. Silent.", toggle("Run failed", "runFailed"))}
-      ${renderRow("A chat needs your input", "Any chat is waiting for you to answer a question, give a secret, allow access or confirm something. Plays a sound.", toggle("Needs your input", "needsInput"))}
-    `)}`;
+    ${renderSettingsIntro("These notifications reach the HUI app on macOS, every device that subscribed below, and, when a topic is set, the ntfy app on your phone. Clicking one opens its chat; only the HUI app stays quiet for the chat that is already in front.")}
+    ${renderSettingsSection({
+      heading: "Notify me when",
+      body: html`
+      ${renderSettingsRow({ title: "A run finishes", description: "A run you started has ended and its chat is waiting for you. Subagents, bot routines and triggers don't count. Silent.", control: toggle("Run finished", "runFinished") })}
+      ${renderSettingsRow({ title: "A run fails", description: "A run you started has stopped with an error. Silent.", control: toggle("Run failed", "runFailed") })}
+      ${renderSettingsRow({ title: "A chat needs your input", description: "Any chat is waiting for you to answer a question, give a secret, allow access or confirm something. Plays a sound.", control: toggle("Needs your input", "needsInput") })}
+    `,
+    })}
+    ${renderPushSection(props)}
+    ${renderNtfySection(props)}
+  `;
+}
+
+/** The line under "This device": one sentence per state this page is in, and what to do about it. */
+function pushStateCopy(props: SettingsProps): string {
+  if (props.pushDevice !== "ready") return SETTINGS_COPY.push.states[props.pushDevice];
+  return SETTINGS_COPY.push.states[props.pushSubscribed ? "subscribed" : "ready"];
+}
+
+/** The one control this device gets: subscribe it, forget it, or the reason neither is possible. */
+function renderPushControl(props: SettingsProps): TemplateResult {
+  const labels = SETTINGS_COPY.push.labels;
+  if (props.pushDevice !== "ready") return html`<button type="button" class="btn" disabled>${labels.enable}</button>`;
+  return props.pushSubscribed
+    ? html`<button type="button" class="btn" @click=${props.onDisablePush}>${labels.disable}</button>`
+    : html`<button type="button" class="btn primary" @click=${props.onEnablePush}>${labels.enable}</button>`;
+}
+
+/** Settings → Notifications → This device: Web Push through this browser's own push service, and the count of
+ * devices the gateway pushes to. Nothing here touches the browser: the controller subscribes and unsubscribes. */
+function renderPushSection(props: SettingsProps) {
+  const notifications = props.settings.notifications;
+  const push = notifications.push;
+  const labels = SETTINGS_COPY.push.labels;
+  // The contact address is optional, so it saves with the section's form rather than on every keystroke.
+  const submit = (event: SubmitEvent) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!(form instanceof HTMLFormElement)) return;
+    const field = form.elements.namedItem("subject");
+    const subject = field instanceof HTMLInputElement ? field.value.trim() : push.subject;
+    props.onChangeNotifications({ ...notifications, push: { ...push, subject } });
+  };
+  return renderSettingsSection({
+    heading: "This device",
+    description: "Web Push reaches this browser or phone through its own push service, so HUI can notify you with HUI closed. Every device subscribes here; the switch stops all of them.",
+    body: html`<form class="settings-push" @submit=${submit}>
+      ${renderSettingsRow({
+        title: labels.toggle,
+        description: "HUI pushes to the devices that subscribed below, this one included. Off stops every push, even to a device whose subscription this gateway still holds.",
+        control: renderSettingsSwitch({ label: labels.toggle, checked: push.enabled, onChange: (enabled) => props.onChangeNotifications({ ...notifications, push: { ...push, enabled } }) }),
+      })}
+      ${renderSettingsRow({ title: "This device", description: pushStateCopy(props), control: renderPushControl(props) })}
+      ${renderSettingsRow({
+        title: "Subscribed devices",
+        description: props.pushStatusError || describePushDevices(props.pushDevices),
+        control: html`<button type="button" class="btn" @click=${props.onTestPush}>${labels.test}</button>`,
+      })}
+      ${renderSettingsRow({
+        stacked: true,
+        title: "Contact",
+        description: "The address a push service may use to reach you, saved as the VAPID sub claim: a mailto: or https: address. Optional, and empty by default.",
+        control: html`${renderSettingsInput({
+          label: "Push contact",
+          name: "subject",
+          autocomplete: "off",
+          spellcheck: false,
+          placeholder: "mailto:you@example.com",
+          value: push.subject,
+        })}<button type="submit" class="btn">Save</button>`,
+      })}
+      ${renderSettingsState({ kind: "notice", content: SETTINGS_COPY.push.fallback })}
+    </form>`,
+  });
+}
+
+/** The fields the phone's ntfy app subscribes to, read from the form so a test never runs against an unsaved topic.
+ * What a tap opens is not a form field: the picker saves its own choice the moment it changes, so `link` is the
+ * saved one. */
+/** The link the operator picked, kept on the form itself: the picker is not a form control, and the save is async. */
+export const NTFY_LINK_FIELD = "ntfyLink";
+
+/** The pick wins over the last render, which can be older than the operator's choice; no pick means the saved one. */
+export function savedNtfyLink(picked: string | undefined, rendered: Settings["notifications"]["ntfy"]["link"]) {
+  return notificationLink(picked ?? rendered);
+}
+
+/** The relay the form names, with the pick the operator made on it winning over the value of the last render. */
+export function ntfyFrom(
+  fields: Pick<FormData, "get">,
+  picked: string | undefined,
+  rendered: Settings["notifications"]["ntfy"]["link"],
+): Settings["notifications"]["ntfy"] {
+  return {
+    server: String(fields.get("server") ?? "").trim(),
+    topic: String(fields.get("topic") ?? "").trim(),
+    link: savedNtfyLink(picked, rendered),
+  };
+}
+
+function ntfyFromForm(form: HTMLFormElement, rendered: Settings["notifications"]["ntfy"]["link"]): Settings["notifications"]["ntfy"] {
+  return ntfyFrom(new FormData(form), form.dataset[NTFY_LINK_FIELD], rendered);
+}
+
+/** The ways a notification can open its chat, in the order the picker offers them. */
+const NOTIFICATION_LINKS = ["web", "phone", "desktop"] as const;
+
+function notificationLink(value: string): Settings["notifications"]["ntfy"]["link"] {
+  return value === "phone" || value === "desktop" ? value : "web";
+}
+
+function renderNtfySection(props: SettingsProps) {
+  const ntfy = props.settings.notifications.ntfy;
+  const submit = (event: SubmitEvent) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (form instanceof HTMLFormElement) void props.onSaveNtfy(ntfyFromForm(form, ntfy.link));
+  };
+  const test = (event: Event) => {
+    const form = (event.currentTarget as HTMLElement).closest("form");
+    if (form instanceof HTMLFormElement) void props.onTestNtfy(ntfyFromForm(form, ntfy.link));
+  };
+  // Any long, unguessable name is ntfy's own capability: it is the password the phone subscribes with.
+  const generate = (event: Event) => {
+    const form = (event.currentTarget as HTMLElement).closest("form");
+    const field = form?.elements.namedItem("topic");
+    if (!(field instanceof HTMLInputElement)) return;
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    field.value = `hui-${[...bytes].map((byte) => byte.toString(36).padStart(2, "0")).join("")}`;
+  };
+  return renderSettingsSection({
+    heading: "Phone (ntfy)",
+    description: "The fallback: HUI publishes each notification to this topic, and the ntfy app on your phone shows it even when the HUI app is closed. Install ntfy, add the address below as a subscription, and treat that address as a password.",
+    body: html`<form class="settings-ntfy" data-testid="settings-ntfy" @submit=${submit}>
+      ${renderSettingsRow({
+        stacked: true,
+        title: "Opens in",
+        description: "What tapping the notification opens, saved as soon as you pick it. An app opens the chat on the gateway it is already connected to, so it only follows links from that gateway; a device without the app ignores the tap.",
+        control: renderSettingsChoice({
+          label: "Notification link",
+          value: ntfy.link,
+          options: NOTIFICATION_LINKS.map((link) => ({ value: link, label: SETTINGS_COPY.notificationLinks[link] })),
+          onChange: () => undefined,
+          // The picker keeps its own display, so the choice is saved here: the page then renders the new value.
+          onChangeTarget: (value, select) => {
+            const form = select.closest("form");
+            const link = notificationLink(value);
+            // Record the pick before the save starts, so a Save or Send test the operator taps next reads it.
+            if (form instanceof HTMLFormElement) form.dataset[NTFY_LINK_FIELD] = link;
+            void props.onSaveNtfy(form instanceof HTMLFormElement ? ntfyFromForm(form, link) : { ...ntfy, link });
+          },
+        }),
+      })}
+      ${renderSettingsRow({
+        stacked: true,
+        title: "Server",
+        description: "ntfy.sh, or the address of your own ntfy server. The gateway's HUI_NTFY_TOKEN authenticates a protected server.",
+        control: renderSettingsInput({
+          label: "ntfy server",
+          name: "server",
+          type: "url",
+          inputmode: "url",
+          autocomplete: "off",
+          spellcheck: false,
+          placeholder: "https://ntfy.sh",
+          value: ntfy.server,
+        }),
+      })}
+      ${renderSettingsRow({
+        stacked: true,
+        title: "Topic",
+        description: "A long, unguessable name. Empty turns the phone notifications off.",
+        controlClassName: "settings-ntfy__topic",
+        control: html`${renderSettingsInput({
+          label: "ntfy topic",
+          name: "topic",
+          autocomplete: "off",
+          spellcheck: false,
+          placeholder: "hui-…",
+          value: ntfy.topic,
+        })}
+          <button type="button" class="btn" @click=${generate}>Generate</button>
+          <button type="submit" class="btn">Save</button>
+          <button type="button" class="btn" @click=${test}>Send test</button>
+          <button type="button" class="btn" @click=${props.onCopyNtfyAddress} ?disabled=${!ntfy.topic}>Copy address</button>`,
+      })}
+      ${renderSettingsState({
+        kind: "notice",
+        content: ntfy.topic ? `The phone subscribes to ${ntfy.server}/${ntfy.topic}` : "No topic yet: HUI sends nothing to a phone.",
+      })}
+    </form>`,
+  });
 }
 
 function renderAppearancePage(props: SettingsProps) {
   return html`
-    <p class="settings-page__intro">${SETTINGS_COPY.intros.appearance}</p>
-    ${renderLanguageSection()} ${renderThemeSection(props)} ${renderAccentSection(props)} ${renderFontSection(props)}
+    ${renderSettingsIntro(SETTINGS_COPY.intros.appearance)}
+    ${renderStyleSection(props)} ${renderThemeSection(props)} ${renderAccentSection(props)} ${renderFontSection(props)}
     ${renderTextSizeSection(props)} ${renderChatSection(props)}
-    <p class="settings-page__note settings-page__intro">
-      ${props.saveFailed
-        ? "Could not write settings.json — changes apply now but will not be remembered."
-        : "Saved to ~/.config/hui/settings.json"}
-    </p>
+    ${renderSettingsState({
+      kind: props.appearanceSaveFailed ? "error" : "notice",
+      content: props.appearanceSaveFailed
+        ? "Could not save on this device — the change applies now and is gone after a reload."
+        : "Saved on this device. Another browser, app or phone keeps its own appearance.",
+    })}
   `;
 }
 
 function renderDiagnosticsPage(props: SettingsProps) {
   const snapshot = props.observability;
-  if (!snapshot) return html`<div class="settings-page__note settings-page__intro" role=${props.observabilityError ? "alert" : "status"}>${props.observabilityError || "Reading diagnostics…"}<button type="button" class="btn" @click=${props.onRefreshObservability}>Retry</button></div>`;
-  return html`<p class="settings-page__intro">${SETTINGS_COPY.intros.diagnostics}</p>
-    ${renderSection("Gateway", "Current process-level diagnostic state.", html`
-      ${renderRow("Runtime", `${snapshot.debug.platform} · ${snapshot.debug.node}`, html`<span class="settings-row__value">Online</span>`)}
-      ${renderRow("Activity retention", "Best-effort in-memory operational metadata.", html`<span>${snapshot.debug.eventCount} / ${snapshot.retention.maximum}</span>`)}
-      ${renderRow("Usage metadata", "Aggregated without transcript content.", html`<span>${snapshot.usage.totalTokens.toLocaleString()} tokens</span>`)}
-    `)}
-    ${renderSection("Export", "Prompts, tool payloads, credentials and secret values are excluded.", html`<div class="settings-row"><div class="settings-row__text"><span class="settings-row__title">Diagnostic snapshot</span><span class="settings-row__desc">JSON generated from the same bounded snapshot shown in HUI.</span></div><div class="settings-row__control"><button type="button" class="btn" @click=${props.onExportDiagnostics}>Export JSON</button></div></div>`)}
-    ${props.observabilityError ? html`<div class="settings-page__note settings-page__intro" role="alert">${props.observabilityError}</div>` : nothing}`;
+  if (!snapshot) return renderSettingsState({
+    kind: props.observabilityError ? "error" : "loading",
+    content: props.observabilityError || "Reading diagnostics…",
+    retry: { label: "Retry", onClick: props.onRefreshObservability },
+  });
+  return html`${renderSettingsIntro(SETTINGS_COPY.intros.diagnostics)}
+    ${renderSettingsSection({
+      heading: "Gateway",
+      description: "Current process-level diagnostic state.",
+      body: html`
+      ${renderSettingsRow({ title: "Runtime", description: `${snapshot.debug.platform} · ${snapshot.debug.node}`, control: renderSettingsValue("Online") })}
+      ${renderSettingsRow({ title: "Activity retention", description: "Best-effort in-memory operational metadata.", control: html`<span>${snapshot.debug.eventCount} / ${snapshot.retention.maximum}</span>` })}
+      ${renderSettingsRow({ title: "Usage metadata", description: "Aggregated without transcript content.", control: html`<span>${snapshot.usage.totalTokens.toLocaleString()} tokens</span>` })}
+    `,
+    })}
+    ${renderSettingsSection({
+      heading: "Export",
+      description: "Prompts, tool payloads, credentials and secret values are excluded.",
+      body: renderSettingsRow({
+        title: "Diagnostic snapshot",
+        description: "JSON generated from the same bounded snapshot shown in HUI.",
+        control: html`<button type="button" class="btn" @click=${props.onExportDiagnostics}>Export JSON</button>`,
+      }),
+    })}
+    ${props.observabilityError ? renderSettingsState({ kind: "error", content: props.observabilityError }) : nothing}`;
 }
 
 function renderWorktreesSettingsPage(props: SettingsProps) {
   return html`${renderWorktreesPage(props.worktrees)}
-    ${renderSection("Git worktrees", "New Session can create an isolated checkout from the selected repository.", html`
-      ${renderRow("Default branch prefix", "Saved for future worktree branches; a trailing slash is added automatically.", html`
-        <form class="row" @submit=${(event: SubmitEvent) => {
+    ${renderSettingsSection({
+      heading: "Git worktrees",
+      description: "New Session can create an isolated checkout from the selected repository.",
+      section: "branch-prefix",
+      body: renderSettingsRow({
+        title: "Default branch prefix",
+        description: "Saved for future worktree branches; a trailing slash is added automatically.",
+        control: html`<form class="row" @submit=${(event: SubmitEvent) => {
           event.preventDefault();
           const form = event.currentTarget;
           if (!(form instanceof HTMLFormElement)) return;
           const field = form.elements.namedItem("branchPrefix");
           if (field instanceof HTMLInputElement) props.onChangeBranchPrefix(field.value);
         }}>
-          <input class="settings-input settings-input--prefix" name="branchPrefix" aria-label="Workspace branch prefix" spellcheck="false" autocomplete="off" .value=${props.settings.branchPrefix} />
+          ${renderSettingsInput({ label: "Workspace branch prefix", name: "branchPrefix", spellcheck: false, autocomplete: "off", value: props.settings.branchPrefix, className: "settings-input--prefix" })}
           <button type="submit" class="btn">Save</button>
-        </form>
-      `)}
-    `, "branch-prefix")}`;
+        </form>`,
+      }),
+    })}`;
 }
 
 function renderSecurityPage(props: SettingsProps) {
   const authenticated = props.pi?.model.authenticated ?? [];
-  return html`<p class="settings-page__intro">${SETTINGS_COPY.intros.security}</p>
-    ${renderSection("Access", "HUI keeps the agreed Full Access runtime model without an approval interception layer.", html`
-      ${renderRow("Runtime permissions", "HUI delegates tool execution to the configured PI runtime.", html`<span class="settings-row__value">${props.health?.access ?? "Full Access"}</span>`)}
-      ${renderRow("Browser API guard", "Every /__hui/ request requires the local-client header; cross-origin preflights are refused.", html`<code>x-hui: 1</code>`)}
-      ${renderRow("Transport", "This gateway reports its active browser transport.", html`<span>${props.health?.transport ?? "Reading…"}</span>`)}
-    `)}
-    ${renderSection("Credentials", "PI remains the source of truth. HUI never returns or stores credential values.", html`
-      ${renderRow("PI credential sources", authenticated.length ? authenticated.join(", ") : "No provider names reported.", html`<strong>${authenticated.length}</strong>`)}
-      ${renderRow("Secrets", "Only provider names and safe availability metadata reach the browser.", html`<span class="settings-row__value">Values redacted</span>`)}
-    `)}
-    ${renderSection("Diagnostics", "Exports are bounded operational metadata, not transcript archives.", html`
-      ${renderRow("Excluded", "Prompts, transcript content, tool arguments/output and secret values.", html`<span class="settings-row__value">Enforced</span>`)}
-      ${renderRow("Retention", "Activity is held in memory for the current gateway process only.", html`<span>${props.observability?.retention.maximum ?? 300} events max</span>`)}
-    `)}
-    ${props.piError || props.healthError ? html`<div class="settings-page__note settings-page__intro" role="alert">${[props.piError, props.healthError].filter(Boolean).join(" ")}<button type="button" class="btn" @click=${props.onRetryPi}>Retry</button></div>` : nothing}`;
+  return html`${renderSettingsIntro(SETTINGS_COPY.intros.security)}
+    ${renderSettingsSection({
+      heading: "Access",
+      description: "HUI keeps the agreed Full Access runtime model without an approval interception layer.",
+      body: html`
+      ${renderSettingsRow({ title: "Runtime permissions", description: "HUI delegates tool execution to the configured PI runtime.", control: renderSettingsValue(props.health?.access ?? "Full Access") })}
+      ${renderSettingsRow({ title: "Browser API guard", description: "Every /__hui/ request requires the local-client header; cross-origin preflights are refused.", control: html`<code>x-hui: 1</code>` })}
+      ${renderSettingsRow({ title: "Transport", description: "This gateway reports its active browser transport.", control: html`<span>${props.health?.transport ?? "Reading…"}</span>` })}
+    `,
+    })}
+    ${renderSettingsSection({
+      heading: "Credentials",
+      description: "PI remains the source of truth. HUI never returns or stores credential values.",
+      body: html`
+      ${renderSettingsRow({ title: "PI credential sources", description: authenticated.length ? authenticated.join(", ") : "No provider names reported.", control: html`<strong>${authenticated.length}</strong>` })}
+      ${renderSettingsRow({ title: "Secrets", description: "Only provider names and safe availability metadata reach the browser.", control: renderSettingsValue("Values redacted") })}
+    `,
+    })}
+    ${renderSettingsSection({
+      heading: "Diagnostics",
+      description: "Exports are bounded operational metadata, not transcript archives.",
+      body: html`
+      ${renderSettingsRow({ title: "Excluded", description: "Prompts, transcript content, tool arguments/output and secret values.", control: renderSettingsValue("Enforced") })}
+      ${renderSettingsRow({ title: "Retention", description: "Activity is held in memory for the current gateway process only.", control: html`<span>${props.observability?.retention.maximum ?? 300} events max</span>` })}
+    `,
+    })}
+    ${props.piError || props.healthError ? renderSettingsState({
+      kind: "error",
+      content: [props.piError, props.healthError].filter(Boolean).join(" "),
+      retry: { label: "Retry", onClick: props.onRetryPi },
+    }) : nothing}`;
 }
 
-const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "models" | "automation" | "security" | "worktrees" | "workers">, string> = {
+const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "models" | "automation" | "security" | "worktrees" | "workers" | "extensions">, string> = {
   connection: "HUI server, local PI runtime, reconnect behaviour and health.",
   integrations: "Connections to external services such as Jira and GitHub.",
   plugins: "Packages, extensions, permissions and provider adapters.",
@@ -978,21 +1392,21 @@ export function adaptedSettingsCopy(page: keyof typeof SETTINGS_SUMMARIES) {
 function renderPendingSettingsPage(page: keyof typeof SETTINGS_SUMMARIES) {
   const copy = adaptedSettingsCopy(page);
   return html`
-    <p class="settings-page__intro">${copy.summary}</p>
-    ${renderSection(
-      copy.label,
-      copy.description,
-      html`
-        ${renderRow("Decision", "This region is part of the accepted HUI roadmap.", html`<span class="settings-row__value">Accepted</span>`)}
-        ${renderRow("Backend", "No controls or writes are available yet.", html`<span class="settings-row__muted">Not implemented</span>`)}
+    ${renderSettingsIntro(copy.summary)}
+    ${renderSettingsSection({
+      heading: copy.label,
+      description: copy.description,
+      body: html`
+        ${renderSettingsRow({ title: "Decision", description: "This region is part of the accepted HUI roadmap.", control: renderSettingsValue("Accepted") })}
+        ${renderSettingsRow({ title: "Backend", description: "No controls or writes are available yet.", control: renderSettingsMuted("Not implemented") })}
       `,
-    )}
+    })}
   `;
 }
 
 export function renderSettingsPage(props: SettingsProps) {
   return html`
-    <aside class="shell-nav settings-sidebar settings-nav" data-open=${String(SETTINGS_DRAWER_DEFAULT_OPEN)} @keydown=${(event: KeyboardEvent) => handleSettingsEscape(event, props)}>
+    <aside class="shell-nav settings-sidebar settings-nav" data-open=${String(SETTINGS_DRAWER_DEFAULT_OPEN)} data-testid="settings-sidebar" @keydown=${(event: KeyboardEvent) => handleSettingsEscape(event, props)}>
       <button
         type="button"
         class="settings-mobile-topbar"
@@ -1001,7 +1415,7 @@ export function renderSettingsPage(props: SettingsProps) {
         aria-expanded="false"
         @click=${toggleSettingsDrawer}
       >
-        <span aria-hidden="true">☰</span>
+        <span class="settings-mobile-topbar__icon" aria-hidden="true">${icons.menu}</span>
         <span>Settings</span>
         <strong>${SETTINGS_PAGES.find((page) => page.id === props.page)?.label}</strong>
       </button>
@@ -1071,12 +1485,24 @@ export function renderSettingsPage(props: SettingsProps) {
       </nav>
       <footer class="settings-sidebar__footer">
         <span class="settings-save-indicator ${props.saveFailed ? "settings-save-indicator--danger settings-status--danger" : ""}" role="status">
-          <span class="settings-status__dot" data-status=${props.saveFailed ? "error" : "idle"}></span>
+          ${renderSettingsStatusDot({ data: { "data-status": props.saveFailed ? "error" : "idle" } })}
           ${props.saveFailed ? "Settings not saved" : "Settings saved locally"}
         </span>
         <span class="sidebar-footer-build">HUI</span>
       </footer>
       </div>
+      <div
+        class="sidebar-resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        aria-valuemin=${SIDEBAR_WIDTH_MIN}
+        aria-valuemax=${SIDEBAR_WIDTH_MAX}
+        aria-valuenow=${sidebarWidth()}
+        tabindex="0"
+        @pointerdown=${startSidebarResize}
+        @keydown=${resizeSidebarWithKeys}
+      ></div>
     </aside>
     <main class="content settings-main" @keydown=${(event: KeyboardEvent) => handleSettingsEscape(event, props)}>
       <header class="content-header content-header--settings">
@@ -1086,7 +1512,7 @@ export function renderSettingsPage(props: SettingsProps) {
         </div>
       </header>
       <div class="settings-workspace"><div class="settings-workspace__body">
-        <div class="settings-page ${["plugins", "skills", "automation", "worktrees", "workers"].includes(props.page) ? "settings-page--wide" : ""}" data-testid="settings-page">
+        <div class="settings-page ${["plugins", "extensions", "skills", "automation", "worktrees", "workers"].includes(props.page) ? "settings-page--wide" : ""}" data-testid="settings-page">
           ${props.page === "appearance"
             ? renderAppearancePage(props)
             : props.page === "notifications"
@@ -1105,10 +1531,12 @@ export function renderSettingsPage(props: SettingsProps) {
                     ? html`<hui-workers-settings></hui-workers-settings>`
                     : props.page === "plugins"
                       ? renderPluginsPage(props)
+                      : props.page === "extensions"
+                        ? html`${renderSettingsIntro(SETTINGS_COPY.intros.extensions)}<hui-extensions-settings .panelAvailable=${props.canOpenExtensionPanel}></hui-extensions-settings>`
                       : props.page === "memory"
                         ? renderMemoryPage(props)
                         : props.page === "automation"
-                          ? renderAutomationPage(props, renderSection)
+                          ? renderAutomationPage(props)
                           : props.page === "diagnostics"
                             ? renderDiagnosticsPage(props)
                             : props.page === "security"
@@ -1224,7 +1652,8 @@ export function setSettingsDrawer(
   sidebar.dataset.open = String(reconciledOpen);
   const main = sidebar.parentElement?.querySelector<HTMLElement>(".settings-main");
   main?.toggleAttribute("inert", reconciledOpen);
-  sidebar.closest?.(".hui-application")?.querySelector(".hui-update-notice")?.toggleAttribute("inert", reconciledOpen);
+  // Direct children only: the chat draws its own sleep notice with this class, and the drawer must not inert that one.
+  sidebar.closest?.(".hui-application")?.querySelector(":scope > .hui-update-notice")?.toggleAttribute("inert", reconciledOpen);
   const trigger = sidebar.querySelector<HTMLButtonElement>(".settings-mobile-topbar");
   trigger?.setAttribute("aria-expanded", String(reconciledOpen));
   trigger?.setAttribute("aria-label", reconciledOpen ? "Close settings navigation" : "Open settings navigation");

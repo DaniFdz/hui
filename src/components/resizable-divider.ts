@@ -1,4 +1,5 @@
-// OpenClaw 2026.9.5 resizable-divider port (MIT, ec9c1a13).
+// OpenClaw 2026.9.5 resizable-divider port (MIT, ec9c1a13), plus HUI's own Escape cancel: a drag in progress goes back
+// to the split it started from and nothing is committed, as the UI SDK's group reports its own cancel.
 import { css, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
@@ -81,6 +82,7 @@ export class ResizableDivider extends LitElement {
     window.addEventListener("pointerup", this.finish);
     window.addEventListener("pointercancel", this.finish);
     window.addEventListener("blur", this.finish);
+    window.addEventListener("keydown", this.escape, true);
     this.addEventListener("lostpointercapture", this.finish);
     event.preventDefault();
   };
@@ -108,6 +110,16 @@ export class ResizableDivider extends LitElement {
     this.stop();
   };
 
+  /** Escape cancels a drag in progress: the split goes back to where it started and nothing is committed, as the UI
+   * SDK's group reports it (`resize`, never `resize-end`). */
+  private escape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || this.pointerId === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.emit(this.startRatio);
+    this.stop();
+  };
+
   private stop() {
     const pointer = this.pointerId;
     this.pointerId = undefined;
@@ -121,6 +133,7 @@ export class ResizableDivider extends LitElement {
     window.removeEventListener("pointerup", this.finish);
     window.removeEventListener("pointercancel", this.finish);
     window.removeEventListener("blur", this.finish);
+    window.removeEventListener("keydown", this.escape, true);
   }
 
   private keydown = (event: KeyboardEvent) => {

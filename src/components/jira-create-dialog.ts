@@ -12,6 +12,7 @@ import { brandIcons } from "../lib/brand-icons.ts";
 import { applyJiraDraft, jiraParentHint, mergeJiraProjects, type JiraDraftFields } from "../lib/jira.ts";
 import { createJiraWorkItem, draftJiraWorkItem, loadJiraConnection, jiraProjectSearch, loadJiraProjects } from "../api/jira.ts";
 import { ensureModal } from "../lib/modal-dialog.ts";
+import "./ui-sdk/dialog.ts";
 import type { SessionView } from "../api/sessions.ts";
 import { taskSuggestionJiraDescription, type TaskSuggestion } from "../lib/task-suggestions.ts";
 import { createBacklogJira, draftBacklogJira, type BacklogItem } from "../api/backlog.ts";
@@ -72,7 +73,7 @@ export class HuiJiraCreateDialog extends LitElement {
 
   override updated() {
     // A settle after Create/Cancel can re-render once the host has been removed.
-    const dialog = this.querySelector("dialog");
+    const dialog = this.querySelector("hui-dialog");
     if (dialog && this.isConnected && dialog.isConnected) ensureModal(dialog);
   }
 
@@ -132,7 +133,7 @@ export class HuiJiraCreateDialog extends LitElement {
   #close = () => {
     this.#request++;
     this.#draftRequest++;
-    this.querySelector("dialog")?.close();
+    this.querySelector("hui-dialog")?.close();
     this.onClose();
   };
 
@@ -147,13 +148,13 @@ export class HuiJiraCreateDialog extends LitElement {
     try {
       if (item) {
         const result = await createBacklogJira(item.id, { project: this.#project, ...this.#fields, assignToMe: this.#assignToMe });
-        this.querySelector("dialog")?.close();
+        this.querySelector("hui-dialog")?.close();
         this.onCreated({ ...result.issue, ...(result.warning ? { warning: result.warning } : {}), backlogItemId: item.id });
         return;
       }
       const suggestionId = this.suggestion?.id;
       const result = await createJiraWorkItem(session!.id, { project: this.#project, ...this.#fields, assignToMe: this.#assignToMe, ...(suggestionId ? { suggestionId } : {}) });
-      this.querySelector("dialog")?.close();
+      this.querySelector("hui-dialog")?.close();
       this.onCreated({ ...result.issue, ...(result.session ? { session: result.session } : {}), ...(result.warning ? { warning: result.warning } : {}), ...(suggestionId ? { suggestionId } : {}) });
     } catch (error) {
       this.#error = error instanceof Error ? error.message : "The work item could not be created.";
@@ -243,7 +244,7 @@ export class HuiJiraCreateDialog extends LitElement {
   override render() {
     const subject = this.session?.title ?? this.backlogItem?.title;
     if (subject === undefined) return nothing;
-    return html`<dialog class="hui-modal-dialog jira-create-dialog" aria-labelledby="jira-create-title"
+    return html`<hui-dialog class="hui-modal-dialog jira-create-dialog" aria-labelledby="jira-create-title"
       @cancel=${(event: Event) => { event.preventDefault(); this.#close(); }}>
       <form class="exec-approval-card jira-create" @submit=${this.#submit}>
         <div class="jira-create__header">
@@ -256,7 +257,7 @@ export class HuiJiraCreateDialog extends LitElement {
         </div>
         ${this.#renderBody()}
       </form>
-    </dialog>`;
+    </hui-dialog>`;
   }
 }
 

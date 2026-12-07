@@ -358,6 +358,12 @@
         "deadlineAt": {
           "type": "string"
         },
+        "kind": {
+          "$ref": "#/$defs/AutomationTaskKind"
+        },
+        "output": {
+          "type": "string"
+        },
         "delivery": {
           "type": "object",
           "required": [
@@ -545,6 +551,7 @@
         "description",
         "sessionId",
         "prompt",
+        "kind",
         "schedule",
         "enabled",
         "timeoutSeconds",
@@ -566,6 +573,12 @@
           "type": "string"
         },
         "prompt": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AutomationTaskKind"
+        },
+        "script": {
           "type": "string"
         },
         "schedule": {
@@ -625,6 +638,12 @@
         "prompt": {
           "type": "string"
         },
+        "kind": {
+          "$ref": "#/$defs/AutomationTaskKind"
+        },
+        "script": {
+          "type": "string"
+        },
         "schedule": {
           "$ref": "#/$defs/AutomationSchedule"
         },
@@ -655,6 +674,18 @@
           ]
         }
       }
+    },
+    "AutomationTaskKind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "prompt"
+        },
+        {
+          "type": "string",
+          "const": "script"
+        }
+      ]
     },
     "BacklogBranchNameRequest": {
       "type": "object",
@@ -1065,6 +1096,9 @@
           "type": "string"
         },
         "enabled": {
+          "type": "boolean"
+        },
+        "own": {
           "type": "boolean"
         }
       }
@@ -2168,6 +2202,9 @@
         "description": {
           "type": "string"
         },
+        "group": {
+          "type": "string"
+        },
         "tagging": {
           "$ref": "#/$defs/BotTagging"
         },
@@ -2419,6 +2456,32 @@
         }
       }
     },
+    "BotOwnSkill": {
+      "type": "object",
+      "required": [
+        "name",
+        "text"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "BotOwnSkillRequest": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      }
+    },
     "BotPatch": {
       "type": "object",
       "properties": {
@@ -2432,6 +2495,9 @@
           "type": "string"
         },
         "description": {
+          "type": "string"
+        },
+        "group": {
           "type": "string"
         },
         "tagging": {
@@ -3121,19 +3187,7 @@
           "$ref": "#/$defs/BotTrigger"
         },
         "hook": {
-          "type": "object",
-          "required": [
-            "token",
-            "path"
-          ],
-          "properties": {
-            "token": {
-              "type": "string"
-            },
-            "path": {
-              "type": "string"
-            }
-          }
+          "$ref": "#/$defs/BotTriggerHook"
         }
       }
     },
@@ -3166,6 +3220,45 @@
         "external": {
           "type": "boolean",
           "const": true
+        }
+      }
+    },
+    "BotTriggerHook": {
+      "type": "object",
+      "required": [
+        "token",
+        "path"
+      ],
+      "properties": {
+        "token": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "worker": {
+          "$ref": "#/$defs/BotTriggerHookWorker"
+        }
+      }
+    },
+    "BotTriggerHookWorker": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
         }
       }
     },
@@ -3415,6 +3508,9 @@
         "description": {
           "type": "string"
         },
+        "group": {
+          "type": "string"
+        },
         "tagging": {
           "enum": [
             "mention",
@@ -3562,6 +3658,56 @@
         }
       }
     },
+    "BrowserCookieImport": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      }
+    },
+    "BrowserCookieImportReport": {
+      "type": "object",
+      "required": [
+        "imported",
+        "expired",
+        "domains",
+        "applied",
+        "message"
+      ],
+      "properties": {
+        "imported": {
+          "type": "number"
+        },
+        "expired": {
+          "type": "number"
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "applied": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "now"
+            },
+            {
+              "type": "string",
+              "const": "next-start"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
     "BrowserError": {
       "type": "object",
       "required": [
@@ -3601,6 +3747,55 @@
         }
       }
     },
+    "BrowserFrameAck": {
+      "type": "object",
+      "required": [
+        "f"
+      ],
+      "properties": {
+        "f": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "additionalProperties": false
+    },
+    "BrowserHandoff": {
+      "type": "object",
+      "required": [
+        "tabId",
+        "message",
+        "since",
+        "by"
+      ],
+      "properties": {
+        "tabId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "inputDeadline": {
+          "type": "string"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "agent"
+            },
+            {
+              "type": "string",
+              "const": "operator"
+            }
+          ]
+        }
+      }
+    },
     "BrowserPreview": {
       "type": "object",
       "required": [
@@ -3612,13 +3807,77 @@
         }
       }
     },
+    "BrowserSecretInput": {
+      "type": "object",
+      "required": [
+        "name",
+        "origin",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "BrowserSecretRemoval": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "BrowserSecrets": {
+      "type": "object",
+      "required": [
+        "secrets"
+      ],
+      "properties": {
+        "secrets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BrowserSecretView"
+          }
+        }
+      }
+    },
+    "BrowserSecretView": {
+      "type": "object",
+      "required": [
+        "name",
+        "origin",
+        "createdAt"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      }
+    },
     "BrowserSettings": {
       "type": "object",
       "required": [
         "enabled",
         "headless",
         "executablePath",
-        "mirrorState"
+        "mirrorState",
+        "allowedOrigins"
       ],
       "properties": {
         "enabled": {
@@ -3632,6 +3891,12 @@
         },
         "mirrorState": {
           "type": "boolean"
+        },
+        "allowedOrigins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -3726,6 +3991,16 @@
         }
       }
     },
+    "BrowserStreamControl": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BrowserViewControl"
+        },
+        {
+          "$ref": "#/$defs/BrowserFrameAck"
+        }
+      ]
+    },
     "BrowserTabView": {
       "type": "object",
       "required": [
@@ -3787,39 +4062,380 @@
         }
       }
     },
-    "BrowserViewConnection": {
+    "BrowserViewClipboard": {
       "type": "object",
       "required": [
-        "url"
+        "type",
+        "text"
       ],
       "properties": {
-        "url": {
+        "type": {
+          "type": "string",
+          "const": "clipboard"
+        },
+        "text": {
           "type": "string"
         }
       }
     },
-    "BrowserViewControl": {
+    "BrowserViewConnection": {
       "type": "object",
       "required": [
-        "action",
-        "tabId"
+        "url",
+        "protoMin",
+        "protoMax"
       ],
       "properties": {
-        "action": {
-          "type": "string",
-          "const": "select"
+        "url": {
+          "type": "string"
         },
-        "tabId": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "protoMin": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "protoMax": {
+          "type": "integer",
+          "minimum": 1
         }
       }
+    },
+    "BrowserViewControl": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "tabId"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "select"
+            },
+            "tabId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "tabId"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "takeover"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "tabId",
+            "since",
+            "by"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "copy"
+            },
+            "tabId": {
+              "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "tabId",
+            "since",
+            "by",
+            "text"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "insert"
+            },
+            "tabId": {
+              "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "text": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "tabId",
+            "since",
+            "by",
+            "kind",
+            "x",
+            "y",
+            "button"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "pointer"
+            },
+            "tabId": {
+              "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "move"
+                },
+                {
+                  "type": "string",
+                  "const": "down"
+                },
+                {
+                  "type": "string",
+                  "const": "up"
+                }
+              ]
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "button": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "left"
+                },
+                {
+                  "type": "string",
+                  "const": "right"
+                }
+              ]
+            },
+            "clickCount": {
+              "type": "number"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "tabId",
+            "since",
+            "by",
+            "x",
+            "y",
+            "deltaX",
+            "deltaY"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "wheel"
+            },
+            "tabId": {
+              "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "deltaX": {
+              "type": "number"
+            },
+            "deltaY": {
+              "type": "number"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "tabId",
+            "since",
+            "by",
+            "key"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "key"
+            },
+            "tabId": {
+              "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "key": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "tabId",
+            "since",
+            "by"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "continue"
+            },
+            "tabId": {
+              "type": "string"
+            },
+            "since": {
+              "type": "string"
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "agent"
+                },
+                {
+                  "type": "string",
+                  "const": "operator"
+                }
+              ]
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        }
+      ]
     },
     "BrowserViewMessage": {
       "anyOf": [
@@ -3831,7 +4447,8 @@
             "tabs",
             "current",
             "watching",
-            "following"
+            "following",
+            "handoff"
           ],
           "properties": {
             "type": {
@@ -3881,6 +4498,16 @@
             },
             "following": {
               "type": "boolean"
+            },
+            "handoff": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BrowserHandoff"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         },
@@ -3922,6 +4549,34 @@
               "type": "string"
             }
           }
+        },
+        {
+          "$ref": "#/$defs/BrowserViewClipboard"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "seq",
+            "accepted"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "input"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "accepted": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
         }
       ]
     },
@@ -3932,7 +4587,8 @@
         "tabs",
         "current",
         "watching",
-        "following"
+        "following",
+        "handoff"
       ],
       "properties": {
         "running": {
@@ -3978,6 +4634,16 @@
         },
         "following": {
           "type": "boolean"
+        },
+        "handoff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BrowserHandoff"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -3997,6 +4663,32 @@
         },
         "url": {
           "type": "string"
+        },
+        "quarantined": {
+          "type": "boolean"
+        },
+        "inputOutcome": {
+          "type": "object",
+          "required": [
+            "cancelled",
+            "dropped",
+            "uncertain",
+            "releaseUnconfirmed"
+          ],
+          "properties": {
+            "cancelled": {
+              "type": "number"
+            },
+            "dropped": {
+              "type": "number"
+            },
+            "uncertain": {
+              "type": "boolean"
+            },
+            "releaseUnconfirmed": {
+              "type": "boolean"
+            }
+          }
         }
       }
     },
@@ -4039,10 +4731,6 @@
             {
               "type": "string",
               "const": "timeout"
-            },
-            {
-              "type": "string",
-              "const": "limit"
             }
           ]
         },
@@ -4381,6 +5069,45 @@
           "const": "overflow"
         }
       ]
+    },
+    "ContextUsagePart": {
+      "type": "object",
+      "required": [
+        "id",
+        "tokens"
+      ],
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "system"
+            },
+            {
+              "type": "string",
+              "const": "tools"
+            },
+            {
+              "type": "string",
+              "const": "conversation"
+            },
+            {
+              "type": "string",
+              "const": "summary"
+            },
+            {
+              "type": "string",
+              "const": "memory"
+            }
+          ]
+        },
+        "tokens": {
+          "type": "number"
+        },
+        "count": {
+          "type": "number"
+        }
+      }
     },
     "DatadogConnection": {
       "type": "object",
@@ -4760,6 +5487,41 @@
       ],
       "properties": {
         "error": {
+          "type": "string"
+        }
+      }
+    },
+    "DictationProvider": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "openai-compatible"
+        },
+        {
+          "type": "string",
+          "const": "whisper-cpp"
+        }
+      ]
+    },
+    "DictationSettings": {
+      "type": "object",
+      "required": [
+        "provider",
+        "model",
+        "language",
+        "command"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "command": {
           "type": "string"
         }
       }
@@ -5171,6 +5933,265 @@
         }
       }
     },
+    "ExtensionEnginesInfo": {
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "string"
+        },
+        "max": {
+          "type": "string"
+        }
+      }
+    },
+    "ExtensionPage": {
+      "type": "object",
+      "required": [
+        "title",
+        "entry"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "package"
+            },
+            {
+              "type": "string",
+              "const": "github"
+            },
+            {
+              "type": "string",
+              "const": "pull-request"
+            }
+          ]
+        }
+      }
+    },
+    "ExtensionPanel": {
+      "type": "object",
+      "required": [
+        "title",
+        "entry"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "package"
+            },
+            {
+              "type": "string",
+              "const": "github"
+            },
+            {
+              "type": "string",
+              "const": "pull-request"
+            }
+          ]
+        }
+      }
+    },
+    "ExtensionPromptInfo": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "ExtensionRouteInfo": {
+      "type": "object",
+      "required": [
+        "method",
+        "path",
+        "description"
+      ],
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "stream": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ExtensionsResponse": {
+      "type": "object",
+      "required": [
+        "extensions"
+      ],
+      "properties": {
+        "extensions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionStatus"
+          }
+        },
+        "storeError": {
+          "type": "string"
+        }
+      }
+    },
+    "ExtensionStatus": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "description",
+        "enabled",
+        "state",
+        "mode",
+        "restarts",
+        "routes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "loaded"
+            },
+            {
+              "type": "string",
+              "const": "disabled"
+            },
+            {
+              "type": "string",
+              "const": "failed"
+            },
+            {
+              "type": "string",
+              "const": "missing"
+            }
+          ]
+        },
+        "error": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "engines": {
+          "$ref": "#/$defs/ExtensionEnginesInfo"
+        },
+        "reloadedAt": {
+          "type": "number"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "in-process"
+            },
+            {
+              "type": "string",
+              "const": "process"
+            }
+          ]
+        },
+        "restarts": {
+          "type": "number"
+        },
+        "panel": {
+          "$ref": "#/$defs/ExtensionPanel"
+        },
+        "page": {
+          "$ref": "#/$defs/ExtensionPage"
+        },
+        "prompt": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionPromptInfo"
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionToolInfo"
+          }
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionRouteInfo"
+          }
+        }
+      }
+    },
+    "ExtensionToggleRequest": {
+      "type": "object",
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ExtensionToolInfo": {
+      "type": "object",
+      "required": [
+        "name",
+        "runtimeName",
+        "description"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "runtimeName": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
     "FileCreateRequest": {
       "type": "object",
       "required": [
@@ -5556,6 +6577,7 @@
         "transport",
         "uptimeSeconds",
         "access",
+        "name",
         "sessions"
       ],
       "properties": {
@@ -5573,6 +6595,9 @@
         "access": {
           "type": "string",
           "const": "Full Access"
+        },
+        "name": {
+          "type": "string"
         },
         "sessions": {
           "type": "object",
@@ -6103,6 +7128,20 @@
         "spruce",
         "vale"
       ]
+    },
+    "HeartbeatRun": {
+      "type": "object",
+      "required": [
+        "notified"
+      ],
+      "properties": {
+        "notified": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "HostMetrics": {
       "type": "object",
@@ -6642,6 +7681,64 @@
         }
       ]
     },
+    "LiveSessionRequest": {
+      "type": "object",
+      "required": [
+        "sdp"
+      ],
+      "properties": {
+        "sdp": {
+          "type": "string"
+        }
+      }
+    },
+    "LiveSessionStarted": {
+      "type": "object",
+      "required": [
+        "sessionId",
+        "callId",
+        "answer",
+        "model",
+        "voice",
+        "account",
+        "instructionsBytes",
+        "contextBytes"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "callId": {
+          "type": "string"
+        },
+        "answer": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "voice": {
+          "$ref": "#/$defs/GptLiveVoice"
+        },
+        "account": {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "instructionsBytes": {
+          "type": "number"
+        },
+        "contextBytes": {
+          "type": "number"
+        }
+      }
+    },
     "LocalPathError": {
       "type": "object",
       "required": [
@@ -6691,6 +7788,134 @@
         }
       }
     },
+    "LocalProvider": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "models",
+        "inPi",
+        "hasEndpoint",
+        "configured",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "models": {
+          "type": "number"
+        },
+        "inPi": {
+          "type": "boolean"
+        },
+        "hasEndpoint": {
+          "type": "boolean"
+        },
+        "configured": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/$defs/LocalProviderStatus"
+        },
+        "message": {
+          "type": "string"
+        },
+        "checkedAt": {
+          "type": "number"
+        },
+        "startCommand": {
+          "type": "string"
+        },
+        "healthUrl": {
+          "type": "string"
+        },
+        "readyTimeoutMs": {
+          "type": "number"
+        }
+      }
+    },
+    "LocalProviderError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "LocalProviderOk": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    },
+    "LocalProviderRequest": {
+      "type": "object",
+      "required": [
+        "startCommand"
+      ],
+      "properties": {
+        "startCommand": {
+          "type": "string"
+        },
+        "healthUrl": {
+          "type": "string"
+        },
+        "readyTimeoutMs": {
+          "type": "number"
+        }
+      }
+    },
+    "LocalProviderSnapshot": {
+      "type": "object",
+      "required": [
+        "providers"
+      ],
+      "properties": {
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalProvider"
+          }
+        }
+      }
+    },
+    "LocalProviderStatus": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "online"
+        },
+        {
+          "type": "string",
+          "const": "offline"
+        },
+        {
+          "type": "string",
+          "const": "starting"
+        },
+        {
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
     "MemorySource": {
       "type": "object",
       "required": [
@@ -6728,6 +7953,200 @@
         },
         "modifiedAt": {
           "type": "string"
+        }
+      }
+    },
+    "ModelMetric": {
+      "type": "object",
+      "required": [
+        "at",
+        "provider",
+        "model",
+        "status"
+      ],
+      "properties": {
+        "at": {
+          "type": "number"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "inputTokens": {
+          "type": "number"
+        },
+        "outputTokens": {
+          "type": "number"
+        },
+        "cacheReadTokens": {
+          "type": "number"
+        },
+        "cacheWriteTokens": {
+          "type": "number"
+        },
+        "ttftMs": {
+          "type": "number"
+        },
+        "durationMs": {
+          "type": "number"
+        },
+        "generationMs": {
+          "type": "number"
+        },
+        "tokensPerSecond": {
+          "type": "number"
+        },
+        "promptTokensPerSecond": {
+          "type": "number"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "ok"
+            },
+            {
+              "type": "string",
+              "const": "error"
+            }
+          ]
+        }
+      }
+    },
+    "ModelMetricAverage": {
+      "type": "object",
+      "properties": {
+        "tokensPerSecond": {
+          "type": "number"
+        },
+        "ttftMs": {
+          "type": "number"
+        },
+        "promptTokensPerSecond": {
+          "type": "number"
+        },
+        "cacheHitRate": {
+          "type": "number"
+        }
+      }
+    },
+    "ModelMetricError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "ModelMetricSession": {
+      "type": "object",
+      "properties": {
+        "metric": {
+          "$ref": "#/$defs/ModelMetric"
+        }
+      }
+    },
+    "ModelMetricSummary": {
+      "type": "object",
+      "required": [
+        "provider",
+        "since",
+        "requests",
+        "average",
+        "p50",
+        "p95",
+        "samples"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "since": {
+          "type": "number"
+        },
+        "requests": {
+          "type": "number"
+        },
+        "last": {
+          "$ref": "#/$defs/ModelMetric"
+        },
+        "average": {
+          "$ref": "#/$defs/ModelMetricAverage"
+        },
+        "p50": {
+          "$ref": "#/$defs/ModelMetricAverage"
+        },
+        "p95": {
+          "$ref": "#/$defs/ModelMetricAverage"
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelMetric"
+          }
+        }
+      }
+    },
+    "NotificationTestError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "NotificationTestResponse": {
+      "type": "object",
+      "required": [
+        "sent"
+      ],
+      "properties": {
+        "sent": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    },
+    "NtfyLink": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "web"
+        },
+        {
+          "type": "string",
+          "const": "phone"
+        },
+        {
+          "type": "string",
+          "const": "desktop"
+        }
+      ]
+    },
+    "NtfySettings": {
+      "type": "object",
+      "required": [
+        "server",
+        "topic",
+        "link"
+      ],
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        },
+        "link": {
+          "$ref": "#/$defs/NtfyLink"
         }
       }
     },
@@ -6821,6 +8240,20 @@
             "eventCount": {
               "type": "number"
             }
+          }
+        }
+      }
+    },
+    "PiCommands": {
+      "type": "object",
+      "required": [
+        "commands"
+      ],
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuntimeCommand"
           }
         }
       }
@@ -7218,6 +8651,22 @@
         }
       }
     },
+    "PluginError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "PluginPayload": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    },
     "PowerError": {
       "type": "object",
       "required": [
@@ -7427,6 +8876,15 @@
         "code": {
           "type": "string"
         },
+        "flow": {
+          "$ref": "#/$defs/ProviderLoginFlow"
+        },
+        "reason": {
+          "$ref": "#/$defs/ProviderLoginFailure"
+        },
+        "expiresAt": {
+          "type": "number"
+        },
         "prompt": {
           "type": "object",
           "required": [
@@ -7483,6 +8941,50 @@
         }
       }
     },
+    "ProviderLoginFailure": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "cancelled"
+        },
+        {
+          "type": "string",
+          "const": "expired"
+        },
+        {
+          "type": "string",
+          "const": "stale_link"
+        },
+        {
+          "type": "string",
+          "const": "port_in_use"
+        },
+        {
+          "type": "string",
+          "const": "network"
+        },
+        {
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "ProviderLoginFlow": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "browser"
+        },
+        {
+          "type": "string",
+          "const": "device_code"
+        },
+        {
+          "type": "string",
+          "const": "copy_code"
+        }
+      ]
+    },
     "ProviderLoginRequest": {
       "type": "object",
       "required": [
@@ -7506,6 +9008,9 @@
         },
         "accountId": {
           "type": "string"
+        },
+        "flow": {
+          "$ref": "#/$defs/ProviderLoginFlow"
         }
       }
     },
@@ -7771,6 +9276,92 @@
         }
       }
     },
+    "ProviderTest": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "ok",
+            "latencyMs"
+          ],
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "const": true
+            },
+            "latencyMs": {
+              "type": "number"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "ok",
+            "reason",
+            "message"
+          ],
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "const": false
+            },
+            "reason": {
+              "$ref": "#/$defs/ProviderTestFailure"
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "ProviderTestFailure": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "auth"
+        },
+        {
+          "type": "string",
+          "const": "rate_limit"
+        },
+        {
+          "type": "string",
+          "const": "billing"
+        },
+        {
+          "type": "string",
+          "const": "timeout"
+        },
+        {
+          "type": "string",
+          "const": "format"
+        },
+        {
+          "type": "string",
+          "const": "unavailable"
+        },
+        {
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "ProviderTestRequest": {
+      "type": "object",
+      "required": [
+        "model"
+      ],
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "accountId": {
+          "type": "string"
+        }
+      }
+    },
     "PullRequestState": {
       "anyOf": [
         {
@@ -7790,6 +9381,148 @@
           "const": "closed"
         }
       ]
+    },
+    "PushError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "PushSettings": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "subject"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "subject": {
+          "type": "string"
+        }
+      }
+    },
+    "PushStatusResponse": {
+      "type": "object",
+      "required": [
+        "publicKey",
+        "devices"
+      ],
+      "properties": {
+        "publicKey": {
+          "type": "string"
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "createdAt"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "device": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "PushSubscribeRequest": {
+      "type": "object",
+      "required": [
+        "endpoint",
+        "keys"
+      ],
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        },
+        "keys": {
+          "type": "object",
+          "required": [
+            "p256dh",
+            "auth"
+          ],
+          "properties": {
+            "p256dh": {
+              "type": "string"
+            },
+            "auth": {
+              "type": "string"
+            }
+          }
+        },
+        "device": {
+          "type": "string"
+        }
+      }
+    },
+    "PushSubscribeResponse": {
+      "type": "object",
+      "required": [
+        "subscribed",
+        "id"
+      ],
+      "properties": {
+        "subscribed": {
+          "type": "boolean",
+          "const": true
+        },
+        "id": {
+          "type": "string"
+        }
+      }
+    },
+    "PushTestResponse": {
+      "type": "object",
+      "required": [
+        "sent",
+        "devices"
+      ],
+      "properties": {
+        "sent": {
+          "type": "number"
+        },
+        "devices": {
+          "type": "number"
+        }
+      }
+    },
+    "PushUnsubscribeRequest": {
+      "type": "object",
+      "required": [
+        "endpoint"
+      ],
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        }
+      }
+    },
+    "PushUnsubscribeResponse": {
+      "type": "object",
+      "required": [
+        "removed"
+      ],
+      "properties": {
+        "removed": {
+          "type": "boolean"
+        }
+      }
     },
     "QuestionnaireAnswer": {
       "type": "object",
@@ -7816,6 +9549,22 @@
         }
       }
     },
+    "QuestionnaireInput": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "options"
+        },
+        {
+          "type": "string",
+          "const": "slider"
+        },
+        {
+          "type": "string",
+          "const": "text"
+        }
+      ]
+    },
     "QuestionnaireOption": {
       "type": "object",
       "required": [
@@ -7831,6 +9580,9 @@
         },
         "preview": {
           "type": "string"
+        },
+        "previewHtml": {
+          "type": "string"
         }
       }
     },
@@ -7840,7 +9592,8 @@
         "header",
         "question",
         "multiSelect",
-        "options"
+        "options",
+        "input"
       ],
       "properties": {
         "header": {
@@ -7857,6 +9610,24 @@
           "items": {
             "$ref": "#/$defs/QuestionnaireOption"
           }
+        },
+        "input": {
+          "$ref": "#/$defs/QuestionnaireInput"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "placeholder": {
+          "type": "string"
         }
       }
     },
@@ -8313,6 +10084,181 @@
         },
         "sessionCost": {
           "$ref": "#/$defs/SessionCostReport"
+        },
+        "breakdown": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContextUsagePart"
+          }
+        },
+        "sessionTotal": {
+          "$ref": "#/$defs/SessionSpend"
+        }
+      }
+    },
+    "ScreenBackend": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "screencapture"
+        },
+        {
+          "type": "string",
+          "const": "grim"
+        },
+        {
+          "type": "string",
+          "const": "x11grab"
+        },
+        {
+          "type": "string",
+          "const": "gdigrab"
+        }
+      ]
+    },
+    "ScreenControl": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "start"
+            },
+            {
+              "type": "string",
+              "const": "stop"
+            }
+          ]
+        }
+      }
+    },
+    "ScreenDisplay": {
+      "type": "object",
+      "required": [
+        "width",
+        "height"
+      ],
+      "properties": {
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      }
+    },
+    "ScreenError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "ScreenPermission": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "granted"
+        },
+        {
+          "type": "string",
+          "const": "denied"
+        },
+        {
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "ScreenStatus": {
+      "type": "object",
+      "required": [
+        "available",
+        "permission",
+        "maxWidth",
+        "intervalMs"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "backend": {
+          "$ref": "#/$defs/ScreenBackend"
+        },
+        "permission": {
+          "$ref": "#/$defs/ScreenPermission"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "display": {
+          "$ref": "#/$defs/ScreenDisplay"
+        },
+        "maxWidth": {
+          "type": "number"
+        },
+        "intervalMs": {
+          "type": "number"
+        }
+      }
+    },
+    "ScreenViewConnection": {
+      "type": "object",
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "ScreenViewState": {
+      "type": "object",
+      "required": [
+        "type",
+        "capturing",
+        "permission",
+        "maxWidth",
+        "intervalMs",
+        "viewers"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "state"
+        },
+        "capturing": {
+          "type": "boolean"
+        },
+        "backend": {
+          "$ref": "#/$defs/ScreenBackend"
+        },
+        "permission": {
+          "$ref": "#/$defs/ScreenPermission"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "display": {
+          "$ref": "#/$defs/ScreenDisplay"
+        },
+        "maxWidth": {
+          "type": "number"
+        },
+        "intervalMs": {
+          "type": "number"
+        },
+        "viewers": {
+          "type": "number"
         }
       }
     },
@@ -8327,6 +10273,17 @@
           "items": {
             "$ref": "#/$defs/ActivitySession"
           }
+        }
+      }
+    },
+    "SessionAutonomousResponse": {
+      "type": "object",
+      "required": [
+        "autonomous"
+      ],
+      "properties": {
+        "autonomous": {
+          "type": "boolean"
         }
       }
     },
@@ -8673,6 +10630,22 @@
         {
           "type": "object",
           "required": [
+            "type",
+            "metric"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "model_metric"
+            },
+            "metric": {
+              "$ref": "#/$defs/ModelMetric"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
             "type"
           ],
           "properties": {
@@ -8741,6 +10714,96 @@
         },
         "continuations": {
           "type": "number"
+        },
+        "metric": {
+          "$ref": "#/$defs/SessionGoalMetric"
+        },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionGoalAttempt"
+          },
+          "maxItems": 50
+        }
+      }
+    },
+    "SessionGoalAttempt": {
+      "type": "object",
+      "required": [
+        "n",
+        "hypothesis",
+        "decision",
+        "at"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer"
+        },
+        "hypothesis": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "baseline"
+            },
+            {
+              "type": "string",
+              "const": "kept"
+            },
+            {
+              "type": "string",
+              "const": "reverted"
+            },
+            {
+              "type": "string",
+              "const": "discarded"
+            },
+            {
+              "type": "string",
+              "const": "running"
+            }
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        }
+      }
+    },
+    "SessionGoalMetric": {
+      "type": "object",
+      "required": [
+        "label",
+        "direction"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "lower"
+            },
+            {
+              "type": "string",
+              "const": "higher"
+            }
+          ]
         }
       }
     },
@@ -8844,6 +10907,42 @@
           "items": {
             "$ref": "#/$defs/SessionView"
           }
+        }
+      }
+    },
+    "SessionGroupCreateRequest": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        },
+        "workspaceMode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "branch"
+            },
+            {
+              "type": "string",
+              "const": "worktree"
+            },
+            {
+              "type": "string",
+              "const": ""
+            }
+          ]
+        },
+        "baseRef": {
+          "type": "string"
         }
       }
     },
@@ -9303,6 +11402,9 @@
         "fast": {
           "type": "boolean"
         },
+        "autonomous": {
+          "type": "boolean"
+        },
         "queue": {
           "$ref": "#/$defs/RuntimeQueue"
         },
@@ -9332,6 +11434,36 @@
         },
         "compaction": {
           "$ref": "#/$defs/RuntimeCompaction"
+        }
+      }
+    },
+    "SessionSpend": {
+      "type": "object",
+      "required": [
+        "tokens",
+        "usd",
+        "reported",
+        "asOf"
+      ],
+      "properties": {
+        "tokens": {
+          "type": "number"
+        },
+        "usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reported": {
+          "type": "boolean"
+        },
+        "asOf": {
+          "type": "number"
         }
       }
     },
@@ -9657,6 +11789,30 @@
           "properties": {
             "event": {
               "type": "string",
+              "const": "autonomous"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "autonomous"
+              ],
+              "properties": {
+                "autonomous": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "event",
+            "data"
+          ],
+          "properties": {
+            "event": {
+              "type": "string",
               "const": "heartbeat"
             },
             "data": {
@@ -9712,6 +11868,9 @@
           "type": "string"
         },
         "fast": {
+          "type": "boolean"
+        },
+        "autonomous": {
           "type": "boolean"
         },
         "queue": {
@@ -9952,6 +12111,59 @@
           "type": "boolean",
           "const": true
         },
+        "question": {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "title"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "select"
+                },
+                {
+                  "type": "string",
+                  "const": "confirm"
+                },
+                {
+                  "type": "string",
+                  "const": "input"
+                },
+                {
+                  "type": "string",
+                  "const": "editor"
+                },
+                {
+                  "type": "string",
+                  "const": "secret"
+                },
+                {
+                  "type": "string",
+                  "const": "questionnaire"
+                }
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "failure": {
+          "type": "string"
+        },
         "background": {
           "type": "boolean",
           "const": true
@@ -10002,6 +12214,25 @@
             }
           }
         },
+        "createdBy": {
+          "type": "object",
+          "required": [
+            "id",
+            "handle",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
         "stage": {
           "$ref": "#/$defs/SessionStage"
         },
@@ -10022,216 +12253,33 @@
     "Settings": {
       "type": "object",
       "required": [
-        "theme",
-        "themeMode",
-        "accent",
-        "fontUi",
-        "fontChat",
-        "fontTerminal",
-        "textScale",
         "chat",
         "profileName",
         "profileHandle",
+        "name",
         "branchPrefix",
         "browser",
         "codemode",
         "questions",
+        "screen",
         "vscode",
         "power",
         "notifications",
         "models",
         "calls",
+        "dictation",
         "disabledSkills",
         "disabledPlugins",
         "labs"
       ],
       "properties": {
-        "theme": {
-          "type": "string"
-        },
-        "themeMode": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "system"
-            },
-            {
-              "type": "string",
-              "const": "light"
-            },
-            {
-              "type": "string",
-              "const": "dark"
-            }
-          ]
-        },
-        "accent": {
-          "type": "string"
-        },
-        "fontUi": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "instrument-sans"
-            },
-            {
-              "type": "string",
-              "const": "geist"
-            },
-            {
-              "type": "string",
-              "const": "dm-sans"
-            },
-            {
-              "type": "string",
-              "const": "ibm-plex-sans"
-            },
-            {
-              "type": "string",
-              "const": "space-grotesk"
-            },
-            {
-              "type": "string",
-              "const": "atkinson-hyperlegible"
-            },
-            {
-              "type": "string",
-              "const": "fraunces"
-            },
-            {
-              "type": "string",
-              "const": "lora"
-            },
-            {
-              "type": "string",
-              "const": "jetbrains-mono"
-            },
-            {
-              "type": "string",
-              "const": "system"
-            }
-          ]
-        },
-        "fontChat": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "instrument-sans"
-            },
-            {
-              "type": "string",
-              "const": "geist"
-            },
-            {
-              "type": "string",
-              "const": "dm-sans"
-            },
-            {
-              "type": "string",
-              "const": "ibm-plex-sans"
-            },
-            {
-              "type": "string",
-              "const": "space-grotesk"
-            },
-            {
-              "type": "string",
-              "const": "atkinson-hyperlegible"
-            },
-            {
-              "type": "string",
-              "const": "fraunces"
-            },
-            {
-              "type": "string",
-              "const": "lora"
-            },
-            {
-              "type": "string",
-              "const": "jetbrains-mono"
-            },
-            {
-              "type": "string",
-              "const": "system"
-            }
-          ]
-        },
-        "fontTerminal": {
-          "type": "string"
-        },
-        "textScale": {
-          "anyOf": [
-            {
-              "type": "number",
-              "const": 90
-            },
-            {
-              "type": "number",
-              "const": 100
-            },
-            {
-              "type": "number",
-              "const": 110
-            },
-            {
-              "type": "number",
-              "const": 125
-            },
-            {
-              "type": "number",
-              "const": 140
-            }
-          ]
-        },
         "chat": {
           "type": "object",
           "required": [
-            "messageWidth",
-            "collapseTaskProgress",
-            "sendShortcut",
-            "githubEmbeds",
-            "datadogEmbeds",
             "toolMarks",
             "toolIcons"
           ],
           "properties": {
-            "messageWidth": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "const": "compact"
-                },
-                {
-                  "type": "string",
-                  "const": "comfortable"
-                },
-                {
-                  "type": "string",
-                  "const": "wide"
-                }
-              ]
-            },
-            "collapseTaskProgress": {
-              "type": "boolean"
-            },
-            "sendShortcut": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "const": "enter"
-                },
-                {
-                  "type": "string",
-                  "const": "modifierEnter"
-                }
-              ]
-            },
-            "githubEmbeds": {
-              "type": "boolean"
-            },
-            "datadogEmbeds": {
-              "type": "boolean"
-            },
             "toolMarks": {
               "type": "object",
               "patternProperties": {
@@ -10254,6 +12302,9 @@
           "type": "string"
         },
         "profileHandle": {
+          "type": "string"
+        },
+        "name": {
           "type": "string"
         },
         "branchPrefix": {
@@ -10284,6 +12335,17 @@
             }
           }
         },
+        "screen": {
+          "type": "object",
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
         "vscode": {
           "$ref": "#/$defs/VscodeSettings"
         },
@@ -10304,7 +12366,9 @@
             "tool",
             "runFinished",
             "runFailed",
-            "needsInput"
+            "needsInput",
+            "ntfy",
+            "push"
           ],
           "properties": {
             "tool": {
@@ -10318,6 +12382,12 @@
             },
             "needsInput": {
               "type": "boolean"
+            },
+            "ntfy": {
+              "$ref": "#/$defs/NtfySettings"
+            },
+            "push": {
+              "$ref": "#/$defs/PushSettings"
             }
           }
         },
@@ -10328,6 +12398,7 @@
             "fallback",
             "utility",
             "thinking",
+            "retryAttempts",
             "routes"
           ],
           "properties": {
@@ -10335,7 +12406,8 @@
               "type": "string"
             },
             "fallback": {
-              "type": "string"
+              "type": "string",
+              "description": "Derived from the primary: the fallback model is always whatever models.primary is. Kept for compatibility."
             },
             "utility": {
               "type": "string"
@@ -10379,6 +12451,9 @@
                   ]
                 }
               ]
+            },
+            "retryAttempts": {
+              "type": "number"
             },
             "routes": {
               "type": "array",
@@ -10484,6 +12559,9 @@
             }
           }
         },
+        "dictation": {
+          "$ref": "#/$defs/DictationSettings"
+        },
         "disabledSkills": {
           "type": "array",
           "items": {
@@ -10537,17 +12615,13 @@
           "type": "object",
           "required": [
             "denseObservability",
-            "detailedDebug",
-            "dashboard"
+            "detailedDebug"
           ],
           "properties": {
             "denseObservability": {
               "type": "boolean"
             },
             "detailedDebug": {
-              "type": "boolean"
-            },
-            "dashboard": {
               "type": "boolean"
             }
           }
@@ -10581,6 +12655,17 @@
           "type": "string"
         },
         "model": {
+          "type": "string"
+        }
+      }
+    },
+    "StaffChiefInput": {
+      "type": "object",
+      "required": [
+        "group"
+      ],
+      "properties": {
+        "group": {
           "type": "string"
         }
       }
@@ -11571,6 +13656,102 @@
         }
       ]
     },
+    "TranscriptionError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "TranscriptionRequest": {
+      "type": "object",
+      "required": [
+        "audio"
+      ],
+      "properties": {
+        "audio": {
+          "type": "object",
+          "required": [
+            "mimeType",
+            "data"
+          ],
+          "properties": {
+            "mimeType": {
+              "type": "string"
+            },
+            "data": {
+              "type": "string"
+            }
+          }
+        },
+        "language": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      }
+    },
+    "TranscriptionResult": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "durationMs": {
+          "type": "number"
+        }
+      }
+    },
+    "TranscriptionStatus": {
+      "type": "object",
+      "required": [
+        "available",
+        "reason",
+        "maxBytes",
+        "languages"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "provider": {
+          "$ref": "#/$defs/DictationProvider"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxBytes": {
+          "type": "number"
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "TranscriptMetrics": {
       "type": "object",
       "properties": {
@@ -11596,6 +13777,12 @@
           "type": "number"
         },
         "costUsd": {
+          "type": "number"
+        },
+        "ttftMs": {
+          "type": "number"
+        },
+        "tokensPerSecond": {
           "type": "number"
         }
       }
@@ -11905,11 +14092,15 @@
     "UpdateSnapshot": {
       "type": "object",
       "required": [
+        "name",
         "currentVersion",
         "check",
         "job"
       ],
       "properties": {
+        "name": {
+          "type": "string"
+        },
         "currentVersion": {
           "anyOf": [
             {
@@ -13926,7 +16117,7 @@
       }
     }
   },
-  "x-hui-api-version": "0.1.5",
+  "x-hui-api-version": "0.2.2",
   "x-hui-areas": {
     "api-schema": [
       "ApiSchemaDocument",
@@ -14001,6 +16192,10 @@
     ],
     "settings": [
       "BrowserSettings",
+      "DictationSettings",
+      "NtfyLink",
+      "NtfySettings",
+      "PushSettings",
       "Settings",
       "SettingsError",
       "SettingsRequest",
@@ -14008,6 +16203,7 @@
       "VscodeSettings"
     ],
     "pi": [
+      "PiCommands",
       "PiConfiguredResource",
       "PiError",
       "PiInstallRequest",
@@ -14026,6 +16222,8 @@
       "ProviderAnswerRequest",
       "ProviderError",
       "ProviderLogin",
+      "ProviderLoginFailure",
+      "ProviderLoginFlow",
       "ProviderLoginRequest",
       "ProviderModel",
       "ProviderModelsRequest",
@@ -14033,7 +16231,25 @@
       "ProviderOrderRequest",
       "ProviderQuota",
       "ProviderSnapshot",
-      "ProviderSummary"
+      "ProviderSummary",
+      "ProviderTest",
+      "ProviderTestFailure",
+      "ProviderTestRequest"
+    ],
+    "local-providers": [
+      "LocalProvider",
+      "LocalProviderError",
+      "LocalProviderOk",
+      "LocalProviderRequest",
+      "LocalProviderSnapshot",
+      "LocalProviderStatus"
+    ],
+    "model-metrics": [
+      "ModelMetric",
+      "ModelMetricAverage",
+      "ModelMetricError",
+      "ModelMetricSession",
+      "ModelMetricSummary"
     ],
     "tools": [
       "RuntimeInspection",
@@ -14048,16 +16264,21 @@
       "ProgressCard",
       "ProgressStep",
       "QuestionnaireAnswer",
+      "QuestionnaireInput",
       "QuestionnaireOption",
       "QuestionnaireQuestion",
       "QuestionnaireResult",
+      "SessionAutonomousResponse",
       "SessionConnectResponse",
       "SessionError",
       "SessionFastResponse",
       "SessionGoal",
+      "SessionGoalAttempt",
+      "SessionGoalMetric",
       "SessionGoalRequest",
       "SessionGoalStatus",
       "SessionGroup",
+      "SessionGroupCreateRequest",
       "SessionJiraIssue",
       "SessionList",
       "SessionListLayoutGroup",
@@ -14082,6 +16303,7 @@
     ],
     "session-events": [
       "CompactionReason",
+      "ContextUsagePart",
       "QueuedMessage",
       "RuntimeCommand",
       "RuntimeCompaction",
@@ -14100,6 +16322,7 @@
       "SessionOpenResponse",
       "SessionQuestion",
       "SessionSnapshot",
+      "SessionSpend",
       "SessionStreamFrame",
       "SessionStreamSnapshot",
       "SessionThinkingRequest",
@@ -14122,7 +16345,8 @@
       "AutomationSchedule",
       "AutomationSnapshot",
       "AutomationTask",
-      "AutomationTaskInput"
+      "AutomationTaskInput",
+      "AutomationTaskKind"
     ],
     "updates": [
       "ReleaseInfo",
@@ -14192,13 +16416,23 @@
     ],
     "browser": [
       "BrowserControl",
+      "BrowserCookieImport",
+      "BrowserCookieImportReport",
       "BrowserError",
       "BrowserExecutableView",
+      "BrowserFrameAck",
+      "BrowserHandoff",
       "BrowserPreview",
+      "BrowserSecretInput",
+      "BrowserSecretRemoval",
+      "BrowserSecretView",
+      "BrowserSecrets",
       "BrowserState",
       "BrowserStatus",
+      "BrowserStreamControl",
       "BrowserTabView",
       "BrowserViewAction",
+      "BrowserViewClipboard",
       "BrowserViewConnection",
       "BrowserViewControl",
       "BrowserViewMessage",
@@ -14233,6 +16467,8 @@
       "BotMemoryZoom",
       "BotMessageRequest",
       "BotMessageResult",
+      "BotOwnSkill",
+      "BotOwnSkillRequest",
       "BotPatch",
       "BotQuestion",
       "BotReply",
@@ -14259,6 +16495,8 @@
       "BotTriggerCreated",
       "BotTriggerDeleted",
       "BotTriggerFilter",
+      "BotTriggerHook",
+      "BotTriggerHookWorker",
       "BotTriggerInput",
       "BotTriggerPatch",
       "BotTriggerResponse",
@@ -14376,6 +16614,10 @@
       "CallTaskResult",
       "CallsStatus"
     ],
+    "sessions-live": [
+      "LiveSessionRequest",
+      "LiveSessionStarted"
+    ],
     "diagnostics": [
       "DiagnosticArea",
       "DiagnosticEvent",
@@ -14415,6 +16657,53 @@
       "ThemeImportResponse",
       "ThemeRef",
       "ThemesResponse"
+    ],
+    "staff": [
+      "StaffChiefInput"
+    ],
+    "heartbeat": [
+      "HeartbeatRun"
+    ],
+    "extensions": [
+      "ExtensionEnginesInfo",
+      "ExtensionPage",
+      "ExtensionPanel",
+      "ExtensionPromptInfo",
+      "ExtensionRouteInfo",
+      "ExtensionStatus",
+      "ExtensionToggleRequest",
+      "ExtensionToolInfo",
+      "ExtensionsResponse",
+      "PluginError",
+      "PluginPayload"
+    ],
+    "notifications": [
+      "NotificationTestError",
+      "NotificationTestResponse",
+      "PushError",
+      "PushStatusResponse",
+      "PushSubscribeRequest",
+      "PushSubscribeResponse",
+      "PushTestResponse",
+      "PushUnsubscribeRequest",
+      "PushUnsubscribeResponse"
+    ],
+    "transcriptions": [
+      "DictationProvider",
+      "TranscriptionError",
+      "TranscriptionRequest",
+      "TranscriptionResult",
+      "TranscriptionStatus"
+    ],
+    "screen": [
+      "ScreenBackend",
+      "ScreenControl",
+      "ScreenDisplay",
+      "ScreenError",
+      "ScreenPermission",
+      "ScreenStatus",
+      "ScreenViewConnection",
+      "ScreenViewState"
     ]
   },
   "x-hui-routes": [
@@ -14747,6 +17036,23 @@
     },
     {
       "method": "GET",
+      "path": "/__hui/bots/:id/skills/:name",
+      "response": {
+        "$ref": "#/$defs/BotOwnSkill"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/__hui/bots/:id/skills/:name",
+      "request": {
+        "$ref": "#/$defs/BotOwnSkillRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/BotOwnSkill"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/__hui/bots/:id/soul",
       "response": {
         "$ref": "#/$defs/BotSoul"
@@ -14875,13 +17181,50 @@
       "method": "WS",
       "path": "/__hui/browser-stream",
       "request": {
-        "$ref": "#/$defs/BrowserViewControl"
+        "$ref": "#/$defs/BrowserStreamControl"
       },
       "response": {
         "$ref": "#/$defs/BrowserViewMessage"
       },
       "events": {
         "$ref": "#/$defs/BrowserViewMessage"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/browser/cookies",
+      "request": {
+        "$ref": "#/$defs/BrowserCookieImport"
+      },
+      "response": {
+        "$ref": "#/$defs/BrowserCookieImportReport"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/browser/secrets",
+      "response": {
+        "$ref": "#/$defs/BrowserSecrets"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/browser/secrets",
+      "request": {
+        "$ref": "#/$defs/BrowserSecretInput"
+      },
+      "response": {
+        "$ref": "#/$defs/BrowserSecrets"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/browser/secrets/remove",
+      "request": {
+        "$ref": "#/$defs/BrowserSecretRemoval"
+      },
+      "response": {
+        "$ref": "#/$defs/BrowserSecrets"
       }
     },
     {
@@ -14972,6 +17315,30 @@
     },
     {
       "method": "GET",
+      "path": "/__hui/ext",
+      "response": {
+        "$ref": "#/$defs/ExtensionsResponse"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/__hui/ext/:id",
+      "request": {
+        "$ref": "#/$defs/ExtensionToggleRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/ExtensionStatus"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/ext/:id/reload",
+      "response": {
+        "$ref": "#/$defs/ExtensionStatus"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/__hui/git-checkout",
       "response": {
         "$ref": "#/$defs/GitCheckoutResponse"
@@ -15017,6 +17384,13 @@
       "path": "/__hui/health",
       "response": {
         "$ref": "#/$defs/GatewayHealth"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/heartbeat",
+      "response": {
+        "$ref": "#/$defs/HeartbeatRun"
       }
     },
     {
@@ -15090,6 +17464,92 @@
     },
     {
       "method": "GET",
+      "path": "/__hui/local-providers",
+      "response": {
+        "$ref": "#/$defs/LocalProviderSnapshot"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/__hui/local-providers/:provider",
+      "response": {
+        "$ref": "#/$defs/LocalProviderOk"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/__hui/local-providers/:provider",
+      "request": {
+        "$ref": "#/$defs/LocalProviderRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/LocalProvider"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/local-providers/:provider/start",
+      "response": {
+        "$ref": "#/$defs/LocalProvider"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/model-metrics/providers/:provider",
+      "response": {
+        "$ref": "#/$defs/ModelMetricSummary"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/model-metrics/sessions/:session",
+      "response": {
+        "$ref": "#/$defs/ModelMetricSession"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/notifications/push",
+      "response": {
+        "$ref": "#/$defs/PushStatusResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/notifications/push/subscribe",
+      "request": {
+        "$ref": "#/$defs/PushSubscribeRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/PushSubscribeResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/notifications/push/test",
+      "response": {
+        "$ref": "#/$defs/PushTestResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/notifications/push/unsubscribe",
+      "request": {
+        "$ref": "#/$defs/PushUnsubscribeRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/PushUnsubscribeResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/notifications/test",
+      "response": {
+        "$ref": "#/$defs/NotificationTestResponse"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/__hui/observability",
       "response": {
         "$ref": "#/$defs/ObservabilitySnapshot"
@@ -15100,6 +17560,13 @@
       "path": "/__hui/pi",
       "response": {
         "$ref": "#/$defs/PiSnapshot"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/pi/commands",
+      "response": {
+        "$ref": "#/$defs/PiCommands"
       }
     },
     {
@@ -15222,6 +17689,16 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/__hui/providers/:provider/test",
+      "request": {
+        "$ref": "#/$defs/ProviderTestRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/ProviderTest"
+      }
+    },
+    {
       "method": "DELETE",
       "path": "/__hui/providers/login/:id",
       "response": {
@@ -15240,6 +17717,40 @@
     },
     {
       "method": "GET",
+      "path": "/__hui/screen",
+      "response": {
+        "$ref": "#/$defs/ScreenStatus"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/screen",
+      "request": {
+        "$ref": "#/$defs/ScreenControl"
+      },
+      "response": {
+        "$ref": "#/$defs/ScreenStatus"
+      }
+    },
+    {
+      "method": "WS",
+      "path": "/__hui/screen-stream",
+      "response": {
+        "$ref": "#/$defs/ScreenViewState"
+      },
+      "events": {
+        "$ref": "#/$defs/ScreenViewState"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/screen/connect",
+      "response": {
+        "$ref": "#/$defs/ScreenViewConnection"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/__hui/session-activity",
       "response": {
         "$ref": "#/$defs/SessionActivity"
@@ -15248,6 +17759,9 @@
     {
       "method": "POST",
       "path": "/__hui/session-groups",
+      "request": {
+        "$ref": "#/$defs/SessionGroupCreateRequest"
+      },
       "response": {
         "$ref": "#/$defs/SessionList"
       }
@@ -15306,6 +17820,13 @@
       "path": "/__hui/sessions/:id/abort",
       "response": {
         "$ref": "#/$defs/SessionOk"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/autonomous",
+      "response": {
+        "$ref": "#/$defs/SessionAutonomousResponse"
       }
     },
     {
@@ -15536,6 +18057,57 @@
     },
     {
       "method": "POST",
+      "path": "/__hui/sessions/:id/live",
+      "request": {
+        "$ref": "#/$defs/LiveSessionRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/LiveSessionStarted"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/__hui/sessions/:id/live/:callId",
+      "response": {
+        "$ref": "#/$defs/CallEnded"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/live/:callId/delegations",
+      "request": {
+        "$ref": "#/$defs/CallDelegationRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/CallDelegationResult"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/live/:callId/heartbeat",
+      "response": {
+        "$ref": "#/$defs/CallHeartbeat"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/live/:callId/lines",
+      "request": {
+        "$ref": "#/$defs/CallLinesRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/CallLinesKept"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/live/:callId/tasks/:task",
+      "response": {
+        "$ref": "#/$defs/CallTaskResult"
+      }
+    },
+    {
+      "method": "POST",
       "path": "/__hui/sessions/:id/model",
       "request": {
         "$ref": "#/$defs/SessionModelRequest"
@@ -15556,6 +18128,13 @@
       "path": "/__hui/sessions/:id/open",
       "response": {
         "$ref": "#/$defs/SessionOpenResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/progress",
+      "response": {
+        "$ref": "#/$defs/SessionOk"
       }
     },
     {
@@ -15782,6 +18361,16 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/__hui/staff/chiefs",
+      "request": {
+        "$ref": "#/$defs/StaffChiefInput"
+      },
+      "response": {
+        "$ref": "#/$defs/BotResponse"
+      }
+    },
+    {
       "method": "GET",
       "path": "/__hui/themes",
       "response": {
@@ -15810,6 +18399,23 @@
       "path": "/__hui/tools",
       "response": {
         "$ref": "#/$defs/ToolsCatalog"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/transcriptions",
+      "response": {
+        "$ref": "#/$defs/TranscriptionStatus"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/transcriptions",
+      "request": {
+        "$ref": "#/$defs/TranscriptionRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/TranscriptionResult"
       }
     },
     {

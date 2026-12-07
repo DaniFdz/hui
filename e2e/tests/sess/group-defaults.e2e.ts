@@ -11,7 +11,8 @@ test("New session in a group selects it and its directory, and the Group picker 
   const chooser = screen.getByLabel("Choose session group");
 
   await hui.open("/");
-  await hui.peek(screen.getByText("ALPHA", { exact: true, visible: true }));
+  await hui.sessionList();
+  // Group actions are drawn at every width; the phone reaches them in its drawer without a hover.
   await screen.getByRole("button", "New session in ALPHA").tap();
   await expect(chooser).toContainText("ALPHA");
   await expect(screen.getByLabel("Project directory")).toHaveValue(hui.workspace);
@@ -24,7 +25,8 @@ test("New session in a group selects it and its directory, and the Group picker 
 
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
   await expect(screen.getByText("durable · BETA · Idle", { visible: true })).toBeVisible();
-  const rows = () => screen.getByLabel(/^.+, status \w+, tool durable, stage \w+/u).allTextContents();
+  const rows = () => screen.getByRole("link", { name: /^.+, status \w+, tool durable, stage \w+/u }).allTextContents();
+  await hui.sessionList();
   await expect.poll(async () => (await rows()).length).toBe(3);
   await screen.getByRole("button", "BETA").tap();
   await expect.poll(rows).toEqual(["Alpha anchor"]);
@@ -41,8 +43,8 @@ test("a group's Git defaults are saved, survive a reload and a cancel, start ses
   const head = () => repository.git("branch", "--show-current");
   const branches = repository.git("branch", "--format=%(refname:short)");
   const directory = screen.getByPlaceholder("~/");
-  const environment = screen.getByLabel(/^Environment: /u);
-  const base = screen.getByLabel(/^Base branch: /u);
+  const environment = hui.picker(screen, { prefix: "Environment: " });
+  const base = hui.picker(screen, { prefix: "Base branch: " });
   const save = screen.getByRole("button", "Save");
   const choose = async (path: string, blur: string) => {
     await directory.fill(path);
@@ -51,14 +53,14 @@ test("a group's Git defaults are saved, survive a reload and a cancel, start ses
   const choosePath = (path: string) => choose(path, "Choose where sessions created from this group start.");
   const launchFrom = (path: string) => choose(path, "Pick where this session works, then say what to do.");
   const openDefaults = async () => {
-    await hui.peek(screen.getByText("DEFAULTS", { exact: true, visible: true }));
+    await hui.sessionList();
     await screen.getByRole("button", "Group options for Defaults").tap();
     await screen.getByText("New session defaults", { visible: true }).tap();
     await expect(screen.getByText("New session defaults for “DEFAULTS”")).toBeVisible();
     await screen.getByText("Choose where sessions created from this group start.").tap();
   };
   const startFromGroup = async (prompt: string) => {
-    await hui.peek(screen.getByText("DEFAULTS", { exact: true, visible: true }));
+    await hui.sessionList();
     await screen.getByRole("button", "New session in DEFAULTS").tap();
     await expect(directory).toHaveValue(repository.path);
     await screen.getByPlaceholder("What should this session work on?").fill(prompt);
@@ -69,13 +71,13 @@ test("a group's Git defaults are saved, survive a reload and a cancel, start ses
   await expect(directory).toHaveValue(hui.workspace);
   await expect(environment).toBeHidden();
   await choosePath(repository.path);
-  await expect(screen.getByLabel("Environment: Branch · Work in the current checkout.")).toBeVisible();
-  await expect(screen.getByLabel("Base branch: main")).toBeVisible();
+  await expect(hui.picker(screen, "Environment: Branch · Work in the current checkout.")).toBeVisible();
+  await expect(hui.picker(screen, "Base branch: main")).toBeVisible();
   await environment.tap();
   await screen.getByLabel("Environment", { exact: true }).getByText("New worktree").tap();
   await base.tap();
   await screen.getByLabel("Base branch", { exact: true }).getByText("release/1.0").tap();
-  await expect(screen.getByLabel("Base branch: release/1.0")).toBeVisible();
+  await expect(hui.picker(screen, "Base branch: release/1.0")).toBeVisible();
   await save.tap();
   await expect(screen.getByText("New session defaults for “DEFAULTS”")).toBeHidden();
   expect(head()).toBe("feature/current");
@@ -85,14 +87,14 @@ test("a group's Git defaults are saved, survive a reload and a cancel, start ses
   await hui.reload();
   await openDefaults();
   await expect(directory).toHaveValue(repository.path);
-  await expect(screen.getByLabel("Environment: New worktree · Start each session in an isolated Git worktree.")).toBeVisible();
-  await expect(screen.getByLabel("Base branch: release/1.0")).toBeVisible();
+  await expect(hui.picker(screen, "Environment: New worktree · Start each session in an isolated Git worktree.")).toBeVisible();
+  await expect(hui.picker(screen, "Base branch: release/1.0")).toBeVisible();
   await environment.tap();
   await screen.getByLabel("Environment", { exact: true }).getByText("Branch").tap();
-  await expect(screen.getByLabel("Environment: Branch · Work in the current checkout.")).toBeVisible();
+  await expect(hui.picker(screen, "Environment: Branch · Work in the current checkout.")).toBeVisible();
   await screen.getByRole("button", "Cancel").tap();
   await openDefaults();
-  await expect(screen.getByLabel("Environment: New worktree · Start each session in an isolated Git worktree.")).toBeVisible();
+  await expect(hui.picker(screen, "Environment: New worktree · Start each session in an isolated Git worktree.")).toBeVisible();
   await screen.getByRole("button", "Cancel").tap();
 
   await startFromGroup("Work on the release");
@@ -104,7 +106,8 @@ test("a group's Git defaults are saved, survive a reload and a cancel, start ses
   await expect(screen.getByLabel("Checkout: New worktree from release/1.0")).toBeVisible();
   await checkout.tap();
   await screen.getByPlaceholder("Generated from the prompt").fill("e2e-release");
-  await screen.getByText("Pick where this session works, then say what to do.").tap();
+  // The popover covers the hint below it on a phone; its own trigger is outside it and closes it either way.
+  await screen.getByLabel("Checkout: New worktree from release/1.0").tap();
   await expect(screen.getByPlaceholder("Generated from the prompt")).toBeHidden();
   await screen.getByRole("button", "Start session").tap();
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();

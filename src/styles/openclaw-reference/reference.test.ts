@@ -15,8 +15,8 @@ test("the versioned presentation snapshot retains every reviewed stylesheet", ()
   assert.equal(manifest.commit, "ec9c1a13db8938e5a3eaa51fca2e981cde2395a9");
   const actual = readdirSync(root, { recursive: true }).map(String).filter((file) => file.endsWith(".css")).sort();
   assert.deepEqual(actual, manifest.files.map(({ file }) => file).sort());
-  assert.equal(manifest.files.filter(({ kind }) => kind === "verbatim").length, 32);
-  assert.equal(manifest.files.filter(({ kind }) => kind === "excerpt").length, 5);
+  assert.equal(manifest.files.filter(({ kind }) => kind === "verbatim").length, 31);
+  assert.equal(manifest.files.filter(({ kind }) => kind === "excerpt").length, 6);
   for (const entry of manifest.files) {
     const css = readFileSync(new URL(entry.file, root), "utf8")
       .replace(/^\/\* OpenClaw v2026\.9\.5[\s\S]*?\*\/\s*/, "").trim();
