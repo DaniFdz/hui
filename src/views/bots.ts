@@ -409,8 +409,8 @@ export type BotPanelProps = {
   work: { queue: WorkQueue; expanded: boolean; onToggle: () => void };
   /** A Work row's session: opens its chat in the app. */
   onOpenSession: (sessionId: string) => void;
-  /** The profile's Call (the chat header's own button), while the bot can be called: an expanded panel hides the
-   * chat's header. */
+  /** The profile's Call, while the bot can be called: the same call the chat header's ⋯ menu holds (`Call <bot>` /
+   * `Return to the call`), which an expanded panel hides with the chat's header. */
   call?: TemplateResult;
   onView: (view: BotPanelView, from?: string) => void;
   onClose: () => void;

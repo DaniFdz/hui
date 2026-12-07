@@ -442,7 +442,6 @@ export class HuiApp extends HuiElement {
   @property(paneCallback) onPaneOpenBot: ((botId: string) => void) | undefined;
   /** Set on the bot route's pane while the bot can be called. */
   @property(paneCallProperty) paneCall: PaneCall | undefined;
-  @property(paneCallback) onPaneCall: (() => void) | undefined;
   /** The app's calls (top-level only): the one live session, with a bot's chat or with a plain conversation, on
    * GPT-Live. A bot's call delegates to the bot; a conversation's call delegates to the conversation itself. */
   private readonly voice = new VoiceController(this, {
@@ -2804,7 +2803,7 @@ export class HuiApp extends HuiElement {
           .onPaneBotAction=${(action: BotHeaderAction) => {
             // Named one by one: a new menu entry must be handled here rather than fall through to deleting the bot.
             switch (action) {
-              // The action the header's own Call button ran, read again by the bot's id when it fires.
+              // The action the header's ⋯ menu Call entry runs, read again by the bot's id when it fires.
               case "call": this.paneCallAction(bot)(); break;
               case "edit": this.openEditBot(bot); break;
               case "archive": this.requestArchiveBot(bot); break;
@@ -2825,7 +2824,6 @@ export class HuiApp extends HuiElement {
           .onPaneUpdate=${(text: string, attachments: readonly Attachment[]) => this.handleUpdateCommand(text, attachments)}
           .onPaneDraftChange=${(sessionId: string, hasDraft: boolean) => this.composer.markSessionDraft(sessionId, hasDraft)}
           .paneCall=${paneCall}
-          .onPaneCall=${paneCall ? this.paneCallAction(bot) : undefined}
           .paneBots=${this.mentionable()}
           .onPaneOpenBot=${this.openBot}
         ></hui-app>`)}
@@ -3446,8 +3444,8 @@ export class HuiApp extends HuiElement {
         : {}),
       groups: this.listedGroups,
       findSession: (id) => this.listedSession(id),
-      // The composer's call button belongs to the app that owns the one call, and only a plain conversation has one.
-      ...(!this.embeddedPane && this.liveVoiceProps() ? { liveVoice: this.liveVoiceProps() } : {}),
+      // The composer's round call button (liveVoice) is composerProps()'s, below: the app that owns the one call
+      // places it for a bot's chat and a plain conversation alike.
       ...(this.paneBot && this.onPaneBotPanel ? { bot: {
         ...this.paneBot,
         onTogglePanel: () => this.onPaneBotPanel?.(),
@@ -3477,7 +3475,7 @@ export class HuiApp extends HuiElement {
       question: this.conversation.question,
       connection: this.conversation.connection,
       copiedId: this.conversation.copiedId,
-      ...(this.paneCall && this.onPaneCall ? { call: { inCall: this.paneCall.inCall } } : {}),
+      ...(this.paneCall ? { call: { inCall: this.paneCall.inCall } } : {}),
       expandedActivityIds: this.expandedActivityIds,
       transcriptWindowStart: this.transcriptWindowStart,
       showScrollToBottom: this.showScrollToBottom,
