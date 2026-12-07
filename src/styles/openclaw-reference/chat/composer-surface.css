@@ -417,17 +417,18 @@
   font-size: 0.92em;
 }
 
-/* A fenced code block: the operator sees the block the moment the fence opens, while every character stays theirs. */
-.agent-chat__composer-combobox > .cm-editor .cm-md-code-line {
-  background: var(--chat-composer-code-bg, color-mix(in srgb, var(--card) 70%, transparent));
+/* A fenced code block: the operator sees the block the moment the fence opens, while every character stays theirs.
+   A tint of the current text colour reads as a block in either theme, and the fence lines carry the same tint so the
+   block's edges are part of it. */
+.agent-chat__composer-combobox > .cm-editor .cm-md-code-line,
+.agent-chat__composer-combobox > .cm-editor .cm-md-fence-line {
+  background: color-mix(in srgb, currentColor 8%, transparent);
   font-family: var(--mono, var(--font-mono, ui-monospace, monospace));
   font-size: 0.92em;
 }
 
 .agent-chat__composer-combobox > .cm-editor .cm-md-fence-line {
   color: var(--chat-composer-tertiary);
-  font-family: var(--mono, var(--font-mono, ui-monospace, monospace));
-  font-size: 0.92em;
 }
 
 /* The empty-draft placeholder is HUI's own element beside the editor, never text
