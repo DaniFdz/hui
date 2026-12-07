@@ -56,7 +56,7 @@ async function fakeGateway(t: TestContext) {
   /** Home files whose reads fail, as a disconnected worker's do. */
   const unreadable = new Set<string>();
   const tasks: AutomationTask[] = [{
-    id: "task-1", name: "Morning", description: "", sessionId: "s-ada", prompt: "check", schedule: { kind: "every", everyMs: 86_400_000 },
+    id: "task-1", name: "Morning", description: "", sessionId: "s-ada", prompt: "check", kind: "prompt", schedule: { kind: "every", everyMs: 86_400_000 },
     enabled: true, timeoutSeconds: 900, createdAt: "", updatedAt: "", nextRunAt: "2026-10-06T07:00:00.000Z",
   }];
   const calls: Call[] = [];

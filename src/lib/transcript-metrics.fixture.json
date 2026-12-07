@@ -50,5 +50,35 @@
     "expected": {
       "durationMs": 9000000000000000.0
     }
+  },
+  {
+    "input": {
+      "timestamp": 1700000000000,
+      "completedAt": 1700000004200,
+      "durationMs": 4200,
+      "outputTokens": 248,
+      "ttftMs": 840,
+      "tokensPerSecond": 59.03
+    },
+    "expected": {
+      "timestamp": 1700000000000,
+      "completedAt": 1700000004200,
+      "durationMs": 4200,
+      "outputTokens": 248,
+      "ttftMs": 840,
+      "tokensPerSecond": 59.03
+    }
+  },
+  {
+    "input": {
+      "durationMs": 1200,
+      "ttftMs": -1,
+      "tokensPerSecond": "fast",
+      "inputTokens": 10
+    },
+    "expected": {
+      "durationMs": 1200,
+      "inputTokens": 10
+    }
   }
 ]

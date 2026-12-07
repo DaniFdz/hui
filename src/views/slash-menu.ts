@@ -1,13 +1,14 @@
 /**
  * The composer's slash menu: HUI commands, plugin actions, skills and prompt templates, grouped by source, with
- * local paths after them. It renders options and their ids only; the composer owns the query, the active option and
- * loading the catalog.
+ * local paths after them. It ranks and groups the options and names their ids; the composer owns the query, the active
+ * option and loading the catalog, and `components/ui-sdk/listbox.ts` draws the list.
  */
 import { html, nothing } from "lit";
 import type { ComposerCommand } from "../lib/composer/slash-commands.ts";
 import { commandReference } from "../lib/composer/command-references.ts";
 import type { LocalPathSuggestion } from "../lib/local-paths.ts";
 import { icons } from "../lib/icons.ts";
+import { listboxOptionId, renderListbox, type ListboxGroup } from "../components/ui-sdk/listbox.ts";
 
 export type SlashMenuProps = {
   id?: string;
@@ -29,7 +30,6 @@ export type SlashMenuProps = {
 };
 
 export const SLASH_MENU_ID = "composer-slash-commands";
-export const slashOptionId = (index: number, menuId = SLASH_MENU_ID) => `${menuId}-${index}`;
 const labels = { hui: "HUI", extension: "Plugin actions", skill: "Skills", prompt: "Prompt templates" };
 
 /** One section per source, in the order the ranked commands reach it, so the active option stays the first drawn. */
@@ -39,9 +39,38 @@ function orderedGroups(commands: readonly ComposerCommand[]) {
     .map((source) => ({ source, entries: indexed.filter((entry) => entry.command.source === source) }));
 }
 
+/** What a picked option means: a command to insert, or a local path to complete. */
+type SlashMenuPick = { kind: "command"; command: ComposerCommand } | { kind: "path"; path: LocalPathSuggestion };
+
 export function renderSlashMenu(props: SlashMenuProps) {
   if (!props.open) return nothing;
   const menuId = props.id ?? SLASH_MENU_ID;
+  const groups: ListboxGroup<SlashMenuPick>[] = orderedGroups(props.commands).map(({ source, entries }) => ({
+    label: labels[source],
+    options: entries.map(({ command, index }) => ({
+      id: listboxOptionId(menuId, index),
+      label: commandReference(command, props.catalog ?? props.commands),
+      description: command.description,
+      title: command.description,
+      icon: source === "extension" ? icons.terminal : source === "skill" ? icons.book : icons.fileText,
+      value: { kind: "command", command },
+    })),
+  }));
+  if (props.paths) {
+    groups.push({
+      label: "Files and folders",
+      status: html`${props.pathsLoading ? html`<div class="slash-menu__status" role="status">Loading local paths…</div>` : nothing}
+        ${props.pathsError ? html`<div class="slash-menu__status" role="alert">${props.pathsError}<button type="button" class="btn btn--sm" @click=${props.onRetryPaths}>Retry paths</button></div>` : nothing}
+        ${!props.pathsLoading && !props.pathsError && !props.paths.length ? html`<div class="slash-menu__status">No matching local paths.</div>` : nothing}`,
+      options: props.paths.map((path, index) => ({
+        id: listboxOptionId(menuId, props.commands.length + index),
+        label: path.path,
+        description: path.kind,
+        icon: path.kind === "directory" ? icons.folder : icons.fileText,
+        value: { kind: "path", path },
+      })),
+    });
+  }
   return html`
     <div class="slash-menu">
       <div class="slash-menu__scroll">
@@ -50,40 +79,18 @@ export function renderSlashMenu(props: SlashMenuProps) {
           <button type="button" class="btn btn--sm" @click=${props.onRetry}>Retry commands</button>
         </div>` : nothing}
         ${!props.browseSession && !props.loading && !props.error && !props.commands.length && !props.paths?.length && !props.pathsLoading ? html`<div class="slash-menu__status" role="status">No matching commands or paths.</div>` : nothing}
-        <div id=${menuId} role="listbox" aria-label="Commands and paths" aria-busy=${String(props.loading || props.pathsLoading)}>
-          ${orderedGroups(props.commands).map(({ source, entries }) => html`
-            <div class="slash-menu-group" role="group" aria-label=${labels[source]}>
-              <div class="slash-menu-group__label" aria-hidden="true">${labels[source]}</div>
-              ${entries.map(({ command, index }) => html`
-                <button type="button" role="option" tabindex="-1" id=${slashOptionId(index, menuId)}
-                  class="slash-menu-item ${index === props.activeIndex ? "slash-menu-item--active" : ""}"
-                  aria-selected=${String(index === props.activeIndex)}
-                  title=${command.description}
-                  @pointerdown=${(event: PointerEvent) => event.preventDefault()}
-                  @click=${() => props.onSelect(command)}>
-                  <span class="slash-menu-icon" aria-hidden="true">${source === "extension" ? icons.terminal : source === "skill" ? icons.book : icons.fileText}</span>
-                  <span class="slash-menu-copy"><span class="slash-menu-name">${commandReference(command, props.catalog ?? props.commands)}</span><span class="slash-menu-desc">${command.description}</span></span>
-                </button>`)}
-            </div>`)}
-          ${props.paths ? html`<div class="slash-menu-group" role="group" aria-label="Files and folders">
-            <div class="slash-menu-group__label" aria-hidden="true">Files and folders</div>
-            ${props.pathsLoading ? html`<div class="slash-menu__status" role="status">Loading local paths…</div>` : nothing}
-            ${props.pathsError ? html`<div class="slash-menu__status" role="alert">${props.pathsError}<button type="button" class="btn btn--sm" @click=${props.onRetryPaths}>Retry paths</button></div>` : nothing}
-            ${!props.pathsLoading && !props.pathsError && !props.paths.length ? html`<div class="slash-menu__status">No matching local paths.</div>` : nothing}
-            ${props.paths.map((path, index) => {
-              const optionIndex = props.commands.length + index;
-              return html`<button type="button" role="option" tabindex="-1" id=${slashOptionId(optionIndex, menuId)}
-                class="slash-menu-item ${optionIndex === props.activeIndex ? "slash-menu-item--active" : ""}"
-                aria-selected=${String(optionIndex === props.activeIndex)}
-                @pointerdown=${(event: PointerEvent) => event.preventDefault()}
-                @click=${() => props.onSelectPath?.(path)}>
-                <span class="slash-menu-icon" aria-hidden="true">${path.kind === "directory" ? icons.folder : icons.fileText}</span>
-                <span class="slash-menu-copy"><span class="slash-menu-name">${path.path}</span><span class="slash-menu-desc">${path.kind}</span></span>
-              </button>`;
-            })}
-          </div>` : nothing}
-        </div>
-        ${props.browseSession ? html`<div class="slash-menu__status">Start a session to load project skills, prompts and extension commands.</div>
+        ${renderListbox<SlashMenuPick>({
+          id: menuId,
+          label: "Commands and paths",
+          busy: props.loading || props.pathsLoading,
+          groups,
+          activeId: listboxOptionId(menuId, props.activeIndex),
+          onPick: (pick) => {
+            if (pick.kind === "command") props.onSelect(pick.command);
+            else props.onSelectPath?.(pick.path);
+          },
+        })}
+        ${props.browseSession ? html`<div class="slash-menu__status">Start a session for its own commands, such as /clear and /compact.</div>
           <button type="submit" value="commands" class="slash-menu-item"><span class="slash-menu-icon" aria-hidden="true">${icons.terminal}</span><span class="slash-menu-name">Start session & browse commands</span></button>` : nothing}
         ${props.streaming ? html`<div class="slash-menu__status">Skills and templates can be queued. Run extension commands after this turn.</div>` : nothing}
       </div>

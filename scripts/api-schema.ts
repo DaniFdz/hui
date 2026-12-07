@@ -5,7 +5,8 @@ import { pathToFileURL } from "node:url";
 import { buildApiSchema } from "../server/api/index.ts";
 
 const root = new URL("../", import.meta.url);
-const keywords = new Set(["type", "properties", "required", "additionalProperties", "patternProperties", "items", "anyOf", "const", "enum", "$ref", "$id", "description"]);
+/** Runtime bounds are published in JSON Schema but cannot be expressed in generated TypeScript. */
+const keywords = new Set(["type", "properties", "required", "additionalProperties", "patternProperties", "items", "anyOf", "const", "enum", "$ref", "$id", "description", "maxItems", "minimum", "maximum"]);
 const header = "/** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */\n";
 
 function object(value: unknown, path: string): Record<string, unknown> {

@@ -5,6 +5,7 @@
  * preferences, not gateway state.
  */
 import type { BotView } from "./bots.ts";
+import { sessionsInFlight } from "./work-queue.ts";
 
 /* ── sidebar tab strip ────────────────────────────────────────────────────── */
 
@@ -164,9 +165,10 @@ export function compactRelativeTime(at: number, now = Date.now()): string {
 export type BotActivity = "running" | "waiting" | "summarizing" | "error" | "away" | "idle" | "done" | "sleeping";
 
 /** What the row's leading indicator says. A pending question outranks
- * everything; memory waits read as thinking because the turn has not started.
- * At rest, the bot whose chat is open is idle; any other is done while its
- * finished turn is unread, and sleeps once it has been read. */
+ * everything; a bot whose memory is summarizing says so, since its turn never
+ * waits for the summaries. At rest, the bot whose chat is open is idle; any
+ * other is done while its finished turn is unread, and sleeps once it has been
+ * read. */
 export function botActivity(bot: Pick<BotView, "status" | "memory" | "unread">, open = false): BotActivity {
   if (bot.status === "waiting") return "waiting";
   if (bot.status === "error") return "error";
@@ -192,12 +194,15 @@ export function botActivityLabel(bot: Pick<BotView, "status" | "memory" | "unrea
   return ACTIVITY_LABELS[botActivity(bot, open)];
 }
 
-export function botAccessibleName(bot: BotView, open = false): string {
+/** What a row is announced as. `inFlight` is the sessions it started that need the operator or are still being
+ * worked on ("2 sessions in flight"); a bot with none reads as it always did. */
+export function botAccessibleName(bot: BotView, open = false, inFlight = 0): string {
   return [
     bot.name,
     ...(bot.title ? [bot.title] : []),
     ...(bot.worker ? [`on ${bot.worker.name}`] : []),
     botActivityLabel(bot, open),
+    ...(inFlight > 0 ? [sessionsInFlight(inFlight)] : []),
     ...(bot.unread ? ["unread"] : []),
     ...(bot.hidden ? ["hidden"] : []),
     ...(bot.memory?.failing ? ["memory summaries failing"] : []),

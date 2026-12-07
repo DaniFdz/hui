@@ -1,11 +1,13 @@
 /**
- * Calls with bots (HUI-18), rendering only: the bot header's Call button, the
- * call view and its minimized bar. State and actions come from props owned by
- * `hui-app.ts` (src/lib/voice/live-call.ts and src/controllers/voice-controller.ts hold the logic).
+ * Calls with bots, rendering only: the bot panel's Call button, the call view and
+ * its minimized strip. A bot's chat header carries no Call of its own: its ⋯ menu
+ * holds the one Call entry (`renderBotHeaderMenu` in `home.ts`). State and actions
+ * come from props owned by `hui-app.ts` (src/lib/voice/live-call.ts and
+ * src/controllers/voice-controller.ts hold the logic).
  */
 import { html, nothing, svg, type SVGTemplateResult, type TemplateResult } from "lit";
 import { botLook, type BotView } from "../lib/bots/bots.ts";
-import { callStatusLabel, type CallView } from "../lib/voice/live-call.ts";
+import { callStatusLabel, newestCaption, type CallView } from "../lib/voice/live-call.ts";
 import { gptLiveVoiceLabel, isGptLiveVoice } from "../lib/voice/calls.ts";
 import { formatCallTime } from "../lib/voice/voice.ts";
 import { renderBotAvatar } from "./bots.ts";
@@ -29,8 +31,12 @@ export const voiceIcons = {
   minimize: lucide(svg`<path d="M4 14h6v6" /><path d="M20 10h-6V4" /><path d="m14 10 7-7" /><path d="m3 21 7-7" />`),
 };
 
-/* ── bot header ── */
+/* ── bot panel: Call ── */
 
+/**
+ * The bot panel's Call control: the icon-only button its own actions row draws. The chat header reaches a call through
+ * its ⋯ menu instead, so a bot chat keeps one Call entry.
+ */
 export function renderCallButton(options: { botName: string; inCall: boolean; onCall: () => void }) {
   return html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-call-toggle ${options.inCall ? "bot-call-toggle--active" : ""}"
     aria-label=${options.inCall ? `Return to the call with ${options.botName}` : `Call ${options.botName}`} title=${options.inCall ? "Return to the call" : "Call"}
@@ -43,7 +49,7 @@ export type CallViewProps = {
   bot: Pick<BotView, "id" | "name" | "title" | "avatar">;
   state: CallView;
   now: number;
-  /** The bot's turn waits on its memory ("Summarizing memory…"). */
+  /** The bot is building memory summaries ("Summarizing memory…"). */
   summarizing: boolean;
   /** The audio level (0–1) the face follows: the microphone while it listens, the bot's voice while it speaks. */
   level?: () => number | undefined;
@@ -107,19 +113,28 @@ export function renderCallView(props: CallViewProps) {
   </section>`;
 }
 
-/** The minimized call: a bar that keeps the call in sight over the chat or anywhere else in HUI. */
+/**
+ * The minimized call: a strip that keeps the call in sight over the chat or anywhere else in HUI. It says what the
+ * call is doing and the newest thing said on it, so the operator can read and type in the conversation under it;
+ * its first line is the bar's — the bot's face, its status and the timer — and either Return opens the full view.
+ */
 export function renderCallBar(props: CallViewProps & { floating: boolean }) {
   const { state, bot } = props;
+  // The newest thing said, or why the call stopped: a strip left saying how to talk would hide the failure.
+  const caption = state.phase === "failed" ? state.error || "The call failed." : newestCaption(state)?.text;
   return html`<div class="bot-call-bar ${props.floating ? "bot-call-bar--floating" : ""}" data-phase=${state.phase} role="region" aria-label=${`Call with ${bot.name}, minimized`}>
-    <button type="button" class="bot-call-bar__open" aria-label=${`Return to the call with ${bot.name}`} @click=${props.onExpand}>
-      ${renderBotAvatar(bot, "sm", { state: callFaceState(state, props.summarizing) })}
-      <span class="bot-call-bar__pulse" aria-hidden="true"></span>
-      <span class="bot-call-bar__name">${bot.name}</span>
-      <span class="bot-call-bar__status">${callStatusLabel(state, props.summarizing, bot.name)}</span>
-      <time class="bot-call-bar__time">${elapsed(props)}</time>
-    </button>
-    <button type="button" class="bot-call-bar__button" aria-pressed=${String(state.micMuted)} aria-label="Mute microphone" title=${state.micMuted ? "Unmute" : "Mute"} @click=${props.onToggleMic}>
-      ${state.micMuted ? voiceIcons.micOff : voiceIcons.mic}</button>
-    <button type="button" class="bot-call-bar__button bot-call-bar__button--hangup" aria-label="Hang up" title="Hang up" @click=${props.onHangUp}>${voiceIcons.phoneOff}</button>
+    <div class="bot-call-bar__row">
+      <button type="button" class="bot-call-bar__open" aria-label=${`Return to the call with ${bot.name}`} @click=${props.onExpand}>
+        ${renderBotAvatar(bot, "sm", { state: callFaceState(state, props.summarizing) })}
+        <span class="bot-call-bar__pulse" aria-hidden="true"></span>
+        <span class="bot-call-bar__name">${bot.name}</span>
+        <span class="bot-call-bar__status">${callStatusLabel(state, props.summarizing, bot.name)}</span>
+        <time class="bot-call-bar__time">${elapsed(props)}</time>
+      </button>
+      ${state.phase === "failed" ? nothing : html`<button type="button" class="bot-call-bar__button" aria-pressed=${String(state.micMuted)} aria-label="Mute microphone" title=${state.micMuted ? "Unmute" : "Mute"} @click=${props.onToggleMic}>
+        ${state.micMuted ? voiceIcons.micOff : voiceIcons.mic}</button>`}
+      <button type="button" class="bot-call-bar__button bot-call-bar__button--hangup" aria-label="Hang up" title="Hang up" @click=${props.onHangUp}>${voiceIcons.phoneOff}</button>
+    </div>
+    <p class="bot-call-bar__caption" data-empty=${String(!caption)} aria-live="polite">${caption ?? "Talk whenever you like; you can interrupt."}</p>
   </div>`;
 }

@@ -5,7 +5,7 @@ import { test } from "../../fixtures/hui.ts";
 test("a chat reloaded or reopened mid-turn shows the reply so far, and the reply finishes exactly once", { tags: ["CHAT-015"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript", { visible: true });
   const status = (value: string) => screen.getByLabel(`Session status: ${value}`, { visible: true });
-  const row = (title: string) => screen.getByLabel(new RegExp(`^${title}, status `, "u"));
+  const row = (title: string) => screen.getByRole("link", { name: new RegExp(`^${title}, status `, "u") });
   const prefix = transcript.getByText("Replay prefix —", { exact: false });
 
   const session = await hui.createSession({ title: "Reload mid-turn" });

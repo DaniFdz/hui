@@ -4,6 +4,7 @@ import type { ReactiveController } from "lit";
 import type { WorkerView } from "../api/workers.ts";
 import type { BotsStreamHandlers, BotView } from "../lib/bots/bots.ts";
 import { DEFAULT_SETTINGS, type Settings } from "../lib/settings/settings.ts";
+import type { ToastNotice, ToastOptions, ToastPort } from "../components/ui-sdk/toast.ts";
 import { BotsController } from "./bots-controller.ts";
 
 const fake = vi.hoisted(() => ({
@@ -18,6 +19,97 @@ const fake = vi.hoisted(() => ({
 const pending = (call: string, body?: unknown) => new Promise((resolve, reject) => {
   fake.calls.push({ call, body, answer: (outcome) => outcome instanceof Error ? reject(outcome) : resolve(outcome) });
 });
+
+/** One thing the page's toast seam was asked to do, in order: show a notice, rewrite one that is still there, or
+ * dismiss one. */
+type ToastCall =
+  | { showed: true; id: number; options: ToastOptions }
+  | { updated: true; id: number; options: Partial<ToastOptions> }
+  | { showed: false; id?: number; keepPending?: boolean };
+
+/**
+ * The page's one toast, as a controller sees it: what it showed, rewrote and dismissed, with ids the seam would hand
+ * out. It models the one visible slot and the notice waiting behind it — the archive with an undo keeps the corner and a
+ * chat or action notice waits — so a controller that reads the waiting notice back is tested for what the seam does.
+ */
+function fakeToast(): {
+  port: ToastPort;
+  calls: ToastCall[];
+  shown: () => ToastOptions[];
+  dismissed: () => Extract<ToastCall, { showed: false }>[];
+  updated: () => Extract<ToastCall, { updated: true }>[];
+  lastShown: () => Extract<ToastCall, { showed: true }>;
+} {
+  const calls: ToastCall[] = [];
+  let visible: ToastNotice | undefined;
+  let waiting: ToastNotice | undefined;
+  let next = 0;
+  const shown = () => calls.flatMap((call) => "showed" in call && call.showed ? [call.options] : []);
+  const dismissed = () => calls.flatMap((call) => "showed" in call && !call.showed ? [call] : []);
+  const updated = () => calls.flatMap((call) => "updated" in call ? [call] : []);
+  // A notice leaving the surface leaves once: its caller hears about it exactly once, as the seam does.
+  const close = (notice: ToastNotice) => notice.onClose?.(notice.id);
+  const present = (notice: ToastNotice, displacedIsQueued = false) => {
+    const displaced = visible;
+    visible = notice;
+    if (displaced && displaced.id !== notice.id && !displacedIsQueued) close(displaced);
+  };
+  const queue = (notice: ToastNotice) => {
+    const displaced = waiting;
+    waiting = notice;
+    if (displaced && displaced.id !== notice.id) close(displaced);
+  };
+  return {
+    port: {
+      show(options) {
+        const id = ++next;
+        calls.push({ showed: true, id, options });
+        const notice = { ...options, id };
+        if (!visible) present(notice);
+        else if (notice.kind === "archive") {
+          // The action notice an archive displaces waits for it instead of closing.
+          const queuesItsPredecessor = visible.kind === "action";
+          if (queuesItsPredecessor) queue(visible);
+          present(notice, queuesItsPredecessor);
+        } else if (visible.kind === "archive" && visible.action) queue(notice);
+        else present(notice);
+        return id;
+      },
+      update(id, options) {
+        calls.push({ updated: true, id, options });
+        if (visible?.id === id) { visible = { ...visible, ...options, id }; return true; }
+        if (waiting?.id === id) { waiting = { ...waiting, ...options, id }; return true; }
+        return false;
+      },
+      dismiss(id, options) {
+        calls.push({ showed: false, ...(id === undefined ? {} : { id }), ...(options?.keepPending ? { keepPending: true } : {}) });
+        if (id !== undefined && waiting?.id === id) {
+          const closed = waiting;
+          waiting = undefined;
+          close(closed);
+          return;
+        }
+        if (!visible) return;
+        if (id !== undefined && visible.id !== id) return;
+        const closed = visible;
+        visible = undefined;
+        close(closed);
+        if (!options?.keepPending && waiting) {
+          const promoted = waiting;
+          waiting = undefined;
+          present(promoted);
+        }
+      },
+      has: (id) => visible?.id === id || waiting?.id === id,
+      get notice() { return visible; },
+    },
+    calls,
+    shown,
+    dismissed,
+    updated,
+    lastShown: () => calls.filter((call): call is Extract<ToastCall, { showed: true }> => "showed" in call && call.showed).at(-1)!,
+  };
+}
 
 vi.mock("../api/bots.ts", () => ({
   subscribeBots: (handlers: BotsStreamHandlers) => {
@@ -54,7 +146,7 @@ beforeEach(() => {
 });
 
 const ADA: BotView = { id: "ada", name: "Ada", sessionId: "s-ada", cwd: "/work" } as BotView;
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 class FakeDialog {
   open = false;
@@ -68,17 +160,16 @@ function setup(settings: Settings = DEFAULT_SETTINGS, embeddedPane = false) {
   vi.stubGlobal("document", { activeElement: null });
   const control = { settings };
   const frames: string[] = [];
-  const shown = { botId: "", dialogs: new Map<string, FakeDialog>(), toast: undefined as { hovered: boolean } | undefined };
+  const shown = { botId: "", dialogs: new Map<string, FakeDialog>() };
+  const toast = fakeToast();
   const notes: string[] = [];
+  /** The action notice the page's last report left in the slot: an empty report dismisses it, as `sessions.notify("")` does. */
+  let outcomeToast = 0;
   const navigations: string[] = [];
   let sessionRefreshes = 0;
   const host = {
     embeddedPane,
-    renderRoot: {
-      querySelector: (selector: string) => selector === ".bot-archive-toast"
-        ? shown.toast && { matches: () => shown.toast!.hovered, contains: () => false }
-        : shown.dialogs.get(selector) ?? null,
-    } as unknown as ParentNode,
+    renderRoot: { querySelector: (selector: string) => shown.dialogs.get(selector) ?? null } as unknown as ParentNode,
     updates: 0,
     addController: (_controller: ReactiveController) => {},
     removeController: () => {},
@@ -89,13 +180,37 @@ function setup(settings: Settings = DEFAULT_SETTINGS, embeddedPane = false) {
     control,
     live: (bots) => bots.map((bot) => ({ ...bot, unread: true })),
     onFrame: () => frames.push(controller.list.map((bot) => bot.id).join()),
-    notify: (message, failed) => notes.push(failed ? `error: ${message}` : message),
+    // The page hands this to the sessions controller, which shows an outcome in the one slot: the harness posts it
+    // through the same port, so a test that reads the slot is testing what the page does. An empty message clears the
+    // notice the last report showed instead of drawing an empty one.
+    notify: (message, failed) => {
+      notes.push(failed ? `error: ${message}` : message);
+      if (!message) {
+        toast.port.dismiss(outcomeToast);
+        outcomeToast = 0;
+        return;
+      }
+      outcomeToast = toast.port.show({ kind: "action", level: failed ? "error" : message.endsWith("…") ? "info" : "success", message });
+    },
     navigate: (target, replace) => navigations.push(`${target.kind === "bot" ? `bot ${target.id}` : target.kind}${replace ? " (replace)" : ""}`),
     shownBotId: () => shown.botId,
     refreshSessions: () => { sessionRefreshes += 1; },
     workers: () => [{ id: "w1", name: "Lab box" }] as WorkerView[],
+    toast: toast.port,
   });
-  return { controller, control, frames, host, shown, notes, navigations, sessionRefreshes: () => sessionRefreshes };
+  return { controller, control, frames, host, shown, toast, notes, navigations, sessionRefreshes: () => sessionRefreshes };
+}
+
+/** Archives a bot through the dialog's own Archive, which is what puts the notice up and answers with the archived bot. */
+async function archivedFromDialog(context: ReturnType<typeof setup>, bot: BotView = ADA): Promise<BotView> {
+  const archived = { ...bot, archived: true } as BotView;
+  context.controller.adopt([bot]);
+  context.controller.requestArchive(bot);
+  context.controller.confirmArchive();
+  fake.list = [archived];
+  fake.calls.find((call) => call.call === `archive ${bot.id}`)!.answer(archived);
+  await settle();
+  return archived;
 }
 
 test("no bot stream in an embedded pane, and one at a time", () => {
@@ -240,12 +355,13 @@ test("each Settings change shows as saving at once and is one PATCH, sent in ord
 });
 
 test("+ creates one bot at a time, without a name, on the machine chosen, and opens its chat; a refusal shows as an error toast", async () => {
-  const { controller, notes, navigations, sessionRefreshes } = setup();
+  const { controller, notes, navigations, sessionRefreshes, toast } = setup();
   controller.create("w1");
   controller.create();
   assert.equal(controller.creating, true);
   assert.deepEqual(fake.calls.map(({ call, body }) => [call, body]), [["create", { worker: "w1" }]], "one at a time; the gateway names it New Bot");
   assert.deepEqual(notes, ["Creating a bot on Lab box…"], "a worker can take a moment: a toast says where");
+  const progress = toast.lastShown();
   fake.list = [{ ...ADA, id: "new" }];
   fake.calls[0]!.answer({ ...ADA, id: "new" });
   await settle();
@@ -258,6 +374,7 @@ test("+ creates one bot at a time, without a name, on the machine chosen, and op
   fake.calls[1]!.answer(new Error("That worker is offline."));
   await settle();
   assert.deepEqual(notes.slice(1), ["", "error: That worker is offline."]);
+  assert.deepEqual(toast.dismissed(), [{ showed: false, id: progress.id }], "the empty report closes the progress notice it replaced, as the page's does");
 });
 
 test("an imported bot's chat opens, as a new bot's does, and its warnings show", () => {
@@ -303,10 +420,10 @@ test("Archive and Delete ask first in the app's own dialog, focused on Cancel; a
   assert.deepEqual(navigations, []);
 });
 
-test("archiving or deleting the open bot returns home; a deleted bot leaves the list and its toast", async () => {
+test("archiving or deleting the open bot returns home; a deleted bot leaves the list and closes its notice", async () => {
   vi.useFakeTimers();
   try {
-    const { controller, shown, notes, navigations, sessionRefreshes } = setup();
+    const { controller, shown, toast, notes, navigations, sessionRefreshes } = setup();
     controller.adopt([ADA]);
     shown.botId = "ada";
     shown.dialogs.set(".bot-archive-dialog", new FakeDialog(".bot-archive-dialog"));
@@ -317,7 +434,12 @@ test("archiving or deleting the open bot returns home; a deleted bot leaves the 
     await vi.advanceTimersByTimeAsync(0);
     assert.deepEqual(fake.modal, ["close .bot-archive-dialog"]);
     assert.equal(controller.archiving, undefined);
-    assert.equal(controller.archiveToast?.bot.archived, true);
+    const notice = toast.lastShown();
+    assert.deepEqual(
+      { kind: notice.options.kind, level: notice.options.level, message: notice.options.message, label: notice.options.action?.label, timeoutMs: notice.options.timeoutMs, dismissLabel: notice.options.dismissLabel },
+      { kind: "archive", level: "info", message: "Archived “Ada”. Its chat and memory are kept.", label: "Restore", timeoutMs: 15_000, dismissLabel: "Dismiss archive notification" },
+      "the archived bot's notice offers its Restore for 15 seconds, with its own dismiss name",
+    );
     assert.deepEqual(navigations, ["home (replace)"]);
     assert.equal(sessionRefreshes(), 1);
     controller.toggleShowArchived();
@@ -329,7 +451,7 @@ test("archiving or deleting the open bot returns home; a deleted bot leaves the 
     await vi.advanceTimersByTimeAsync(0);
     assert.deepEqual(controller.list, []);
     assert.equal(controller.showArchived, false, "with nothing archived, the next archived bot starts out of sight");
-    assert.equal(controller.archiveToast, undefined);
+    assert.deepEqual(toast.dismissed(), [{ showed: false, id: notice.id, keepPending: true }], "deleting the bot closes the notice that offered its Restore, and keeps whatever waited behind it");
     assert.equal(notes.at(-1), "Deleted Ada.");
     assert.deepEqual(navigations, ["home (replace)", "home (replace)"], "its chat is gone");
     assert.equal(sessionRefreshes(), 2);
@@ -337,6 +459,7 @@ test("archiving or deleting the open bot returns home; a deleted bot leaves the 
     controller.adopt([ADA]);
     controller.requestArchive(ADA);
     controller.confirmArchive();
+    fake.list = [{ ...ADA, archived: true }];
     fake.calls[2]!.answer({ ...ADA, archived: true });
     await vi.advanceTimersByTimeAsync(0);
     assert.equal(navigations.length, 2, "another bot's page stays");
@@ -345,71 +468,131 @@ test("archiving or deleting the open bot returns home; a deleted bot leaves the 
   }
 });
 
-test("the archive toast lasts 15 s without hover or focus, and its Restore brings the bot back; a refusal stays on it", async () => {
-  vi.useFakeTimers();
-  try {
-    const { controller, shown, notes, sessionRefreshes } = setup();
-    controller.archiveToast = { bot: ADA, restoring: false };
-    shown.toast = { hovered: true };
-    controller.scheduleToast();
-    await vi.advanceTimersByTimeAsync(15_000);
-    assert.ok(controller.archiveToast, "hovered, it stays");
-    shown.toast.hovered = false;
-    controller.scheduleToast();
-    await vi.advanceTimersByTimeAsync(14_999);
-    assert.ok(controller.archiveToast);
-    controller.pauseToast();
-    await vi.advanceTimersByTimeAsync(1);
-    assert.ok(controller.archiveToast, "paused");
-    controller.scheduleToast();
-    await vi.advanceTimersByTimeAsync(15_000);
-    assert.equal(controller.archiveToast, undefined);
+test("the notice's Restore rewrites itself in place, then closes that archive and reports the bot back", async () => {
+  const context = setup();
+  const { controller, toast, notes, sessionRefreshes } = context;
+  await archivedFromDialog(context);
+  const archive = toast.lastShown();
+  const refreshes = sessionRefreshes();
+  const restore = controller.restoreFromToast();
+  assert.deepEqual(toast.updated().map(({ id, options }) => [id, options.level, options.action?.label, options.action?.disabled, options.timeoutMs]), [
+    [archive.id, "info", "Restoring…", true, undefined],
+  ], "the same notice, its undo disabled and no countdown to lose it to");
+  const restoring = toast.port.notice;
+  assert.deepEqual(
+    { message: restoring?.message, level: restoring?.level, label: restoring?.action?.label, disabled: restoring?.action?.disabled, timeoutMs: restoring?.timeoutMs },
+    { message: "Archived “Ada”. Its chat and memory are kept.", level: "info", label: "Restoring…", disabled: true, timeoutMs: undefined },
+  );
+  assert.equal(controller.pendingId, "ada", "the roster row waits with the notice");
 
-    controller.archiveToast = { bot: ADA, restoring: false };
-    void controller.restoreFromToast();
-    assert.deepEqual(controller.archiveToast, { bot: ADA, restoring: true });
-    fake.calls[0]!.answer(new Error("Not now."));
-    await vi.advanceTimersByTimeAsync(0);
-    assert.deepEqual(controller.archiveToast, { bot: ADA, restoring: false, error: "Not now." });
-    controller.scheduleToast();
-    await vi.advanceTimersByTimeAsync(15_000);
-    assert.ok(controller.archiveToast, "an error stays until dismissed");
-    void controller.restoreFromToast();
-    fake.list = [ADA];
-    fake.calls[1]!.answer(ADA);
-    await vi.advanceTimersByTimeAsync(0);
-    assert.equal(controller.archiveToast, undefined);
-    assert.deepEqual(controller.list.map((bot) => bot.id), ["ada"]);
-    assert.equal(notes.at(-1), "Restored Ada. Its routines stay paused until you turn them on.");
-    assert.equal(sessionRefreshes(), 1);
+  fake.list = [ADA];
+  fake.calls.find((call) => call.call === "restore ada")!.answer(ADA);
+  await restore;
+  assert.deepEqual(toast.dismissed(), [{ showed: false, id: archive.id, keepPending: true }], "only the archive it showed closes, so a waited notice comes after the report");
+  assert.deepEqual(controller.list.map((bot) => bot.id), ["ada"]);
+  assert.equal(controller.pendingId, "");
+  assert.equal(notes.at(-1), "Restored Ada. Its routines stay paused until you turn them on.");
+  assert.equal(sessionRefreshes(), refreshes + 1, "the restored bot's chat is read back into the roster");
+  assert.equal(toast.shown().filter(({ kind }) => kind === "archive").length, 1, "the progress state was a rewrite, not a second archive notice");
+});
 
-    controller.archiveToast = { bot: ADA, restoring: false };
-    shown.toast.hovered = false;
-    controller.scheduleToast();
-    controller.hostDisconnected();
-    await vi.advanceTimersByTimeAsync(15_000);
-    assert.ok(controller.archiveToast, "disconnecting clears the timer");
-  } finally {
-    vi.useRealTimers();
-  }
+test("a refused Restore keeps the error and an enabled Restore in its notice", async () => {
+  const context = setup();
+  const { controller, toast } = context;
+  await archivedFromDialog(context);
+  const archive = toast.lastShown();
+  const restore = controller.restoreFromToast();
+  fake.calls.find((call) => call.call === "restore ada")!.answer(new Error("Not now."));
+  await restore;
+  assert.equal(toast.updated().at(-1)?.id, archive.id, "the failure is written into the archive's own notice");
+  const failed = toast.port.notice;
+  assert.deepEqual(
+    { level: failed?.level, message: failed?.message, timeoutMs: failed?.timeoutMs, label: failed?.action?.label, disabled: failed?.action?.disabled, dismissLabel: failed?.dismissLabel },
+    { level: "error", message: "Not now.", timeoutMs: undefined, label: "Restore", disabled: undefined, dismissLabel: "Dismiss archive notification" },
+  );
+  assert.deepEqual(toast.dismissed(), [], "a failure keeps its own notice up for the retry");
+  assert.equal(controller.pendingId, "", "the row is free to retry from the notice");
+  assert.equal(toast.port.notice?.action?.onSelect, controller.restoreFromToast, "the retry is the same undo");
+  assert.equal(toast.shown().length, 1, "a failure never shows a second notice");
+});
+
+test("a Retry after a refused Restore says what the notice is about, not the failure it is retrying", async () => {
+  const context = setup();
+  const { controller, toast } = context;
+  await archivedFromDialog(context);
+  const failed = controller.restoreFromToast();
+  fake.calls.find((call) => call.call === "restore ada")!.answer(new Error("Not now."));
+  await failed;
+  assert.equal(toast.port.notice?.message, "Not now.", "the failure is on screen, with its Restore");
+
+  // The notice's own undo again: the in-progress state returns the archive's wording instead of leaving the error text
+  // under a disabled button, which said the request had failed while it was running.
+  const retry = controller.restoreFromToast();
+  const restoring = toast.port.notice;
+  assert.deepEqual(
+    { kind: restoring?.kind, level: restoring?.level, message: restoring?.message, timeoutMs: restoring?.timeoutMs, label: restoring?.action?.label, disabled: restoring?.action?.disabled, dismissLabel: restoring?.dismissLabel },
+    { kind: "archive", level: "info", message: "Archived “Ada”. Its chat and memory are kept.", timeoutMs: undefined, label: "Restoring…", disabled: true, dismissLabel: "Dismiss archive notification" },
+    "the retry says what the notice is about, not the failure it is retrying",
+  );
+  assert.equal(restoring?.action?.onSelect, controller.restoreFromToast, "and its undo is still the same one");
+  fake.list = [ADA];
+  fake.calls.filter((call) => call.call === "restore ada").at(-1)!.answer(ADA);
+  await retry;
+  assert.equal(toast.port.notice?.message, "Restored Ada. Its routines stay paused until you turn them on.", "the retry's own answer replaces it");
+});
+
+test("a Restore that answers after another bot's archive replaced it reports the restore and closes no other notice", async () => {
+  const context = setup();
+  const { controller, toast, notes } = context;
+  await archivedFromDialog(context);
+  const restore = controller.restoreFromToast();
+  // Archiving another bot while the first request is in flight replaces the notice.
+  await archivedFromDialog(context, { ...ADA, id: "grace", name: "Grace", sessionId: "s-grace" } as BotView);
+  const other = toast.lastShown();
+  const before = toast.dismissed().length;
+  fake.list = [ADA, { ...ADA, id: "grace", name: "Grace", sessionId: "s-grace", archived: true } as BotView];
+  fake.calls.find((call) => call.call === "restore ada")!.answer(ADA);
+  await restore;
+  assert.equal(toast.dismissed().length, before, "a success for a bot whose notice is gone closes nothing");
+  assert.equal(toast.port.notice?.id, other.id, "the other bot's archive and its Restore stay on screen");
+  assert.equal(notes.at(-1), "Restored Ada. Its routines stay paused until you turn them on.", "the restore is still reported");
+  const report = toast.shown().at(-1)!;
+  assert.deepEqual({ kind: report.kind, level: report.level, message: report.message }, { kind: "action", level: "success", message: "Restored Ada. Its routines stay paused until you turn them on." }, "the report reaches the slot, behind the other bot's archive");
+  toast.port.dismiss(other.id);
+  assert.equal(toast.port.notice?.message, "Restored Ada. Its routines stay paused until you turn them on.", "and it is what the operator reads once the archive closes");
+});
+
+test("a dismissed archive's late restore failure neither comes back nor replaces another notice", async () => {
+  const context = setup();
+  const { controller, toast } = context;
+  await archivedFromDialog(context);
+  const archive = toast.lastShown();
+  const restore = controller.restoreFromToast();
+  // The operator closes the notice while the request runs.
+  toast.port.dismiss(archive.id);
+  const shownBefore = toast.shown().length;
+  fake.calls.find((call) => call.call === "restore ada")!.answer(new Error("Too late."));
+  await restore;
+  assert.equal(toast.shown().length, shownBefore, "a failure never re-shows a notice the operator dismissed");
+  assert.equal(toast.port.notice, undefined, "and nothing takes its place");
+  assert.equal(controller.pendingId, "");
 });
 
 test("hiding and restoring from the roster wait on one row at a time; with none left, Show hidden and Show archived reset", async () => {
-  const { controller, notes } = setup();
-  const archived = { ...ADA, archived: true };
-  controller.adopt([archived]);
+  const context = setup();
+  const { controller, toast, notes } = context;
+  const archived = await archivedFromDialog(context);
   controller.toggleShowArchived();
-  controller.archiveToast = { bot: archived, restoring: false };
   controller.restore(archived);
   controller.restore(archived);
   controller.requestDelete(archived);
   assert.equal(controller.deleting, undefined, "Delete waits for the row");
-  assert.deepEqual(fake.calls.map(({ call }) => call), ["restore ada"]);
-  fake.calls[0]!.answer(ADA);
+  assert.deepEqual(fake.calls.map(({ call }) => call), ["archive ada", "restore ada"]);
+  fake.calls[1]!.answer(ADA);
   await settle();
   assert.equal(controller.pendingId, "");
   assert.equal(controller.showArchived, false);
-  assert.equal(controller.archiveToast, undefined);
+  assert.equal(toast.dismissed().length, 1, "the roster's own Restore closes the notice that offered it");
   assert.equal(notes.at(-1), "Restored Ada. Its routines stay paused until you turn them on.");
 
   controller.toggleShowHidden();
@@ -426,28 +609,34 @@ test("hiding and restoring from the roster wait on one row at a time; with none 
   assert.equal(notes.at(-1), "Ada is back in the roster.");
 });
 
-test("the toast's Restore and a roster Delete of the same bot wait on each other", async () => {
-  const { controller } = setup();
-  const archived = { ...ADA, archived: true };
-  controller.adopt([archived]);
-  controller.archiveToast = { bot: archived, restoring: false };
+test("a roster Delete of the bot whose notice is up runs before a Restore from that notice", async () => {
+  const context = setup();
+  const { controller } = context;
+  const archived = await archivedFromDialog(context);
   controller.requestDelete(archived);
   controller.confirmDelete();
   void controller.restoreFromToast();
-  assert.deepEqual(fake.calls.map(({ call }) => call), ["delete ada"]);
-  fake.calls[0]!.answer(undefined);
+  assert.equal(controller.pendingId, "ada", "the delete holds the row");
+  assert.equal(fake.calls.map(({ call }) => call).at(-1), "delete ada");
+  assert.equal(fake.calls.some(({ call }) => call === "restore ada"), false, "the notice's Restore waits for the delete");
+  fake.calls.find((call) => call.call === "delete ada")!.answer(undefined);
   await settle();
   assert.equal(controller.pendingId, "");
+});
 
-  controller.adopt([archived]);
-  controller.archiveToast = { bot: archived, restoring: false };
+test("the notice's Restore holds the roster's Delete until it answers", async () => {
+  const context = setup();
+  const { controller } = context;
+  const archived = await archivedFromDialog(context);
   void controller.restoreFromToast();
   assert.equal(controller.pendingId, "ada");
   controller.requestDelete(archived);
-  assert.equal(controller.deleting, undefined, "Delete waits for the toast's Restore");
-  fake.calls[1]!.answer(ADA);
+  assert.equal(controller.deleting, undefined, "Delete waits for the notice's Restore");
+  fake.list = [ADA];
+  fake.calls.find((call) => call.call === "restore ada")!.answer(ADA);
   await settle();
   assert.equal(controller.pendingId, "");
+  assert.deepEqual(controller.list.map((bot) => bot.id), ["ada"]);
 });
 
 test("Call and the Settings page's Calls section follow one read of the ChatGPT login; a failed read leaves Call hidden", async () => {
@@ -474,4 +663,25 @@ test("Call and the Settings page's Calls section follow one read of the ChatGPT 
   await settle();
   assert.equal(controller.callsAvailable(), true);
   assert.deepEqual(controller.settingsCall(), { defaultVoice: "maple", ready: true });
+});
+
+test("archiving a bot leaves an action's outcome on screen: it waits behind the archive instead of being cleared", async () => {
+  const context = setup();
+  const { controller, toast, notes } = context;
+  // An action's outcome is on screen when the archive is confirmed.
+  const action = toast.port.show({ kind: "action", level: "success", message: "Imported Ada." });
+  controller.adopt([ADA]);
+  controller.requestArchive(ADA);
+  controller.confirmArchive();
+  fake.list = [{ ...ADA, archived: true }];
+  fake.calls.find((call) => call.call === "archive ada")!.answer({ ...ADA, archived: true });
+  await settle();
+
+  assert.deepEqual(notes, [], "the archive flow clears no action notice");
+  const archive = toast.lastShown();
+  assert.equal(archive.options.kind, "archive");
+  assert.equal(toast.port.notice?.id, archive.id, "the archive takes the corner");
+  assert.equal(toast.port.has(action), true, "and the outcome waits behind it rather than being cleared");
+  toast.port.dismiss(archive.id);
+  assert.equal(toast.port.notice?.id, action, "the outcome comes back once the archive closes");
 });

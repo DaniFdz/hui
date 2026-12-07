@@ -16,12 +16,17 @@ type LegacyAutomationRunStatus =
 
 type LegacyAutomationCreator = { kind: "operator" } | { kind: "bot"; botId: string; handle: string };
 
+/** A task's kind: what it does, a prompt or a codemode script. */
+type LegacyAutomationTaskKind = "prompt" | "script";
+
 type LegacyAutomationTask = {
   id: string;
   name: string;
   description: string;
   sessionId: string;
   prompt: string;
+  kind: LegacyAutomationTaskKind;
+  script?: string;
   schedule: LegacyAutomationSchedule;
   enabled: boolean;
   timeoutSeconds: number;
@@ -48,6 +53,8 @@ type LegacyAutomationRun = {
   attempt?: number;
   retryAt?: string;
   deadlineAt?: string;
+  kind?: LegacyAutomationTaskKind;
+  output?: string;
   delivery?: { text: string; before: number; requestId?: string };
   failure?: { kind: LegacyAutomationFailureKind; needsAttention: boolean };
 };
@@ -65,6 +72,8 @@ type LegacyAutomationTaskInput = {
   description?: string;
   sessionId: string;
   prompt: string;
+  kind?: LegacyAutomationTaskKind;
+  script?: string;
   schedule: LegacyAutomationSchedule;
   enabled?: boolean;
   timeoutSeconds?: number;

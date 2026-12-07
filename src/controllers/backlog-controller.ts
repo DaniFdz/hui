@@ -17,7 +17,7 @@ import { writeClipboardText } from "../lib/clipboard.ts";
 import { readKanbanOptions, writeKanbanOptions, type KanbanOptions } from "../lib/kanban.ts";
 import { sessionGroupLabel } from "../lib/session/sessions.ts";
 import type { NoteLevel } from "../lib/session/ui-state.ts";
-import { clampSuggestionIndex, parseTaskSuggestions, type TaskSuggestion, type TaskSuggestionStartMode } from "../lib/task-suggestions.ts";
+import { parseTaskSuggestions, type TaskSuggestion, type TaskSuggestionStartMode } from "../lib/task-suggestions.ts";
 import type { BacklogCardAction } from "../views/kanban.ts";
 import { DEFAULT_SESSION_STAGE, SESSION_STAGE_LABELS } from "../lib/kanban.ts";
 
@@ -48,9 +48,8 @@ export class BacklogController {
   jiraCreateSuggestion: TaskSuggestion | undefined;
   /** Whether Jira is connected, for the suggestion card's actions; unknown until loaded. */
   jiraConfigured: boolean | undefined;
-  /** Pending `suggest_task` cards for the open session, from its snapshot. */
+  /** Pending `suggest_task` rows for the open session, from its snapshot. */
   taskSuggestions: readonly TaskSuggestion[] = [];
-  taskSuggestionIndex = 0;
   taskSuggestionPendingId = "";
   /** HUI-run background watchers for the open session, from its snapshot. */
   watchers: readonly Watcher[] = [];
@@ -258,7 +257,7 @@ export class BacklogController {
     void this.#deps.refreshSessions();
   };
 
-  /** The suggestion card needs to know whether Jira is connected; checked
+  /** The suggested-task rows need to know whether Jira is connected; checked
    * once per page load, and again after the Integrations page changes it. */
   ensureJiraConnectionKnown(): void {
     if (this.jiraConfigured !== undefined) return;
@@ -272,7 +271,6 @@ export class BacklogController {
 
   clearSession(): void {
     this.taskSuggestions = [];
-    this.taskSuggestionIndex = 0;
     this.watchers = [];
     this.watcherPendingId = "";
     this.watcherLog = null;
@@ -280,7 +278,6 @@ export class BacklogController {
   }
 
   adoptSnapshot(suggestions: unknown, watchers: unknown): void {
-    const previousFirst = this.taskSuggestions[0]?.id;
     this.taskSuggestions = parseTaskSuggestions(suggestions);
     if (this.taskSuggestions.length) this.ensureJiraConnectionKnown();
     this.watchers = parseWatchers(watchers);
@@ -290,17 +287,8 @@ export class BacklogController {
     else if (logged && !this.watcherLog?.loading && logged.lastLine !== (this.watcherLog?.lines.findLast((line) => line.trim()) ?? "").trim()) {
       this.viewWatcherLog(logged);
     }
-    // A newly flagged follow-up is shown first; otherwise keep the operator's place.
-    this.taskSuggestionIndex = this.taskSuggestions[0]?.id !== previousFirst
-      ? 0
-      : clampSuggestionIndex(this.taskSuggestionIndex, this.taskSuggestions.length);
     this.#host.requestUpdate();
   }
-
-  setSuggestionIndex = (index: number) => {
-    this.taskSuggestionIndex = clampSuggestionIndex(index, this.taskSuggestions.length);
-    this.#host.requestUpdate();
-  };
 
   startSuggestion = (suggestion: TaskSuggestion, mode: TaskSuggestionStartMode = "session") => {
     const source = this.#deps.selected();
@@ -424,7 +412,6 @@ export class BacklogController {
 
   #setSuggestions(suggestions: readonly TaskSuggestion[]): void {
     this.taskSuggestions = suggestions;
-    this.taskSuggestionIndex = clampSuggestionIndex(this.taskSuggestionIndex, suggestions.length);
     this.#host.requestUpdate();
   }
 

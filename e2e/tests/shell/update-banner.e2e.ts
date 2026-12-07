@@ -14,22 +14,30 @@ test("Dismiss update notification keeps the composer's draft, lasts for that ver
   const review = screen.getByRole("button", "Review update");
   const dismiss = screen.getByRole("button", "Dismiss update notification");
   const message = screen.getByPlaceholder("What should this session work on?");
+  // The draft's source: the New Session form field keeps it across a dismissal and a reload; the visible editor draws
+  // the Slack markers away.
+  const wire = screen.getByTestId("new-session-composer-shell", { visible: true }).getByTestId("composer-markdown");
 
-  const check = await hui.intercept("GET", /\/__hui\/update\/check$/u);
+  // The update notice's check is the page load's own request, so the worker an earlier load registered must not be the
+  // one that answers it, and the route must be in place before the load that asks.
+  await hui.clearOffline();
   await hui.open("/");
+  await expect(screen.getByRole("button", "Start session")).toBeVisible();
+  const check = await hui.intercept("GET", /\/__hui\/update\/check$/u);
+  await hui.reload();
   await check.answer(snapshot("99.0.0"));
   await expect(review).toBeVisible();
   await message.fill("A draft to keep through a dismissal");
 
   await dismiss.tap();
   await expect(banner).toBeHidden();
-  await expect(message).toHaveValue("A draft to keep through a dismissal");
+  await expect(wire).toHaveValue("A draft to keep through a dismissal");
 
   const afterReload = await hui.intercept("GET", /\/__hui\/update\/check$/u);
   await hui.reload();
   await afterReload.answer(snapshot("99.0.0"));
   await expect(banner).toContainText("99.0.0");
-  await expect(message).toHaveValue("A draft to keep through a dismissal");
+  await expect(wire).toHaveValue("A draft to keep through a dismissal");
 
   await dismiss.tap();
   await expect(banner).toBeHidden();
@@ -48,8 +56,11 @@ test("Review update opens the HUI update session and the dialog on the latest re
   const message = screen.getByPlaceholder("What should this session work on?");
   const before = await hui.providerRequests();
 
-  const check = await hui.intercept("GET", /\/__hui\/update\/check$/u);
+  await hui.clearOffline();
   await hui.open("/");
+  await expect(screen.getByRole("button", "Start session")).toBeVisible();
+  const check = await hui.intercept("GET", /\/__hui\/update\/check$/u);
+  await hui.reload();
   await check.answer(snapshot("99.0.0"));
   await expect(review).toBeVisible();
   await message.fill("A draft that Review update must keep");
@@ -74,7 +85,7 @@ test("Review update opens the HUI update session and the dialog on the latest re
   await screen.getByRole("button", "Close").tap();
   await expect(screen.getByText("Update HUI", { exact: true })).toBeHidden();
   await expect(review).toBeFocused();
-  await expect(screen.getByLabel("Message", { visible: true })).toHaveValue("/update");
+  await expect(screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown")).toHaveValue("/update");
   expect(await hui.newSessionDraft()).toBe("A draft that Review update must keep");
 });
 
@@ -82,8 +93,11 @@ test("Escape closes the Update HUI dialog with the draft unchanged and returns f
   const review = screen.getByRole("button", "Review update");
   const message = screen.getByPlaceholder("What should this session work on?");
 
-  const check = await hui.intercept("GET", /\/__hui\/update\/check$/u);
+  await hui.clearOffline();
   await hui.open("/");
+  await expect(screen.getByRole("button", "Start session")).toBeVisible();
+  const check = await hui.intercept("GET", /\/__hui\/update\/check$/u);
+  await hui.reload();
   await check.answer(snapshot("99.0.0"));
   await expect(review).toBeVisible();
   await message.fill("A draft that Escape must keep");
@@ -99,6 +113,6 @@ test("Escape closes the Update HUI dialog with the draft unchanged and returns f
   await expect(screen.getByText("Update HUI", { exact: true })).toBeHidden();
   await expect(review).toBeFocused();
   expect(await hui.newSessionDraft()).toBe("A draft that Escape must keep");
-  await expect(screen.getByLabel("Message", { visible: true })).toHaveValue("/update");
+  await expect(screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown")).toHaveValue("/update");
 });
 

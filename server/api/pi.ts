@@ -1,5 +1,6 @@
-/** Public read-only PI configuration, model catalog, resource documents and mutation results. */
+/** Public read-only PI configuration, commands, model catalog, resource documents and mutation results. */
 import { Type, type Static } from "typebox";
+import { RuntimeCommand } from "./session-events.ts";
 
 export const PiTool = Type.Object({
   name: Type.String(), kind: Type.Union([Type.Literal("builtin"), Type.Literal("hui")]), source: Type.Optional(Type.String()),
@@ -42,6 +43,10 @@ export const PiSnapshot = Type.Object({
 }, { $id: "PiSnapshot" });
 export type PiSnapshot = Static<typeof PiSnapshot>;
 
+/** What a directory's PI setup offers before its session exists: extension commands and prompt templates. */
+export const PiCommands = Type.Object({ commands: Type.Immutable(Type.Array(RuntimeCommand)) }, { $id: "PiCommands" });
+export type PiCommands = Static<typeof PiCommands>;
+
 export const PiResourceDocument = Type.Object({
   id: Type.String(), kind: Type.Union([Type.Literal("skill"), Type.Literal("package"), Type.Literal("extension")]),
   title: Type.String(), fileName: Type.String(), format: Type.Union([Type.Literal("markdown"), Type.Literal("code"), Type.Literal("json")]),
@@ -70,6 +75,7 @@ export type PiError = Static<typeof PiError>;
 
 export const routeSchemas = [
   { method: "GET", path: "/__hui/pi", response: PiSnapshot },
+  { method: "GET", path: "/__hui/pi/commands", response: PiCommands },
   { method: "GET", path: "/__hui/pi/resources/:kind/:id", response: PiResourceDocument },
   { method: "POST", path: "/__hui/pi/packages/install", request: PiInstallRequest, response: PiMutationResult },
   { method: "POST", path: "/__hui/pi/packages/remove", request: PiRemoveRequest, response: PiMutationResult },

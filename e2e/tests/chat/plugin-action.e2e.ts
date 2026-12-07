@@ -6,6 +6,8 @@ test("a plugin action runs the extension without a model turn and a busy menu de
   const session = await hui.createSession({ title: "Plugin action" });
   await hui.open(`/sessions/${session.id}`);
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps the inserted command while the visible editor draws markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const menu = screen.getByLabel("Commands and paths");
   const transcript = screen.getByTestId("transcript");
   const idle = screen.getByLabel("Session status: Idle");
@@ -14,7 +16,7 @@ test("a plugin action runs the extension without a model turn and a busy menu de
   await message.fill("/check-status");
   await expect(menu.getByText("$check-status", { exact: true })).toBeVisible();
   await menu.getByText("$check-status", { exact: true }).tap();
-  await expect(message).toHaveValue("$check-status ");
+  await expect(wire).toHaveValue("$check-status ");
   await message.pressSequentially("ready");
   await screen.getByRole("button", "Send message").tap();
 

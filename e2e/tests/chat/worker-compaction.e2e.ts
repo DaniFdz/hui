@@ -6,6 +6,8 @@ const LONG = `COMPACT_THREE${" kept".repeat(400)}`;
 
 const chat = (screen: Screen) => ({
   message: screen.getByLabel("Message"),
+  // The draft's source: the form field keeps the restored prompt while the visible editor draws markers away.
+  wire: screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown"),
   transcript: screen.getByTestId("transcript"),
   replies: screen.getByTestId("transcript").getByText("Fixture response."),
   marker: screen.getByTestId("transcript").getByLabel(/^Context compacted/u),
@@ -32,10 +34,10 @@ async function send(screen: Screen, text: string) {
 }
 
 async function rewindTo(screen: Screen, hui: Hui, turn: number, text: string) {
-  const { transcript, message } = chat(screen);
-  await hui.peek(transcript.getByText(text));
+  const { transcript, wire } = chat(screen);
+  await hui.messageActions(transcript.getByText(text));
   await transcript.getByRole("button", "Rewind to here").nth(turn).tap();
-  await expect(message).toHaveValue(text);
+  await expect(wire).toHaveValue(text);
 }
 
 test("PI's worker holds the run while it compacts, queues what is sent meanwhile, and Stop cancels it without a marker", { tags: ["CHAT-038"], platforms: ["web"] }, async ({ screen, hui }) => {
