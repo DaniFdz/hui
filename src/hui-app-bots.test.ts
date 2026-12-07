@@ -255,26 +255,17 @@ test("the bot panel saves each setting through its controller and only offers fo
   assert.deepEqual(props.settings.directory.suggestions, ["/box/project"]);
 });
 
-test("chat header actions name each entry: Call calls, Edit edits, and only Delete deletes", () => {
+test("the bot panel's Manage actions open the app's archive and delete confirmations", () => {
   const app = setup();
-  const { template } = workspace(app);
-  const action = binding(template, ".onPaneBotAction");
-  assert.ok(typeof action === "function");
-  const open = vi.fn();
-  app["openCall"] = open;
-  action("call");
-  assert.deepEqual(open.mock.calls, [[BOT]], "Call reaches the same openCall the header's own button did");
-  assert.equal(app["bots"].deleting, undefined, "and starting a call never deletes the bot");
-  assert.equal(app["bots"].archiving, undefined);
-  assert.throws(() => (action as (value: string) => void)("nonsense"), /Unhandled bot header action: nonsense/u,
-    "an action the menu cannot draw fails loudly instead of falling through to Delete");
-  assert.equal(app["bots"].deleting, undefined);
-  app["openEditBot"] = vi.fn();
-  action("edit");
-  assert.deepEqual(vi.mocked(app["openEditBot"]).mock.calls, [[BOT]]);
-  action("archive");
+  const { template, props } = workspace(app);
+  assert.equal(binding(template, ".onPaneBotAction"), undefined, "no header menu is wired any more");
+  assert.equal(typeof props.settings.manage.onArchive, "function");
+  assert.equal(typeof props.settings.manage.onDelete, "function");
+  props.settings.manage.onArchive();
   assert.equal(app["bots"].archiving, BOT);
-  action("delete");
+  assert.equal(app["bots"].deleting, undefined, "archiving never deletes");
+  app["bots"].closeArchive();
+  props.settings.manage.onDelete();
   assert.equal(app["bots"].deleting, BOT);
 });
 
@@ -284,14 +275,12 @@ test("a bot offers calls once the gateway reports a ChatGPT login, and a call al
   workspace(app);
   app.updated(new Map());
   assert.equal(status.mock.calls.length, 1);
-  const unavailable = workspace(app).template;
-  assert.equal(binding(unavailable, ".paneCall"), undefined);
-  assert.equal(binding(unavailable, ".paneVoice"), undefined);
+  assert.equal(workspace(app).props.call, undefined, "without a login the panel's profile offers no Call");
   app["bots"].callsStatus = { model: "live", voices: [], active: 0, limit: 1, chatgpt: { signedIn: true } };
-  assert.deepEqual(binding(workspace(app).template, ".paneCall"), { botId: BOT.id, inCall: false });
+  assert.ok(workspace(app).props.call, "with a login the profile's Call is the chat's own call");
   app["bots"].callsStatus = { model: "live", voices: [], active: 0, limit: 1, chatgpt: { signedIn: false } };
   Object.defineProperty(app["voice"], "call", { get: () => ({ bot: BOT, minimized: true, state: { phase: "listening", startedAt: 0, micMuted: false, speakerMuted: false, delegating: 0, you: "", bot: "" } }) });
-  assert.deepEqual(binding(workspace(app).template, ".paneCall"), { botId: BOT.id, inCall: true });
+  assert.ok(workspace(app).props.call, "a call under way stays reachable even if the login went away");
 });
 
 test("the call's face follows the voice while speaking and the microphone otherwise", () => {

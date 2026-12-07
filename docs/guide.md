@@ -706,7 +706,7 @@ never includes PI's `baseUrl` or credentials.
 
 Each row also has **Metrics**. It opens HUI's measurements for that provider over
 the last 24 hours: generation speed, time to first token, an estimated prompt
-throughput, token counts, averages and a short trend. The chat header's context
+throughput, token counts, averages and a short trend. The composer's context
 ring opens the latest completed request's decode speed and time to first token
 with the full measurement, and the finished turn's own metrics line reads both.
 HUI takes these numbers itself from each request's stream, so
@@ -895,8 +895,8 @@ Everything else starts on the defaults: the model and thinking level a new
 session gets, Settings' utility model, Settings' call voice, *Auto* for
 the language, a private folder of its own and the face its id picks.
 
-**Settings** is the panel's last tab. **Edit bot…** in a bot's **⋯** menu (its
-roster row's or its chat header's) opens the bot's chat on it (the docked panel,
+**Settings** is the panel's last tab. **Edit bot…** in a bot's roster row's
+**⋯** menu, or **Edit** on its panel's overview, opens the bot's chat on it (the docked panel,
 or the sheet on a phone), and **Ctrl+Shift+,** (**⇧⌘,** on a Mac) shows or hides
 it on a bot's chat. It has:
 
@@ -913,6 +913,9 @@ it on a bot's chat. It has:
   is idle (the field is locked while it works). While you have a remote worker,
   **Runs on** shows the machine the bot stays on: *Local*, or its worker
   ([below](#bots-on-a-worker)).
+- **Manage**: **Archive bot…** and **Delete bot…**, which ask first in the same
+  confirmations as the roster row's menu
+  ([Archiving and deleting](#archiving-and-deleting)).
 
 Every change saves on its own as you make it; there is no Save button. A row
 says *Saving…* while the gateway takes the change and shows the reason if it
@@ -1474,7 +1477,7 @@ tree; a browser opens it from a link on HUI's own pages, such as the Bots tab
 
 ### Calls with GPT-Live
 
-A bot's chat calls it from its ⋯ menu, and its panel from its own Call button.
+A bot's chat calls it from the composer's round button, and its panel from its own Call button.
 Calls talk to GPT-Live in real time through the ChatGPT login you added in
 Settings → Models, so both show once there is one. The call opens over the chat
 with the bot's face in its color, a timer, captions of what you said and of the
@@ -1634,15 +1637,17 @@ hui bot export ada --add 'remove:ddtool auth token => the token command'  # and 
 
 ### Archiving and deleting
 
-`hui bot remove ada` archives the bot: its chat transcript and memory are kept,
+`hui bot remove ada` (or **Archive…** in a bot's roster row's ⋯ menu, or
+**Archive bot…** at the end of its panel's Settings) archives the bot: its chat transcript and memory are kept,
 a running turn stops, messages still queued for it are withdrawn and its
 routines are disabled. `hui bot list --archived` (or **Show archived** in the
 Bots tab) shows archived bots and `hui bot restore ada` (or their **Restore**)
 brings one back; its routines stay disabled until you turn them on again in
 Automations or its Routines panel.
 
-`hui bot delete ada` (or **Delete…** in a bot's ⋯ menu in the Bots tab, or an
-archived bot's trash icon) deletes a bot for good, active or archived, after
+`hui bot delete ada` (or **Delete…** in a bot's roster row's ⋯ menu in the
+Bots tab, **Delete bot…** at the end of its panel's Settings, or an archived
+bot's trash icon) deletes a bot for good, active or archived, after
 asking (`--yes` skips the question, and is needed where it cannot ask): its turn
 stops, its chat leaves HUI, and its routines, its memory and its folder go,
 SOUL.md and every file in it included. A folder you chose as its workspace is

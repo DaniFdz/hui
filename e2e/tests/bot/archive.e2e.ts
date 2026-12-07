@@ -2,7 +2,7 @@
  * routines, stops a running turn and offers Restore in its toast, while Cancel leaves the bot as it was (BOT-014). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
-import { roster } from "./bot-panel.ts";
+import { panelOverview, roster } from "./bot-panel.ts";
 
 type Bot = { id: string; sessionId: string; archived?: boolean; status?: string };
 
@@ -16,11 +16,11 @@ test("Archive… asks first with the focus on Cancel, and Archive takes the bot 
   const routines = async () => (await hui.api<{ tasks: { sessionId: string; enabled: boolean }[] }>("GET", "/__hui/automation")).tasks.filter((task) => task.sessionId === bot.sessionId);
 
   await hui.open(`/bots/${bot.id}`);
-  const header = screen.getByTestId("chat-header");
-  const archiveItem = async () => {
-    await header.getByRole("button", "Actions for Sleeper").tap();
-    await screen.getByText("Archive…", { exact: true, visible: true }).tap();
-  };
+  // The chat header carries no ⋯ menu: Archive lives at the end of the panel's Settings.
+  const panel = await panelOverview(screen, "Sleeper");
+  await panel.getByRole("button", /^Model /u).tap();
+  await expect(panel.getByLabel("Settings")).toBeVisible();
+  const archiveItem = async () => panel.getByRole("button", "Archive bot…").tap();
 
   await archiveItem();
   const dialog = screen.getByRole("dialog", { name: "Archive Sleeper?" });

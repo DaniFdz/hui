@@ -9,7 +9,7 @@ const cases: UseCase[] = [
   {
     id: "CALL-001",
     title: "See Call when a ChatGPT login exists",
-    behaviour: "With a ChatGPT login, a bot's chat header draws no Call of its own: the chat's call is the composer's round *Start a live call* button, its one primary action while the draft is empty, and the first item of its header's ⋯ menu, labelled `Call <bot>`. Its overview profile shows a Call button too. Without a login neither the ⋯ menu nor the profile offers Call, and the bot's Settings tab says *Needs a ChatGPT login* beside its Calls heading; a login status that could not be read also leaves Call out, and the note stays away rather than claim a login is missing.",
+    behaviour: "With a ChatGPT login, a bot's chat header draws no Call of its own: the chat's call is the composer's round *Start a live call* button, its one primary action while the draft is empty. Its overview profile shows a Call button too. Without a login neither the profile nor the composer's slot offers Call, and the bot's Settings tab says *Needs a ChatGPT login* beside its Calls heading; a login status that could not be read also leaves Call out, and the note stays away rather than claim a login is missing.",
     spec: ["SPEC.md#bots", GPT_LIVE_ONLY, "docs/api.md#get-__huicalls"],
     surfaces: ["route:GET /__hui/calls"],
     journeys: ["bot-setup"],
@@ -82,7 +82,7 @@ const cases: UseCase[] = [
   {
     id: "CALL-009",
     title: "Minimize a call and return to it",
-    behaviour: "**Minimize the call** shrinks the call to a bar above the chat with the bot's face, name, status, timer, a microphone button and Hang up; the chat underneath is usable. The bar's `Return to the call with <bot>`, or the header's button of the same name, opens the call view again with the call still running.",
+    behaviour: "**Minimize the call** shrinks the call to a bar above the chat with the bot's face, name, status, timer, a microphone button and Hang up; the chat underneath is usable. The bar's `Return to the call with <bot>`, or the composer's round button labelled `Return to the live call`, opens the call view again with the call still running.",
     spec: ["SPEC.md#bots"],
     surfaces: [],
     web: "required",
@@ -265,7 +265,7 @@ const cases: UseCase[] = [
   {
     id: "CALL-033",
     title: "Start a live call from a conversation's composer",
-    behaviour: "A conversation spends the composer's one primary action on its live call while its draft is empty: *Start a live call*, beside the attachment control and the dictation microphone. Words typed into the draft (or a file attached) take that slot as *Send message*, and clearing them gives it back. Pressing it places a live call with that conversation — a bot's chat places its bot's call, and any other conversation its own title and instructions from its context — and draws the same full call view and the same minimized strip, with its own name, the status, the timer, the newest words and the same controls; the chat under the strip stays readable and typeable, *Return to the call with <title>* opens the full view, and the button reads *Return to the live call* while the call is up. A call that fails says why and *Back to the chat* closes it, leaving the composer's button ready to place another. A bot's chat draws this same button, and its header's ⋯ menu holds the chat's other call entry, labelled `Call <bot>`; both drive the same single call: this button ends a call that is already up elsewhere (with the sentence on the call it opens) because the operator pressed it to talk now, while the ⋯ menu's Call keeps refusing with the toast that names the call to hang up.",
+    behaviour: "A conversation spends the composer's one primary action on its live call while its draft is empty: *Start a live call*, beside the attachment control, the context ring and the dictation microphone. Words typed into the draft (or a file attached) take that slot as *Send message*, and clearing them gives it back. Pressing it places a live call with that conversation — a bot's chat places its bot's call, and any other conversation its own title and instructions from its context — and draws the same full call view and the same minimized strip, with its own name, the status, the timer, the newest words and the same controls; the chat under the strip stays readable and typeable, *Return to the call with <title>* opens the full view, and the button reads *Return to the live call* while the call is up. A call that fails says why and *Back to the chat* closes it, leaving the composer's button ready to place another. A bot's chat draws this same button, and its panel profile offers the same Call. The composer's button places a call even when one is already up elsewhere (with the sentence on the call it opens) because the operator pressed it to talk now, while another bot's Call keeps refusing with the toast that names the call to hang up.",
     spec: ["SPEC.md#bots", CALLS],
     surfaces: [],
     web: "required",

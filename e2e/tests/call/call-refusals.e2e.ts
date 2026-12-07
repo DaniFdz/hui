@@ -39,7 +39,6 @@ const REFUSALS = [
 test("a call ChatGPT will not take shows Call failed with the gateway's message, and Back to the chat leaves no card", { tags: ["CALL-013"], platforms: ["web"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string } }>("POST", "/__hui/bots", { name: "Juno", soul: "# Who I am\nA fixture bot.\n" })).bot;
   const signedIn = await hui.answerAll("GET", /\/__hui\/calls$/u, SIGNED_IN);
-  const header = screen.getByTestId("chat-header");
   try {
     await hui.open(`/bots/${bot.id}`);
     // The fake microphone answers, so a call gets as far as asking the gateway to start it.
@@ -71,12 +70,12 @@ test("a call ChatGPT will not take shows Call failed with the gateway's message,
       await expect(screen.getByLabel("Call with Juno")).toHaveCount(0);
     }
 
-    // A call that never started leaves nothing in the chat, and the focus goes back to the chat's own call entries:
-    // the header's ⋯ menu, whose first item places the call.
+    // A call that never started leaves nothing in the chat, and the focus goes back to the chat's composer, ready to
+    // place the call again.
     await expect(transcript).toBeVisible();
     await expect.poll(async () => hui.textOf(transcript)).toBe(chat);
     await expect(transcript.getByText(/^Call with Juno/u)).toHaveCount(0);
-    await expect(header.getByRole("button", "Actions for Juno")).toBeFocused();
+    await expect(screen.getByLabel("Message")).toBeFocused();
   } finally {
     await signedIn.stop();
   }

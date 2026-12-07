@@ -1,4 +1,4 @@
-/** New bot makes a bot at once and opens its chat on its own first question, and a bot's chat shows its face, name, title and status, its panel and its menu, invites you when empty and marks the bot read (BOT-004, BOT-010). */
+/** New bot makes a bot at once and opens its chat on its own first question, and a bot's chat shows its face, name, title, status and panel, invites you when empty and marks the bot read (BOT-004, BOT-010). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -47,7 +47,7 @@ test("New bot creates a bot at once and opens its chat on its centered note and 
   expect(await hui.url()).toBe(url);
 });
 
-test("opening a bot's chat shows its name, status, panel and menu, an empty chat invites you, and opening it marks the bot read", { tags: ["BOT-010"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("opening a bot's chat shows its name, status and panel, an empty chat invites you, and opening it marks the bot read", { tags: ["BOT-010"], platforms: ["web"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string; sessionId: string } }>("POST", "/__hui/bots", { name: "Solo", title: "Fixture helper", soul: "# Who I am\nA terse fixture bot.\n" })).bot;
   const row = screen.getByLabel(/^Solo,/u);
   await screen.getByRole("tab", "Bots").tap();
@@ -68,15 +68,19 @@ test("opening a bot's chat shows its name, status, panel and menu, an empty chat
   await expect(header.getByText("Solo", { exact: true })).toBeVisible();
   await expect(header.getByText("Fixture helper · Idle")).toBeVisible();
   await expect(header.getByLabel("Session status: Idle")).toBeVisible();
-  const menu = header.getByRole("button", "Actions for Solo");
-  await expect(menu).toHaveCount(1);
-  await menu.tap();
-  for (const action of ["Edit bot…", "Archive…", "Delete…"]) await expect(screen.getByText(action, { exact: true, visible: true })).toBeVisible();
-  await hui.keyboard.down("Escape");
-  await hui.keyboard.up("Escape");
+  // The header keeps one bot control, its panel toggle; no ⋯ menu sits beside it.
+  await expect(header.getByRole("button", /^Actions for/u)).toHaveCount(0);
+  await expect(header.getByRole("button", "Show the bot panel")).toBeVisible();
 
   await screen.getByRole("button", "Show the bot panel").tap();
-  await expect(screen.getByLabel("Solo: bot panel")).toBeVisible();
+  const panel = screen.getByLabel("Solo: bot panel");
+  await expect(panel).toBeVisible();
+  // Settings ends with the Manage section: the menu's Archive and Delete entries live there now.
+  await panel.getByRole("button", /^Model /u).tap();
+  await expect(panel.getByLabel("Settings")).toBeVisible();
+  await expect(panel.getByRole("heading", "Manage")).toBeVisible();
+  await expect(panel.getByRole("button", "Archive bot…")).toBeVisible();
+  await expect(panel.getByRole("button", "Delete bot…")).toBeVisible();
 
   await hui.open("/");
   await hui.api("POST", `/__hui/bots/${bot.id}/messages`, { text: "E2E_REPLY:UmVhZHkgd2hlbiB5b3UgYXJlLg" });
