@@ -2,8 +2,9 @@
  * A bot's own work is visible where the bot is (BOT-080, BOT-081): its panel's overview draws Work first among the
  * things the bot does on its own, the sessions its chat started in Needs you, Working and Recent lanes with their
  * counts and the rest behind Show N more, and its roster row counts what it has in flight and lists its own chat and
- * those sessions on request. Both read the same registry the shell already holds; a plain click on a Work row opens
- * that session in the app, and coming back to the bot draws the queue's first rows again.
+ * those sessions on request. Every session row names what its session is doing in words beside its title. Both read the
+ * same registry the shell already holds; a plain click on a Work row opens that session in the app, and coming back to
+ * the bot draws the queue's first rows again.
  */
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -61,6 +62,9 @@ test("a bot's panel queues the sessions it started and its roster row counts and
     // Each row's dot takes the tone the sidebar's own status glyph gives it: a question or a live turn.
     await expect(panel.getByRole("link", { name: /^Work waiting/u })).toHaveAttribute("data-work-tone", "question");
     await expect(panel.getByRole("link", { name: /^Work running/u })).toHaveAttribute("data-work-tone", "busy");
+    // And the row paints what it is doing in words, not only in its accessible name.
+    await expect(panel.getByRole("link", { name: /^Work running/u }).getByText("Running", { exact: true })).toBeVisible();
+    await expect(panel.getByRole("link", { name: /^Work waiting/u }).getByText("Waiting for your answer", { exact: true })).toBeVisible();
 
     // Show more draws the ninth row in place, without leaving the bot.
     const before = await hui.url();
@@ -100,6 +104,9 @@ test("a bot's panel queues the sessions it started and its roster row counts and
     await expect(children.getByRole("link", { name: /^Work running/u })).toBeVisible();
     await expect(children.getByRole("link", { name: /^Work waiting/u })).toBeVisible();
     await expect(children.getByRole("link", { name: /^Work finished 0 /u })).toBeVisible();
+    // Each child row says what its session is doing too: the live turn, and the one that finished first.
+    await expect(children.getByRole("link", { name: /^Work running/u }).getByText("Running", { exact: true })).toBeVisible();
+    await expect(children.getByRole("link", { name: /^Work finished 0 /u }).getByText("Idle", { exact: true })).toBeVisible();
     // Its own chat first, then every session it started, each once.
     await expect(rows(children)).toHaveCount(9);
     await expect.poll(async () => (await chat.boundingBox())!.y)

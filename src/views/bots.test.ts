@@ -112,7 +112,10 @@ test("a bot shows its face, or its emoji while it has one, always decorative bes
   assert.match(avatar, /class="bot-avatar bot-avatar--\$\{size\} bot-avatar--emoji"[^>]*aria-hidden="true"/u);
   assert.match(avatar, /class="bot-avatar bot-avatar--\$\{size\} bot-avatar--face" aria-hidden="true"><hui-bot-face size=\$\{size\} shape=\$\{look\.shape\} ears=\$\{look\.ears \?\? ""\} \.color=\$\{look\.color\}/u);
   assert.match(avatar, /\.seed=\$\{look\.seed\} state=\$\{options\.state \?\? "idle"\} \.level=\$\{options\.level\}/u);
-  assert.doesNotMatch(source, /botAvatar\(|data-tone=|initial/u, "the letter avatar is gone");
+  assert.doesNotMatch(source, /botAvatar\(|initial/u, "the letter avatar is gone");
+  // The letter avatar carried a `data-tone` of its own; `data-tone` now belongs to a session's status word, so the guard
+  // checks the avatar it draws instead of the whole file.
+  assert.doesNotMatch(avatar, /data-tone=/u, "the avatar draws no tone attribute");
 });
 
 test("roster rows: a finished turn unread is a green dot, a resting bot sleeps, a working one has no badge, the open one is awake", () => {
@@ -532,6 +535,30 @@ test("the roster's row counts the sessions it has in flight and, opened, lists i
   assert.equal(expanded.match(/class="bot-row-child(?: bot-row-child--chat)?"/gu)?.length, 4, "one row for the chat and each session");
 });
 
+test("the roster's expansion says what each started session is doing in its row, and adds no row", () => {
+  const boss = botView("boss", { name: "Boss", status: "running", updatedAt: at(1) });
+  const page = markup(renderBotRoster({
+    bots: [boss], query: "", showHidden: false, showArchived: false, activeBotId: "", menuFor: "", pendingId: "", now: NOW,
+    work: botWorkQueues(new Map([["boss", [
+      startedSession("s-wait", "Answer the review", { status: "waiting", updatedAt: at(9) }),
+      startedSession("s-run", "Ship the rail", { status: "running", updatedAt: at(8) }),
+      startedSession("s-done", "Read the old logs", { updatedAt: at(5) }),
+    ]]])),
+    expandedSessions: new Set(["boss"]), onToggleSessions: () => {},
+  } as unknown as BotRosterProps, { navigate: () => {}, dialog: () => {} }));
+  // Painted between the title and the time, in the order the link is read in.
+  assert.match(page, /<span class="bot-row-child__title">Ship the rail<\/span>\s*<span class="bot-status-word" data-tone=busy>Running<\/span>\s*<time class="bot-row-child__time"/u);
+  assert.match(page, /<span class="bot-row-child__title">Read the old logs<\/span>\s*<span class="bot-status-word" data-tone=rest>Idle<\/span>\s*<time class="bot-row-child__time"/u);
+  assert.match(page, /<span class="bot-row-child__title">Answer the review<\/span>\s*<span class="bot-status-word" data-tone=question>Waiting for your answer<\/span>/u);
+  assert.equal(page.match(/class="bot-status-word"/gu)?.length, 3, "one word per started session");
+  // The bot's own chat is not a session it started, so its row carries no status: read the one row, not the page.
+  const chat = page.slice(page.indexOf('class="bot-row-child bot-row-child--chat"'));
+  const chatRow = chat.slice(0, chat.indexOf("</li>"));
+  assert.match(chatRow, /Chat with Boss/u, "the row under test is the bot's own chat");
+  assert.doesNotMatch(chatRow, /bot-status-word/u, "the chat's own row carries none");
+  assert.equal(page.match(/class="bot-row-child(?: bot-row-child--chat)?"/gu)?.length, 4, "one row for the chat and each session");
+});
+
 test("a hidden bot offers no count and no sessions, even while it started some", () => {
   const hidden = botView("boss", { name: "Boss", hidden: true, status: "running" });
   const page = markup(renderBotRoster({
@@ -575,6 +602,42 @@ test("a bot that started nothing says so in one calm hint", () => {
   const page = markup(renderBotPanel(overviewProps({ queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} })));
   assert.match(page, /class="bot-panel__hint">Nothing yet\. Sessions Ada starts show here\.</u);
   assert.doesNotMatch(page, /bot-work__lane|bot-overview__counts/u);
+});
+
+test("a Work row says what its session is doing beside its dot, for a reader who is not reading the lane", () => {
+  const sessions = [
+    startedSession("s-run", "Ship the rail", { status: "running", updatedAt: at(8) }),
+    startedSession("s-wait", "Answer the review", { status: "waiting", updatedAt: at(9) }),
+    startedSession("s-bad", "Lost the box", { status: "error", updatedAt: at(7) }),
+    startedSession("s-done", "Read the old logs", { updatedAt: at(5) }),
+  ];
+  const page = markup(renderBotPanel(overviewProps({ queue: botWorkQueue(sessions), expanded: false, onToggle: () => {} })));
+  // The word sits where the dot's status was only announced, in the dot's own tone, between the title and the time.
+  assert.match(page, /<span class="bot-work__title">Ship the rail<\/span>\s*<span class="bot-status-word" data-tone=busy>Running<\/span>\s*<time class="bot-work__time"/u);
+  assert.match(page, /<span class="bot-work__title">Answer the review<\/span>\s*<span class="bot-status-word" data-tone=question>Waiting for your answer<\/span>/u);
+  assert.match(page, /<span class="bot-work__title">Lost the box<\/span>\s*<span class="bot-status-word" data-tone=error>Error<\/span>/u);
+  assert.match(page, /<span class="bot-work__title">Read the old logs<\/span>\s*<span class="bot-status-word" data-tone=rest>Idle<\/span>/u);
+  // It is no longer said twice: the link's name is the title, the word and the time, once each.
+  assert.doesNotMatch(page, /class="sr-only"/u, "the hidden copy of the status is gone");
+  assert.equal(page.match(/>Running</gu)?.length, 1, "a live row says it once, not in a copy beside the word");
+  assert.match(page, /<a class="bot-work__link" href=\/sessions\/s-run data-work-tone=busy[^>]*>\s*<span class="bot-work__dot" aria-hidden="true"><\/span>\s*<span class="bot-work__title">Ship the rail<\/span>\s*<span class="bot-status-word" data-tone=busy>Running<\/span>\s*<time/u, "title, status, time, in that order");
+});
+
+test("a session row's status word stays on one line within half the row, so the title gives way first", () => {
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  const rule = between(css, ".bot-status-word {", "}");
+  assert.match(rule, /flex: 0 0 auto;/u, "never shaved below its own words: the half-row cap bounds it, not the title");
+  assert.match(rule, /min-width: 0;/u);
+  assert.match(rule, /max-width: 50%;/u, "it never takes more than half the row, so the title keeps the rest");
+  assert.match(rule, /overflow: hidden;/u);
+  assert.match(rule, /color: var\(--muted\);/u);
+  assert.match(rule, /font-size: var\(--control-ui-text-xs\);/u, "the small status size the file already uses");
+  assert.match(rule, /text-overflow: ellipsis;/u);
+  assert.match(rule, /white-space: nowrap;/u, "one line");
+  assert.match(css, /\.bot-status-word\[data-tone="question"\] \{ color: var\(--warn\); \}/u);
+  assert.match(css, /\.bot-status-word\[data-tone="away"\] \{ color: var\(--warn\); \}/u);
+  assert.match(css, /\.bot-status-word\[data-tone="error"\] \{ color: var\(--danger\); \}/u);
+  assert.match(css, /\.bot-status-word\[data-tone="busy"\] \{ color: var\(--accent\); \}/u);
 });
 
 test("a Work row draws an unreachable machine in the warn tone, not the muted dot of a finished one", () => {

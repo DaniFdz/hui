@@ -682,6 +682,13 @@
 .bot-work__link[data-work-tone="busy"] .bot-work__dot { background: var(--accent); animation: bot-work-pulse 1.4s ease-in-out infinite; }
 .bot-work__title { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
 .bot-work__time { flex: none; color: var(--muted); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; }
+/* A session row's status in words, in both bot lists: plain toned text capped at half the row, so the title keeps the
+   rest. One line, ellipsised when the whole word does not fit. */
+.bot-status-word { flex: 0 0 auto; min-width: 0; max-width: 50%; overflow: hidden; color: var(--muted); font-size: var(--control-ui-text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.bot-status-word[data-tone="question"] { color: var(--warn); }
+.bot-status-word[data-tone="away"] { color: var(--warn); }
+.bot-status-word[data-tone="error"] { color: var(--danger); }
+.bot-status-word[data-tone="busy"] { color: var(--accent); }
 .bot-work__more { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; color: var(--muted); }
 .bot-work__more .bot-work__chevron { display: flex; }
 .bot-work__more svg { width: 14px; height: 14px; transition: transform 120ms ease; }
