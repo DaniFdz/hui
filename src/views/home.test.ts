@@ -433,6 +433,8 @@ test("both composers boot on a plain Markdown textarea and swap to the Slack-mar
   assert.match(styles, /\.agent-chat__composer-combobox > textarea/u);
   assert.match(styles, /\.agent-chat__composer-combobox > \.cm-editor/u);
   assert.match(styles, /\.agent-chat__composer-combobox > \.cm-editor \.cm-md-bold/u);
+  // A fence's lines draw as one tinted code block, in either theme.
+  assert.match(styles, /\.agent-chat__composer-combobox > \.cm-editor \.cm-md-code-line[\s\S]*color-mix\(in srgb, currentColor/u);
   assert.match(styles, /\.agent-chat__composer-placeholder\s*\{/u);
   assert.match(styles, /\.chat-group\.user:not\(\.chat-group--peer\) \.chat-text :is\(\.code-block-wrapper pre, pre code\)/u);
 });
