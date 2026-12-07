@@ -1699,7 +1699,14 @@ export class HuiApp extends HuiElement {
     const started = bot
       ? this.voice.startCall({ kind: "bot", id: bot.id, sessionId: bot.sessionId, name: bot.name }, { replace: true })
       : this.voice.startCall({ kind: "session", id: session.id, sessionId: session.id, name: session.title?.trim() || "This conversation" }, { replace: true });
-    if (!started) this.sessions.notify(`Hang up the call with ${this.voice.call?.bot.name ?? "the other one"} first.`, true);
+    if (!started) {
+      this.sessions.notify(`Hang up the call with ${this.voice.call?.bot.name ?? "the other one"} first.`, true);
+      return;
+    }
+    // The composer's button is the call entry now, so the call it starts takes focus as the header's Call does: the
+    // overlay covers the editor that was focused, and leaving focus behind it would keep the chat typing into an editor
+    // nobody can see. A call is only placed from a composer on screen, so no panel is hiding this view.
+    void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call__control--hangup, .bot-call__close")?.focus());
   }
 
   /** What the composers draw for the microphone. */
