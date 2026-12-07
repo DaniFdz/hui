@@ -9,8 +9,8 @@
  * Markdown in the transcript. Plain Enter inside an unclosed fenced code block inserts a newline instead of sending
  * half-written code; inside a list it continues the list and on an empty item it ends it; Shift+Enter adds a line
  * inside a list item or a quote, and on a block's empty last line it leaves the fence or the quote. `Mod+Enter` always
- * sends or queues. `Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, `Mod+K`, paste-URL-on-selection, and list/fence `Tab` work
- * as plain Markdown edits with native browser undo.
+ * sends or queues. `Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, paste-URL-on-selection and list/fence `Tab` work as plain
+ * Markdown edits with native browser undo; `Mod+K` stays the command palette's.
  *
  * `SwappableComposerEditor` is the composer everything else holds — the view, the composer controller, dictation and the
  * app — and it hands every call, `control` included, to whichever surface draws the draft, so a holder never reaches a

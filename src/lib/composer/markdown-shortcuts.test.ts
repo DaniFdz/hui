@@ -32,7 +32,7 @@ test("isInsideOpenCodeFence tracks top-level, quoted and list-nested fences accu
   assert.equal(isInsideOpenCodeFence("- item\n\n    ```js\n    foo()\n    ```", 35), false);
 });
 
-test("wrapSelectionAsLink handles paste-URL, Mod+K, parenthesized destinations and bracket labels", () => {
+test("wrapSelectionAsLink handles paste-URL, an empty destination, parenthesized destinations and bracket labels", () => {
   assert.equal(isHttpUrl("https://example.com/docs"), true);
   assert.equal(isHttpUrl("javascript:alert(1)"), false);
 

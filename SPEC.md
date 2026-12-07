@@ -1986,8 +1986,8 @@ the fence is closed on that line with the caret in a new paragraph below it, and
 quote line becomes the blank line that ends the quote. In both cases the prose typed next
 is its own paragraph, not the block's lazy continuation.
 Cmd/Ctrl+Enter always sends or queues from anywhere, and touch devices or the
-modifier-Enter preference keep plain Enter as a newline. Cmd/Ctrl+B, I, E, Shift+X and
-K wrap or unwrap the selection with the Slack markers (`*`, `_`, `` ` ``, `~`, `[](url)`),
+modifier-Enter preference keep plain Enter as a newline. Cmd/Ctrl+B, I, E and Shift+X
+wrap or unwrap the selection with the Slack markers (`*`, `_`, `` ` ``, `~`, `[](url)`),
 pasting an HTTP(S) URL over selected text creates `[text](url)`, and Tab / Shift+Tab
 indent or outdent by two spaces inside an open code fence or on a Markdown list line
 while leaving focus movement unchanged elsewhere. Pasted images and very long text

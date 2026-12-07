@@ -2,7 +2,7 @@
  * Pure plain-Markdown helpers for the ChatGPT-style composer textarea: detecting an unclosed fenced code block
  * (including inside quotes and lists) so plain Enter inserts a newline instead of sending unfinished code; entering and
  * leaving lists, quotes and fences with Enter and Shift+Enter; wrapping/unwrapping Markdown syntax on formatting chords
- * (`Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`, `Mod+K`); paste-URL-onto-selection; and list/fence Tab indent.
+ * (`Mod+B`, `Mod+I`, `Mod+E`, `Mod+Shift+X`); paste-URL-onto-selection; and list/fence Tab indent.
  */
 
 const HTTP_URL_RE = /^https?:\/\/[^\s<>]+$/iu;
@@ -174,7 +174,7 @@ function escapeLinkLabel(label: string): string {
 
 /**
  * Turns `[start, end)` into a Markdown link. With `url` (e.g. pasting a URL over selected text), produces
- * `[selected](url)` with escaped `]` in the label and puts the caret after `)`. Without `url` (`Mod+K`), puts the
+ * `[selected](url)` with escaped `]` in the label and puts the caret after `)`. Without `url` (a paste), puts the
  * caret inside `()` or `[]`.
  */
 export function wrapSelectionAsLink(text: string, start: number, end: number, url?: string): TextEdit {
