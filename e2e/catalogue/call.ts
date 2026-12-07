@@ -86,7 +86,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#bots"],
     surfaces: [],
     web: "required",
-    phone: "backlog",
+    phone: { excluded: "Placing the call needs a microphone to offer, and the headless phone targets have no capture device to grant: the call's entry and view are proved on the web with Chromium's fake microphone, and the phone draws the same composer slot (SHELL-047).", decision: "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03" },
   },
   {
     id: "CALL-010",
@@ -113,7 +113,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#bots", "docs/api.md#post-__huibotsidcalls"],
     surfaces: ["route:POST /__hui/bots/:id/calls"],
     web: "required",
-    phone: "backlog",
+    phone: { excluded: "Placing the call needs a microphone to offer, and the headless phone targets have no capture device to grant: the call's entry and view are proved on the web with Chromium's fake microphone, and the phone draws the same composer slot (SHELL-047).", decision: "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03" },
   },
   {
     id: "CALL-013",
@@ -122,7 +122,7 @@ const cases: UseCase[] = [
     spec: [CALLS, "docs/api.md#post-__huibotsidcalls"],
     surfaces: ["route:POST /__hui/bots/:id/calls"],
     web: "required",
-    phone: "backlog",
+    phone: { excluded: "Placing the call needs a microphone to offer, and the headless phone targets have no capture device to grant: the call's entry and view are proved on the web with Chromium's fake microphone, and the phone draws the same composer slot (SHELL-047).", decision: "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03" },
   },
   {
     id: "CALL-014",

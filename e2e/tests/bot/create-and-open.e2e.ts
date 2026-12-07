@@ -1,6 +1,7 @@
 /** New bot makes a bot at once and opens its chat on its own first question, and a bot's chat shows its face, name, title, status and panel, invites you when empty and marks the bot read (BOT-004, BOT-010). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
+import { hideBotPanel, roster } from "./bot-panel.ts";
 
 const NAME_QUESTION = "Hi, I'm new here and I don't have a name yet. What would you like to call me?";
 
@@ -47,16 +48,19 @@ test("New bot creates a bot at once and opens its chat on its centered note and 
   expect(await hui.url()).toBe(url);
 });
 
-test("opening a bot's chat shows its name, status and panel, an empty chat invites you, and opening it marks the bot read", { tags: ["BOT-010"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("opening a bot's chat shows its name, status and panel, an empty chat invites you, and opening it marks the bot read", { tags: ["BOT-010"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string; sessionId: string } }>("POST", "/__hui/bots", { name: "Solo", title: "Fixture helper", soul: "# Who I am\nA terse fixture bot.\n" })).bot;
   const row = screen.getByLabel(/^Solo,/u);
-  await screen.getByRole("tab", "Bots").tap();
+  await hui.open("/");
+  await roster(screen, hui);
   await expect(row).toBeVisible();
   await row.tap();
   await expect.poll(() => hui.url()).toMatch(new RegExp(`/bots/${bot.id}$`, "u"));
-  await expect(screen.getByLabel("Solo: bot panel")).toBeVisible();
-  await screen.getByRole("button", "Hide the bot panel").tap();
-  await expect(screen.getByLabel("Solo: bot panel")).toBeHidden();
+
+  // A wide layout docks the panel open; a phone opens its chat with the panel closed. Either way the chat is behind it.
+  const panel = screen.getByLabel("Solo: bot panel");
+  if (await panel.isVisible()) await hideBotPanel(screen);
+  await expect(panel).toBeHidden();
   await expect.poll(() => screen.getByText("Solo", { exact: true }).count()).toBe(2);
   await expect.poll(async () => (await hui.faces()).map((face) => face.size)).toEqual(["sm", "sm", "md", "lg"]);
   await expect.poll(async () => (await hui.faces()).filter((face) => face.shape !== "")).toHaveLength(4);
@@ -73,7 +77,6 @@ test("opening a bot's chat shows its name, status and panel, an empty chat invit
   await expect(header.getByRole("button", "Show the bot panel")).toBeVisible();
 
   await screen.getByRole("button", "Show the bot panel").tap();
-  const panel = screen.getByLabel("Solo: bot panel");
   await expect(panel).toBeVisible();
   // Settings ends with the Manage section: the menu's Archive and Delete entries live there now.
   await panel.getByRole("button", /^Model /u).tap();
@@ -84,6 +87,7 @@ test("opening a bot's chat shows its name, status and panel, an empty chat invit
 
   await hui.open("/");
   await hui.api("POST", `/__hui/bots/${bot.id}/messages`, { text: "E2E_REPLY:UmVhZHkgd2hlbiB5b3UgYXJlLg" });
+  await roster(screen, hui);
   await expect(screen.getByLabel(/^Solo,.*unread$/u)).toBeVisible();
   await screen.getByLabel(/^Solo,.*unread$/u).tap();
   await expect(screen.getByTestId("transcript").getByText("Ready when you are.")).toBeVisible();
