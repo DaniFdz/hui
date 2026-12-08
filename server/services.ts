@@ -1419,7 +1419,7 @@ export const sessionActionRoutes = createSessionActionRoutes({
   // the supervisor read the same row.
   onAutonomousChange: async (record, mode) => {
     const current = (await readRegistry()).find((each) => each.id === record.id) ?? record;
-    await setCoordinationState(current, mode === "off" && !current.lead ? "planning" : "executing");
+    await setCoordinationState(current, mode === "off" ? "planning" : "executing");
   },
   refreshProgress: (record) => sessionProgress.refresh(record.id, async () => {
     if (!liveSessions.ensure(record)) throw new Error(`unknown session: ${record.id}`);
