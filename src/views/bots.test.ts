@@ -623,10 +623,10 @@ test("a Work row says what its session is doing beside its dot, for a reader who
   assert.match(page, /<a class="bot-work__link" href=\/sessions\/s-run data-work-tone=busy[^>]*>\s*<span class="bot-work__dot" aria-hidden="true"><\/span>\s*<span class="bot-work__title">Ship the rail<\/span>\s*<span class="bot-status-word" data-tone=busy>Running<\/span>\s*<time/u, "title, status, time, in that order");
 });
 
-test("a session row's status word yields before its title, which keeps a readable floor", () => {
+test("a session row's status word shares the row with its title, which keeps a readable floor", () => {
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
   const rule = between(css, ".bot-status-word {", "}");
-  assert.match(rule, /flex: 0 1 auto;/u, "the word yields and ellipsises before the title does");
+  assert.match(rule, /flex: 0 1 auto;/u, "the word gives back the width it does not need, as the title beside it does");
   assert.match(rule, /min-width: 0;/u);
   assert.match(rule, /max-width: 45%;/u, "it still never takes half the row, so the title keeps the rest");
   assert.match(rule, /overflow: hidden;/u);
@@ -641,6 +641,14 @@ test("a session row's status word yields before its title, which keeps a readabl
   // The title it shares the row with cannot be squeezed below a few characters, whatever the row width.
   const title = between(css, ".app-shell .bot-row-child__title {", "}");
   assert.match(title, /min-width: 6ch;/u, "the title keeps a readable floor beside the word");
+});
+
+test("a Work row keeps the word Idle when a failed run left its session idle, and tones it as the failure", () => {
+  // The word stays the status label while the tone carries the failure: the lane and the colour do the work.
+  const failed = startedSession("s-failed", "Lost the box", { status: "idle", runFailed: true, updatedAt: at(6) });
+  const page = markup(renderBotPanel(overviewProps({ queue: botWorkQueue([failed]), expanded: false, onToggle: () => {} })));
+  assert.match(page, /data-lane=needs-you/u, "it sits in the lane that asks for the operator");
+  assert.match(page, /<span class="bot-work__title">Lost the box<\/span>\s*<span class="bot-status-word" data-tone=error>Idle<\/span>/u);
 });
 
 test("a Work row draws an unreachable machine in the warn tone, not the muted dot of a finished one", () => {

@@ -62,9 +62,14 @@ test("a bot's panel queues the sessions it started and its roster row counts and
     // Each row's dot takes the tone the sidebar's own status glyph gives it: a question or a live turn.
     await expect(panel.getByRole("link", { name: /^Work waiting/u })).toHaveAttribute("data-work-tone", "question");
     await expect(panel.getByRole("link", { name: /^Work running/u })).toHaveAttribute("data-work-tone", "busy");
-    // And the row paints what it is doing in words, not only in its accessible name.
-    await expect(panel.getByRole("link", { name: /^Work running/u }).getByText("Running", { exact: true })).toBeVisible();
-    await expect(panel.getByRole("link", { name: /^Work waiting/u }).getByText("Waiting for your answer", { exact: true })).toBeVisible();
+    // And the row paints what it is doing in words, not only in a copy a reader cannot see: the word carries the visible
+    // class, where the 1×1 sr-only copy it replaced did not.
+    const runningWord = panel.getByRole("link", { name: /^Work running/u }).getByText("Running", { exact: true });
+    await expect(runningWord).toBeVisible();
+    await expect(runningWord).toHaveAttribute("class", "bot-status-word");
+    const waitingWord = panel.getByRole("link", { name: /^Work waiting/u }).getByText("Waiting for your answer", { exact: true });
+    await expect(waitingWord).toBeVisible();
+    await expect(waitingWord).toHaveAttribute("class", "bot-status-word");
 
     // Show more draws the ninth row in place, without leaving the bot.
     const before = await hui.url();
