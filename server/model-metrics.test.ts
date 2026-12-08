@@ -70,3 +70,26 @@ test("reloads the persisted history after a gateway restart", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("a session's latest sample is readable the moment it is recorded, and again after a restart", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-model-metrics-"));
+  try {
+    const store = new ModelMetricsStore(dir);
+    assert.equal(store.latest("session-a"), undefined, "nothing measured, nothing to answer");
+    store.record(sample(1_000, "llama-local"), "session-a");
+    // The write chain and the initial load are still pending: a snapshot built now must not read behind them.
+    assert.equal(store.latest("session-a")?.at, 1_000);
+    assert.equal("session" in store.latest("session-a")!, false, "the accessor answers the public shape");
+    store.record(sample(2_000, "llama-local"), "session-a");
+    assert.equal(store.latest("session-a")?.at, 2_000, "the newest sample of that session wins");
+    store.record(sample(3_000, "other"), "session-b");
+    assert.equal(store.latest("session-a")?.at, 2_000, "another session's sample is not this one's");
+    await store.flush();
+
+    const restarted = new ModelMetricsStore(dir);
+    await restarted.summary("llama-local", 0);
+    assert.equal(restarted.latest("session-a")?.at, 2_000, "the loaded history seeds the accessor");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -150,6 +150,8 @@ export type SessionSnapshot = {
   watchers?: Watcher[];
   /** A running compaction, or one that ended without a summary. */
   compaction?: RuntimeCompaction;
+  /** The session's latest measured model request; absent when it has measured none. */
+  modelMetric?: ModelMetric;
 };
 
 export type SessionStreamSnapshot = Omit<SessionSnapshot, "transcript"> & { transcript?: TranscriptEntry[] };

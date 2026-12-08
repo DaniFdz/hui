@@ -1076,7 +1076,11 @@ tok/s that includes queue and prefill), decode tok/s over the generation span,
 the cache hit share of the prompt with its read and write counts, token counts,
 averages and a recent trend. The composer's context ring opens the latest
 request's decode speed and time to first token with the same prefill, decode and
-cache detail, and a finished turn's own metrics line carries both. The last 5,000 samples
+cache detail, and a finished turn's own metrics line carries both. That sample
+reaches the composer as the session stream's measurement and in the snapshot each
+opened or reattached stream starts from, so a page that attaches after the request
+completed still shows it; the snapshot carries no sample when nothing was measured.
+The last 5,000 samples
 persist in HUI's `model-metrics.jsonl` (mode 0600); older PI SDK-worker sessions
 are not measured.
 The same page saves the **default reasoning** new sessions and bots start on:

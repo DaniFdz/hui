@@ -3,12 +3,15 @@ import { beforeEach, test, vi } from "vitest";
 import { OutdatedBuildError } from "../api/offline.ts";
 import { GatewayHttpError } from "../api/request.ts";
 import type { SessionSnapshot, SessionStatus, SessionStreamHandlers, SessionStreamSnapshot, SessionView, SubagentTaskView } from "../api/sessions.ts";
+import type { ModelMetric, ModelMetricSession } from "../api/schema/model-metrics.ts";
 import type { SavedConversation } from "../lib/session/offline-store.ts";
 import { ConversationController } from "./conversation-controller.ts";
 
 const fake = vi.hoisted(() => ({
   modelRequests: [] as string[],
   modelsFail: false,
+  modelChanges: [] as { id: string; provider: string; modelId: string; resolve: (model: { provider: string; id: string; name: string } | null) => void }[],
+  metricReads: [] as { session: string; resolve: (value: ModelMetricSession) => void }[],
   thinking: [] as { id: string; level: string; resolve: (level: string) => void }[],
   opens: [] as { id: string; signal?: AbortSignal; resolve: (status: SessionStatus, snapshot?: Partial<SessionSnapshot>) => void; reject: (error: unknown) => void }[],
   prompts: [] as { id: string; text: string; mode: string }[],
@@ -23,6 +26,7 @@ vi.mock("../api/sessions.ts", () => ({
     return [{ provider: "gw", id: "opus", name: "Opus" }];
   },
   setSessionThinking: (id: string, level: string) => new Promise((resolve) => fake.thinking.push({ id, level, resolve })),
+  setSessionModel: (id: string, provider: string, modelId: string) => new Promise((resolve) => fake.modelChanges.push({ id, provider, modelId, resolve })),
   sendPrompt: async (id: string, text: string) => { fake.prompts.push({ id, text, mode: "prompt" }); return { duplicate: false }; },
   followUpSession: async (id: string, text: string) => { fake.prompts.push({ id, text, mode: "follow-up" }); return { duplicate: false }; },
   openSession: (id: string, signal?: AbortSignal) => new Promise((resolve, reject) => fake.opens.push({
@@ -41,6 +45,9 @@ vi.mock("../api/sessions.ts", () => ({
     return () => { stream.stopped = true; };
   },
 }));
+vi.mock("../api/model-metrics.ts", () => ({
+  loadSessionModelMetric: (session: string) => new Promise<ModelMetricSession>((resolve) => fake.metricReads.push({ session, resolve })),
+}));
 vi.mock("../lib/session/offline-store.ts", () => ({
   readSavedConversation: async (id: string) => { await fake.savedHeld; return fake.saved.get(id); },
   saveConversation: async () => {},
@@ -50,6 +57,8 @@ vi.mock("../lib/session/offline-store.ts", () => ({
 beforeEach(() => {
   fake.modelRequests = [];
   fake.modelsFail = false;
+  fake.modelChanges = [];
+  fake.metricReads = [];
   fake.thinking = [];
   fake.opens = [];
   fake.prompts = [];
@@ -463,4 +472,73 @@ test("the composer's port stamps a turn it starts and drops the clock when a sen
   controller.setStreaming(true);
   assert.equal(controller.streaming, true);
   assert.equal(controller.turnStartedAt, undefined);
+});
+
+const metric = (at: number): ModelMetric => ({
+  at, provider: "gw", model: "opus", status: "ok", outputTokens: 1, ttftMs: 100, durationMs: 500, generationMs: 500,
+  tokensPerSecond: 2,
+});
+
+const snapshotWith = (modelMetric?: ModelMetric): SessionStreamSnapshot => ({
+  transcript: [], status: "idle", queue: { steering: [], followUp: [] }, questions: [], subagents: [],
+  ...(modelMetric ? { modelMetric } : {}),
+});
+
+test("a snapshot carries the session's last request, and never replaces a newer one", async () => {
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  void controller.open("s1");
+  fake.opens[0]?.resolve("idle");
+  await settle();
+  const stream = fake.streams[0]!.handlers;
+  assert.equal(controller.props().modelMetric, undefined, "nothing is measured yet");
+  controller.adoptSnapshot(snapshotWith(metric(1_000)));
+  assert.equal(controller.props().modelMetric?.at, 1_000, "the snapshot's sample is the composer's last request");
+  controller.adoptSnapshot(snapshotWith(metric(900)));
+  assert.equal(controller.props().modelMetric?.at, 1_000, "an older sample never replaces the one held");
+  stream.onEvent({ type: "model_metric", metric: metric(2_000) });
+  assert.equal(controller.props().modelMetric?.at, 2_000, "the live event of a newer request wins");
+  controller.adoptSnapshot(snapshotWith(metric(1_000)));
+  assert.equal(controller.props().modelMetric?.at, 2_000, "a snapshot never clobbers a newer live sample");
+  controller.adoptSnapshot(snapshotWith());
+  assert.equal(controller.props().modelMetric?.at, 2_000, "a snapshot without a sample leaves the one held alone");
+});
+
+test("a model switch hides the last request until a new one is measured, and no snapshot brings it back", async () => {
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  void controller.open("s1");
+  fake.opens[0]?.resolve("idle");
+  await settle();
+  const before = metric(1_000);
+  controller.adoptSnapshot(snapshotWith(before));
+  assert.equal(controller.props().modelMetric?.at, 1_000);
+  controller.props().onSelectModel("openai", "gpt");
+  assert.equal(fake.modelChanges[0]?.modelId, "gpt");
+  fake.modelChanges[0]!.resolve({ provider: "openai", id: "gpt", name: "GPT" });
+  await settle();
+  assert.equal(controller.props().currentModel?.id, "gpt");
+  assert.equal(controller.props().modelMetric, undefined, "the previous model's request leaves with the switch");
+  controller.adoptSnapshot(snapshotWith(before));
+  assert.equal(controller.props().modelMetric, undefined, "a snapshot carrying it does not bring it back");
+  fake.streams[0]!.handlers.onEvent({ type: "model_metric", metric: metric(2_000) });
+  assert.equal(controller.props().modelMetric?.at, 2_000, "the first request on the new model shows again");
+});
+
+test("the one-shot sample read stays for the saved copy and never clobbers a newer sample", async () => {
+  const live = conversation({ selected: { id: "s1" } as SessionView });
+  void live.controller.open("s1");
+  fake.opens[0]?.resolve("idle");
+  await settle();
+  fake.streams[0]!.handlers.onEvent({ type: "model_metric", metric: metric(2_000) });
+  assert.equal(live.controller.props().modelMetric?.at, 2_000);
+  fake.metricReads[0]!.resolve({ metric: metric(1_000) });
+  await settle();
+  assert.equal(live.controller.props().modelMetric?.at, 2_000, "a read older than the stream's sample never replaces it");
+
+  const saved = conversation({ selected: { id: "s2" } as SessionView });
+  void saved.controller.open("s2");
+  fake.opens.at(-1)?.resolve("idle");
+  await settle();
+  fake.metricReads.at(-1)!.resolve({ metric: metric(3_000) });
+  await settle();
+  assert.equal(saved.controller.props().modelMetric?.at, 3_000, "the read is kept for a page the stream cannot fill");
 });
