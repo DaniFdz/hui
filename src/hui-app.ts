@@ -96,7 +96,7 @@ import { AutomationController } from "./controllers/automation-controller.ts";
 import { SettingsController } from "./controllers/settings-controller.ts";
 import { UpdateController } from "./controllers/update-controller.ts";
 import { GatewaysController } from "./controllers/gateways-controller.ts";
-import { QUESTION_FOCUS_SELECTOR, launchInput, renderHome, TRANSCRIPT_SCROLLER_SELECTOR, type BotHeaderAction, type HomeBot, type HomeProps, type LaunchInput, type LaunchIntent } from "./views/home.ts";
+import { QUESTION_FOCUS_SELECTOR, launchInput, renderHome, TRANSCRIPT_SCROLLER_SELECTOR, type HomeBot, type HomeProps, type LaunchInput, type LaunchIntent } from "./views/home.ts";
 import "./components/contributions.ts";
 import "./components/usage.ts";
 import { renderPanelPicker, type PanelSelectorProps } from "./views/panel-selector.ts";
@@ -176,13 +176,12 @@ const HUI_UPDATE_SESSION_TITLE = "HUI update";
  * button may keep an older one: capture only the pane/session id and the parent. */
 const paneCallback = { attribute: false, hasChanged: (value: unknown, old: unknown) => !value !== !old };
 
-/** A bot pane's Call button: offered while calls can run (GPT-Live, with a ChatGPT login). Compared by value. */
+/** A bot pane's Call button: offered while calls can run (GPT-Live, with a ChatGPT login). */
 type PaneCall = { botId: string; inCall: boolean };
-const paneCallProperty = { attribute: false, hasChanged: (value: unknown, old: unknown) => JSON.stringify(value) !== JSON.stringify(old) };
 
 /** The bot pane's header data, without its callback (passed separately as a
  * pane callback). Compared by value: the parent rebuilds it on every render. */
-type PaneBot = Omit<HomeBot, "onTogglePanel" | "onAction">;
+type PaneBot = Omit<HomeBot, "onTogglePanel">;
 const paneBotProperty = { attribute: false, hasChanged: (value: unknown, old: unknown) => JSON.stringify(value) !== JSON.stringify(old) };
 
 /** The shell's bots in a pane: Lit stores each new list, but only a change of what its chat shows of them (name, face)
@@ -390,8 +389,6 @@ export class HuiApp extends HuiElement {
   /** What that pane's bot has cost, so its chat's meter can say it: the shell app reads it. */
   @property(paneBotCostProperty) paneBotCost: HomeProps["botCost"];
   @property(paneCallback) onPaneBotPanel: (() => void) | undefined;
-  /** The bot header's ⋯ menu, handled by the app that owns the bot dialogs. */
-  @property(paneCallback) onPaneBotAction: ((action: BotHeaderAction) => void) | undefined;
   private readonly work = new WorkLayoutController(this, {
     followedSession: () => this.workSessionId(),
     showSession: (id) => this.showSession(id),
@@ -440,8 +437,6 @@ export class HuiApp extends HuiElement {
   @property(paneBotsProperty) paneBots: readonly BotView[] | undefined;
   /** Opens a bot's chat in the shell, from its name on a message. */
   @property(paneCallback) onPaneOpenBot: ((botId: string) => void) | undefined;
-  /** Set on the bot route's pane while the bot can be called. */
-  @property(paneCallProperty) paneCall: PaneCall | undefined;
   /** The app's calls (top-level only): the one live session, with a bot's chat or with a plain conversation, on
    * GPT-Live. A bot's call delegates to the bot; a conversation's call delegates to the conversation itself. */
   private readonly voice = new VoiceController(this, {
@@ -1702,9 +1697,9 @@ export class HuiApp extends HuiElement {
       this.sessions.notify(`Hang up the call with ${this.voice.call?.bot.name ?? "the other one"} first.`, true);
       return;
     }
-    // A call started from this button takes focus as the header's ⋯ menu entry (Call <bot> / Return to the call)
-    // does: the overlay covers the editor that was focused, and leaving focus behind it would keep the chat typing
-    // into an editor nobody can see. A call is only placed from a composer on screen, so no panel is hiding this view.
+    // A call started from this button takes the focus the overlay needs: it covers the editor that was focused, and
+    // leaving focus behind it would keep the chat typing into an editor nobody can see. A call is only placed from a
+    // composer on screen, so no panel is hiding this view.
     void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call__control--hangup, .bot-call__close")?.focus());
   }
 
@@ -2800,21 +2795,6 @@ export class HuiApp extends HuiElement {
           .paneBot=${paneBot}
           .paneBotCost=${this.botCost()}
           .onPaneBotPanel=${this.toggleBotPanel}
-          .onPaneBotAction=${(action: BotHeaderAction) => {
-            // Named one by one: a new menu entry must be handled here rather than fall through to deleting the bot.
-            switch (action) {
-              // The action the header's ⋯ menu Call entry runs, read again by the bot's id when it fires.
-              case "call": this.paneCallAction(bot)(); break;
-              case "edit": this.openEditBot(bot); break;
-              case "archive": this.requestArchiveBot(bot); break;
-              case "delete": this.bots.requestDelete(bot); break;
-              default: {
-                // Every BotHeaderAction is named above, so this is unreachable: a new one fails the typecheck here.
-                const unhandled: never = action;
-                throw new Error(`Unhandled bot header action: ${String(unhandled)}`);
-              }
-            }
-          }}
           .onPaneNavigate=${(id: string) => {
             const target = this.listedSession(id);
             if (target && id !== bot.sessionId) this.selectSession(target);
@@ -2823,7 +2803,6 @@ export class HuiApp extends HuiElement {
           .paneGroups=${this.sessions.revision ? this.sessions.groups : undefined}
           .onPaneUpdate=${(text: string, attachments: readonly Attachment[]) => this.handleUpdateCommand(text, attachments)}
           .onPaneDraftChange=${(sessionId: string, hasDraft: boolean) => this.composer.markSessionDraft(sessionId, hasDraft)}
-          .paneCall=${paneCall}
           .paneBots=${this.mentionable()}
           .onPaneOpenBot=${this.openBot}
         ></hui-app>`)}
@@ -2870,6 +2849,7 @@ export class HuiApp extends HuiElement {
           onChange: (key, value) => this.bots.changeSetting(bot.id, key, value),
           onDismiss: (key) => this.bots.dismissSetting(bot.id, key),
           call: settingsCall,
+          manage: { onArchive: () => this.bots.requestArchive(bot), onDelete: () => this.bots.requestDelete(bot) },
           workersExist: this.launcher.workers.length > 0,
           // A bot on a worker works in a folder there: its folders come from that worker, never from this machine.
           directory: {
@@ -2914,19 +2894,17 @@ export class HuiApp extends HuiElement {
     }
     // The call shows over the chat, which an expanded panel hides.
     this.bots.expandPanel(false);
+    // A phone's panel is a sheet over the chat: a call placed from its profile takes the screen back, so the call view
+    // is not left behind the sheet it was started from.
+    if (this.mobileNavLayout) this.bots.closePanel(true);
     if (this.view !== "bot" || this.activeBotId !== bot.id || this.settingsOpen) this.navigate({ kind: "bot", id: bot.id });
     void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call__control--hangup, .bot-call__close")?.focus());
   };
 
-  /** After the call view closes, focus returns to the chat it covered: the bot header's ⋯ menu, else the editor. */
+  /** After the call view closes, focus returns to the chat it covered: the composer editor. */
   private focusBotChat() {
     void this.updateComplete.then(() => this.botPaneApp()?.updateComplete).then(() => {
       const pane = this.botPaneApp();
-      const menu = pane?.renderRoot.querySelector<HTMLElement>(".bot-header-menu__trigger");
-      if (menu) {
-        menu.focus();
-        return;
-      }
       const host = pane?.renderRoot.querySelector<HTMLElement>("[data-composer-editor]");
       if (host) composerEditorFor(host)?.focus();
     });
@@ -3449,7 +3427,6 @@ export class HuiApp extends HuiElement {
       ...(this.paneBot && this.onPaneBotPanel ? { bot: {
         ...this.paneBot,
         onTogglePanel: () => this.onPaneBotPanel?.(),
-        ...(this.onPaneBotAction ? { onAction: (action: BotHeaderAction) => this.onPaneBotAction?.(action) } : {}),
       } } : {}),
       transcript: this.conversation.transcript,
       bots: this.mentionable(),
@@ -3475,7 +3452,6 @@ export class HuiApp extends HuiElement {
       question: this.conversation.question,
       connection: this.conversation.connection,
       copiedId: this.conversation.copiedId,
-      ...(this.paneCall ? { call: { inCall: this.paneCall.inCall } } : {}),
       expandedActivityIds: this.expandedActivityIds,
       transcriptWindowStart: this.transcriptWindowStart,
       showScrollToBottom: this.showScrollToBottom,

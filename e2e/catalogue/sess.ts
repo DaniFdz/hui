@@ -541,7 +541,7 @@ const cases: UseCase[] = [
   {
     id: "SESS-056",
     title: "Keep pane controls reachable with a long title",
-    behaviour: "A long session title and its metadata each shorten to one line with the full title in the heading's tooltip, and Open parent and Continue become labeled icons when the header is narrow. At the 320px pane minimum and on a phone, the surviving header controls — the model chip, the context ring, Continue and Close session pane, or Open parent instead where the pane is a subagent's — stay inside the header and reachable by Tab in the header's own order. A bot's chat is the same header with its own controls: at 360px it still writes the bot's name wide enough to read while the model chip, the context ring, its panel and its menu stay inside one row under 70px and work where they sit.",
+    behaviour: "A long session title and its metadata each shorten to one line with the full title in the heading's tooltip, and Open parent and Continue become labeled icons when the header is narrow. At the 320px pane minimum and on a phone, the surviving header controls — the model chip, Continue and Close session pane, or Open parent instead where the pane is a subagent's — stay inside the header and reachable by Tab in the header's own order. The context ring sits in the composer, before the microphone, at every width. A bot's chat is the same header with its own controls: at 360px it still writes the bot's name wide enough to read while the model chip and its panel toggle stay inside one row under 70px and work where they sit.",
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     journeys: ["session-header-overflow"],

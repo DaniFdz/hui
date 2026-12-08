@@ -39,10 +39,12 @@ test("a session a chief started shows the chief's face in its row and a Started 
     const sessionLink = row.getByRole("link", { name: new RegExp(`^${title}, status`, "u") });
     await expect(sessionLink).toBeVisible();
 
-    // The face opens the chief's chat, never the session.
+    // The face opens the chief's chat, never the session. Its header keeps the panel toggle, not an actions menu.
     await face.tap();
     await expect.poll(() => hui.url()).toMatch(new RegExp(`/bots/${chief.id}$`, "u"));
-    await expect(screen.getByTestId("chat-header").getByRole("button", { name: `Actions for ${chief.name}` })).toBeVisible();
+    const botHeader = screen.getByTestId("chat-header");
+    await expect(botHeader.getByRole("button", { name: /^(?:Show|Hide) the bot panel$/u })).toBeVisible();
+    await expect(botHeader.getByRole("button", /^Actions for/u)).toHaveCount(0);
 
     // The row's title still opens the session, whose header names the chief that started it. Opening a bot's chat
     // leaves the sidebar on its Bots tab, so the Agents list comes back first.

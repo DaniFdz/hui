@@ -88,8 +88,7 @@ transcript, credential or account is involved.
 5. **Edit bot…**: from Scout's chat on Routines, Pixel's row menu (Edit bot…,
    Hide, Archive…, Delete…) → **Edit bot…** opens Pixel's chat on Settings with
    the focus on the Settings tab (stored tab `settings`). From the Soul tab, the
-   chat header's ⋯ (Edit bot…, Archive…, Delete…) → **Edit bot…** lands on
-   Settings with the same focus.
+   panel overview's **Edit** lands on Settings with the same focus.
 6. **Tab row**: Routines 90, Memory 88, Soul 65 and Settings 88 px in 343 px;
    with a Tools tab and a routine count of 12 added in the page, 97, 68, 46,
    51 and 69 px, still 343 of 343 (no overflow, nothing clipped). Arrow keys,

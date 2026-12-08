@@ -1,8 +1,8 @@
 /** A long session title and its metadata shorten to one line with the full title in the heading's tooltip, Open parent
  * and Continue keep only their icons in a narrow header, and at the 320px pane minimum and on a phone the surviving
- * header controls, from the model chip and the context ring to Continue and Close session pane, stay inside the header
- * and reachable by Tab (SESS-056). A bot's chat is the same header with its own controls: at 360px it still names the
- * bot readably and fits every control it draws inside one row. */
+ * header controls, from the model chip to Continue and Close session pane, stay inside the header and reachable by Tab
+ * (SESS-056). The context ring sits in the composer, before the microphone. A bot's chat is the same header with its own
+ * controls: at 360px it still names the bot readably and fits every control it draws inside one row. */
 import { expect, type Locator } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -84,10 +84,10 @@ test("a long title and its metadata shorten to one line with the full title in t
   await expect.poll(async () => Math.round((await workerPane.boundingBox())!.width)).toBe(320);
   await expect(workerPane.getByRole("button", "Continue without a prompt")).toBeVisible();
   await expect.poll(() => labelWidth(workerPane, "Continue")).toBeLessThanOrEqual(1);
-  // The header's own controls lead that walk: the model chip, then the context ring, then the actions the pane adds.
+  // The header's own controls lead that walk — the model chip, then the actions the pane adds — while the context ring
+  // stays in the composer.
   await headerControls(workerPane, [
     workerPane.getByTestId("model-picker-trigger"),
-    workerPane.getByLabel(/^Context window:/u),
     workerPane.getByRole("button", "Continue without a prompt"),
     workerPane.getByRole("button", "Close session pane"),
   ]);
@@ -106,7 +106,6 @@ test("a long title and its metadata shorten to one line with the full title in t
   await headerControls(subagentPane, [
     subagentPane.getByRole("button", "Open parent"),
     subagentPane.getByTestId("model-picker-trigger"),
-    subagentPane.getByLabel(/^Context window:/u),
     subagentPane.getByRole("button", "Close session pane"),
   ]);
 
@@ -148,13 +147,11 @@ test("a bot's chat at 360px keeps the bot's name readable and every control it d
   await expect.poll(async () => Math.round((await name.boundingBox())!.width)).toBeGreaterThanOrEqual(80);
   await expect.poll(async () => Math.round((await header.boundingBox())!.height)).toBeLessThan(70);
   // Every control the bot's header draws fits inside the 360px header and can be operated there. A run status pill is
-  // drawn only for a goal, a plan or a batch and the call control moves into the composer on a phone, so neither is on
-  // this row; the four that are, are all of it.
+  // drawn only for a goal, a plan or a batch, so it is not on this row; the model chip and the panel toggle are all of
+  // it. The context ring and the microphone live in the composer, below.
   const controls = [
     header.getByTestId("model-picker-trigger"),
-    header.getByLabel(/^Context window:/u),
     header.getByRole("button", "Show the bot panel"),
-    header.getByRole("button", "Actions for Solo"),
   ];
   for (const control of controls) {
     await expect(control).toBeVisible();
@@ -163,8 +160,21 @@ test("a bot's chat at 360px keeps the bot's name readable and every control it d
     const box = (await control.boundingBox())!;
     expect(Math.round(box.x + box.width)).toBeLessThanOrEqual(360);
   }
-  // They work where they sit: the chip opens its own picker, the ring its context popover inside the viewport, the panel
-  // control the panel, and the menu its actions; closing each leaves the header as it was.
+  // The header holds no second menu: the panel toggle is the bot's one header control.
+  await expect(header.getByRole("button", /^Actions for/u)).toHaveCount(0);
+  // The composer keeps the context ring before the microphone, both inside the 360px row and reachable.
+  const ring = screen.getByLabel(/^Context window:/u);
+  const dictate = screen.getByLabel("Dictate");
+  for (const control of [ring, dictate]) {
+    await expect(control).toBeVisible();
+    expect(await hui.reachable(control)).toBe(true);
+    const box = (await control.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(Math.round(box.x + box.width)).toBeLessThanOrEqual(360);
+  }
+  expect((await ring.boundingBox())!.x).toBeLessThan((await dictate.boundingBox())!.x);
+  // They work where they sit: the chip opens its own picker, the ring its context popover inside the viewport, and the
+  // panel control the panel; closing each leaves the header as it was.
   const escape = async () => {
     await hui.keyboard.down("Escape");
     await hui.keyboard.up("Escape");
@@ -173,7 +183,7 @@ test("a bot's chat at 360px keeps the bot's name readable and every control it d
   await expect(screen.getByTestId("model-picker-popover")).toBeVisible();
   await escape();
   await expect(screen.getByTestId("model-picker-popover")).toBeHidden();
-  await controls[1]!.tap();
+  await ring.tap();
   const popover = screen.getByLabel("Context usage");
   await expect(popover).toBeVisible();
   await expect.poll(async () => {
@@ -186,9 +196,5 @@ test("a bot's chat at 360px keeps the bot's name readable and every control it d
   await expect(screen.getByLabel("Solo: bot panel")).toBeVisible();
   await escape();
   await expect(screen.getByLabel("Solo: bot panel")).toBeHidden();
-  await controls[3]!.tap();
-  await expect(screen.getByText("Edit bot…", { exact: true, visible: true })).toBeVisible();
-  await escape();
-  await expect.poll(() => screen.getByText("Edit bot…", { exact: true, visible: true }).count()).toBe(0);
   await expect.poll(async () => Math.round((await name.boundingBox())!.width)).toBeGreaterThanOrEqual(80);
 });

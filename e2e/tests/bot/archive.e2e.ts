@@ -2,11 +2,11 @@
  * routines, stops a running turn and offers Restore in its toast, while Cancel leaves the bot as it was (BOT-014). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
-import { roster } from "./bot-panel.ts";
+import { hideBotPanel, panelOverview, roster, showBotPanel } from "./bot-panel.ts";
 
 type Bot = { id: string; sessionId: string; archived?: boolean; status?: string };
 
-test("Archive… asks first with the focus on Cancel, and Archive takes the bot off the roster with its routines off and its turn stopped while Cancel leaves it as it was", { tags: ["BOT-014"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Archive… asks first with the focus on Cancel, and Archive takes the bot off the roster with its routines off and its turn stopped while Cancel leaves it as it was", { tags: ["BOT-014"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: Bot }>("POST", "/__hui/bots", { name: "Sleeper", soul: "# Who I am\nA terse fixture bot.\n" })).bot;
   await hui.api("POST", "/__hui/automation/tasks", {
     name: "Early check", sessionId: bot.sessionId, prompt: "Check the build.", enabled: true,
@@ -16,11 +16,11 @@ test("Archive… asks first with the focus on Cancel, and Archive takes the bot 
   const routines = async () => (await hui.api<{ tasks: { sessionId: string; enabled: boolean }[] }>("GET", "/__hui/automation")).tasks.filter((task) => task.sessionId === bot.sessionId);
 
   await hui.open(`/bots/${bot.id}`);
-  const header = screen.getByTestId("chat-header");
-  const archiveItem = async () => {
-    await header.getByRole("button", "Actions for Sleeper").tap();
-    await screen.getByText("Archive…", { exact: true, visible: true }).tap();
-  };
+  // The chat header carries no ⋯ menu: Archive lives at the end of the panel's Settings.
+  const panel = await panelOverview(screen, "Sleeper");
+  await panel.getByRole("button", /^Model /u).tap();
+  await expect(panel.getByLabel("Settings")).toBeVisible();
+  const archiveItem = async () => panel.getByRole("button", "Archive bot…").tap();
 
   await archiveItem();
   const dialog = screen.getByRole("dialog", { name: "Archive Sleeper?" });
@@ -31,11 +31,15 @@ test("Archive… asks first with the focus on Cancel, and Archive takes the bot 
   await expect.poll(() => hui.url()).toMatch(new RegExp(`/bots/${bot.id}$`, "u"));
   expect((await stored())?.archived).toBeUndefined();
 
-  // A turn under way is stopped along with the bot, which leaves its chat.
+  // A turn under way is stopped along with the bot, which leaves its chat. A phone's panel is a sheet over the
+  // composer, so it closes first and reopens where it was: on Settings, at Manage.
+  await hideBotPanel(screen);
   await screen.getByLabel("Message").fill("E2E_REPLAY");
   await screen.getByRole("button", "Send message").tap();
   await hui.provider.held();
-  await archiveItem();
+  const settings = await showBotPanel(screen, "Sleeper");
+  await expect(settings.getByLabel("Settings")).toBeVisible();
+  await settings.getByRole("button", "Archive bot…").tap();
   await screen.getByRole("dialog", { name: "Archive Sleeper?" }).getByRole("button", "Archive").tap();
   await expect(screen.getByText("Archived “Sleeper”. Its chat and memory are kept.")).toBeVisible();
   await expect(screen.getByRole("button", "Restore")).toBeVisible();
