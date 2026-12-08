@@ -115,7 +115,8 @@ test("answering a live question settles it in-process and marks the ask delivere
 
 test("a question the session no longer holds is delivered as one prompt naming the ask", async () => {
   const { handle, store, answered, prompted } = harness();
-  await store.raiseAsk(ask("a1"));
+  // A plain decision, so this is the prompt path and never a plan's own approval.
+  await store.raiseAsk(ask("a1", { kind: "decision" }));
   const response = await handle(request("POST", "/__hui/asks/a1/answer", { optionId: "approve", text: "Go ahead", requestId: "r1" }));
   assert.equal(response?.status, 200);
   assert.deepEqual(answered, []);
