@@ -16,7 +16,7 @@ const BADGE = `${TRIGGER} .chat-run-status__activity-dot`;
 const PING = `${BADGE} .chat-run-status__activity-ping`;
 const HEAD_BADGE = ".chat-run-status__head .chat-run-status__activity-dot";
 const HEAD_PING = `${HEAD_BADGE} .chat-run-status__activity-ping`;
-const controls = [".bot-panel-toggle", ".bot-header-menu__trigger", "[aria-label='Continue without a prompt']", ".chat-pane__close-pane"];
+const controls = [".bot-panel-toggle", "[aria-label='Continue without a prompt']", ".chat-pane__close-pane"];
 
 async function utility(hui: Hui, enabled = true) {
   const settings = await hui.api<Settings>("GET", "/__hui/settings");
@@ -222,11 +222,12 @@ test("growing live helper counts leave every control to the right fixed without 
   };
   const header = "[data-testid='chat-header']";
   const botHeader = screen.getByTestId("chat-header");
-  // A bot's chat header draws no Call of its own, so the fixed row is the same without one: the chat's call is its
-  // composer's round button, which the row must leave in its own place.
+  // A bot's chat header draws no Call and no actions menu of its own: its one bot control is the panel toggle, and the
+  // chat's call is its composer's round button, which the row must leave in its own place.
   await expect(botHeader.getByRole("button", "Call Layout helper")).toHaveCount(0);
   await expect(screen.getByRole("button", "Start a live call")).toBeVisible();
-  await expect(botHeader.getByRole("button", "Actions for Layout helper")).toBeVisible();
+  await expect(botHeader.getByRole("button", { name: /^(?:Show|Hide) the bot panel$/u })).toBeVisible();
+  await expect(botHeader.getByRole("button", /^Actions for/u)).toHaveCount(0);
   await check(header);
   await hui.phoneScreen();
   // A fresh bot has no earlier helpers: the phone exercises the same 0 → 1 live count.

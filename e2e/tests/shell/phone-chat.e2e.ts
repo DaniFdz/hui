@@ -35,8 +35,8 @@ test(
     );
     expect(head.height).toBeLessThan(70);
 
-    // The phone's header row now carries the model chip and the context ring beside the run's own pill: both stay on that
-    // one row, and each opens its popover under itself and inside the screen rather than over the edge of it.
+    // The phone's header row carries the model chip; the context ring sits in the composer, just before the microphone.
+    // The chip opens its popover under itself and the ring above itself, both inside the screen rather than over its edge.
     const viewport = await hui.viewportSize();
     const inViewport = (box: { x: number; y: number; width: number; height: number }) => {
       expect(box.x).toBeGreaterThanOrEqual(0);
@@ -58,18 +58,20 @@ test(
 
     const contextTrigger = screen.getByLabel(/^Context window:/u);
     const contextBox = inViewport((await contextTrigger.boundingBox())!);
-    expect(contextBox.y + contextBox.height).toBeLessThanOrEqual(head.y + head.height + 1);
+    expect(contextBox.x).toBeLessThan((await screen.getByLabel("Dictate").boundingBox())!.x);
     await contextTrigger.tap();
     const contextSheet = screen.getByLabel("Context usage");
     await expect(contextSheet).toBeVisible();
-    expect(inViewport((await contextSheet.boundingBox())!).y).toBeGreaterThanOrEqual(contextBox.y + contextBox.height - 1);
+    const contextSheetBox = inViewport((await contextSheet.boundingBox())!);
+    expect(contextSheetBox.y + contextSheetBox.height).toBeLessThanOrEqual(contextBox.y + 1);
     await contextTrigger.tap();
     await expect(contextSheet).toBeHidden();
 
-    // The bottom bar is three controls wide on a phone: the attachment picker, the microphone and one primary slot that is
-    // the conversation's call while the draft is empty.
+    // The bottom bar holds the attachment picker, the context ring, the microphone and one primary slot that is the
+    // conversation's call while the draft is empty.
     const bar = [
       screen.getByLabel("Add attachment").first(),
+      contextTrigger,
       screen.getByLabel("Dictate"),
       screen.getByTestId("composer-primary-action"),
     ];

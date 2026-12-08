@@ -95,12 +95,12 @@ const cases: UseCase[] = [
   {
     id: "BOT-010",
     title: "Open a bot's chat",
-    behaviour: "Choosing a bot opens its one chat at its own address in the session pane: the header shows its face, name, title and status, Show the bot panel and a ⋯ menu with Edit bot…, Archive… and Delete…. An empty chat shows its large face and \"Say hi to <name>\", and opening the chat marks it read.",
+    behaviour: "Choosing a bot opens its one chat at its own address in the session pane: the header shows its face, name, title and status and Show the bot panel; the panel's profile carries Call and Edit. An empty chat shows its large face and \"Say hi to <name>\", and opening the chat marks it read.",
     spec: ["SPEC.md#bots", "SPEC.md#bots-are-named-chats-not-an-agent-selector-2026-10-05"],
     surfaces: ["nav:bot", "route:GET /__hui/bots"],
     journeys: ["bots", "bot-faces"],
     web: "required",
-    phone: "backlog",
+    phone: "required",
   },
   {
     id: "BOT-011",
@@ -135,7 +135,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-014",
     title: "Archive a bot",
-    behaviour: "Archive… from a row or the chat header asks \"Archive <name>?\" with the focus on Cancel; Archive takes it off the roster, disables its routines, stops a running turn and shows \"Archived “<name>”. Its chat and memory are kept.\" with Restore. Cancel leaves it as it was.",
+    behaviour: "Archive… from a row, or Archive bot… at the end of its panel's Settings, asks \"Archive <name>?\" with the focus on Cancel; Archive takes it off the roster, disables its routines, stops a running turn and shows \"Archived “<name>”. Its chat and memory are kept.\" with Restore. Cancel leaves it as it was.",
     spec: ["SPEC.md#bots", "docs/api.md#delete-__huibotsid", "docs/api.md#routines"],
     surfaces: ["route:DELETE /__hui/bots/:id"],
     journeys: ["bots"],
@@ -155,7 +155,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-016",
     title: "Delete a bot",
-    behaviour: "Delete… from a row, the chat header or an archived row asks \"Delete <name>?\", saying its chat leaves HUI and its routines, memory and folder go while a workspace you chose stays; for a bot on a disconnected worker it adds that those go there when HUI reconnects. Delete removes it from the roster with \"Deleted <name>.\" and, if its chat was open, returns home; Cancel keeps it.",
+    behaviour: "Delete… from a row or an archived row, or Delete bot… at the end of its panel's Settings, asks \"Delete <name>?\", saying its chat leaves HUI and its routines, memory and folder go while a workspace you chose stays; for a bot on a disconnected worker it adds that those go there when HUI reconnects. Delete removes it from the roster with \"Deleted <name>.\" and, if its chat was open, returns home; Cancel keeps it.",
     spec: ["SPEC.md#bots", "SPEC.md#bots-write-their-own-soulmd-in-a-first-conversation-2026-10-06", "SPEC.md#bots-run-on-remote-workers-2026-10-06", "docs/api.md#delete-__huibotsid"],
     surfaces: ["route:DELETE /__hui/bots/:id"],
     journeys: ["bots", "bots-workers"],
@@ -255,12 +255,12 @@ const cases: UseCase[] = [
   {
     id: "BOT-026",
     title: "Open a bot's Settings",
-    behaviour: "Edit bot… in a roster row's ⋯ menu or the chat header's, or Edit on the overview, opens the bot's chat with its panel on Settings. A Setup row opens Settings at its own section.",
+    behaviour: "Edit bot… in a roster row's ⋯ menu, or Edit on the overview, opens the bot's chat with its panel on Settings. A Setup row opens Settings at its own section, and Settings ends with a Manage section offering Archive bot… and Delete bot….",
     spec: ["SPEC.md#bots", "SPEC.md#bots-are-set-up-like-grok-bot-2026-10-06"],
     surfaces: [],
     journeys: ["bot-setup"],
     web: "required",
-    phone: "backlog",
+    phone: "required",
   },
   {
     id: "BOT-027",

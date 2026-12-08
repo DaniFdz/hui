@@ -1,8 +1,8 @@
 /**
  * Calls with bots, rendering only: the bot panel's Call button, the call view and
- * its minimized strip. A bot's chat header carries no Call of its own: its ⋯ menu
- * holds the one Call entry (`renderBotHeaderMenu` in `home.ts`). State and actions
- * come from props owned by `hui-app.ts` (src/lib/voice/live-call.ts and
+ * its minimized strip. A bot's chat places a call from its composer's round button;
+ * the header carries no Call of its own. State and actions come from props owned by
+ * `hui-app.ts` (src/lib/voice/live-call.ts and
  * src/controllers/voice-controller.ts hold the logic).
  */
 import { html, nothing, svg, type SVGTemplateResult, type TemplateResult } from "lit";
