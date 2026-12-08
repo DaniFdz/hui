@@ -142,7 +142,7 @@ test("reports shipped definitions separately from configured sources", async () 
   assert.deepEqual(builtin, ["read", "bash", "edit", "write", "grep", "find", "ls", "powershell"]);
   assert.deepEqual(
     snapshot.tools.filter((tool) => tool.kind === "hui").map((t) => t.name),
-    ["ask_user_question", "terminal", "sessions_spawn", "create_session", "watch_session", "worker_stats", "agents_wait", "present_media", "notify_user", "secret_request", "sessions_list", "sessions_history", "sessions_send", "suggest_task", "dismiss_task", "set_stage", "update_goal", "record_goal_attempt", "subagents", "watcher", "show_widget", "browser", "screen"],
+    ["ask_user_question", "terminal", "sessions_spawn", "create_session", "watch_session", "worker_stats", "agents_wait", "present_media", "notify_user", "secret_request", "sessions_list", "sessions_history", "sessions_send", "suggest_task", "dismiss_task", "set_stage", "update_goal", "record_goal_attempt", "subagents", "watcher", "submit_plan", "read_coordination", "answer_ask", "record_revision", "ack_revision", "show_widget", "browser", "screen"],
   );
   assert.deepEqual(snapshot.settings.extensions, ["team-tools.ts"]);
   assert.deepEqual(snapshot.settings.packages, ["@acme/pi-pack", "other"]);
