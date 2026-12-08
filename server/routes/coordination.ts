@@ -29,6 +29,25 @@ export function answerPrompt(ask: DurableAsk, answer: string): string {
   return `[hui: answer ${ask.id}] ${ask.title}\n\n${answer}`;
 }
 
+/** The two answers a plan card gives that start the work, and what each one means for the session. */
+export type PlanAnswer = "approve-handoff" | "approve";
+
+/** A plan card's approval, as the session reads it. The handoff names itself, because the session's mode changed with
+ * it: `plan-first` from now on, under its group's chief. */
+export function planApprovalPrompt(answer: PlanAnswer): string {
+  return answer === "approve-handoff"
+    ? "[hui: plan approved & handed off to Chief] Execute the approved plan."
+    : "[hui: plan approved] Execute the approved plan.";
+}
+
+/** The plan answer this request means, if it is one: only a `plan` card answered with an approval starts work. */
+function planAnswer(ask: DurableAsk, request: AskAnswerRequest): PlanAnswer | undefined {
+  if (ask.kind !== "plan") return undefined;
+  if (request.optionId === "approve-handoff") return "approve-handoff";
+  if (request.optionId === "approve") return "approve";
+  return undefined;
+}
+
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 
 /** The answer in words, for the session that receives it and for the card that stays on the board. */
@@ -90,6 +109,10 @@ export type CoordinationRouteDeps = {
   prompt: (sessionId: string, prompt: string) => Promise<unknown>;
   /** The operator's hand on HUI's supervisor for one session: pause, resume, or continue it now. */
   supervisor: (sessionId: string, action: SupervisorAction) => Promise<CoordinationSessionRow>;
+  /** An approved plan is more than a message: `approve-handoff` makes the session an Autonomous PR lead under its
+   * group's chief, and both approvals start the implementation. The gateway owns the registry and the shared status, so
+   * it writes them before the answer is delivered; a write that fails leaves the card open with the reason on it. */
+  onPlanAnswer?: (sessionId: string, answer: PlanAnswer) => Promise<void>;
   now?: () => Date;
 };
 
@@ -102,28 +125,37 @@ export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
     return projectCoordination({ sessions, pendingQuestionsBySession: pending, stored: await store.read(), now: (deps.now ?? (() => new Date()))() });
   }
 
-  async function answer(id: string, request: AskAnswerRequest): Promise<JsonResult> {
+  /**
+   * The operator's (or a chief's) answer, committed before anything is delivered and then handed to the session. A plan
+   * approval first changes what the session is, so the message it receives is true when it arrives.
+   */
+  async function applyAnswer(id: string, request: AskAnswerRequest): Promise<DurableAsk> {
     const ask = (await store.read()).asks.find((each) => each.id === id);
-    if (!ask) return reply(CoordinationError, { error: `unknown ask: ${id}` }, 404);
+    if (!ask) throw new CoordinationNotFoundError(`unknown ask: ${id}`);
     const live = deps.questions(ask.sessionId).find((question) => question.id === (ask.questionId ?? ask.id));
-    let delivered: DurableAsk;
+    // Write-before-deliver: the decision is kept even when the session cannot be reached.
+    const committed = await store.recordAnswer(id, {
+      ...(request.optionId === undefined ? {} : { optionId: request.optionId }),
+      ...(request.expectedPlanDigest === undefined ? {} : { expectedPlanDigest: request.expectedPlanDigest }),
+      requestId: request.requestId,
+      text: answerText(ask, request),
+      answeredBy: "operator",
+    });
+    if (committed.state === "delivered") return committed;
+    const approved = planAnswer(committed, request);
+    if (approved) return deliverPlanApproval(committed, approved);
+    return live ? answerInProcess(committed, live, request) : promptSession(committed, answerText(ask, request));
+  }
+
+  /** A plan approval: the session's own record and its row on the board first, then the one message that starts it. */
+  async function deliverPlanApproval(ask: DurableAsk, approved: PlanAnswer): Promise<DurableAsk> {
     try {
-      // Write-before-deliver: the decision is kept even when the session cannot be reached.
-      const committed = await store.recordAnswer(id, {
-        ...(request.optionId === undefined ? {} : { optionId: request.optionId }),
-        ...(request.expectedPlanDigest === undefined ? {} : { expectedPlanDigest: request.expectedPlanDigest }),
-        requestId: request.requestId,
-        text: answerText(ask, request),
-        answeredBy: "operator",
-      });
-      if (committed.state === "delivered") return reply(AskAnswerResponse, { ask: committed });
-      delivered = live
-        ? await answerInProcess(committed, live, request)
-        : await promptSession(committed, answerText(ask, request));
+      await deps.onPlanAnswer?.(ask.sessionId, approved);
+      await deps.prompt(ask.sessionId, planApprovalPrompt(approved));
     } catch (error) {
-      return failure(error, "The answer could not be recorded.");
+      return store.markDeliveryError(ask.id, error instanceof Error ? error.message : "HUI could not reach that session.");
     }
-    return reply(AskAnswerResponse, { ask: delivered });
+    return store.markDelivered(ask.id);
   }
 
   async function answerInProcess(ask: DurableAsk, question: PendingQuestion, request: AskAnswerRequest): Promise<DurableAsk> {
@@ -197,7 +229,11 @@ export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
       }
       const parsed = parseAnswer(body);
       if (typeof parsed === "string") return reply(CoordinationError, { error: parsed }, 400);
-      return answer(id, parsed);
+      try {
+        return reply(AskAnswerResponse, { ask: await applyAnswer(id, parsed) });
+      } catch (error) {
+        return failure(error, "The answer could not be recorded.");
+      }
     }
     if (verb === "dismiss") {
       try {
@@ -209,5 +245,5 @@ export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
     return undefined;
   }
 
-  return { handle };
+  return { handle, snapshot, answer: applyAnswer };
 }

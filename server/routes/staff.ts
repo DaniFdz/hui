@@ -30,6 +30,10 @@ export { routeSchemas };
 
 const ROUTE = /^\/__hui\/staff\/chiefs$/u;
 
+/** The tools a new chief's chat starts without: it writes no code a worker or a session can write, and never touches a
+ * checkout itself. The operator can turn any of them back on in Tools & skills. */
+export const CHIEF_DISABLED_TOOLS: readonly string[] = ["write", "edit", "bash", "terminal"];
+
 export type StaffRouteDeps = {
   /** The configured session groups: the label the bot record carries, the machine its sessions and its chief run on,
    * and the project directory its chief's sessions belong to. Read from the registry, so a group's New session defaults
@@ -99,6 +103,9 @@ export function createStaffRoutes(deps: StaffRouteDeps) {
         group,
         ...(configured.worker ? { worker: configured.worker } : {}),
         soul: pack.soul,
+        // A chief delegates, steers and reports: the coding tools stay off, and the operator can turn any of them back on
+        // in Tools & skills when a chief really has to read or write a file itself.
+        disabledTools: [...CHIEF_DISABLED_TOOLS],
       });
       // A chief on a worker keeps its home and skills there; a host that keeps none has nowhere to write them.
       const skills = deps.skills(bot);

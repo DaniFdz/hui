@@ -28,7 +28,7 @@ export type DurableAsk = { "id": string; "sessionId": string; "sessionTitle": st
 
 export type GroupCoordinationSummary = { "group": string; "revision": number; "sessions": Array<CoordinationSessionRow>; "revisions": Array<RequirementRevision>; "openAsks": number; };
 
-export type RequirementRevision = { "seq": number; "statement": string; "by": ("operator") | ("chief"); "at": string; "affectedSessionIds": Array<string>; };
+export type RequirementRevision = { "seq": number; "statement": string; "note"?: string; "by": ("operator") | ("chief"); "at": string; "affectedSessionIds": Array<string>; };
 
 export type SupervisorAction = ("pause") | ("resume") | ("continue-now");
 

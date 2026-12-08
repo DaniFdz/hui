@@ -616,10 +616,10 @@ const cases: UseCase[] = [
   },
   {
     id: "SET-107",
-    title: "Choose how HUI's supervisor decides",
-    behaviour: "Settings → Tools → Supervisor → “How HUI's supervisor decides” offers Auto (the default) and Rules only and is kept after a reload: Auto asks the supervisor route, or the utility model when no such route is set, what an Autonomous session that stopped should do next; Rules only resumes a run HUI lost and raises its cards without spending a model call.",
+    title: "Choose how HUI's supervisor decides, and how a new session starts",
+    behaviour: "Settings → Tools → Supervisor → “How HUI's supervisor decides” offers Auto (the default) and Rules only and is kept after a reload: Auto asks the supervisor route, or the utility model when no such route is set, what an Autonomous session that stopped should do next; Rules only resumes a run HUI lost and raises its cards without spending a model call. The same section's “How new sessions start” offers Plan-first (the default) and Full-auto for a session nobody picks a mode for: Plan-first asks the session to submit its plan and stop until the operator or its Chief approve it, Full-auto records the plan on the dashboard and lets the session carry on to a draft pull request. Both are kept after a reload, and New Session opens on the one chosen.",
     spec: ["docs/api.md#the-supervisor"],
-    surfaces: ["setting:sessions.supervisorMode"],
+    surfaces: ["setting:sessions.supervisorMode", "setting:sessions.autonomousDefault"],
     journeys: ["gateway-settings"],
     web: "required",
     phone: "required",

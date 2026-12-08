@@ -110,6 +110,10 @@ export function liveAsk(session: CoordinationSessionFacts, question: PendingQues
 /** Whether an ask still wants the operator: raised and unanswered, or answered and not yet delivered. */
 const needsOperator = (ask: DurableAsk) => ask.state === "open" || ask.state === "answered";
 
+/** What one session is doing. The operator's board says what cannot move without them first (a blocked row) and what is
+ * finished; otherwise a state a chief or the gateway wrote stands, because switching Autonomous mode on or approving a
+ * plan moves the row before anything else knows it changed. A row nobody stated is derived: autonomous work executes and
+ * everything else plans. */
 function coordinationState(
   facts: CoordinationSessionFacts,
   stored: CoordinationSessionRow | undefined,
@@ -118,6 +122,7 @@ function coordinationState(
   if (blocked) return "blocked";
   if (stored?.state === "merged") return "merged";
   if (facts.stage === "done") return "ready";
+  if (stored?.state === "executing" || stored?.state === "planning") return stored.state;
   return facts.autonomous ? "executing" : "planning";
 }
 

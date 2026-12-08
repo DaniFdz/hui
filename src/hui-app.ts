@@ -3127,6 +3127,8 @@ export class HuiApp extends HuiElement {
   }
 
   private openNewSession = (group?: SessionGroup) => {
+    // The form opens at Settings' own default for a session nobody chose a mode for.
+    this.launcher.selectDefaultAutonomousMode(this.control.settings.sessions.autonomousDefault);
     this.launcher.open(group);
     this.openPageById("new-session");
   };
@@ -3817,6 +3819,10 @@ export class HuiApp extends HuiElement {
             this.launcher.selectModel(models.primary);
             this.launcher.selectDefaultThinking(models.thinking);
             void this.control.save({ models });
+          },
+          onChangeSessions: (sessions) => {
+            this.launcher.selectDefaultAutonomousMode(sessions.autonomousDefault);
+            void this.control.save({ sessions });
           },
           onStartChat: () => this.openNewSession(),
           onClose: this.closeSettings,

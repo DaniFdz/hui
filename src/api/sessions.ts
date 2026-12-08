@@ -4,7 +4,7 @@
  * the registry and the contract is fixed in `docs/api.md`; this module holds no session state of its own.
  */
 import type {
-  QuestionnaireQuestion, SessionGroupCreateRequest, SessionList, SessionListUpdate, SessionSearchResult, SessionStage, SessionStatus, SessionView, TranscriptMetrics,
+  AutonomousMode, QuestionnaireQuestion, SessionGroupCreateRequest, SessionList, SessionListUpdate, SessionSearchResult, SessionStage, SessionStatus, SessionView, TranscriptMetrics,
 } from "./schema/sessions.ts";
 
 /** One question's answer from the questionnaire card: chosen labels and typed text. */
@@ -19,7 +19,7 @@ import { decodeSseFrame, reconnectDelay } from "../lib/event-stream.ts";
 import { OutdatedBuildError } from "./offline.ts";
 import { GatewayHttpError, isGatewayUnavailable } from "./gateway-error.ts";
 
-export type { ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
+export type { AutonomousMode, ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
 export type {
   QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SubagentTaskView,
 } from "./schema/session-events.ts";
@@ -141,6 +141,8 @@ export type SessionSnapshot = {
   fast?: boolean;
   /** Autonomous mode; absent when the session cannot carry it. */
   autonomous?: boolean;
+  /** The mode behind it: plan-first or full-auto, and absent while it is off. */
+  autonomousMode?: AutonomousMode;
   queue: QueueSnapshot;
   questions: RuntimeQuestion[];
   subagents: SubagentTaskView[];
@@ -229,7 +231,8 @@ export async function createSession(input: {
   model?: string;
   thinking?: string;
   fast?: boolean;
-  autonomous?: boolean;
+  /** The Autonomous mode the session starts in; a session created without one reports to the operator as before. */
+  autonomousMode?: AutonomousMode;
   worktree?: boolean;
   branchName?: string;
   baseRef?: string;
@@ -455,13 +458,14 @@ export async function setSessionThinking(id: string, level: string): Promise<str
   return body.level ?? level;
 }
 
-export async function setSessionAutonomous(id: string, autonomous: boolean): Promise<boolean> {
-  const body = await fetchJson<{ autonomous?: boolean }>(`${SESSIONS_URL}/${encodeURIComponent(id)}/autonomous`, {
+/** The three-way control: what the gateway kept, which a refusal leaves as it was. */
+export async function setSessionAutonomous(id: string, mode: AutonomousMode): Promise<AutonomousMode> {
+  const body = await fetchJson<{ mode?: AutonomousMode }>(`${SESSIONS_URL}/${encodeURIComponent(id)}/autonomous`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ autonomous }),
+    body: JSON.stringify({ mode }),
   });
-  return body.autonomous ?? autonomous;
+  return body.mode ?? mode;
 }
 
 export async function setSessionFast(id: string, fast: boolean): Promise<boolean> {
@@ -584,7 +588,8 @@ export type SessionStreamHandlers = {
   onModel: (model: RuntimeModel) => void;
   onThinking: (level: string) => void;
   onFast?: (fast: boolean) => void;
-  onAutonomous?: (autonomous: boolean) => void;
+  /** The mode the session now runs in; `off` when it was switched off. */
+  onAutonomous?: (mode: AutonomousMode) => void;
   /**
    * Called on every connect and reconnect. `live` means the stream delivered,
    * `reconnecting` means a retry is scheduled, `stopped` means no more retries
@@ -963,9 +968,11 @@ function dispatch(name: string, payload: unknown, handlers: SessionStreamHandler
     case "fast":
       handlers.onFast?.((payload as { fast: boolean }).fast);
       break;
-    case "autonomous":
-      handlers.onAutonomous?.((payload as { autonomous: boolean }).autonomous);
+    case "autonomous": {
+      const autonomy = payload as { autonomous?: boolean; mode?: AutonomousMode };
+      handlers.onAutonomous?.(autonomy.mode ?? (autonomy.autonomous === true ? "plan-first" : "off"));
       break;
+    }
     case "closed":
       return true;
     default:

@@ -1,6 +1,8 @@
 /** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */
 import type { SessionPullRequest } from "./github.ts";
 
+export type AutonomousMode = ("off") | ("plan-first") | ("full-auto");
+
 export type JiraStatusCategory = ("new") | ("indeterminate") | ("done");
 
 export type ProgressCard = { "markdown": string; "steps": Array<ProgressStep>; };
@@ -17,7 +19,9 @@ export type QuestionnaireQuestion = { "header": string; "question": string; "mul
 
 export type QuestionnaireResult = { "cancelled": boolean; "answers": Array<QuestionnaireAnswer>; "timedOut"?: true; "timeoutMinutes"?: number; };
 
-export type SessionAutonomousResponse = { "autonomous": boolean; };
+export type SessionAutonomousRequest = { "mode"?: AutonomousMode; "autonomous"?: boolean; };
+
+export type SessionAutonomousResponse = { "autonomous": boolean; "mode": AutonomousMode; };
 
 export type SessionConnectResponse = { "url": string; };
 
@@ -71,7 +75,7 @@ export type SessionStatusUpdate = { "id": string; "status": SessionStatus; "unre
 
 export type SessionSubagent = { "taskId": string; "label"?: string; "status": SubagentStatus; "startedAt": string; "updatedAt": string; "endedAt"?: string; "error"?: string; "completionDelivery"?: ("pending") | ("delivered"); "collect"?: true; };
 
-export type SessionView = { "progress"?: ProgressCard; "pullRequests"?: Array<SessionPullRequest>; "jiraIssues"?: Array<SessionJiraIssue>; "id": string; "title": string; "group": string; "cwd": string; "displayCwd": string; "worker"?: { "id": string; "name": string; }; "tool": string; "status": SessionStatus; "creating"?: WorktreeProgress; "creationError"?: string; "initialPrompt"?: string; "runtime"?: { "active": true; "memoryBytes"?: number; "bootDurationMs"?: number; }; "interrupted"?: true; "runFailed"?: true; "question"?: { "id": string; "method": ("select") | ("confirm") | ("input") | ("editor") | ("secret") | ("questionnaire"); "title": string; "options"?: Array<string>; }; "failure"?: string; "background"?: true; "model"?: string; "thinking"?: string; "pinned"?: true; "archived"?: true; "unread"?: true; "icon"?: string; "parentId"?: string; "subagent"?: SessionSubagent; "bot"?: { "id": string; "handle": string; "name": string; }; "createdBy"?: { "id": string; "handle": string; "name": string; }; "stage": SessionStage; "stageOrigin": SessionStageOrigin; "goal"?: SessionGoal; "createdAt": string; "updatedAt": string; };
+export type SessionView = { "progress"?: ProgressCard; "pullRequests"?: Array<SessionPullRequest>; "jiraIssues"?: Array<SessionJiraIssue>; "id": string; "title": string; "group": string; "cwd": string; "displayCwd": string; "worker"?: { "id": string; "name": string; }; "tool": string; "status": SessionStatus; "creating"?: WorktreeProgress; "creationError"?: string; "initialPrompt"?: string; "runtime"?: { "active": true; "memoryBytes"?: number; "bootDurationMs"?: number; }; "interrupted"?: true; "runFailed"?: true; "question"?: { "id": string; "method": ("select") | ("confirm") | ("input") | ("editor") | ("secret") | ("questionnaire"); "title": string; "options"?: Array<string>; }; "failure"?: string; "background"?: true; "model"?: string; "thinking"?: string; "pinned"?: true; "archived"?: true; "unread"?: true; "icon"?: string; "parentId"?: string; "subagent"?: SessionSubagent; "bot"?: { "id": string; "handle": string; "name": string; }; "createdBy"?: { "id": string; "handle": string; "name": string; }; "stage": SessionStage; "stageOrigin": SessionStageOrigin; "autonomousMode"?: AutonomousMode; "goal"?: SessionGoal; "createdAt": string; "updatedAt": string; };
 
 export type SubagentStatus = ("starting") | ("running") | ("completed") | ("failed") | ("cancelled") | ("timed_out") | ("interrupted");
 

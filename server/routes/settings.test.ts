@@ -30,7 +30,7 @@ type OriginalSettings = {
   screen: { enabled: boolean };
   questions: { timeoutMinutes: number };
 
-  sessions: { supervisorMode: "auto" | "rules-only" };
+  sessions: { supervisorMode: "auto" | "rules-only"; autonomousDefault: "plan-first" | "full-auto" };
 
   vscode: OriginalVscodeSettings;
 

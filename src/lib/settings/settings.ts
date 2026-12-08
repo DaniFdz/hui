@@ -25,7 +25,8 @@ export const DEFAULT_PUSH_SETTINGS: PushSettings = { enabled: false, subject: ""
 /** Dictation runs on whichever provider can answer, with `whisper-1`, in whatever language the provider detects. */
 export const DEFAULT_DICTATION_SETTINGS: DictationSettings = { provider: "auto", model: "", language: "", command: "" };
 /** HUI drives Autonomous sessions by itself until the operator asks for its own rules alone. */
-export const DEFAULT_SESSION_SETTINGS: SessionDefaults = { supervisorMode: "auto" };
+/** A session nobody chose a mode for plans first: the operator sees the plan before any code moves. */
+export const DEFAULT_SESSION_SETTINGS: SessionDefaults = { supervisorMode: "auto", autonomousDefault: "plan-first" };
 const VSCODE_PROVIDERS: readonly VscodeProviderPreference[] = ["auto", "configured", "desktop", "managed", "path"];
 /** PI's provider-id form; whether a provider so named can answer is the gateway's status route's answer. */
 const DICTATION_PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,100}$/u;
@@ -119,10 +120,14 @@ function originPatterns(value: unknown): string[] {
   return patterns;
 }
 
-/** A supervisor mode HUI does not know reads as `auto`: the gateway drives Autonomous sessions unless told otherwise. */
+/** A supervisor mode HUI does not know reads as `auto`: the gateway drives Autonomous sessions unless told otherwise,
+ * and only `full-auto` is a default a session nobody picked could fall into. */
 export function normalizeSessionDefaults(value: unknown): SessionDefaults {
   const source = isRecord(value) ? value : {};
-  return { supervisorMode: source["supervisorMode"] === "rules-only" ? "rules-only" : "auto" };
+  return {
+    supervisorMode: source["supervisorMode"] === "rules-only" ? "rules-only" : "auto",
+    autonomousDefault: source["autonomousDefault"] === "full-auto" ? "full-auto" : "plan-first",
+  };
 }
 
 export function normalizeBrowserSettings(value: unknown): BrowserSettings {

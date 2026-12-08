@@ -515,4 +515,102 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       return output(await invoke("watcher", params));
     },
   });
+
+  pi.registerTool({
+    name: "submit_plan",
+    label: "Submit plan",
+    description: "Put this session's plan for its task on the operator's dashboard and return at once. In plan-first it raises a card with three answers (hand off to the Chief, approve and keep this session, request changes) and the answer arrives later as a message; in full-auto the plan is recorded without waiting. A plan is Markdown: what changes, what stays, how it will be proven and where you will stop.",
+    promptSnippet: "Submit this session's plan for its task and let the dashboard answer it",
+    promptGuidelines: [
+      "Call submit_plan once, after the investigation and before any code changes. Pass the title, a summary a person can judge in one screen, and the plan itself as Markdown.",
+      "In plan-first, end your turn after the call and change nothing until the answer arrives: a subagent's result or the passing of time is not approval.",
+      "In full-auto, the call records the plan and returns; carry on with the plan you submitted.",
+      "Name the files you expect to touch and the sessions this work builds on, so nobody else reserves the same files.",
+    ],
+    parameters: Type.Object({
+      title: Type.String({ minLength: 1, maxLength: 200, description: "The plan's title, as the dashboard card shows it." }),
+      summary: Type.String({ minLength: 1, maxLength: 2_000, description: "One screen: the goal, what changes and what proves it." }),
+      plan: Type.String({ minLength: 1, maxLength: 32_768, description: "The plan in Markdown, up to 32 KiB." }),
+      risks: Type.Optional(Type.Array(Type.String({ maxLength: 400 }), { maxItems: 20, description: "What could go wrong and what makes it unlikely." })),
+      files: Type.Optional(Type.Array(Type.String({ maxLength: 400 }), { maxItems: 40, description: "The files this plan reserves." })),
+      dependsOn: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 40, description: "Session ids whose work this builds on." })),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("submit_plan", params);
+      return { content: [{ type: "text", text: result?.message ?? "Plan submitted." }], details: result };
+    },
+  });
+
+  pi.registerTool({
+    name: "read_coordination",
+    label: "Read coordination",
+    description: "Read the shared status of this session's group: each session as planning, executing, blocked or ready, the plan it submitted, what it depends on, and the requirement revisions in flight. Use it to answer what needs attention without reading every session's transcript.",
+    promptSnippet: "Read the group's shared status: sessions, plans, blockers and revisions",
+    promptGuidelines: [
+      "Read coordination before a status answer and before dispatching more work: one session's plan may already cover the file another is about to touch.",
+      "A revision a session has not acknowledged is work the supervisor is still waiting on; send it with sessions_send before reading the same status again.",
+    ],
+    parameters: Type.Object({}),
+    async execute(_toolCallId, params) {
+      return output(await invoke("read_coordination", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "answer_ask",
+    label: "Answer an ask",
+    description: "Answer one card on the operator's dashboard through HUI's own answer path, so answering here and answering in the dashboard are one decision. A chief may answer any card in its group; a session answers its own.",
+    promptSnippet: "Answer a dashboard card in this chat",
+    promptGuidelines: [
+      "Answer with the option id the card offers (its optionId) and, when the card takes an answer typed by a person, the words this chat would use (its text).",
+      "A card the operator must decide is theirs: answer only what the operator already decided, and leave the rest for them.",
+    ],
+    parameters: Type.Object({
+      askId: Type.String({ minLength: 1, maxLength: 200 }),
+      optionId: Type.Optional(Type.String({ maxLength: 120 })),
+      text: Type.Optional(Type.String({ maxLength: 4_000 })),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("answer_ask", params);
+      return { content: [{ type: "text", text: result?.message ?? "Answer recorded." }], details: result };
+    },
+  });
+
+  pi.registerTool({
+    name: "record_revision",
+    label: "Record a requirement revision",
+    description: "State a change to what the group must deliver, as a numbered revision (r1, r2, ...) that every affected session's contract moves to. Send it to those sessions with sessions_send; the supervisor counts it as in flight until each acknowledges it.",
+    promptSnippet: "Record a numbered requirement revision for the group",
+    promptGuidelines: [
+      "Record the operator's change or your own scope decision verbatim in the statement, and give the reason in the note.",
+      "Name the sessions it affects; naming none applies it to the whole group. Send the revision to each affected session with sessions_send, starting the message with its name.",
+    ],
+    parameters: Type.Object({
+      statement: Type.String({ minLength: 1, maxLength: 2_000 }),
+      note: Type.Optional(Type.String({ maxLength: 500 })),
+      affectedSessionIds: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 100, description: "The sessions it applies to; none means the whole group." })),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("record_revision", params);
+      return { content: [{ type: "text", text: result?.message ?? "Revision recorded." }], details: result };
+    },
+  });
+
+  pi.registerTool({
+    name: "ack_revision",
+    label: "Acknowledge a revision",
+    description: "Say that a requirement revision handed to this session has been applied, so the supervisor stops counting it as waiting on this session.",
+    promptSnippet: "Acknowledge a requirement revision you applied",
+    promptGuidelines: [
+      "Call ack_revision with the revision's name (r3) once the change it states is in this session's work, not when you have only read it.",
+      "A revision you cannot apply is a blocker only your supervisor can clear: say so in your reply instead of acknowledging it.",
+    ],
+    parameters: Type.Object({
+      revision: Type.String({ minLength: 2, maxLength: 20, description: "The revision's name, such as r3." }),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("ack_revision", params);
+      return { content: [{ type: "text", text: result?.message ?? "Revision acknowledged." }], details: result };
+    },
+  });
 }

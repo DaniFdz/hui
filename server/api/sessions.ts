@@ -18,6 +18,24 @@ export const SessionStage = Type.Union([
 ], { $id: "SessionStage" });
 export type SessionStage = Static<typeof SessionStage>;
 
+/**
+ * How much a Durable session decides on its own. `off` reports to whoever started it and writes no code until the
+ * operator asks; `plan-first` submits a plan and stops until it is approved; `full-auto` records the plan and drives the
+ * task to a verified draft pull request. `autonomous` is the boolean older records carry, and `plan-first` is what it
+ * means (`resolveAutonomousMode`).
+ */
+export const AutonomousMode = Type.Union([
+  Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"),
+], { $id: "AutonomousMode" });
+export type AutonomousMode = Static<typeof AutonomousMode>;
+
+const AUTONOMOUS_MODES: readonly string[] = ["off", "plan-first", "full-auto"];
+
+/** A stored or requested value, when it names one of the modes. */
+export function isAutonomousMode(value: unknown): value is AutonomousMode {
+  return typeof value === "string" && AUTONOMOUS_MODES.includes(value);
+}
+
 export const SessionStageSource = Type.Union([
   Type.Literal("operator"), Type.Literal("agent"), Type.Literal("pullRequest"),
 ], { $id: "SessionStageSource" });
@@ -163,6 +181,8 @@ export const SessionView = Type.Object({
   createdBy: Type.Optional(Type.Object({ id: Type.String(), handle: Type.String(), name: Type.String() })),
   stage: SessionStage,
   stageOrigin: SessionStageOrigin,
+  /** The mode an Autonomous session runs in; absent on a session that is not one. */
+  autonomousMode: Type.Optional(AutonomousMode),
   goal: Type.Optional(SessionGoal),
   createdAt: Type.String(),
   updatedAt: Type.String(),
@@ -269,7 +289,18 @@ export type SessionPromptResponse = Static<typeof SessionPromptResponse>;
 export const SessionFastResponse = Type.Object({ fast: Type.Boolean() }, { $id: "SessionFastResponse" });
 export type SessionFastResponse = Static<typeof SessionFastResponse>;
 
-export const SessionAutonomousResponse = Type.Object({ autonomous: Type.Boolean() }, { $id: "SessionAutonomousResponse" });
+/** Either spelling of the choice: `mode` is the three-way control's, `autonomous` the toggle's. Flipping the toggle on
+ * means `plan-first`; a mode of `off` clears it. */
+export const SessionAutonomousRequest = Type.Object({
+  mode: Type.Optional(AutonomousMode),
+  autonomous: Type.Optional(Type.Boolean()),
+}, { $id: "SessionAutonomousRequest" });
+export type SessionAutonomousRequest = Static<typeof SessionAutonomousRequest>;
+
+export const SessionAutonomousResponse = Type.Object({
+  autonomous: Type.Boolean(),
+  mode: AutonomousMode,
+}, { $id: "SessionAutonomousResponse" });
 export type SessionAutonomousResponse = Static<typeof SessionAutonomousResponse>;
 
 export const SessionConnectResponse = Type.Object({ url: Type.String() }, { $id: "SessionConnectResponse" });
@@ -315,7 +346,7 @@ export const sessionActionRouteSchemas = [
   { method: "DELETE", path: "/__hui/sessions/:id/compact", response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/fork", response: SessionResponse },
   { method: "POST", path: "/__hui/sessions/:id/fast", response: SessionFastResponse },
-  { method: "POST", path: "/__hui/sessions/:id/autonomous", response: SessionAutonomousResponse },
+  { method: "POST", path: "/__hui/sessions/:id/autonomous", request: SessionAutonomousRequest, response: SessionAutonomousResponse },
   { method: "POST", path: "/__hui/sessions/:id/queue", request: SessionQueueRequest, response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/goal", request: SessionGoalRequest, response: SessionResponse },
 ];

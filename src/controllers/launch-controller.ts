@@ -9,6 +9,7 @@ import { loadPiCommands } from "../api/pi.ts";
 import { loadGitCheckout, type GitCheckoutInfo, type RuntimeCommand, type SessionGroup } from "../api/sessions.ts";
 import { loadWorkingDirectorySuggestions } from "../api/working-directories.ts";
 import { loadWorkers, workerAction, type WorkerView } from "../api/workers.ts";
+import type { AutonomousMode } from "../api/schema/sessions.ts";
 import { groupCheckoutDefaults } from "../lib/group-session-defaults.ts";
 import type { PiSnapshot } from "../lib/pi.ts";
 import type { HomeProps } from "../views/home.ts";
@@ -25,7 +26,10 @@ export class LaunchController {
   /** PI's own default level: what New Session shows while Settings' default reasoning is unset. */
   #piThinking = "medium";
   fast = false;
-  autonomous = false;
+  /** The mode New session starts in: Off until Settings says a new session plans first or goes full-auto. */
+  autonomousMode: AutonomousMode = "off";
+  /** Settings' own default for a session nobody picks a mode for; the form starts here on every open. */
+  defaultAutonomousMode: AutonomousMode = "off";
   directorySuggestions: readonly string[] = [];
   /** The machine `directorySuggestions` came from: "" for this one, else a worker's id. A bot's Settings page shows only
    * its own machine's, so a bot on a worker is never offered this machine's folders. */
@@ -80,7 +84,7 @@ export class LaunchController {
     this.branch = "";
     this.worktree = false;
     this.baseRef = "";
-    this.autonomous = false;
+    this.autonomousMode = this.defaultAutonomousMode;
     this.#host.requestUpdate();
   }
 
@@ -176,6 +180,13 @@ export class LaunchController {
     this.#set({ model });
   }
 
+  /** Settings' Autonomous default changed or, the first time, arrived: New Session adopts it without a reload. */
+  selectDefaultAutonomousMode(mode: AutonomousMode): void {
+    if (this.defaultAutonomousMode === mode) return;
+    this.defaultAutonomousMode = mode;
+    this.#set({ autonomousMode: mode });
+  }
+
   loadWorkers(): void {
     void loadWorkers().then((list) => {
       this.workers = list;
@@ -204,7 +215,7 @@ export class LaunchController {
     }, attempt ? 1_500 : 400);
   }
 
-  #set(patch: Partial<Pick<LaunchController, "model" | "thinking" | "fast" | "autonomous" | "worker" | "worktree" | "baseRef" | "branch" | "branchSuggestionsOpen">>): void {
+  #set(patch: Partial<Pick<LaunchController, "model" | "thinking" | "fast" | "autonomousMode" | "worker" | "worktree" | "baseRef" | "branch" | "branchSuggestionsOpen">>): void {
     Object.assign(this, patch);
     this.#host.requestUpdate();
   }
@@ -222,8 +233,8 @@ export class LaunchController {
       onSelectLaunchThinking: (thinking) => this.#set({ thinking }),
       launchFast: this.fast,
       onSelectLaunchFast: (fast) => this.#set({ fast }),
-      launchAutonomous: this.autonomous,
-      onSelectLaunchAutonomous: (autonomous) => this.#set({ autonomous }),
+      launchAutonomous: this.autonomousMode,
+      onSelectLaunchAutonomous: (autonomousMode) => this.#set({ autonomousMode }),
       launchWorkers: this.workers,
       ...(this.worker ? { launchWorker: this.worker } : {}),
       onSelectLaunchWorker: (worker) => {

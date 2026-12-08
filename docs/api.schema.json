@@ -852,6 +852,34 @@
         }
       ]
     },
+    "AutonomousDefault": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "plan-first"
+        },
+        {
+          "type": "string",
+          "const": "full-auto"
+        }
+      ]
+    },
+    "AutonomousMode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "type": "string",
+          "const": "plan-first"
+        },
+        {
+          "type": "string",
+          "const": "full-auto"
+        }
+      ]
+    },
     "BacklogBranchNameRequest": {
       "type": "object",
       "required": [
@@ -10232,6 +10260,9 @@
         "statement": {
           "type": "string"
         },
+        "note": {
+          "type": "string"
+        },
         "by": {
           "anyOf": [
             {
@@ -10836,14 +10867,29 @@
         }
       }
     },
+    "SessionAutonomousRequest": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/AutonomousMode"
+        },
+        "autonomous": {
+          "type": "boolean"
+        }
+      }
+    },
     "SessionAutonomousResponse": {
       "type": "object",
       "required": [
-        "autonomous"
+        "autonomous",
+        "mode"
       ],
       "properties": {
         "autonomous": {
           "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/AutonomousMode"
         }
       }
     },
@@ -10916,11 +10962,15 @@
     "SessionDefaults": {
       "type": "object",
       "required": [
-        "supervisorMode"
+        "supervisorMode",
+        "autonomousDefault"
       ],
       "properties": {
         "supervisorMode": {
           "$ref": "#/$defs/SupervisorMode"
+        },
+        "autonomousDefault": {
+          "$ref": "#/$defs/AutonomousDefault"
         }
       }
     },
@@ -12815,6 +12865,9 @@
         },
         "stageOrigin": {
           "$ref": "#/$defs/SessionStageOrigin"
+        },
+        "autonomousMode": {
+          "$ref": "#/$defs/AutonomousMode"
         },
         "goal": {
           "$ref": "#/$defs/SessionGoal"
@@ -16822,6 +16875,7 @@
       "JiraProjectsResponse"
     ],
     "settings": [
+      "AutonomousDefault",
       "BrowserSettings",
       "DictationSettings",
       "NtfyLink",
@@ -16893,6 +16947,7 @@
       "ToolsError"
     ],
     "sessions": [
+      "AutonomousMode",
       "JiraStatusCategory",
       "ProgressCard",
       "ProgressStep",
@@ -16901,6 +16956,7 @@
       "QuestionnaireOption",
       "QuestionnaireQuestion",
       "QuestionnaireResult",
+      "SessionAutonomousRequest",
       "SessionAutonomousResponse",
       "SessionConnectResponse",
       "SessionError",
@@ -18524,6 +18580,9 @@
     {
       "method": "POST",
       "path": "/__hui/sessions/:id/autonomous",
+      "request": {
+        "$ref": "#/$defs/SessionAutonomousRequest"
+      },
       "response": {
         "$ref": "#/$defs/SessionAutonomousResponse"
       }

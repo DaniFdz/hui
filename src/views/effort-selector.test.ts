@@ -156,7 +156,7 @@ test("the panel body is placement-free, so the model picker and Settings draw th
     levels: ["off", "low", "medium", "high"],
     disabled: false,
     fast: { on: true, onSelect: () => {} },
-    autonomy: { on: false, onSelect: () => {} },
+    autonomy: { mode: "off", onSelect: () => {} },
     onSelect: () => {},
   })).replace(/\s+/gu, " ");
   assert.doesNotMatch(body, /<details|<summary/u, "the body brings no trigger and no popover of its own");
@@ -165,10 +165,14 @@ test("the panel body is placement-free, so the model picker and Settings draw th
   assert.match(body, /label="Thinking effort"/u);
   assert.match(body, /role="radiogroup" aria-label="Speed"/u);
   assert.match(body, /role="radiogroup" aria-label="Autonomy"/u);
+  // The three modes are all on the panel: Off is a real choice, and the two Autonomous ones say what they do.
+  assert.match(body, /aria-checked=true[^>]*>Off<\/button>/u);
+  assert.match(body, /aria-checked=false[^>]*>Plan-first<\/button>/u);
+  assert.match(body, /aria-checked=false[^>]*>Full-auto<\/button>/u);
   // The same body, unaltered, is what the standalone trigger holds.
   const standalone = markup(renderEffortSelector({
     label: "Thinking", level: "high", levels: ["off", "low", "medium", "high"], disabled: false,
-    fast: { on: true, onSelect: () => {} }, autonomy: { on: false, onSelect: () => {} }, onSelect: () => {}, onToggle: () => {},
+    fast: { on: true, onSelect: () => {} }, autonomy: { mode: "off", onSelect: () => {} }, onSelect: () => {}, onToggle: () => {},
   })).replace(/\s+/gu, " ");
   assert.ok(standalone.includes(body.trim()), "the trigger's panel is the body, not a second copy of it");
   assert.match(standalone, /^<details class=chat-controls__inline-select chat-controls__effort-picker /u);

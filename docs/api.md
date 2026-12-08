@@ -1078,9 +1078,11 @@ The settings document also holds `questions: { timeoutMinutes }`, the question t
 [Structured questions](#structured-questions), `0` (Off) unless 5, 10, 15, 30
 or 60 is saved.
 
-It also holds `sessions: { supervisorMode }` (Settings → Tools → Supervisor): `"auto"` unless the operator saves
-`"rules-only"`, which makes HUI's supervisor resume a lost run and raise its cards without spending a model call
-([The supervisor](#the-supervisor)).
+It also holds `sessions: { supervisorMode, autonomousDefault }` (Settings → Tools → Supervisor): `supervisorMode` is
+`"auto"` unless the operator saves `"rules-only"`, which makes HUI's supervisor resume a lost run and raise its cards
+without spending a model call ([The supervisor](#the-supervisor)); `autonomousDefault` is `"plan-first"` unless the
+operator saves `"full-auto"`, and is the mode New session opens on for a session nobody picks one for
+([Autonomous mode](#post-__huisessionsidautonomous)).
 
 It also includes `calls: { voice }` (Settings → Models → Calls): the GPT-Live
 voice of a bot without one of its own ([GPT-Live calls](#gpt-live-calls)).
@@ -1646,7 +1648,9 @@ a gateway restart. Nothing here is written into `sessions.json`.
 
 **A session row** is derived, never stored as such: each non-archived, non-subagent, non-bot session in the registry
 gets one. Its `state` is `blocked` while an open ask or a failed run waits on the operator, `merged` when a chief
-recorded the merge, `ready` when the session's stage is `done`, `executing` when it is autonomous, and `planning`
+recorded the merge, `ready` when the session's stage is `done`, then the `planning` or `executing` state a chief or
+the gateway last wrote for it (switching Autonomous mode on writes `executing`, off writes `planning`, and an approved
+plan handoff writes `executing`), and `executing` when it is autonomous and nothing was written yet, `planning`
 otherwise. What a chief or HUI's supervisor records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`,
 `planSummary`, `planDigest`, `branch`, `prLabel`, `prUrl`, `supervisorAttempts`, `supervisorBudget`,
 `totalContinuations`, `noProgressStreak`, `lastFingerprint`, `lastArtifactHash`, `autoAnsweredCount`, `paused` and
@@ -1683,10 +1687,41 @@ operator's own words, `answers` carries a questionnaire's per-question answers, 
 It answers `{ ask }` with the ask as it stands, `404` for an unknown ask, `409` for a stale plan or a second different
 answer, and `400` for a body with nothing to answer with.
 
+A `kind: "plan"` ask is what `submit_plan` raised. Answering it `approve-handoff` changes what the session is before
+the message reaches it: its record becomes `lead: true`, `autonomous: true`, `autonomousMode: "plan-first"` and stage
+`implementation`, its row moves to `executing`, and it receives
+`[hui: plan approved & handed off to Chief] Execute the approved plan.`. Answering `approve` keeps the session as it
+is, moves its row to `executing` and delivers `[hui: plan approved] Execute the approved plan.`. A write that fails
+while doing either leaves the card `answered` with `deliveryError`, so the operator can answer it again.
+
 ### `POST /__hui/asks/:id/dismiss`
 
 Takes a card off the board: `{ ask }` with `state: "dismissed"`, and the same outcome when it is dismissed twice. A
 delivered ask is history, so dismissing it is a `409`; an unknown ask is a `404`.
+
+### The coordination tools
+
+Five agent tools read and write the same board the dashboard draws, so a chief or a session never has to leave its chat
+to keep the group's status true.
+
+| Tool | Who | What it does |
+|---|---|---|
+| `submit_plan` | a Durable session | `{ title, summary, plan, risks?, files?, dependsOn? }` writes `planSummary`, `planDigest` (`sha256` of the title, the plan and the sorted file and dependency lists), `files`, `dependsOn` and `contractRev` into the session's row and returns at once. In `off` and `plan-first` it raises one `kind: "plan"` ask — the plan's Markdown, its digest, `freeText: true` and the options `approve-handoff` (recommended), `approve` and `changes` — and the session ends its turn; the answer arrives as a message and the ask survives a restart. Identical plans share one card, because the ask's id and fingerprint carry the digest. In `full-auto` it records the plan with no card. A plan longer than 32 KiB, a title over 200 characters or a session with no group is refused |
+| `read_coordination` | a chief or a session | The group's live board as a short summary: each session's state, plan, pull request, dependencies and contract/applied revision; the cards still waiting on the operator; and the last revisions. Capped at 25 sessions, 12 cards and 8 revisions, so a long-running group never floods a turn |
+| `answer_ask` | a chief, or a session answering its own card | `{ askId, optionId?, text? }` answers through `POST /__hui/asks/:id/answer`, so answering here and answering on the dashboard are one decision, with the same delivery and the same refusal of a second, different answer |
+| `record_revision` | a chief only | `{ statement, note?, affectedSessionIds? }` appends one `RequirementRevision` (`seq`, the statement verbatim, the note, `by: "chief"`, the affected sessions — the whole group when none are named) and moves each affected session's `contractRev` to it. It answers with the revision's name (`r3`) and the chief sends it on with `sessions_send` starting `[Revision r3]` |
+| `ack_revision` | an Autonomous session | `{ revision: "r3" }` sets its own `appliedRev` once the change is in its work, so the supervisor no longer counts the revision as waiting on it. An unknown revision, or one this session is not affected by, is refused |
+
+A chief's chat and every Autonomous session also carry a `## Coordination` prompt section, composed again for each
+request from the live board (`server/coordination/brief.ts`, capped at 2 KiB): the group's requirement revision, every
+session with what it waits on and which revisions it has not applied, the cards that need the operator, and the
+revisions in flight. It is never remembered by the conversation, so a compacted history still knows what the group is
+doing. A chief's section names the three tools that act on the board; a session's names the revision it owes an
+acknowledgement for.
+
+A new Chief of Staff bot starts without `write`, `edit`, `bash` and `terminal` (`CHIEF_DISABLED_TOOLS`), so its chat
+delegates, steers and reports instead of writing the code itself; the operator can turn any of them back on in Tools &
+skills.
 
 ### The supervisor
 
@@ -1695,9 +1730,10 @@ pass per stopped session, in three tiers:
 
 1. **The rules, for free.** HUI leaves the session alone when it is not Autonomous, a bot's chat, a subagent, archived,
    `planning`, `paused`, its stage is `done`, its goal is `complete` or `paused`, a turn is going
-   (`starting`, `running`, `reconnecting`, `disconnected`), the chat has queued input, a watcher or a subagent still
-   works, a hard-blocked ask is open, a screen reported an unsent composer draft in the last 10 minutes, the operator gave
-   it a prompt in the last 60 seconds, or the stop's own fingerprint is the one it last acted on. A run HUI lost
+   (`starting`, `running`, `reconnecting`, `disconnected`), a watcher or a subagent still works, a hard-blocked ask is
+   open, a screen reported an unsent composer draft in the last 10 minutes (the gateway sees no draft of its own), the
+   last prompt this gateway handed the session is less than 60 seconds old, or the stop's own fingerprint is the one it
+   last acted on. A run HUI lost
    (`runStartedAt` with no turn going) or one it is retrying after a failure is resumed mechanically, with
    `interruptedRunPrompt`, and no model is asked.
 2. **The judgment.** With Settings → Tools → Supervisor on `auto`, one strict-JSON verdict comes from the `supervisor`
@@ -1740,7 +1776,7 @@ an unknown session, and 409 for one that does not run Autonomous.
 | `title`, `group`, `pinned`, `archived`, `unread`, `icon` | HUI | Writable organizer metadata; changing it never renames or rewrites a PI file. Sidebar drag/drop and **Move to group** both update `group` through the session PATCH route. |
 | `cwd`, `tool`, `createdAt`, `source` | HUI | Fixed when registered |
 | `updatedAt` | HUI | Advanced when PI accepts a prompt; drives recency ordering |
-| `model`, `thinking`, `fast`, `autonomous` | HUI | Session preference passed back to the runtime on reopen; `fast` and `autonomous` are optional and only `true` is stored, so no registry version bump |
+| `model`, `thinking`, `fast`, `autonomous`, `autonomousMode` | HUI | Session preference passed back to the runtime on reopen; `fast` and `autonomous` are optional and only `true` is stored, and `autonomousMode` (`plan-first` or `full-auto`, absent when the mode is off) rides beside `autonomous`, so no registry version bump. A record carrying only the older `autonomous: true` reads as `plan-first` |
 | `parentId`, `subagent` | HUI | Optional additive lineage/task state for `sessions_spawn`; PI still owns the child transcript |
 | `bot` | HUI | Optional id of the bot whose forever chat this record is (see [Bots](#bots)); set at creation, never changed. No registry version bump. The bot registry decides: a record whose bot is gone is an ordinary session |
 | `createdByBot` | HUI | Optional id of the bot (bots.json) that started this session with `create_session`, shown as `createdBy` in views. Written only there, additive with no registry version bump; a session created before the field existed, and a bot's own chat, have none, and one whose bot is gone is an ordinary session. A `lead` session with no `createdByBot` (one that predates the field) is credited by reading its first prompt's `[from @handle] ` bot tag instead, derived at read time from the transcript it already keeps, never written back. |
@@ -3941,7 +3977,7 @@ empty answer, the branch uses the first meaningful words of the operator
 worktree phase before any Git progress. An operator `title` is never replaced.
 
 `model`, `thinking`, `fast` and `autonomous` are optional initial session preferences selected in New
-Session. `model` uses canonical `provider/id` form: the first slash separates the
+Session, and so is `autonomousMode` (`off`, `plan-first` or `full-auto`, which wins over `autonomous`). `model` uses canonical `provider/id` form: the first slash separates the
 provider from the complete model ID, which may contain further slashes (for
 example, `vercel-ai-gateway/anthropic/claude-opus-5.5`). Neither part may be empty
 or contain whitespace. `thinking` accepts `off`,
@@ -4309,33 +4345,46 @@ session went back to its previous speed.
 
 ### `POST /__hui/sessions/:id/autonomous`
 
-Accepts `{ "autonomous": boolean }`, applies it live, persists it with the session (`autonomous: true` in the
-registry) and answers `{ "autonomous": boolean }`; every viewer gets `event: autonomous` with
-`{ "autonomous": boolean }`. Autonomous mode is independent of the reasoning level and of fast mode. While it is on,
-each request's system prompt carries a `hui_autonomous` section that makes the session drive its task to a draft pull
-request. It plans, then ends its turn on the plan, written with the `technical-writing` skill (the goal, what changes,
-what stays, the evidence, the risks and where it will stop), with one question asking its supervisor to approve or
-correct it. Nothing is implemented before the answer. Where `sessions_spawn` is offered it then gives every step to a
-subagent, one task each, and spawns them without `worktree: true` so they share its own checkout, branch and pull
-request (an `explorer` or `planner` for the investigation, a `worker` per change, a fresh `verifier` for the checks, a
-`reviewer` for the diff, a fresh worker per fix round). It verifies, opens the pull request as a draft, and keeps it
-moving until its checks pass and no review comment is open. It never marks the draft ready for review, merges it or
-deploys: the operator does.
+Accepts `{ "mode": "off" | "plan-first" | "full-auto" }`, or the older `{ "autonomous": boolean }` whose `true` keeps a
+mode that is still on and means `plan-first` otherwise. It applies the mode live, persists it with the session
+(`autonomous: true` and `autonomousMode` in the registry, both absent when it is off) and answers
+`{ "autonomous": boolean, "mode": "off" | "plan-first" | "full-auto" }`; every viewer gets `event: autonomous` with the
+same pair. A session whose registry record carries only the older `autonomous: true` reads as `plan-first`
+(`resolveAutonomousMode`). Autonomous mode is independent of the reasoning level and of fast mode.
 
-A session a Chief of Staff starts with `create_session` carries the mode from its creation, and its chief is the Chief of
-Staff of its group, else the Chief of Staff of no group (not an archived bot); a chief that already watches the session
+While it is on, each request's system prompt carries a `hui_autonomous` section naming the mode, and the session loads the
+staff pack's own skills (`staff/skills`): `chief-mode`, its playbooks, `delegate`, `verify`, `review`, `plan`, `decision`,
+`principles` and `ship`. It follows `chief-mode` inside its own session, in its own checkout, with its own subagents, and
+never creates another session for a phase. It plans first and submits the plan with `submit_plan`
+([The coordination tools](#the-coordination-tools)), written with the `technical-writing` skill (the goal, what changes,
+what stays, the evidence, the risks and where it will stop). In `plan-first` nothing is implemented before the answer: the
+call raises one card on the group's dashboard and the session ends its turn until the answer arrives as a message. In
+`full-auto` the plan is recorded on the dashboard with no card to wait on and the session carries on. A chief cannot see a
+widget, so a session a Chief of Staff supervises writes its plan as text.
+
+Where `sessions_spawn` is offered it then gives every step to a subagent, one task each, and spawns them without
+`worktree: true` so they share its own checkout, branch and pull request (an `explorer` or `planner` for the
+investigation, a `worker` per change, a fresh `verifier` for the checks, a `reviewer` for the diff, a fresh worker per fix
+round). It verifies, opens the pull request as a draft, and keeps it moving until its checks pass and no review comment is
+open. It never marks the draft ready for review, merges it or deploys: the operator does.
+
+A session a Chief of Staff starts with `create_session` carries `plan-first` from its creation, and its chief is the Chief
+of Staff of its group, else the Chief of Staff of no group (not an archived bot); a chief that already watches the session
 keeps it, and that watch is what makes it visible to the chief's `sessions_list`, `sessions_history` and
-`sessions_send`. HUI's own supervisor continues the session when it stops ([The supervisor](#the-supervisor)):
-nothing is written into a chief's chat and no bot turn is spent. A session the operator started is not given to a
-chief: its stops are reported in its own chat, with the desktop notification HUI sends when one of its runs ends. Not
-continued at once: a stop while the session's subagents or watchers still work, a run the operator stopped, and a run
-that failed (it retries or shows its error). An active goal does not continue by itself in this mode: the session's
-supervisor takes the next step. Turning the mode off removes the section and takes back the watch HUI gave the chief; a
-chief's own watch stays, and so does one given before the gateway last restarted. A fork starts on Supervised.
+`sessions_send`. HUI's own supervisor continues the session when it stops ([The supervisor](#the-supervisor)): nothing is
+written into a chief's chat and no bot turn is spent. A session the operator started is not given to a chief: its stops
+are reported in its own chat. Not continued at once: a stop while the session's subagents or watchers still work, a run
+the operator stopped, and a run that failed (it retries or shows its error). An active goal does not continue by itself in
+this mode: the session's supervisor takes the next step. Turning the mode off removes the section and takes back the watch
+HUI gave the chief; a chief's own watch stays, and so does one given before the gateway last restarted. A fork starts on
+`off`.
 
-400 when the session cannot carry the mode (a bot's chat, a subagent, a PI SDK session, a worker on an older release)
-or is not running; 500 when the registry write fails, after the session went back to its previous mode.
-`POST /__hui/sessions` keeps `autonomous` only for a Durable session.
+Every Autonomous session also carries the shared `## Coordination` section composed for each request
+([The coordination tools](#the-coordination-tools)), so a compacted history never loses what its group is doing.
+
+400 when the session cannot carry the mode (a bot's chat, a subagent, a PI SDK session, a worker on an older release) or
+the body names none, or is not running; 500 when the registry write fails, after the session went back to its previous
+mode. `POST /__hui/sessions` takes `autonomousMode` the same way, and keeps it only for a Durable session.
 
 ### `POST /__hui/sessions/:id/question`
 

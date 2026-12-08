@@ -12,8 +12,9 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
 import { CONFIG_DIR } from "../paths.ts";
+import { isAutonomousMode } from "../api/sessions.ts";
 import type {
-  ProgressCard, SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus, SessionStage,
+  AutonomousMode, ProgressCard, SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus, SessionStage,
   SessionStageSource,
 } from "../api/sessions.ts";
 import { parseProgressCard } from "./progress-card.ts";
@@ -51,8 +52,12 @@ export type SessionRecord = {
   thinking?: string;
   /** Fast mode on, for the models that have one (`RuntimeModel.fast`). */
   fast?: boolean;
-  /** Autonomous mode on: the session leads its own task and reports each stop to its chief of staff. */
+  /** Autonomous mode on: the session leads its own task and reports each stop to its chief of staff. Older records
+   * carry only this boolean, which `resolveAutonomousMode` reads as `plan-first`. */
   autonomous?: boolean;
+  /** How much the session decides on its own; absent on a record that was never given a mode, and on every session
+   * that is not Autonomous (`autonomous` is then absent too). */
+  autonomousMode?: AutonomousMode;
   /** Durable crash-recovery marker. Set before HUI hands a new prompt to the
    * runtime and cleared only when that run settles or the operator stops it. */
   runStartedAt?: string;
@@ -397,6 +402,9 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     ...(thinking ? { thinking } : {}),
     ...(raw["fast"] === true ? { fast: true } : {}),
     ...(raw["autonomous"] === true ? { autonomous: true } : {}),
+    ...(isAutonomousMode(raw["autonomousMode"]) && raw["autonomousMode"] !== "off"
+      ? { autonomous: true, autonomousMode: raw["autonomousMode"] }
+      : {}),
     ...(runStartedAt ? { runStartedAt } : {}),
     ...(runPrompt ? { runPrompt } : {}),
     ...(runRecoveryAttempts !== undefined ? { runRecoveryAttempts } : {}),
@@ -513,6 +521,15 @@ async function readRegistryState(): Promise<Registry> {
 
 export async function readRegistry(): Promise<SessionRecord[]> {
   return (await readRegistryState()).sessions;
+}
+
+/**
+ * The mode a session runs in: the three-way field when it has one, else the boolean older records carry (`plan-first`
+ * when on), else `off`. A session that is not Durable cannot run autonomously at all, so it reads `off`.
+ */
+export function resolveAutonomousMode(record: Pick<SessionRecord, "autonomous" | "autonomousMode" | "tool" | "bot" | "subagent">): AutonomousMode {
+  if (record.autonomousMode && record.autonomousMode !== "off") return record.autonomousMode;
+  return record.autonomous === true ? "plan-first" : "off";
 }
 
 export async function readSessionGroups(): Promise<SessionGroupConfig[]> {
