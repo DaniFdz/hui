@@ -1176,6 +1176,20 @@ const cases: UseCase[] = [
     web: "required",
     phone: { excluded: "The phone app grants the microphone itself and the headless phone targets have no capture device to grant: a hold and its transcript are proved on the web with Chromium's fake microphone.", decision: "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03" },
   },
+  {
+    id: "CHAT-102",
+    title: "Rewrite the draft prompt with the utility model",
+    behaviour:
+      'A draft holding words draws Rewrite beside the microphone, in a conversation and on New Session. Tapping it asks Settings\' utility model to deepen that draft: the button draws the orbiting dots with aria-busy and "Rewriting your prompt…" while the composer stays editable, and nothing is sent. The answer then replaces the draft in the same box, with the caret at its end, and the composer offers "Prompt rewritten · Undo": one tap puts the exact original back. A rewrite that fails leaves the draft as it was and names why in the composer\'s error card, with Retry.',
+    spec: [
+      "SPEC.md#live-chat-projection",
+      "docs/api.md#post-__huipromptimprove",
+    ],
+    surfaces: ["route:POST /__hui/prompt/improve"],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

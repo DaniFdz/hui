@@ -1482,6 +1482,9 @@ export async function runPiUtilityPrompt(options: {
    * thinking-level.ts). Any other value is passed to PI as-is; evals use
    * `off` to reproduce the plain request. */
   thinking?: string;
+  /** A caller that goes away ends the call: the throwaway session is aborted and the
+   * promise rejects with an `AbortError`. */
+  signal?: AbortSignal;
 }): Promise<string> {
   const thinking = options.thinking ?? "auto";
   const session = await startPi({
@@ -1495,15 +1498,21 @@ export async function runPiUtilityPrompt(options: {
     ...(options.agentDir ? { agentDir: options.agentDir } : {}),
   });
   const timeoutMs = options.timeoutMs ?? 30_000;
+  const signal = options.signal;
   const sentAt = Date.now();
   try {
     return await new Promise<string>((resolve, reject) => {
       let finished = false;
+      const onAbort = () => {
+        void session.abort?.().catch(() => undefined);
+        finish(new DOMException("The utility model call was cancelled.", "AbortError"));
+      };
       const finish = (error?: Error) => {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
         unsubscribe();
+        signal?.removeEventListener("abort", onAbort);
         if (error) {
           reject(error);
           return;
@@ -1543,6 +1552,12 @@ export async function runPiUtilityPrompt(options: {
         finish(retryable("The utility model timed out."));
       }, timeoutMs);
       timer.unref?.();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      // A signal that already fired never calls the listener again.
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
       void session.prompt(options.prompt).catch((error: unknown) => {
         finish(error instanceof Error ? error : new Error("The utility model call failed."));
       });
