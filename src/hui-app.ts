@@ -2894,6 +2894,9 @@ export class HuiApp extends HuiElement {
     }
     // The call shows over the chat, which an expanded panel hides.
     this.bots.expandPanel(false);
+    // A phone's panel is a sheet over the chat: a call placed from its profile takes the screen back, so the call view
+    // is not left behind the sheet it was started from.
+    if (this.mobileNavLayout) this.bots.closePanel(true);
     if (this.view !== "bot" || this.activeBotId !== bot.id || this.settingsOpen) this.navigate({ kind: "bot", id: bot.id });
     void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call__control--hangup, .bot-call__close")?.focus());
   };

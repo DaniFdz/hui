@@ -168,6 +168,16 @@ test("Download sends the review id, picks and added passages; a stale review off
   assert.equal(app["botImports"].exportProps()?.stale, false);
 });
 
+test("a call from the panel profile on a phone closes the sheet so the call has the screen", () => {
+  const app = setup();
+  app["mobileNavLayout"] = true;
+  app["bots"].sheetOpen = true;
+  const start = vi.spyOn(app["voice"], "startCall").mockReturnValue(true);
+  app["openCall"](BOT);
+  assert.deepEqual(start.mock.calls, [[{ id: BOT.id, sessionId: BOT.sessionId, name: BOT.name }]]);
+  assert.equal(app["bots"].sheetOpen, false, "the sheet yields to the call view");
+});
+
 test("Edit opens Settings docked or in a sheet, and the shortcut toggles it only on an unobstructed bot chat", () => {
   for (const mobile of [false, true]) {
     const app = setup();
