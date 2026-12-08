@@ -2,7 +2,8 @@
  * A bot's Settings page in its panel, after Grok Bot's "Bot settings":
  * who the bot is, how agents and bots tag it, the models it runs on, how it
  * sounds on calls and where it works, as compact rows in the style of HUI's
- * Settings pages, and the one-line summaries the panel's overview shows of them.
+ * Settings pages, its Manage section (archive and delete, which open the app's
+ * confirmations), and the one-line summaries the panel's overview shows of them.
  * Each change saves on its own through `PATCH /__hui/bots/:id` (owned by
  * `hui-app.ts`): its row says while the save is pending and shows a refusal.
  * There is no Save button. Rendering only.
@@ -53,6 +54,8 @@ export type BotSettingsProps = {
   onDismiss: (key: BotSettingKey) => void;
   /** The Calls section, always shown: calls run on GPT-Live. */
   call: BotSettingsCall;
+  /** The Manage section's two actions: the app's own archive and delete confirmations, drawn over this panel. */
+  manage: { onArchive: () => void; onDelete: () => void };
   /** A remote worker exists (Settings → Workers): Workspace shows the machine the bot runs on, even this one. */
   workersExist?: boolean;
   /** Folder suggestions from the machine the bot runs on: a bot on a worker is never offered this machine's. */
@@ -409,6 +412,19 @@ function renderWorkspace(props: BotSettingsProps) {
   </section>`;
 }
 
+/** The page's destructive end: archiving and deleting the bot. Both open the app's confirmation dialogs, which say
+ * what goes and what stays, so this section only names the actions. */
+function renderManage(props: BotSettingsProps) {
+  return html`<section class="bot-settings__section bot-settings__manage" aria-labelledby=${`${props.id}-settings-manage`}>
+    ${sectionHead(props, "manage", "Manage")}
+    <p class="bot-panel__hint">Archiving keeps its chat, memory and workspace. Deleting removes them for good.</p>
+    <div class="bot-settings__manage-actions">
+      <button type="button" class="btn btn--sm bot-settings__archive" @click=${props.manage.onArchive}>${icons.box}<span>Archive bot…</span></button>
+      <button type="button" class="btn btn--sm danger bot-settings__delete" @click=${props.manage.onDelete}>${icons.trash}<span>Delete bot…</span></button>
+    </div>
+  </section>`;
+}
+
 export function renderBotSettings(props: BotSettingsProps) {
   return html`<div class="bot-settings">
     ${renderProfile(props)}
@@ -416,6 +432,7 @@ export function renderBotSettings(props: BotSettingsProps) {
     ${renderModels(props)}
     ${renderCalls(props)}
     ${renderWorkspace(props)}
+    ${renderManage(props)}
     <p class="bot-settings__note">The same settings from a terminal on this machine:
       <code>hui bot show ${props.bot.handle}</code>, <code>hui bot edit ${props.bot.handle}</code> and <code>hui bot list</code>.</p>
   </div>`;

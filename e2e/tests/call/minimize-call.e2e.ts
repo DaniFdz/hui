@@ -1,7 +1,7 @@
 /**
  * Minimizing a call and going back to it (CALL-009): **Minimize the call** shrinks the view to a bar above the chat with
  * the bot's face, its name, the call's status, its timer, a microphone button and Hang up, the chat underneath stays
- * usable, and either the bar's *Return to the call with <bot>* or its chat header's ⋯ menu, whose first item reads
+ * usable, and either the bar's *Return to the call with <bot>* or the call button on its panel profile, which reads
  * *Return to the call*, opens the view again with the same call still up.
  *
  * The gateway's start is held (`hui.intercept`), so the call keeps the surface it has before it connects — status
@@ -11,6 +11,7 @@
  */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
+import { panelOverview } from "../bot/bot-panel.ts";
 
 /** What the gateway answers when a ChatGPT login exists, which is what offers Call at all. */
 const SIGNED_IN = JSON.stringify({
@@ -76,11 +77,11 @@ test("Minimize the call leaves a bar with the bot's face, name, status and timer
     await expect(view.getByRole("status")).toHaveText("Connecting…");
     await expect(screen.getByLabel("Call with Juno, minimized")).toHaveCount(0);
 
-    // Minimized again, the ⋯ menu's Return is the other way back, and it too keeps the call up.
+    // Minimized again, the panel profile's Return is the other way back, and it too keeps the call up.
     await view.getByRole("button", "Minimize the call").tap();
     await expect(bar).toBeVisible();
-    await header.getByRole("button", "Actions for Juno").tap();
-    await screen.getByRole("menuitem", "Return to the call", { visible: true }).tap();
+    const panel = await panelOverview(screen, "Juno");
+    await panel.getByRole("button", "Return to the call with Juno").tap();
     await expect(view).toBeVisible();
     await expect(view.getByLabel("Call time 1:05")).toBeVisible();
 

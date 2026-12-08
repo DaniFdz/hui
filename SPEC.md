@@ -33,7 +33,8 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   Live timings survive browser reconnects, not a PI runtime/gateway restart.
 - The chat header's model chip names the model and the reasoning level the conversation runs on, and opens the
   session's models — the providers, then one provider's models, or every provider's matches for a search — with the
-  effort, speed and autonomy controls in the same popover. Below it, the chat header's context ring opens Context usage: the window occupancy over a stacked bar of what the context carries,
+  effort, speed and autonomy controls in the same popover. The composer's context ring, just before the microphone,
+  opens Context usage: the window occupancy over a stacked bar of what the context carries,
   and the estimated split between the system prompt, the tool definitions (with how many tools), the conversation (with
   how many messages) and the summaries compaction left; a bot's chat whose memory rewrites its request shows its memory's
   view of the chat in place of that conversation. Compact now stays below it, beside the spend: a Durable session's
@@ -1073,7 +1074,7 @@ Each provider row opens a **Metrics** dialog for HUI's own measurements of its
 completed model requests: prefill (time to first token and an estimated prompt
 tok/s that includes queue and prefill), decode tok/s over the generation span,
 the cache hit share of the prompt with its read and write counts, token counts,
-averages and a recent trend. The chat header's context ring opens the latest
+averages and a recent trend. The composer's context ring opens the latest
 request's decode speed and time to first token with the same prefill, decode and
 cache detail, and a finished turn's own metrics line carries both. The last 5,000 samples
 persist in HUI's `model-metrics.jsonl` (mode 0600); older PI SDK-worker sessions
@@ -2117,7 +2118,8 @@ count and best facts. A fixed, aria-hidden dot follows live helper/session/watch
 there is no second count or “active” word. A changed active set replays one ping;
 streamed output with the same set retains its node and animation. Reduced motion
 disables the ping, not live detail updates.
-Header actions run left to right: the model chip, the context ring, Run status, bot-panel toggle, bot menu, Continue, Close pane (where present).
+Header actions run left to right: the model chip, Run status, bot-panel toggle, Continue, Close pane (where present).
+The context ring is not a header action: it sits in the composer's action row, immediately before the microphone.
 On a phone the navigation toggle is the first control of the header's leading group, at the left edge. The actions
 group's right edge stays fixed as the pill grows, so every control in it keeps its position. On a narrow pane or a
 phone the trigger keeps only its mark and live detail.
@@ -3234,8 +3236,8 @@ everything the Bots tab can, through the same routes.
   what stays (a workspace the operator chose); deleting the open bot returns
   home. An archived bot's chat opens again only once restored. A bot opens at
   `/bots/<id>` as its one chat in the ordinary session pane, its header
-  showing face, name, role, the worker it runs on (if any) and status and a ⋯
-  menu with Edit bot…, Archive… and Delete…;
+  showing face, name, role, the worker it runs on (if any), status and the
+  Show/Hide bot panel toggle;
   assistant turns carry the bot's name. `/clear` is listed and runs, and
   Rewind to here is offered on the operator's messages; `/compact`, Compact now
   and Fork from here are not offered. A new bot speaks first: its chat opens on a small
@@ -3289,14 +3291,15 @@ everything the Bots tab can, through the same routes.
   order, with the row's pending state and refusal inline and no Save button;
   typed text saves on Enter or blur. A Setup row opens Settings at its section.
   Ctrl+Shift+, (⇧⌘,) opens Settings on a bot's chat, or closes the panel while
-  Settings shows. The panel shows neither SOUL.md nor the memory: the bot keeps
+  Settings shows. Settings ends with **Manage**: **Archive bot…** and
+  **Delete bot…** open the same confirmations a roster row's menu does, so
+  archiving keeps the chat, memory and workspace, and deleting removes them.
+  The panel shows neither SOUL.md nor the memory: the bot keeps
   both, `hui bot soul` and `hui bot memory` read them, and a memory whose
   summaries keep failing still warns on the roster.
 - **Calls** talk through GPT-Live (see the decisions below): a bot's chat reaches
-  its call from the first item of its header's ⋯ menu (**Call <bot>**, or
-  **Return to the call** while one is under way), from the panel's own **Call**
-  button, and from the composer's round button, whenever HUI has a ChatGPT
-  login. A bot has a call voice, its own or Settings → Models → Calls' default,
+  its call from the composer's round button and from the panel's own **Call**
+  button, whenever HUI has a ChatGPT login. A bot has a call voice, its own or Settings → Models → Calls' default,
   and a language it speaks on calls
   (its Settings page, or `--call-voice`/`--language`): one of Whisper's
   languages, never a translation, or Auto to answer in the language spoken. The
@@ -4875,8 +4878,8 @@ and everything built on it.
   chain with the choice of conversation model, and a bot's VoiceStudio voice
   and speed. The CLI refuses `--voice` and `--voice-speed` and says what
   replaced them.
-- **What stays.** Calls with GPT-Live: the Call entry in the bot header's ⋯
-  menu and the panel's own Call button, whenever a ChatGPT
+- **What stays.** Calls with GPT-Live: the composer's round call button and the
+  panel's own Call button, whenever a ChatGPT
   login is there, the call view and its bar, the bot's call voice (its own,
   else Settings') and language, the call helper, hand-offs and call cards. The
   faces listen and speak on calls.
@@ -4976,7 +4979,8 @@ models "beneath the interface".
   Workspace (the machine it runs on, read-only while a worker exists, and its
   directory, whose suggestions come from that machine), as Settings-page rows. Every change saves on its own through the
   existing `PATCH /__hui/bots/:id`; the API and CLI do not change. Edit bot…
-  in the bot's ⋯ menus opens it, and so does Ctrl+Shift+,. It fits a 1440×900
+  in the bot's roster row's ⋯ menu, or Edit on the panel's overview, opens it,
+  and so does Ctrl+Shift+,. It fits a 1440×900
   screen with its look editor closed.
 - **The panel's tabs get a row of their own** under a header with the bot's name
   and Close, as the sidebar's Agents | Bots do, so the soul and tools tabs fit

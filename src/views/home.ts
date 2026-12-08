@@ -56,7 +56,6 @@ import { huiIcons, icons } from "../lib/icons.ts";
 import { effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, type EffortPanelOptions } from "./effort-selector.ts";
 import { dismissRunStatusPanel, renderRunStatus, type GoalPanelState } from "./chat/run-status.ts";
 import { forkPoint } from "../lib/fork-point.ts";
-import { closeDropdownOnEscape, labelDropdown } from "../lib/web-awesome.ts";
 import { renderAgentMarkdown, renderMarkdown } from "../lib/markdown/markdown.ts";
 import "../components/file-link.ts";
 import "../components/session-ref.ts";
@@ -84,7 +83,6 @@ import { renderWatcherEvent, type WatcherActivityProps } from "./chat/watcher-ac
 import { toggleNavigationDrawer } from "./shell.ts";
 import { renderBotAvatar } from "./bots.ts";
 import { chatFaceState, hasRunningTool, type BotFaceState } from "../lib/bots/face.ts";
-import { voiceIcons } from "./bot-voice.ts";
 import { renderCallCard } from "./chat-call.ts";
 import { botLook, previewLine, type BotView } from "../lib/bots/bots.ts";
 import { botActivity } from "../lib/bots/roster.ts";
@@ -526,21 +524,14 @@ export type HomeProps = {
   bots?: readonly Pick<BotView, "id" | "handle" | "name" | "avatar">[];
   /** Opens a bot's chat; without it a bot's name is not a link. */
   onOpenBot?: (botId: string) => void;
-  /** The bot header's ⋯ menu Call entry: present while the bot can be called, and says whether a call is under way. */
-  call?: { inCall: boolean };
 };
 
-/** What the bot header's ⋯ menu asks the app to do. */
-export type BotHeaderAction = "call" | "edit" | "archive" | "delete";
-
-/** The bot view's header: who the bot is, its panel (Routines | Memory | Soul | Tools | Settings) and its ⋯ menu. */
+/** The bot view's header: who the bot is and the toggle for its panel (Routines, Triggers, Tools, Memory and Settings). */
 export type HomeBot = {
   bot: Pick<BotView, "id" | "name" | "title" | "avatar" | "memory" | "worker">;
   panelOpen: boolean;
   panelId: string;
   onTogglePanel: () => void;
-  /** The ⋯ menu: Call (while the bot can be called), Edit bot…, Archive…, Delete…; without it the header has none. */
-  onAction?: (action: BotHeaderAction) => void;
 };
 
 function sessionControlId(props: HomeProps, suffix: string): string {
@@ -1377,26 +1368,6 @@ function compactionRule(label: string, options: { metric?: string; glyph?: boole
   </div>`;
 }
 
-/** The bot header's ⋯ menu, like a roster row's: Call, Edit bot…, Archive…, Delete… (both confirmed in a dialog). */
-function renderBotHeaderMenu(bot: HomeBot, call: HomeProps["call"]): TemplateResult {
-  return html`<hui-menu class="session-menu bot-header-menu" placement="bottom-end" distance="4"
-    @keydown=${closeDropdownOnEscape}
-    @wa-show=${labelDropdown}
-    @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
-      (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[slot="trigger"]')?.focus();
-      const action = event.detail.item.value;
-      if (action === "call" || action === "edit" || action === "archive" || action === "delete") bot.onAction?.(action);
-    }}>
-    <button slot="trigger" type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-header-menu__trigger" aria-label=${`Actions for ${bot.bot.name}`} title="More">${icons.moreHorizontal}</button>
-    ${call ? html`<hui-menu-item value="call" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${voiceIcons.phone}</span><span class="session-menu__text">${call.inCall ? "Return to the call" : `Call ${bot.bot.name}`}</span></hui-menu-item>
-    <div class="session-menu__separator" role="separator"></div>` : nothing}
-    <hui-menu-item value="edit" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Edit bot…</span></hui-menu-item>
-    <div class="session-menu__separator" role="separator"></div>
-    <hui-menu-item value="archive" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive…</span></hui-menu-item>
-    <hui-menu-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span></hui-menu-item>
-  </hui-menu>`;
-}
-
 /** Where HUI started a new bot's first turn: a small centered note, never a bubble of the operator's. */
 function renderBotCreated(props: HomeProps, row: Extract<ChatProjectionRow, { kind: "botCreated" }>): TemplateResult {
   const name = row.name || props.bot?.bot.name || "This bot";
@@ -2094,6 +2065,7 @@ function renderComposer(props: HomeProps) {
           </div>
           <div class="agent-chat__composer-trail">
             <div class="agent-chat__composer-actions">
+              ${renderContextChip(props)}
               ${renderDictateButton(props.dictation, booting || props.sending || disconnected)}
               ${renderRewriteDraftButton(props.promptRewrite, { hasDraft: props.draft.trim() !== "", locked: booting || props.sending || disconnected, onRewrite: props.onRewritePrompt })}
               ${renderComposerPrimaryAction(props, { showStop, canSend, hasContent, locked: booting || disconnected, disconnected })}
@@ -2198,8 +2170,8 @@ function modelValue(model: RuntimeModel): string {
   return model.provider ? `${model.provider}/${model.id}` : model.id;
 }
 
-/** Composer pickers share one popover lane, so a trigger closes its sibling first. The chat header's own pickers — the
- * model chip and the context ring — share theirs with the Run status popover, which is dismissed the same way. */
+/** Composer pickers share one popover lane, so a trigger closes its sibling first. The chat header's model chip shares
+ * its lane with the Run status popover, which is dismissed the same way. */
 function prepareComposerPicker(event: Event) {
   const trigger = event.currentTarget;
   if (!(trigger instanceof HTMLElement)) return;
@@ -2363,7 +2335,7 @@ function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => 
     <summary class="context-ring" aria-label=${label} data-hui-tooltip=${label} @click=${prepareComposerPicker}>
       <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, percent ?? 0)) / 100)).toFixed(2)} /></svg>
     </summary>
-    <section class="context-usage__popover chat-pane__context-popover" popover="manual" aria-label="Context usage">
+    <section class="context-usage__popover chat-composer__context-popover" popover="manual" aria-label="Context usage">
       <div class="context-usage__header"><span class="context-usage__title">Context window</span><strong class="context-usage__context-value">${usage?.contextTokens === null || usage?.contextTokens === undefined ? (usage?.contextWindow ? `${compactTokens(usage.contextWindow)} · occupancy unavailable` : "Unavailable") : `${compactTokens(usage.contextTokens)} / ${compactTokens(usage.contextWindow)} · ${Math.round(percent ?? 0)}%`}</strong></div>
       <div class="context-usage__bar ${breakdown.length ? "context-usage__bar--breakdown" : ""}" role="progressbar" aria-label="Context window used" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent === null || percent === undefined ? nothing : String(Math.round(percent))}>${bar}</div>
       ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}"><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${Math.round(row.percent)}%</span></li>`)}</ul>
@@ -2901,8 +2873,9 @@ function renderTitleLine(props: HomeProps, session: SessionView) {
 }
 
 /** The chat header's Model·Reasoning chip: the way into the model list and, in the same popover, the Effort, Speed and
- * Autonomy controls. Both left the composer's bottom bar, so the bar holds only attach, dictate and one primary action
- * while the model and its reasoning stay one click away, and the header says what the conversation runs on. */
+ * Autonomy controls. It left the composer's bottom bar, which now holds attach, the context ring, dictate and one
+ * primary action, while the model and its reasoning stay one click away and the header says what the conversation runs
+ * on. */
 function renderModelChip(props: HomeProps) {
   const live = props.connection === "live";
   return html`<div class="chat-pane__model-chip" data-testid="chat-model-chip">
@@ -2924,9 +2897,10 @@ function renderModelChip(props: HomeProps) {
   </div>`;
 }
 
-/** The header's context ring: what the window holds, and the latest request's own speed and timings. */
+/** The composer's context ring, just before the microphone: what the window holds, and the latest request's own speed
+ * and timings. It is a composer picker, so its popover opens above the bar rather than below its trigger. */
 function renderContextChip(props: HomeProps) {
-  return html`<div class="chat-pane__context-chip" data-testid="chat-context-chip">
+  return html`<div class="agent-chat__composer-context" data-testid="chat-context-chip">
     ${renderContextPicker(
       props.usage,
       props.connection !== "live" || props.streaming || props.compaction?.status === "running" ? undefined : props.onCompact,
@@ -2981,7 +2955,6 @@ function renderHeader(props: HomeProps, session: SessionView) {
         <div class="chat-pane__actions chat-pane__header-actions">
           ${renderSuggestedTasksToggle(props)}
           ${renderModelChip(props)}
-          ${renderContextChip(props)}
           ${renderRunStatus({
             id: sessionControlId(props, "run-status"),
             session,
@@ -3008,7 +2981,6 @@ function renderHeader(props: HomeProps, session: SessionView) {
             aria-label=${props.bot.panelOpen ? "Hide the bot panel" : "Show the bot panel"} title="Bot panel"
             aria-expanded=${String(props.bot.panelOpen)} aria-controls=${props.bot.panelOpen ? props.bot.panelId : nothing}
             @click=${props.bot.onTogglePanel}>${icons.panelRightOpen}</button>` : nothing}
-          ${props.bot?.onAction ? renderBotHeaderMenu(props.bot, props.call) : nothing}
           ${session.tool === "pi" ? html`<button type="button" class="btn btn--ghost btn--sm session-history-action" ?disabled=${props.connection !== "live" || props.opening || props.streaming || props.continuing || props.transcript.length === 0} @click=${props.onContinue} aria-label="Continue without a prompt">
             <span class="session-history-action__icon">${continueIcon}</span><span class="session-history-action__label">${props.continuing ? "Continuing…" : "Continue"}</span>
           </button>` : nothing}

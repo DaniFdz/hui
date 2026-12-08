@@ -615,8 +615,8 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   } };
   const subagents = [{ taskId: "a", sessionId: "child", parentSessionId: "s", title: "Helper", status: "running", startedAt: new Date().toISOString() }];
   const html = await renderWorkerSession("idle", { session, subagents, mobileNavLayout: true,
-    bot: { bot: { id: "b", name: "Ada" }, panelOpen: false, onTogglePanel: () => {}, onAction: () => {} },
-    call: { inCall: false }, onClosePane: () => {},
+    bot: { bot: { id: "b", name: "Ada" }, panelOpen: false, onTogglePanel: () => {} },
+    onClosePane: () => {},
   });
   assert.equal(html.match(/class="chat-run-status__activity-dot" aria-hidden="true"/gu)?.length, 2);
   assert.equal(html.match(/class="chat-run-status__count"> · 1 helper</gu)?.length, 2);
@@ -636,14 +636,15 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   assert.match(css, /\.chat-run-status__activity-ping \{[^}]*position: absolute;/su);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.chat-run-status__activity-ping \{ animation: none;/su);
   const actions = html.slice(html.indexOf('class="chat-pane__actions chat-pane__header-actions"'));
-  const controls = ['data-testid="run-status-trigger"', 'bot-panel-toggle', 'bot-header-menu__trigger', 'aria-label="Continue without a prompt"', 'aria-label="Close session pane"'];
+  const controls = ['data-testid="run-status-trigger"', 'bot-panel-toggle', 'aria-label="Continue without a prompt"', 'aria-label="Close session pane"'];
   let previous = -1;
   for (const control of controls) {
     const index = actions.indexOf(control);
     assert.ok(index > previous, "header control follows its predecessor: " + control);
     previous = index;
   }
-  assert.doesNotMatch(actions, /bot-call-toggle/u, "a bot chat's header draws no Call of its own: its ⋯ menu holds the one call entry");
+  assert.doesNotMatch(actions, /bot-call-toggle/u, "a bot chat's header draws no Call of its own: Call is the composer's round button and the panel profile's");
+  assert.doesNotMatch(actions, /bot-header-menu/u, "and no second menu sits beside the panel toggle");
   const leading = html.slice(html.indexOf('class="chat-pane__header-leading"'), html.indexOf('class="chat-pane__header-trailing"'));
   assert.match(leading, /class="chat-pane__header-leading">\s*<button class="btn btn--ghost btn--icon chat-icon-btn chat-pane__nav-toggle"/u, "navigation leads the header");
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
@@ -658,24 +659,13 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   assert.doesNotMatch(await renderWorkerSession("idle", { mobileNavLayout: false }), /Open navigation/u, "a wide window draws no navigation toggle");
 });
 
-test("a bot chat keeps one Call entry, in its ⋯ menu, and says whether a call is under way", async () => {
-  const bot = { bot: { id: "b", name: "Ada" }, panelOpen: false, onTogglePanel: () => {}, onAction: () => {} };
-  const menuOf = (html: string) => {
-    const start = html.indexOf('class="session-menu bot-header-menu"');
-    return start < 0 ? "" : html.slice(start, html.indexOf("</hui-menu>", start));
-  };
-  const idle = await renderWorkerSession("idle", { bot, call: { inCall: false } });
-  assert.doesNotMatch(idle, /bot-call-toggle/u, "the header draws no Call control of its own");
-  const menu = menuOf(idle);
-  const call = menu.indexOf('<hui-menu-item value="call"');
-  assert.ok(call > 0, "the ⋯ menu offers the call");
-  assert.ok(call < menu.indexOf('<hui-menu-item value="edit"'), "the call comes first in the menu, before what edits the bot");
-  assert.match(menu.slice(call), /^<hui-menu-item value="call" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true"><svg[^>]*><path d="M22 16\.92/u, "the entry carries the phone glyph");
-  assert.match(menu, /<span class="session-menu__text">Call Ada<\/span><\/hui-menu-item> <div class="session-menu__separator" role="separator"><\/div>/u, "Call Ada, then the separator that sets the bot's own actions apart");
-  const inCall = menuOf(await renderWorkerSession("idle", { bot, call: { inCall: true } }));
-  assert.match(inCall, /<span class="session-menu__text">Return to the call<\/span><\/hui-menu-item>/u);
-  assert.doesNotMatch(inCall, /Call Ada/u, "a call under way is returned to, not started twice");
-  assert.doesNotMatch(menuOf(await renderWorkerSession("idle", { bot })), /value="call"/u, "a bot that cannot be called has no such entry");
+test("a bot chat's header keeps the panel toggle and no ⋯ menu", async () => {
+  const bot = { bot: { id: "b", name: "Ada" }, panelOpen: false, onTogglePanel: () => {} };
+  const html = await renderWorkerSession("idle", { bot });
+  const header = headerOf(html);
+  assert.match(header, /bot-panel-toggle/u, "the panel toggle stays the header's own bot control");
+  assert.doesNotMatch(header, /bot-header-menu|Actions for Ada|Call Ada/u, "the ⋯ menu left the header");
+  assert.doesNotMatch(html, /bot-call-toggle/u, "the header draws no Call control of its own");
 });
 
 test("a phone's chat column keeps space above its header, and no wider layout moves with it", () => {
@@ -796,19 +786,18 @@ test("the chat header keeps one row under 70px and gives a phone's row to the ch
   assert.doesNotMatch(styles, /\.chat-pane__model-chip \{[^}]*min-width: 104px;/su, "no rigid floor the chat's name has to pay for");
   assert.match(styles, /@container session-header \(max-width: 420px\) \{\s*(?:\/\*[\s\S]*?\*\/\s*)?\.chat-pane__model-chip \.chat-controls__inline-select-label \{ display: none; \}/u, "a phone's header writes one name, the chat's own");
 
-  // A bot chat carries the call button and the panel toggle too, and still leads with the same two chips.
+  // A bot chat carries the panel toggle too, and still leads with the model chip; the context ring moved to the
+  // composer, so the header no longer draws it.
   const bot = await renderWorkerSession("running", {
     session: { ...SESSION_STARTED_BY_ADA, status: "running", bot: { id: "bot-ada", handle: "ada", name: "Ada" } },
     bot: { bot: ADA, panelOpen: false, panelId: "panel", onTogglePanel: () => {} },
-    call: { inCall: false, onCall: () => {} },
     streaming: true,
     models: [OPUS], currentModel: OPUS, thinking: "medium",
   });
   const header = headerOf(bot);
   assert.match(header, /data-testid="chat-model-chip"/u);
-  assert.match(header, /data-testid="chat-context-chip"/u);
-  assert.ok(header.indexOf('data-testid="chat-context-chip"') < header.indexOf("chat-run-status__trigger"), "both chips lead the run's pill");
-  assert.ok(header.indexOf("chat-run-status__trigger") < header.indexOf("bot-panel-toggle"), "and the pill leads the bot's own controls");
+  assert.doesNotMatch(header, /data-testid="chat-context-chip"/u, "the ring is a composer control now");
+  assert.ok(header.indexOf("chat-run-status__trigger") < header.indexOf("bot-panel-toggle"), "the run's pill leads the bot's own control");
 });
 
 test("the header's pickers and the composer's share one exclusive picker pattern", () => {
@@ -816,8 +805,8 @@ test("the header's pickers and the composer's share one exclusive picker pattern
   const styles = readStyles("../styles/openclaw-chat.css");
 
   assert.match(source, /function prepareComposerPicker/);
-  // One lane: the model chip and the context ring in the header, every picker in a composer, and the Run status popover
-  // that shares the header's lane with them.
+  // One lane: the model chip in the header, the context ring and every other picker in a composer, and the Run status
+  // popover that shares the header's lane with the chip.
   assert.match(source, /details\.closest\("\.agent-chat__input, \.chat-pane__header-actions"\)/);
   assert.match(source, /querySelectorAll<HTMLDetailsElement>\("details\[open\]"\)/);
   assert.match(source, /querySelector<HTMLElement & \{ hide\?: \(\) => void \}>\("\.chat-run-status__popover"\)\?\.hide\?\.\(\)/);
@@ -1578,12 +1567,12 @@ test("the context ring opens the last model request with its speed, TTFT, prefil
   assert.match(html, /<dt>Duration<\/dt><dd>2\.10 s<\/dd>/u);
   assert.match(html, /<dt>Status<\/dt><dd>OK<\/dd>/u);
   assert.match(html, /class="chat-metrics__note">Measured by HUI from request start to first token and completion\./u, "the prefill estimate says what it includes");
-  assert.match(html, /class="context-usage__popover chat-pane__context-popover" popover="manual" aria-label="Context usage"/u);
-  // The composer's bottom bar no longer carries a speed chip of its own: it holds only attach, dictate and the action.
+  assert.match(html, /class="context-usage__popover chat-composer__context-popover" popover="manual" aria-label="Context usage"/u);
+  // The composer's bottom bar no longer carries a speed chip of its own: it holds attach, the ring, dictate and the action.
   assert.doesNotMatch(html, /chat-metrics__summary|chat-metrics__speed/u);
   const styles = readStyles("../styles/openclaw-chat.css") + readStyles("../styles/chat-metrics.css");
-  assert.match(styles, /\.chat-pane__context-popover \{[^}]*max-height: min\(70dvh, var\(--auto-size-available-height/u, "the popover scrolls inside the viewport, so Compact now stays reachable");
-  assert.match(styles, /\.chat-pane__context-popover \{[^}]*overflow-y: auto;/su);
+  assert.match(styles, /\.chat-composer__context-popover \{[^}]*max-height: min\(70dvh, var\(--auto-size-available-height/u, "the popover scrolls inside the viewport, so Compact now stays reachable");
+  assert.match(styles, /\.chat-composer__context-popover \{[^}]*overflow-y: auto;/su);
   assert.doesNotMatch(await renderWorkerSession("idle"), /Last model request/u, "no request measured, no section");
   // A request HUI saw no first token of says only that it measured nothing: "—", never "— prompt (est.)".
   const unmeasured = await renderWorkerSession("idle", { modelMetric: { ...metric, ttftMs: undefined, promptTokensPerSecond: undefined } });
@@ -1712,15 +1701,13 @@ test("a reachable worker session shows neither notice, and a failed one keeps it
   const idle = await renderWorkerSession("idle", { onClosePane: undefined });
   assert.doesNotMatch(idle, /Reconnecting to|Disconnected from|reconnect-session/u);
   assert.equal(sendButton(idle), "false");
-  // This plain durable chat's trailing corner carries the two chips the composer used to hold — the model with its
-  // reasoning and the context ring — and no action button: views and splits live in the Work pane and the sidebar. A bot
-  // chat (call, panel, menu), a PI session (Continue) and a split pane (Close) each add their own controls there, and
-  // none of the removed labels reach the page.
+  // This plain durable chat's trailing corner carries the model chip and no action button: views and splits live in the
+  // Work pane and the sidebar, and the context ring is the composer's. A bot chat (panel), a PI session (Continue) and
+  // a split pane (Close) each add their own controls there, and none of the removed labels reach the page.
   const trailing = idle.slice(idle.indexOf('class="chat-pane__header-trailing"'), idle.indexOf("</header>"));
   assert.match(trailing, /data-testid="chat-model-chip"/u, "the header says which model it runs on");
-  assert.match(trailing, /data-testid="chat-context-chip"/u, "and what its context holds");
-  assert.deepEqual(trailing.match(/<button/gu)?.length, 1, "the header's corner holds no action button: the one button is the context popover's Compact now");
-  assert.match(trailing, /class="btn btn--ghost btn--sm context-usage__compact"/u);
+  assert.doesNotMatch(trailing, /data-testid="chat-context-chip"/u, "the context ring is the composer's now");
+  assert.equal(trailing.match(/<button/gu), null, "the header's corner holds no action button");
   for (const removed of ["Open terminal", "Open browser view", "Open split view", "Split right", "Split down", "Pane actions"]) {
     assert.doesNotMatch(idle, new RegExp(`aria-label="${removed}"`, "u"), `${removed} is gone from the chat`);
   }
@@ -1743,19 +1730,21 @@ test("a file alone is a prompt: the send button opens for it and the stop button
   assert.equal(sendButton(streamingEmpty), undefined, "the stop button replaces the busy session's Send");
 });
 
-test("the composer's bottom bar holds attach, the microphone and one primary slot, and nothing else", async () => {
+test("the composer's bottom bar holds attach, the context ring, the microphone and one primary slot, and nothing else", async () => {
   const html = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", dictation: dictationProps().props });
   const footer = html.slice(html.indexOf('class="agent-chat__composer-footer"'), html.indexOf("</form>"));
   assert.match(footer, /class="agent-chat__composer-lead agent-chat__composer-meta"> <details class="agent-chat__attach-picker/u, "attach leads the bar");
-  assert.match(footer, /class="agent-chat__composer-actions"> <span class="agent-chat__dictate"/u, "the microphone is the first thing beside the action");
-  // The model, the effort and the context ring moved to the header: the bar no longer draws any of them.
-  assert.doesNotMatch(footer, /chat-controls__model-picker|chat-controls__effort|context-ring|chat-metrics|chat-controls__context-picker/u);
+  assert.match(footer, /class="agent-chat__composer-actions">\s*<div class="agent-chat__composer-context" data-testid="chat-context-chip"/u, "the context ring opens the action row");
+  assert.ok(footer.indexOf('data-testid="chat-context-chip"') < footer.indexOf('class="agent-chat__dictate"'), "the ring sits before the microphone");
+  // The model and its effort stay in the header: the bar draws neither them nor a metrics chip of its own.
+  assert.doesNotMatch(footer, /chat-controls__model-picker|chat-controls__effort|chat-metrics/u);
   assert.equal(footer.match(/data-testid="composer-primary-action"/gu)?.length, 1, "one primary slot");
   assert.equal(footer.match(/<button[^>]*class="chat-send-btn/gu)?.length, 1, "and exactly one action button in it");
-  // It sits in the header's own actions, after the model chip and the ring and before the run's status pill.
-  assert.ok(headerOf(html).indexOf('data-testid="chat-model-chip"') < headerOf(html).indexOf('data-testid="chat-context-chip"'), "the model chip leads the ring");
+  // The ring is the composer's: the header keeps the model chip and, once a run is afoot, the status pill after it.
+  assert.doesNotMatch(headerOf(html), /data-testid="chat-context-chip"/u, "the ring left the header");
   const busy = headerOf(await renderWorkerSession("running", { streaming: true }));
-  assert.ok(busy.indexOf('data-testid="chat-context-chip"') < busy.indexOf('data-testid="run-status-trigger"'), "the ring leads the run status pill");
+  assert.ok(busy.indexOf('data-testid="chat-model-chip"') < busy.indexOf('data-testid="run-status-trigger"'), "the model chip leads the run status pill");
+  assert.doesNotMatch(busy, /data-testid="chat-context-chip"/u);
 });
 
 test("the composer's one primary slot swaps Stop, Send and the conversation's live call", async () => {

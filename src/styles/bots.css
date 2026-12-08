@@ -871,6 +871,9 @@
 .bot-settings__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 .bot-settings__head .bot-panel__heading { margin: 0; }
 .bot-settings__note { color: var(--muted); font-size: var(--control-ui-text-xs); }
+/* The page's last section: the two destructive actions side by side, wrapped rather than squeezed in a narrow panel. */
+.bot-settings__manage-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.bot-settings__manage .bot-panel__hint { font-size: var(--control-ui-text-xs); line-height: 1.4; }
 /* A row: title and description beside the control, or above it where the
  * control needs the width (stacked). The save's state shares the title's line,
  * so a save never moves the rows; a refusal takes a line under them. */
