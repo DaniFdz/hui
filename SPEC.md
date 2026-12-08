@@ -1976,8 +1976,11 @@ for a rewound message, a quoted reply and a restored prompt, so the box always r
 Slack. Markdown already typed or carried over (`**bold**`, `__bold__`, `~~strike~~`,
 `` `code` ``) keeps its meaning, and fenced and inline code are never rewritten.
 `read_text_file`, `2 * 3 * 4`, `a * b` and a `* bullet` stay literal, as they do in
-Slack. Lists, quotes, tables and fenced code blocks pass through as themselves, and a fence's
-lines draw as a code block while typing, without changing a character of the source.
+Slack. Lists, quotes, tables and fenced code blocks pass through as themselves, and the box
+draws them around that text without changing a character of the source: a fence's lines read
+as code, a list item's marker draws as a bullet or its own number in a hanging gutter that its
+wrapped lines line up under, a quote's lines carry a rule, and a table's rows read in
+monospace with their pipes muted.
 Prompts HUI writes for routines and triggers stay plain text.
 
 Beside the microphone the composer offers one more action, and only while its draft holds words: **Rewrite**

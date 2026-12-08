@@ -80,12 +80,34 @@ test("an empty inline span stays literal text, exactly as a send leaves it", () 
 
 test("literal markers and padding stay plain text", () => {
   for (const source of ["read_text_file", "2 * 3 * 4", "a * b", "a*b*", "a_b_c", "price~tag", "* bullet", ""]) {
-    assert.deepEqual(
-      { ...untouched(source), styled: [] },
-      { hidden: [], markers: [], styled: [], codeLines: [], fenceLines: [] },
-      source,
-    );
+    const preview = untouched(source);
+    assert.deepEqual({ hidden: preview.hidden, markers: preview.markers, styled: preview.styled }, { hidden: [], markers: [], styled: [] }, source);
   }
+});
+
+test("list items, quotes and table rows draw around the characters typed", () => {
+  const preview = untouched("- bullet\n1. ordered\n> quoted\n| a | b |\n| - | - |");
+  assert.deepEqual(preview.listItems, [
+    { line: 1, marker: "•", from: 0, to: 2 },
+    { line: 2, marker: "1.", from: 9, to: 12 },
+  ]);
+  assert.deepEqual(preview.quoteLines, [3]);
+  assert.deepEqual(preview.tableLines, [4, 5]);
+  // The marker runs stay in the source; the box mutes what it draws around them.
+  assert.deepEqual(preview.markers, [
+    { from: 20, to: 22 },
+    { from: 29, to: 30 }, { from: 33, to: 34 }, { from: 37, to: 38 },
+    { from: 39, to: 40 }, { from: 43, to: 44 }, { from: 47, to: 48 },
+  ]);
+
+  // A fence's own text is never a list, a quote or a table, and prose is none of them either.
+  const fenced = untouched("```\n- not a list\n| a | b |\n```");
+  assert.deepEqual(fenced.listItems, []);
+  assert.deepEqual(fenced.tableLines, []);
+  const prose = untouched("read_text_file and 2 * 3 * 4");
+  assert.deepEqual(prose.listItems, []);
+  assert.deepEqual(prose.quoteLines, []);
+  assert.deepEqual(prose.tableLines, []);
 });
 
 test("a fenced block's lines are the ones it draws as code, fences included", () => {

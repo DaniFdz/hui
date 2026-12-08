@@ -84,6 +84,15 @@ function previewDecorations(view: EditorView): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   for (const line of preview.codeLines) ranges.push(Decoration.line({ class: "cm-md-code-line" }).range(view.state.doc.line(line).from));
   for (const line of preview.fenceLines) ranges.push(Decoration.line({ class: "cm-md-fence-line" }).range(view.state.doc.line(line).from));
+  for (const line of preview.quoteLines) ranges.push(Decoration.line({ class: "cm-md-quote-line" }).range(view.state.doc.line(line).from));
+  for (const line of preview.tableLines) ranges.push(Decoration.line({ class: "cm-md-table-line" }).range(view.state.doc.line(line).from));
+  // A list item draws its marker in the gutter and hangs its continuation lines under the text: the marker run stays
+  // in the source and is replaced here, never rewritten.
+  for (const item of preview.listItems) {
+    const attributes = { style: `--cm-md-list-marker: "${item.marker}"` };
+    ranges.push(Decoration.line({ class: "cm-md-list-line", attributes }).range(view.state.doc.line(item.line).from));
+    ranges.push(Decoration.replace({}).range(item.from, item.to));
+  }
   for (const range of preview.hidden) ranges.push(Decoration.replace({}).range(range.from, range.to));
   for (const range of preview.markers) ranges.push(Decoration.mark({ class: "cm-md-marker" }).range(range.from, range.to));
   for (const range of preview.styled) ranges.push(Decoration.mark({ class: `cm-md-${range.kind}` }).range(range.from, range.to));

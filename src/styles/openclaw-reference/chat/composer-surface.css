@@ -431,6 +431,32 @@
   color: var(--chat-composer-tertiary);
 }
 
+/* A list item draws its own marker in a hanging gutter, so a wrapped line lines up under the text, not the marker.
+   A quote carries a rule beside its lines, and a table's rows read in monospace with their pipes muted. */
+.agent-chat__composer-combobox > .cm-editor .cm-md-list-line {
+  padding-inline-start: 1.6em;
+  text-indent: -1.6em;
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-md-list-line::before {
+  content: var(--cm-md-list-marker, "\2022");
+  display: inline-block;
+  width: 1.6em;
+  color: var(--chat-composer-tertiary);
+  text-indent: 0;
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-md-quote-line {
+  border-inline-start: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  padding-inline-start: 0.7em;
+}
+
+.agent-chat__composer-combobox > .cm-editor .cm-md-table-line {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font-family: var(--mono, var(--font-mono, ui-monospace, monospace));
+  font-size: 0.92em;
+}
+
 /* The empty-draft placeholder is HUI's own element beside the editor, never text
    inside it: an empty composer still reads as holding no value, and one long line
    ellipsizes instead of wrapping the box taller. */

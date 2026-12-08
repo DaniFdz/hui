@@ -133,6 +133,17 @@ test("every block key edits the draft rather than sending it: fence Enter, list 
   await message.press("Enter");
   await expect(wire).toHaveValue("```\ncode\n```\n\n");
 
+  // A list draws a marker per item, a quote carries a rule and a table's rows read in monospace, all around the
+  // literal characters the operator typed.
+  const blocks = "- one\n1. two\n> quoted\n| a | b |\n| - | - |";
+  await message.fill(blocks);
+  await expect(wire).toHaveValue(blocks);
+  const items = (await hui.measure(".cm-md-list-line")).filter((node) => node.drawn);
+  expect(items.map(({ text }) => text)).toEqual(["one", "two"]);
+  expect((await hui.measure(".cm-md-quote-line")).filter((node) => node.drawn)).toHaveLength(1);
+  expect((await hui.measure(".cm-md-table-line")).filter((node) => node.drawn)).toHaveLength(2);
+  expect((await hui.measure(".cm-md-marker")).map(({ text }) => text).join("")).toContain(">");
+
   // Enter continues a list on its next marker, and on an item holding no text it ends the list.
   await message.fill("- one");
   await message.press("Enter");
