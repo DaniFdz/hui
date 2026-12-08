@@ -37,6 +37,7 @@ import type { ComposerCarry, ComposerControl, ComposerEditor, ComposerEditorOpti
 import {
   continueBlockOnShiftEnter,
   continueListOnEnter,
+  continueTableOnEnter,
   exitBlockOnShiftEnter,
   indentMarkdownLines,
   fenceEnterAt,
@@ -478,6 +479,13 @@ class MarkdownComposerEditor implements ComposerEditor {
       if (next) {
         event.preventDefault();
         this.#applyEdit(next);
+        return true;
+      }
+      // A table's rows are typed the same way: a new row keeps the columns, an empty row ends the table.
+      const row = continueTableOnEnter(source, activeOffset);
+      if (row) {
+        event.preventDefault();
+        this.#applyEdit(row);
         return true;
       }
     }

@@ -3,6 +3,7 @@ import { test } from "vitest";
 import {
   continueBlockOnShiftEnter,
   continueListOnEnter,
+  continueTableOnEnter,
   exitBlockOnShiftEnter,
   fenceEnterAt,
   fenceLineNumbers,
@@ -139,6 +140,23 @@ test("Enter inside a fence closes it below the caret, adds lines in it, and leav
   // The closing fence line itself is outside the block, where Enter sends.
   assert.equal(fenceEnterAt("```\ncode\n```", 12), undefined);
   assert.equal(fenceEnterAt("plain prose", 5), undefined);
+});
+
+test("Enter keeps a table's rows going and ends it on a row holding no text", () => {
+  assert.deepEqual(continueTableOnEnter("| a | b |", 9), {
+    text: "| a | b |\n|  |  |", start: 12, end: 12,
+  });
+  // The caret may sit in any cell: the row goes under the line and the caret moves into it.
+  assert.deepEqual(continueTableOnEnter("| a | b |", 3), {
+    text: "| a | b |\n|  |  |", start: 12, end: 12,
+  });
+  assert.deepEqual(continueTableOnEnter("| --- | --- |", 13), {
+    text: "| --- | --- |\n|  |  |", start: 16, end: 16,
+  });
+  // A row holding no text leaves the table with the blank line that ends it.
+  assert.deepEqual(continueTableOnEnter("| a | b |\n|  |  |", 17), { text: "| a | b |\n\n", start: 11, end: 11 });
+  assert.equal(continueTableOnEnter("plain prose", 5), undefined);
+  assert.equal(continueTableOnEnter("- one | two", 7), undefined);
 });
 
 test("fenceLineNumbers covers a block's code and fence lines", () => {

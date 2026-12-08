@@ -12,6 +12,7 @@ const FENCE_OPEN_RE = /^(`{3,}|~{3,})([^\n]*)$/u;
 const LIST_LINE_RE = /^[ ]*(?:[-*+]|\d+[.)])\s/u;
 const LIST_ITEM_RE = /^(\s*)([-*+]|(\d+)([.)]))(\s+)(.*)$/u;
 const QUOTE_LINE_RE = /^(\s*(?:> ?)+)(.*)$/u;
+const TABLE_ROW_RE = /^\s*\|(.*)\|\s*$/u;
 
 export function isHttpUrl(value: string): boolean {
   const trimmed = value.trim();
@@ -262,6 +263,26 @@ export function continueBlockOnShiftEnter(text: string, caret: number): TextEdit
   const prefix = quote[1] ?? "> ";
   const caretAt = caret + 1 + prefix.length;
   return { text: `${text.slice(0, caret)}\n${prefix}${text.slice(caret)}`, start: caretAt, end: caretAt };
+}
+
+/**
+ * Enter on a table row keeps the table going: the next row carries the same number of cells with the caret in the
+ * first one. A row holding no text drops the row and leaves the blank line that ends the table, so the prose typed
+ * next is its own paragraph. `undefined` elsewhere.
+ */
+export function continueTableOnEnter(text: string, caret: number): TextEdit | undefined {
+  const at = Math.max(0, Math.min(caret, text.length));
+  const { start, end, line } = lineBounds(text, at);
+  const row = TABLE_ROW_RE.exec(line);
+  if (!row) return undefined;
+  const cells = (row[1] ?? "").split("|");
+  if (cells.every((cell) => cell.trim() === "")) {
+    return { text: `${text.slice(0, start)}\n${text.slice(end)}`, start: start + 1, end: start + 1 };
+  }
+  // The new row lands under the line being edited, whichever cell the caret is in, and takes it.
+  const insert = `\n|${"  |".repeat(Math.max(1, cells.length))}`;
+  const caretAt = end + 3;
+  return { text: text.slice(0, end) + insert + text.slice(end), start: caretAt, end: caretAt };
 }
 
 export type TextEdit = {

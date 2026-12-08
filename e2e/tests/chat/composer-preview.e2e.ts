@@ -144,6 +144,13 @@ test("every block key edits the draft rather than sending it: fence Enter, list 
   expect((await hui.measure(".cm-md-table-line")).filter((node) => node.drawn)).toHaveLength(2);
   expect((await hui.measure(".cm-md-marker")).map(({ text }) => text).join("")).toContain(">");
 
+  // Enter keeps a table's rows going with the same cells, and a row holding no text ends the table.
+  await message.fill("| name | count |");
+  await message.press("Enter");
+  await expect(wire).toHaveValue("| name | count |\n|  |  |");
+  await message.press("Enter");
+  await expect(wire).toHaveValue("| name | count |\n\n");
+
   // Enter continues a list on its next marker, and on an item holding no text it ends the list.
   await message.fill("- one");
   await message.press("Enter");
