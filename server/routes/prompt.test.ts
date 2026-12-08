@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { homedir } from "node:os";
 import { test } from "vitest";
 import type { Settings } from "../hui-settings.ts";
 import { DEFAULT_SETTINGS } from "../hui-settings.ts";
@@ -150,12 +151,39 @@ test("a client that goes away ends the call without an answer", { timeout: 10_00
   assert.notEqual(result?.status, 200);
 });
 
-test("the route owns one path, one method and known sessions", async () => {
+test("a draft over 32,000 bytes is refused before any model call", async () => {
+  const pending = gateway();
+  const result = await pending.handle(request(CALL, "POST", { prompt: "x".repeat(32_001) }));
+  assert.equal(result?.status, 400);
+  assert.equal((result?.body as { error: string }).error, "A prompt over 32,000 bytes is too long to rewrite.");
+  assert.equal(pending.asked.length, 0, "the limit lands before the utility model is asked anything");
+  // The limit is bytes, not characters: 16,001 two-byte characters are over it, 16,000 are not.
+  assert.equal((await pending.handle(request(CALL, "POST", { prompt: "é".repeat(16_001) })))?.status, 400);
+  assert.equal((await pending.handle(request(CALL, "POST", { prompt: "é".repeat(16_000) })))?.status, 200);
+  assert.equal(pending.asked.length, 1);
+});
+
+test("an unknown session is no context at all, never a refusal", async () => {
+  const transcript: TranscriptEntry[] = [{ kind: "message", role: "user", text: "EARLIER-SESSION-MATERIAL" }];
+  const pending = gateway({ sessions: { s1: { cwd: "/work/hui", transcript } } });
+  const result = await pending.handle(request(CALL, "POST", { prompt: "add the /improve button", sessionId: "just-started" }));
+  assert.equal(result?.status, 200, "a session that lags the registry still gets its draft rewritten");
+  const asked = pending.asked[0];
+  assert.ok(asked);
+  const home = homedir();
+  assert.equal(asked.cwd, home, "the call runs in the gateway's home directory, as a rewrite with no session does");
+  assert.ok(asked.prompt.includes(`Working directory: ${home}`), "the draft's own directory is the gateway's home");
+  assert.ok(!asked.prompt.includes("What this session has covered so far"), "no transcript goes with it");
+  assert.ok(!asked.prompt.includes("EARLIER-SESSION-MATERIAL"), "and nothing of the session it may belong to");
+  assert.match(asked.prompt, /DRAFT PROMPT\nadd the \/improve button$/u);
+});
+
+test("the route owns one path, one method and its session id's shape", async () => {
   const pending = gateway({ sessions: { s1: { cwd: "/work/hui", transcript: [] } } });
   assert.equal(await pending.handle(request("/__hui/prompt", "POST", { prompt: "hi" })), undefined);
   assert.equal((await pending.handle(request(CALL, "GET", { prompt: "hi" })))?.status, 405);
-  assert.equal((await pending.handle(request(CALL, "POST", { prompt: "hi", sessionId: "missing" })))?.status, 404);
   assert.equal((await pending.handle(request(CALL, "POST", { prompt: "hi", sessionId: 7 })))?.status, 400);
+  assert.equal(pending.asked.length, 0, "neither a stray path nor a bad id reaches the model");
 });
 
 test("the published contract is one POST on the rewrite path", () => {

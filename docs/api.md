@@ -4611,9 +4611,13 @@ evidence would prove it done; only that text comes back.
 reads the durable store or a transcript file, so the call costs what one side
 question costs whatever the conversation's length. It goes through a separate
 in-memory utility-model call with tools and thinking disabled, written nowhere.
-- An empty or whitespace-only prompt is 400 before any model call; no utility
-model is 412 with `Choose a utility model in Settings → Models before rewriting a
-prompt.`; an unknown session is 404 and a method other than POST is 405. A
+A `sessionId` this gateway does not know, or none at all, sends no context: the
+call runs with the gateway's home directory and no transcript, and answers 200.
+A session that has just started can lag the registry, so an unknown id is never
+an error the composer would show.
+- An empty or whitespace-only prompt is 400 before any model call, and so is a
+draft over 32,000 bytes; no utility model is 412 with `Choose a utility model in
+Settings → Models before rewriting a prompt.`; a method other than POST is 405. A
 failing utility call is 502 with its message, and a client that goes away ends
 the call instead of answering it. The call has a 30-second ceiling.
 

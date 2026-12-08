@@ -200,6 +200,14 @@ export class ComposerController {
   /** A draft HUI set, not one typed into the editor: it reaches the editor's own document at once, so a rewind or a
    * recovered send shows without waiting for the render, and the controls derived from it follow on the next one. */
   setDraft(draft: string): void {
+    // A quote reply, a rewind, a restored launch prompt or a session switch puts other text in the box just as a
+    // keystroke does, so whatever the rewrite has to say about the draft it saw — an Undo of bytes that are gone, a
+    // failure to retry from text that has moved on, a call still running — goes with it. The rewrite's own write never
+    // comes this way (it goes through the editor's `replaceRange`), so its card and undo target survive it.
+    if (!this.#rewriteApplying) {
+      if (this.promptRewrite.phase === "running") this.#cancelPromptRewrite();
+      else this.#clearPromptRewriteNotice();
+    }
     this.draft = draft;
     this.#deps.editor()?.setMarkdown(draft);
     this.#host.requestUpdate();
@@ -932,9 +940,9 @@ export class ComposerController {
     return true;
   }
 
-  /** Typing puts something else on screen, so whatever the rewrite has to say about the draft it saw — an Undo of
-   * exact bytes that are gone, a failure to retry from text that has moved on, a request still running — goes with it;
-   * the button itself stays, ready to ask again about what is there now. */
+  /** The draft moved on — typed, or written by HUI itself, as a quote reply or a rewind does — so whatever the rewrite
+   * has to say about the draft it saw — an Undo of exact bytes that are gone, a failure to retry from text that has
+   * moved on — goes with it; the button itself stays, ready to ask again about what is there now. */
   #clearPromptRewriteNotice(): void {
     this.#rewriteUndo = undefined;
     if (this.promptRewrite.phase === "idle") return;

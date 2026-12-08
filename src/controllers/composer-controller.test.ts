@@ -1024,3 +1024,68 @@ test("a reply that arrives after a withdrawal says nothing at all", async () => 
   assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "idle" }, "a withdrawn request cards no failure");
   assert.deepEqual(notes, [], "and shows no floating note either");
 });
+
+test("a second rewrite replaces the undo target, so Undo gives back the text before the second one", async () => {
+  const { controller, state } = await rewritable();
+  controller.props().onRewritePrompt();
+  fake.rewrites[0]?.resolve({ prompt: "First rewrite.", model: "utility-fixture" });
+  await settle();
+  assert.equal(state.value, "First rewrite.");
+  assert.equal(controller.props().promptRewrite.phase, "applied");
+
+  controller.props().onRewritePrompt();
+  assert.deepEqual(fake.rewrites[1]?.prompt, "First rewrite.", "the second rewrite asks about what the first one left");
+  fake.rewrites[1]?.resolve({ prompt: "Second rewrite.", model: "utility-fixture" });
+  await settle();
+  assert.equal(state.value, "Second rewrite.");
+
+  controller.props().onUndoPromptRewrite();
+  assert.equal(state.value, "First rewrite.", "Undo returns the text the second rewrite replaced, not the original draft");
+  assert.equal(controller.draft, "First rewrite.");
+  assert.equal(controller.props().promptRewrite.phase, "idle");
+});
+
+test("a rewrite with no editor mounted applies nothing and leaves the button resting", async () => {
+  const selected = { current: { id: "s1", status: "idle" } as SessionView };
+  const { controller, notes } = composer(selected);
+  controller.switchDraft(sessionDraftKey("s1"));
+  await settle();
+  controller.setDraft(ORIGINAL_DRAFT);
+
+  controller.props().onRewritePrompt();
+  assert.equal(fake.rewrites.length, 1);
+  fake.rewrites[0]?.resolve({ prompt: "Rewritten.", model: "utility-fixture" });
+  await settle();
+  assert.equal(controller.draft, ORIGINAL_DRAFT, "there is nothing to write into, so the draft is untouched");
+  assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "idle" }, "and the button simply rests again");
+  controller.props().onUndoPromptRewrite();
+  assert.equal(controller.draft, ORIGINAL_DRAFT, "with no undo target to put back over the draft");
+  assert.deepEqual(notes, [], "an unmounted editor is not a failure the operator hears about");
+});
+
+test("a draft HUI writes itself takes the rewrite card and its undo target with it", async () => {
+  const { controller, state } = await rewritable();
+  controller.props().onRewritePrompt();
+  fake.rewrites[0]?.resolve({ prompt: "Rewritten.", model: "utility-fixture" });
+  await settle();
+  assert.equal(controller.props().promptRewrite.phase, "applied");
+
+  // A quote reply is HUI writing the draft (the undo of a rewind and a restored launch prompt take the same path).
+  controller.props().onDraftChange("> a quote reply\n");
+  assert.equal(state.value, "> a quote reply\n");
+  assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "idle" }, "the card about the rewritten draft is gone");
+  controller.props().onUndoPromptRewrite();
+  assert.equal(state.value, "> a quote reply\n", "Undo has nothing left to put back over the quote reply");
+  assert.equal(controller.draft, "> a quote reply\n");
+  assert.deepEqual(fake.drafts.get(sessionDraftKey("s1")), { text: "> a quote reply\n", attachments: [] });
+
+  // A rewind and a restored launch prompt write the draft through `setDraft` itself.
+  controller.props().onRewritePrompt();
+  fake.rewrites[1]?.resolve({ prompt: "Rewritten again.", model: "utility-fixture" });
+  await settle();
+  assert.equal(state.value, "Rewritten again.");
+  controller.setDraft("a rewound draft");
+  assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "idle" }, "a draft HUI sets directly clears the card too");
+  controller.props().onUndoPromptRewrite();
+  assert.equal(state.value, "a rewound draft", "and Undo leaves the rewound draft alone");
+});
