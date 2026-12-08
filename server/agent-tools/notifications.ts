@@ -22,7 +22,9 @@ const parameters = Type.Object({
 }, { additionalProperties: false });
 
 export type DesktopNotification = Static<typeof parameters>;
-export type NotificationChat = { id: string; bot?: string };
+/** The chat a notification opens, and optionally the in-app path it should open instead of the chat itself (the status
+ * board, for a session that is waiting on an answer). */
+export type NotificationChat = { id: string; bot?: string; path?: string };
 
 /** The subtitles HUI's own session notifications use: the desktop app and the ntfy relay show the same words, and the
  * relay's tags are chosen by them. */
@@ -60,8 +62,10 @@ export async function notificationChatLink(chat: NotificationChat, link: NtfyLin
   return link === "web" ? notificationChatUrl(chat) : appChatLink(link, chat);
 }
 
-/** The in-app path that opens one chat: the same path the web app addresses, and what a push message carries. */
+/** The in-app path that opens one chat: the same path the web app addresses, and what a push message carries. A chat
+ * that names its own path (the status board, when a session is waiting on an answer) opens there instead. */
 export function chatPath(chat: NotificationChat): string {
+  if (chat.path) return chat.path;
   return chat.bot ? `/bots/${encodeURIComponent(chat.bot)}` : `/sessions/${encodeURIComponent(chat.id)}`;
 }
 

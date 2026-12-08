@@ -27,7 +27,9 @@ import { supportsUiSdkControls } from "./support.ts";
 /** One tab of the strip: what it says, and every hook the surface it belongs to draws it with. */
 export type HuiTab = {
   value: string;
-  label: string;
+  /** The tab's own text, or the template a surface adds a count beside: the Dashboard's Work tab says how many
+   * decisions wait on the operator. */
+  label: unknown;
   /** The surface's own icon: a template, or `nothing`. */
   icon?: unknown;
   /** The tab box's class, which carries the surface's selected state (`hui-pane-tab--active`). */

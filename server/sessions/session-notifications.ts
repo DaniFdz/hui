@@ -12,6 +12,10 @@ import type { LiveSessions } from "./live-sessions.ts";
 
 export type NotificationTarget = NotificationChat & { title: string; subagent: boolean };
 
+/** What to notify about, and where a tap should land: the ask's card on the status board when one is waiting, so the
+ * operator answers it instead of hunting for it in the chat. */
+type Content = { notification: DesktopNotification; ask?: string };
+
 function startedByOperator(prompt: string | undefined): boolean {
   return botTurnOrigin(prompt).kind === "operator" && !prompt?.startsWith(INTER_SESSION_TAG);
 }
@@ -22,12 +26,14 @@ export function watchSessionNotifications(deps: {
   chat: (sessionId: string) => Promise<NotificationTarget | undefined>;
   deliver: (chat: NotificationChat, notification: DesktopNotification) => Promise<unknown>;
 }): void {
-  const send = async (id: string, wanted: (settings: Settings["notifications"]) => boolean, content: (chat: NotificationTarget) => DesktopNotification | undefined) => {
+  const send = async (id: string, wanted: (settings: Settings["notifications"]) => boolean, content: (chat: NotificationTarget) => Content | undefined) => {
     try {
       if (!wanted(await deps.settings())) return;
       const chat = await deps.chat(id);
-      const notification = chat && content(chat);
-      if (chat && notification) await deps.deliver(chat, notification);
+      const built = chat && content(chat);
+      if (!chat || !built) return;
+      // An ask opens on the board it is answered from; anything else opens the chat itself.
+      await deps.deliver(built.ask ? { ...chat, path: `/dashboard?ask=${encodeURIComponent(built.ask)}` } : chat, built.notification);
     } catch (error) {
       recordDiagnosticEvent({
         area: "session", level: "warning", action: "notification_skipped", summary: "HUI skipped a desktop notification",
@@ -41,8 +47,12 @@ export function watchSessionNotifications(deps: {
     statuses.set(id, status);
     if (status !== "waiting" || before === "waiting") return;
     void send(id, (settings) => settings.needsInput, (chat) => {
-      const question = deps.sessions.questions(id)[0]?.title.trim();
-      return { title: chat.title, subtitle: NOTIFICATION_SUBTITLES.needsInput, ...(question ? { message: question.slice(0, 1_000) } : {}), priority: "normal" };
+      const question = deps.sessions.questions(id)[0];
+      const title = question?.title.trim();
+      return {
+        notification: { title: chat.title, subtitle: NOTIFICATION_SUBTITLES.needsInput, ...(title ? { message: title.slice(0, 1_000) } : {}), priority: "normal" },
+        ...(question ? { ask: question.id } : {}),
+      };
     });
   });
   for (const { id, status } of watched.statuses) statuses.set(id, status);
@@ -50,7 +60,9 @@ export function watchSessionNotifications(deps: {
     if (!startedByOperator(prompt)) return;
     void send(id, (settings) => (failed ? settings.runFailed : settings.runFinished), (chat) => {
       const subagentsBusy = deps.sessions.subagents(id).some(({ status }) => ["queued", "starting", "running"].includes(status));
-      return chat.subagent || (!failed && subagentsBusy) ? undefined : { title: chat.title, subtitle: failed ? NOTIFICATION_SUBTITLES.failed : NOTIFICATION_SUBTITLES.finished, priority: "low" };
+      return chat.subagent || (!failed && subagentsBusy)
+        ? undefined
+        : { notification: { title: chat.title, subtitle: failed ? NOTIFICATION_SUBTITLES.failed : NOTIFICATION_SUBTITLES.finished, priority: "low" } };
     });
   });
 }

@@ -55,6 +55,7 @@ import {
   datadogRoutes,
   diagnosticsRoutes,
   diffRoutes,
+  coordinationRoutes,
   extensionRoutes,
   fileRoutes,
   githubRoutes,
@@ -465,6 +466,7 @@ async function handleRequest(
   if (answered(response, path, await notificationRoutes.handle(routed))) return;
 
   if (answered(response, path, await appRoutes.handle(routed))) return;
+  if (answered(response, path, await coordinationRoutes.handle(routed))) return;
   if (answered(response, path, await promptRoutes.handle(routed))) return;
   if (answered(response, path, await hostMetricsRoutes.handle(routed))) return;
   if (answered(response, path, await handleApiSchemaRoute(routed))) return;

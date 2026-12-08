@@ -109,6 +109,7 @@ function rule(from, to, specifier, type) {
   if (under(from, "server/optchat") && !under(to, "server/optchat")) return "R9";
   if (under(from, "server/api") && !under(to, "server/api")) return "R15";
   if (production && under(from, "server/runtimes", "server/sessions") && under(to, "server/bots")) return "R8";
+  if (under(from, "server/coordination") && under(to, "server/bots", "server/routes")) return "R19";
   if (under(from, "server", "cli") && !under(to, "server", "cli")) return "R4";
   if (under(from, "desktop") && !under(to, "desktop")) return "R4";
   if (under(from, "bin") && !under(to, "bin", "cli", "server", "desktop", "build")) return "R4";

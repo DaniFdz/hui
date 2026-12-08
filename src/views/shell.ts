@@ -157,6 +157,9 @@ export type ShellProps = {
   splitSessionId: string;
   openSessionIds?: ReadonlySet<string>;
   groups: readonly SessionGroup[];
+  /** How many decisions wait on the operator, drawn on the Dashboard entry so the queue is visible from anywhere else in
+   * the app. Zero or absent draws nothing. */
+  dashboardNeedsCount?: number;
   draftSessionIds: ReadonlySet<string>;
   collapsed: ReadonlySet<string>;
   toggledSessionTrees: ReadonlySet<string>;
@@ -1023,6 +1026,9 @@ export function renderSidebar(props: ShellProps) {
                 >
                   <span class="nav-item__icon" aria-hidden="true">${item.icon}</span>
                   <span class="nav-item__text">${item.label}</span>
+                  ${item.id === "dashboard" && (props.dashboardNeedsCount ?? 0) > 0
+                    ? html`<span class="settings-count nav-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
+                    : nothing}
                 </a>${item.id === "contributions" ? kanbanNavItem(props) : nothing}` : nothing;
             })}
             ${props.extensionPages.map((page) => html`<a

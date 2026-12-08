@@ -555,6 +555,9 @@
   white-space: nowrap;
 }
 
+/* The Dashboard's count of decisions waiting on the operator: the entry keeps its label, the count sits at its end. */
+.app-shell .nav-item__count { flex: none; margin-inline-start: auto; background: var(--warn-subtle); color: var(--warn); }
+
 .app-shell .nav-item__icon svg {
   width: 16px;
   height: 16px;

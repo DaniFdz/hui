@@ -1634,6 +1634,55 @@ Pull-request facts are only visible while a transcript is loaded, so the
 session list persists an inferred advance as `stageSource: "pullRequest"`.
 Only a changed stage writes; polling an unchanged board stays read-only.
 
+## Shared status board
+
+One board for the whole gateway: every session a group works on, what it is doing, and every decision waiting on the
+operator. The gateway owns it (`server/coordination/`), so an ask outlives a browser tab, a session's own process and
+a gateway restart. Nothing here is written into `sessions.json`.
+
+**A session row** is derived, never stored as such: each non-archived, non-subagent, non-bot session in the registry
+gets one. Its `state` is `blocked` while an open ask or a failed run waits on the operator, `merged` when a chief
+recorded the merge, `ready` when the session's stage is `done`, `executing` when it is autonomous, and `planning`
+otherwise. What a chief records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`, `planSummary`,
+`planDigest`, `branch`, `prLabel`, `prUrl`, the supervisor's attempts and note — is merged from `coordination.json` and
+kept when the derivation changes.
+
+**An ask** (`DurableAsk`) is one thing the operator must decide. Its `id` is also the pending question's id when the ask
+came from a live `ask_user_question` or `secret_request` card, so answering it in the chat and answering it on the board
+settle one card: a card the chat no longer shows marks its ask `delivered`. `state` is `open`, `answered` (committed and
+not yet delivered), `delivered`, `dismissed` or `expired`.
+
+An answer is **committed before it is delivered**. A session that still holds the pending question settles it in
+process; any other (a gateway that restarted, a plan nobody is blocked on, an escalated ask) receives one prompt,
+`[hui: answer <askId>] <title>`, followed by the answer. A delivery that fails leaves the ask `answered` with
+`deliveryError`, so the card stays on the board and the operator may answer it again with another choice. A repeated
+`requestId` is answered with the first outcome and never delivers twice; a different answer to a delivered ask, or an
+answer whose `expectedPlanDigest` is not the plan on the card, is refused with 409.
+
+### `GET /__hui/coordination`
+
+The whole board: `revision`, the `groups` with their rows and requirement revisions, every `ask`, and the `counts`
+(`needsYou`, `openPlans`, `openQuestions`, `inFlight`, `ready`). `revision` is the store's write counter, so a browser
+that holds a snapshot asks again when it moved. Other methods return 405.
+
+### `GET /__hui/asks`
+
+The asks and the counts alone — `{ revision, asks, counts }` — for a page that draws the queue of decisions. The asks
+that still want the operator come first, newest first within each half. Other methods return 405.
+
+### `POST /__hui/asks/:id/answer`
+
+Answers one ask. The body is `{ requestId, optionId?, text?, answers?, confirmed?, expectedPlanDigest? }`:
+`requestId` is required and makes a resend idempotent, `optionId` names one of the ask's `options`, `text` is the
+operator's own words, `answers` carries a questionnaire's per-question answers, and `confirmed` answers a yes-or-no.
+It answers `{ ask }` with the ask as it stands, `404` for an unknown ask, `409` for a stale plan or a second different
+answer, and `400` for a body with nothing to answer with.
+
+### `POST /__hui/asks/:id/dismiss`
+
+Takes a card off the board: `{ ask }` with `state: "dismissed"`, and the same outcome when it is dismissed twice. A
+delivered ask is history, so dismissing it is a `409`; an unknown ask is a `404`.
+
 ## Persisted ownership
 
 | Field/data | Owner | Persistence and mutation rule |
@@ -1655,6 +1704,7 @@ Only a changed stage writes; polling an unchanged board stays read-only.
 | `~/.config/hui/bots.json` | HUI | Bots, separate from `sessions.json`: `{ version: 1, bots: BotRecord[] }`, mode 0600. Serialized mutations, atomic rename. A record that does not validate is skipped, reported once in Logs and written back untouched; a file with a newer `version` or invalid JSON is refused and never overwritten. See [Bots](#bots). |
 | `~/.config/hui/backlog.json` | HUI | Kanban backlog, separate from `sessions.json`: `{ version: 1, tasks: BacklogLocalTask[], jira: { [KEY]: { group } } }`. A task is `{ id, title, problem, fix, cwd?, group, createdAt, jira?: { key, url } }`. Per Jira key only non-default HUI metadata (its group) is stored, never Jira facts. Serialized mutations, atomic rename; a file with a newer `version` or invalid JSON is refused and never overwritten. See [Kanban backlog](#kanban-backlog). |
 | `~/.config/hui/datadog.json` | HUI | Datadog orgs for link previews: `{ version: 1, orgs: [{ name, site }] }`, mode 0600, atomic rename. Names and sites only; pup keeps the tokens. A file HUI cannot read, or with another `version`, is reported and never overwritten. See [Datadog orgs](#datadog-orgs). |
+| `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. See [Shared status board](#shared-status-board); `hui doctor` expires asks whose session is gone or archived. |
 
 Registry mutations are serialized inside the gateway and written with an
 atomic rename. This prevents a boot-time `piSessionFile` save, a rename and a

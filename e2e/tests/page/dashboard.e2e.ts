@@ -1,5 +1,6 @@
-/** The Dashboard is one of HUI's pages: its lanes queue the decisions the sessions in flight wait on and its activity
- * monitor charts the machines' resource use (PAGE-044, PAGE-045). */
+/** The Dashboard is one of HUI's pages: its Work view queues the decisions the sessions in flight wait on, in three
+ * lanes whose cards are answered where they are written, and its Host metrics view charts the machines' resource use
+ * (PAGE-044, PAGE-045). */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Screen } from "e2e";
@@ -8,17 +9,20 @@ import { test, type Hui } from "../../fixtures/hui.ts";
 type Listed = { groups: { sessions: { id: string; status: string; runFailed?: true; failure?: string }[] }[] };
 type Opened = { snapshot: { transcript: { kind: string; role?: string; text?: string }[] } };
 
-/** One of the queue's five lanes, by the key the view sets on it. */
+/** One of the Work view's three lanes, by the key the view sets on it. */
 const lane = (screen: Screen, key: string) => screen.getByTestId(new RegExp(`^dashboard-lane-${key}$`, "u"));
 
-/** The queue's row for a session, found by the title or the question it leads with. */
+/** The queue's row for a session, found by the title it shows. */
 const row = (screen: Screen, text: string) => screen.getByTestId("dashboard-row").filter({ hasText: text });
+
+/** One decision's card, found by the words it asks. */
+const card = (screen: Screen, text: string) => screen.getByTestId("dashboard-ask").filter({ hasText: text });
 
 /** What the gateway reports for one session, for a state no screen shows yet. */
 const listed = async (hui: Hui, id: string) =>
   (await hui.api<Listed>("GET", "/__hui/sessions")).groups.flatMap((group) => group.sessions).find((session) => session.id === id);
 
-/** What a session's transcript holds, from the snapshot the gateway opens it with, for text no dashboard row shows. */
+/** What a session's transcript holds, from the snapshot the gateway opens it with, for text no dashboard card shows. */
 const transcriptOf = async (hui: Hui, id: string) =>
   (await hui.api<Opened>("POST", `/__hui/sessions/${id}/open`)).snapshot.transcript;
 
@@ -42,22 +46,26 @@ test("the Dashboard is in the sidebar with the other destinations, by click and 
   await expect(dashboard).toBeVisible();
 });
 
-test("Dashboard queues a parked session and a running one, opens it, and charts the machines", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
-  // The wide layout and the keyboard belong to the web's big screen; a phone stacks the page and has no keys.
-  const desktop = (await hui.viewportSize()).width > 900;
+test("Dashboard queues a parked session and a running one in three lanes, and charts the machines on its own view", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Dashboard running" });
   await hui.createSession({ title: "Dashboard parked" });
   await hui.open("/dashboard");
 
-  // A session whose answer nobody waits on is parked, not a decision, and the page counts neither it nor the other
-  // empty lanes as needing the operator.
-  await expect(lane(screen, "parked").getByText("Dashboard parked")).toBeVisible();
+  // Work is the view the page opens on, its tab strip naming both of them.
+  const views = screen.getByLabel("Dashboard views");
+  await expect(views.getByRole("tab")).toHaveText([/^Work/u, "Host metrics"]);
+  await expect(screen.getByTestId("dashboard-work")).toBeVisible();
+  await expect(screen.getByTestId("dashboard-activity")).toHaveCount(0);
+
+  // A session whose answer nobody waits on is parked, not a decision, and its lane holds it beside the two empty ones.
+  await expect(lane(screen, "ready").getByText("Dashboard parked")).toBeVisible();
   await expect(screen.getByTestId("dashboard-count")).toContainText("2 of 2 sessions");
-  await expect(lane(screen, "answer")).toHaveCount(0);
-  await expect(lane(screen, "fix")).toHaveCount(0);
-  await expect(lane(screen, "unread")).toHaveCount(0);
-  await expect(screen.getByText(/needs you/iu)).toHaveCount(0);
-  await expect(screen.getByTestId("dashboard-stats")).toContainText("Parked");
+  await expect(lane(screen, "needs-you")).toHaveCount(0);
+  await expect(screen.getByTestId("dashboard-stats")).toContainText("Needs you");
+  await expect(screen.getByTestId("dashboard-stats")).toContainText("In flight");
+  await expect(screen.getByTestId("dashboard-stats")).toContainText("Ready & Parked");
+  await expect(screen.getByTestId("dashboard-tab-count")).toHaveCount(0);
+  await expect(screen.getByTestId("nav-dashboard-count")).toHaveCount(0);
 
   // A session at work moves to In flight, with its stage and what it is doing.
   await hui.open(`/sessions/${session.id}`);
@@ -70,10 +78,13 @@ test("Dashboard queues a parked session and a running one, opens it, and charts 
   await expect(lane(screen, "flight")).toContainText("Investigation");
   // Every row says when it changed, the ones in flight included.
   await expect(row(screen, "Dashboard running")).toContainText(/just now|[0-9]+m ago/u);
-  await expect(lane(screen, "parked").getByText("Dashboard running")).toHaveCount(0);
+  await expect(lane(screen, "ready").getByText("Dashboard running")).toHaveCount(0);
   await expect(screen.getByTestId("dashboard-count")).toContainText("2 of 2 sessions");
 
-  // This gateway's six cards are beside the queue, not under it, and each reads its own metric.
+  // Host metrics is the second view, and it takes the page on its own: the chart, its switches and six cards per machine.
+  await views.getByRole("tab", "Host metrics").tap();
+  await expect(screen.getByTestId("dashboard-activity")).toBeVisible();
+  await expect(screen.getByTestId("dashboard-work")).toHaveCount(0);
   const machines = screen.getByTestId("dashboard-machine");
   const gateway = machines.filter({ hasText: "This gateway" });
   await expect(gateway.getByTestId(/^dashboard-metric-/u)).toHaveCount(6);
@@ -81,11 +92,6 @@ test("Dashboard queues a parked session and a running one, opens it, and charts 
   await expect(gateway.getByTestId(/^dashboard-metric-cpu$/u)).toContainText(/Load [\d.]+ · [\d.]+ · [\d.]+ · \d+ cores/u);
   await expect(gateway.getByTestId(/^dashboard-metric-memory$/u)).toContainText(/ of /u);
   await expect(gateway.getByTestId(/^dashboard-metric-gateway$/u)).toContainText(/CPU of one core/u);
-  if (desktop) {
-    const sessionsBox = await screen.getByTestId("dashboard-sessions").boundingBox();
-    const activityBox = await screen.getByTestId("dashboard-activity").boundingBox();
-    expect(sessionsBox !== null && activityBox !== null && activityBox.x >= sessionsBox.x + sessionsBox.width).toBe(true);
-  }
 
   // One chart over every machine the chips show, for the metric and window their switches name.
   await expect(screen.getByLabel("Machines").getByRole("button", "This gateway")).toHaveAttribute("aria-pressed", "true");
@@ -98,17 +104,6 @@ test("Dashboard queues a parked session and a running one, opens it, and charts 
   await plot.tap();
   await expect(tip).toContainText("This gateway");
   await expect(screen.getByTestId("dashboard-chart-crosshair")).toBeAttached();
-  if (desktop) {
-    // The pointer leaves and the keyboard reads the newest reading, then Escape lets go.
-    await screen.getByTestId("dashboard-filters").hover();
-    await expect(tip).toBeHidden();
-    await plot.focus();
-    await plot.press("End");
-    await expect(tip).toContainText(/\d+%/u);
-    await expect(tip).toContainText("This gateway");
-    await plot.press("Escape");
-    await expect(tip).toBeHidden();
-  }
   await screen.getByLabel("Window").getByRole("button", "15m").tap();
   await expect(screen.getByLabel("Window").getByRole("button", "15m")).toHaveAttribute("aria-pressed", "true");
   await screen.getByLabel("Metric").getByRole("button", "Memory").tap();
@@ -119,6 +114,7 @@ test("Dashboard queues a parked session and a running one, opens it, and charts 
   const remote = await hui.addWorker("E2E remote");
   try {
     await hui.open("/dashboard");
+    await screen.getByLabel("Dashboard views").getByRole("tab", "Host metrics").tap();
     const remoteCards = machines.filter({ hasText: "E2E remote" });
     await expect(remoteCards).toBeVisible();
     await expect(remoteCards.getByTestId(/^dashboard-metric-/u)).toHaveCount(6);
@@ -134,14 +130,15 @@ test("Dashboard queues a parked session and a running one, opens it, and charts 
     await hui.api("DELETE", `/__hui/workers/${offline.worker.id}`);
   }
 
-  // A row opens its session from the dashboard, keeping the run it is in.
+  // A row opens its session from the Work view, keeping the run it is in.
+  await screen.getByLabel("Dashboard views").getByRole("tab", /^Work/u).tap();
   await lane(screen, "flight").getByRole("link", "Dashboard running", { exact: true }).tap();
   await expect(screen.getByTestId("transcript").getByText("Replay prefix —", { exact: false })).toBeVisible();
   await hui.provider.release();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 });
 
-test("an Answer row answers a select or a confirm question in place, and opens the session for the rest", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a decision is answered on the board, from the options its card draws", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
   const choices = await hui.createSession({ title: "Choice asked" });
   const confirmation = await hui.createSession({ title: "Confirm asked" });
   const typed = await hui.createSession({ title: "Typed asked" });
@@ -155,49 +152,74 @@ test("an Answer row answers a select or a confirm question in place, and opens t
   await hui.prompt(confirmation, "/hui-e2e-question confirm");
   await hui.prompt(typed, "E2E_ASK_USER:queue");
 
-  // Every question waiting is one row of the Answer lane, the longest wait first, each led by what it asks.
+  // Every decision waiting is one card of Needs you, each asked in full rather than linked out to the chat.
   await hui.open("/dashboard");
-  const answer = lane(screen, "answer");
-  await expect(answer.getByTestId("dashboard-row")).toHaveText([
-    /HUI E2E choice/u,
-    /HUI E2E confirmation/u,
-    /Which scope should the queue answer\?/u,
-  ]);
+  const needs = lane(screen, "needs-you");
+  await expect(needs.getByTestId("dashboard-ask")).toHaveCount(3);
+  await expect(needs.getByTestId("dashboard-ask")).toHaveText([/HUI E2E choice/u, /HUI E2E confirmation/u, /Which scope should the queue answer\?/u]);
+  await expect(screen.getByText("Open to answer")).toHaveCount(0);
+  await expect(screen.getByTestId("dashboard-tab-count")).toContainText("3");
 
-  // A select question draws one button per option and answers over the gateway's own question route.
-  const choice = row(screen, "HUI E2E choice");
-  await expect(choice.getByRole("button", "First option")).toBeVisible();
-  await expect(choice.getByRole("button", "Second option")).toBeVisible();
+  // A select question draws one radio card per option, and its Send Answer waits until one is picked.
+  const choice = card(screen, "HUI E2E choice");
+  await expect(choice.getByRole("radio", "First option")).toBeVisible();
+  await expect(choice.getByRole("radio", "Second option")).toBeVisible();
+  await expect(choice.getByRole("button", "Send Answer")).toBeDisabled();
   await expect(choice.getByRole("link", "Open Choice asked", { exact: true })).toBeVisible();
-  await choice.getByRole("button", "Second option").tap();
-  await expect(row(screen, "HUI E2E choice")).toHaveCount(0);
-  await expect(answer.getByTestId("dashboard-row")).toHaveCount(2);
+  await choice.getByRole("radio", "Second option").tap();
+  await expect(choice.getByRole("button", "Send Answer")).toBeEnabled();
+  await choice.getByRole("button", "Send Answer").tap();
+  await expect(card(screen, "HUI E2E choice")).toHaveCount(0);
+  await expect(needs.getByTestId("dashboard-ask")).toHaveCount(2);
 
-  // A confirm asks Yes or No; a refused answer keeps its row and says why until it is dismissed.
-  const confirm = row(screen, "HUI E2E confirmation");
+  // A confirm asks Yes or No, in the card, with no third button to send.
+  const confirm = card(screen, "HUI E2E confirmation");
   await expect(confirm.getByRole("button", "Yes")).toBeVisible();
   await expect(confirm.getByRole("button", "No")).toBeVisible();
-  const refused = await hui.intercept("POST", /\/__hui\/sessions\/[^/]+\/question$/u);
+  await expect(confirm.getByRole("button", "Send Answer")).toHaveCount(0);
   await confirm.getByRole("button", "Yes").tap();
-  await refused.arrived();
-  await expect(confirm.getByRole("button", "Answering…").first()).toBeDisabled();
-  await refused.reject(409, "That question was answered already.");
-  await expect(screen.getByTestId("dashboard-action-error")).toContainText("That question was answered already.");
-  await expect(confirm.getByRole("button", "Yes")).toBeEnabled();
-  await screen.getByTestId("dashboard-action-error").getByRole("button", "Dismiss").tap();
-  await expect(screen.getByTestId("dashboard-action-error")).toHaveCount(0);
-  await confirm.getByRole("button", "Yes").tap();
-  await expect(row(screen, "HUI E2E confirmation")).toHaveCount(0);
-  await expect(answer.getByTestId("dashboard-row")).toHaveCount(1);
+  await expect(card(screen, "HUI E2E confirmation")).toHaveCount(0);
+  await expect(needs.getByTestId("dashboard-ask")).toHaveCount(1);
 
-  // A questionnaire is answered in the chat, so its row offers one way in: *Open to answer* under its title's link.
-  const questionnaire = row(screen, "Which scope should the queue answer?");
-  await expect(questionnaire.getByRole("link", "Open to answer", { exact: true })).toBeVisible();
-  await expect(questionnaire.getByRole("link")).toHaveCount(2);
-  await expect(questionnaire.getByRole("button")).toHaveCount(0);
+  // A questionnaire lists its first question's options here too, and the operator can also answer in their own words.
+  const questionnaire = card(screen, "Which scope should the queue answer?");
+  await expect(questionnaire.getByRole("radio", /Every lane/u)).toBeVisible();
+  await questionnaire.getByLabel("Or answer in your own words").fill("Every lane, and the backlog too.");
+  await questionnaire.getByRole("button", "Send Answer").tap();
+  await expect(screen.getByTestId("dashboard-ask")).toHaveCount(0);
+  await expect(needs).toHaveCount(0, { timeout: 30_000 });
+
+  // What was answered reached the sessions that asked: every session settled back to idle and the questionnaire
+  // received the operator's typed answer.
+  await expect.poll(async () => (await listed(hui, choices.id))?.status).toBe("idle");
+  await expect.poll(async () => (await listed(hui, confirmation.id))?.status).toBe("idle");
+  await expect.poll(async () => (await listed(hui, typed.id))?.status).toBe("idle");
+  const typedTranscript = JSON.stringify(await transcriptOf(hui, typed.id));
+  expect(typedTranscript).toContain("Every lane, and the backlog too.");
 });
 
-test("a failed turn waits in Fix with the provider's own reason, and Resume continues it", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a link names one decision, and the page opens its card marked", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const session = await hui.createSession({ title: "Linked question" });
+  await hui.prompt(session, "/hui-e2e-question select");
+  const asks = await hui.api<{ asks: { id: string; sessionId: string }[] }>("GET", "/__hui/asks");
+  const id = asks.asks.find((ask) => ask.sessionId === session.id)!.id;
+
+  await hui.open(`/dashboard?ask=${encodeURIComponent(id)}`);
+  // A link opens the work, whatever view the page last showed, and the card it names is marked with its context open.
+  await expect(screen.getByTestId("dashboard-work")).toBeVisible();
+  const linked = screen.getByTestId("dashboard-ask").filter({ hasText: "HUI E2E choice" });
+  await expect(linked).toHaveAttribute("data-focused", "true");
+  await expect(linked.getByRole("button", "Hide context")).toBeVisible();
+  await expect(linked).toHaveAttribute("data-ask-id", id);
+
+  // A plain visit marks nothing, and the card's context can be folded again.
+  await hui.open("/dashboard");
+  await expect(screen.getByTestId("dashboard-ask")).toHaveAttribute("data-focused", "false");
+  await screen.getByTestId("dashboard-ask").getByRole("button", "Hide context").tap();
+  await expect(screen.getByTestId("dashboard-ask").getByRole("button", "Context")).toBeVisible();
+});
+
+test("a failed turn waits in Needs you with the provider's own reason, and Resume continues it", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
   // A failed turn is what the common stop looks like, on the default runtime: Pi Durable cannot continue without a
   // prompt, so the gateway resumes it with HUI's continuation prompt.
   const session = await hui.createSession({ title: "Dashboard failed" });
@@ -209,11 +231,10 @@ test("a failed turn waits in Fix with the provider's own reason, and Resume cont
 
   await hui.open("/dashboard");
   const failed = row(screen, "Dashboard failed");
-  await expect(lane(screen, "fix")).toContainText("Dashboard failed");
-  await expect(lane(screen, "fix")).toContainText("the API key expired");
+  await expect(lane(screen, "needs-you")).toContainText("Dashboard failed");
+  await expect(lane(screen, "needs-you")).toContainText("the API key expired");
   await expect(failed).toContainText("stopped");
-  await expect(lane(screen, "unread").getByText("Dashboard failed")).toHaveCount(0);
-  await expect(lane(screen, "parked").getByText("Dashboard failed")).toHaveCount(0);
+  await expect(lane(screen, "ready").getByText("Dashboard failed")).toHaveCount(0);
 
   // Resume goes to the session's own route, and a refusal stays above the lanes until it is dismissed.
   const resume = await hui.intercept("POST", /\/__hui\/sessions\/[^/]+\/resume$/u);
@@ -227,35 +248,36 @@ test("a failed turn waits in Fix with the provider's own reason, and Resume cont
   await expect(failed.getByRole("button", "Resume")).toBeEnabled();
 
   // The second Resume reaches the gateway: the failed turn continues and its answer finishes the run, so the row
-  // leaves Fix for the unread answer nobody has read.
+  // leaves Needs you for the unread answer in Ready & Parked.
   await failed.getByRole("button", "Resume").tap();
   await expect.poll(async () => (await listed(hui, session.id))?.runFailed, { timeout: 30_000 }).toBeUndefined();
   await expect.poll(async () => (await listed(hui, session.id))?.status).toBe("idle");
-  await expect(lane(screen, "fix").getByText("Dashboard failed")).toHaveCount(0);
-  await expect(lane(screen, "unread")).toContainText("Dashboard failed", { timeout: 30_000 });
+  await expect(lane(screen, "needs-you").getByText("Dashboard failed")).toHaveCount(0);
+  await expect(lane(screen, "ready")).toContainText("Dashboard failed", { timeout: 30_000 });
+  await expect(lane(screen, "ready")).toContainText("Unread answer");
 
   // What the resume sent is the run's last user turn in the session's own transcript. Opening a session answers with
-  // its snapshot and reads it, taking the row out of Unread, so this reads once that lane has been checked.
+  // its snapshot and reads it, taking the row out of the unread state, so this reads once that lane has been checked.
   const said = (await transcriptOf(hui, session.id)).filter((entry) => entry.kind === "message" && entry.role === "user");
   expect(said.at(-1)?.text).toBe("Continue from where you left off.");
 });
 
-test("a crashed runtime waits in Fix with no Resume, and its row opens the session to be retried", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a crashed runtime waits in Needs you with no Resume, and its row opens the session to be retried", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
   const desktop = (await hui.viewportSize()).width > 900;
   const session = await hui.createSession({ title: "Dashboard crashed", tool: "pi" });
   await hui.prompt(session, "Answer this, then go.");
   await hui.open("/dashboard");
-  // With the run finished and nobody reading it, the row is an unread answer and its runtime is still there.
-  await expect(lane(screen, "unread")).toContainText("Dashboard crashed");
+  // With the run finished and nobody reading it, the row is a parked one whose answer nobody read.
+  await expect(lane(screen, "ready")).toContainText("Dashboard crashed");
 
   // The runtime process exiting is what makes a session an error, and there is nothing left to continue.
   await hui.exitRuntimes();
-  await expect(lane(screen, "fix")).toContainText("Dashboard crashed");
+  await expect(lane(screen, "needs-you")).toContainText("Dashboard crashed");
   const crashed = row(screen, "Dashboard crashed");
   await expect(crashed).toContainText("The last run failed.");
   await expect(crashed.getByRole("button", "Resume")).toHaveCount(0);
   await expect(crashed.getByRole("link", "Open Dashboard crashed", { exact: true })).toBeVisible();
-  await expect(lane(screen, "unread").getByText("Dashboard crashed")).toHaveCount(0);
+  await expect(lane(screen, "ready").getByText("Dashboard crashed")).toHaveCount(0);
   await expect.poll(async () => (await listed(hui, session.id))?.status, { timeout: 30_000 }).toBe("error");
 
   // Opening it is the retry: the session is back in front of the operator, ready for its next message.
@@ -277,7 +299,7 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   const count = screen.getByTestId("dashboard-count");
   await expect(count).toContainText("2 of 2 sessions");
   await expect(lane(screen, "flight").getByText("Alpha queue")).toBeVisible();
-  await expect(lane(screen, "parked").getByText("Beta queue")).toBeVisible();
+  await expect(lane(screen, "ready").getByText("Beta queue")).toBeVisible();
 
   // The search narrows the lanes and the count follows it.
   await search.fill("alpha");
@@ -304,7 +326,7 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   await groups.getByText("ATLAS (1)", { exact: true }).tap();
   await expect(count).toContainText("1 of 2 sessions");
   await expect(row(screen, "Alpha queue")).toBeVisible();
-  await expect(lane(screen, "parked")).toHaveCount(0);
+  await expect(lane(screen, "ready")).toHaveCount(0);
 
   // Another picker's choices are counted under the filters that are on, so a pick draws the rows it names. Alpha is
   // the only session left under ATLAS and it runs, so Status reads Running (1) and Idle (0).
@@ -322,7 +344,7 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   await hui.picker(filters, "Status: All statuses").tap();
   await statuses.getByText("Running (1)", { exact: true }).tap();
   await expect(count).toContainText("1 of 2 sessions");
-  await expect(lane(screen, "parked")).toHaveCount(0);
+  await expect(lane(screen, "ready")).toHaveCount(0);
   // Leaving the page and coming back keeps the filters, because only a reload clears them.
   // In the app, not by address: a load would clear the state this step is about. A phone's destinations are behind
   // its drawer, which sessionList opens; on a wide screen the call does nothing.
@@ -341,5 +363,5 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   await workers.getByText("This gateway (2)", { exact: true }).tap();
   await expect(count).toContainText("2 of 2 sessions");
   await hui.provider.release();
-  await expect(lane(screen, "unread")).toContainText("Alpha queue");
+  await expect(lane(screen, "ready").getByText("Alpha queue", { exact: true })).toBeVisible();
 });

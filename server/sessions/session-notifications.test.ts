@@ -15,9 +15,10 @@ function notifier(options: {
 } = {}) {
   let onStatus!: (update: SessionStatusUpdate) => void;
   let onRunEnd!: (end: RunEnd) => void;
-  const questions = new Map<string, { title: string }[]>();
+  const questions = new Map<string, { id: string; title: string }[]>();
   const subagents = new Map<string, { status: SubagentTaskView["status"] }[]>();
   const sent: (DesktopNotification & { chat: string })[] = [];
+  const paths: (string | undefined)[] = [];
   watchSessionNotifications({
     sessions: {
       watchStatuses: (listener) => { onStatus = listener; return { statuses: options.initial ?? [], unsubscribe: () => {} }; },
@@ -30,9 +31,9 @@ function notifier(options: {
       if (id === "unreadable") throw new Error("The session registry could not be read.");
       return id === "gone" ? undefined : { id, title: `Chat ${id}`, subagent: false, ...options.chats?.[id] };
     },
-    deliver: options.deliver ?? (async (chat, notification) => { sent.push({ chat: chat.bot ?? chat.id, ...notification }); }),
+    deliver: options.deliver ?? (async (chat, notification) => { sent.push({ chat: chat.bot ?? chat.id, ...notification }); paths.push(chat.path); }),
   });
-  return { sent, questions, subagents, status: (id: string, status: SessionStatusUpdate["status"]) => onStatus({ id, status }), end: (end: RunEnd) => onRunEnd(end) };
+  return { sent, paths, questions, subagents, status: (id: string, status: SessionStatusUpdate["status"]) => onStatus({ id, status }), end: (end: RunEnd) => onRunEnd(end) };
 }
 
 test("a finished or failed run the operator started notifies silently, as each setting allows", async () => {
@@ -70,7 +71,7 @@ test("runs the operator didn't start, a subagent's report among them, never noti
 
 test("a conversation that starts waiting notifies with its first question, once per wait", async () => {
   const state = notifier({ initial: [{ id: "already", status: "waiting" }] });
-  state.questions.set("a", [{ title: "Deploy to staging?" }, { title: "And prod?" }]);
+  state.questions.set("a", [{ id: "q-1", title: "Deploy to staging?" }, { id: "q-2", title: "And prod?" }]);
   state.status("already", "waiting");
   state.status("a", "running");
   state.status("a", "waiting");
@@ -99,4 +100,19 @@ test("a notification HUI can't send or the desktop app can't show is recorded in
     (await readObservability([])).logs.find((entry) => entry.sessionId === id && entry.action === "notification_skipped"));
   assert.match((await skipped("unshown")).detail ?? "", /hui install-app/u);
   assert.match((await skipped("unreadable")).detail ?? "", /registry could not be read/u);
+});
+
+test("a wait with a card behind it opens that card on the status board, and a wait without one opens the chat", async () => {
+  const state = notifier({ settings: { runFinished: true } });
+  state.questions.set("waiting", [{ id: "ask-1", title: "Ship it?" }]);
+  state.status("waiting", "waiting");
+  state.status("bare", "waiting");
+  state.end({ id: "waiting", failed: false, prompt: "fix the tests" });
+  state.end({ id: "bare", failed: false, prompt: "fix the tests" });
+  await waitFor("both waits and both finished runs", () => state.paths.length === 4);
+  // A wait opens the ask the operator answers; a finished run opens the chat it finished in.
+  assert.deepEqual(state.paths, ["/dashboard?ask=ask-1", undefined, undefined, undefined]);
+  assert.deepEqual(state.sent.map(({ chat, subtitle }) => `${chat}: ${subtitle}`), [
+    "waiting: Needs your input", "bare: Needs your input", "waiting: Finished", "bare: Finished",
+  ]);
 });
