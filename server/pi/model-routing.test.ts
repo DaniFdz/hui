@@ -7,7 +7,9 @@ import {
   GENERATED_TITLE_LENGTH_MAX,
   generateSessionNames,
   generateSessionTitle,
+  improvePrompt,
   normalizeGeneratedTitle,
+  PromptRewriteUnavailableError,
 } from "./model-routing.ts";
 
 test("normalizes utility titles to a descriptive OpenClaw-style label", () => {
@@ -169,4 +171,85 @@ test("a side question without any configured model asks for a utility model", as
   const settings = { ...DEFAULT_SETTINGS, models: { primary: "", fallback: "", utility: "", thinking: "" as const, retryAttempts: 3, routes: [] } };
   await assert.rejects(answerSideQuestion({ cwd: "/tmp", question: "why", transcript: [], settings,
     run: async () => { throw new Error("no model must not reach PI"); } }), /Choose a utility model/);
+});
+
+test("a rewritten draft keeps the operator's words and asks for depth, never an answer", async () => {
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  let asked: { prompt: string; model: string; cwd: string; timeoutMs?: number; signal?: AbortSignal } | undefined;
+  const result = await improvePrompt({
+    draft: "make the retry test in server/retries.test.ts cover the 429 #52 case",
+    cwd: "/repo",
+    transcript: [{ kind: "message", role: "user", text: "Only the helper jobs" }],
+    settings,
+    run: async (options) => {
+      asked = options;
+      return "  Cover the 429 case in server/retries.test.ts, for the helper jobs only.\n";
+    },
+  });
+  assert.deepEqual(result, {
+    prompt: "Cover the 429 case in server/retries.test.ts, for the helper jobs only.",
+    model: "fast/tiny",
+  });
+  assert.ok(asked);
+  assert.equal(asked.model, "fast/tiny");
+  assert.equal(asked.cwd, "/repo");
+  assert.equal(asked.timeoutMs, 30_000);
+  assert.match(asked.prompt, /rewriting their prompt, not answering it/u);
+  assert.match(asked.prompt, /Keep their intent, language, file paths, code, commands, identifiers and numbers exactly as written/u);
+  assert.match(asked.prompt, /Add no requirement they did not ask for/u);
+  assert.match(asked.prompt, /what evidence would prove it done/u);
+  assert.match(asked.prompt, /Output only the prompt text/u);
+  assert.match(asked.prompt, /Working directory: \/repo/u);
+  assert.match(asked.prompt, /user: Only the helper jobs/u);
+  assert.match(asked.prompt, /DRAFT PROMPT\nmake the retry test in server\/retries\.test\.ts cover the 429 #52 case$/u);
+});
+
+test("a rewrite with no utility model says what to fix and never calls the model", async () => {
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "", fallback: "", utility: "", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  let called = false;
+  await assert.rejects(improvePrompt({
+    draft: "do the thing",
+    cwd: "/repo",
+    settings,
+    run: async () => {
+      called = true;
+      return "unused";
+    },
+  }), (error) => error instanceof PromptRewriteUnavailableError
+    && error.message === "Choose a utility model in Settings → Models before rewriting a prompt.");
+  assert.equal(called, false);
+});
+
+test("a rewrite honours the request's signal while /btw keeps its own ceiling and prompt", async () => {
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  const gone = new AbortController();
+  const rewrite: { timeoutMs?: number; signal?: AbortSignal }[] = [];
+  await improvePrompt({
+    draft: "do the thing",
+    cwd: "/repo",
+    settings,
+    signal: gone.signal,
+    run: async (options) => {
+      rewrite.push(options);
+      return "Do the thing.";
+    },
+  });
+  assert.equal(rewrite[0]?.signal, gone.signal, "the request's own signal reaches the utility call");
+  assert.equal(rewrite[0]?.timeoutMs, 30_000);
+
+  const side: { prompt: string; timeoutMs?: number; signal?: AbortSignal }[] = [];
+  await answerSideQuestion({
+    cwd: "/repo",
+    question: "Which file?",
+    transcript: [{ kind: "message", role: "user", text: "Edit settings.ts" }],
+    settings,
+    run: async (options) => {
+      side.push(options);
+      return "settings.ts";
+    },
+  });
+  assert.equal(side[0]?.timeoutMs, 60_000, "/btw keeps its own ceiling");
+  assert.equal(side[0]?.signal, undefined, "/btw asks for no signal");
+  assert.match(side[0]!.prompt, /^Answer one side question about the current session\./u);
+  assert.match(side[0]!.prompt, /SIDE QUESTION\nWhich file\?$/u);
 });

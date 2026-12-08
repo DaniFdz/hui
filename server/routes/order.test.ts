@@ -3,6 +3,7 @@ import { GitHubError } from "../api/github.ts";
 import { DatadogError } from "../api/datadog.ts";
 import { JiraError } from "../api/jira.ts";
 import { PiError } from "../api/pi.ts";
+import { PromptImproveError } from "../api/prompt.ts";
 import { ToolsError } from "../api/tools.ts";
 import { ProviderError } from "../api/providers.ts";
 import { SettingsError } from "../api/settings.ts";
@@ -106,6 +107,8 @@ const CASES: Case[] = [
   ["POST /__hui/providers/openai/test", 400, ["error"], true],
   ["POST /__hui/pi", 405, ["error"], true],
   ["PUT /__hui/power", 400, ["error"], true],
+  ["GET /__hui/prompt/improve", 405, ["error"], true],
+  ["POST /__hui/prompt/improve", 400, ["error"], true],
   ["GET /__hui/host-metrics/history", 200, ["history"], false],
   ["GET /__hui/host-metrics/history?minutes=30", 200, ["history"], false],
   ["GET /__hui/host-metrics/history?minutes=7", 400, ["error"], true],
@@ -182,6 +185,7 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (path.startsWith("/__hui/worktrees") || path === "/__hui/workspaces") expectSchema(WorktreeError, body);
     if (path.startsWith("/__hui/pi")) expectSchema(PiError, body);
     if (path === "/__hui/tools" || /\/sessions\/[^/]+\/tools$/u.test(path)) expectSchema(ToolsError, body);
+    if (path === "/__hui/prompt/improve") expectSchema(PromptImproveError, body);
     if (path.startsWith("/__hui/providers")) expectSchema(ProviderError, body);
     if (path === "/__hui/settings") expectSchema(SettingsError, body);
     if (path === "/__hui/ext" || path.startsWith("/__hui/ext/")) expectSchema(PluginError, body);

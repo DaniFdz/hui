@@ -51,6 +51,7 @@ import { mountEditorAtEnd } from "../lib/composer/textarea.ts";
 import { composerEditorFor, mountComposerEditor, type ComposerControl, type ComposerEditor, type ComposerEditorOptions } from "../lib/composer/editor.ts";
 import { markdownToSlack, slackToMarkdown } from "../lib/composer/slack-markdown.ts";
 import { micIcon } from "../lib/dictation/icon.ts";
+import { renderRewriteDraftButton, renderRewriteNotice, type PromptRewriteProps } from "../components/rewrite-draft-button.ts";
 import { huiIcons, icons } from "../lib/icons.ts";
 import { effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, type EffortPanelOptions } from "./effort-selector.ts";
 import { dismissRunStatusPanel, renderRunStatus, type GoalPanelState } from "./chat/run-status.ts";
@@ -443,6 +444,14 @@ export type HomeProps = {
   onAbort: () => void;
   /** The composer's microphone, in the chat and on New Session. Absent where nothing can record. */
   dictation?: DictationProps;
+  /** The composer's rewrite of its own draft, drawn in both action rows; the shell always hands one. */
+  promptRewrite: PromptRewriteProps;
+  /** Rewrites the composer's draft through the gateway's utility model. */
+  onRewritePrompt: () => void;
+  /** Puts back the exact text the rewrite it applied replaced. */
+  onUndoPromptRewrite: () => void;
+  /** Asks for the rewrite again from whatever the draft holds now. */
+  onRetryPromptRewrite: () => void;
   /** The composer's live call, in a conversation. Absent where a call cannot start from here. */
   liveVoice?: LiveVoiceProps;
   onContinue: () => void;
@@ -891,6 +900,7 @@ function renderLaunchForm(props: HomeProps) {
                 </div>
                 <div class="agent-chat__composer-actions">
                   ${renderDictateButton(props.dictation, props.launching)}
+                  ${renderRewriteDraftButton(props.promptRewrite, { hasDraft: props.draft.trim() !== "", locked: props.launching, onRewrite: props.onRewritePrompt })}
                   <button type="submit" class="chat-send-btn chat-send-btn--send launch__submit" value="session" aria-label="Start session" ?disabled=${props.launching || props.gitCheckoutLoading || !props.draft.trim()}>
                     ${props.launching ? html`<span class="btn__spinner"></span>` : arrowUpIcon}
                   </button>
@@ -899,6 +909,7 @@ function renderLaunchForm(props: HomeProps) {
             </div>
           </div>
           ${renderLaunchFeedback(props)}
+          ${renderRewriteNotice(props.promptRewrite, { onUndo: props.onUndoPromptRewrite, onRetry: props.onRetryPromptRewrite })}
         </div>
       </form>
       ${recent.length > 0 ? html`
@@ -2020,6 +2031,7 @@ function renderComposer(props: HomeProps) {
       }}>
       ${renderRunError(props, booting || disconnected)}
       ${renderSavedNotice(props)}
+      ${renderRewriteNotice(props.promptRewrite, { onUndo: props.onUndoPromptRewrite, onRetry: props.onRetryPromptRewrite })}
       ${props.session?.interrupted && !booting ? html`
         <div class="agent-chat__interrupted-recovery" role="status">
           <span class="agent-chat__run-status agent-chat__run-status--interrupted">
@@ -2055,6 +2067,7 @@ function renderComposer(props: HomeProps) {
             <div class="agent-chat__composer-actions">
               ${renderContextChip(props)}
               ${renderDictateButton(props.dictation, booting || props.sending || disconnected)}
+              ${renderRewriteDraftButton(props.promptRewrite, { hasDraft: props.draft.trim() !== "", locked: booting || props.sending || disconnected, onRewrite: props.onRewritePrompt })}
               ${renderComposerPrimaryAction(props, { showStop, canSend, hasContent, locked: booting || disconnected, disconnected })}
             </div>
           </div>

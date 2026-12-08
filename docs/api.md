@@ -4592,6 +4592,35 @@ tools and thinking disabled. Nothing is written to PI's transcript. The browser
 renders the result in the conversation's Side chat Work view; `/side` is an alias
 for `/btw`.
 
+### `POST /__hui/prompt/improve`
+
+The composer's rewrite button: the utility model deepens the draft prompt the
+operator is still writing and returns that text, never an answer to it.
+
+- The body is `{ "prompt": "<the draft>" }`, plus `{ "sessionId": "<id>" }` from
+a draft written inside a conversation. The model is Settings' utility model, with
+the `/btw` fallback to the primary; a client never names one.
+- It answers `{ "prompt": "<the rewritten draft>", "model": "provider/id" }`.
+The prompt says to keep the operator's intent, language, file paths, code,
+commands, identifiers and numbers exactly as written, to add no requirement they
+did not ask for, and to state the goal, the constraints that matter and what
+evidence would prove it done; only that text comes back.
+- With a known `sessionId`, the call also carries the session's working directory
+(its home directory for a remote session, as `/btw` does) and at most the last
+12,000 characters of the transcript the live snapshot already holds. It never
+reads the durable store or a transcript file, so the call costs what one side
+question costs whatever the conversation's length. It goes through a separate
+in-memory utility-model call with tools and thinking disabled, written nowhere.
+A `sessionId` this gateway does not know, or none at all, sends no context: the
+call runs with the gateway's home directory and no transcript, and answers 200.
+A session that has just started can lag the registry, so an unknown id is never
+an error the composer would show.
+- An empty or whitespace-only prompt is 400 before any model call, and so is a
+draft over 32,000 bytes; no utility model is 412 with `Choose a utility model in
+Settings → Models before rewriting a prompt.`; a method other than POST is 405. A
+failing utility call is 502 with its message, and a client that goes away ends
+the call instead of answering it. The call has a 30-second ceiling.
+
 ### `GET /__hui/directories?q=<prefix>[&worker=<id>]`
 
 Returns `{ "directories": string[] }`: existing directories matching the typed
