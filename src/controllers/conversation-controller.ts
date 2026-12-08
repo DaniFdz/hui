@@ -112,7 +112,8 @@ export class ConversationController implements ReactiveController {
   /** Increments when an event supersedes a pending metric read. */
   #metricGeneration = 0;
   /** The `at` of the sample a model switch hid: a snapshot or a read at or below it measured the model the session
-   * has left, so it stays hidden until a request on the new one completes. */
+   * has left, so it stays hidden until a request on the new one completes. The floor lives in this view and never
+   * outlives it: `open()` resets it, so a reopened session adopts the store's sample again. */
   #metricHiddenAt = Number.NEGATIVE_INFINITY;
   #readAbort: AbortController | undefined;
   #subagentExpiryTimer: number | undefined;
@@ -677,7 +678,8 @@ export class ConversationController implements ReactiveController {
         if (model) {
           this.currentModel = model;
           // The last request was measured on the model the session just left: hide it until a request on this one
-          // completes, and keep a snapshot still carrying it from bringing it back.
+          // completes, and keep a snapshot still carrying it from bringing it back. The floor holds only while this
+          // view does, so reopening the session resets it and adopts the store's sample again.
           if (this.modelMetric) this.#metricHiddenAt = Math.max(this.#metricHiddenAt, this.modelMetric.at);
           this.modelMetric = undefined;
           this.#metricGeneration++;

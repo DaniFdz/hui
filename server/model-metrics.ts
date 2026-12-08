@@ -4,8 +4,9 @@
  * to guess from transcript timing. Both of those read the sample `record` keeps in memory the moment it is measured,
  * never waiting for the write chain behind it.
  *
- * The file is capped: old samples roll off, and a compaction rewrites the last cap atomically. A sample carries the
- * session id only for the composer lookup; the public payload strips it. */
+ * The file is capped: old samples roll off, the memory `latest` answers from drops with them, and a compaction
+ * rewrites the last cap atomically. A sample carries the session id only for the composer lookup; the public payload
+ * strips it. */
 import { appendFile, chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { CONFIG_DIR } from "./paths.ts";
@@ -93,6 +94,7 @@ export class ModelMetricsStore {
       this.#samples.push(sample);
       if (this.#samples.length > COMPACT_AT) {
         this.#samples = this.#samples.slice(-MODEL_METRIC_HISTORY);
+        this.#pruneLatest();
         await this.#compact();
       } else {
         await this.#append(sample);
@@ -165,6 +167,28 @@ export class ModelMetricsStore {
     const held = this.#latest.get(session);
     if (held && held.at > sample.at) return;
     this.#latest.set(session, sample);
+  }
+
+  /** Drops the samples the capped history no longer holds, so `latest` never answers one the route behind
+   * `latestForSession` has forgotten. A sample measured after the newest one the history kept is still queued for its
+   * own push behind this compaction, so it stays even though the history does not hold it yet. */
+  #pruneLatest(): void {
+    const newestKept = this.#samples.at(-1)?.at;
+    const kept = new Map<string, StoredModelMetric>();
+    for (const sample of this.#samples) {
+      if (!sample.session) continue;
+      const known = kept.get(sample.session);
+      if (!known || known.at <= sample.at) kept.set(sample.session, sample);
+    }
+    for (const [session, sample] of this.#latest) {
+      const known = kept.get(session);
+      if (known) {
+        if (sample.at > known.at) kept.set(session, sample);
+        continue;
+      }
+      if (newestKept !== undefined && sample.at > newestKept) kept.set(session, sample);
+    }
+    this.#latest = kept;
   }
 
   async #append(sample: StoredModelMetric): Promise<void> {

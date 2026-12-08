@@ -503,7 +503,7 @@ test("a snapshot carries the session's last request, and never replaces a newer 
   assert.equal(controller.props().modelMetric?.at, 2_000, "a snapshot without a sample leaves the one held alone");
 });
 
-test("a model switch hides the last request until a new one is measured, and no snapshot brings it back", async () => {
+test("a model switch hides the last request until a new one is measured, for as long as this view stays open", async () => {
   const { controller } = conversation({ selected: { id: "s1" } as SessionView });
   void controller.open("s1");
   fake.opens[0]?.resolve("idle");
@@ -523,7 +523,7 @@ test("a model switch hides the last request until a new one is measured, and no 
   assert.equal(controller.props().modelMetric?.at, 2_000, "the first request on the new model shows again");
 });
 
-test("the one-shot sample read stays for the saved copy and never clobbers a newer sample", async () => {
+test("the one-shot sample read never replaces a newer sample", async () => {
   const live = conversation({ selected: { id: "s1" } as SessionView });
   void live.controller.open("s1");
   fake.opens[0]?.resolve("idle");

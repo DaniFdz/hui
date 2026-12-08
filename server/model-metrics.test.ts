@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vitest";
-import { ModelMetricsStore } from "./model-metrics.ts";
+import { ModelMetricsStore, MODEL_METRIC_HISTORY } from "./model-metrics.ts";
 
 const sample = (at: number, provider: string, overrides: Record<string, unknown> = {}) => ({
   at, provider, model: "qwen", status: "ok" as const, inputTokens: 100, outputTokens: 10, ttftMs: 1_000, durationMs: 3_000,
@@ -89,6 +89,29 @@ test("a session's latest sample is readable the moment it is recorded, and again
     const restarted = new ModelMetricsStore(dir);
     await restarted.summary("llama-local", 0);
     assert.equal(restarted.latest("session-a")?.at, 2_000, "the loaded history seeds the accessor");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a sample the capped history no longer holds is answered by neither accessor", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-model-metrics-"));
+  try {
+    const store = new ModelMetricsStore(dir);
+    store.record(sample(1_000, "llama-local"), "session-rolled-off");
+    // The store compacts only past twice the cap, and a roll-off keeps the last cap, so this many samples after the
+    // first one carry it off the history and over the compaction threshold at once.
+    for (let index = 0; index < MODEL_METRIC_HISTORY * 2; index += 1) store.record(sample(2_000 + index, "llama-local"));
+    store.record(sample(900_000, "llama-local"), "session-kept");
+    await store.flush();
+    assert.equal(store.latest("session-rolled-off"), undefined, "the stream's memory drops what the history dropped");
+    assert.equal(await store.latestForSession("session-rolled-off"), undefined, "the route answers nothing for it either");
+    assert.equal(store.latest("session-kept")?.at, 900_000, "a session still inside the window keeps its sample");
+    assert.deepEqual(
+      store.latest("session-kept"),
+      await store.latestForSession("session-kept"),
+      "both accessors answer the same sample",
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
