@@ -523,6 +523,9 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
   const confirm = ask.options.length === 0 && !ask.freeText;
   const canSend = Boolean(props.selectedOptionByAsk.get(ask.id) || (props.customTextByAsk.get(ask.id) ?? "").trim());
   const contextId = `dashboard-ask-context-${ask.id}`;
+  // A card the board raised from a live question often has nothing but its question: the panel says so rather than
+  // drawing an empty box, and the toggle still opens it.
+  const hasContext = Boolean(ask.blocks || ask.originRequest || ask.why || ask.evidence.length || ask.planMarkdown);
   const group = ask.group ? sessionGroupLabel(ask.group) : nothing;
   const pr = ask.prLabel
     ? ask.prUrl
@@ -544,6 +547,7 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
     <p class="dashboard-ask__question">${ask.question}</p>
     ${ask.answerText && !expanded ? html`<p class="dashboard-ask__answered">Answered “${ask.answerText}” and not delivered yet.</p>` : nothing}
     ${expanded ? html`<div class="dashboard-ask__context" id=${contextId}>
+      ${hasContext ? nothing : html`<p class="dashboard-ask__context-value">Nothing else is recorded on this card yet.</p>`}
       ${ask.blocks ? contextLine("Blocks", ask.blocks) : nothing}
       ${ask.originRequest ? contextLine("You asked", ask.originRequest) : nothing}
       ${ask.why ? contextLine("Why", ask.why) : nothing}
