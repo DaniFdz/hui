@@ -130,6 +130,8 @@ export const SessionSnapshot = Type.Object({
   suggestions: Type.Optional(Type.Immutable(Type.Array(TaskSuggestion))),
   watchers: Type.Optional(Type.Immutable(Type.Array(Watcher))),
   compaction: Type.Optional(RuntimeCompaction),
+  /** The session's latest measured model request; absent when it has measured none, never an empty object. */
+  modelMetric: Type.Optional(ModelMetric),
 }, { $id: "SessionSnapshot" });
 export type SessionSnapshot = Static<typeof SessionSnapshot>;
 

@@ -111,6 +111,10 @@ export class ConversationController implements ReactiveController {
   #openRequestToken = 0;
   /** Increments when an event supersedes a pending metric read. */
   #metricGeneration = 0;
+  /** The `at` of the sample a model switch hid: a snapshot or a read at or below it measured the model the session
+   * has left, so it stays hidden until a request on the new one completes. The floor lives in this view and never
+   * outlives it: `open()` resets it, so a reopened session adopts the store's sample again. */
+  #metricHiddenAt = Number.NEGATIVE_INFINITY;
   #readAbort: AbortController | undefined;
   #subagentExpiryTimer: number | undefined;
   #frameUpdate: number | undefined;
@@ -327,13 +331,22 @@ export class ConversationController implements ReactiveController {
     await this.#deps.refreshSessions();
   };
 
+  /** The one rule for every carrier of the session's last request: the sample the page holds only ever moves forward,
+   * so a snapshot that repeats an old measurement never undoes a newer one and a model switch's floor keeps the
+   * previous model's sample gone. Answers whether it moved the sample it holds. */
+  #adoptMetric(metric: ModelMetric | undefined): boolean {
+    if (!metric || metric.at <= this.#metricHiddenAt) return false;
+    if (this.modelMetric && metric.at <= this.modelMetric.at) return false;
+    this.modelMetric = metric;
+    return true;
+  }
+
   #loadMetric(id: string): Promise<void> {
     const generation = ++this.#metricGeneration;
     return loadSessionModelMetric(id)
       .then(({ metric }) => {
         if (generation !== this.#metricGeneration || this.selected?.id !== id) return;
-        this.modelMetric = metric;
-        this.#host.requestUpdate();
+        if (this.#adoptMetric(metric)) this.#host.requestUpdate();
       })
       .catch(() => {
         // Metrics are a convenience: an unavailable history never blocks the conversation.
@@ -569,6 +582,7 @@ export class ConversationController implements ReactiveController {
     this.currentModel = undefined;
     this.usage = undefined;
     this.modelMetric = undefined;
+    this.#metricHiddenAt = Number.NEGATIVE_INFINITY;
     this.#metricGeneration++;
     this.#modelsRequestedFor = "";
   }
@@ -584,6 +598,8 @@ export class ConversationController implements ReactiveController {
     if (snapshot.model) this.currentModel = snapshot.model;
     this.usage = snapshot.usage;
     this.compaction = snapshot.compaction;
+    // A snapshot is another carrier of the last request, never a newer one: it only moves the sample forward.
+    this.#adoptMetric(snapshot.modelMetric);
     if (snapshot.thinking) this.thinking = snapshot.thinking;
     this.fast = snapshot.fast;
     this.autonomous = snapshot.autonomous;
@@ -661,6 +677,10 @@ export class ConversationController implements ReactiveController {
         }
         if (model) {
           this.currentModel = model;
+          // The last request was measured on the model the session just left: hide it until a request on this one
+          // completes, and keep a snapshot still carrying it from bringing it back. The floor holds only while this
+          // view does, so reopening the session resets it and adopts the store's sample again.
+          if (this.modelMetric) this.#metricHiddenAt = Math.max(this.#metricHiddenAt, this.modelMetric.at);
           this.modelMetric = undefined;
           this.#metricGeneration++;
           this.#host.requestUpdate();

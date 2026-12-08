@@ -24,6 +24,7 @@ import type { Watcher } from "../api/watchers.ts";
 import type { SecretQuestion } from "../agent-tools/secret-requests.ts";
 import type { QuestionnairePrompt } from "../agent-tools/questionnaires.ts";
 import type { ProgressCard, SessionStatus } from "../api/sessions.ts";
+import type { ModelMetric } from "../api/model-metrics.ts";
 
 /** A question HUI itself asks: a `secret_request` or an `ask_user_question` card. */
 export type HuiQuestion = SecretQuestion | QuestionnairePrompt;
@@ -116,6 +117,9 @@ export type SessionSnapshot = {
   watchers?: readonly Watcher[];
   /** A running compaction, or one that ended without a summary; kept until the next turn. */
   compaction?: RuntimeCompaction;
+  /** The session's latest measured model request; absent when it has measured none. A snapshot carries it so a page
+   * opened mid-run reaches the request its stream already missed. */
+  modelMetric?: ModelMetric;
 };
 
 /** Everything a browser watching one session can receive: pi's events, and the
@@ -576,6 +580,9 @@ export class LiveSessions {
 
   snapshot(id: string): SessionSnapshot {
     const live = this.#live.get(id);
+    // HUI's own measurement, read synchronously: the runtime's event and the snapshot that follows it can never
+    // disagree about whether the session has a last request.
+    const modelMetric = modelMetrics.latest(id);
     if (!live) {
       return {
         transcript: [],
@@ -585,6 +592,7 @@ export class LiveSessions {
         subagents: [...this.#subagentSnapshot(id)],
         ...this.#suggestionField(id),
         ...this.#watcherField(id),
+        ...(modelMetric ? { modelMetric } : {}),
       };
     }
     const model = live.runtime?.currentModel?.();
@@ -603,6 +611,7 @@ export class LiveSessions {
       ...this.#suggestionField(id),
       ...this.#watcherField(id),
       ...(live.compaction ? { compaction: live.compaction } : {}),
+      ...(modelMetric ? { modelMetric } : {}),
     };
   }
 

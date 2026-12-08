@@ -11474,6 +11474,9 @@
         },
         "compaction": {
           "$ref": "#/$defs/RuntimeCompaction"
+        },
+        "modelMetric": {
+          "$ref": "#/$defs/ModelMetric"
         }
       }
     },
@@ -11942,6 +11945,9 @@
         },
         "compaction": {
           "$ref": "#/$defs/RuntimeCompaction"
+        },
+        "modelMetric": {
+          "$ref": "#/$defs/ModelMetric"
         }
       }
     },

@@ -1,9 +1,12 @@
 /** HUI's own history of model-request measurements, one compact JSON line per completed request. It backs the
- * per-provider metrics dialog; the session's latest sample reaches the chat composer through the runtime event and
- * the session route, so the dashboard never has to guess from transcript timing.
+ * per-provider metrics dialog; a session's latest sample reaches the chat composer two ways, the live stream event and
+ * the session snapshot, and the route answers the same sample for a page no stream reaches, so the dashboard never has
+ * to guess from transcript timing. Both of those read the sample `record` keeps in memory the moment it is measured,
+ * never waiting for the write chain behind it.
  *
- * The file is capped: old samples roll off, and a compaction rewrites the last cap atomically. A sample carries the
- * session id only for the composer lookup; the public payload strips it. */
+ * The file is capped: old samples roll off, the memory `latest` answers from drops with them, and a compaction
+ * rewrites the last cap atomically. A sample carries the session id only for the composer lookup; the public payload
+ * strips it. */
 import { appendFile, chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { CONFIG_DIR } from "./paths.ts";
@@ -70,6 +73,9 @@ function cleanAverage(value: ModelMetricAverage): ModelMetricAverage {
 export class ModelMetricsStore {
   readonly file: string;
   #samples: StoredModelMetric[] = [];
+  /** Each session's newest sample, kept beside the history so a snapshot taken right after a measurement reads it
+   * synchronously, without waiting for the load or the appended line. */
+  #latest = new Map<string, StoredModelMetric>();
   #ready: Promise<void>;
   #write: Promise<void> = Promise.resolve();
 
@@ -78,14 +84,17 @@ export class ModelMetricsStore {
     this.#ready = this.#load();
   }
 
-  /** Records a completed request without delaying the stream. The line is appended in order. */
+  /** Records a completed request without delaying the stream. The session's sample is visible to `latest` at once; the
+   * line is appended in order. */
   record(metric: ModelMetric, session?: string): void {
     const sample: StoredModelMetric = { ...metric, ...(session ? { session } : {}) };
+    if (session) this.#remember(sample);
     this.#write = this.#write.then(async () => {
       await this.#ready;
       this.#samples.push(sample);
       if (this.#samples.length > COMPACT_AT) {
         this.#samples = this.#samples.slice(-MODEL_METRIC_HISTORY);
+        this.#pruneLatest();
         await this.#compact();
       } else {
         await this.#append(sample);
@@ -99,6 +108,13 @@ export class ModelMetricsStore {
   async flush(): Promise<void> {
     await this.#ready;
     await this.#write;
+  }
+
+  /** The session's latest sample as memory holds it now, for a payload built while the request that measured it is
+   * still fresh. Absent when the session has measured nothing. */
+  latest(session: string): ModelMetric | undefined {
+    const sample = this.#latest.get(session);
+    return sample ? publicMetric(sample) : undefined;
   }
 
   async latestForSession(session: string): Promise<ModelMetric | undefined> {
@@ -137,9 +153,42 @@ export class ModelMetricsStore {
         }
       });
       this.#samples = parsed;
+      for (const sample of parsed) if (sample.session) this.#remember(sample);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.#samples = [];
     }
+  }
+
+  /** Keeps the newest sample of a session, by its own measurement time: a load that finishes after a measurement has
+   * already been recorded never hides it. */
+  #remember(sample: StoredModelMetric): void {
+    const session = sample.session;
+    if (!session) return;
+    const held = this.#latest.get(session);
+    if (held && held.at > sample.at) return;
+    this.#latest.set(session, sample);
+  }
+
+  /** Drops the samples the capped history no longer holds, so `latest` never answers one the route behind
+   * `latestForSession` has forgotten. A sample measured after the newest one the history kept is still queued for its
+   * own push behind this compaction, so it stays even though the history does not hold it yet. */
+  #pruneLatest(): void {
+    const newestKept = this.#samples.at(-1)?.at;
+    const kept = new Map<string, StoredModelMetric>();
+    for (const sample of this.#samples) {
+      if (!sample.session) continue;
+      const known = kept.get(sample.session);
+      if (!known || known.at <= sample.at) kept.set(sample.session, sample);
+    }
+    for (const [session, sample] of this.#latest) {
+      const known = kept.get(session);
+      if (known) {
+        if (sample.at > known.at) kept.set(session, sample);
+        continue;
+      }
+      if (newestKept !== undefined && sample.at > newestKept) kept.set(session, sample);
+    }
+    this.#latest = kept;
   }
 
   async #append(sample: StoredModelMetric): Promise<void> {

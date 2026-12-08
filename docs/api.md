@@ -826,9 +826,12 @@ The latest 5,000 samples persist in `$XDG_CONFIG_HOME/hui/model-metrics.jsonl`
 (default `~/.config/hui/model-metrics.jsonl`, mode 0600). A sample carries the
 session id only so the composer can recover after a reload; public payloads omit
 it. The **Metrics** action on a local model server row opens its last 24 hours,
-and a completed request updates the chat header's context popover, whose last
-model request reads its decode speed, time to first token, prefill and cache,
-through the session stream.
+and a completed request updates the composer's context popover, whose last model
+request reads its decode speed, time to first token, prefill and cache, through
+the session stream. The session stream's snapshot carries the session's latest
+sample too, so a page that attaches after the request was measured still draws
+it; both carry it only when the session has one, and neither invents a zeroed
+sample.
 
 ### `GET /__hui/model-metrics/providers/:provider`
 
@@ -846,7 +849,8 @@ Each Durable answer's transcript entry also carries that request's `ttftMs` and
 
 The session's latest sample as `{ metric?: ModelMetric }`; empty when no request
 has completed. The same sample also arrives on the session stream as an event
-`{ type: "model_metric", metric }`.
+`{ type: "model_metric", metric }`, and every session snapshot carries it as
+`modelMetric`, absent when the session has measured none.
 
 Credentials use PI's locked auth storage at `$XDG_CONFIG_HOME/hui/providers/auth.json`
 (default `~/.config/hui/providers/auth.json`, mode 0600). Selections use a separate
@@ -4379,6 +4383,11 @@ stream receives a fresh snapshot as soon as a report is written outside a run; i
 never replaces the per-message or per-run figures, and an unreadable entry is
 skipped rather than shown as a zero. `GET /__hui/usage` treats it as the session's
 cost where the range covers that session.
+A snapshot also carries HUI's own latest measured model request for the session,
+`modelMetric`: decode speed, time to first token, prefill and cache. It is present only
+when the session has measured one, absent otherwise, never an empty or zeroed sample, so
+a page that attaches after the request was measured still draws the composer's last
+request.
 `historyRefreshed` is omitted/true on that path. When PI cannot refresh history,
 the adapter emits `settled` with `historyRefreshed: false`; HUI still returns to
 the runtime's reported status but retains and snapshots the live projection so

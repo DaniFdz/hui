@@ -514,6 +514,40 @@ test("a browser's stream starts from the transcript it holds: nothing again, or 
   manager.disposeAll();
 });
 
+test("a browser that attaches after the settle starts from the session's latest model request", async () => {
+  const { watchSessionEvents } = await import("./http/events.ts");
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const record = recordFor(`metric-${crypto.randomUUID()}`);
+  manager.ensure(record);
+  await waitForBoot(manager, record.id);
+  const opened = manager.revision(record.id);
+  const snapshotOf = (heldRevision?: number) => {
+    const snapshots: SessionSnapshot[] = [];
+    const stop = watchSessionEvents(record.id, (event, data) => {
+      if (event === "snapshot") snapshots.push(data as SessionSnapshot);
+    }, manager, { slim: true, heldRevision });
+    stop();
+    return snapshots;
+  };
+  assert.equal(snapshotOf(opened).length, 1, "the open paint is a whole snapshot");
+  assert.equal("modelMetric" in snapshotOf(opened)[0]!, false, "a session with no completed request carries no sample, not an empty one");
+  const metric = {
+    at: Date.now(), provider: "anthropic", model: "sonnet", status: "ok" as const, inputTokens: 2, outputTokens: 1,
+    ttftMs: 110, durationMs: 500, generationMs: 500, tokensPerSecond: 2,
+  };
+  await manager.prompt(record.id, "Count to two");
+  // The request is measured while no browser is attached, then the settle broadcasts the whole transcript. That
+  // snapshot is not kept as a recent message, so a page asking to replay from its older open gets a fresh one.
+  started[0]!.emit({ type: "model_metric", metric });
+  started[0]!.emit({ type: "settled", historyRefreshed: true });
+  const [attached] = snapshotOf(opened);
+  assert.ok(attached?.transcript, "the page starts from a fresh whole snapshot");
+  assert.equal(attached?.modelMetric?.ttftMs, 110, "the frame it starts from carries the session's last request");
+  assert.deepEqual(attached?.modelMetric, metric, "the sample is the one the run measured");
+  manager.disposeAll();
+});
+
 test("restart boots an idle session again from a new record and keeps its listeners", async () => {
   const started: FakeSession[] = [];
   const options: StartOptions[] = [];
