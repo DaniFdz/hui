@@ -623,12 +623,12 @@ test("a Work row says what its session is doing beside its dot, for a reader who
   assert.match(page, /<a class="bot-work__link" href=\/sessions\/s-run data-work-tone=busy[^>]*>\s*<span class="bot-work__dot" aria-hidden="true"><\/span>\s*<span class="bot-work__title">Ship the rail<\/span>\s*<span class="bot-status-word" data-tone=busy>Running<\/span>\s*<time/u, "title, status, time, in that order");
 });
 
-test("a session row's status word stays on one line within half the row, so the title gives way first", () => {
+test("a session row's status word yields before its title, which keeps a readable floor", () => {
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
   const rule = between(css, ".bot-status-word {", "}");
-  assert.match(rule, /flex: 0 0 auto;/u, "never shaved below its own words: the half-row cap bounds it, not the title");
+  assert.match(rule, /flex: 0 1 auto;/u, "the word yields and ellipsises before the title does");
   assert.match(rule, /min-width: 0;/u);
-  assert.match(rule, /max-width: 50%;/u, "it never takes more than half the row, so the title keeps the rest");
+  assert.match(rule, /max-width: 45%;/u, "it still never takes half the row, so the title keeps the rest");
   assert.match(rule, /overflow: hidden;/u);
   assert.match(rule, /color: var\(--muted\);/u);
   assert.match(rule, /font-size: var\(--control-ui-text-xs\);/u, "the small status size the file already uses");
@@ -638,6 +638,9 @@ test("a session row's status word stays on one line within half the row, so the 
   assert.match(css, /\.bot-status-word\[data-tone="away"\] \{ color: var\(--warn\); \}/u);
   assert.match(css, /\.bot-status-word\[data-tone="error"\] \{ color: var\(--danger\); \}/u);
   assert.match(css, /\.bot-status-word\[data-tone="busy"\] \{ color: var\(--accent\); \}/u);
+  // The title it shares the row with cannot be squeezed below a few characters, whatever the row width.
+  const title = between(css, ".app-shell .bot-row-child__title {", "}");
+  assert.match(title, /min-width: 6ch;/u, "the title keeps a readable floor beside the word");
 });
 
 test("a Work row draws an unreachable machine in the warn tone, not the muted dot of a finished one", () => {

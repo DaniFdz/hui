@@ -290,7 +290,7 @@
 .app-shell .bot-row-child--chat { color: var(--text); }
 .app-shell .bot-row-child__icon { display: flex; flex: none; }
 .app-shell .bot-row-child__icon svg { width: 13px; height: 13px; }
-.app-shell .bot-row-child__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-shell .bot-row-child__title { flex: 1 1 auto; min-width: 6ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-shell .bot-row-child__time { flex: none; font-variant-numeric: tabular-nums; }
 @media (hover: hover) {
   .app-shell .bot-row-child:hover { color: var(--text); background: var(--bg-hover); }
@@ -682,9 +682,9 @@
 .bot-work__link[data-work-tone="busy"] .bot-work__dot { background: var(--accent); animation: bot-work-pulse 1.4s ease-in-out infinite; }
 .bot-work__title { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
 .bot-work__time { flex: none; color: var(--muted); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; }
-/* A session row's status in words, in both bot lists: plain toned text capped at half the row, so the title keeps the
-   rest. One line, ellipsised when the whole word does not fit. */
-.bot-status-word { flex: 0 0 auto; min-width: 0; max-width: 50%; overflow: hidden; color: var(--muted); font-size: var(--control-ui-text-xs); text-overflow: ellipsis; white-space: nowrap; }
+/* A session row's status in words, in both bot lists: plain toned text that shrinks and ellipsises before the title
+   does, capped at just under half the row. One line, ellipsised when the whole word does not fit. */
+.bot-status-word { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; color: var(--muted); font-size: var(--control-ui-text-xs); text-overflow: ellipsis; white-space: nowrap; }
 .bot-status-word[data-tone="question"] { color: var(--warn); }
 .bot-status-word[data-tone="away"] { color: var(--warn); }
 .bot-status-word[data-tone="error"] { color: var(--danger); }
