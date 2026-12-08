@@ -4207,10 +4207,10 @@ lanes read from their live status, never their stage: **Needs you** (a question 
 machine, or a run that failed and left the session idle), **Working** (a turn starting, running or reconnecting) and
 **Recent** (everything else, a failed worktree creation included, since that is not a status). A session sits in one
 lane and is counted once; the section's header counts the lanes it has (*1 needs you · 1 working · 7 recent*) and a
-bot that started nothing says so in one calm line. Each row shows a status dot, the session's title and how long ago it
-last moved; its link is `/sessions/<id>`, and a plain click or Enter opens that chat in the app, while a new-tab or
-new-window click (and Ctrl, ⌘, Shift or a middle click) keeps the bare link. The queue draws its first eight rows and
-**Show N more** draws the rest in place, per bot and never remembered.
+bot that started nothing says so in one calm line. Each row shows a status dot, the session's title, its status in words
+and how long ago it last moved; its link is `/sessions/<id>`, and a plain click or Enter opens that chat in the app,
+while a new-tab or new-window click (and Ctrl, ⌘, Shift or a middle click) keeps the bare link. The queue draws its
+first eight rows and **Show N more** draws the rest in place, per bot and never remembered.
 
 ### A bot's roster row counts and lists the work it started (2026-11-25)
 
@@ -4218,11 +4218,11 @@ A Bots tab row now carries what its bot has in flight: a small count of the sess
 (Recent never counts) in the row's top line, hidden at zero, and appended to the row's accessible name (*2 sessions in
 flight*). The name gives way and the time keeps its place, so the row never widens. A trailing disclosure after the ⋯
 menu opens the same work in place, under the row and outside its hover and focus styles: the bot's own chat first, with
-its latest activity, then the sessions it started with their times, each once. A bot that started nothing has no
-disclosure; hidden and archived bots have neither count nor disclosure. The panel and the roster read one projection of
-the session registry per registry update, built only while the Bots tab or a bot's chat shows, from the same
-`createdBy` view Run status's Sessions section reads; nothing is written or backfilled, no `/__hui/` route changes and
-no new timer is added: the relative times age with the roster's own thirty-second redraw.
+its latest activity, then the sessions it started with their status in words and their times, each once. A bot that
+started nothing has no disclosure; hidden and archived bots have neither count nor disclosure. The panel and the roster
+read one projection of the session registry per registry update, built only while the Bots tab or a bot's chat shows,
+from the same `createdBy` view Run status's Sessions section reads; nothing is written or backfilled, no `/__hui/` route
+changes and no new timer is added: the relative times age with the roster's own thirty-second redraw.
 
 ### Listeners are the only triggers (2026-10-09)
 
