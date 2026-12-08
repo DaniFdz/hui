@@ -1144,6 +1144,8 @@ export class HuiApp extends HuiElement {
         const seed = this.shareSeed;
         this.shareSeed = undefined;
         this.composer.switchDraft(NEW_SESSION_DRAFT_KEY, seed);
+        // Every way into the form open it where Settings says a new session starts; the control on the form then moves it.
+        this.launcher.selectDefaultAutonomousMode(this.control.settings.sessions.autonomousDefault);
         this.loadLaunchPreferences();
         this.launcher.requestCheckout(this.launcher.defaults?.cwd ?? "~/");
         this.launcher.loadWorkers();

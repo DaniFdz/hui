@@ -2880,7 +2880,15 @@ everything on by default: a bot restricted by hand gains newly installed tools.
   code, a long build, test or e2e run), that session is the lead for one pull
   request, and the chief writes no code a worker or a session can write. It is
   HUI's section, not the pack's `chief-mode` skill body: nothing opens a skill
-  body by itself, so the routing rule reaches the model without a `read`.
+  body by itself, so the routing rule reaches the model without a `read`. A new
+  chief's chat also starts without `write`, `edit`, `bash` and `terminal`
+  (`CHIEF_DISABLED_TOOLS`), so the operator's Tools & skills page lists them off.
+- **`hui_coordination`**, the `## Coordination` section a chief's chat and every
+  Autonomous session carry on each request, composed from the live board
+  ([The coordination tools](#the-coordination-tools)) and capped at 2 KiB: the group and its
+  requirement revision, each session with what it waits on and which revisions it has not
+  applied, the cards that need the operator and the revisions in flight. It sits between
+  `hui_goal` and the gateway's own sections. A conversation that is neither carries none.
 
 **Asking for more.** `request_access({ tools?, skills?, reason })` asks the
 operator to turn back on tools or skills that are off. It raises a session

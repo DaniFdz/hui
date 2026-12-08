@@ -1,5 +1,6 @@
-/** The model chip's reasoning controls keep Autonomy with the session, start New Session in it, reach a worker, and a
- * session a Chief of Staff starts runs Autonomous and reports its stops to that chief (CHAT-088). */
+/** The model chip's reasoning controls offer Off, Plan-first and Full-auto, keep the choice with the session, start New
+ * Session on Settings' own default, reach a worker, and a session a Chief of Staff starts runs Autonomous under it
+ * (CHAT-088). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -68,13 +69,16 @@ test("Autonomous is chosen in the model chip's reasoning controls, stays with th
   await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High$/u);
 });
 
-test("New Session starts a session on Off each time and carries Plan-first or Full-auto when chosen", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("New Session opens on Settings' default each time and carries the mode it was given", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
   const picker = screen.getByTestId("model-picker-trigger");
+  const autonomy = () => screen.getByRole("radiogroup", { name: "Autonomy" });
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
-  await screen.getByPlaceholder("What should this session work on?").fill("Start on Autonomous");
+  await screen.getByPlaceholder("What should this session work on?").fill("Start on Full-auto");
+  // Settings ships plan-first as the default, and the form may choose another mode before it starts the session.
   await picker.tap();
-  await screen.getByRole("radiogroup", { name: "Autonomy" }).getByRole("radio", { name: "Full-auto" }).tap();
+  await expect(autonomy().getByRole("radio", { name: "Plan-first" })).toHaveAttribute("aria-checked", "true");
+  await autonomy().getByRole("radio", { name: "Full-auto" }).tap();
   await expect(picker).toHaveAccessibleName(/^Model: .+ · Thinking: .+, full-auto$/u);
   await picker.tap();
   await screen.getByRole("button", "Start session").tap();
@@ -82,14 +86,15 @@ test("New Session starts a session on Off each time and carries Plan-first or Fu
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
   await expect(picker).toHaveAccessibleName(/^Model: .+ · Thinking: .+, full-auto$/u);
 
+  // A second visit opens on the default again, not on the last session's mode.
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
-  await screen.getByPlaceholder("What should this session work on?").fill("Back on Off");
+  await screen.getByPlaceholder("What should this session work on?").fill("Back to the default");
   await picker.tap();
-  await expect(screen.getByRole("radiogroup", { name: "Autonomy" }).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+  await expect(autonomy().getByRole("radio", { name: "Plan-first" })).toHaveAttribute("aria-checked", "true");
 });
 
-test("Autonomous mode reaches a session on a worker, and stays with it", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Full-auto reaches a session on a worker, and stays with it", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
   const worker = await hui.addWorker("autonomy-box");
   const { session } = await hui.api<{ session: { id: string } }>("POST", "/__hui/sessions", { cwd: worker.home, title: "Worker autonomy", worker: worker.id });
   await hui.open(`/sessions/${session.id}`);
@@ -120,6 +125,7 @@ test("a session a Chief of Staff starts runs Autonomous in the shared status sto
     const lead = (await find())!;
     const tools = await hui.api<{ prompt: string }>("GET", `/__hui/sessions/${lead.id}/tools`);
     expect(tools.prompt).toContain("## Autonomous mode");
+    expect(tools.prompt).toContain("Autonomous mode is on for this session, in `plan-first`");
     expect(tools.prompt).toContain("## PR lead");
     expect(tools.prompt).toContain("A chief reads text and cannot see a widget");
     expect(tools.prompt).toContain("`mermaid` diagram or a table stays readable to them");

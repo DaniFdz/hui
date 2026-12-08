@@ -180,11 +180,11 @@ export class LaunchController {
     this.#set({ model });
   }
 
-  /** Settings' Autonomous default changed or, the first time, arrived: New Session adopts it without a reload. */
+  /** Settings' Autonomous default: New Session opens on it, so a visit to the form never starts where the last one left
+   * off, and a change to the setting reaches the form without a reload. */
   selectDefaultAutonomousMode(mode: AutonomousMode): void {
-    if (this.defaultAutonomousMode === mode) return;
     this.defaultAutonomousMode = mode;
-    this.#set({ autonomousMode: mode });
+    if (this.autonomousMode !== mode) this.#set({ autonomousMode: mode });
   }
 
   loadWorkers(): void {
