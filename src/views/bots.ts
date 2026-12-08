@@ -214,8 +214,9 @@ function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
 }
 
 /** What a bot started, outside its row so the row's hover and focus styles cannot reach it: its own chat first, then
- * the sessions it started, each with the time it last moved. One session is listed once. A plain click closes the
- * navigation drawer first, then the shell's delegated listener opens the link, as every in-app row does on a phone. */
+ * the sessions it started, each with its status in words and the time it last moved. One session is listed once. A
+ * plain click closes the navigation drawer first, then the shell's delegated listener opens the link, as every
+ * in-app row does on a phone. */
 function botStartedSessions(bot: BotView, queue: WorkQueue, now: number, drawer: RosterDrawer) {
   const at = botActivityAt(bot);
   const seen = new Set<string>([bot.sessionId]);
@@ -225,11 +226,13 @@ function botStartedSessions(bot: BotView, queue: WorkQueue, now: number, drawer:
       <span class="bot-row-child__title">Chat with ${bot.name}</span>
       <time class="bot-row-child__time" datetime=${at ? new Date(at).toISOString() : nothing}>${compactRelativeTime(at, now)}</time>
     </a></li>
-    ${queue.rows.flatMap(({ session }) => {
+    ${queue.rows.flatMap((row) => {
+      const { session } = row;
       if (seen.has(session.id)) return [];
       seen.add(session.id);
       return [html`<li><a class="bot-row-child" href=${navigationPath({ kind: "session", id: session.id })} @click=${(event: MouseEvent) => drawer.navigate(event)}>
         <span class="bot-row-child__title">${session.title}</span>
+        ${statusWord(workDotTone(row), sessionStatusLabel(session))}
         <time class="bot-row-child__time" datetime=${session.updatedAt}>${compactRelativeTime(Date.parse(session.updatedAt), now)}</time>
       </a></li>`];
     })}
@@ -649,6 +652,13 @@ function workDotTone(row: WorkRow): string {
   return sessionGlyph(row.session).attention?.tone ?? (row.lane === "working" ? "busy" : "rest");
 }
 
+/** A session row's status in words, in both bot lists: what it is doing, for a reader who is not reading the lane or
+ * the dot's colour. Its tone is the row's own `workDotTone`, the mapping the panel's dot paints, so the word and the
+ * dot never disagree. */
+function statusWord(tone: string, label: string) {
+  return html`<span class="bot-status-word" data-tone=${tone}>${label}</span>`;
+}
+
 /** A session the bot started: its status, its title and the time it last moved. A plain click opens it in the app, as a
  * session row's does; a key, Ctrl, ⌘, Shift or middle click keeps the link's own behaviour. */
 function renderWorkRow(props: BotPanelProps, row: WorkRow, now: number) {
@@ -662,7 +672,7 @@ function renderWorkRow(props: BotPanelProps, row: WorkRow, now: number) {
       }}>
       <span class="bot-work__dot" aria-hidden="true"></span>
       <span class="bot-work__title">${session.title}</span>
-      <span class="sr-only">${sessionStatusLabel(session)}</span>
+      ${statusWord(workDotTone(row), sessionStatusLabel(session))}
       <time class="bot-work__time" datetime=${session.updatedAt}>${compactRelativeTime(Date.parse(session.updatedAt), now)}</time>
     </a>
   </li>`;
