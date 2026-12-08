@@ -3,7 +3,10 @@ import { test } from "vitest";
 import {
   continueBlockOnShiftEnter,
   continueListOnEnter,
+  continueTableOnEnter,
   exitBlockOnShiftEnter,
+  fenceEnterAt,
+  fenceLineNumbers,
   indentMarkdownLines,
   isHttpUrl,
   isInsideOpenCodeFence,
@@ -104,13 +107,73 @@ test("Enter continues a list, numbers it, and ends it on an empty item", () => {
   assert.equal(continueListOnEnter("a * b", 5), undefined);
 });
 
-test("Shift+Enter inside a list or a quote keeps the line in it", () => {
+test("Enter inside a fence closes it below the caret, adds lines in it, and leaves it from its empty last line", () => {
+  // Typing a fence and pressing Enter closes it at once: the code goes between the two runs.
+  assert.deepEqual(fenceEnterAt("```", 3), {
+    kind: "open",
+    edit: { text: "```\n\n```\n", start: 4, end: 4 },
+  });
+  // The draft's own line break after the opening line is reused, never doubled.
+  assert.deepEqual(fenceEnterAt("```\n", 3), { kind: "open", edit: { text: "```\n\n```\n", start: 4, end: 4 } });
+  // A quoted fence closes with its container prefix, and its empty last line leaves the quote too.
+  assert.deepEqual(fenceEnterAt("> ```js", 7), { kind: "open", edit: { text: "> ```js\n\n> ```\n", start: 8, end: 8 } });
+
+  // A body line breaks the line above the closing fence, never sending half-written code.
+  assert.deepEqual(fenceEnterAt("```\ncode", 8), { kind: "line" });
+
+  // The empty last line leaves the block for a paragraph below it, dropping that line and opening one under the closer.
+  assert.deepEqual(fenceEnterAt("```\ncode\n\n```\n", 9), {
+    kind: "exit",
+    edit: { text: "```\ncode\n```\n\n", start: 13, end: 13 },
+  });
+  // An open fence gets its closing run on that line.
+  assert.deepEqual(fenceEnterAt("```\ncode\n", 9), {
+    kind: "exit",
+    edit: { text: "```\ncode\n```\n", start: 13, end: 13 },
+  });
+  // A quoted fence closes in its container and leaves a paragraph outside the quote.
+  assert.deepEqual(fenceEnterAt("> ```js\n> ", 10), {
+    kind: "exit",
+    edit: { text: "> ```js\n> ```\n", start: 14, end: 14 },
+  });
+
+  // The closing fence line itself is outside the block, where Enter sends.
+  assert.equal(fenceEnterAt("```\ncode\n```", 12), undefined);
+  assert.equal(fenceEnterAt("plain prose", 5), undefined);
+});
+
+test("Enter keeps a table's rows going and ends it on a row holding no text", () => {
+  assert.deepEqual(continueTableOnEnter("| a | b |", 9), {
+    text: "| a | b |\n|  |  |", start: 12, end: 12,
+  });
+  // The caret may sit in any cell: the row goes under the line and the caret moves into it.
+  assert.deepEqual(continueTableOnEnter("| a | b |", 3), {
+    text: "| a | b |\n|  |  |", start: 12, end: 12,
+  });
+  assert.deepEqual(continueTableOnEnter("| --- | --- |", 13), {
+    text: "| --- | --- |\n|  |  |", start: 16, end: 16,
+  });
+  // A row holding no text leaves the table with the blank line that ends it.
+  assert.deepEqual(continueTableOnEnter("| a | b |\n|  |  |", 17), { text: "| a | b |\n\n", start: 11, end: 11 });
+  assert.equal(continueTableOnEnter("plain prose", 5), undefined);
+  assert.equal(continueTableOnEnter("- one | two", 7), undefined);
+});
+
+test("fenceLineNumbers covers a block's code and fence lines", () => {
+  assert.deepEqual(fenceLineNumbers("```ts\nconst a = 1;\n```\nafter"), { code: [2], fences: [1, 3] });
+  assert.deepEqual(fenceLineNumbers("> ```js\n> f()\n> g()"), { code: [2, 3], fences: [1] });
+  assert.deepEqual(fenceLineNumbers("plain"), { code: [], fences: [] });
+});
+
+test("Shift+Enter continues a list exactly as Enter does, and adds a line inside a quote", () => {
   assert.deepEqual(continueBlockOnShiftEnter("- item", 6), {
-    text: "- item\n  ", start: 9, end: 9,
+    text: "- item\n- ", start: 9, end: 9,
   });
   assert.deepEqual(continueBlockOnShiftEnter("1. item", 7), {
-    text: "1. item\n   ", start: 11, end: 11,
+    text: "1. item\n2. ", start: 11, end: 11,
   });
+  // A second Shift+Enter on the empty item leaves the list with the blank line that ends it.
+  assert.deepEqual(continueBlockOnShiftEnter("- item\n- ", 9), { text: "- item\n\n", start: 8, end: 8 });
   assert.deepEqual(continueBlockOnShiftEnter("> hello", 7), {
     text: "> hello\n> ", start: 10, end: 10,
   });

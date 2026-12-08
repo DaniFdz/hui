@@ -37,10 +37,11 @@ import type { ComposerCarry, ComposerControl, ComposerEditor, ComposerEditorOpti
 import {
   continueBlockOnShiftEnter,
   continueListOnEnter,
+  continueTableOnEnter,
   exitBlockOnShiftEnter,
   indentMarkdownLines,
+  fenceEnterAt,
   isHttpUrl,
-  isInsideOpenCodeFence,
   wrapSelectionAsLink,
   type TextEdit,
 } from "./markdown-shortcuts.ts";
@@ -82,6 +83,17 @@ function previewDecorations(view: EditorView): DecorationSet {
     to: view.state.doc.lineAt(selection.to).number,
   });
   const ranges: Range<Decoration>[] = [];
+  for (const line of preview.codeLines) ranges.push(Decoration.line({ class: "cm-md-code-line" }).range(view.state.doc.line(line).from));
+  for (const line of preview.fenceLines) ranges.push(Decoration.line({ class: "cm-md-fence-line" }).range(view.state.doc.line(line).from));
+  for (const line of preview.quoteLines) ranges.push(Decoration.line({ class: "cm-md-quote-line" }).range(view.state.doc.line(line).from));
+  for (const line of preview.tableLines) ranges.push(Decoration.line({ class: "cm-md-table-line" }).range(view.state.doc.line(line).from));
+  // A list item draws its marker in the gutter and hangs its continuation lines under the text: the marker run stays
+  // in the source and is replaced here, never rewritten.
+  for (const item of preview.listItems) {
+    const attributes = { style: `--cm-md-list-marker: "${item.marker}"` };
+    ranges.push(Decoration.line({ class: "cm-md-list-line", attributes }).range(view.state.doc.line(item.line).from));
+    ranges.push(Decoration.replace({}).range(item.from, item.to));
+  }
   for (const range of preview.hidden) ranges.push(Decoration.replace({}).range(range.from, range.to));
   for (const range of preview.markers) ranges.push(Decoration.mark({ class: "cm-md-marker" }).range(range.from, range.to));
   for (const range of preview.styled) ranges.push(Decoration.mark({ class: `cm-md-${range.kind}` }).range(range.from, range.to));
@@ -439,11 +451,16 @@ class MarkdownComposerEditor implements ComposerEditor {
       }
     }
 
-    // Unfinished fenced code: Enter and Shift+Enter are content, never a send.
-    if (!submits && isInsideOpenCodeFence(source, activeOffset)) {
-      event.preventDefault();
-      this.#insertNewline();
-      return true;
+    // Fenced code is content, never a send: Enter closes an opening fence below the caret, adds a line in the body,
+    // and leaves the block from its empty last line.
+    if (!submits && collapsed) {
+      const fence = fenceEnterAt(source, activeOffset);
+      if (fence) {
+        event.preventDefault();
+        if (fence.kind === "exit" || (fence.kind === "open" && !event.shiftKey)) this.#applyEdit(fence.edit);
+        else this.#insertNewline();
+        return true;
+      }
     }
 
     if (event.shiftKey && !submits && collapsed) {
@@ -455,12 +472,20 @@ class MarkdownComposerEditor implements ComposerEditor {
       }
     }
 
-    // Enter on a list item continues the list; on an item holding no text it ends the list.
+    // Enter on a list item continues the list; on an item holding no text it ends the list. Shift+Enter reached the
+    // same helper above, so the two keys write Markdown identically.
     if (!event.shiftKey && !submits && collapsed) {
       const next = continueListOnEnter(source, activeOffset);
       if (next) {
         event.preventDefault();
         this.#applyEdit(next);
+        return true;
+      }
+      // A table's rows are typed the same way: a new row keeps the columns, an empty row ends the table.
+      const row = continueTableOnEnter(source, activeOffset);
+      if (row) {
+        event.preventDefault();
+        this.#applyEdit(row);
         return true;
       }
     }
