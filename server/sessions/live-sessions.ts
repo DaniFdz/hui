@@ -214,6 +214,9 @@ type Live = {
   questions: Map<string, RuntimeQuestion>;
   compaction?: RuntimeCompaction;
   lastPrompt?: { text: string; attachments?: readonly PromptAttachment[] };
+  /** When this gateway last handed the session a prompt, whoever sent it: what tells HUI's supervisor that the
+   * session was spoken to recently, and that it may not be HUI's turn yet. */
+  promptedAt?: number;
   runOrigin?: string;
   runFailed?: boolean;
   stopped?: boolean;
@@ -440,6 +443,12 @@ export class LiveSessions {
   status(id: string): SessionStatus {
     const live = this.#live.get(id);
     return live ? this.#reported(live) : "idle";
+  }
+
+  /** When this gateway last prompted the session, its first message or a follow-up: a session spoken to a moment ago is
+   * not one HUI's supervisor talks over. */
+  lastPromptAt(id: string): number | undefined {
+    return this.#live.get(id)?.promptedAt;
   }
 
   questions(id: string): readonly (RuntimeQuestion | HuiQuestion)[] {
@@ -755,6 +764,7 @@ export class LiveSessions {
     live.promptAdmission = admission;
     live.promptPending = true;
     live.lastPrompt = { text, ...(attachments?.length ? { attachments } : {}) };
+    live.promptedAt = Date.now();
     if (!text.startsWith(SUBAGENT_COMPLETION_MARKER)) live.runOrigin = recoveryPrompt;
     live.stopped = undefined;
     if (live.record.runFailedAt !== undefined) {
@@ -1882,8 +1892,8 @@ export class LiveSessions {
   }
 
   /** An active goal whose turn ended cleanly gets the next one from the queue. A stop, a failed run, an open
-   * question or input already waiting ends the pursuit here: the operator's next message picks it up. An Autonomous
-   * session's chief takes its next step instead. */
+   * question or input already waiting ends the pursuit here: the operator's next message picks it up. HUI's supervisor
+   * (not this queue) drives an Autonomous session that stops, so one is left alone here. */
   async #queueGoalContinuation(live: Live): Promise<void> {
     if (live.runFailed || live.stopped || live.questions.size || live.followUps.length || live.record.worker || live.autonomous) return;
     const text = await this.#goalContinuation(live.record.id).catch(() => undefined);

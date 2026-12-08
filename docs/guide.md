@@ -1031,14 +1031,15 @@ access, an explicit owner-only approval or a material preference evidence cannot
 
 A status answer uses the `status` skill: one table row per session
 (`[title](/sessions/<id>?open=app)`, PR link, status and blockers), then one
-question only if it waits on you. HUI's heartbeat changes use the same shape.
+question only if it waits on you. A session HUI's supervisor continued uses the same shape.
 
-Each session the chief creates is **watched** by default. HUI runs the
-**heartbeat** itself, every 15 minutes, without a turn in a bot's chat. It reports
-a watched session that is idle, waiting, errored or done to the chief; it never
-prompts the watched session. The chief reads the last reply and decides: send
-one specific followup with `sessions_send`, or remove the watch if nothing is
-left. A generic continue is never sent.
+Each session the chief creates is **watched** by default, which is what lets the
+chief read it with `sessions_history` and continue it with `sessions_send`. HUI
+continues the session itself while it is **Autonomous**: a run it lost is resumed
+mechanically, a technical question is answered by HUI, and a stop that is really
+the operator's becomes one card on **/dashboard**. Nothing is written into the
+chief's chat, so a stop never costs a bot turn; the chief's watch is how it reads
+the session when you ask about it. A generic continue is never sent.
 
 After a task that failed, drifted, or needed a step the pack did not know, the chief adds one evidence-backed entry to its own **`lessons`** skill. It never edits the pack's skills: an edited pack file stops taking pack updates. The `lessons` skill is the bot's, and `hui doctor` reports it.
 

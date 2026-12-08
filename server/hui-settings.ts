@@ -15,10 +15,10 @@ import { join } from "node:path";
 import { CONFIG_DIR } from "./paths.ts";
 import { isToolIconName } from "./tool-icons.ts";
 import { THINKING_LEVELS } from "./sessions/thinking.ts";
-import type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings } from "./api/settings.ts";
+import type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings, SessionDefaults } from "./api/settings.ts";
 import { normalizeOriginPatterns } from "./browser/origins.ts";
 import { voiceLanguage } from "./bots/voice-languages.ts";
-export type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings } from "./api/settings.ts";
+export type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings, SessionDefaults } from "./api/settings.ts";
 
 const GPT_LIVE_VOICES = ["cove", "arbor", "breeze", "ember", "juniper", "maple", "sol", "spruce", "vale"] as const;
 
@@ -63,6 +63,8 @@ export const DEFAULT_NTFY_SETTINGS: NtfySettings = { server: DEFAULT_NTFY_SERVER
 export const DEFAULT_PUSH_SETTINGS: PushSettings = { enabled: false, subject: "" };
 /** Dictation runs on whichever provider can answer, with `whisper-1`, in whatever language the provider detects. */
 export const DEFAULT_DICTATION_SETTINGS: DictationSettings = { provider: "auto", model: "", language: "", command: "" };
+/** HUI drives Autonomous sessions by itself until the operator asks for its own rules alone. */
+export const DEFAULT_SESSION_SETTINGS: SessionDefaults = { supervisorMode: "auto" };
 const VSCODE_PROVIDERS: readonly VscodeProviderPreference[] = ["auto", "configured", "desktop", "managed", "path"];
 /** PI's provider-id form, as `pi/providers.ts` and its neighbours write it: what a dictation provider may name. */
 const DICTATION_PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,100}$/u;
@@ -82,6 +84,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // The screen tool photographs the operator's own desktop, so it waits for one deliberate switch.
   screen: { enabled: false },
   questions: { timeoutMinutes: 0 },
+  sessions: DEFAULT_SESSION_SETTINGS,
   vscode: DEFAULT_VSCODE_SETTINGS,
   power: { keepAwake: true },
   notifications: { tool: false, runFinished: false, runFailed: true, needsInput: true, ntfy: DEFAULT_NTFY_SETTINGS, push: DEFAULT_PUSH_SETTINGS },
@@ -106,6 +109,7 @@ export function normalizeSettings(raw: unknown): Settings {
     codemode: { enabled: !isRecord(source["codemode"]) || source["codemode"]["enabled"] !== false },
     screen: { enabled: isRecord(source["screen"]) && source["screen"]["enabled"] === true },
     questions: { timeoutMinutes: QUESTION_TIMEOUTS.find((minutes) => isRecord(source["questions"]) && source["questions"]["timeoutMinutes"] === minutes) ?? 0 },
+    sessions: normalizeSessionDefaults(source["sessions"]),
     vscode: normalizeVscodeSettings(source["vscode"]),
     power: normalizePower(source["power"]),
     notifications: normalizeNotifications(source["notifications"]),
@@ -136,6 +140,12 @@ export function normalizeDictation(value: unknown): DictationSettings {
     language: voiceLanguage(source["language"]) ?? "",
     command: command.includes("\u0000") ? "" : command,
   };
+}
+
+/** A supervisor mode HUI does not know reads as `auto`: the gateway drives Autonomous sessions unless told otherwise. */
+export function normalizeSessionDefaults(value: unknown): SessionDefaults {
+  const source = isRecord(value) ? value : {};
+  return { supervisorMode: source["supervisorMode"] === "rules-only" ? "rules-only" : "auto" };
 }
 
 export function normalizeBrowserSettings(value: unknown): BrowserSettings {

@@ -53,6 +53,18 @@ export const DictationSettings = Type.Object({
 }, { $id: "DictationSettings" });
 export type DictationSettings = Static<typeof DictationSettings>;
 
+/** How HUI drives Autonomous sessions: by itself with the `supervisor` route or the utility model, or by its own rules
+ * alone with no model call at all. */
+export const SupervisorMode = Type.Union([Type.Literal("auto"), Type.Literal("rules-only")], { $id: "SupervisorMode" });
+export type SupervisorMode = Static<typeof SupervisorMode>;
+
+/** HUI's own defaults for the sessions it runs, which never reach PI. */
+export const SessionDefaults = Type.Object({
+  /** `auto` drives an Autonomous session that stopped; `rules-only` only resumes and escalates, never asks a model. */
+  supervisorMode: SupervisorMode,
+}, { $id: "SessionDefaults" });
+export type SessionDefaults = Static<typeof SessionDefaults>;
+
 /** HUI's default reasoning is one of PI's levels: Ultra is the orchestrating session's own choice. */
 const SavedReasoningLevel = Type.Exclude(ThinkingLevel, Type.Literal("ultra"));
 
@@ -69,6 +81,8 @@ export const Settings = Type.Object({
   name: Type.String(),
   branchPrefix: Type.String(),
   browser: BrowserSettings, codemode: Type.Object({ enabled: Type.Boolean() }), questions: Type.Object({ timeoutMinutes: Type.Number() }),
+  /** What HUI does by itself in the sessions it runs; see `SessionDefaults`. */
+  sessions: SessionDefaults,
   /** The agent's `screen` tool: off until the operator turns it on, beside the managed browser. */
   screen: Type.Object({ enabled: Type.Boolean() }),
   vscode: VscodeSettings, power: Type.Object({ keepAwake: Type.Boolean() }),

@@ -5386,6 +5386,21 @@
         "lastSupervisorNote": {
           "type": "string"
         },
+        "totalContinuations": {
+          "type": "number"
+        },
+        "noProgressStreak": {
+          "type": "number"
+        },
+        "lastFingerprint": {
+          "type": "string"
+        },
+        "lastArtifactHash": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": "string"
         }
@@ -7606,20 +7621,6 @@
         },
         "openAsks": {
           "type": "number"
-        }
-      }
-    },
-    "HeartbeatRun": {
-      "type": "object",
-      "required": [
-        "notified"
-      ],
-      "properties": {
-        "notified": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         }
       }
     },
@@ -10912,6 +10913,17 @@
         }
       }
     },
+    "SessionDefaults": {
+      "type": "object",
+      "required": [
+        "supervisorMode"
+      ],
+      "properties": {
+        "supervisorMode": {
+          "$ref": "#/$defs/SupervisorMode"
+        }
+      }
+    },
     "SessionError": {
       "type": "object",
       "required": [
@@ -12826,6 +12838,7 @@
         "browser",
         "codemode",
         "questions",
+        "sessions",
         "screen",
         "vscode",
         "power",
@@ -12899,6 +12912,9 @@
               "type": "number"
             }
           }
+        },
+        "sessions": {
+          "$ref": "#/$defs/SessionDefaults"
         },
         "screen": {
           "type": "object",
@@ -13342,6 +13358,56 @@
           ]
         }
       }
+    },
+    "SupervisorAction": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "pause"
+        },
+        {
+          "type": "string",
+          "const": "resume"
+        },
+        {
+          "type": "string",
+          "const": "continue-now"
+        }
+      ]
+    },
+    "SupervisorControl": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/SupervisorAction"
+        }
+      }
+    },
+    "SupervisorControlResponse": {
+      "type": "object",
+      "required": [
+        "row"
+      ],
+      "properties": {
+        "row": {
+          "$ref": "#/$defs/CoordinationSessionRow"
+        }
+      }
+    },
+    "SupervisorMode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "type": "string",
+          "const": "rules-only"
+        }
+      ]
     },
     "TaskSuggestion": {
       "type": "object",
@@ -16761,9 +16827,11 @@
       "NtfyLink",
       "NtfySettings",
       "PushSettings",
+      "SessionDefaults",
       "Settings",
       "SettingsError",
       "SettingsRequest",
+      "SupervisorMode",
       "VscodeProviderPreference",
       "VscodeSettings"
     ],
@@ -17226,9 +17294,6 @@
     "staff": [
       "StaffChiefInput"
     ],
-    "heartbeat": [
-      "HeartbeatRun"
-    ],
     "extensions": [
       "ExtensionEnginesInfo",
       "ExtensionPage",
@@ -17290,7 +17355,10 @@
       "CoordinationSnapshot",
       "DurableAsk",
       "GroupCoordinationSummary",
-      "RequirementRevision"
+      "RequirementRevision",
+      "SupervisorAction",
+      "SupervisorControl",
+      "SupervisorControlResponse"
     ]
   },
   "x-hui-routes": [
@@ -17860,6 +17928,16 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/__hui/coordination/sessions/:id/supervisor",
+      "request": {
+        "$ref": "#/$defs/SupervisorControl"
+      },
+      "response": {
+        "$ref": "#/$defs/SupervisorControlResponse"
+      }
+    },
+    {
       "method": "GET",
       "path": "/__hui/datadog",
       "response": {
@@ -18002,13 +18080,6 @@
       "path": "/__hui/health",
       "response": {
         "$ref": "#/$defs/GatewayHealth"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/heartbeat",
-      "response": {
-        "$ref": "#/$defs/HeartbeatRun"
       }
     },
     {

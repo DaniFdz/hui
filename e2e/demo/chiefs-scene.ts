@@ -270,8 +270,8 @@ export const chiefsScripts: Script[] = [
       { wait: 800, calls: [{ name: "write", input: { path: "test/invites-api.test.js", content: INVITES_API_TEST } }] },
       { wait: 800, calls: [{ name: "bash", input: { command: "node --test", timeout: 60 } }] },
       { wait: 600, calls: [{ name: "set_stage", input: { stage: "testing" } }] },
-      // A session a chief started reports to its chief the moment it stops, and the clip reads the chief's chat just
-      // after its reply: this session keeps working until that beat is over, then gives the report the clip waits for.
+      // HUI's supervisor judges a session a chief started the moment it stops, and the clip reads the chief's chat just
+      // after its reply: this session keeps working until that beat is over, then gives the reply the clip waits for.
       { wait: 20_000, say: (results) => suitePassed(results)
         ? "The invite link is in `src/invites.js`, covered by `test/invites-api.test.js`. `node --test` passed, so this is ready for review."
         : `The suite did not pass, so this is not ready: ${(results.find((result) => /\bpass \d/u.test(result)) ?? results[0] ?? "").slice(-200)}` },
@@ -281,8 +281,8 @@ export const chiefsScripts: Script[] = [
     when: "Build the invite page",
     turns: [
       { wait: 800, calls: [{ name: "set_stage", input: { stage: "implementation" } }] },
-      // The page is a longer job than the clip: its session is still working when the clip ends, so it never goes idle
-      // and reports a heartbeat into the chief's chat while the clip reads it.
+      // The page is a longer job than the clip: its session is still working when the clip ends, so its stop never
+      // reaches the chief's chat while the clip reads it.
       { wait: 180_000, say: "The invite page is next: the code, its link and a copy button on one screen, built in `src/invite-page.js` with the group's short copy." },
     ],
   },

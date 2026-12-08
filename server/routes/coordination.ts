@@ -5,9 +5,14 @@
  * leaves the card answered-but-open with the reason on it rather than losing the decision. Delivery is dual-mode: a
  * session still holding the pending question settles it in-process, and anything else (a gateway that restarted, a plan
  * nobody is blocked on, an escalated ask) receives one prompt naming the ask.
+ *
+ * `POST /__hui/coordination/sessions/:id/supervisor` is the operator's hand on HUI's supervisor for one session:
+ * pause it, resume it, or continue it now.
  */
-import { CoordinationError } from "../api/coordination.ts";
-import { AskAnswerResponse, AskListResponse, CoordinationSnapshot, type AskAnswerRequest, type DurableAsk } from "../api/coordination.ts";
+import {
+  AskAnswerResponse, AskListResponse, CoordinationError, CoordinationSnapshot, type AskAnswerRequest, type DurableAsk,
+  type CoordinationSessionRow, type SupervisorAction, SupervisorControlResponse,
+} from "../api/coordination.ts";
 export { routeSchemas } from "../api/coordination.ts";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import { coordinationCounts, orderAsks, projectCoordination, type CoordinationSessionFacts, type PendingQuestion } from "../coordination/projection.ts";
@@ -16,6 +21,8 @@ import { CoordinationConflictError, CoordinationNotFoundError, type Coordination
 const COORDINATION = /^\/__hui\/coordination$/u;
 const ASKS = /^\/__hui\/asks$/u;
 const ONE_ASK = /^\/__hui\/asks\/([^/]+?)(?:\/([^/]+))?$/u;
+const SUPERVISOR = /^\/__hui\/coordination\/sessions\/([^/]+?)\/supervisor$/u;
+const ACTIONS = new Set<string>(["pause", "resume", "continue-now"]);
 
 /** The prompt a session receives when it no longer holds the question: the ask, then the answer. */
 export function answerPrompt(ask: DurableAsk, answer: string): string {
@@ -81,6 +88,8 @@ export type CoordinationRouteDeps = {
   answerQuestion: (sessionId: string, questionId: string, body: Record<string, unknown>) => Promise<void>;
   /** Hand the answer to a session that no longer holds the question. */
   prompt: (sessionId: string, prompt: string) => Promise<unknown>;
+  /** The operator's hand on HUI's supervisor for one session: pause, resume, or continue it now. */
+  supervisor: (sessionId: string, action: SupervisorAction) => Promise<CoordinationSessionRow>;
   now?: () => Date;
 };
 
@@ -135,6 +144,21 @@ export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
     return store.markDelivered(ask.id);
   }
 
+  async function control(sessionId: string, body: unknown): Promise<JsonResult> {
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return reply(CoordinationError, { error: "An action is required: pause, resume or continue-now." }, 400);
+    }
+    const action = (body as Record<string, unknown>)["action"];
+    if (typeof action !== "string" || !ACTIONS.has(action)) {
+      return reply(CoordinationError, { error: "An action is required: pause, resume or continue-now." }, 400);
+    }
+    try {
+      return reply(SupervisorControlResponse, { row: await deps.supervisor(sessionId, action as SupervisorAction) });
+    } catch (error) {
+      return failure(error, "The supervisor could not change this session.");
+    }
+  }
+
   async function handle(request: RouteRequest): Promise<JsonResult | undefined> {
     const { path } = request;
     if (COORDINATION.test(path)) {
@@ -145,6 +169,17 @@ export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
       if (request.method !== "GET") return reply(CoordinationError, { error: "method not allowed" }, 405);
       const projected = await snapshot();
       return reply(AskListResponse, { revision: projected.revision, asks: orderAsks(projected.asks), counts: coordinationCounts(projected.asks, projected.groups.flatMap((group) => group.sessions)) });
+    }
+    const supervised = SUPERVISOR.exec(path);
+    if (supervised) {
+      if (request.method !== "POST") return reply(CoordinationError, { error: "method not allowed" }, 405);
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return reply(CoordinationError, { error: "An action is required: pause, resume or continue-now." }, 400);
+      }
+      return control(decodeURIComponent(supervised[1] ?? ""), body);
     }
     const one = ONE_ASK.exec(path);
     if (!one) return undefined;

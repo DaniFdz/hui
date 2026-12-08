@@ -15,6 +15,7 @@
  */
 import type { TranscriptEntry } from "../runtimes/types.ts";
 import { interruptedRunOriginal } from "./interrupted-run.ts";
+import { SUPERVISOR_PROMPT_PREFIX } from "../runtimes/turn-origins.ts";
 import { CONTINUE_PROMPT, SUBAGENT_COMPLETION_MARKER } from "../agent-tools/subagent-completion.ts";
 export const CONTINUE_AFTER_ERROR_PROMPT = "Continue from where you left off.";
 
@@ -39,6 +40,8 @@ function clip(text: string, max: number): string {
 export function operatorText(text: string): string | undefined {
   const trimmed = text.trim();
   if (!trimmed || CONTROL_PROMPTS.has(trimmed) || trimmed.startsWith(SUBAGENT_COMPLETION_MARKER)) return undefined;
+  // HUI's supervisor continues a session in its own voice: its next step is not the operator's request.
+  if (trimmed.startsWith(SUPERVISOR_PROMPT_PREFIX)) return undefined;
   const original = interruptedRunOriginal(trimmed);
   if (original === undefined) return trimmed;
   return original && !CONTROL_PROMPTS.has(original) ? original : undefined;

@@ -18,7 +18,7 @@ export type CoordinationCounts = { "needsYou": number; "openPlans": number; "ope
 
 export type CoordinationError = { "error": string; };
 
-export type CoordinationSessionRow = { "sessionId": string; "title": string; "group": string; "state": CoordinationSessionState; "planSummary"?: string; "planDigest"?: string; "branch"?: string; "prLabel"?: string; "prUrl"?: string; "dependsOn": Array<string>; "files": Array<string>; "contractRev": number; "appliedRev": number; "supervisorAttempts": number; "supervisorBudget": number; "autoAnsweredCount": number; "lastSupervisorNote"?: string; "updatedAt": string; };
+export type CoordinationSessionRow = { "sessionId": string; "title": string; "group": string; "state": CoordinationSessionState; "planSummary"?: string; "planDigest"?: string; "branch"?: string; "prLabel"?: string; "prUrl"?: string; "dependsOn": Array<string>; "files": Array<string>; "contractRev": number; "appliedRev": number; "supervisorAttempts": number; "supervisorBudget": number; "autoAnsweredCount": number; "lastSupervisorNote"?: string; "totalContinuations"?: number; "noProgressStreak"?: number; "lastFingerprint"?: string; "lastArtifactHash"?: string; "paused"?: boolean; "updatedAt": string; };
 
 export type CoordinationSessionState = ("planning") | ("executing") | ("blocked") | ("ready") | ("merged");
 
@@ -29,3 +29,9 @@ export type DurableAsk = { "id": string; "sessionId": string; "sessionTitle": st
 export type GroupCoordinationSummary = { "group": string; "revision": number; "sessions": Array<CoordinationSessionRow>; "revisions": Array<RequirementRevision>; "openAsks": number; };
 
 export type RequirementRevision = { "seq": number; "statement": string; "by": ("operator") | ("chief"); "at": string; "affectedSessionIds": Array<string>; };
+
+export type SupervisorAction = ("pause") | ("resume") | ("continue-now");
+
+export type SupervisorControl = { "action": SupervisorAction; };
+
+export type SupervisorControlResponse = { "row": CoordinationSessionRow; };

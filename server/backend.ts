@@ -12,8 +12,8 @@ import { durableHost } from "./runtimes/durable-host.ts";
 import { stopAgentToolBridge } from "./agent-tools/bridge.ts";
 import { terminals } from "./terminals/terminals.ts";
 import { ensureConfigDir } from "./themes.ts";
-import { HEARTBEAT_INTERVAL_MS, removeLegacyHeartbeatRoutines } from "./heartbeat.ts";
 import { readRegistry, settleRegistryWrites, type SessionRecord } from "./sessions/sessions.ts";
+import { SUPERVISOR_SWEEP_MS } from "./coordination/supervisor-guards.ts";
 import { modelMetrics } from "./model-metrics.ts";
 import {
   automation,
@@ -22,23 +22,24 @@ import {
   bots,
   datadogOrgs,
   githubCli,
-  heartbeat,
   macPower,
   managedBrowser,
+  reportSupervisor,
   questionnaires,
   secretFiles,
   secretRequests,
   staff,
   subagents,
+  supervisor,
   triggers,
   vscode,
   watchers,
   extensions,
 } from "./services.ts";
 
-let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
-/** When the heartbeat last ran, so a tick that arrives far late can tell the Mac slept. */
-let lastHeartbeatAt = Date.now();
+let supervisorTimer: ReturnType<typeof setInterval> | undefined;
+/** When the supervisor last swept, so a tick that arrives far late can tell the Mac slept. */
+let lastSweepAt = Date.now();
 
 durableHost().storeFailed = async () => reattachAfterStoreFailure(await readRegistry());
 
@@ -149,40 +150,30 @@ export async function startBackend(options: BackendOptions = {}): Promise<void> 
   }));
   recoverInterruptedSessions(await readRegistry());
   void resumeSessionsWithFailedRuns(await readRegistry());
-  // The gateway heartbeat replaces the routines #482 put in bot chats: no bot turn, no context.
-  await removeLegacyHeartbeatRoutines(automation).then((removed) => {
-    if (!removed.length) return;
-    recordDiagnosticEvent({
-      area: "session", level: "info", action: "heartbeat_routines_removed",
-      summary: `Removed ${removed.length} heartbeat routine${removed.length === 1 ? "" : "s"} from bot chats`,
-    });
-  }, (error: unknown) => recordDiagnosticEvent({
-    area: "session", level: "warning", action: "heartbeat_cleanup_failed",
-    summary: "The old heartbeat routines could not be removed; HUI tries again at its next start",
-    detail: error instanceof Error ? error.message : String(error),
-  }));
-  const scanHeartbeat = () => {
-    // A tick far later than its interval means the Mac slept: runs that failed
-    // while it did get the same fresh chance a restart gives them.
+  // HUI's supervisor continues an Autonomous session that stopped: no bot turn, no new context. The routines #482 put
+  // in bot chats are gone instead of rewritten, and `hui doctor` reports and removes the ones an older build left.
+  const sweep = () => {
+    // A tick far later than its interval means the Mac slept: runs that failed while it did get the same fresh chance a
+    // restart gives them.
     const now = Date.now();
-    const slept = now - lastHeartbeatAt > HEARTBEAT_INTERVAL_MS * 2;
-    lastHeartbeatAt = now;
+    const slept = now - lastSweepAt > SUPERVISOR_SWEEP_MS * 2;
+    lastSweepAt = now;
     if (slept) void readRegistry().then(resumeSessionsWithFailedRuns).catch(() => undefined);
-    void heartbeat.scan().then((outcome) => {
-      if (!outcome.notified.length) return;
-      recordDiagnosticEvent({
-        area: "session", level: "info", action: "heartbeat_notified",
-        summary: `Reported ${outcome.notified.length} watched session${outcome.notified.length === 1 ? "" : "s"} to the chief`,
-      });
-    }, (error: unknown) => recordDiagnosticEvent({
-      area: "session", level: "warning", action: "heartbeat_failed",
-      summary: "The gateway heartbeat could not check watched sessions",
+    void supervisor.scan().then((outcome) => reportSupervisor(outcome), (error: unknown) => recordDiagnosticEvent({
+      area: "session", level: "warning", action: "supervisor_failed",
+      summary: "HUI's supervisor could not sweep the sessions it drives",
       detail: error instanceof Error ? error.message : String(error),
     }));
   };
-  scanHeartbeat();
-  heartbeatTimer = setInterval(scanHeartbeat, HEARTBEAT_INTERVAL_MS);
-  heartbeatTimer.unref();
+  // A started gateway opens every Autonomous session it may drive, so a run this machine lost mid-turn is recovered
+  // even when nobody has that chat in front of them.
+  void supervisor.boot().catch((error: unknown) => recordDiagnosticEvent({
+    area: "session", level: "warning", action: "supervisor_boot_failed",
+    summary: "HUI's supervisor could not pick up the autonomous sessions this gateway knows",
+    detail: error instanceof Error ? error.message : String(error),
+  }));
+  supervisorTimer = setInterval(sweep, SUPERVISOR_SWEEP_MS);
+  supervisorTimer.unref();
   // Auto-star the HUI repo when GitHub is connected.
   void githubCli.starHuiRepo().catch(() => {}); // best-effort, non-blocking
 }
@@ -243,8 +234,8 @@ export function recoverInterruptedSessions(
 /** Settles once the Durable store is released, so a backend started next in
  * this process (a development server restart) can open it. */
 export async function stopBackend(): Promise<void> {
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
-  heartbeatTimer = undefined;
+  if (supervisorTimer) clearInterval(supervisorTimer);
+  supervisorTimer = undefined;
   try {
     macPower?.dispose();
     managedBrowser.dispose();
