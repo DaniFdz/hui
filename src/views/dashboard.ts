@@ -150,6 +150,10 @@ export type DashboardProps = {
   onAnswer: (session: SessionView, question: NonNullable<SessionView["question"]>, answer: { value: string } | { confirmed: boolean }) => void;
   onResume: (session: SessionView) => void;
   onOpenSession: (id: string) => void;
+  /** Archives a finished or parked session from Ready & Parked (restorable anytime from Sessions → Archived). */
+  onArchiveSession?: (session: SessionView) => void;
+  /** Opens the Sessions page filtered to archived sessions so one can be recovered. */
+  onOpenArchived?: () => void;
 };
 
 type Metric = { value: string; detail: string; path?: string; percent?: number };
@@ -424,6 +428,13 @@ function answerActions(session: SessionView, props: DashboardProps) {
  * still there, while `error` and `disconnected` mean the runtime is gone, so that row opens the session to be retried. */
 function rowActions(lane: SessionLaneKey, session: SessionView, props: DashboardProps) {
   const open = sessionAnchor(session.id, "dashboard-action dashboard-action--link", "Open", props, `Open ${session.title}`);
+  if (lane === "ready" && props.onArchiveSession) {
+    const busy = props.busy.has(session.id);
+    return [
+      html`<button class="btn btn--sm dashboard-action" type="button" ?disabled=${busy} @click=${() => props.onArchiveSession?.(session)}>Archive</button>`,
+      open,
+    ];
+  }
   if (lane !== "needs-you") return [open];
   if (session.status === "waiting" && session.question) return answerActions(session, props);
   if (session.status !== "idle") return [open];
@@ -657,6 +668,13 @@ function workSection(props: DashboardProps) {
       : emptyState(props, summary)
     : nothing;
   const actionError = props.actionError ? html`<div class="callout danger dashboard-callout" role="alert" data-testid="dashboard-action-error">${props.actionError}<button class="btn btn--sm" type="button" @click=${props.onDismissActionError}>Dismiss</button></div>` : nothing;
+  const archivedCount = props.groups.flatMap((group) => group.sessions).filter((session) => session.archived && !session.subagent && !session.bot).length;
+  const archivedFooter = archivedCount && props.onOpenArchived
+    ? html`<p class="dashboard-archived" data-testid="dashboard-archived">
+        <span>${archivedCount} archived session${archivedCount === 1 ? "" : "s"} kept on disk.</span>
+        <button class="dashboard-action dashboard-action--link" type="button" @click=${props.onOpenArchived}>Recover in Sessions</button>
+      </p>`
+    : nothing;
   return html`<section class="settings-section dashboard-page__work" data-testid="dashboard-work">
     ${props.sessionsError ? html`<div class="callout danger dashboard-callout" role="alert">${props.sessionsError}</div>` : nothing}
     ${props.boardError ? html`<div class="callout warning dashboard-callout" role="alert" data-testid="dashboard-board-error">Could not read the status board: ${props.boardError}</div>` : nothing}
@@ -666,6 +684,7 @@ function workSection(props: DashboardProps) {
     ${actionError}
     ${empty}
     ${lanes.map((lane) => laneSection(lane, props, summary, rows))}
+    ${archivedFooter}
   </section>`;
 }
 

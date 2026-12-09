@@ -124,6 +124,8 @@ export type CoordinationSessionRow = Static<typeof CoordinationSessionRow>;
 export const RequirementRevision = Type.Object({
   seq: Type.Number(),
   statement: Type.String(),
+  /** Why the change was made, when its author gave a reason; the statement itself is kept verbatim. */
+  note: Type.Optional(Type.String()),
   by: Type.Union([Type.Literal("operator"), Type.Literal("chief")]),
   at: Type.String(),
   affectedSessionIds: Type.Array(Type.String()),

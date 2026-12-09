@@ -359,20 +359,26 @@ test("Autonomous mode makes the session the lead of its task, at the level it ch
   await session.setAutonomous(true);
   assert.deepEqual([session.currentAutonomous(), session.currentThinking()], [true, "high"]);
   await turns(session, ["hello autonomous"]);
-  assert.ok((await system()).includes(JSON.stringify(autonomousSection(true)).slice(1, -1)));
+  assert.ok((await system()).includes(JSON.stringify(autonomousSection("plan-first", true)).slice(1, -1)));
   // The operator's plan takes the form that explains the change: a before/after card for a screen, a diagram for a flow,
   // a table for numbers, and prose when no picture helps; a widget is never mandatory.
-  assert.match(autonomousSection(true), /before\/after card with `show_widget`, following the `visualize` skill/u);
-  assert.match(autonomousSection(true), /`mermaid` diagram/u);
-  assert.match(autonomousSection(true), /When none of those explains the change better than words, a short text plan is the right plan/u);
-  assert.match(autonomousSection(true), /neither the card nor the diagram can answer it/u);
+  assert.match(autonomousSection("plan-first", true), /before\/after card with `show_widget`, following the `visualize` skill/u);
+  assert.match(autonomousSection("plan-first", true), /`mermaid` diagram/u);
+  assert.match(autonomousSection("plan-first", true), /When none of those explains the change better than words, a short text plan is the right plan/u);
+  // The plan is the agent's own tool call: the session ends its turn on submit_plan and waits for the answer it raises.
+  assert.match(autonomousSection("plan-first", true), /call `submit_plan` with the title, the summary and the plan itself/u);
+  assert.match(autonomousSection("plan-first", true), /the answer arrives as a message, and that message is your approval/u);
+  // Full-auto records the same plan and carries on without stopping for it.
+  assert.match(autonomousSection("full-auto", true), /Plan, then go\./u);
+  assert.match(autonomousSection("full-auto", true), /does not wait for an answer/u);
+  assert.match(autonomousSection("plan-first", true), /Follow the bundled `chief-mode` skill in this session/u);
   // A chief reads text and cannot see a widget, so a session it supervises writes the plan in its reply.
-  assert.match(autonomousSection(true, true), /1\. Plan, then stop for approval\..*A chief reads text and cannot see a widget/u);
-  assert.match(autonomousSection(true, true), /`technical-writing` skill/u);
-  assert.match(autonomousSection(true, true), /`mermaid` diagram or a table stays readable to them/u);
-  assert.doesNotMatch(autonomousSection(true, true), /show_widget|visualize/u);
-  assert.match(JSON.stringify(autonomousSection(true)), /Never mark it ready for review, never merge it, never deploy/su);
-  assert.match(JSON.stringify(autonomousSection(true, true)), /Never mark it ready for review, never merge it, never deploy/su);
+  assert.match(autonomousSection("plan-first", true, true), /1\. Plan, then stop for approval\..*A chief reads text and cannot see a widget/u);
+  assert.match(autonomousSection("plan-first", true, true), /`technical-writing` skill/u);
+  assert.match(autonomousSection("plan-first", true, true), /`mermaid` diagram or a table stays readable to them/u);
+  assert.doesNotMatch(autonomousSection("plan-first", true, true), /show_widget|visualize/u);
+  assert.match(JSON.stringify(autonomousSection("plan-first", true)), /Never mark it ready for review, never merge it, never deploy/su);
+  assert.match(JSON.stringify(autonomousSection("plan-first", true, true)), /Never mark it ready for review, never merge it, never deploy/su);
 
   await session.setAutonomous(false);
   await turns(session, ["hello again"]);
@@ -382,7 +388,7 @@ test("Autonomous mode makes the session the lead of its task, at the level it ch
 test("the Autonomous plan takes the form that explains the change, and stays text for a chief", { timeout: 30_000 }, async (t) => {
   const f = await fixture(t);
   const prompt = new DurablePrompt(f.agentDir, async () => settings);
-  prompt.autonomousFor = () => true;
+  prompt.autonomousModeFor = () => "plan-first";
   const tools = ["read", "show_widget", "sessions_spawn"];
   const operator = await prompt.render(f.cwd, tools, 1 as ConversationId);
   assert.match(operator, /before\/after card with `show_widget`, following the `visualize` skill/u);

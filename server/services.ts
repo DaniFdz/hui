@@ -99,7 +99,11 @@ import { WatcherInputError, WatcherService } from "./agent-tools/watchers.ts";
 import { SecretFiles, SecretRequests } from "./agent-tools/secret-requests.ts";
 import { Questionnaires } from "./agent-tools/questionnaires.ts";
 import { CoordinationStore } from "./coordination/store.ts";
+import { coordinationBriefSection } from "./coordination/brief.ts";
 import { liveAsk } from "./coordination/projection.ts";
+import { CoordinationTools } from "./agent-tools/coordination.ts";
+import { Plans, type PlanSession } from "./agent-tools/plans.ts";
+import type { CoordinationSessionRow } from "./api/coordination.ts";
 import { createCoordinationRoutes } from "./routes/coordination.ts";
 import { createSupervisor, supervisorArtifactHash, type SupervisorOutcome } from "./coordination/supervisor.ts";
 import { createSupervisorJudge } from "./coordination/supervisor-judge.ts";
@@ -154,6 +158,7 @@ import { AttachmentInputError, readAttachments } from "./sessions/attachments.ts
 import {
   readRegistry,
   readSessionGroups,
+  resolveAutonomousMode,
   SessionNotFoundError,
   updateRegistry,
   type SessionGroupConfig,
@@ -707,6 +712,9 @@ export const coordinationRoutes = createCoordinationRoutes({
   prompt: (sessionId, prompt) => liveSessions.prompt(sessionId, prompt),
   // Called later, never while these services are built: the supervisor is the next service below.
   supervisor: (sessionId, action) => supervisor.control(sessionId, action),
+  // An approved plan changes what the session is before the message reaches it: the handoff makes it this group's
+  // Autonomous PR lead, and either approval moves its row on the board to executing.
+  onPlanAnswer: (sessionId, answer) => applyPlanAnswer(sessionId, answer),
 });
 /** HUI's supervisor: what continues an Autonomous session that stopped, with nobody watching. It reads the registry, the
  * runtime's status and its own store, and it may prompt or answer a technical question; it can never abort, kill, delete
@@ -741,6 +749,8 @@ export const supervisor = createSupervisor({
   },
   runJudge: createSupervisorJudge(),
   settings: readHuiSettings,
+  // Each group answers for its own sessions, one registry read per group per pass (`supervisor.ts` reads it once).
+  groupSupervisorMode: async (group) => (await readSessionGroups()).find((each) => each.label === group)?.supervisorMode,
   now: () => Date.now(),
 });
 /** The question cards each session was showing last: a card that is gone was answered there or dropped with its turn,
@@ -761,6 +771,112 @@ liveSessions.watchQuestionCards((sessionId, questions) => {
     detail: error instanceof Error ? error.message : String(error), sessionId,
   }));
 });
+
+/* ── plans and the coordination tools ── one session's plan becomes a dashboard card, and a group's chief reads and
+ * writes the same board the operator does. Both go through `coordination.json`, so nothing here lives in a session's
+ * process or a browser tab. */
+
+/** The session a plan or a revision belongs to, as the agent tools need it. */
+async function planSession(sessionId: string): Promise<PlanSession | undefined> {
+  const record = (await readRegistry()).find((each) => each.id === sessionId);
+  if (!record || record.subagent) return undefined;
+  return {
+    id: record.id,
+    title: record.title,
+    group: record.group,
+    autonomousMode: resolveAutonomousMode(record),
+    ...(record.updatedAt ? { updatedAt: record.updatedAt } : {}),
+  };
+}
+
+/** `submit_plan`: the plan a session states, and the card that approves it. */
+export const plans = new Plans({
+  store: coordinationStore,
+  session: planSession,
+  groupRevision: async (group) => (await coordinationStore.read()).groups[group]?.revision ?? 0,
+});
+
+/** Whether this conversation is a group chief's chat: only a chief answers another session's card or states a
+ * requirement the whole group must follow. */
+async function isChiefSession(sessionId: string): Promise<boolean> {
+  const record = (await readRegistry()).find((each) => each.id === sessionId);
+  return record?.bot ? bots.isChief(record.bot).catch(() => false) : false;
+}
+
+/** `read_coordination`, `answer_ask`, `record_revision` and `ack_revision`, on the board the dashboard shows. */
+export const coordinationTools = new CoordinationTools({
+  store: coordinationStore,
+  snapshot: () => coordinationRoutes.snapshot(),
+  answerAsk: (askId, request) => coordinationRoutes.answer(askId, request),
+  session: planSession,
+  isChief: isChiefSession,
+});
+
+/** A session's row on the shared status, as the gateway states it when its group has none yet. */
+function coordinationBaseRow(record: SessionRecord, state: CoordinationSessionRow["state"]): CoordinationSessionRow {
+  return {
+    sessionId: record.id,
+    title: record.title,
+    group: record.group,
+    state,
+    dependsOn: [],
+    files: [],
+    contractRev: 0,
+    appliedRev: 0,
+    supervisorAttempts: 0,
+    supervisorBudget: 0,
+    autoAnsweredCount: 0,
+    updatedAt: record.updatedAt,
+  };
+}
+
+/** Move one session's row on the board: what the supervisor and the dashboard read as it working. */
+async function setCoordinationState(record: SessionRecord, state: CoordinationSessionRow["state"]): Promise<void> {
+  await coordinationStore.patchSessionRow(record.group, coordinationBaseRow(record, state), { state, updatedAt: new Date().toISOString() });
+}
+
+/**
+ * An approved plan: the session's own record first, so the message it receives is true when it arrives.
+ *
+ * `approve-handoff` makes it the group's Autonomous PR lead (a Chief's session), `approve` starts the implementation in
+ * the session as it stands, and both move its row to `executing`. The registry write and the board write happen before
+ * the answer is delivered; a failure leaves the card open on the dashboard with the reason on it.
+ */
+async function applyPlanAnswer(sessionId: string, answer: "approve-handoff" | "approve"): Promise<void> {
+  const at = new Date().toISOString();
+  const records = await updateRegistry((all) => all.map((record) => {
+    if (record.id !== sessionId) return record;
+    const handoff = answer === "approve-handoff";
+    return {
+      ...record,
+      // A handed-off session runs plan-first from now on, as the group's PR lead; an approval that keeps it in this chat
+      // leaves its mode alone.
+      ...(handoff ? { lead: true as const, autonomous: true, autonomousMode: "plan-first" as const } : {}),
+      stage: "implementation" as const,
+      stageSource: "agent" as const,
+      updatedAt: at,
+    };
+  }));
+  const record = records.find((each) => each.id === sessionId);
+  if (!record) throw new Error("Conversation no longer exists.");
+  // A live runtime keeps its own copy of the mode; an idle one reads the record when it boots.
+  if (liveSessions.isLive(sessionId)) {
+    await liveSessions.setAutonomousMode(sessionId, resolveAutonomousMode(record)).catch(() => undefined);
+  }
+  await setCoordinationState(record, "executing");
+}
+
+/** The `## Coordination` section a chief's chat and an Autonomous session carry on every request, composed again each
+ * time so a compacted conversation still knows what its group is doing. */
+async function coordinationBriefFor(sessionId: string): Promise<string | undefined> {
+  const record = (await readRegistry()).find((each) => each.id === sessionId);
+  if (!record || record.subagent || !record.group) return undefined;
+  const chief = await isChiefSession(sessionId);
+  if (!chief && resolveAutonomousMode(record) === "off") return undefined;
+  return coordinationBriefSection(await coordinationRoutes.snapshot(), { group: record.group, sessionId, isChief: chief });
+}
+
+durableHost().setCoordinationBrief(coordinationBriefFor);
 
 async function notificationChat(sessionId: string): Promise<NotificationTarget | undefined> {
   const record = (await readRegistry()).find(({ id }) => id === sessionId);
@@ -882,8 +998,11 @@ async function createSessionFromAgent(callerSessionId: string, params: Record<st
     ...(defaults.baseRef ? { baseRef: defaults.baseRef } : {}),
     ...(lead.model ? { model: lead.model } : {}),
     ...(lead.thinking ? { thinking: lead.thinking } : {}),
-    // Autonomous from its first request, so the phase protocol and the mode reach the lead's first prompt.
+    // Autonomous from its first request, so the phase protocol and the mode reach the lead's first prompt. A group's
+    // own default picks the mode; its Off leaves the lead's plan-first, because the session it starts is this group's
+    // PR lead and a session that does not run Autonomous cannot lead.
     autonomous: true,
+    ...(defaults.autonomousMode && defaults.autonomousMode !== "off" ? { autonomousMode: defaults.autonomousMode } : {}),
   } as Record<string, unknown>);
   // The session is the PR lead, and the caller watches it for the heartbeat.
   await updateRegistry((records) => records.map((current) => {
@@ -1005,6 +1124,12 @@ registerAgentToolHandler(async (invocation) => {
   if (invocation.action === "worker_stats") {
     return workerStatsFromAgent(invocation.callerSessionId);
   }
+  // A session's plan, and the four tools a chief or an executing session reads its group's board with.
+  if (invocation.action === "submit_plan") return plans.submit(invocation.callerSessionId, invocation.params);
+  if (invocation.action === "read_coordination") return coordinationTools.read(invocation.callerSessionId);
+  if (invocation.action === "answer_ask") return coordinationTools.answer(invocation.callerSessionId, invocation.params);
+  if (invocation.action === "record_revision") return coordinationTools.recordRevision(invocation.callerSessionId, invocation.params);
+  if (invocation.action === "ack_revision") return coordinationTools.ackRevision(invocation.callerSessionId, invocation.params);
   if (invocation.action === "set_stage") {
     return setAgentStage(invocation.callerSessionId, invocation.params);
   }
@@ -1295,6 +1420,12 @@ export const sessionActionRoutes = createSessionActionRoutes({
   subagents,
   secretRequests,
   questionnaires,
+  // Switching the mode on puts the session on the shared status as executing, and off leaves it planning: the board and
+  // the supervisor read the same row.
+  onAutonomousChange: async (record, mode) => {
+    const current = (await readRegistry()).find((each) => each.id === record.id) ?? record;
+    await setCoordinationState(current, mode === "off" ? "planning" : "executing");
+  },
   refreshProgress: (record) => sessionProgress.refresh(record.id, async () => {
     if (!liveSessions.ensure(record)) throw new Error(`unknown session: ${record.id}`);
     await liveSessions.booted(record.id);

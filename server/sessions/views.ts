@@ -10,7 +10,7 @@ import { pullRequestsFromTranscript, type PullRequestStatuses } from "../integra
 import { runtimeMemoryByPid } from "../runtimes/resources.ts";
 import type { RuntimeQuestion, TranscriptEntry } from "../runtimes/types.ts";
 import { botTurnOrigin } from "../runtimes/turn-origins.ts";
-import { groupSessions, readSessionRegistry, sessionRegistryWrites, updateRegistry, type SessionRecord, type SubagentRecord } from "./sessions.ts";
+import { groupSessions, readSessionRegistry, resolveAutonomousMode, sessionRegistryWrites, updateRegistry, type SessionRecord, type SubagentRecord } from "./sessions.ts";
 import type { WatcherService } from "../agent-tools/watchers.ts";
 import { workers } from "../workers.ts";
 import type { SessionJiraIssue, SessionStatus, SessionSubagent, SessionView, WorktreeProgress } from "../api/sessions.ts";
@@ -164,6 +164,14 @@ export function runFailureMessage(transcript: readonly TranscriptEntry[], logged
   return message === undefined ? undefined : boundedText(message, MAX_FAILURE);
 }
 
+/** The mode an Autonomous session runs in, as the view carries it: a bot's chat, a subagent and a session that is not
+ * Autonomous have none, and neither does one the registry holds only as a boolean-true legacy record's opposite. */
+function autonomousView(record: SessionRecord): Pick<SessionView, "autonomousMode"> {
+  if (record.bot || record.subagent) return {};
+  const mode = resolveAutonomousMode(record);
+  return mode === "off" ? {} : { autonomousMode: mode };
+}
+
 export function createSessionViews(deps: SessionViewDeps) {
   function toView(
     record: SessionRecord,
@@ -220,6 +228,7 @@ export function createSessionViews(deps: SessionViewDeps) {
       // itself, so the bot field itself, not the roster, decides.
       ...(createdBy && !bot ? { createdBy } : {}),
       ...effectiveSessionStage(record, pullRequests),
+      ...autonomousView(record),
       ...(record.goal ? { goal: record.goal } : {}),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
@@ -261,6 +270,8 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(group.workspaceMode ? { workspaceMode: group.workspaceMode } : {}),
       ...(group.baseRef ? { baseRef: group.baseRef } : {}),
       ...(group.worker ? { worker: group.worker } : {}),
+      ...(group.autonomousMode ? { autonomousMode: group.autonomousMode } : {}),
+      ...(group.supervisorMode ? { supervisorMode: group.supervisorMode } : {}),
       sessions: group.sessions.map((record) => {
         const entry = pending.get(record.id);
         return entry ? pendingView(entry) : toView(record, liveSessions.status(record.id), runtimeViews.get(record.id));

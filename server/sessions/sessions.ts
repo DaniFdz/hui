@@ -12,9 +12,10 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
 import { CONFIG_DIR } from "../paths.ts";
+import { isAutonomousMode, isGroupSupervisorMode } from "../api/sessions.ts";
 import type {
-  ProgressCard, SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus, SessionStage,
-  SessionStageSource,
+  AutonomousMode, GroupSupervisorMode, ProgressCard, SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus,
+  SessionStage, SessionStageSource,
 } from "../api/sessions.ts";
 import { parseProgressCard } from "./progress-card.ts";
 import { isSessionStage, isSessionStageSource } from "./session-stages.ts";
@@ -51,8 +52,12 @@ export type SessionRecord = {
   thinking?: string;
   /** Fast mode on, for the models that have one (`RuntimeModel.fast`). */
   fast?: boolean;
-  /** Autonomous mode on: the session leads its own task and reports each stop to its chief of staff. */
+  /** Autonomous mode on: the session leads its own task and reports each stop to its chief of staff. Older records
+   * carry only this boolean, which `resolveAutonomousMode` reads as `plan-first`. */
   autonomous?: boolean;
+  /** How much the session decides on its own; absent on a record that was never given a mode, and on every session
+   * that is not Autonomous (`autonomous` is then absent too). */
+  autonomousMode?: AutonomousMode;
   /** Durable crash-recovery marker. Set before HUI hands a new prompt to the
    * runtime and cleared only when that run settles or the operator stops it. */
   runStartedAt?: string;
@@ -168,6 +173,10 @@ export type SessionGroupConfig = {
   baseRef?: string;
   /** Remote worker its sessions run on; absent runs them on this machine. */
   worker?: string;
+  /** The mode its sessions start in, and what New Session pre-selects from this group; absent inherits Settings. */
+  autonomousMode?: AutonomousMode;
+  /** This group's own supervisor setting; absent inherits Settings → Tools. */
+  supervisorMode?: GroupSupervisorMode;
 };
 
 /** A group's New session defaults as a request states them: an empty string
@@ -177,6 +186,8 @@ export type SessionGroupDefaults = {
   workspaceMode?: "branch" | "worktree" | "";
   baseRef?: string;
   worker?: string;
+  autonomousMode?: AutonomousMode | "";
+  supervisorMode?: GroupSupervisorMode | "";
 };
 
 /** The group with `defaults` applied; a cleared field is dropped rather than
@@ -186,12 +197,16 @@ function withGroupDefaults(group: SessionGroupConfig, defaults: SessionGroupDefa
   const workspaceMode = defaults.workspaceMode === undefined ? group.workspaceMode : defaults.workspaceMode || undefined;
   const baseRef = defaults.baseRef === undefined ? group.baseRef : defaults.baseRef || undefined;
   const worker = defaults.worker === undefined ? group.worker : defaults.worker || undefined;
+  const autonomousMode = defaults.autonomousMode === undefined ? group.autonomousMode : defaults.autonomousMode || undefined;
+  const supervisorMode = defaults.supervisorMode === undefined ? group.supervisorMode : defaults.supervisorMode || undefined;
   return {
     label: group.label,
     ...(cwd ? { cwd } : {}),
     ...(workspaceMode ? { workspaceMode } : {}),
     ...(baseRef ? { baseRef } : {}),
     ...(worker ? { worker } : {}),
+    ...(autonomousMode ? { autonomousMode } : {}),
+    ...(supervisorMode ? { supervisorMode } : {}),
   };
 }
 
@@ -397,6 +412,9 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     ...(thinking ? { thinking } : {}),
     ...(raw["fast"] === true ? { fast: true } : {}),
     ...(raw["autonomous"] === true ? { autonomous: true } : {}),
+    ...(isAutonomousMode(raw["autonomousMode"]) && raw["autonomousMode"] !== "off"
+      ? { autonomous: true, autonomousMode: raw["autonomousMode"] }
+      : {}),
     ...(runStartedAt ? { runStartedAt } : {}),
     ...(runPrompt ? { runPrompt } : {}),
     ...(runRecoveryAttempts !== undefined ? { runRecoveryAttempts } : {}),
@@ -455,10 +473,16 @@ function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   const workspaceMode = raw["workspaceMode"];
   const baseRef = str(raw["baseRef"]).trim();
   const worker = str(raw["worker"]).trim();
+  const autonomousMode = raw["autonomousMode"];
+  const supervisorMode = raw["supervisorMode"];
   if (workspaceMode !== undefined && workspaceMode !== "branch" && workspaceMode !== "worktree") return undefined;
+  // A stored mode the registry cannot read invalidates the whole group record, as a bad environment does.
+  if (autonomousMode !== undefined && !isAutonomousMode(autonomousMode)) return undefined;
+  if (supervisorMode !== undefined && !isGroupSupervisorMode(supervisorMode)) return undefined;
   return { label, ...(cwd ? { cwd } : {}),
     ...(workspaceMode ? { workspaceMode } : {}), ...(baseRef ? { baseRef } : {}),
-    ...(worker ? { worker } : {}) };
+    ...(worker ? { worker } : {}),
+    ...(autonomousMode ? { autonomousMode } : {}), ...(supervisorMode ? { supervisorMode } : {}) };
 }
 
 function normalizeGroups(
@@ -513,6 +537,15 @@ async function readRegistryState(): Promise<Registry> {
 
 export async function readRegistry(): Promise<SessionRecord[]> {
   return (await readRegistryState()).sessions;
+}
+
+/**
+ * The mode a session runs in: the three-way field when it has one, else the boolean older records carry (`plan-first`
+ * when on), else `off`. A session that is not Durable cannot run autonomously at all, so it reads `off`.
+ */
+export function resolveAutonomousMode(record: Pick<SessionRecord, "autonomous" | "autonomousMode" | "tool" | "bot" | "subagent">): AutonomousMode {
+  if (record.autonomousMode && record.autonomousMode !== "off") return record.autonomousMode;
+  return record.autonomous === true ? "plan-first" : "off";
 }
 
 export async function readSessionGroups(): Promise<SessionGroupConfig[]> {

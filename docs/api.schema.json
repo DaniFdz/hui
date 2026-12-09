@@ -852,6 +852,34 @@
         }
       ]
     },
+    "AutonomousDefault": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "plan-first"
+        },
+        {
+          "type": "string",
+          "const": "full-auto"
+        }
+      ]
+    },
+    "AutonomousMode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "type": "string",
+          "const": "plan-first"
+        },
+        {
+          "type": "string",
+          "const": "full-auto"
+        }
+      ]
+    },
     "BacklogBranchNameRequest": {
       "type": "object",
       "required": [
@@ -7624,6 +7652,22 @@
         }
       }
     },
+    "GroupSupervisorMode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "type": "string",
+          "const": "rules-only"
+        },
+        {
+          "type": "string",
+          "const": "off"
+        }
+      ]
+    },
     "HostMetrics": {
       "type": "object",
       "required": [
@@ -10232,6 +10276,9 @@
         "statement": {
           "type": "string"
         },
+        "note": {
+          "type": "string"
+        },
         "by": {
           "anyOf": [
             {
@@ -10836,14 +10883,29 @@
         }
       }
     },
+    "SessionAutonomousRequest": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/AutonomousMode"
+        },
+        "autonomous": {
+          "type": "boolean"
+        }
+      }
+    },
     "SessionAutonomousResponse": {
       "type": "object",
       "required": [
-        "autonomous"
+        "autonomous",
+        "mode"
       ],
       "properties": {
         "autonomous": {
           "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/AutonomousMode"
         }
       }
     },
@@ -10916,11 +10978,15 @@
     "SessionDefaults": {
       "type": "object",
       "required": [
-        "supervisorMode"
+        "supervisorMode",
+        "autonomousDefault"
       ],
       "properties": {
         "supervisorMode": {
           "$ref": "#/$defs/SupervisorMode"
+        },
+        "autonomousDefault": {
+          "$ref": "#/$defs/AutonomousDefault"
         }
       }
     },
@@ -11473,6 +11539,12 @@
         "worker": {
           "type": "string"
         },
+        "autonomousMode": {
+          "$ref": "#/$defs/AutonomousMode"
+        },
+        "supervisorMode": {
+          "$ref": "#/$defs/GroupSupervisorMode"
+        },
         "sessions": {
           "type": "array",
           "items": {
@@ -11514,6 +11586,46 @@
         },
         "baseRef": {
           "type": "string"
+        },
+        "autonomousMode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "off"
+            },
+            {
+              "type": "string",
+              "const": "plan-first"
+            },
+            {
+              "type": "string",
+              "const": "full-auto"
+            },
+            {
+              "type": "string",
+              "const": ""
+            }
+          ]
+        },
+        "supervisorMode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "auto"
+            },
+            {
+              "type": "string",
+              "const": "rules-only"
+            },
+            {
+              "type": "string",
+              "const": "off"
+            },
+            {
+              "type": "string",
+              "const": ""
+            }
+          ]
         }
       }
     },
@@ -11595,6 +11707,12 @@
         },
         "worker": {
           "type": "string"
+        },
+        "autonomousMode": {
+          "$ref": "#/$defs/AutonomousMode"
+        },
+        "supervisorMode": {
+          "$ref": "#/$defs/GroupSupervisorMode"
         },
         "ids": {
           "type": "array",
@@ -12815,6 +12933,9 @@
         },
         "stageOrigin": {
           "$ref": "#/$defs/SessionStageOrigin"
+        },
+        "autonomousMode": {
+          "$ref": "#/$defs/AutonomousMode"
         },
         "goal": {
           "$ref": "#/$defs/SessionGoal"
@@ -16822,6 +16943,7 @@
       "JiraProjectsResponse"
     ],
     "settings": [
+      "AutonomousDefault",
       "BrowserSettings",
       "DictationSettings",
       "NtfyLink",
@@ -16893,6 +17015,8 @@
       "ToolsError"
     ],
     "sessions": [
+      "AutonomousMode",
+      "GroupSupervisorMode",
       "JiraStatusCategory",
       "ProgressCard",
       "ProgressStep",
@@ -16901,6 +17025,7 @@
       "QuestionnaireOption",
       "QuestionnaireQuestion",
       "QuestionnaireResult",
+      "SessionAutonomousRequest",
       "SessionAutonomousResponse",
       "SessionConnectResponse",
       "SessionError",
@@ -18524,6 +18649,9 @@
     {
       "method": "POST",
       "path": "/__hui/sessions/:id/autonomous",
+      "request": {
+        "$ref": "#/$defs/SessionAutonomousRequest"
+      },
       "response": {
         "$ref": "#/$defs/SessionAutonomousResponse"
       }

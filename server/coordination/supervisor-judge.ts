@@ -27,14 +27,19 @@ export function supervisorMode(settings: Settings): SupervisorMode {
 }
 
 /**
- * The model a verdict runs on: the `supervisor` route from Settings → Models → Subagent routes, else the utility
- * model. Undefined means no verdict is asked for, which is what rules-only says and what a gateway with no utility
- * model can only do.
+ * The model a verdict runs on, for the mode that session's group resolves to: the `supervisor` route from Settings →
+ * Models → Subagent routes, else the utility model. Undefined means no verdict is asked for, which is what rules-only
+ * and off both say and what a gateway with no utility model can only do.
  */
-export function supervisorJudgeModel(settings: Settings): string | undefined {
-  if (supervisorMode(settings) === "rules-only") return undefined;
+export function supervisorJudgeModelFor(settings: Settings, mode: SupervisorMode | "off"): string | undefined {
+  if (mode !== "auto") return undefined;
   const route = settings.models.routes.find((candidate) => candidate.name === "supervisor");
   return route?.model || settings.models.utility || undefined;
+}
+
+/** The judge model for a session whose mode is Settings' own: a group's `auto` may ask for one Settings turned off. */
+export function supervisorJudgeModel(settings: Settings): string | undefined {
+  return supervisorJudgeModelFor(settings, supervisorMode(settings));
 }
 
 /** What the model says about a stopped session. */

@@ -18,6 +18,41 @@ export const SessionStage = Type.Union([
 ], { $id: "SessionStage" });
 export type SessionStage = Static<typeof SessionStage>;
 
+/**
+ * How much a Durable session decides on its own. `off` reports to whoever started it and writes no code until the
+ * operator asks; `plan-first` submits a plan and stops until it is approved; `full-auto` records the plan and drives the
+ * task to a verified draft pull request. `autonomous` is the boolean older records carry, and `plan-first` is what it
+ * means (`resolveAutonomousMode`).
+ */
+export const AutonomousMode = Type.Union([
+  Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"),
+], { $id: "AutonomousMode" });
+export type AutonomousMode = Static<typeof AutonomousMode>;
+
+const AUTONOMOUS_MODES: readonly string[] = ["off", "plan-first", "full-auto"];
+
+/** A stored or requested value, when it names one of the modes. */
+export function isAutonomousMode(value: unknown): value is AutonomousMode {
+  return typeof value === "string" && AUTONOMOUS_MODES.includes(value);
+}
+
+/**
+ * How HUI's supervisor treats one group's sessions, where Settings → Tools states the gateway's own answer. `auto` lets
+ * the stateless judge read a stop, `rules-only` drives them with tier-0 rules alone, and `off` leaves every session of
+ * the group alone. A group that states none inherits Settings.
+ */
+export const GroupSupervisorMode = Type.Union([
+  Type.Literal("auto"), Type.Literal("rules-only"), Type.Literal("off"),
+], { $id: "GroupSupervisorMode" });
+export type GroupSupervisorMode = Static<typeof GroupSupervisorMode>;
+
+const GROUP_SUPERVISOR_MODES: readonly string[] = ["auto", "rules-only", "off"];
+
+/** A stored or requested value, when it names one of a group's supervisor modes. */
+export function isGroupSupervisorMode(value: unknown): value is GroupSupervisorMode {
+  return typeof value === "string" && GROUP_SUPERVISOR_MODES.includes(value);
+}
+
 export const SessionStageSource = Type.Union([
   Type.Literal("operator"), Type.Literal("agent"), Type.Literal("pullRequest"),
 ], { $id: "SessionStageSource" });
@@ -163,6 +198,8 @@ export const SessionView = Type.Object({
   createdBy: Type.Optional(Type.Object({ id: Type.String(), handle: Type.String(), name: Type.String() })),
   stage: SessionStage,
   stageOrigin: SessionStageOrigin,
+  /** The mode an Autonomous session runs in; absent on a session that is not one. */
+  autonomousMode: Type.Optional(AutonomousMode),
   goal: Type.Optional(SessionGoal),
   createdAt: Type.String(),
   updatedAt: Type.String(),
@@ -175,6 +212,11 @@ const groupDefaults = {
   workspaceMode: Type.Optional(Type.Union([Type.Literal("branch"), Type.Literal("worktree")])),
   baseRef: Type.Optional(Type.String()),
   worker: Type.Optional(Type.String()),
+  /** The mode New Session pre-selects for this group, and the mode a Chief of Staff's sessions start in; absent inherits
+   * Settings' Autonomous default. */
+  autonomousMode: Type.Optional(AutonomousMode),
+  /** This group's own answer for how its sessions are supervised; absent inherits Settings → Tools. */
+  supervisorMode: Type.Optional(GroupSupervisorMode),
 };
 
 /** Creating a group together with the New session defaults it starts with; an
@@ -185,6 +227,12 @@ export const SessionGroupCreateRequest = Type.Object({
   worker: Type.Optional(Type.String()),
   workspaceMode: Type.Optional(Type.Union([Type.Literal("branch"), Type.Literal("worktree"), Type.Literal("")])),
   baseRef: Type.Optional(Type.String()),
+  autonomousMode: Type.Optional(Type.Union([
+    Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"), Type.Literal(""),
+  ])),
+  supervisorMode: Type.Optional(Type.Union([
+    Type.Literal("auto"), Type.Literal("rules-only"), Type.Literal("off"), Type.Literal(""),
+  ])),
 }, { $id: "SessionGroupCreateRequest" });
 export type SessionGroupCreateRequest = Static<typeof SessionGroupCreateRequest>;
 
@@ -269,7 +317,18 @@ export type SessionPromptResponse = Static<typeof SessionPromptResponse>;
 export const SessionFastResponse = Type.Object({ fast: Type.Boolean() }, { $id: "SessionFastResponse" });
 export type SessionFastResponse = Static<typeof SessionFastResponse>;
 
-export const SessionAutonomousResponse = Type.Object({ autonomous: Type.Boolean() }, { $id: "SessionAutonomousResponse" });
+/** Either spelling of the choice: `mode` is the three-way control's, `autonomous` the toggle's. Flipping the toggle on
+ * means `plan-first`; a mode of `off` clears it. */
+export const SessionAutonomousRequest = Type.Object({
+  mode: Type.Optional(AutonomousMode),
+  autonomous: Type.Optional(Type.Boolean()),
+}, { $id: "SessionAutonomousRequest" });
+export type SessionAutonomousRequest = Static<typeof SessionAutonomousRequest>;
+
+export const SessionAutonomousResponse = Type.Object({
+  autonomous: Type.Boolean(),
+  mode: AutonomousMode,
+}, { $id: "SessionAutonomousResponse" });
 export type SessionAutonomousResponse = Static<typeof SessionAutonomousResponse>;
 
 export const SessionConnectResponse = Type.Object({ url: Type.String() }, { $id: "SessionConnectResponse" });
@@ -315,7 +374,7 @@ export const sessionActionRouteSchemas = [
   { method: "DELETE", path: "/__hui/sessions/:id/compact", response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/fork", response: SessionResponse },
   { method: "POST", path: "/__hui/sessions/:id/fast", response: SessionFastResponse },
-  { method: "POST", path: "/__hui/sessions/:id/autonomous", response: SessionAutonomousResponse },
+  { method: "POST", path: "/__hui/sessions/:id/autonomous", request: SessionAutonomousRequest, response: SessionAutonomousResponse },
   { method: "POST", path: "/__hui/sessions/:id/queue", request: SessionQueueRequest, response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/goal", request: SessionGoalRequest, response: SessionResponse },
 ];

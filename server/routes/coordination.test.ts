@@ -115,7 +115,8 @@ test("answering a live question settles it in-process and marks the ask delivere
 
 test("a question the session no longer holds is delivered as one prompt naming the ask", async () => {
   const { handle, store, answered, prompted } = harness();
-  await store.raiseAsk(ask("a1"));
+  // A plain decision, so this is the prompt path and never a plan's own approval.
+  await store.raiseAsk(ask("a1", { kind: "decision" }));
   const response = await handle(request("POST", "/__hui/asks/a1/answer", { optionId: "approve", text: "Go ahead", requestId: "r1" }));
   assert.equal(response?.status, 200);
   assert.deepEqual(answered, []);
@@ -229,4 +230,60 @@ test("a session HUI's supervisor cannot drive is refused, and one it does not kn
   const supervised = await handle(request("POST", "/__hui/coordination/sessions/s1/supervisor", { action: "resume" }));
   assert.equal(supervised?.status, 409);
   assert.match((supervised!.body as { error: string }).error, /does not run Autonomous/u);
+});
+
+test("approving with the handoff changes the session before it is told, and approving without it does not", async () => {
+  const handoffs: Array<{ sessionId: string; answer: string }> = [];
+  const store = newStore();
+  const prompted: Array<{ sessionId: string; prompt: string }> = [];
+  const { handle } = createCoordinationRoutes({
+    store,
+    readSessions: async () => [{ id: "s1", title: "Parser rewrite", group: "hui", autonomous: false, updatedAt: "2026-05-01T08:00:00.000Z" }],
+    questions: () => [],
+    answerQuestion: async () => {},
+    prompt: async (sessionId, prompt) => { prompted.push({ sessionId, prompt }); return { ok: true }; },
+    supervisor: async (sessionId) => row(sessionId),
+    onPlanAnswer: async (sessionId, answer) => { handoffs.push({ sessionId, answer }); },
+  });
+  await store.raiseAsk(ask("p1", { options: [{ id: "approve-handoff", label: "Approve & hand off to Chief", recommended: true }, { id: "approve", label: "Approve, keep mine" }, { id: "changes", label: "Request changes" }] }));
+
+  const handoff = await handle(request("POST", "/__hui/asks/p1/answer", { optionId: "approve-handoff", requestId: "r1" }));
+  assert.equal(handoff?.status, 200);
+  assert.deepEqual(handoffs, [{ sessionId: "s1", answer: "approve-handoff" }], "the record changes before the message is delivered");
+  assert.deepEqual(prompted, [{ sessionId: "s1", prompt: "[hui: plan approved & handed off to Chief] Execute the approved plan." }]);
+  assert.equal((handoff!.body as { ask: DurableAsk }).ask.state, "delivered");
+
+  // A second plan answered without the handoff keeps the session as it is, and says so.
+  await store.raiseAsk(ask("p2", { planDigest: "digest-2" }));
+  const approved = await handle(request("POST", "/__hui/asks/p2/answer", { optionId: "approve", requestId: "r2" }));
+  assert.equal(approved?.status, 200);
+  assert.deepEqual(handoffs.map((each) => each.answer), ["approve-handoff", "approve"]);
+  assert.deepEqual(prompted.at(-1), { sessionId: "s1", prompt: "[hui: plan approved] Execute the approved plan." });
+
+  // Anything else a plan card offers is an ordinary answer, delivered with the ask's own words.
+  await store.raiseAsk(ask("p3", { planDigest: "digest-3" }));
+  await handle(request("POST", "/__hui/asks/p3/answer", { optionId: "changes", text: "Keep the old flag name", requestId: "r3" }));
+  assert.equal(handoffs.length, 2, "requesting changes starts nothing");
+  assert.match(prompted.at(-1)!.prompt, /^\[hui: answer p3\] Approve the plan\n\nchanges\n\nKeep the old flag name/u);
+});
+
+test("a handoff that could not be written leaves the card on the board with the reason", async () => {
+  const store = newStore();
+  const prompted: string[] = [];
+  const { handle } = createCoordinationRoutes({
+    store,
+    readSessions: async () => [{ id: "s1", title: "Parser rewrite", group: "hui", updatedAt: "2026-05-01T08:00:00.000Z" }],
+    questions: () => [],
+    answerQuestion: async () => {},
+    prompt: async (_sessionId, prompt) => { prompted.push(prompt); return { ok: true }; },
+    supervisor: async (sessionId) => row(sessionId),
+    onPlanAnswer: async () => { throw new Error("HUI's session registry could not be written."); },
+  });
+  await store.raiseAsk(ask("p1", { options: [{ id: "approve-handoff", label: "Approve & hand off to Chief", recommended: true }] }));
+  const refused = await handle(request("POST", "/__hui/asks/p1/answer", { optionId: "approve-handoff", requestId: "r1" }));
+  assert.equal(refused?.status, 200);
+  const card = (refused!.body as { ask: DurableAsk }).ask;
+  assert.equal(card.state, "answered");
+  assert.equal(card.deliveryError, "HUI's session registry could not be written.");
+  assert.deepEqual(prompted, [], "the session is not told a handoff happened when it did not");
 });

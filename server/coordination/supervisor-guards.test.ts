@@ -14,7 +14,7 @@ const facts = (over: Partial<StopFacts> = {}): StopFacts => ({
   autonomous: true, archived: false, botChat: false, subagent: false, planning: false, paused: false,
   status: "idle", queued: 0, runningWatchers: 0, workingSubagents: 0, openHardQuestions: 0,
   fingerprint: "stop-1", artifactHash: "work-1", stallAttempts: 0, totalContinuations: 0, noProgressStreak: 0,
-  interrupted: false, retryableFailure: false, ...over,
+  interrupted: false, retryableFailure: false, groupSupervisorOff: false, ...over,
 });
 
 test("a credential, a plan, anything irreversible and the operator's own taste never leave the dashboard", () => {

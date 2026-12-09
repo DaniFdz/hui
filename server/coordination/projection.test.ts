@@ -197,3 +197,31 @@ test("asks whose session is archived or deleted are omitted from the board snaps
   assert.deepEqual(board.asks, []);
   assert.equal(board.counts.needsYou, 0);
 });
+
+test("archiving a session hides its row and asks, and restoring it brings both back", () => {
+  const state = stored({ asks: [durableAsk("a1", { sessionId: "s1" })] });
+  const archived = project({ sessions: [session("s1", { archived: true })], state });
+  assert.deepEqual(archived.asks, []);
+  assert.deepEqual(archived.groups, []);
+  assert.equal(archived.counts.needsYou, 0);
+
+  const restored = project({ sessions: [session("s1", { archived: false })], state });
+  assert.deepEqual(restored.asks.map((ask) => ask.id), ["a1"]);
+  assert.equal(restored.groups[0]?.sessions[0]?.sessionId, "s1");
+  assert.equal(restored.counts.needsYou, 1);
+});
+
+test("a state the gateway or a chief wrote stands, so a mode switch and a plan's approval reach the board at once", async () => {
+  const { projectCoordination } = await import("./projection.ts");
+  const facts = [{ id: "s1", title: "Parser rewrite", group: "hui", updatedAt: "2026-05-01T08:00:00.000Z" }];
+  const stored = (state: "planning" | "executing") => ({
+    version: 1, revision: 1, asks: [],
+    groups: { hui: { revision: 0, revisions: [], rows: { s1: { sessionId: "s1", title: "Parser rewrite", group: "hui", state, dependsOn: [], files: [], contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0, updatedAt: "2026-05-01T08:00:00.000Z" } } } },
+  }) as never;
+  const board = (state: "planning" | "executing") => projectCoordination({ sessions: facts, pendingQuestionsBySession: new Map(), stored: stored(state) });
+  assert.equal(board("executing").groups[0]!.sessions[0]!.state, "executing", "a session approved into executing says so before its record does");
+  assert.equal(board("planning").groups[0]!.sessions[0]!.state, "planning", "and one switched off says planning");
+  // A session that reached done is ready whatever a row said before it.
+  const done = projectCoordination({ sessions: [{ ...facts[0]!, stage: "done" }], pendingQuestionsBySession: new Map(), stored: stored("executing") });
+  assert.equal(done.groups[0]!.sessions[0]!.state, "ready");
+});

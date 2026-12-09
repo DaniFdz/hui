@@ -5869,3 +5869,33 @@ nothing needs saying is the wrong shape for it. A task therefore has a `kind`:
 - **Stored without a migration.** The store stays version 1 and a task written
   without a `kind` is a prompt task, so nothing has to be rewritten and
   `hui doctor` has nothing to fix.
+
+### Autonomy has three modes, and a plan can be handed off (2026-12-08)
+
+The owner wanted the choice of how much a session decides to be explicit, and wanted the plan a session writes to be
+able to promote that session to the group's PR lead rather than living in one chat. **Autonomy** is therefore three
+modes beside Speed in the thinking picker, in the composer and on New Session: **Off**, **Plan-first** and
+**Full-auto**. Off is the session the operator drives; Plan-first is the session that plans and then waits; Full-auto is
+the session that records its plan and carries on. The record keeps `autonomous: true` and `autonomousMode`, and a record
+that carries only the older boolean reads as Plan-first.
+
+- **A new session starts where Settings says.** Settings → Tools → Supervisor gains **How new sessions start**,
+  `sessions.autonomousDefault`: Plan-first unless the operator saves Full-auto. Off is never a default, only a choice on
+  the form, so a session nobody chose a mode for still asks before it writes code.
+- **The plan is a card, not a stopping reply.** `submit_plan` writes the plan, its digest, the files it reserves, the
+  sessions it builds on and the contract revision it was written against into the session's row on the shared board, and
+  returns at once. In Off and Plan-first it raises one `plan` ask the operator can answer after a reload; in Full-auto it
+  records the plan and blocks nothing.
+- **An approval can hand the session over.** The card offers *Approve & hand off to Chief* (the recommended answer),
+  *Approve, keep mine* and *Request changes*. The handoff makes the session `lead`, `plan-first` and `implementation`
+  before it is told, and it then receives one message and carries on as the group Chief's PR lead. Approving without it
+  starts the work in the session as it stands. Nothing is sent into the chief's chat to make either happen.
+- **The method ships with the session.** An Autonomous session loads the staff pack's own skills — `chief-mode`, its
+  playbooks and the skills beside them — and follows them inside its own checkout with its own subagents. It never
+  creates a session for a phase.
+- **A chief reads and writes the same board.** `read_coordination` is the group's live status, `answer_ask` answers a
+  card through the dashboard's own path, `record_revision` states a numbered change every affected session's contract
+  moves to, and `ack_revision` is how a session says it applied one. A chief's chat and every Autonomous session carry a
+  `## Coordination` prompt section composed on each request, so a compacted history never loses what the group is doing.
+- **A chief does not write code by default.** A new Chief of Staff bot starts without `write`, `edit`, `bash` and
+  `terminal`; the operator can turn any of them back on in Tools & skills.

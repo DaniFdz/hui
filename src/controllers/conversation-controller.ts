@@ -7,7 +7,7 @@
  * frames that belong to the composer, the backlog and the sidebar.
  */
 import type { LitElement, ReactiveController, ReactiveControllerHost } from "lit";
-import { loadModels, openSession, setSessionAutonomous, setSessionFast, setSessionModel, setSessionThinking, subscribeSession, type RuntimeCompaction, type RuntimeEvent, type RuntimeModel, type RuntimeQuestion, type RuntimeUsage, type SessionConnection, type SessionStatus, type SessionStreamSnapshot, type SessionView, type SubagentTaskView, type TranscriptItem } from "../api/sessions.ts";
+import { loadModels, openSession, setSessionAutonomous, setSessionFast, setSessionModel, setSessionThinking, subscribeSession, type AutonomousMode, type RuntimeCompaction, type RuntimeEvent, type RuntimeModel, type RuntimeQuestion, type RuntimeUsage, type SessionConnection, type SessionStatus, type SessionStreamSnapshot, type SessionView, type SubagentTaskView, type TranscriptItem } from "../api/sessions.ts";
 import { loadSessionModelMetric } from "../api/model-metrics.ts";
 import type { ModelMetric } from "../api/schema/model-metrics.ts";
 import { isGatewayUnavailable, GatewayHttpError } from "../api/request.ts";
@@ -96,8 +96,8 @@ export class ConversationController implements ReactiveController {
   thinking = "medium";
   /** Fast mode; undefined while the runtime cannot change speed. */
   fast: boolean | undefined;
-  /** Autonomous mode; undefined while the session cannot carry it. */
-  autonomous: boolean | undefined;
+  /** The Autonomous mode the session runs in; undefined while it cannot carry one. */
+  autonomousMode: AutonomousMode | undefined;
   question: RuntimeQuestion | undefined;
   compaction: RuntimeCompaction | undefined;
   readonly #host: ConversationHost;
@@ -399,9 +399,9 @@ export class ConversationController implements ReactiveController {
           this.#host.requestUpdate();
         }
       },
-      onAutonomous: (autonomous) => {
+      onAutonomous: (mode) => {
         if (current()) {
-          this.autonomous = autonomous;
+          this.autonomousMode = mode;
           this.#host.requestUpdate();
         }
       },
@@ -602,7 +602,7 @@ export class ConversationController implements ReactiveController {
     this.#adoptMetric(snapshot.modelMetric);
     if (snapshot.thinking) this.thinking = snapshot.thinking;
     this.fast = snapshot.fast;
-    this.autonomous = snapshot.autonomous;
+    this.autonomousMode = snapshot.autonomousMode ?? (snapshot.autonomous === undefined ? undefined : snapshot.autonomous ? "plan-first" : "off");
     this.#host.requestUpdate();
   }
 
@@ -732,13 +732,13 @@ export class ConversationController implements ReactiveController {
       });
   };
 
-  #selectAutonomous = (autonomous: boolean) => {
+  #selectAutonomous = (mode: AutonomousMode) => {
     const session = this.selected;
     if (!session || this.streaming || this.connection !== "live") return;
-    void setSessionAutonomous(session.id, autonomous)
+    void setSessionAutonomous(session.id, mode)
       .then((authoritative) => {
         if (isSelectedSession(session.id, this.selected?.id)) {
-          this.autonomous = authoritative;
+          this.autonomousMode = authoritative;
           this.#host.requestUpdate();
         }
       })
@@ -749,11 +749,11 @@ export class ConversationController implements ReactiveController {
       });
   };
 
-  props(): Pick<HomeProps, "thinking" | "fast" | "autonomous" | "models" | "currentModel" | "usage" | "modelMetric" | "onSelectModel" | "onSelectThinking" | "onSelectFast" | "onSelectAutonomous"> {
+  props(): Pick<HomeProps, "thinking" | "fast" | "autonomousMode" | "models" | "currentModel" | "usage" | "modelMetric" | "onSelectModel" | "onSelectThinking" | "onSelectFast" | "onSelectAutonomous"> {
     return {
       thinking: this.thinking,
       ...(this.fast === undefined ? {} : { fast: this.fast }),
-      ...(this.autonomous === undefined ? {} : { autonomous: this.autonomous }),
+      ...(this.autonomousMode === undefined ? {} : { autonomousMode: this.autonomousMode }),
       models: this.models,
       currentModel: this.currentModel,
       usage: this.usage,

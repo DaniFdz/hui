@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { groupCheckoutDefaults } from "./group-session-defaults.ts";
+import { groupAutonomyDefault, groupCheckoutDefaults } from "./group-session-defaults.ts";
 
 const checkout = { available: true, headBranch: "feature/current", defaultBranch: "main", branches: ["main", "release"] };
 test("without a group, New Session stays on the current checkout instead of the default branch", () => {
@@ -22,4 +22,12 @@ test("missing refs fall back to default, current branch, then HEAD", () => {
   assert.deepEqual(groupCheckoutDefaults("/repo", checkout, group), { worktree: true, baseRef: "main" });
   assert.equal(groupCheckoutDefaults("/repo", { ...checkout, defaultBranch: "" }, group).baseRef, "feature/current");
   assert.equal(groupCheckoutDefaults("/repo", { ...checkout, defaultBranch: "", headBranch: "" }, group).baseRef, "HEAD");
+});
+test("New Session opens on the group's own Autonomous default, and on the caller's when the group states none", () => {
+  assert.equal(groupAutonomyDefault({ autonomousMode: "full-auto" }, "plan-first"), "full-auto");
+  assert.equal(groupAutonomyDefault({ autonomousMode: "off" }, "plan-first"), "off", "a group may state Off against a plan-first Settings");
+  assert.equal(groupAutonomyDefault({}, "plan-first"), "plan-first", "a group that states nothing inherits Settings");
+  assert.equal(groupAutonomyDefault(undefined, "full-auto"), "full-auto", "a session outside every group inherits Settings");
+  assert.equal(groupAutonomyDefault(undefined), "off", "with no fallback a session starts in manual mode");
+  assert.equal(groupAutonomyDefault({}), "off");
 });

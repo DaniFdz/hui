@@ -711,13 +711,19 @@ function renderToolsPage(props: SettingsProps) {
       section: "supervisor",
       heading: "Supervisor",
       description: "An Autonomous session that stops is continued by HUI's supervisor, in the gateway: no bot's chat is written to and no bot turn is spent. It never answers a question that is yours — a credential, a plan, a merge, a deploy or a product decision stays on your dashboard.",
-      body: renderSettingsRow({
+      body: html`${renderSettingsRow({
         title: "How it decides",
         description: "Auto asks the `supervisor` route, or the utility model when no such route is set, what to do next. Rules only resumes a run HUI lost and escalates when the session runs out of room, without spending a model call.",
         control: renderSettingsChoice({ label: "How HUI's supervisor decides", value: props.settings.sessions.supervisorMode,
           options: [{ value: "auto", label: "Auto" }, { value: "rules-only", label: "Rules only" }],
-          onChange: (value) => props.onChangeSessions({ supervisorMode: value === "rules-only" ? "rules-only" : "auto" }) }),
-      }),
+          onChange: (value) => props.onChangeSessions({ ...props.settings.sessions, supervisorMode: value === "rules-only" ? "rules-only" : "auto" }) }),
+      })}${renderSettingsRow({
+        title: "How new sessions start",
+        description: "What New session offers a session nobody picks a mode for. Plan-first asks the session to submit its plan and stop until you or its Chief approve it. Full-auto records the plan on your dashboard and lets the session carry on to completion without waiting for approval. Off is never a default: it is a choice on the form.",
+        control: renderSettingsChoice({ label: "Autonomous mode for new sessions", value: props.settings.sessions.autonomousDefault,
+          options: [{ value: "plan-first", label: "Plan-first" }, { value: "full-auto", label: "Full-auto" }],
+          onChange: (value) => props.onChangeSessions({ ...props.settings.sessions, autonomousDefault: value === "full-auto" ? "full-auto" : "plan-first" }) }),
+      })}`,
     })}
     <hui-dictation-settings .settings=${props.settings.dictation} .onChange=${props.onChangeDictation}></hui-dictation-settings>
     <hui-vscode-settings .settings=${props.settings.vscode} .onChange=${props.onChangeVscode}></hui-vscode-settings>

@@ -58,10 +58,19 @@ export type DictationSettings = Static<typeof DictationSettings>;
 export const SupervisorMode = Type.Union([Type.Literal("auto"), Type.Literal("rules-only")], { $id: "SupervisorMode" });
 export type SupervisorMode = Static<typeof SupervisorMode>;
 
+/** The mode a new session starts in when nobody picks one: `plan-first` submits a plan and stops for approval, and
+ * `full-auto` records the plan and carries on to a draft pull request. `off` is never a default, only a choice. */
+export const AutonomousDefault = Type.Union([
+  Type.Literal("plan-first"), Type.Literal("full-auto"),
+], { $id: "AutonomousDefault" });
+export type AutonomousDefault = Static<typeof AutonomousDefault>;
+
 /** HUI's own defaults for the sessions it runs, which never reach PI. */
 export const SessionDefaults = Type.Object({
   /** `auto` drives an Autonomous session that stopped; `rules-only` only resumes and escalates, never asks a model. */
   supervisorMode: SupervisorMode,
+  /** What New session offers a session nobody chose a mode for. */
+  autonomousDefault: AutonomousDefault,
 }, { $id: "SessionDefaults" });
 export type SessionDefaults = Static<typeof SessionDefaults>;
 
