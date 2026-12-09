@@ -270,6 +270,8 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(group.workspaceMode ? { workspaceMode: group.workspaceMode } : {}),
       ...(group.baseRef ? { baseRef: group.baseRef } : {}),
       ...(group.worker ? { worker: group.worker } : {}),
+      ...(group.autonomousMode ? { autonomousMode: group.autonomousMode } : {}),
+      ...(group.supervisorMode ? { supervisorMode: group.supervisorMode } : {}),
       sessions: group.sessions.map((record) => {
         const entry = pending.get(record.id);
         return entry ? pendingView(entry) : toView(record, liveSessions.status(record.id), runtimeViews.get(record.id));
