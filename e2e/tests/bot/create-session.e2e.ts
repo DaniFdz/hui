@@ -33,6 +33,8 @@ test("a Chief of Staff creates an ordinary session in a group, not a child", { t
   await hui.open("/");
   await hui.sessionList();
   await expect(screen.getByLabel(/^Created by an agent, status/)).toBeVisible();
+  // No row carries a bot mark any more: the group's chief, when it has one, is the header's link instead.
+  await expect(screen.getByTestId("session-row-creator")).toHaveCount(0);
   const tools = await hui.api<{ prompt: string }>("GET", `/__hui/sessions/${created!.id}/tools`);
   expect(tools.prompt).toContain("## PR lead");
   expect(tools.prompt).toContain("Stop once on the plan when approval is required");
@@ -48,6 +50,28 @@ test("a Chief of Staff creates an ordinary session in a group, not a child", { t
   await expect.poll(async () => (await hui.api<{ groups: Array<{ sessions: ListedSession[] }> }>("GET", "/__hui/sessions"))
     .groups.flatMap((entry) => entry.sessions).find((session) => session.id === chief.sessionId)?.status, { timeout: 30_000 }).toBe("idle");
   } finally {
+    await hui.api("PATCH", `/__hui/sessions/${chief.sessionId}`, { unread: false });
+  }
+});
+
+test("a group with a chief draws that chief's face in its header, and no row carries a bot mark", { tags: ["BOT-073"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const chief = await hui.createChief();
+  const anchor = await hui.createSession({ title: "Group anchor", group: chief.group });
+  try {
+    await hui.open("/");
+    await hui.sessionList();
+    // One link per group, named for the chat it opens; the group holding the anchor is the chief's own.
+    await expect(screen.getByLabel(/^Group anchor, status/)).toBeVisible();
+    const chiefLink = screen.getByRole("link", { name: `Open ${chief.name}'s chat` });
+    await expect(chiefLink).toHaveCount(1);
+    await expect(chiefLink).toBeVisible();
+    await expect(chiefLink).toHaveAttribute("href", `/bots/${chief.id}`);
+    await expect(screen.getByTestId("session-row-creator")).toHaveCount(0);
+    // The link opens the chief's chat, never the session beside it.
+    await chiefLink.tap();
+    await expect.poll(() => hui.url()).toContain(`/bots/${chief.id}`);
+  } finally {
+    await hui.api("DELETE", `/__hui/sessions/${anchor.id}`);
     await hui.api("PATCH", `/__hui/sessions/${chief.sessionId}`, { unread: false });
   }
 });

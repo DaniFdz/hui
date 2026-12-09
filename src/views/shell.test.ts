@@ -1076,7 +1076,7 @@ function clickHandler(value: unknown, marker: string): ((event: MouseEvent) => v
   return at >= 0 ? values[at] as (event: MouseEvent) => void : undefined;
 }
 
-const CHIEF = { id: "bot-ada", handle: "ada", name: "Ada", avatar: { emoji: "🦊" }, status: "idle", unread: false } as unknown as BotView;
+const CHIEF = { id: "bot-ada", handle: "ada", name: "Ada", group: "Work", avatar: { emoji: "🦊" }, status: "idle", unread: false } as unknown as BotView;
 const STARTED_BY_CHIEF = session("made", "Started by a chief", "Work", { createdBy: { id: "bot-ada", handle: "ada", name: "Ada" } });
 
 test("a session row draws its actions menu only once it opens, so a long list stays light", () => {
@@ -1088,34 +1088,37 @@ test("a session row draws its actions menu only once it opens, so a long list st
   assert.equal(sidebar(100, `open-${crypto.randomUUID()}`).split('value="pin"').length - 1, 1, "the open row's menu has its items");
 });
 
-test("a session a bot started shows that bot's face as its own link to the bot's chat", () => {
+test("a group with a chief draws that chief in its header as the one link to its chat", () => {
   const opened: string[] = [];
   const view = sidebarView([STARTED_BY_CHIEF], [CHIEF], (botId: string) => opened.push(botId));
   const rendered = markup(view);
-  const link = rendered.indexOf('class="session-row sidebar-recent-session__link"');
-  const creator = rendered.indexOf('class="session-row-creator"');
-  assert.ok(link >= 0 && creator > link, "the creator's control follows the row's own link, in flow");
-  assert.ok(creator < rendered.indexOf('class="sidebar-recent-session__aside'), "it sits before the trailing actions");
+  // The header owns it: after the group label and before the new-session control, so it reads as part of the group.
+  const label = rendered.indexOf("sidebar-recent-sessions__label-text");
+  const chief = rendered.indexOf('class="session-group__chief"');
+  const plus = rendered.indexOf("New session in WORK");
+  assert.ok(label >= 0 && chief > label, "the chief sits after the group label");
+  assert.ok(plus > chief, "and before the new-session and menu controls");
   const control = rendered.match(/<a\s+href=\/bots\/bot-ada\b[\s\S]*?<\/a>/u)?.[0] ?? "";
-  assert.match(control, /data-testid="session-row-creator"/u);
+  assert.match(control, /data-testid="session-group-chief"/u);
   assert.match(control, /aria-label=Open Ada's chat/u, "the face's link is named for the chat it opens");
-  assert.match(control, /bot-avatar--emoji/u, "the row draws the bot's own face");
-  assert.match(control, /\ud83e\udd8a/u, "the face is the bot's own mark");
+  assert.match(control, /bot-avatar--emoji/u, "the header draws the chief's own face");
+  assert.match(control, /\ud83e\udd8a/u, "the face is the chief's own mark");
   assert.match(control, /aria-hidden="true"/u, "the face stays decorative: the link carries the name");
-  assert.match(rendered, /href=\/sessions\/made\b/u, "the row keeps opening the session itself");
+  // One control per group replaces the mark every bot-started row used to draw.
+  assert.doesNotMatch(rendered, /session-row-creator/u, "no row carries a bot mark any more");
+  assert.equal(rendered.split('class="session-group__chief"').length - 1, 1, "one chief link per group");
 
-  // The mark is the chat header creator chip's 16px optical size, not sm's 32px face and 28px
-  // tile, while the link keeps the 32px/44px target that makes it reachable.
+  // It matches the ＋ and ⋯ beside it, and grows where the pointer is a finger.
   const styles = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
-  assert.match(styles, /\.session-row-creator \.bot-avatar--face hui-bot-face \{ --bot-face-size: 16px; \}/u, "a face draws at the chip's 16px");
-  assert.match(styles, /\.session-row-creator \.bot-avatar--emoji \{ width: 16px; height: 16px; margin: 0; font-size: 10px; \}/u, "an emoji tile and its glyph read at that same 16px");
-  assert.match(styles, /\.session-row-creator \{[^}]*?width: 32px;[^}]*?height: 32px;/u, "the control keeps its 32px target");
-  assert.match(styles, /@media \(hover: none\), \(pointer: coarse\) \{\s*\.app-shell \.session-row-creator \{\s*width: 44px;\s*height: 44px;/u, "and 44px on a phone");
+  assert.match(styles, /\.session-group__chief \{[^}]*?width: 22px;[^}]*?height: 22px;/u, "the target matches the header's other controls");
+  assert.match(styles, /\.session-group__chief \.bot-avatar--face hui-bot-face \{ --bot-face-size: 16px; \}/u, "a face draws at 16px");
+  assert.match(styles, /\.session-group__chief \.bot-avatar--emoji \{ width: 16px; height: 16px; margin: 0; font-size: 10px; \}/u, "an emoji tile reads at that same 16px");
+  assert.match(styles, /@media \(hover: none\), \(pointer: coarse\) \{\s*\.app-shell \.session-group__chief \{ width: 32px; height: 32px; \}/u, "and 32px on a phone");
+  assert.doesNotMatch(styles, /session-row-creator/u, "the row's old mark is gone from the stylesheet too");
 
-  // One click on the face opens the bot's chat and never the session.
-  const click = clickHandler(view, "class=\"session-row-creator\"");
+  // One click on the face opens the chief's chat and never a session.
+  const click = clickHandler(view, 'class="session-group__chief"');
   assert.equal(typeof click, "function", "the face binds its own click handler");
-  // No drawer is open in this reading: the handler asks the shell's element check and stops there.
   vi.stubGlobal("HTMLElement", class {});
   let prevented = false;
   try {
@@ -1124,33 +1127,35 @@ test("a session a bot started shows that bot's face as its own link to the bot's
     vi.unstubAllGlobals();
   }
   assert.equal(prevented, true, "the face does not let the browser leave the app");
-  assert.deepEqual(opened, ["bot-ada"], "the click opens the bot, not the session");
+  assert.deepEqual(opened, ["bot-ada"], "the click opens the chief's chat");
 });
 
-test("a row without a creator draws no creator control", () => {
-  const rendered = markup(sidebarView([session("plain", "An ordinary session", "Work")], [CHIEF], () => undefined));
-  assert.match(rendered, />An ordinary session</u);
-  assert.doesNotMatch(rendered, /session-row-creator|bot-avatar/u);
+test("a group without a chief draws no chief and no bot face", () => {
+  // The roster's bot belongs to another group, so this one has none.
+  const other = { ...CHIEF, group: "Elsewhere" } as unknown as BotView;
+  const rendered = markup(sidebarView([STARTED_BY_CHIEF], [other], () => undefined));
+  assert.doesNotMatch(rendered, /session-group-chief|session-row-creator|bot-avatar/u);
+  assert.match(rendered, /href=\/sessions\/made\b/u, "the row still opens the session itself");
 });
 
-test("a creator the roster no longer holds leaves an ordinary row", () => {
-  const rendered = markup(sidebarView([STARTED_BY_CHIEF], [], () => undefined));
-  assert.doesNotMatch(rendered, /session-row-creator|bot-avatar/u, "no dangling control and no face asset");
-  assert.match(rendered, /href=\/sessions\/made\b/u);
-});
-
-test("without a bot opener the row draws no creator control", () => {
+test("without a bot opener the header draws no chief", () => {
   const rendered = markup(sidebarView([STARTED_BY_CHIEF], [CHIEF]));
-  assert.doesNotMatch(rendered, /session-row-creator|bot-avatar/u);
+  assert.doesNotMatch(rendered, /session-group-chief|bot-avatar/u);
 });
 
-test("the roster is indexed once per render, never searched per row", () => {
+test("an archived chief leaves its group without one", () => {
+  const archived = { ...CHIEF, group: "Work", archived: true } as unknown as BotView;
+  const rendered = markup(sidebarView([STARTED_BY_CHIEF], [archived], () => undefined));
+  assert.doesNotMatch(rendered, /session-group-chief|bot-avatar/u);
+});
+
+test("the roster is indexed once per render, never searched per group", () => {
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
-  assert.equal(source.split("botIndex(").length - 1, 2, "one definition, one call: the render that owns the list builds it");
-  assert.match(source, /function groupSection\(group: SidebarSessionGroup, props: ShellProps, botsById: ReadonlyMap<string, BotView>, filtering: boolean\)/u, "the index is threaded down to the rows");
-  assert.match(source, /function sessionRow\(session: SessionView, selected: boolean, props: ShellProps, botsById: ReadonlyMap<string, BotView>/u);
-  assert.match(source, /const botsById = botIndex\(props\.bots\.roster\.bots\);/u, "built from the roster the shell already holds");
-  assert.doesNotMatch(source, /roster\.bots\.find|\.roster\.bots\s*\.filter/u, "a row never searches the roster");
+  assert.equal(source.split("chiefsByGroup(").length - 1, 2, "one definition, one call: the render that owns the list builds it");
+  assert.match(source, /function groupSection\(group: SidebarSessionGroup, props: ShellProps, chiefs: ReadonlyMap<string, BotView>, filtering: boolean\)/u, "the index is threaded down to the groups");
+  assert.match(source, /const chiefs = chiefsByGroup\(props\.bots\.roster\.bots\);/u, "built from the roster the shell already holds");
+  assert.doesNotMatch(source, /roster\.bots\.find|\.roster\.bots\s*\.filter/u, "a group never searches the roster");
+  assert.doesNotMatch(source, /botsById/u, "no row receives the roster at all");
 });
 
 test("the session list draws placeholder rows until its first read answers", () => {
