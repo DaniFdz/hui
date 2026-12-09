@@ -4,7 +4,8 @@
  * the registry and the contract is fixed in `docs/api.md`; this module holds no session state of its own.
  */
 import type {
-  AutonomousMode, QuestionnaireQuestion, SessionGroupCreateRequest, SessionList, SessionListUpdate, SessionSearchResult, SessionStage, SessionStatus, SessionView, TranscriptMetrics,
+  AutonomousMode, GroupSupervisorMode, QuestionnaireQuestion, SessionGroupCreateRequest, SessionList, SessionListUpdate,
+  SessionSearchResult, SessionStage, SessionStatus, SessionView, TranscriptMetrics,
 } from "./schema/sessions.ts";
 
 /** One question's answer from the questionnaire card: chosen labels and typed text. */
@@ -19,7 +20,7 @@ import { decodeSseFrame, reconnectDelay } from "../lib/event-stream.ts";
 import { OutdatedBuildError } from "./offline.ts";
 import { GatewayHttpError, isGatewayUnavailable } from "./gateway-error.ts";
 
-export type { AutonomousMode, ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
+export type { AutonomousMode, GroupSupervisorMode, ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
 export type {
   QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SubagentTaskView,
 } from "./schema/session-events.ts";
@@ -188,7 +189,13 @@ export async function createSessionGroup(input: SessionGroupCreateRequest): Prom
 
 export async function updateSessionGroup(
   name: string,
-  patch: { name?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string },
+  patch: {
+    name?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string;
+    /** The group's own New session default; an empty string clears it back to Settings' own. */
+    autonomousMode?: AutonomousMode | "";
+    /** The group's own supervisor setting; an empty string clears it back to Settings → Tools. */
+    supervisorMode?: GroupSupervisorMode | "";
+  },
 ): Promise<SessionList> {
   const body = await fetchJson<Partial<SessionList>>(
     `/__hui/session-groups/${encodeURIComponent(name)}`,

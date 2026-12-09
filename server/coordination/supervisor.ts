@@ -11,6 +11,10 @@
  * 3. This module carries it out: one `[Supervisor]` continuation, one answered technical question, or one durable ask
  *    on `/dashboard` that stops driving the session until the operator looks.
  *
+ * A group may answer for its own sessions: `off` leaves every one of them alone, `rules-only` drives them with tier 0
+ * alone, and `auto` asks for the judge even where Settings → Tools says rules only. A group that states nothing
+ * inherits Settings.
+ *
  * Everything it counts is kept in `coordination.json`, beside each session's row: no `sessions.json` migration, and a
  * restart remembers what it already tried. One scan at a time (`previousScan`), at most `MAX_CONCURRENT_AUTO_TURNS`
  * verdicts and continuations at once, a run end as the usual trigger and a two-minute sweep as the fallback. Its
@@ -19,7 +23,7 @@
  */
 import { createHash } from "node:crypto";
 import type { CoordinationSessionRow, DurableAsk } from "../api/coordination.ts";
-import type { SessionStatus } from "../api/sessions.ts";
+import type { GroupSupervisorMode, SessionStatus } from "../api/sessions.ts";
 import type { Settings } from "../api/settings.ts";
 import { SUPERVISOR_PROMPT_PREFIX } from "../runtimes/turn-origins.ts";
 import type { SessionRecord } from "../sessions/sessions.ts";
@@ -28,7 +32,7 @@ import {
   classifyStop, isHardBlockedQuestion, progressAfterContinuation, MAX_CONCURRENT_AUTO_TURNS, MAX_STALL_CONTINUATIONS,
   SUPERVISOR_SWEEP_MS, type EscalationCause, type GuardQuestion, type StopSkip,
 } from "./supervisor-guards.ts";
-import { supervisorJudgeModel, type SupervisorJudge } from "./supervisor-judge.ts";
+import { supervisorJudgeModelFor, supervisorMode, type SupervisorJudge, type SupervisorMode } from "./supervisor-judge.ts";
 
 export { MAX_CONCURRENT_AUTO_TURNS, SUPERVISOR_SWEEP_MS };
 
@@ -59,6 +63,9 @@ export type SupervisorDeps = {
   answerQuestion: (id: string, questionId: string, body: Record<string, unknown>) => Promise<void>;
   runJudge: SupervisorJudge;
   settings: () => Promise<Settings>;
+  /** A group's own Supervisor setting, or undefined when it inherits Settings → Tools. Read once per group per pass, so
+   * a scan over a long list costs one read per group rather than one per session. */
+  groupSupervisorMode?: (group: string) => Promise<GroupSupervisorMode | undefined>;
   now: () => number;
 };
 
@@ -255,6 +262,18 @@ export function createSupervisor(deps: SupervisorDeps) {
     record.autonomous === true && !record.archived && record.bot === undefined && record.parentId === undefined
     && record.worker === undefined;
 
+  /** What one session's group leaves HUI to do: its own mode, or Settings → Tools when the group states none. */
+  async function modeFor(group: string, settings: Settings): Promise<SupervisorMode | "off"> {
+    return (await deps.groupSupervisorMode?.(group)) ?? supervisorMode(settings);
+  }
+
+  /** One group's answer per group in a pass, so a scan over a long sidebar costs one read per group, not per session. */
+  async function modesFor(groups: readonly string[], settings: Settings): Promise<Map<string, SupervisorMode | "off">> {
+    const wanted = [...new Set(groups)];
+    const read = await Promise.all(wanted.map(async (group) => [group, await modeFor(group, settings)] as const));
+    return new Map(read);
+  }
+
   function chain<T>(run: () => Promise<T>): Promise<T> {
     const next = previousScan.then(run, run);
     previousScan = next.catch(() => undefined);
@@ -325,7 +344,8 @@ export function createSupervisor(deps: SupervisorDeps) {
   async function step(
     record: SessionRecord,
     state: Awaited<ReturnType<CoordinationStore["read"]>>,
-    model: string | undefined,
+    judgeModel: string | undefined,
+    mode: SupervisorMode | "off",
     now: number,
   ): Promise<SupervisorStep> {
     const row = storedRow(state, record);
@@ -370,6 +390,7 @@ export function createSupervisor(deps: SupervisorDeps) {
       noProgressStreak: row?.noProgressStreak ?? 0,
       interrupted: record.runStartedAt !== undefined && !TURN_GOING.has(status),
       retryableFailure: record.runFailedAt !== undefined,
+      groupSupervisorOff: mode === "off",
       ...(record.runPrompt ? { resumePrompt: record.runPrompt } : {}),
       ...(questions.find((question) => !isHardBlockedQuestion(question)) ? { question: questions.find((question) => !isHardBlockedQuestion(question))! } : {}),
     }, now);
@@ -387,15 +408,15 @@ export function createSupervisor(deps: SupervisorDeps) {
 
     if (decision.kind === "triage-question") {
       // Rules only, or no model to ask: the card stays where the operator already looks.
-      if (!model) return { sessionId: record.id, action: "skipped", skip: "hard-question" };
-      return limit(() => answerQuestion(record, row, decision.question, state, model, now));
+      if (!judgeModel) return { sessionId: record.id, action: "skipped", skip: "hard-question" };
+      return limit(() => answerQuestion(record, row, decision.question, state, judgeModel, now));
     }
 
     // A stop: tier 1 reads the digest, and a gateway without a model leaves the session exactly as it is.
-    if (!model) return { sessionId: record.id, action: "skipped", skip: "unchanged" };
+    if (!judgeModel) return { sessionId: record.id, action: "skipped", skip: "unchanged" };
     return limit(async (): Promise<SupervisorStep> => {
       const digest = await digestFor(state, record, row, record.runFailedAt ? "the last run failed" : record.runStartedAt ? "the run was interrupted" : undefined);
-      const verdict = await deps.runJudge.stop({ model, cwd: record.cwd, digest: supervisorDigestText(digest) });
+      const verdict = await deps.runJudge.stop({ model: judgeModel, cwd: record.cwd, digest: supervisorDigestText(digest) });
       if (verdict.verdict === "continue") {
         return sendContinuation(record, row, `${verdict.nextStep}\n\nWhy: ${verdict.reason}`, status, fingerprint, now, { resumed: false });
       }
@@ -511,14 +532,17 @@ export function createSupervisor(deps: SupervisorDeps) {
   async function scan(): Promise<SupervisorOutcome> {
     return chain(async () => {
       const [records, settings] = await Promise.all([deps.records(), deps.settings()]);
-      const model = supervisorJudgeModel(settings);
       const now = deps.now();
       const state = await deps.store.read();
-      const steps = await Promise.all(records
-        .filter(drivable)
-        .map((record) => step(record, state, model, now).catch((error: unknown): SupervisorStep => ({
-          sessionId: record.id, action: "failed", reason: error instanceof Error ? error.message : String(error),
-        }))));
+      const drivableRecords = records.filter(drivable);
+      const modes = await modesFor(drivableRecords.map((record) => record.group), settings);
+      const steps = await Promise.all(drivableRecords
+        .map((record) => {
+          const mode = modes.get(record.group) ?? supervisorMode(settings);
+          return step(record, state, supervisorJudgeModelFor(settings, mode), mode, now).catch((error: unknown): SupervisorStep => ({
+            sessionId: record.id, action: "failed", reason: error instanceof Error ? error.message : String(error),
+          }));
+        }));
       return { steps };
     });
   }
@@ -529,7 +553,8 @@ export function createSupervisor(deps: SupervisorDeps) {
       const record = (await deps.records()).find((each) => each.id === sessionId);
       if (!record || !drivable(record)) return { steps: [] };
       const [settings, state] = await Promise.all([deps.settings(), deps.store.read()]);
-      const step0 = await step(record, state, supervisorJudgeModel(settings), deps.now())
+      const mode = await modeFor(record.group, settings);
+      const step0 = await step(record, state, supervisorJudgeModelFor(settings, mode), mode, deps.now())
         .catch((error: unknown): SupervisorStep => ({ sessionId, action: "failed", reason: error instanceof Error ? error.message : String(error) }));
       return { steps: [step0] };
     });
@@ -538,13 +563,18 @@ export function createSupervisor(deps: SupervisorDeps) {
   /**
    * A started gateway: every Autonomous session HUI may drive is opened once, so a run this machine lost mid-turn is
    * recovered even when nobody has that chat in front of them, and then one sweep runs. A session on a worker is left
-   * to that machine, and one the supervisor paused waits for the operator.
+   * to that machine, one whose group sets Supervisor Off is left to the operator, and one the supervisor paused waits
+   * for the operator.
    */
   async function boot(): Promise<SupervisorOutcome> {
     const state = await deps.store.read();
+    const settings = await deps.settings();
+    const records = (await deps.records()).filter(drivable);
+    const modes = await modesFor(records.map((record) => record.group), settings);
     const started: string[] = [];
-    for (const record of (await deps.records()).filter(drivable)) {
+    for (const record of records) {
       if (record.stage === "done") continue;
+      if ((modes.get(record.group) ?? supervisorMode(settings)) === "off") continue;
       if (storedRow(state, record)?.paused === true) continue;
       if (deps.isLive(record.id)) continue;
       if (deps.ensure(record)) started.push(record.id);
@@ -572,7 +602,11 @@ export function createSupervisor(deps: SupervisorDeps) {
       await patch(record, cleared, now);
       const settings = await deps.settings();
       const state = await deps.store.read();
-      await step(record, state, supervisorJudgeModel(settings), now).catch(() => undefined);
+      // An explicit "continue now" still resumes a session whose group sets Supervisor Off: the operator asked for this
+      // one, and without a judge the continuation it takes is the mechanical one rules-only makes.
+      const mode = await modeFor(record.group, settings);
+      await step(record, state, supervisorJudgeModelFor(settings, mode), mode, now)
+        .catch(() => undefined);
       return (await deps.store.read()).groups[record.group]?.rows[record.id] ?? patch(record, cleared, now);
     });
   }

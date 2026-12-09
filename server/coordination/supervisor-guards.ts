@@ -74,10 +74,12 @@ export function isHardBlockedQuestion(question: GuardQuestion): boolean {
 }
 
 /** Why the supervisor leaves a session alone; every one of them is a decision somebody else already made. */
+/** Why tier 0 left a session alone. `group-off` is the one the group's own Supervisor setting decides, before any rule
+ * reads the session. */
 export type StopSkip =
   | "not-autonomous" | "planning" | "paused" | "archived" | "bot-chat" | "subagent" | "done" | "goal-settled"
   | "active-turn" | "queued" | "watcher-running" | "subagent-working" | "hard-question" | "composer-draft"
-  | "operator-cooldown" | "unchanged";
+  | "operator-cooldown" | "unchanged" | "group-off";
 
 /** What the supervisor does with a stopped session, decided without a model. */
 export type StopDecision =
@@ -135,6 +137,8 @@ export type StopFacts = {
   resumePrompt?: string;
   /** The technical question the session is stopped on, when there is one. */
   question?: GuardQuestion;
+  /** The session's group sets Supervisor Off: HUI leaves every session of it alone, whatever the rules would say. */
+  groupSupervisorOff: boolean;
 };
 
 const WORKING = new Set(["starting", "running", "reconnecting", "disconnected"]);
@@ -151,6 +155,8 @@ const activeTurn = (status: SessionStatus): boolean => WORKING.has(status);
 export function classifyStop(facts: StopFacts, now = Date.now()): StopDecision {
   const skip = (reason: StopSkip): StopDecision => ({ kind: "skip", skip: reason });
   if (!facts.autonomous) return skip("not-autonomous");
+  // Before any rule reads the session: a group whose own Supervisor setting is Off is one HUI never drives.
+  if (facts.groupSupervisorOff) return skip("group-off");
   if (facts.planning) return skip("planning");
   if (facts.paused) return skip("paused");
   if (facts.archived) return skip("archived");

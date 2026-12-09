@@ -12,10 +12,10 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
 import { CONFIG_DIR } from "../paths.ts";
-import { isAutonomousMode } from "../api/sessions.ts";
+import { isAutonomousMode, isGroupSupervisorMode } from "../api/sessions.ts";
 import type {
-  AutonomousMode, ProgressCard, SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus, SessionStage,
-  SessionStageSource,
+  AutonomousMode, GroupSupervisorMode, ProgressCard, SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus,
+  SessionStage, SessionStageSource,
 } from "../api/sessions.ts";
 import { parseProgressCard } from "./progress-card.ts";
 import { isSessionStage, isSessionStageSource } from "./session-stages.ts";
@@ -173,6 +173,10 @@ export type SessionGroupConfig = {
   baseRef?: string;
   /** Remote worker its sessions run on; absent runs them on this machine. */
   worker?: string;
+  /** The mode its sessions start in, and what New Session pre-selects from this group; absent inherits Settings. */
+  autonomousMode?: AutonomousMode;
+  /** This group's own supervisor setting; absent inherits Settings → Tools. */
+  supervisorMode?: GroupSupervisorMode;
 };
 
 /** A group's New session defaults as a request states them: an empty string
@@ -182,6 +186,8 @@ export type SessionGroupDefaults = {
   workspaceMode?: "branch" | "worktree" | "";
   baseRef?: string;
   worker?: string;
+  autonomousMode?: AutonomousMode | "";
+  supervisorMode?: GroupSupervisorMode | "";
 };
 
 /** The group with `defaults` applied; a cleared field is dropped rather than
@@ -191,12 +197,16 @@ function withGroupDefaults(group: SessionGroupConfig, defaults: SessionGroupDefa
   const workspaceMode = defaults.workspaceMode === undefined ? group.workspaceMode : defaults.workspaceMode || undefined;
   const baseRef = defaults.baseRef === undefined ? group.baseRef : defaults.baseRef || undefined;
   const worker = defaults.worker === undefined ? group.worker : defaults.worker || undefined;
+  const autonomousMode = defaults.autonomousMode === undefined ? group.autonomousMode : defaults.autonomousMode || undefined;
+  const supervisorMode = defaults.supervisorMode === undefined ? group.supervisorMode : defaults.supervisorMode || undefined;
   return {
     label: group.label,
     ...(cwd ? { cwd } : {}),
     ...(workspaceMode ? { workspaceMode } : {}),
     ...(baseRef ? { baseRef } : {}),
     ...(worker ? { worker } : {}),
+    ...(autonomousMode ? { autonomousMode } : {}),
+    ...(supervisorMode ? { supervisorMode } : {}),
   };
 }
 
@@ -463,10 +473,16 @@ function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   const workspaceMode = raw["workspaceMode"];
   const baseRef = str(raw["baseRef"]).trim();
   const worker = str(raw["worker"]).trim();
+  const autonomousMode = raw["autonomousMode"];
+  const supervisorMode = raw["supervisorMode"];
   if (workspaceMode !== undefined && workspaceMode !== "branch" && workspaceMode !== "worktree") return undefined;
+  // A stored mode the registry cannot read invalidates the whole group record, as a bad environment does.
+  if (autonomousMode !== undefined && !isAutonomousMode(autonomousMode)) return undefined;
+  if (supervisorMode !== undefined && !isGroupSupervisorMode(supervisorMode)) return undefined;
   return { label, ...(cwd ? { cwd } : {}),
     ...(workspaceMode ? { workspaceMode } : {}), ...(baseRef ? { baseRef } : {}),
-    ...(worker ? { worker } : {}) };
+    ...(worker ? { worker } : {}),
+    ...(autonomousMode ? { autonomousMode } : {}), ...(supervisorMode ? { supervisorMode } : {}) };
 }
 
 function normalizeGroups(

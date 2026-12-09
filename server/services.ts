@@ -749,6 +749,8 @@ export const supervisor = createSupervisor({
   },
   runJudge: createSupervisorJudge(),
   settings: readHuiSettings,
+  // Each group answers for its own sessions, one registry read per group per pass (`supervisor.ts` reads it once).
+  groupSupervisorMode: async (group) => (await readSessionGroups()).find((each) => each.label === group)?.supervisorMode,
   now: () => Date.now(),
 });
 /** The question cards each session was showing last: a card that is gone was answered there or dropped with its turn,
@@ -996,8 +998,11 @@ async function createSessionFromAgent(callerSessionId: string, params: Record<st
     ...(defaults.baseRef ? { baseRef: defaults.baseRef } : {}),
     ...(lead.model ? { model: lead.model } : {}),
     ...(lead.thinking ? { thinking: lead.thinking } : {}),
-    // Autonomous from its first request, so the phase protocol and the mode reach the lead's first prompt.
+    // Autonomous from its first request, so the phase protocol and the mode reach the lead's first prompt. A group's
+    // own default picks the mode; its Off leaves the lead's plan-first, because the session it starts is this group's
+    // PR lead and a session that does not run Autonomous cannot lead.
     autonomous: true,
+    ...(defaults.autonomousMode && defaults.autonomousMode !== "off" ? { autonomousMode: defaults.autonomousMode } : {}),
   } as Record<string, unknown>);
   // The session is the PR lead, and the caller watches it for the heartbeat.
   await updateRegistry((records) => records.map((current) => {

@@ -7652,6 +7652,22 @@
         }
       }
     },
+    "GroupSupervisorMode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "type": "string",
+          "const": "rules-only"
+        },
+        {
+          "type": "string",
+          "const": "off"
+        }
+      ]
+    },
     "HostMetrics": {
       "type": "object",
       "required": [
@@ -11523,6 +11539,12 @@
         "worker": {
           "type": "string"
         },
+        "autonomousMode": {
+          "$ref": "#/$defs/AutonomousMode"
+        },
+        "supervisorMode": {
+          "$ref": "#/$defs/GroupSupervisorMode"
+        },
         "sessions": {
           "type": "array",
           "items": {
@@ -11564,6 +11586,46 @@
         },
         "baseRef": {
           "type": "string"
+        },
+        "autonomousMode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "off"
+            },
+            {
+              "type": "string",
+              "const": "plan-first"
+            },
+            {
+              "type": "string",
+              "const": "full-auto"
+            },
+            {
+              "type": "string",
+              "const": ""
+            }
+          ]
+        },
+        "supervisorMode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "auto"
+            },
+            {
+              "type": "string",
+              "const": "rules-only"
+            },
+            {
+              "type": "string",
+              "const": "off"
+            },
+            {
+              "type": "string",
+              "const": ""
+            }
+          ]
         }
       }
     },
@@ -11645,6 +11707,12 @@
         },
         "worker": {
           "type": "string"
+        },
+        "autonomousMode": {
+          "$ref": "#/$defs/AutonomousMode"
+        },
+        "supervisorMode": {
+          "$ref": "#/$defs/GroupSupervisorMode"
         },
         "ids": {
           "type": "array",
@@ -16948,6 +17016,7 @@
     ],
     "sessions": [
       "AutonomousMode",
+      "GroupSupervisorMode",
       "JiraStatusCategory",
       "ProgressCard",
       "ProgressStep",

@@ -36,6 +36,23 @@ export function isAutonomousMode(value: unknown): value is AutonomousMode {
   return typeof value === "string" && AUTONOMOUS_MODES.includes(value);
 }
 
+/**
+ * How HUI's supervisor treats one group's sessions, where Settings → Tools states the gateway's own answer. `auto` lets
+ * the stateless judge read a stop, `rules-only` drives them with tier-0 rules alone, and `off` leaves every session of
+ * the group alone. A group that states none inherits Settings.
+ */
+export const GroupSupervisorMode = Type.Union([
+  Type.Literal("auto"), Type.Literal("rules-only"), Type.Literal("off"),
+], { $id: "GroupSupervisorMode" });
+export type GroupSupervisorMode = Static<typeof GroupSupervisorMode>;
+
+const GROUP_SUPERVISOR_MODES: readonly string[] = ["auto", "rules-only", "off"];
+
+/** A stored or requested value, when it names one of a group's supervisor modes. */
+export function isGroupSupervisorMode(value: unknown): value is GroupSupervisorMode {
+  return typeof value === "string" && GROUP_SUPERVISOR_MODES.includes(value);
+}
+
 export const SessionStageSource = Type.Union([
   Type.Literal("operator"), Type.Literal("agent"), Type.Literal("pullRequest"),
 ], { $id: "SessionStageSource" });
@@ -195,6 +212,11 @@ const groupDefaults = {
   workspaceMode: Type.Optional(Type.Union([Type.Literal("branch"), Type.Literal("worktree")])),
   baseRef: Type.Optional(Type.String()),
   worker: Type.Optional(Type.String()),
+  /** The mode New Session pre-selects for this group, and the mode a Chief of Staff's sessions start in; absent inherits
+   * Settings' Autonomous default. */
+  autonomousMode: Type.Optional(AutonomousMode),
+  /** This group's own answer for how its sessions are supervised; absent inherits Settings → Tools. */
+  supervisorMode: Type.Optional(GroupSupervisorMode),
 };
 
 /** Creating a group together with the New session defaults it starts with; an
@@ -205,6 +227,12 @@ export const SessionGroupCreateRequest = Type.Object({
   worker: Type.Optional(Type.String()),
   workspaceMode: Type.Optional(Type.Union([Type.Literal("branch"), Type.Literal("worktree"), Type.Literal("")])),
   baseRef: Type.Optional(Type.String()),
+  autonomousMode: Type.Optional(Type.Union([
+    Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"), Type.Literal(""),
+  ])),
+  supervisorMode: Type.Optional(Type.Union([
+    Type.Literal("auto"), Type.Literal("rules-only"), Type.Literal("off"), Type.Literal(""),
+  ])),
 }, { $id: "SessionGroupCreateRequest" });
 export type SessionGroupCreateRequest = Static<typeof SessionGroupCreateRequest>;
 

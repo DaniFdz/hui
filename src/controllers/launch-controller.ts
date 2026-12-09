@@ -10,11 +10,15 @@ import { loadGitCheckout, type GitCheckoutInfo, type RuntimeCommand, type Sessio
 import { loadWorkingDirectorySuggestions } from "../api/working-directories.ts";
 import { loadWorkers, workerAction, type WorkerView } from "../api/workers.ts";
 import type { AutonomousMode } from "../api/schema/sessions.ts";
-import { groupCheckoutDefaults } from "../lib/group-session-defaults.ts";
+import { groupAutonomyDefault, groupCheckoutDefaults } from "../lib/group-session-defaults.ts";
 import type { PiSnapshot } from "../lib/pi.ts";
 import type { HomeProps } from "../views/home.ts";
 
-type LaunchDefaults = { group: string; cwd: string; workspaceMode?: "branch" | "worktree"; baseRef?: string };
+type LaunchDefaults = {
+  group: string; cwd: string; workspaceMode?: "branch" | "worktree"; baseRef?: string;
+  /** The mode the group itself starts sessions in; absent inherits Settings' Autonomous default. */
+  autonomousMode?: AutonomousMode;
+};
 
 export class LaunchController {
   defaults: LaunchDefaults | undefined;
@@ -69,6 +73,7 @@ export class LaunchController {
           cwd: group.cwd ?? group.sessions[0]?.cwd ?? "",
           ...(group.workspaceMode ? { workspaceMode: group.workspaceMode } : {}),
           ...(group.baseRef ? { baseRef: group.baseRef } : {}),
+          ...(group.autonomousMode ? { autonomousMode: group.autonomousMode } : {}),
         }
       : undefined;
     // A group that names a machine runs there; the others keep the sticky choice.
@@ -181,10 +186,12 @@ export class LaunchController {
   }
 
   /** Settings' Autonomous default: New Session opens on it, so a visit to the form never starts where the last one left
-   * off, and a change to the setting reaches the form without a reload. */
+   * off, and a change to the setting reaches the form without a reload. A group opened here may state its own default,
+   * which wins over Settings for the sessions it starts. */
   selectDefaultAutonomousMode(mode: AutonomousMode): void {
     this.defaultAutonomousMode = mode;
-    if (this.autonomousMode !== mode) this.#set({ autonomousMode: mode });
+    const effective = groupAutonomyDefault(this.defaults, mode);
+    if (this.autonomousMode !== effective) this.#set({ autonomousMode: effective });
   }
 
   loadWorkers(): void {

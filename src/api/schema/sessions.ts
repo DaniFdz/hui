@@ -3,6 +3,8 @@ import type { SessionPullRequest } from "./github.ts";
 
 export type AutonomousMode = ("off") | ("plan-first") | ("full-auto");
 
+export type GroupSupervisorMode = ("auto") | ("rules-only") | ("off");
+
 export type JiraStatusCategory = ("new") | ("indeterminate") | ("done");
 
 export type ProgressCard = { "markdown": string; "steps": Array<ProgressStep>; };
@@ -39,15 +41,15 @@ export type SessionGoalRequest = ({ "action": "start"; "objective": string; }) |
 
 export type SessionGoalStatus = ("active") | ("paused") | ("blocked") | ("complete");
 
-export type SessionGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "sessions": Array<SessionView>; };
+export type SessionGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "sessions": Array<SessionView>; };
 
-export type SessionGroupCreateRequest = { "name": string; "cwd"?: string; "worker"?: string; "workspaceMode"?: ("branch") | ("worktree") | (""); "baseRef"?: string; };
+export type SessionGroupCreateRequest = { "name": string; "cwd"?: string; "worker"?: string; "workspaceMode"?: ("branch") | ("worktree") | (""); "baseRef"?: string; "autonomousMode"?: ("off") | ("plan-first") | ("full-auto") | (""); "supervisorMode"?: ("auto") | ("rules-only") | ("off") | (""); };
 
 export type SessionJiraIssue = { "key": string; "url": string; "summary"?: string; "status"?: string; "statusCategory"?: JiraStatusCategory; "issueType"?: string; "description"?: string; };
 
 export type SessionList = { "revision": number; "groups": Array<SessionGroup>; };
 
-export type SessionListLayoutGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "ids": Array<string>; };
+export type SessionListLayoutGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "ids": Array<string>; };
 
 export type SessionListUpdate = { "revision": number; "groups"?: Array<SessionListLayoutGroup>; "upserts": Array<SessionView>; };
 

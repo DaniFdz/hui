@@ -33,6 +33,8 @@ import {
   subscribeSession,
   updateSessionGroup,
   type Attachment,
+  type AutonomousMode,
+  type GroupSupervisorMode,
   type RuntimeEvent,
   type RuntimeCompaction,
   type RuntimeQuestion,
@@ -304,7 +306,12 @@ export class HuiApp extends HuiElement {
   @state() private groupDefaultMode: "branch" | "worktree" = "branch";
   @state() private groupDefaultRef = "";
   @state() private groupDefaultWorker = "";
-  /** The checkbox on a new group: also create its Chief of Staff in the same step. */
+  /** The mode the group's own sessions start in, and `""` while it inherits Settings' Autonomous default. */
+  @state() private groupDefaultAutonomousMode: AutonomousMode | "" = "";
+  /** The group's own supervisor setting, and `""` while it inherits Settings → Tools. */
+  @state() private groupDefaultSupervisorMode: GroupSupervisorMode | "" = "";
+  /** The checkbox on a new group, and on the New session defaults of a group without one: also create its Chief of
+   * Staff in the same step. */
   @state() private groupCreateChief = false;
   @state() private groupCheckout: GitCheckoutInfo | undefined;
   @state() private groupCheckoutLoading = false;
@@ -757,6 +764,7 @@ export class HuiApp extends HuiElement {
     this.composer.refreshDraftIndicators();
     if (!this.embeddedPane) {
       void this.refreshSessions();
+      this.launcher.selectDefaultAutonomousMode(this.control.settings.sessions.autonomousDefault);
       this.loadLaunchPreferences();
       // The home page shows the launch form too, without a page navigation.
       this.launcher.loadWorkers();
@@ -3129,9 +3137,9 @@ export class HuiApp extends HuiElement {
   }
 
   private openNewSession = (group?: SessionGroup) => {
-    // The form opens at Settings' own default for a session nobody chose a mode for.
-    this.launcher.selectDefaultAutonomousMode(this.control.settings.sessions.autonomousDefault);
+    // The group's own mode when it states one, else Settings' default for a session nobody chose a mode for.
     this.launcher.open(group);
+    this.launcher.selectDefaultAutonomousMode(this.control.settings.sessions.autonomousDefault);
     this.openPageById("new-session");
   };
 
@@ -3159,6 +3167,8 @@ export class HuiApp extends HuiElement {
       this.groupDefaultMode = "branch";
       this.groupDefaultRef = "";
       this.groupDefaultWorker = "";
+      this.groupDefaultAutonomousMode = "";
+      this.groupDefaultSupervisorMode = "";
       this.groupCheckout = undefined;
       this.groupCheckoutDirectory = "";
       this.groupCheckoutLoading = false;
@@ -3173,8 +3183,14 @@ export class HuiApp extends HuiElement {
       this.groupDefaultMode = next.group.workspaceMode ?? "branch";
       this.groupDefaultRef = next.group.baseRef ?? "";
       this.groupDefaultWorker = next.group.worker ?? "";
+      this.groupDefaultAutonomousMode = next.group.autonomousMode ?? "";
+      this.groupDefaultSupervisorMode = next.group.supervisorMode ?? "";
+      // Only a group without a chief offers to create one, so the checkbox starts cleared.
+      this.groupCreateChief = false;
       this.groupCheckoutDirectory = "";
       this.launcher.loadWorkers();
+      // Its roster says whether this group already has a chief to open.
+      this.ensureBots();
       this.requestGroupCheckout(this.groupDefaultCwd, true);
     }
   };
@@ -3278,7 +3294,8 @@ export class HuiApp extends HuiElement {
     const state = this.groupAction;
     const name = value("name");
     const directory = value("cwd");
-    const wantsChief = state.action === "new" && this.groupCreateChief;
+    // A group may get its Chief of Staff while its New session defaults are saved, not only as it is created.
+    const wantsChief = (state.action === "new" || state.action === "defaults") && this.groupCreateChief;
     if (wantsChief && !directory) {
       this.groupMutationError = "Choose a working directory first: a Chief of Staff starts this group's sessions there.";
       return;
@@ -3286,14 +3303,19 @@ export class HuiApp extends HuiElement {
     this.groupMutationPending = true;
     this.groupMutationError = "";
     const git = this.groupCheckout?.available;
+    // A mode the dialog leaves on "Use global default" clears the group's own answer, so it inherits Settings again.
+    const autonomy = this.groupDefaultAutonomousMode;
+    const supervisor = this.groupDefaultSupervisorMode;
     const operation = state.action === "new"
       ? createSessionGroup({ name, cwd: directory, worker: this.groupDefaultWorker,
-          workspaceMode: git ? this.groupDefaultMode : "", baseRef: git ? this.groupDefaultRef : "" })
+          workspaceMode: git ? this.groupDefaultMode : "", baseRef: git ? this.groupDefaultRef : "",
+          autonomousMode: autonomy, supervisorMode: supervisor })
       : state.action === "rename"
         ? updateSessionGroup(state.group.label, { name })
         : state.action === "defaults"
           ? updateSessionGroup(state.group.label, { cwd: directory, worker: this.groupDefaultWorker,
-              workspaceMode: git ? this.groupDefaultMode : "", baseRef: git ? this.groupDefaultRef : "" })
+              workspaceMode: git ? this.groupDefaultMode : "", baseRef: git ? this.groupDefaultRef : "",
+              autonomousMode: autonomy, supervisorMode: supervisor })
           : deleteSessionGroup(state.group.label);
     void operation
       .then(({ revision, groups }) => {
@@ -3309,7 +3331,7 @@ export class HuiApp extends HuiElement {
           if (refreshed) this.conversation.select(refreshed);
         }
         this.closeGroupAction();
-        if (wantsChief) void this.createChiefForCreatedGroup(name);
+        if (wantsChief) void this.createChiefForCreatedGroup(state.action === "defaults" ? state.group.label : name);
       })
       .catch((error: unknown) => {
         this.groupMutationError = error instanceof Error ? error.message : "Could not update that group.";
@@ -3320,8 +3342,10 @@ export class HuiApp extends HuiElement {
   };
 
   /** The machine, directory and Git targets a group's sessions start in, shared by creating a group and editing its
-   * New session defaults. */
+   * New session defaults; the same dialog also states how those sessions start and how they are supervised. */
   private renderGroupTargetFields() {
+    const globalAuto = this.control.settings.sessions.autonomousDefault;
+    const globalSupervisor = this.control.settings.sessions.supervisorMode;
     return html`
       ${this.launcher.workers.length ? html`<div class="field input-dialog__field"><span>Run on</span>
         ${renderPicker({ label: "Run on", value: this.groupDefaultWorker, disabled: this.groupMutationPending,
@@ -3357,7 +3381,62 @@ export class HuiApp extends HuiElement {
         </div>
         ${this.groupDefaultMode === "worktree" ? html`<p class="exec-approval-sub">Choose a branch suffix when starting each session.</p>` : null}
       ` : null}
+      <div class="field input-dialog__field"><span>Default autonomy</span>
+        ${renderPicker({ label: "Default autonomy", value: this.groupDefaultAutonomousMode, disabled: this.groupMutationPending,
+          options: [
+            { value: "", label: "Use global default", description: `New sessions open on Settings' Autonomous default (${globalAuto}).` },
+            { value: "off", label: "Supervised (Off)", description: "Start new sessions in manual planning mode." },
+            { value: "plan-first", label: "Plan-first", description: "Submit a plan for approval before implementing." },
+            { value: "full-auto", label: "Full-auto", description: "Record the plan and drive straight to a draft PR." },
+          ],
+          showSelectedDescription: true,
+          onChange: (value) => {
+            this.groupDefaultAutonomousMode = value === "off" || value === "plan-first" || value === "full-auto" ? value : "";
+          } })}
+      </div>
+      <div class="field input-dialog__field"><span>Supervisor</span>
+        ${renderPicker({ label: "Supervisor", value: this.groupDefaultSupervisorMode, disabled: this.groupMutationPending,
+          options: [
+            { value: "", label: "Use global default", description: `Inherits Settings → Tools (${globalSupervisor}).` },
+            { value: "auto", label: "Auto", description: "Tier-0 guards plus a stateless judge that unblocks stopped sessions." },
+            { value: "rules-only", label: "Rules only", description: "Resume crashed runs mechanically; escalate idle stops." },
+            { value: "off", label: "Off", description: "Disable automatic supervision for this group." },
+          ],
+          showSelectedDescription: true,
+          onChange: (value) => {
+            this.groupDefaultSupervisorMode = value === "auto" || value === "rules-only" || value === "off" ? value : "";
+          } })}
+      </div>
     `;
+  }
+
+  /** The Chief of Staff a group already has: the bot whose own group it is. */
+  private groupChief = (label: string): BotView | undefined =>
+    this.bots.list.find((bot) => bot.group === label && !bot.archived);
+
+  /** The group's chief chat, opened from the dialog that reports the group already has one. */
+  private openGroupChief = (botId: string) => {
+    this.closeGroupAction();
+    this.openBot(botId);
+  };
+
+  /**
+   * The Chief of Staff field of New session defaults: the chief a group already has, with the button that opens its
+   * chat, or the same checkbox New group offers, whose submit creates it beside the saved defaults.
+   */
+  private renderGroupChiefFields(label: string) {
+    const chief = this.groupChief(label);
+    return html`<div class="input-dialog__field group-action-dialog__chief">
+      <span class="group-action-dialog__chief-title">Chief of Staff</span>
+      ${chief ? html`
+        <p class="group-action-dialog__chief-active">Chief of Staff active: ${chief.name} · ${chief.status}</p>
+        <button type="button" class="btn" ?disabled=${this.groupMutationPending} @click=${() => this.openGroupChief(chief.id)}>Open Chief</button>
+      ` : html`
+        <label class="group-action-dialog__chief-choice"><input type="checkbox" aria-describedby="group-action-chief-description" .checked=${this.groupCreateChief} ?disabled=${this.groupMutationPending}
+          @change=${(event: Event) => { this.groupCreateChief = (event.currentTarget as HTMLInputElement).checked; }} /><span>Create a Chief of Staff</span></label>
+        <span class="exec-approval-sub" id="group-action-chief-description">A chief plans and starts this group's work from its own chat, using this directory for the sessions it creates.</span>
+      `}
+    </div>`;
   }
 
   private renderGroupActionDialog() {
@@ -3379,8 +3458,9 @@ export class HuiApp extends HuiElement {
       <form class="exec-approval-card" method="dialog" @submit=${this.submitGroupAction}>
         <div class="exec-approval-title" id="group-action-title">${title}</div>
         ${state.action === "defaults" ? html`
-          <div class="exec-approval-sub">Choose where sessions created from this group start.</div>
+          <div class="exec-approval-sub">Choose where sessions created from this group start, and how they run.</div>
           ${this.renderGroupTargetFields()}
+          ${this.renderGroupChiefFields(state.group.label)}
         ` : state.action === "new" ? html`
           <label class="field input-dialog__field"><span>Group name</span><input class="settings-input" name="name" type="text" required maxlength="200" /></label>
           ${this.renderGroupTargetFields()}

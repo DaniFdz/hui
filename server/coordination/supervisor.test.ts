@@ -45,6 +45,7 @@ type HarnessOptions = {
   lastOperatorAt?: Record<string, number>;
   lastAssistant?: Record<string, string>;
   composerDraft?: Record<string, { at: number }>;
+  groupSupervisorMode?: Record<string, "auto" | "rules-only" | "off">;
 };
 
 function harness(options: HarnessOptions = {}) {
@@ -72,6 +73,7 @@ function harness(options: HarnessOptions = {}) {
     hasComposerDraft: (id) => options.composerDraft?.[id],
     lastOperatorAt: (id) => options.lastOperatorAt?.[id],
     lastAssistant: (id) => options.lastAssistant?.[id],
+    ...(options.groupSupervisorMode ? { groupSupervisorMode: async (group: string) => options.groupSupervisorMode?.[group] } : {}),
     artifactHash: (each) => supervisorArtifactHash({ lastReply: options.lastAssistant?.[each.id], activity: 1 }),
     prompt: async (id, text, requestId) => {
       prompted.push({ id, text, requestId });
@@ -273,6 +275,23 @@ test("rules only never asks a model, and a gateway with no utility model asks no
   // Rules only still resumes a lost run: that one is mechanical.
   const lost = harness({ records: [record("s1", { runStartedAt: TIME })], settings: { sessions: { supervisorMode: "rules-only" } } });
   assert.deepEqual(action((await lost.supervisor.scan()).steps), ["resumed"]);
+
+  // Per-group supervisorMode overrides the global setting: off skips even lost runs, auto enables the judge over global rules-only.
+  const groupOff = harness({
+    records: [record("s-off", { group: "Manual", runStartedAt: TIME })],
+    settings: { sessions: { supervisorMode: "auto" }, models: { utility: "fixture/mini" } },
+    groupSupervisorMode: { Manual: "off" },
+  });
+  assert.deepEqual((await groupOff.supervisor.scan()).steps.map((step) => (step.action === "skipped" ? step.skip : step.action)), ["group-off"]);
+  assert.equal(groupOff.prompted.length, 0);
+
+  const groupAuto = harness({
+    records: [record("s-auto", { group: "Fast" })],
+    settings: { sessions: { supervisorMode: "rules-only" }, models: { utility: "fixture/mini" } },
+    groupSupervisorMode: { Fast: "auto" },
+  });
+  assert.deepEqual(action((await groupAuto.supervisor.scan()).steps), ["continued"]);
+  assert.equal(groupAuto.asked.length, 1);
 });
 
 test("a session a bot started, a child, an archived one and one that is done are never touched", async () => {
