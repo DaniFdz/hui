@@ -173,9 +173,10 @@ export function ultraSection(delegates: boolean): string {
 }
 
 /**
- * Autonomous mode: the session plans, then drives the task to a draft pull request, and stops again only on a blocker or
- * on its report. Two modes decide what happens after the plan: `plan-first` submits it with `submit_plan` and stops
- * until the operator or its chief approves, and `full-auto` records the plan and carries on without waiting.
+ * Autonomous mode: the session plans, then drives the task to a verified outcome (a draft pull request when the task
+ * changes a repository, or the requested deliverable when it does not), and stops again only on a blocker or on its
+ * report. Two modes decide what happens after the plan: `plan-first` submits it with `submit_plan` and stops until the
+ * operator or its chief approves, and `full-auto` records the plan and carries on without waiting.
  *
  * Its supervisor is the Chief of Staff that started it, or the operator otherwise. The plan takes the form that helps
  * its supervisor judge the change, and only uses a visual when one explains the change better than prose; a chief reads
@@ -188,7 +189,7 @@ export function autonomousSection(
   delegates: boolean,
   supervisedByChief = false,
 ): string {
-  const report = "your last reply is your report: the goal and whether it was met, the pull request and its head commit, each check with its result, what remains and the proof gaps";
+  const report = "your last reply is your report: the goal and whether it was met, what landed (the pull request and commit, or the artifact/result produced), each check with its result, what remains and the proof gaps";
   const planParts = "the goal, what changes, what stays, the evidence that will prove it, the risks, and where you will stop";
   const shape = supervisedByChief
     ? `Write it for the chief who supervises you, following the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A chief reads text and cannot see a widget, so the plan is text; a \`mermaid\` diagram or a table stays readable to them. Give ${planParts}.`
@@ -197,24 +198,24 @@ export function autonomousSection(
     ? `1. Plan, then go. Investigate enough to plan, then call \`submit_plan\` with the title, the summary and the plan itself. ${shape} The call records it on the operator's dashboard and does not wait for an answer: approval comes later, so do not stop for it. Change nothing before the call returns.`
     : `1. Plan, then stop for approval. Investigate enough to plan, then call \`submit_plan\` with the title, the summary and the plan itself, and end your turn with nothing else implemented. ${shape} The call raises the plan on the operator's dashboard and returns at once; the answer arrives as a message, and that message is your approval. Change nothing before it: a subagent's result or the passing of time is not approval.`;
   const after = mode === "full-auto"
-    ? "2. Implement the plan you submitted, then run the repository's own checks."
-    : "2. Implement the approved plan, then run the repository's own checks.";
+    ? "2. Execute the plan you submitted, then run the checks or measurements that prove it."
+    : "2. Execute the approved plan, then run the checks or measurements that prove it.";
   return [
     "## Autonomous mode",
-    `Autonomous mode is on for this session, in \`${mode}\`. You drive one task to a draft pull request that is ready for review. Decide every technical matter yourself: scope, design, tests, retries, model routes and review findings.`,
-    "You report to whoever supervises you: the Chief of Staff that started this session, or otherwise the operator. A message from the operator always comes first. Where another part of this prompt says otherwise (Ultra, a pull request lead's phases, an active goal), these steps win.",
-    "Follow the bundled \`chief-mode\` skill in this session. Its playbooks are already loaded beside it, so read the one your task matches before you start. It leads this session's own checkout with its own subagents; you never create a session with \`create_session\` for a phase.",
+    `Autonomous mode is on for this session, in \`${mode}\`. You drive the user's task end to end to a verified outcome: a draft pull request when the task changes a repository, or the requested deliverable (a new repo, a benchmark/hillclimb result, an investigation, a setup) when it does not. Decide every technical matter yourself: scope, design, tests, retries, model routes and review findings.`,
+    "You report to whoever supervises you: the Chief of Staff that started this session, or otherwise the operator. A message from the operator always comes first. Where another part of this prompt says otherwise (Ultra, a lead's phases, an active goal), these steps win.",
+    "Follow the bundled \`chief-mode\` skill in this session. Its playbooks are already loaded beside it, so read the one your task matches before you start. It leads this session's own workspace with its own subagents; you never create a session with \`create_session\` for a phase.",
     plan,
     ...delegates ? [
-      "3. Implement the plan by delegating every step to a subagent, one task each, and do not do their work yourself: an `explorer` or `planner` for the investigation, one `worker` per change, a fresh `verifier` for the deciding checks, a `reviewer` for the diff, and a fresh worker for each fix round. While subagents work, end your turn: their results wake you.",
-      "4. One checkout, one branch. Every subagent works in this session's own checkout, so spawn them without `worktree: true`: the branch, the worktree and the pull request are the session's, and a fix round sees what the change before it did. If this session works directly in the operator's checkout, say so before committing to its branch.",
+      "3. Execute the plan by delegating bounded steps to subagents, one task each, and do not do their work yourself: an `explorer` or `planner` for the investigation, one `worker` per unit of work, a fresh `verifier` for the deciding checks, a `reviewer` when code changed, and a fresh worker for each fix round. While subagents work, end your turn: their results wake you.",
+      "4. One workspace, one owner. Every subagent works in this session's own directory, so spawn them without `worktree: true`: any branch, worktree, files or pull request belong to this session, and a fix round sees what the change before it did. If this session works directly in the operator's checkout, say so before committing to its branch.",
     ] : [
       after,
-      "3. Read the whole diff against the plan: the intent, the logic and the failure paths. Fix what you find and check again.",
+      "3. Review the whole result against the plan: the intent, the logic and the failure paths. Fix what you find and check again.",
     ],
-    "5. Verify before you call it done: the repository's checks have run, you have read the whole diff and compared it with what was approved.",
-    "6. Ship a draft. Open the pull request as a draft and update it as you go, until its checks pass and no review comment is open. Never mark it ready for review, never merge it, never deploy: the operator does both, and the operator decides when it leaves draft.",
-    `7. Stop three times, and only three. ${mode === "full-auto" ? "The plan, recorded as you go rather than asked for. " : "The plan, for approval. "}A blocker only your supervisor can clear, as one question at the end of your reply, never a question card and never the operator directly when a Chief of Staff started this session. And the report, when the draft pull request is tested, verified and ready for review: then ${report}.`,
+    "5. Verify before you call it done: the deciding checks or measurements have run, and you have compared the result with what was approved.",
+    "6. Deliver the outcome. When the task changes a repository, open the pull request as a draft and keep it moving until its checks pass and no review comment is open; never mark it ready for review, never merge it, never deploy: the operator decides both. For non-PR work (starting a repo, hillclimbing a configuration, running an investigation), deliver and verify the requested artifact or report.",
+    `7. Stop three times, and only three. ${mode === "full-auto" ? "The plan, recorded as you go rather than asked for. " : "The plan, for approval. "}A blocker only your supervisor can clear, as one question at the end of your reply, never a question card and never the operator directly when a Chief of Staff started this session. And the report, when the task is verified and ready for review: then ${report}.`,
   ].join("\n");
 }
 

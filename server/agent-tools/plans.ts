@@ -22,7 +22,7 @@ export const PLAN_OPTIONS: readonly AskOption[] = [
   {
     id: "approve-handoff",
     label: "Approve & hand off to Chief",
-    description: "Promote this session to Autonomous PR lead under the group Chief + Supervisor.",
+    description: "Promote this session to an Autonomous lead under the group Chief + Supervisor.",
     recommended: true,
   },
   {

@@ -111,8 +111,9 @@ test("an Autonomous session loads the staff pack's own skills, and a supervised 
   const full = await prompt.render(cwd, tools, conversation);
   assert.match(full, /Autonomous mode is on for this session, in `full-auto`\./u);
   assert.match(full, /does not wait for an answer: approval comes later, so do not stop for it/u);
-  assert.match(full, /Implement the plan by delegating every step to a subagent/u);
-  assert.match(full, /Never mark it ready for review, never merge it, never deploy/u);
+  assert.match(full, /Execute the plan by delegating bounded steps to subagents/u);
+  assert.match(full, /never mark it ready for review, never merge it, never deploy/u);
+  assert.match(full, /For non-PR work \(starting a repo, hillclimbing a configuration, running an investigation\)/u);
 });
 
 test("the coordination section is composed for each request, so a compacted history still reads it", async () => {

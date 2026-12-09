@@ -102,14 +102,15 @@ lead the chief's default for ordinary work.
 **A session you started runs Autonomous, in plan-first.** `create_session` gives it that mode, and it
 submits its plan with `submit_plan`: one card on the group's dashboard, holding the plan's Markdown and
 its digest, with three answers. Read the plan on the card, not a summary of it, and open its ledger row.
-*Approve & hand off to Chief* makes the session an Autonomous PR lead under you — its record becomes
+*Approve & hand off to Chief* makes the session an Autonomous lead under you — its record becomes
 `lead`, `plan-first` and `implementation`, and its row moves to `executing` — and it receives
 `[hui: plan approved & handed off to Chief] Execute the approved plan.` *Approve, keep mine* starts the work
 in the session as it stands. *Request changes* carries your words back to it. Answer the card with
 `answer_ask` once the operator has decided, or leave it for them. After that it stops only for a blocker
 only you can clear, as one question in its reply, answered with `sessions_send` and `timeoutSeconds: 0`,
-and for its report, when the draft pull request is tested, verified and ready for review: settle it like a
-lead's, and mark the pull request ready only when the operator says so. Use `decision` only for its four
+and for its report, when the task is tested, verified and ready for review (a draft pull request when
+changing a repository, or the requested deliverable otherwise): settle it like a lead's, and mark any
+pull request ready only when the operator says so. Use `decision` only for its four
 cases. A session the operator started in Autonomous mode reports in its own chat, not here.
 
 Never do its work in this chat, and never send a generic continue.

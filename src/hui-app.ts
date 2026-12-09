@@ -3387,7 +3387,7 @@ export class HuiApp extends HuiElement {
             { value: "", label: "Use global default", description: `New sessions open on Settings' Autonomous default (${globalAuto}).` },
             { value: "off", label: "Supervised (Off)", description: "Start new sessions in manual planning mode." },
             { value: "plan-first", label: "Plan-first", description: "Submit a plan for approval before implementing." },
-            { value: "full-auto", label: "Full-auto", description: "Record the plan and drive straight to a draft PR." },
+            { value: "full-auto", label: "Full-auto", description: "Record the plan and drive the task straight to completion." },
           ],
           showSelectedDescription: true,
           onChange: (value) => {
