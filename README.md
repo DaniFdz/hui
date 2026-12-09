@@ -44,43 +44,61 @@ offline reading only.
 
 The Dashboard shows what every session is doing and what needs you first; the board puts the same sessions in their stage. Agents move their own cards, a backlog item starts in its own worktree, and every session gets a task progress card.
 
-https://github.com/user-attachments/assets/087b9089-c693-4c8d-88c4-ee0d6f79490e
+https://github.com/user-attachments/assets/259027fe-a5f8-4eb2-927d-208ddb5ca847
+
+### Composer
+
+Write plain Markdown in the composer and see lists, fences and tables drawn in place; rewrite the draft with the utility model, or hold the microphone and dictate the next sentence.
+
+https://github.com/user-attachments/assets/b5b5d061-860c-45a2-904a-c401cda62cce
 
 ### Rich results in the chat
 
 Interactive widgets, a browser the agent drives with a live preview, and GitHub, Slack and Datadog links that unfurl.
 
-https://github.com/user-attachments/assets/23af240f-153f-4dcd-8493-527cb2614e27
+https://github.com/user-attachments/assets/cf7633b5-283b-427b-a82c-d6d79738a278
 
 ### Work pane
 
 A terminal you share with the agent, and the Diff, Files and VS Code views of what it changed, beside the chat.
 
-https://github.com/user-attachments/assets/2f9174e7-41ee-428f-87bd-60480ec1b1cf
+https://github.com/user-attachments/assets/9977b973-0abc-4e63-b860-2a87df9495cd
+
+### Extensions
+
+Drop a local module into HUI and it adds gateway routes, a panel beside the chat and a page of its own, all sandboxed.
+
+https://github.com/user-attachments/assets/edb19cb2-0cf9-4ab2-ac86-c03f0c86b8e5
+
+### Automation
+
+Schedule a task as a prompt, or as a script the gateway runs with bash, then read what each run did.
+
+https://github.com/user-attachments/assets/95b34bed-7eb6-4b9d-90a6-07a03f6c33a1
 
 ### Subagents and watchers
 
 Parallel reviewers tracked on one card, a goal the conversation keeps pursuing, and a watcher that waits for CI and merges.
 
-https://github.com/user-attachments/assets/5b495fa9-2295-4a63-b11a-197a75687b59
+https://github.com/user-attachments/assets/31d338e4-e2bf-4e43-b3b3-d7313424185c
 
 ### Bots
 
 Long-lived agents with a face, one chat, a memory and routines they schedule themselves, and a Usage page that reports what all of it cost.
 
-https://github.com/user-attachments/assets/7dcb06ef-3652-4b4b-aecd-6cf56ef2696b
+https://github.com/user-attachments/assets/8539f9dd-8f36-4d94-abbc-6e57b7bc35d6
 
 ### Bots working together
 
 Agents hand bots their pull requests and get questions back, triggers wake a bot when a page comes in, and bots tag each other.
 
-https://github.com/user-attachments/assets/6e5a1f8c-ade3-4770-b573-debb9595e903
+https://github.com/user-attachments/assets/f2dc4b0f-1f71-45c3-80f4-95dd236b7f9a
 
 ### On your phone
 
 Reach your gateway over Tailscale and check in on your agents, or on everything in flight, from anywhere.
 
-https://github.com/user-attachments/assets/ace294f5-b185-4603-b9f6-4703a7184f2d
+https://github.com/user-attachments/assets/84131668-3950-4409-afd6-1c519284aed7
 
 ## Install
 
