@@ -708,7 +708,7 @@ test("a launch submitted while the folder is inspected starts once the inspectio
   app.updated(new Map());
   assert.deepEqual(
     launchApi.created,
-    [{ cwd: "/repo", thinking: "medium", worktree: true, baseRef: "release", initialPrompt: "go" }],
+    [{ cwd: "/repo", thinking: "medium", worktree: true, baseRef: "release", autonomousMode: "plan-first", initialPrompt: "go" }],
     "the submit starts with the checkout the inspection answered",
   );
   await settle();

@@ -30,10 +30,10 @@ export class LaunchController {
   /** PI's own default level: what New Session shows while Settings' default reasoning is unset. */
   #piThinking = "medium";
   fast = false;
-  /** The mode New session starts in: Off until Settings says a new session plans first or goes full-auto. */
-  autonomousMode: AutonomousMode = "off";
+  /** The mode New session starts in: matches Settings' default (`plan-first`) so boot triggers no redundant redraw. */
+  autonomousMode: AutonomousMode = "plan-first";
   /** Settings' own default for a session nobody picks a mode for; the form starts here on every open. */
-  defaultAutonomousMode: AutonomousMode = "off";
+  defaultAutonomousMode: AutonomousMode = "plan-first";
   directorySuggestions: readonly string[] = [];
   /** The machine `directorySuggestions` came from: "" for this one, else a worker's id. A bot's Settings page shows only
    * its own machine's, so a bot on a worker is never offered this machine's folders. */

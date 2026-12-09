@@ -214,7 +214,7 @@ export function autonomousSection(
       "3. Review the whole result against the plan: the intent, the logic and the failure paths. Fix what you find and check again.",
     ],
     "5. Verify before you call it done: the deciding checks or measurements have run, and you have compared the result with what was approved.",
-    "6. Deliver the outcome. When the task changes a repository, open the pull request as a draft and keep it moving until its checks pass and no review comment is open; never mark it ready for review, never merge it, never deploy: the operator decides both. For non-PR work (starting a repo, hillclimbing a configuration, running an investigation), deliver and verify the requested artifact or report.",
+    "6. Deliver the outcome. When the task changes a repository, open the pull request as a draft and keep it moving until its checks pass and no review comment is open. Never mark it ready for review, never merge it, never deploy: the operator decides both. For non-PR work (starting a repo, hillclimbing a configuration, running an investigation), deliver and verify the requested artifact or report.",
     `7. Stop three times, and only three. ${mode === "full-auto" ? "The plan, recorded as you go rather than asked for. " : "The plan, for approval. "}A blocker only your supervisor can clear, as one question at the end of your reply, never a question card and never the operator directly when a Chief of Staff started this session. And the report, when the task is verified and ready for review: then ${report}.`,
   ].join("\n");
 }
