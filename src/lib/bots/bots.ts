@@ -343,8 +343,8 @@ export function parseBot(value: unknown): BotView | undefined {
   const worker = isRecord(value["worker"]) && text(value["worker"]["id"], 200) && text(value["worker"]["name"], 200)
     ? { id: text(value["worker"]["id"], 200), name: text(value["worker"]["name"], 200) }
     : undefined;
-  const optional: Partial<Record<"title" | "description" | "model" | "thinking" | "memoryModel" | "memoryThinking", string>> = {};
-  for (const [key, maximum] of [["title", 200], ["description", 2_000], ["model", 200], ["thinking", 40], ["memoryModel", 200], ["memoryThinking", 40]] as const) {
+  const optional: Partial<Record<"title" | "description" | "group" | "model" | "thinking" | "memoryModel" | "memoryThinking", string>> = {};
+  for (const [key, maximum] of [["title", 200], ["description", 2_000], ["group", 200], ["model", 200], ["thinking", 40], ["memoryModel", 200], ["memoryThinking", 40]] as const) {
     const entry = optionalText(value[key], maximum);
     if (entry) optional[key] = entry;
   }
