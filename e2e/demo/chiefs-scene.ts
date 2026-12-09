@@ -358,14 +358,14 @@ export const chiefsScene: Scene = {
     await d.click({ css: "wa-dropdown-item[value='chief'], ui-menu-item[value='chief']" });
     // Making the bot, its folder, its memory and its chat takes a moment; the clip opens on the ready chat.
     await d.cut(async () => {
-      await d.waitFor({ css: "textarea[aria-label='Message']" }, 120_000);
+      await d.waitFor({ css: ".cm-content[aria-label='Message'], textarea[aria-label='Message']" }, 120_000);
       await d.waitFor({ text: "Chief of Staff · Referrals" }, 120_000);
     });
     await d.pause(2_200);
 
     await d.caption("Give it the outcome, not the steps");
     await d.say("delegate");
-    await d.click({ css: "textarea[aria-label='Message']" });
+    await d.click({ css: ".cm-content[aria-label='Message'], textarea[aria-label='Message']" });
     await d.type(OUTCOME);
     await d.pause(600);
     await d.press("Enter");

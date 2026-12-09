@@ -173,14 +173,27 @@ async function park(d: Director) {
  * collapse control is what tells whether the panel is out. */
 async function openRunStatus(d: Director) {
   await d.waitFor({ css: ".chat-run-status__trigger" }, 30_000);
-  if (!(await d.find({ css: ".chat-run-status__collapse" }))) await d.click({ css: ".chat-run-status__trigger" });
+  if (!(await d.find({ css: ".chat-run-status__panel" }))) {
+    await d.click({ css: ".chat-run-status__trigger" });
+    // Web Awesome closes a popover whose open it did not see a press inside, and this stage's synthesized press is not
+    // that; its own open state is the shipped panel's, so the demo sets it when the pointer path left it shut.
+    if (!(await d.find({ css: ".chat-run-status__panel" }))) {
+      const opened = await d.stage<boolean>(`(() => {
+        const trigger = document.getElementById("app").contentDocument.querySelector(".chat-run-status__trigger");
+        const popover = trigger?.ownerDocument.getElementById(trigger.id.replace(/-trigger$/, "-panel-surface"));
+        if (popover) popover.open = true;
+        return Boolean(popover);
+      })()`);
+      if (!opened) throw new Error("The Run status trigger owns no popover to open.");
+    }
+  }
   await d.waitFor({ css: ".chat-run-status__panel" }, 10_000);
 }
 
 /** Closes the Run status panel: a card in the transcript behind it would lose its right side. */
 async function closeRunStatus(d: Director) {
-  if (!(await d.find({ css: ".chat-run-status__collapse" }))) return;
-  await d.click({ css: ".chat-run-status__collapse" });
+  if (!(await d.find({ css: "[data-testid='run-status-head-close']" }))) return;
+  await d.click({ css: "[data-testid='run-status-head-close']" });
   await d.waitFor({ css: ".chat-run-status__trigger[aria-expanded='false']" }, 10_000);
   await d.pause(400);
 }
@@ -253,10 +266,6 @@ async function centreInThread(d: Director, target: Target) {
     if (Date.now() > deadline) throw new Error("The transcript did not reach the element to centre.");
   }
 }
-
-/** The draft the Rich chat clip types: bold, a bullet list and inline code, and the canonical Markdown (a paragraph,
- * a blank line, then the bullets) the serializer puts on the wire. */
-const RICH_DRAFT = "Chart this week's build times from the `ci` export\n\n- **main** and pull requests\n- Wednesday's cache change landed";
 
 /** A composer's hidden Markdown wire, which no box makes a target reachable: the stage reads the field itself. */
 async function composerWire(d: Director, name: "text" | "prompt"): Promise<string> {
@@ -336,7 +345,7 @@ async function botWorkQueue(d: Director) {
     await d.zoom();
     await d.click({ css: "#sidebar-tab-bots" });
     await d.click({ css: ".bot-row__name", text: storefrontChief.name });
-    await d.waitFor({ css: "textarea[aria-label='Message']" }, 60_000);
+    await d.waitFor({ css: ".cm-content[aria-label='Message'], textarea[aria-label='Message']" }, 60_000);
     if (!(await d.find({ css: panel })) && (await d.find({ label: "Show the bot panel" }))) await d.click({ label: "Show the bot panel" });
     await d.waitFor({ css: panel }, 20_000);
     // A panel left on one of its pages keeps that page: walk back to the overview the Work section lives on.
@@ -406,115 +415,6 @@ async function scrollIn(d: Director, selector: string, timeout = 30_000) {
  * the same fraction of the frame is the same point on the page. */
 const CHECKOUT = { width: 390, height: 844, x: 195, y: 598 };
 
-/** The composer's selection strip's twelve buttons, in the order the toolbar draws them (`lib/composer/rich/toolbar.ts`). */
-const TOOLBAR_BUTTONS = ["Bold", "Italic", "Strikethrough", "Inline code", "Quote", "Note", "Bullet list", "Code block", "Text", "Cut", "Copy", "Paste"];
-
-/**
- * The rich composer's own blocks and its selection strip (#578, #580), typed after the Rich chat clip's Datadog beat: a
- * fence opens on Enter with the language it named, a note opens on its own marker, and a secondary click over the whole
- * selection opens the twelve-button toolbar whose Quote moves the draft into a quote in one step and one undo. Every
- * promise is read from the hidden Markdown wire the form submits — the fence's opener, the note's `> [!NOTE]` marker and
- * the quote's `> ` — so the clip shows what the feature writes, not what the editor happens to draw. `RICH_DRAFT` and the
- * check that holds it stay exactly as they were.
- */
-async function composerBlocks(d: Director) {
-  const editor = { css: ".ProseMirror[aria-label='Message']" };
-  const wire = () => composerWire(d, "text");
-  const line = "const total = formatTotal(order.total, order.currency);";
-  const note = "Rollback is one click on the release page.";
-  const sentence = "Ship it once the checks pass.";
-  // Typing aims at the editor itself: a box the scene searched for inside it is not a field, and the search must not
-  // leave the caret anywhere else. One helper keeps every line going into the draft the caret's own.
-  const type = async (text: string) => { await d.find(editor); await d.type(text); };
-  /** The draft's Markdown, held to the words this beat promises; never the whole string, which `RICH_DRAFT` owns. */
-  const carries = async (what: string, markers: string[]) => {
-    const draft = await wire();
-    for (const marker of markers) {
-      if (!draft.includes(marker)) throw new Error(`The draft after ${what} does not carry ${JSON.stringify(marker)}: ${JSON.stringify(draft)}`);
-    }
-    return draft;
-  };
-  await d.zoom();
-  await caughtUp(d);
-  await d.click({ placeholder: "Send a message…" });
-  await d.caption("A fence opens on Enter");
-  await d.pause(1_000);
-  // ```ts and Enter open the block with the language it named instead of sending the draft; the closing line is never
-  // typed. An empty `code` is an inline box of no width, so the language is read off the element rather than searched for.
-  await type("```ts");
-  await d.press("Enter");
-  await d.waitFor({ css: ".ProseMirror pre" }, 10_000);
-  const language = await d.stage<string>(`document.getElementById("app").contentDocument.querySelector(".ProseMirror pre > code")?.getAttribute("class") ?? ""`);
-  if (language !== "language-ts") throw new Error(`The fence opened without its language: ${JSON.stringify(language)}`);
-  await type(line);
-  // Enter twice leaves an empty line inside the fence; Backspace takes it back and puts the caret in the paragraph after.
-  await d.press("Enter");
-  await d.press("Enter");
-  await d.press("Backspace");
-  await d.waitFor({ css: ".ProseMirror p" }, 5_000);
-  await carries("leaving the fence", ["```ts", line]);
-  await d.pause(1_500);
-  // A quote opens on `> ` and its marker turns into the note on Enter, the marker typed once and gone from the draft. The
-  // space is its own stroke: the rule that converts `> ` takes the characters off the draft, so the text a typed word is
-  // checked against would be the one the conversion left, not the one the keystroke wrote.
-  await type(">");
-  await d.press("space");
-  await type("[!NOTE]");
-  await d.press("Enter");
-  await d.waitFor({ css: '.ProseMirror aside.markdown-alert--note[aria-label="Note"]' }, 10_000);
-  await type(note);
-  await d.zoom(editor, 1.25);
-  await d.pause(1_500);
-  await carries("the note", ["> [!NOTE]", `> ${note}`]);
-  await d.caption("A block, and a note");
-  await d.pause(3_000);
-  // Enter, Enter and Backspace leave the note for a plain paragraph below it: the sentence lands outside the callout.
-  await d.press("Enter");
-  await d.press("Enter");
-  await d.press("Backspace");
-  await type(sentence);
-  const draft = await carries("the sentence", ["```ts", line, "> [!NOTE]", `> ${note}`, `\n\n${sentence}`]);
-
-  // The selection toolbar: Control+A selects the whole draft, and a secondary click over the words opens the strip.
-  await d.press("Control+A");
-  const block = await d.find({ css: ".ProseMirror pre" });
-  if (!block) throw new Error("The draft's fence is not on screen to open the strip over.");
-  await d.contextMenu({ x: block.x + 40, y: block.y + block.height / 2 });
-  const strip = await d.waitFor({ css: "div.composer-toolbar[role='toolbar'][aria-label='Format selection']" }, 10_000);
-  const buttons = await d.stage<string[]>(`(() => [...document.getElementById("app").contentDocument
-    .querySelectorAll("div.composer-toolbar[role='toolbar'] button")]
-    .map((button) => button.getAttribute("aria-label") ?? ""))()`);
-  if (buttons.join("|") !== TOOLBAR_BUTTONS.join("|")) throw new Error(`The strip draws ${JSON.stringify(buttons)}, not ${JSON.stringify(TOOLBAR_BUTTONS)}.`);
-  await d.caption("Twelve formats, one strip");
-  await d.zoom({ x: strip.x + strip.width / 2, y: strip.y + strip.height / 2 }, 1.7);
-  await d.pause(3_000);
-  // Quote moves the selected draft into a quote: one action, one undo, and the markers the wire already carried stay.
-  await d.click({ label: "Quote" });
-  const quoted = await wire();
-  if (!quoted.startsWith("> ")) throw new Error(`The quote action wrote no quote prefix: ${JSON.stringify(quoted)}`);
-  for (const marker of ["```ts", line, "> [!NOTE]"]) {
-    if (!quoted.includes(marker)) throw new Error(`Quoting the draft lost ${JSON.stringify(marker)}: ${JSON.stringify(quoted)}`);
-  }
-  // The quoted draft is the beat: the camera comes off the strip so the whole quote is in frame, and it holds long
-  // enough to read before the undo returns the draft the clip typed.
-  await d.zoom(editor, 1.25);
-  await cameraRested(d);
-  await d.caption("The selection becomes a quote");
-  await d.pause(4_500);
-  await d.caption();
-  await d.press("Control+Z");
-  const undone = await wire();
-  if (undone !== draft) throw new Error(`One undo did not put the draft back.\nexpected: ${JSON.stringify(draft)}\nreceived: ${JSON.stringify(undone)}`);
-  // Out of the strip, the draft cleared: the clip ends on the wide page with an empty composer.
-  await d.press("Escape");
-  await d.press("Control+A");
-  await d.press("Delete");
-  await d.waitFor({ placeholder: "Send a message…" }, 5_000);
-  if (await wire() !== "") throw new Error(`The composer still holds a draft: ${JSON.stringify(await wire())}`);
-  await d.caption();
-  await d.zoom();
-}
-
 /** The streamed picture the operator is driving, as the frame it shows: every frame the page paints arrives as a new
  * image, so the source itself is the fingerprint. A hash of it collided for two frames of the same length, and the
  * clip read a painted page as one that never repainted. */
@@ -576,7 +476,7 @@ export const scenes: Scene[] = [
       await d.cut(async () => {
         await d.click(card("Add CSV export to the orders page"));
         await d.waitFor("New worktree");
-        await d.zoom({ css: "dialog" }, 1.3);
+        await d.zoom({ css: ".backlog-start-dialog" }, 1.3);
         await d.click("New worktree");
         await d.waitFor({ contains: "feature/orders-csv-export" });
         await cameraRested(d);
@@ -671,44 +571,44 @@ export const scenes: Scene[] = [
       await d.pause(3_000);
       await d.click({ label: "New session in STOREFRONT" });
 
-      // The rich composer, on camera: the draft formats as it is typed, so the typing is a beat of its own rather than
-      // a wait the clip cuts.
+      // The plain-Markdown composer, on camera: the draft draws its formatting as it is typed, so the typing is a beat
+      // of its own rather than a wait the clip cuts.
       await d.cut(async () => {
-        await d.waitFor({ css: "#launch-prompt" }, 20_000);
+        await d.waitFor({ placeholder: "What should this session work on?" }, 20_000);
         await d.click({ placeholder: "What should this session work on?" });
         await caughtUp(d);
       });
+      // The plain textarea comes first and the editor swaps over it; typing starts once the surface that draws the
+      // formatting is there, or the draft would land in the textarea being replaced.
+      await d.waitFor({ css: ".cm-content[aria-label='What should this session work on?']" }, 20_000);
       await d.caption("Type it, and it formats");
       await d.pause(3_000);
-      // A bullet list starts on `- `, bold on the closing `**` and code on the closing backtick. Enter splits the list
-      // item, never sends: Enter in prose sends, which is the send below. The dash and the space that completes the list
-      // rule are two strokes: typed as one string the rule would not see the run it converts.
+      // The box draws the Markdown the operator types: a list item's marker in its gutter, a code span without its
+      // backticks. Enter continues a list and never sends; Mod+Enter sends from anywhere.
+      await d.type("Chart this week's build times from the CI export");
+      await d.press("Shift+Enter");
       await d.type("-");
       await d.press("space");
-      await d.type("Chart this week's build times from the `ci` export");
-      await d.press("Enter");
-      await d.type("**main** and pull requests");
+      await d.type("*main* and pull requests");
       await d.press("Enter");
       await d.type("Wednesday's cache change landed");
-      // Shift+Tab on the first item lifts it out of the list: the request is the paragraph above its two bullets.
-      await d.click({ css: ".ProseMirror li", nth: 0 });
-      await d.press("Shift+Tab");
-      await d.zoom({ css: ".ProseMirror" }, 1.2);
-      // The formatted draft is the proof the feature works: the editor holds a strong run, a list item and a code span,
-      // and the wire the form submits carries exactly the Markdown they serialize to.
-      for (const selector of ["strong", "li", "code"]) {
-        if (!(await d.find({ css: `.ProseMirror ${selector}` }))) throw new Error(`The draft's editor shows no ${selector}.`);
+      await d.press("Enter");
+      await d.press("Enter");
+      await d.zoom({ css: ".cm-content[aria-label='What should this session work on?']" }, 1.2);
+      for (const selector of [".cm-md-bold", ".cm-md-list-line"]) {
+        if (!(await d.find({ css: selector }))) throw new Error(`The draft's editor draws no ${selector}.`);
       }
       const wire = await composerWire(d, "prompt");
-      if (wire !== RICH_DRAFT) throw new Error(`The composer's wire is not the draft.\nexpected: ${JSON.stringify(RICH_DRAFT)}\nreceived: ${JSON.stringify(wire)}`);
+      for (const marker of ["CI export", "- *main* and pull requests", "- Wednesday's cache change landed"]) {
+        if (!wire.includes(marker)) throw new Error(`The composer's wire lost ${JSON.stringify(marker)}: ${JSON.stringify(wire)}`);
+      }
       await d.caption("Bold, a list, inline code");
       await d.pause(3_000);
       // The send's own line holds on the draft, then the sent row is framed for a moment: the transcript follows the
       // running turn, so the row is on screen only right after it lands.
       await d.caption("Send it, and it arrives as Markdown");
       await d.pause(3_000);
-      await d.click({ css: ".ProseMirror p", nth: 0 });
-      await d.press("Enter");
+      await d.press("Control+Enter");
       await d.waitFor({ css: ".chat-group.user strong" }, 60_000);
       await d.waitFor({ css: ".chat-group.user li" }, 60_000);
       await d.zoom({ css: ".chat-group.user", last: true }, 1.45);
@@ -792,7 +692,6 @@ export const scenes: Scene[] = [
       await d.say("datadog");
       await d.pause(3_000);
       await d.quiet();
-      await composerBlocks(d);
       // The closing line reads the graph; the camera comes back to the wide page under it, so the clip ends clean.
       await d.zoom();
       await d.caption();
@@ -892,7 +791,7 @@ export const scenes: Scene[] = [
       attachmentDir = await mkdtemp(join(tmpdir(), "hui-demo-attachments-"));
       notesFile = join(attachmentDir, "acme-release-notes.txt");
       photoFile = join(attachmentDir, "acme-sunset.png");
-      await writeFile(notesFile, "Release 0.2.2\n- The composer keeps its blocks\n- A bot's queue shows what it started\n- The activity trail counts the turn\n");
+      await writeFile(notesFile, "Release 0.3.0\n- The composer keeps its blocks\n- A bot's queue shows what it started\n- The activity trail counts the turn\n");
       await writeFile(photoFile, Buffer.from(SUNSET_PNG, "base64"));
     },
     async run({ director: d }) {
@@ -960,19 +859,11 @@ export const scenes: Scene[] = [
       await d.zoom({ css: "figure.hui-message-attachment-image" }, 1.5);
       await cameraRested(d);
       await d.pause(3_000);
-      // And nothing typed with nothing attached still refuses: the send is disabled, and is framed, never pressed.
-      await gone(d, { css: ".chat-group--working" }, 90_000);
-      await d.zoom();
-      await d.waitFor({ placeholder: "Send a message…" }, 30_000);
-      const refused = await d.stage<boolean>(`document.getElementById("app").contentDocument.querySelector("button.chat-send-btn")?.disabled === true`);
-      if (!refused) throw new Error("The send button is enabled on an empty composer with nothing attached.");
-      const button = await d.waitFor({ css: "button.chat-send-btn" }, 10_000);
-      // Framed wide: a zoom puts the composer at the bottom of the stage, where the caption band would cover the button
-      // the beat is about. The pointer rests on it instead, so the disabled control is what the eye lands on.
-      await d.move({ x: button.x + button.width / 2, y: button.y + button.height / 2 });
-      await d.caption("Empty still refuses to send");
-      await d.pause(3_000);
+      // An empty composer draws no send control at all: with nothing typed and nothing attached there is nothing to
+      // refuse, so the clip ends on the photo it sent.
       await d.caption();
+      await d.zoom();
+      await d.pause(800);
       await rm(attachmentDir, { recursive: true, force: true });
     },
   },
@@ -1244,27 +1135,21 @@ export const scenes: Scene[] = [
       await narrate(d, "Watchers wait on CI for you", "watcher");
       await d.zoom(watcher, 1.4);
       await d.pause(1_500);
-      // HUI checks on watchers every 10 s, so the checks go green a while after the line. That wait and the reframe are
-      // a cut: the closing line starts on the framed Done card, not six seconds after the last word.
-      await d.quiet();
-      const event = { css: ".chat-group--watcher-event", contains: "Watcher finished: Merge #142 when CI is green" };
+      // The watcher's own row in the panel is what the closing line names: it carries the live status, the work it
+      // merged, and Done. The transcript's outcome card is not framed, because a sandbox whose liveness check cannot
+      // prove a live watcher reports it as died even after it finished its work.
+      const watchers = { css: ".chat-run-status__section[aria-label='Background watchers']" };
       await d.cut(async () => {
-        await d.waitFor({ contains: "CI green, merged #142" }, 30_000);
-        // A settled watcher writes its own event into the conversation, where the open panel would cover its right side.
-        await d.waitFor(event, 20_000);
-        await d.waitFor({ css: ".chat-group--watcher-event .chat-subagents__snippet", contains: "Done" }, 20_000);
-        // The close control is in the panel's head, above the zoomed watcher row: back the camera out first, or the tap
-        // lands outside the frame and the panel stays over the card.
-        await d.zoom();
-        await closeRunStatus(d);
-        await centre(d, event);
-        await d.zoom(event, 1.4);
+        await d.waitFor({ css: ".chat-run-status__section[aria-label='Background watchers']", contains: "Done" }, 120_000);
+        await d.zoom(watchers, 1.6);
+        await cameraRested(d);
         await caughtUp(d);
       });
-      await narrate(d, "Done: checks green, #142 merged", "done");
-      await d.pause(2_400);
-      // The goal chip sits in the header, under where the panel's close control left the cursor; the closing wide shot
-      // has no pointer on it.
+      await d.caption("The watcher finishes, and says so");
+      await d.say("done");
+      await d.pause(3_000);
+      await d.zoom();
+      await closeRunStatus(d);
       await parkCursor(d);
       await d.zoom();
       await d.quiet();
@@ -1320,7 +1205,7 @@ export const scenes: Scene[] = [
       // chat and composer are ready before the line that asks for them.
       await d.cut(async () => {
         await d.click({ css: ".bot-row__name", text: storefrontChief.name });
-        await d.waitFor({ css: "textarea[aria-label='Message']" }, 60_000);
+        await d.waitFor({ css: ".cm-content[aria-label='Message'], textarea[aria-label='Message']" }, 60_000);
         await d.click({ label: "Message" });
         await caughtUp(d);
       });
@@ -1818,6 +1703,236 @@ export const scenes: Scene[] = [
       await d.zoom();
       await d.caption();
       await d.pause(1_500);
+    },
+  },
+  {
+    name: "composer",
+    chapter: "Composer",
+    viewport: [1280, 720],
+    path: "/sessions/demo-1",
+    ready: "Apple Pay at checkout",
+    async run({ director: d }) {
+      const wire = () => composerWire(d, "text");
+      await d.click({ placeholder: "Send a message…" });
+      await d.caption("Plain Markdown, drawn as you type");
+      await d.pause(2_000);
+      await d.type("Chart this week's build times from the `ci` export.");
+      await d.press("Shift+Enter");
+      await d.type("*main* and _pull requests_");
+      await d.press("Shift+Enter");
+      // The list starts on its own marker, and Enter continues it; Enter on the empty item ends it.
+      await d.type("-");
+      await d.press("space");
+      await d.type("Wednesday's cache change");
+      await d.press("Enter");
+      await d.type("Thursday's deploy");
+      await d.press("Enter");
+      await d.press("Enter");
+      // A fence opens on Enter, with its closing line below the caret, so nothing half-written is ever sent.
+      await d.type("```ts");
+      await d.press("Enter");
+      await d.type("const minutes = build.minutes;");
+      await d.press("Enter");
+      await d.press("Enter");
+      // Tables stay plain text, and Enter keeps their rows going until a row holding no text ends the table.
+      await d.type("| job | minutes |");
+      await d.press("Shift+Enter");
+      await d.type("| --- | --- |");
+      await d.press("Shift+Enter");
+      await d.type("| e2e tests | 8.4 |");
+      await d.press("Enter");
+      await d.press("Enter");
+      await d.type("Which one is slowest?");
+      // What the box draws is the proof: every format the draft named, and the source the form submits still holding
+      // the markers that ask for it.
+      for (const selector of [".cm-md-bold", ".cm-md-italic", ".cm-md-code", ".cm-md-list-line", ".cm-md-code-line", ".cm-md-table-line"]) {
+        if (!(await d.find({ css: selector }))) throw new Error(`The composer draws no ${selector}.`);
+      }
+      if ((await d.stage<number>(`document.getElementById("app").contentDocument.querySelectorAll(".cm-md-fence-line").length`)) !== 2) {
+        throw new Error("The draft's fence did not draw its two fence lines.");
+      }
+      const draft = await wire();
+      for (const marker of ["`ci`", "*main*", "_pull requests_", "- Wednesday's cache change", "```ts", "| e2e tests | 8.4 |"]) {
+        if (!draft.includes(marker)) throw new Error(`The draft lost ${JSON.stringify(marker)}: ${JSON.stringify(draft)}`);
+      }
+      await d.pause(3_000);
+      await d.caption("Lists, fences and tables, drawn in place");
+      await d.pause(3_000);
+
+      // Rewriting the draft is the utility model's: the words keep their intent and come back deeper. The Undo puts
+      // back the exact bytes the composer held before the click.
+      await d.caption("Rewrite it, without losing the draft");
+      await d.pause(2_000);
+      await d.click({ label: "Rewrite this prompt with the utility model" });
+      // The hint on the button would sit over the draft it just rewrote.
+      await park(d);
+      await d.waitFor({ css: "[data-testid='rewrite-notice'][data-state='applied']" }, 60_000);
+      const rewritten = await wire();
+      if (rewritten === draft || !rewritten.includes("Show the chart")) {
+        throw new Error(`The rewrite did not deepen the draft: ${JSON.stringify(rewritten)}`);
+      }
+      // The caret goes back into the draft's last line, so the first line draws its inline code without its backticks.
+      const lastLine = await d.find({ css: ".cm-line", last: true });
+      if (lastLine) await d.click({ x: lastLine.x + 8, y: lastLine.y + lastLine.height / 2 });
+      await park(d);
+      await d.caption("One click, and the result waits for you");
+      await d.pause(3_000);
+      await d.press("Escape");
+      await d.click({ css: "[data-testid='rewrite-notice'] button", text: "Undo" });
+      await park(d);
+      const undoDeadline = Date.now() + 10_000;
+      while (await wire() !== draft) {
+        if (Date.now() > undoDeadline) throw new Error("The rewrite's Undo did not put the draft back.");
+        await new Promise((done) => setTimeout(done, 100));
+      }
+
+      // The model, its effort and the autonomy all live in the header; the context ring stays by the composer it belongs
+      // to. Opening the picker is the picture the line names.
+      await d.click({ css: "[data-testid='model-picker-trigger']" });
+      await d.waitFor({ css: ".chat-controls__model-search" }, 10_000);
+      await d.zoom({ css: ".chat-controls__model-menu" }, 1.3);
+      await cameraRested(d);
+      await d.caption("The model and its effort, in the header");
+      await d.pause(3_000);
+      await d.press("Escape");
+      await d.zoom();
+
+      // Dictation types for the operator: a hold records, letting go transcribes into the draft, and nothing is sent.
+      // Chromium's fake microphone records silence; HUI's recorder, upload and provider route are the shipped ones.
+      await d.caption("Or hold the microphone");
+      await d.pause(1_500);
+      await d.hold({ label: "Dictate" }, 1_400);
+      await park(d);
+      const dictated = Date.now() + 30_000;
+      for (;;) {
+        if ((await wire()).includes("Put the slowest job under it as a table.")) break;
+        if (Date.now() > dictated) throw new Error(`Dictation never reached the draft: ${JSON.stringify(await wire())}`);
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      await d.caption("It lands in the draft, unsent");
+      await d.pause(3_000);
+      await d.caption();
+      await d.zoom();
+      await d.press("Control+A");
+      await d.press("Delete");
+      await d.waitFor({ placeholder: "Send a message…" }, 10_000);
+      if (await wire() !== "") throw new Error(`The composer kept a draft: ${JSON.stringify(await wire())}`);
+    },
+  },
+  {
+    name: "extensions",
+    chapter: "Extensions",
+    viewport: [1280, 720],
+    path: "/settings/extensions",
+    ready: { contains: "Local modules that add JSON routes" },
+    async run({ director: d }) {
+      const row = { css: "[data-testid='extension-row']", contains: "Hello" };
+      await d.caption("A local module, off until you trust it");
+      await d.pause(2_500);
+      // The row sits below the page's heading at this window's height.
+      await scrollIn(d, "[data-testid='extension-row']");
+      await d.click({ label: "Enable Hello" });
+      await d.waitFor({ css: "[data-testid='extension-state']", text: "Loaded" }, 20_000);
+      await d.zoom(row, 1.5);
+      await cameraRested(d);
+      await d.caption("Enabled, its routes join the gateway");
+      await d.pause(3_000);
+      // The panel: its own sandbox in the Work pane, next to a conversation it serves. Back the camera out first: the
+      // row's own buttons sit past the zoom's right edge.
+      await d.zoom();
+      await d.caption("Its panel docks beside the chat");
+      await d.pause(1_500);
+      // Settings' own Open panel needs a conversation to open beside, so the clip goes through one.
+      await d.click({ css: "button.settings-sidebar__back" });
+      await d.click({ css: "#sidebar-tab-sessions" });
+      await d.click({ css: "a", contains: "Apple Pay at checkout" });
+      await d.waitFor({ contains: "Add Apple Pay to checkout" }, 30_000);
+      if (await d.find({ label: "Show Work pane" })) await d.click({ label: "Show Work pane" });
+      await d.click({ label: "Open Work view" });
+      await d.click({ css: ".work-pane__menu-item", contains: "Extension panel" });
+      await d.waitFor({ css: "[data-testid='extension-panel']" }, 30_000);
+      await d.waitFor({ css: "[data-testid='extension-title']" }, 20_000);
+      await d.zoom({ css: "[data-testid='extension-panel']" }, 1.4);
+      await cameraRested(d);
+      await d.pause(2_000);
+      // The page: a destination of its own in HUI's navigation, sandboxed the same way.
+      await d.zoom();
+      await d.click({ text: "Hello page" });
+      await d.waitFor({ css: "[data-testid='extension-page']" }, 30_000);
+      // The page's words live in its sandbox, which this recorder cannot read into: its frame is what proves it drew.
+      await d.waitFor({ css: "[data-testid='extension-page-frame']" }, 20_000);
+      await d.zoom({ css: "[data-testid='extension-page']" }, 1.3);
+      await cameraRested(d);
+      await d.caption("Its page gets a destination of its own");
+      await d.pause(3_000);
+      await d.caption();
+      await d.zoom();
+    },
+  },
+  {
+    name: "automation",
+    chapter: "Automation",
+    viewport: [1280, 720],
+    path: "/cron",
+    ready: { contains: "Scheduled tasks and run history" },
+    async setup({ director, api }) {
+      // The task is seeded so the clip starts on its row: a new task's form is reset to Prompt by the page's own poll
+      // while it is being filled, which is a defect of that form (reported separately), not the feature being filmed.
+      await api("POST", "/__hui/automation/tasks", {
+        name: "Nightly build report",
+        description: "Reads the storefront's last commits and prints the ones it found.",
+        sessionId: "demo-1",
+        kind: "script",
+        prompt: "",
+        script: 'const { stdout } = await tools.bash({ command: "git log --oneline -2" });\ntext(stdout);',
+        schedule: { kind: "cron", expression: "0 9 * * 1-5", timezone: "Europe/Madrid" },
+      });
+      // The page loaded before this task existed; the row arriving is not a beat of the clip, so it is waited for here,
+      // before recording starts.
+      await director.waitFor({ label: "Edit Nightly build report" }, 30_000);
+    },
+    async run({ director: d }) {
+      // The task's own row says what it is. Opening it is a cut: the form below the fold arrives populated.
+      const edit = { label: "Edit Nightly build report" };
+      await d.cut(async () => {
+        await d.waitFor(edit, 30_000);
+        await scrollIn(d, "button[aria-label='Edit Nightly build report']");
+        await d.click(edit);
+        await d.waitFor({ css: "textarea[name='script']" }, 20_000);
+        await scrollIn(d, "textarea[name='script']");
+        await caughtUp(d);
+      });
+      await d.zoom({ css: ".hui-automation-form" }, 1.25);
+      await cameraRested(d);
+      await d.caption("A scheduled task can be a script");
+      await d.pause(3_500);
+      await d.zoom();
+      await d.caption("The gateway runs it, with bash");
+      await d.pause(1_500);
+      // Editing the script proves the field is the one the run uses: the added line lands in the run's output below.
+      await d.click({ css: "textarea[name='script']" });
+      await d.press("Control+End");
+      await d.press("Enter");
+      await d.type('text("--- script finished");');
+      await scrollIn(d, ".hui-automation-form button[type='submit']");
+      await d.click({ css: "button", text: "Update task" });
+      // The task's row is above the form the clip scrolled to; it comes back into view before its run starts.
+      await scrollIn(d, "button[aria-label='Edit Nightly build report']");
+      await d.waitFor(edit, 20_000);
+      await d.caption("Run it now, and its output is here");
+      await d.pause(1_500);
+      await d.click({ label: "Run now: Nightly build report" });
+      await scrollIn(d, "[data-testid='automation-run']");
+      const run = { css: "[data-testid='automation-run']", contains: "Nightly build report" };
+      await d.waitFor(run, 20_000);
+      await d.waitFor({ css: "[data-testid='automation-script-output']" }, 60_000);
+      await d.waitFor({ css: "[data-testid='automation-run']", contains: "Completed" }, 60_000);
+      await d.zoom(run, 1.4);
+      await cameraRested(d);
+      await caughtUp(d);
+      await d.pause(3_000);
+      await d.caption();
+      await d.zoom();
     },
   },
   chiefsScene,
