@@ -18,8 +18,25 @@ function text(value: unknown): string {
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : "";
 }
 
+/** Strip `<...>` markup in a single character scan so test helpers read visible text without HTML regexes. */
+function stripTags(source: string): string {
+  let out = "";
+  let inTag = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const ch = source[index];
+    if (ch === "<") {
+      inTag = true;
+    } else if (ch === ">") {
+      inTag = false;
+    } else if (!inTag) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 /** A rendered label with its markup gone: the words a reader and a screen reader are given. */
-const plain = (value: unknown) => text(value).replace(/<[^>]*>/gu, "");
+const plain = (value: unknown) => stripTags(text(value));
 
 type Action = { label: string; handler: (event: unknown) => void };
 
@@ -36,7 +53,7 @@ function elementLabel(template: { strings: readonly string[]; values: readonly u
     if (close >= 0) break;
     label += text(template.values[at]);
   }
-  return label.replace(/<[^>]*>/gu, "").replace(/\s+/gu, " ").trim();
+  return stripTags(label).replace(/\s+/gu, " ").trim();
 }
 
 /** The elements a view binds one template attribute to, with the text they show, in document order. */

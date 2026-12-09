@@ -189,8 +189,11 @@ test("two groups keep their own rows, revisions and open asks, sorted by label",
   assert.deepEqual(board.groups.map((group) => group.sessions.length), [1, 1]);
 });
 
-test("an ask whose session the board no longer draws is still reported, so the doctor can find it", () => {
-  const board = project({ sessions: [], state: stored({ asks: [durableAsk("orphan")] }) });
-  assert.deepEqual(board.asks.map((ask) => ask.id), ["orphan"]);
-  assert.equal(board.counts.needsYou, 1);
+test("asks whose session is archived or deleted are omitted from the board snapshot", () => {
+  const board = project({
+    sessions: [session("archived-one", { archived: true })],
+    state: stored({ asks: [durableAsk("orphan", { sessionId: "deleted-one" }), durableAsk("archived-ask", { sessionId: "archived-one" })] }),
+  });
+  assert.deepEqual(board.asks, []);
+  assert.equal(board.counts.needsYou, 0);
 });

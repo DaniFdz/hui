@@ -177,8 +177,10 @@ export function projectCoordination(input: {
   const visible = input.sessions.filter((session) => !session.archived && !session.parentId && !session.bot);
 
   const asks = new Map<string, DurableAsk>();
-  for (const ask of input.stored.asks) asks.set(ask.id, ask);
   const bySession = new Map(visible.map((session) => [session.id, session]));
+  for (const ask of input.stored.asks) {
+    if (bySession.has(ask.sessionId)) asks.set(ask.id, ask);
+  }
   for (const [sessionId, questions] of input.pendingQuestionsBySession) {
     const facts = bySession.get(sessionId);
     if (!facts) continue;
