@@ -750,7 +750,7 @@ const cases: UseCase[] = [
     surfaces: ["tool:watch_session"],
     journeys: ["bots"],
     web: "required",
-    phone: "backlog",
+    phone: "required",
   },
   {
     id: "BOT-078",

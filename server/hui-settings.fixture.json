@@ -7646,7 +7646,7 @@
         "timeoutMinutes": 0
       },
       "sessions": {
-        "supervisorMode": "auto"
+        "supervisorMode": "rules-only"
       },
       "vscode": {
         "enabled": false,
