@@ -15,13 +15,13 @@ test("the model, effort and speed chosen on New Session are what the session sta
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Run on Opus");
   // One chip carries the model and its reasoning: opening it shows the models and, below them, the reasoning controls.
-  await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High$/u);
+  await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High, plan-first$/u);
   await picker.tap();
   await expect(effort()).toBeVisible();
   await expect(popover.getByRole("region", { name: "Reasoning" })).toBeVisible();
   // The fixture model has no fast mode, so the picker holds Effort and Autonomy alone.
   await expect(popover.getByRole("radiogroup", { name: "Speed" })).toHaveCount(0);
-  await expect(popover.getByRole("radiogroup", { name: "Autonomy" }).getByRole("radio")).toHaveCount(2);
+  await expect(popover.getByRole("radiogroup", { name: "Autonomy" }).getByRole("radio")).toHaveCount(3);
   await picker.tap();
   await expect(effort()).toBeHidden();
 
@@ -30,22 +30,22 @@ test("the model, effort and speed chosen on New Session are what the session sta
   await expect(options.getByRole("option", { name: /^HUI SDK Fixture\b/u })).toBeHidden();
   await options.getByRole("option", { name: /^Opus fixture\b/u }).tap();
   await expect(popover).toBeHidden();
-  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High$/u);
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High, plan-first$/u);
 
   await picker.tap();
   // Choosing a level keeps the picker open; the chip behind it already names the choice.
   await effort().fill("0");
-  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Low$/u);
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Low, plan-first$/u);
   await expect(effort()).toBeVisible();
   // The Opus fixture's own fast mode adds Speed, and the chip says so.
   await popover.getByRole("radiogroup", { name: "Speed" }).getByRole("radio", { name: "Fast" }).tap();
-  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Low, fast$/u);
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Low, fast, plan-first$/u);
   await picker.tap();
   await screen.getByRole("button", "Start session").tap();
 
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
   // The session starts on the model, the level and the speed New Session was left on, and its header says so.
-  await expect(screen.getByTestId("model-picker-trigger")).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Low, fast$/u);
+  await expect(screen.getByTestId("model-picker-trigger")).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Low, fast, plan-first$/u);
   const sessions = (await hui.api<Listed>("GET", "/__hui/sessions")).groups.flatMap((group) => group.sessions);
   expect(sessions.find((session) => session.title === "Run on Opus")?.model).toBe("hui-e2e/anthropic/claude-opus-5-5");
 });

@@ -3458,7 +3458,7 @@ export class HuiApp extends HuiElement {
       <form class="exec-approval-card" method="dialog" @submit=${this.submitGroupAction}>
         <div class="exec-approval-title" id="group-action-title">${title}</div>
         ${state.action === "defaults" ? html`
-          <div class="exec-approval-sub">Choose where sessions created from this group start, and how they run.</div>
+          <div class="exec-approval-sub">Choose where sessions created from this group start.</div>
           ${this.renderGroupTargetFields()}
           ${this.renderGroupChiefFields(state.group.label)}
         ` : state.action === "new" ? html`
