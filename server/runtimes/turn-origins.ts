@@ -19,16 +19,21 @@ export const CallEntry = defineEntry<CallRecord>("hui.call");
 
 /** Who started a bot's turn, by the message that started it: a routine (`[routine: name] …`), a trigger
  * (`[trigger: name · …] …`), another bot (`[from @handle] …`), a session's agent (`[from agent: title] …`), a
- * subagent's completion report, HUI's kickoff of a new bot, an imported bot's first turn (a kickoff with
- * `from: template`), or else the operator. */
+ * subagent's completion report, HUI's supervisor continuing an Autonomous session (`[Supervisor] …`), HUI's kickoff of
+ * a new bot, an imported bot's first turn (a kickoff with `from: template`), or else the operator. */
 export type BotTurnOrigin =
   | { kind: "operator" } | { kind: "kickoff" } | { kind: "imported" } | { kind: "routine"; name: string } | { kind: "trigger"; name: string }
-  | { kind: "bot"; handle: string } | { kind: "agent"; title: string } | { kind: "subagent" };
+  | { kind: "bot"; handle: string } | { kind: "agent"; title: string } | { kind: "subagent" } | { kind: "supervisor" };
+
+/** What HUI's supervisor puts in front of every continuation it sends, and what makes such a turn not the operator's. */
+export const SUPERVISOR_PROMPT_PREFIX = "[Supervisor]";
 
 export function botTurnOrigin(text: string | undefined): BotTurnOrigin {
   if (!text) return { kind: "operator" };
   // A child's report is evidence, never the operator's words: it must not change SOUL.md, USER.md or MEMORY.md.
   if (text.startsWith(SUBAGENT_COMPLETION_MARKER)) return { kind: "subagent" };
+  // HUI's own supervisor is nobody's voice either: it continues a session, it never changes who a bot is.
+  if (text.startsWith(SUPERVISOR_PROMPT_PREFIX)) return { kind: "supervisor" };
   if (text.startsWith("[routine: ")) return { kind: "routine", name: /^\[routine: (.*?)\] /u.exec(text)?.[1] ?? "" };
   // A trigger's name holds no `[`, `]` or `·`: it ends at the summary's ` · ` or at the bracket.
   if (text.startsWith("[trigger: ")) return { kind: "trigger", name: /^\[trigger: ([^\]·\n]*?)(?: · |\])/u.exec(text)?.[1] ?? "" };
@@ -60,7 +65,7 @@ export function parseRunOrigins(value: unknown): BotTurnOrigin[] | undefined {
   const origins: BotTurnOrigin[] = [];
   for (const item of value) {
     const { kind, name, handle, title } = (typeof item === "object" && item !== null ? item : {}) as Record<string, unknown>;
-    if (kind === "operator" || kind === "kickoff" || kind === "imported" || kind === "subagent") origins.push({ kind });
+    if (kind === "operator" || kind === "kickoff" || kind === "imported" || kind === "subagent" || kind === "supervisor") origins.push({ kind });
     else if ((kind === "routine" || kind === "trigger") && typeof name === "string") origins.push({ kind, name });
     else if (kind === "bot" && typeof handle === "string") origins.push({ kind, handle });
     else if (kind === "agent" && typeof title === "string") origins.push({ kind, title });

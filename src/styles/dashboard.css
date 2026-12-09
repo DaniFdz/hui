@@ -201,7 +201,8 @@
   .dashboard-ask { padding: var(--space-2); }
   .dashboard-option { min-height: 44px; align-items: center; }
   .dashboard-option input { width: 20px; height: 20px; margin-block-start: 0; }
-  .dashboard-ask__send, .dashboard-ask__confirm .btn { min-height: 44px; padding-inline: var(--space-4); }
+  /* The action row's own rule sets 32px at a higher specificity than a bare class, so the thumb size is set there. */
+  .dashboard-ask__actions .btn, .dashboard-ask__confirm .btn { min-height: 44px; padding-inline: var(--space-3); }
   .dashboard-ask__context-toggle { min-height: 44px; }
   .dashboard-chart__plot { height: 190px; }
 }

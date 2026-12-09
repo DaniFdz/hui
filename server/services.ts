@@ -14,8 +14,6 @@ import { BotService } from "./bots/service.ts";
 import { remoteBots } from "./bots/remote.ts";
 import { createBotRoutes } from "./routes/bots.ts";
 import { createStaffRoutes } from "./routes/staff.ts";
-import { createHeartbeat } from "./heartbeat.ts";
-import { createHeartbeatRoutes } from "./routes/heartbeat.ts";
 import { createGatewayTriggers } from "./bots/triggers-gateway.ts";
 import { HOOK_REPORT_OP } from "./worker/protocol.ts";
 import { accountFullName, BotExportService } from "./bots/export.ts";
@@ -103,6 +101,8 @@ import { Questionnaires } from "./agent-tools/questionnaires.ts";
 import { CoordinationStore } from "./coordination/store.ts";
 import { liveAsk } from "./coordination/projection.ts";
 import { createCoordinationRoutes } from "./routes/coordination.ts";
+import { createSupervisor, supervisorArtifactHash, type SupervisorOutcome } from "./coordination/supervisor.ts";
+import { createSupervisorJudge } from "./coordination/supervisor-judge.ts";
 import { summarizeWorkerStats } from "./agent-tools/worker-stats.ts";
 import { isChiefTitle, chiefGroupLabel } from "./bots/chief-title.ts";
 import { BacklogJiraFeed, BacklogStore, createBacklogLifecycle } from "./backlog.ts";
@@ -457,60 +457,33 @@ export const watchers = new WatcherService({
 export const watcherRoutes = createWatcherRoutes({ watchers, readRegistry });
 const WATCH_LIMIT = 50;
 
-/** HUI's gateway heartbeat: it reports a watched session that needs judgment; the chief decides, not the gateway. */
-export const heartbeat = createHeartbeat({
-  records: readRegistry,
-  status: (id) => liveSessions.status(id),
-  isLive: (id) => liveSessions.isLive(id),
-  watchers: (id) => watchers.list(id),
-  subagents: (id) => liveSessions.subagents(id),
-  lastAssistant: (id) => {
-    const entries = liveSessions.transcript(id);
-    for (let index = entries.length - 1; index >= 0; index -= 1) {
-      const entry = entries[index];
-      if (entry?.kind === "message" && entry.role === "assistant") return entry.text;
-    }
-    return undefined;
-  },
-  // A chief's chat may be asleep or busy: the bots' delivery opens it, and a busy one refuses the report instead of
-  // queueing it, so the heartbeat keeps it pending and sends it when that chat's turn ends.
-  notify: async (id, text) => {
-    const chief = await bots.botForSession(id);
-    if (chief) await bots.send(chief.id, { text, whenBusy: "refuse" });
-    else await liveSessions.prompt(id, text);
-  },
-  bots: () => botRegistry.list(),
-  watch: async (watcherId, id, on) => {
-    await updateRegistry((records) => records.map((record) => record.id !== watcherId ? record : {
-      ...record, watches: on ? [...new Set([...(record.watches ?? []), id])] : (record.watches ?? []).filter((each) => each !== id),
-    }));
-  },
-  watchLimit: WATCH_LIMIT,
-});
-export const heartbeatRoutes = createHeartbeatRoutes({ heartbeat });
-/** Autonomous mode: a session a Chief of Staff started that stops is reported to its chief at once
- * (`heartbeat.supervise`), except a run that failed, which retries or shows its error. A session the operator started
- * reports in its own chat. Taken back with Supervised, it leaves the watch that gave it. */
-liveSessions.watchRunEnds(({ id, failed }) => {
-  if (failed || !liveSessions.isAutonomous(id)) return;
-  void heartbeat.supervise(id).then((watching) => {
-    if (!watching) recordDiagnosticEvent({ area: "session", level: "warning", action: "autonomous_chief_full", summary: `The chief already watches ${WATCH_LIMIT} sessions, so this autonomous session reports to no one`, sessionId: id });
-  }, (error: unknown) => recordDiagnosticEvent({
-    area: "session", level: "warning", action: "autonomous_report_failed", summary: "HUI could not report an autonomous session to its chief",
-    detail: error instanceof Error ? error.message : String(error), sessionId: id,
-  }));
-});
-/** A watcher's chat finishing a turn flushes what its heartbeat report was refused for; nothing pending reads nothing.
- * It never starts a scan by itself. */
+/** The newest assistant message of a session: what it last said, and what the supervisor reads as its progress. */
+function lastAssistantOf(id: string): string | undefined {
+  const entries = liveSessions.transcript(id);
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry?.kind === "message" && entry.role === "assistant") return entry.text;
+  }
+  return undefined;
+}
+
+/** One scan's outcome, in diagnostics: what the supervisor continued, answered or escalated, and nothing about the
+ * sessions it left alone, which is most of them. */
+export function reportSupervisor(outcome: SupervisorOutcome, sessionId?: string): void {
+  const acted = outcome.steps.filter((step) => step.action === "continued" || step.action === "resumed"
+    || step.action === "answered" || step.action === "escalated" || step.action === "asked");
+  if (!acted.length) return;
+  recordDiagnosticEvent({
+    area: "session", level: "info", action: "supervisor_acted",
+    summary: acted.map((step) => `${step.action} ${step.sessionId}`).join(", ").slice(0, 300),
+    ...(sessionId ? { sessionId } : {}),
+  });
+}
+
+/** A run of each session ended (`runEnds`): the supervisor judges that one session, and nothing else. */
 liveSessions.watchRunEnds(({ id }) => {
-  void heartbeat.watcherIdle(id).catch((error: unknown) => recordDiagnosticEvent({
-    area: "session", level: "warning", action: "heartbeat_flush_failed", summary: "HUI could not deliver a heartbeat report a busy chat refused",
-    detail: error instanceof Error ? error.message : String(error), sessionId: id,
-  }));
-});
-liveSessions.watchAutonomy((id, on) => {
-  if (!on) void heartbeat.release(id).catch((error: unknown) => recordDiagnosticEvent({
-    area: "session", level: "warning", action: "autonomous_release_failed", summary: "HUI could not take an autonomous session off its chief's watch",
+  void supervisor.runEnded(id).then((outcome) => reportSupervisor(outcome, id), (error: unknown) => recordDiagnosticEvent({
+    area: "session", level: "warning", action: "supervisor_failed", summary: "HUI's supervisor could not judge a session that stopped",
     detail: error instanceof Error ? error.message : String(error), sessionId: id,
   }));
 });
@@ -732,6 +705,43 @@ export const coordinationRoutes = createCoordinationRoutes({
       : { value: typeof body["value"] === "string" ? body["value"] : "" });
   },
   prompt: (sessionId, prompt) => liveSessions.prompt(sessionId, prompt),
+  // Called later, never while these services are built: the supervisor is the next service below.
+  supervisor: (sessionId, action) => supervisor.control(sessionId, action),
+});
+/** HUI's supervisor: what continues an Autonomous session that stopped, with nobody watching. It reads the registry, the
+ * runtime's status and its own store, and it may prompt or answer a technical question; it can never abort, kill, delete
+ * or write into a bot's chat. Every number it obeys is in `coordination/supervisor-guards.ts`. */
+export const supervisor = createSupervisor({
+  store: coordinationStore,
+  records: readRegistry,
+  status: (id) => liveSessions.status(id),
+  isLive: (id) => liveSessions.isLive(id),
+  ensure: (record) => liveSessions.ensure(record),
+  watchers: (id) => watchers.list(id),
+  subagents: (id) => liveSessions.subagents(id),
+  questions: (id) => liveSessions.questions(id),
+  // An unsent composer draft never leaves the browser and no screen reports one to the gateway, so nothing here can
+  // say a draft is waiting. The guard stays a fact the supervisor reads, and this is the gateway saying it has none.
+  hasComposerDraft: () => undefined,
+  // The last prompt this gateway handed the session: the operator's own word when it is their turn, and never a
+  // prompt the supervisor itself just sent, which is what keeps it from talking over either of them.
+  lastOperatorAt: (id) => liveSessions.lastPromptAt(id),
+  lastAssistant: (id) => lastAssistantOf(id),
+  artifactHash: (record) => supervisorArtifactHash({
+    ...(lastAssistantOf(record.id) ? { lastReply: lastAssistantOf(record.id)! } : {}),
+    activity: liveSessions.transcript(record.id).length,
+  }),
+  prompt: (id, text) => liveSessions.prompt(id, text),
+  answerQuestion: async (sessionId, questionId, body) => {
+    if (secretRequests.answer(sessionId, questionId, body)) return;
+    if (questionnaires.answer(sessionId, questionId, body)) return;
+    await liveSessions.respondQuestion(sessionId, questionId, typeof body["confirmed"] === "boolean"
+      ? { confirmed: body["confirmed"] }
+      : { value: typeof body["value"] === "string" ? body["value"] : "" });
+  },
+  runJudge: createSupervisorJudge(),
+  settings: readHuiSettings,
+  now: () => Date.now(),
 });
 /** The question cards each session was showing last: a card that is gone was answered there or dropped with its turn,
  * and either way the ask it mirrored is settled instead of sitting on the board for good. */

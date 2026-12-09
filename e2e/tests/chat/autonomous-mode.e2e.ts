@@ -124,10 +124,15 @@ test("a session a Chief of Staff starts runs Autonomous and its stop reaches tha
     expect(tools.prompt).toContain("`mermaid` diagram or a table stays readable to them");
     expect(tools.prompt).not.toContain("before/after card with `show_widget`");
 
+    await expect.poll(async () => {
+      const board = await hui.api<{ groups: Array<{ sessions: Array<{ sessionId: string; state: string }> }> }>("GET", "/__hui/coordination");
+      return board.groups.flatMap((group) => group.sessions).find((row) => row.sessionId === lead.id)?.state;
+    }, { timeout: 30_000 }).toBeTruthy();
+
     await hui.open(`/bots/${chief.id}`);
-    await expect(screen.getByTestId("transcript")).toContainText(/Autonomous session "Autonomous lead" is idle; decide the next step/u);
-    await expect(screen.getByTestId("transcript")).toContainText(/It runs Autonomous and reports to you/u);
     await chiefIdle(hui, chief);
+    // The gateway supervisor owns stopped Autonomous sessions without pushing a Heartbeat turn into the chief's chat.
+    await expect(screen.getByTestId("transcript")).not.toContainText(/Autonomous session "Autonomous lead" is idle; decide the next step/u);
     await hui.api("PATCH", `/__hui/sessions/${chief.sessionId}`, { unread: false });
   } finally {
     const lead = await find();

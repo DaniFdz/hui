@@ -155,6 +155,8 @@ const CASES: Case[] = [
   ["GET /__hui/asks", 200, ["asks", "counts", "revision"], false],
   ["POST /__hui/asks/missing/answer", 400, ["error"], true],
   ["POST /__hui/asks/missing/dismiss", 404, ["error"], true],
+  ["POST /__hui/coordination/sessions/missing/supervisor", 400, ["error"], true],
+  ["GET /__hui/coordination/sessions/missing/supervisor", 405, ["error"], true],
   ["GET /__hui/missing", 404, ["error"], true],
   ["GET /missing", 404, null, false],
 ];
@@ -200,7 +202,7 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (/\/terminals(?:\/|$)/u.test(path)) expectSchema(TerminalError, body);
     if (path.startsWith("/__hui/github") || path.startsWith("/__hui/session-activity")) expectSchema(GitHubError, body);
     if (path.startsWith("/__hui/datadog")) expectSchema(DatadogError, body);
-    if (path.startsWith("/__hui/asks")) expectSchema(CoordinationError, body);
+    if (path.startsWith("/__hui/asks") || /^\/__hui\/coordination\/sessions\//u.test(path)) expectSchema(CoordinationError, body);
     if (path.startsWith("/__hui/jira") || /\/jira(?:\/|$)/u.test(path)) expectSchema(JiraError, body);
     if (/^\/__hui\/(?:session-groups(?:\/[^/]+)?|sessions(?:\/[^/]+(?:\/(?:prompt|steer|follow-up|continue|compact|reload|abort|rewind|resume|question|fork|fast|connect))?)?)$/u.test(path)) expectSchema(SessionError, body);
   }

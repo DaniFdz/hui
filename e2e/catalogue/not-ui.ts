@@ -15,6 +15,7 @@ export const NOT_UI: Readonly<Record<string, string>> = {
   "route:PUT /__hui/bots/:id/files/bootstrap": "Only `hui bot bootstrap --file` replaces the operator's BOOTSTRAP.md; the panel never edits it.",
   "route:PUT /__hui/bots/:id/soul": "Only `hui bot soul` replaces SOUL.md; the panel no longer edits it.",
   "route:POST /__hui/bots/:id/messages": "For the CLI and other callers; a bot's composer sends through the session prompt route.",
+  "route:POST /__hui/coordination/sessions/:id/supervisor": "HUI's supervisor drives itself inside the gateway; this route is the operator's hand on one session for the CLI and for tools, and no screen draws it yet.",
   "route:POST /__hui/bots/:id/stop": "For the CLI; Stop in a bot's chat uses the session's stop route.",
   "route:GET /__hui/providers/:provider/quota": "Settings → Models reads quota per account; no screen asks for the provider-wide figure.",
   "route:GET /__hui/sessions/:id/thinking": "The thinking level arrives in the session stream's snapshot and frames; no screen reads it separately.",

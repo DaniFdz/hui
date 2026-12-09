@@ -1078,6 +1078,10 @@ The settings document also holds `questions: { timeoutMinutes }`, the question t
 [Structured questions](#structured-questions), `0` (Off) unless 5, 10, 15, 30
 or 60 is saved.
 
+It also holds `sessions: { supervisorMode }` (Settings → Tools → Supervisor): `"auto"` unless the operator saves
+`"rules-only"`, which makes HUI's supervisor resume a lost run and raise its cards without spending a model call
+([The supervisor](#the-supervisor)).
+
 It also includes `calls: { voice }` (Settings → Models → Calls): the GPT-Live
 voice of a bot without one of its own ([GPT-Live calls](#gpt-live-calls)).
 Anything else normalizes to the default, `{ "voice": "cove" }`. A file saved while
@@ -1643,9 +1647,10 @@ a gateway restart. Nothing here is written into `sessions.json`.
 **A session row** is derived, never stored as such: each non-archived, non-subagent, non-bot session in the registry
 gets one. Its `state` is `blocked` while an open ask or a failed run waits on the operator, `merged` when a chief
 recorded the merge, `ready` when the session's stage is `done`, `executing` when it is autonomous, and `planning`
-otherwise. What a chief records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`, `planSummary`,
-`planDigest`, `branch`, `prLabel`, `prUrl`, the supervisor's attempts and note — is merged from `coordination.json` and
-kept when the derivation changes.
+otherwise. What a chief or HUI's supervisor records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`,
+`planSummary`, `planDigest`, `branch`, `prLabel`, `prUrl`, `supervisorAttempts`, `supervisorBudget`,
+`totalContinuations`, `noProgressStreak`, `lastFingerprint`, `lastArtifactHash`, `autoAnsweredCount`, `paused` and
+`lastSupervisorNote` — is merged from `coordination.json` and kept when the derivation changes.
 
 **An ask** (`DurableAsk`) is one thing the operator must decide. Its `id` is also the pending question's id when the ask
 came from a live `ask_user_question` or `secret_request` card, so answering it in the chat and answering it on the board
@@ -1683,6 +1688,50 @@ answer, and `400` for a body with nothing to answer with.
 Takes a card off the board: `{ ask }` with `state: "dismissed"`, and the same outcome when it is dismissed twice. A
 delivered ask is history, so dismissing it is a `409`; an unknown ask is a `404`.
 
+### The supervisor
+
+HUI continues an Autonomous session that stopped, with nobody watching, and writes nothing into any bot's chat. One
+pass per stopped session, in three tiers:
+
+1. **The rules, for free.** HUI leaves the session alone when it is not Autonomous, a bot's chat, a subagent, archived,
+   `planning`, `paused`, its stage is `done`, its goal is `complete` or `paused`, a turn is going
+   (`starting`, `running`, `reconnecting`, `disconnected`), the chat has queued input, a watcher or a subagent still
+   works, a hard-blocked ask is open, a screen reported an unsent composer draft in the last 10 minutes, the operator gave
+   it a prompt in the last 60 seconds, or the stop's own fingerprint is the one it last acted on. A run HUI lost
+   (`runStartedAt` with no turn going) or one it is retrying after a failure is resumed mechanically, with
+   `interruptedRunPrompt`, and no model is asked.
+2. **The judgment.** With Settings → Tools → Supervisor on `auto`, one strict-JSON verdict comes from the `supervisor`
+   route (Settings → Models → Subagent routes), else the utility model, over a compact digest: the goal, the Task
+   progress card's steps, the group's other rows, the newest assistant reply (at most 1 200 characters) and the git and
+   pull-request facts. It is not a transcript and keeps no memory, so the call's cost does not grow with the
+   conversation. `continue` sends one step, `wait_external` records a note, `done` records the report and stops
+   driving the session, and `ask_operator` raises a card and stops too.
+3. **The work.** A continuation is one prompt prefixed `[Supervisor] `, whose turn is nobody's voice but HUI's: it is
+   not the operator's, and a bot's `write_soul`, `update_user`, `update_memory` and `set_profile` refuse it. A
+   technical question the session stopped on is answered by HUI itself, through the session's own question route, and
+   the card says so with `[Supervisor answered]` and `autoAnsweredCount`.
+
+A **hard-blocked** ask is never answered and never continued past: a `secret` question, a `plan`, anything about a
+merge, deploy, delete, force-push, publish, production, credentials, billing, `DROP TABLE` or `rm -rf`, and a product
+or UX decision ("`ux`", "`ui preference`", "`product decision`", "`which design`", "`which approach do you
+prefer`", "`owner approval`"). Those stay on `/dashboard` for the operator, always.
+
+The supervisor stops driving a session whose continuations run out: two in a row that changed nothing
+(`noProgressStreak`), five without finishing the work (`supervisorAttempts`), or twenty over its whole life
+(`totalContinuations`). It then raises one durable `stalled` ask and sets `paused`, and only the operator starts it
+again. Its counters live in `coordination.json`, beside the session's row, so a restart remembers what it already
+tried. One scan runs at a time, at most four sessions are judged or continued at once, a run end is the usual trigger
+and a two-minute sweep is the fallback; a started gateway opens each Autonomous session it drives once, so a run this
+machine lost mid-turn is recovered even when nobody has that chat open. Sessions on a worker are left to that machine.
+
+### `POST /__hui/coordination/sessions/:id/supervisor`
+
+The operator's hand on it, for one session: `{ "action": "pause" | "resume" | "continue-now" }`. `pause` stops HUI
+driving the session and keeps the reason in `lastSupervisorNote`; `resume` clears the stalls, the no-progress streak
+and the stop it last acted on, then lets it go on; `continue-now` does the same and judges the session at once instead
+of waiting for the next sweep. Answers `{ row }` with the session's row as it stands. 400 for another action, 404 for
+an unknown session, and 409 for one that does not run Autonomous.
+
 ## Persisted ownership
 
 | Field/data | Owner | Persistence and mutation rule |
@@ -1704,7 +1753,7 @@ delivered ask is history, so dismissing it is a `409`; an unknown ask is a `404`
 | `~/.config/hui/bots.json` | HUI | Bots, separate from `sessions.json`: `{ version: 1, bots: BotRecord[] }`, mode 0600. Serialized mutations, atomic rename. A record that does not validate is skipped, reported once in Logs and written back untouched; a file with a newer `version` or invalid JSON is refused and never overwritten. See [Bots](#bots). |
 | `~/.config/hui/backlog.json` | HUI | Kanban backlog, separate from `sessions.json`: `{ version: 1, tasks: BacklogLocalTask[], jira: { [KEY]: { group } } }`. A task is `{ id, title, problem, fix, cwd?, group, createdAt, jira?: { key, url } }`. Per Jira key only non-default HUI metadata (its group) is stored, never Jira facts. Serialized mutations, atomic rename; a file with a newer `version` or invalid JSON is refused and never overwritten. See [Kanban backlog](#kanban-backlog). |
 | `~/.config/hui/datadog.json` | HUI | Datadog orgs for link previews: `{ version: 1, orgs: [{ name, site }] }`, mode 0600, atomic rename. Names and sites only; pup keeps the tokens. A file HUI cannot read, or with another `version`, is reported and never overwritten. See [Datadog orgs](#datadog-orgs). |
-| `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. See [Shared status board](#shared-status-board); `hui doctor` expires asks whose session is gone or archived. |
+| `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. The supervisor's counters sit in each session's row. See [Shared status board](#shared-status-board) and [The supervisor](#the-supervisor); `hui doctor` reports and, under `--fix`, expires asks whose session is gone or archived, drops a watch on a session that no longer exists and removes the `Heartbeat` routines a previous build gave chiefs. |
 
 Registry mutations are serialized inside the gateway and written with an
 atomic rename. This prevents a boot-time `piSessionFile` save, a rename and a
@@ -1720,7 +1769,7 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 | Tool | Contract |
 |---|---|
 | `create_session` | Only a Chief of Staff bot may call this; a normal agent is refused and uses `sessions_spawn`. `{ prompt, cwd?, title?, group?, worker?, worktree?, branchName?, baseRef?, route?, model?, thinking? }`: create an ordinary top-level session in a group, optionally in a new Git worktree and on a worker (its id, its name, or `local` for this machine). The target group's stored New session defaults decide its directory, machine, Git environment (`workspaceMode`) and base ref; the call fills in only what the group leaves unset. A group chief's own group is the default, then the caller's directory, group and worker. The lead starts on a `route`'s model and reasoning level, or on a raw `model` only when HUI's Settings selects it (the primary, the fallback, the utility or a configured route's model; any other raw model is refused, naming the selected ones), else on `settings.models.primary`; its reasoning is the call's own level, then the route's pinned level, then the saved default (`settings.models.thinking`), never the calling chat's model or level, and a call may pass PI's levels through `max` but not Ultra, which is the operator's own per-session choice. A group never lends a session the chief's own bot folder: with neither the group's directory nor one in the call, the call is refused with "This group has no project directory. Set it in the group's New session defaults." The brief is the session's first prompt, tagged from the calling bot like every message a bot sends into a chat; it becomes the PR lead, with HUI's phase protocol, and is not a child, so `sessions_list` and `sessions_history` do not show it |
-| `watch_session` | `{ action: "list" | "add" | "remove", session? }`: list the sessions the caller watches with their status, goal and watchers; add a session in the caller's group; or remove it. A watched session becomes visible to the caller's `sessions_list`, `sessions_history` and `sessions_send`; HUI's gateway heartbeat continues it when it stops. An archived session, a bot's chat and a session in another group cannot be watched |
+| `watch_session` | `{ action: "list" | "add" | "remove", session? }`: list the sessions the caller watches with their status, goal and watchers; add a session in the caller's group; or remove it. A watched session becomes visible to the caller's `sessions_list`, `sessions_history` and `sessions_send`; HUI's supervisor continues an Autonomous one when it stops ([The supervisor](#the-supervisor)), and the caller reads any session's stop through `sessions_history`. An archived session, a bot's chat and a session in another group cannot be watched |
 | `worker_stats` | `{}`: this machine and every configured worker with CPU, memory, disk, GPU, connection state and running session counts, plus the least loaded connected machine within headroom (CPU under 70%, memory under 80%, disk under 85%, fewer running sessions than half its cores). A disconnected or erroring worker has no metrics and is not recommended; when every machine is over a limit the reply carries `leastLoaded` instead; `local` is the gateway's machine |
 | `sessions_spawn` | Persist and start one isolated child session; accepts task, optional label/route or model/thinking, a bounded run timeout and `collect`; a `route` resolves to its model and pinned reasoning level from HUI settings before the child exists, and a route that is unknown, sent together with `model`, or whose model is missing from the caller's available models is rejected before any child is created, naming the route to fix or the configured route names; a raw `model` missing from that catalog names close matches (an unavailable or empty catalog does not block); a child of a group chief's chat takes the group's stored directory as its own and for a `worktree`, and the group's machine (`worker`), refusing like `create_session` when the group names no directory; returns immediately with task and child session ids, plus `queued: true` when a collected child waits for a slot |
 | `agents_wait` | `{ ids, timeoutSeconds? }`: 1-100 task (or child session) ids of the caller's own children; any other id rejects the call. Resolves when all have finished, at the timeout (default 600, 1-3600 s), or as soon as a message is steered to the caller (once per change of its steering queue in a tool round), with `{ completed: [{ taskId, sessionKey, label, status, result?, error? }], pending: [taskId], interrupted?: string }`; `interrupted` says a steered message ended the wait while tasks were pending. An abort rejects it. Returned results count as delivered. Replayed after a Durable crash |
@@ -2539,11 +2588,6 @@ With `?permanent=1`: 200 `{ ok: true }`, plus `queued: true` for a bot whose wor
 Query `id=&n=`.
 
 200 `{ text }`. OptChat's `zoom(id, n)` output: the two lines under line `id+n`, `n = 1` the whole message (`id+0\|kind: text`), or its own "No line id+n."; `id`/`n` must be whole numbers (400)
-
-### `POST /__hui/heartbeat`
-
-200 `{ notified: string[] }`. Runs the gateway heartbeat now: it scans the sessions bots watch and reports each idle, waiting, errored or done watched session to the session that watches it, at most once per report's facts: its status, stage, goal status and objective, Autonomous flag and last reply. A session not open in this gateway is skipped; the facts are remembered in memory only, so a restart reports a live watched session once more, and a worker's sessions are reported once when they open after that restart; an idle session whose watchers or subagents still work is not reported until they wake it, unless its last reply ends on a question; a session waiting on a question card is reported with a line saying only the operator can answer it there; and a session a Chief of Staff started, running Autonomous, is reported as `Autonomous session "<title>"`, whatever its
-goal's status. It never prompts the watched session itself; the chief reads the last reply and decides whether to send a specific followup or remove the watch. A report to a bot's chat opens the chat when it is asleep; a busy chat is never queued into, so the report is refused, nothing is queued and no fingerprint is recorded, and it goes out recomputed, once, when that chat's turn ends or at the next scan. One scan sends one watcher at most one report: every other target it owes that chat waits, on the facts as they are when it goes out, for that chat's next run end or the next scan, so `notified` lists only the targets a report actually went out for in that run. Scans run one at a time. The same scan runs at gateway start, every 15 minutes and whenever a run of an Autonomous session ends; this route lets the operator check without waiting. There is no request body.
 
 ### `POST /__hui/staff/chiefs`
 
@@ -4278,22 +4322,16 @@ request (an `explorer` or `planner` for the investigation, a `worker` per change
 moving until its checks pass and no review comment is open. It never marks the draft ready for review, merges it or
 deploys: the operator does.
 
-A session a Chief of Staff starts with `create_session` carries the mode from its creation, and its supervisor is the
-Chief of Staff of its group, else the Chief of Staff of no group (not an archived bot); a chief that already watches
-the session keeps it. Each time a run such a session ends, HUI makes that chief watch it if none does and runs the
-gateway heartbeat at once, so the stop reaches the chief's chat as `[routine: Heartbeat] Autonomous session "<title>"
-is …` with the last reply (its start and end when it is long) and a line telling the chief to approve or correct the
-plan, clear the blocker or settle the report with `sessions_send` and `timeoutSeconds` 0. A chief chat that is busy
-is never queued into: the report is refused, nothing is queued and no fingerprint is recorded, and it goes out
-recomputed, once, when that chat's turn ends or at the next tick. A session the operator started is not given to a
-chief: its stops are reported in its own chat, with the
-desktop notification HUI sends when one of its runs ends. Not reported at once: a stop while the session's subagents
-or watchers still work and its reply does not end on a question (they wake it), a run the operator stopped and a run
-that failed (it retries or shows its error; a chief that already watches the session sees it at the next tick). When
-the chief already watches 50 sessions nothing is reported and the operator answers in the session. An active goal
-does not continue by itself in this mode: the session's supervisor takes the next step. Turning the mode off removes
-the section and takes back the watch HUI gave the chief; a chief's own watch stays, and so does one given before the
-gateway last restarted. A fork starts on Supervised.
+A session a Chief of Staff starts with `create_session` carries the mode from its creation, and its chief is the Chief of
+Staff of its group, else the Chief of Staff of no group (not an archived bot); a chief that already watches the session
+keeps it, and that watch is what makes it visible to the chief's `sessions_list`, `sessions_history` and
+`sessions_send`. HUI's own supervisor continues the session when it stops ([The supervisor](#the-supervisor)):
+nothing is written into a chief's chat and no bot turn is spent. A session the operator started is not given to a
+chief: its stops are reported in its own chat, with the desktop notification HUI sends when one of its runs ends. Not
+continued at once: a stop while the session's subagents or watchers still work, a run the operator stopped, and a run
+that failed (it retries or shows its error). An active goal does not continue by itself in this mode: the session's
+supervisor takes the next step. Turning the mode off removes the section and takes back the watch HUI gave the chief; a
+chief's own watch stays, and so does one given before the gateway last restarted. A fork starts on Supervised.
 
 400 when the session cannot carry the mode (a bot's chat, a subagent, a PI SDK session, a worker on an older release)
 or is not running; 500 when the registry write fails, after the session went back to its previous mode.

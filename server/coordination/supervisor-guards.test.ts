@@ -1,0 +1,124 @@
+/** HUI's supervisor, tier 0: every gate that keeps it out of a session, every question it may never answer, and the
+ * three places it stops trying — all decided with no model, no transcript and no turn. */
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import { INTERRUPTED_RUN_PROMPT, interruptedRunPrompt } from "../sessions/interrupted-run.ts";
+import {
+  COMPOSER_DRAFT_TTL_MS, MAX_SESSION_CONTINUATIONS, MAX_STALL_CONTINUATIONS, NO_PROGRESS_ESCALATE_STREAK,
+  OPERATOR_COOLDOWN_MS, classifyStop, isHardBlockedQuestion, progressAfterContinuation, type StopFacts,
+} from "./supervisor-guards.ts";
+
+const NOW = Date.parse("2026-05-01T12:00:00.000Z");
+
+const facts = (over: Partial<StopFacts> = {}): StopFacts => ({
+  autonomous: true, archived: false, botChat: false, subagent: false, planning: false, paused: false,
+  status: "idle", queued: 0, runningWatchers: 0, workingSubagents: 0, openHardQuestions: 0,
+  fingerprint: "stop-1", artifactHash: "work-1", stallAttempts: 0, totalContinuations: 0, noProgressStreak: 0,
+  interrupted: false, retryableFailure: false, ...over,
+});
+
+test("a credential, a plan, anything irreversible and the operator's own taste never leave the dashboard", () => {
+  // The two shapes the gateway holds: a live question's method, and an ask's kind.
+  assert.equal(isHardBlockedQuestion({ id: "q", method: "secret", title: "API key" }), true);
+  assert.equal(isHardBlockedQuestion({ id: "a", kind: "secret", title: "Token" }), true);
+  assert.equal(isHardBlockedQuestion({ id: "a", kind: "plan", title: "Approve the plan" }), true);
+  for (const text of [
+    "Shall I merge it?", "Ready to deploy", "Delete the branch?", "Force-push to main",
+    "Publish the release", "Run this in production", "Which credentials should I use",
+    "The billing account", "DROP TABLE users", "rm -rf the folder",
+  ]) {
+    assert.equal(isHardBlockedQuestion({ id: "q", method: "question", title: text }), true, text);
+  }
+  for (const text of [
+    "Is this UX clear?", "A UI preference question", "A product decision I cannot make",
+    "Which design do you prefer?", "Which approach do you prefer?", "This needs owner approval",
+  ]) {
+    assert.equal(isHardBlockedQuestion({ id: "q", method: "question", message: text }), true, text);
+  }
+  // The words count wherever a question keeps them: an option's label and a questionnaire's own question.
+  assert.equal(isHardBlockedQuestion({ id: "q", method: "question", title: "Next?", options: ["Deploy now", "Later"] }), true);
+  assert.equal(isHardBlockedQuestion({ id: "q", method: "questionnaire", title: "Pick", questions: [{ header: "Ship", question: "Merge or not?", options: ["Yes"] }] }), true);
+  // A technical question is not one of them: the gateway may answer it.
+  for (const question of [
+    { id: "q", method: "question", title: "Which test runner?", options: ["vitest", "node:test"] },
+    { id: "q", method: "questionnaire", title: "Style", questions: [{ header: "Naming", question: "camelCase or snake_case?", options: ["camelCase"] }] },
+    { id: "q", method: "confirm", title: "Retry the flaky check?" },
+    { id: "a", kind: "question", title: "Which fixture should the test use?" },
+  ]) {
+    assert.equal(isHardBlockedQuestion(question), false, question.title);
+  }
+});
+
+test("every state that is somebody else's decision leaves the session alone", () => {
+  const skips: Array<[Partial<StopFacts>, string]> = [
+    [{ autonomous: false }, "not-autonomous"],
+    [{ planning: true }, "planning"],
+    [{ paused: true }, "paused"],
+    [{ archived: true }, "archived"],
+    [{ botChat: true }, "bot-chat"],
+    [{ subagent: true }, "subagent"],
+    [{ stage: "done" }, "done"],
+    [{ goalStatus: "complete" }, "goal-settled"],
+    [{ goalStatus: "paused" }, "goal-settled"],
+    ...["starting", "running", "reconnecting", "disconnected"].map((status) => [{ status }, "active-turn"] as [Partial<StopFacts>, string]),
+    [{ queued: 1 }, "queued"],
+    [{ runningWatchers: 1 }, "watcher-running"],
+    [{ workingSubagents: 1 }, "subagent-working"],
+    [{ openHardQuestions: 1 }, "hard-question"],
+  ];
+  for (const [over, skip] of skips) assert.deepEqual(classifyStop(facts(over), NOW), { kind: "skip", skip }, JSON.stringify(over));
+  // An idle, Autonomous, unfinished session with nothing else known is HUI's to look at.
+  assert.deepEqual(classifyStop(facts(), NOW), { kind: "triage-stop" });
+});
+
+test("a draft the operator is typing in is left for ten minutes, and their last word for one", () => {
+  assert.deepEqual(classifyStop(facts({ composerDraftAt: NOW - COMPOSER_DRAFT_TTL_MS + 1_000 }), NOW), { kind: "skip", skip: "composer-draft" });
+  assert.deepEqual(classifyStop(facts({ composerDraftAt: NOW - COMPOSER_DRAFT_TTL_MS }), NOW), { kind: "triage-stop" }, "an abandoned draft stops counting");
+  assert.deepEqual(classifyStop(facts({ lastOperatorAt: NOW - OPERATOR_COOLDOWN_MS + 1_000 }), NOW), { kind: "skip", skip: "operator-cooldown" });
+  assert.deepEqual(classifyStop(facts({ lastOperatorAt: NOW - OPERATOR_COOLDOWN_MS }), NOW), { kind: "triage-stop" });
+});
+
+test("an open technical question is the reason the session stopped, and a hard-blocked one is not", () => {
+  const question = { id: "q1", method: "question", title: "Which runner?", options: ["vitest"] };
+  assert.deepEqual(classifyStop(facts({ question, status: "waiting" }), NOW), { kind: "triage-question", question });
+  assert.deepEqual(classifyStop(facts({ question: { id: "q2", method: "secret", title: "API key" }, status: "waiting" }), NOW), { kind: "triage-stop" });
+  // A question is never answered while the operator is still typing: the cooldown settles first.
+  assert.deepEqual(classifyStop(facts({ question, status: "waiting", lastOperatorAt: NOW - 1_000 }), NOW), { kind: "skip", skip: "operator-cooldown" });
+});
+
+test("a session that ran out of room escalates instead of trying again", () => {
+  assert.deepEqual(classifyStop(facts({ noProgressStreak: NO_PROGRESS_ESCALATE_STREAK }), NOW), {
+    kind: "escalate", cause: "no-progress", reason: `${NO_PROGRESS_ESCALATE_STREAK} continuations in a row changed nothing`,
+  });
+  assert.deepEqual(classifyStop(facts({ stallAttempts: MAX_STALL_CONTINUATIONS }), NOW), {
+    kind: "escalate", cause: "stalls", reason: `${MAX_STALL_CONTINUATIONS} continuations without finishing the work`,
+  });
+  assert.deepEqual(classifyStop(facts({ totalContinuations: MAX_SESSION_CONTINUATIONS }), NOW), {
+    kind: "escalate", cause: "budget", reason: `the session used all ${MAX_SESSION_CONTINUATIONS} of its continuations`,
+  });
+  // The streak is the first thing that runs out, so an idle session escalates on it and not on the cap behind it.
+  assert.equal(classifyStop(facts({ noProgressStreak: 2, stallAttempts: 9, totalContinuations: 30 }), NOW).kind, "escalate");
+  assert.equal((classifyStop(facts({ noProgressStreak: 1, stallAttempts: 4, totalContinuations: 19 }), NOW) as { kind: string }).kind, "triage-stop");
+});
+
+test("a run HUI lost or had to retry is resumed mechanically, with nothing asked of a model", () => {
+  assert.deepEqual(classifyStop(facts({ interrupted: true, resumePrompt: "Fix the login bug" }), NOW), {
+    kind: "resume", prompt: interruptedRunPrompt("Fix the login bug"), retry: false,
+  });
+  assert.deepEqual(classifyStop(facts({ interrupted: true }), NOW), { kind: "resume", prompt: INTERRUPTED_RUN_PROMPT, retry: false });
+  assert.deepEqual(classifyStop(facts({ retryableFailure: true }), NOW), { kind: "resume", prompt: INTERRUPTED_RUN_PROMPT, retry: true });
+});
+
+test("the same stop is never judged twice, and a changed one is", () => {
+  assert.deepEqual(classifyStop(facts({ lastFingerprint: "stop-1" }), NOW), { kind: "skip", skip: "unchanged" });
+  assert.deepEqual(classifyStop(facts({ lastFingerprint: "stop-0" }), NOW), { kind: "triage-stop" });
+  // A resume is not a verdict: HUI lost that run, so it resumes it whatever the last verdict was about.
+  assert.equal(classifyStop(facts({ lastFingerprint: "stop-1", interrupted: true }), NOW).kind, "resume");
+});
+
+test("a continuation's progress is a streak only when the work stayed where it was", () => {
+  assert.deepEqual(progressAfterContinuation({ noProgressStreak: 0 }, "work-1"), { noProgressStreak: 0, lastArtifactHash: "work-1" }, "the first look is the baseline");
+  assert.deepEqual(progressAfterContinuation({ noProgressStreak: 0, lastArtifactHash: "work-1" }, "work-1"), { noProgressStreak: 1, lastArtifactHash: "work-1" });
+  assert.deepEqual(progressAfterContinuation({ noProgressStreak: 1, lastArtifactHash: "work-1" }, "work-1"), { noProgressStreak: 2, lastArtifactHash: "work-1" });
+  assert.deepEqual(progressAfterContinuation({ noProgressStreak: 2, lastArtifactHash: "work-1" }, "work-2"), { noProgressStreak: 0, lastArtifactHash: "work-2" }, "new work clears it");
+});

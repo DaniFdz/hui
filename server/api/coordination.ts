@@ -82,7 +82,8 @@ export const CoordinationSessionState = Type.Union([
 ], { $id: "CoordinationSessionState" });
 export type CoordinationSessionState = Static<typeof CoordinationSessionState>;
 
-/** One session as the status board shows it: what it is doing, what it waits on, and what a chief knows about it. */
+/** One session as the status board shows it: what it is doing, what it waits on, and what a chief or HUI's supervisor
+ * knows about it. */
 export const CoordinationSessionRow = Type.Object({
   sessionId: Type.String(),
   title: Type.String(),
@@ -100,10 +101,21 @@ export const CoordinationSessionRow = Type.Object({
   /** The contract revision the plan was written against, and the one applied. */
   contractRev: Type.Number(),
   appliedRev: Type.Number(),
+  /** Continuations the supervisor sent since this session last made progress, and the cap it works against. */
   supervisorAttempts: Type.Number(),
   supervisorBudget: Type.Number(),
   autoAnsweredCount: Type.Number(),
   lastSupervisorNote: Type.Optional(Type.String()),
+  /** Every continuation the supervisor sent this session over the session's whole life (`MAX_SESSION_CONTINUATIONS`). */
+  totalContinuations: Type.Optional(Type.Number()),
+  /** How many continuations in a row changed nothing (`NO_PROGRESS_ESCALATE_STREAK` is the cap). */
+  noProgressStreak: Type.Optional(Type.Number()),
+  /** The stop facts the last continuation was about: the same facts again are never continued twice. */
+  lastFingerprint: Type.Optional(Type.String()),
+  /** A hash of what the session produced at its last continuation, so a continuation that changed nothing shows up. */
+  lastArtifactHash: Type.Optional(Type.String()),
+  /** The supervisor stopped driving this session: the operator paused it, or it escalated and waits for them. */
+  paused: Type.Optional(Type.Boolean()),
   updatedAt: Type.String(),
 }, { $id: "CoordinationSessionRow" });
 export type CoordinationSessionRow = Static<typeof CoordinationSessionRow>;
@@ -166,9 +178,23 @@ export type AskAnswerResponse = Static<typeof AskAnswerResponse>;
 export const CoordinationError = Type.Object({ error: Type.String() }, { $id: "CoordinationError" });
 export type CoordinationError = Static<typeof CoordinationError>;
 
+/** What the operator tells HUI's supervisor about one session: stop driving it, drive it again, or drive it now. */
+export const SupervisorAction = Type.Union([
+  Type.Literal("pause"), Type.Literal("resume"), Type.Literal("continue-now"),
+], { $id: "SupervisorAction" });
+export type SupervisorAction = Static<typeof SupervisorAction>;
+
+export const SupervisorControl = Type.Object({ action: SupervisorAction }, { $id: "SupervisorControl" });
+export type SupervisorControl = Static<typeof SupervisorControl>;
+
+/** The session's row as the supervisor left it: `paused`, what it noted, and what it has counted. */
+export const SupervisorControlResponse = Type.Object({ row: CoordinationSessionRow }, { $id: "SupervisorControlResponse" });
+export type SupervisorControlResponse = Static<typeof SupervisorControlResponse>;
+
 export const routeSchemas = [
   { method: "GET", path: "/__hui/coordination", response: CoordinationSnapshot },
   { method: "GET", path: "/__hui/asks", response: AskListResponse },
   { method: "POST", path: "/__hui/asks/:id/answer", request: AskAnswerRequest, response: AskAnswerResponse },
   { method: "POST", path: "/__hui/asks/:id/dismiss", response: AskAnswerResponse },
+  { method: "POST", path: "/__hui/coordination/sessions/:id/supervisor", request: SupervisorControl, response: SupervisorControlResponse },
 ];

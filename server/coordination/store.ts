@@ -233,6 +233,21 @@ export class CoordinationStore {
     });
   }
 
+  /** One field set of a session's row, merged into what is stored. `base` is the row the caller would write from
+   * scratch, used when no chief ever stated one; a patch never has to restate what it does not change. */
+  async patchSessionRow(
+    label: string,
+    base: CoordinationSessionRow,
+    patch: Partial<CoordinationSessionRow>,
+  ): Promise<CoordinationSessionRow> {
+    return this.#update((state) => {
+      const group = this.#group(state, label);
+      const merged: CoordinationSessionRow = { ...base, ...group.rows[base.sessionId], ...patch, group: label };
+      group.rows[base.sessionId] = merged;
+      return merged;
+    });
+  }
+
   /** A change to what the group must deliver. The group's revision is the newest change's `seq`. */
   async appendRevision(label: string, rev: RequirementRevision): Promise<RequirementRevision> {
     return this.#update((state) => {

@@ -615,6 +615,16 @@ const cases: UseCase[] = [
     phone: "required",
   },
   {
+    id: "SET-107",
+    title: "Choose how HUI's supervisor decides",
+    behaviour: "Settings → Tools → Supervisor → “How HUI's supervisor decides” offers Auto (the default) and Rules only and is kept after a reload: Auto asks the supervisor route, or the utility model when no such route is set, what an Autonomous session that stopped should do next; Rules only resumes a run HUI lost and raises its cards without spending a model call.",
+    spec: ["docs/api.md#the-supervisor"],
+    surfaces: ["setting:sessions.supervisorMode"],
+    journeys: ["gateway-settings"],
+    web: "required",
+    phone: "required",
+  },
+  {
     id: "SET-056",
     title: "Set how long question cards wait",
     behaviour: "Settings → Tools → Questions → “Question timeout” offers Off (the default), 5, 10, 15, 30 and 60 minutes and is kept after a reload; for questions asked from then on, an unanswered card closes after that time and the agent continues with its recommended option.",

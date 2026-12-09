@@ -657,7 +657,8 @@ test("the CSS lays the two views out one at a time, keeps the thumbs at 44px and
   assert.match(rule(".dashboard-ask__plan"), /max-height: 40vh;[^]*overflow: auto;[^]*white-space: pre-wrap/u, "a plan scrolls in its own box");
   assert.match(rule(".dashboard-option"), /min-height: 40px/u, "a choice is a target on a desktop too");
   assert.match(css, /@media \(max-width: 640px\) \{[^]*\.dashboard-option \{ min-height: 44px/u, "and a thumb-sized one on a phone");
-  assert.match(css, /@media \(max-width: 640px\) \{[^]*\.dashboard-ask__send, \.dashboard-ask__confirm \.btn \{ min-height: 44px/u);
+  assert.match(css, /@media \(max-width: 640px\) \{[^]*\.dashboard-ask__actions \.btn, \.dashboard-ask__confirm \.btn \{ min-height: 44px/u,
+    "Send Answer, Yes and No are thumb-sized where the pointer is a finger, at the action row's own specificity");
   assert.match(rule(".dashboard-chip"), /display: inline-block;[^]*text-overflow: ellipsis/u, "a chip can show its ellipsis");
   assert.match(rule(".dashboard-metric__value"), /min-width: 0;[^]*overflow-wrap: anywhere/u, "a value wider than its card wraps instead of overflowing");
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.dashboard-lane\[data-lane="flight"\] \.dashboard-lane__dot \{ animation: none; \} \}/u);
@@ -803,3 +804,15 @@ function block(markup: string, name: string): string {
   const next = markup.indexOf('data-testid="dashboard-machine"', start);
   return markup.slice(from, next < 0 ? undefined : next);
 }
+
+test("a card with nothing but its question says so when its context opens, rather than drawing an empty box", () => {
+  const bare = ask("a1");
+  assert.match(card(page({ board: board([], [bare]), expandedAskIds: new Set(["a1"]) }), "a1"),
+    /dashboard-ask__context-value">Nothing else is recorded on this card yet\.</u,
+    "a live question with no progress, request, evidence or plan explains the empty panel");
+  const full = ask("a2", { why: "The plan needs a sign-off." });
+  assert.doesNotMatch(card(page({ board: board([], [full]), expandedAskIds: new Set(["a2"]) }), "a2"), /Nothing else is recorded/u,
+    "a card that has something to say says it instead");
+  assert.match(card(page({ board: board([], [full]), expandedAskIds: new Set(["a2"]) }), "a2"), /dashboard-ask__context-value">The plan needs a sign-off\./u);
+  assert.doesNotMatch(card(page({ board: board([], [bare]) }), "a1"), /dashboard-ask__context"/u, "a folded card draws no panel at all");
+});

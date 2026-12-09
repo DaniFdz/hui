@@ -5,11 +5,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, test } from "vitest";
-import { AskAnswerResponse, AskListResponse, CoordinationError, CoordinationSnapshot, type DurableAsk } from "../api/coordination.ts";
+import { AskAnswerResponse, AskListResponse, CoordinationError, CoordinationSnapshot, SupervisorControlResponse, type DurableAsk } from "../api/coordination.ts";
 import type { RouteRequest } from "../http/route.ts";
 import { expectSchema } from "../test-support/api-schema.ts";
+import type { CoordinationSessionRow } from "../api/coordination.ts";
 import type { CoordinationSessionFacts, PendingQuestion } from "../coordination/projection.ts";
-import { CoordinationStore } from "../coordination/store.ts";
+import { CoordinationConflictError, CoordinationNotFoundError, CoordinationStore } from "../coordination/store.ts";
 import { createCoordinationRoutes } from "./coordination.ts";
 
 const root = await mkdtemp(join(tmpdir(), "hui-coordination-routes-"));
@@ -31,10 +32,12 @@ function harness(options: {
   sessions?: CoordinationSessionFacts[];
   questions?: Record<string, PendingQuestion[]>;
   prompt?: (sessionId: string, prompt: string) => Promise<unknown>;
+  supervised?: (sessionId: string, action: string) => Promise<CoordinationSessionRow>;
 } = {}) {
   const store = newStore();
   const answered: Answered[] = [];
   const prompted: Array<{ sessionId: string; prompt: string }> = [];
+  const controlled: Array<{ sessionId: string; action: string }> = [];
   const sessions = options.sessions ?? [{ id: "s1", title: "Shared status", group: "hui", autonomous: true, updatedAt: "2026-05-01T08:00:00.000Z" }];
   const { handle } = createCoordinationRoutes({
     store,
@@ -46,9 +49,20 @@ function harness(options: {
       if (options.prompt) await options.prompt(sessionId, prompt);
       return { ok: true };
     },
+    supervisor: async (sessionId, action) => {
+      controlled.push({ sessionId, action });
+      if (options.supervised) return options.supervised(sessionId, action);
+      return { ...row(sessionId), paused: action === "pause" };
+    },
   });
-  return { handle, store, answered, prompted, sessions };
+  return { handle, store, answered, prompted, controlled, sessions };
 }
+
+/** One session's row as the supervisor would leave it. */
+const row = (sessionId: string, extra: Partial<CoordinationSessionRow> = {}): CoordinationSessionRow => ({
+  sessionId, title: "Shared status", group: "hui", state: "executing", dependsOn: [], files: [], contractRev: 0,
+  appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 5, autoAnsweredCount: 0, updatedAt: "2026-05-01T09:00:00.000Z", ...extra,
+});
 
 const ask = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
   id, sessionId: "s1", sessionTitle: "Shared status", group: "hui", kind: "plan", title: "Approve the plan",
@@ -173,6 +187,26 @@ test("dismissing takes a card off the board once", async () => {
   assert.equal((await handle(request("POST", "/__hui/asks/a1/explode")))?.status, 405);
 });
 
+test("the operator pauses and resumes HUI's supervisor through one route", async () => {
+  const { handle, controlled } = harness();
+  const paused = await handle(request("POST", "/__hui/coordination/sessions/s1/supervisor", { action: "pause" }));
+  assert.equal(paused?.status, 200);
+  expectSchema(SupervisorControlResponse, paused?.body);
+  assert.equal((paused!.body as { row: CoordinationSessionRow }).row.paused, true);
+  const resumed = await handle(request("POST", "/__hui/coordination/sessions/s1/supervisor", { action: "resume" }));
+  assert.equal((resumed!.body as { row: CoordinationSessionRow }).row.paused, false);
+  await handle(request("POST", "/__hui/coordination/sessions/s1/supervisor", { action: "continue-now" }));
+  assert.deepEqual(controlled, [
+    { sessionId: "s1", action: "pause" }, { sessionId: "s1", action: "resume" }, { sessionId: "s1", action: "continue-now" },
+  ]);
+
+  const refused = await handle(request("POST", "/__hui/coordination/sessions/s1/supervisor", { action: "explode" }));
+  assert.equal(refused?.status, 400);
+  expectSchema(CoordinationError, refused?.body);
+  assert.equal((await handle({ ...request("POST", "/__hui/coordination/sessions/s1/supervisor"), json: async () => { throw new Error("bad json"); } }))?.status, 400);
+  assert.equal((await handle(request("GET", "/__hui/coordination/sessions/s1/supervisor")))?.status, 405);
+});
+
 test("a session the board does not draw raises no ask of its own", async () => {
   const { handle } = harness({
     sessions: [{ id: "s1", title: "Archived work", group: "hui", archived: true, updatedAt: "2026-05-01T08:00:00.000Z" }],
@@ -180,4 +214,19 @@ test("a session the board does not draw raises no ask of its own", async () => {
   });
   const listed = await handle(request("GET", "/__hui/asks"));
   assert.deepEqual((listed!.body as { asks: unknown[] }).asks, []);
+});
+
+test("a session HUI's supervisor cannot drive is refused, and one it does not know is not found", async () => {
+  const { handle } = harness({
+    supervised: async (sessionId) => {
+      if (sessionId === "gone") throw new CoordinationNotFoundError("Unknown session: gone");
+      throw new CoordinationConflictError("That session does not run Autonomous.");
+    },
+  });
+  const unknown = await handle(request("POST", "/__hui/coordination/sessions/gone/supervisor", { action: "resume" }));
+  assert.equal(unknown?.status, 404);
+  expectSchema(CoordinationError, unknown?.body);
+  const supervised = await handle(request("POST", "/__hui/coordination/sessions/s1/supervisor", { action: "resume" }));
+  assert.equal(supervised?.status, 409);
+  assert.match((supervised!.body as { error: string }).error, /does not run Autonomous/u);
 });
