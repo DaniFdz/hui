@@ -16163,7 +16163,7 @@
       }
     }
   },
-  "x-hui-api-version": "0.2.2",
+  "x-hui-api-version": "0.3.0",
   "x-hui-areas": {
     "api-schema": [
       "ApiSchemaDocument",
