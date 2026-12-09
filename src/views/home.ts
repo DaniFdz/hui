@@ -43,6 +43,7 @@ import { attachmentPreview } from "../lib/attachments.ts";
 import { renderAttachmentFileIcon, resolveAttachmentFileIcon } from "../lib/attachment-file-icon.ts";
 import { subagentElapsed, subagentVisualState } from "../lib/subagent-activity.ts";
 import { composerPlaceholder, promptHasContent, queueRows } from "../lib/composer/state.ts";
+import { observeAttachmentRail } from "../lib/composer/attachment-rail.ts";
 import { composerFocusAfterSend, type ComposerFocusOwner } from "../lib/chat/composer-focus.ts";
 import { APPLE_PLATFORM } from "../lib/shortcut-binding.ts";
 import { compactionBlocks, noteAnnouncement, type NoteLevel } from "../lib/session/ui-state.ts";
@@ -1970,7 +1971,7 @@ function renderAttachments(props: HomeProps) {
   if (props.attachments.length === 0) {
     return nothing;
   }
-  return html`<ul class="chat-attachments-preview" aria-label="Attached files">
+  return html`<ul class="chat-attachments-preview" aria-label="Attached files" ${observeAttachmentRail()}>
     ${props.attachments.map((item, index) => {
       const preview = attachmentPreview(item);
       return html`<li class="chat-attachment-thumb ${preview ? "" : "chat-attachment-thumb--file"}">
@@ -2044,6 +2045,7 @@ function renderComposer(props: HomeProps) {
       ${props.session?.status === "starting" && props.transcript.length ? renderStartingSession() : nothing}
       ${renderQueue(props)}
       <form class="agent-chat__input agent-chat__input--chat agent-chat__input--mobile-toolbar ${disconnected ? "agent-chat__input--offline" : ""}"
+        data-testid="composer-card"
         @submit=${onPromptSubmit(props)}
         @click=${focusComposerFromSurface}
         @keydown=${dictationEscape(props.dictation)}>

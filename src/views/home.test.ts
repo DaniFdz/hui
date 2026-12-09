@@ -1732,6 +1732,22 @@ test("a file alone is a prompt: the send button opens for it and the stop button
   assert.equal(sendButton(streamingEmpty), undefined, "the stop button replaces the busy session's Send");
 });
 
+test("the attachment rail draws one chip and one remove target per attached file", async () => {
+  const files = [
+    { kind: "file" as const, name: "notes.txt", mimeType: "text/plain", dataBase64: "" },
+    { kind: "file" as const, name: "brief.pdf", mimeType: "application/pdf", dataBase64: "" },
+  ];
+  const html = await renderWorkerSession("idle", { draft: "", attachments: files });
+  assert.match(html, /<ul class="chat-attachments-preview" aria-label="Attached files"/u, "the rail is the list of attached files");
+  const rail = html.slice(html.indexOf('class="chat-attachments-preview"'));
+  const list = rail.slice(0, rail.indexOf("</ul>"));
+  assert.equal(list.match(/<li class="chat-attachment-thumb/gu)?.length, 2, "one chip per attachment");
+  assert.equal(list.match(/class="chat-attachment-remove"/gu)?.length, 2, "one remove button per chip");
+  for (const file of files) assert.match(list, new RegExp(`aria-label=Remove ${file.name.replace(".", "\\.")}`, "u"), "each chip names the file it removes");
+  const names = [...list.matchAll(/class="chat-attachment-file__name">([^<]*)</gu)].map((match) => match[1]);
+  assert.deepEqual(names, files.map((file) => file.name), "each chip shows its file's name");
+});
+
 test("the composer's bottom bar holds attach, the context ring, the microphone and one primary slot, and nothing else", async () => {
   const html = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", dictation: dictationProps().props });
   const footer = html.slice(html.indexOf('class="agent-chat__composer-footer"'), html.indexOf("</form>"));
@@ -2121,6 +2137,25 @@ test("subagent and watcher cards blur nothing behind them, so a long chat keeps 
   const cardRules = styles.match(/(?<=^|[{}])[^{}]*\.chat-subagents[^{}]*\{[^}]*\}/gu) ?? [];
   assert.ok(cardRules.length > 0);
   for (const rule of cardRules) assert.doesNotMatch(rule, /backdrop-filter/u, rule.trim());
+});
+
+test("the attachment rail is as wide as the composer, so overflowing chips are clipped at the card's own edge", () => {
+  const styles = readStyles("../styles/openclaw-chat.css").replace(/\/\*[\s\S]*?\*\//gu, "");
+  const railRules = styles.match(/(?<=^|[{}])[^{}]*\.chat-attachments-preview[^{}]*\{[^}]*\}/gu) ?? [];
+  // The cascade holds the rail's own rule, its phone block and the list reset in `openclaw-chat.css`, so a guard that
+  // read only the first would stay green while a later rule widened the rail again.
+  assert.ok(railRules.length > 1, `every rule for the rail, not only the first: found ${railRules.length}`);
+  // The rail is a scrollport, so a box wider than the composer paints its overflow chips over the card's border.
+  for (const rule of railRules) {
+    assert.doesNotMatch(rule, /(?:max-)?width:\s*calc\(\s*100%\s*\+/u, rule.trim());
+    assert.doesNotMatch(rule, /margin-inline-end/u, rule.trim());
+  }
+  const rail = railRules.find((rule) => rule.slice(0, rule.indexOf("{")).trim() === ".chat-attachments-preview");
+  assert.ok(rail, "the rail has its own rule");
+  assert.match(rail, /^\s*width:\s*100%;/mu);
+  assert.match(rail, /overflow-x:\s*auto/u, "the box that clips its overflow is the one that scrolls it");
+  // The trailing padding is what keeps the 44x44 remove target's 18px overhang inside the rail's own border.
+  assert.match(rail, /padding-inline:[^;]*var\(--chat-composer-editor-inset-inline\)\s*\+\s*var\(--chat-attachment-hit-slop\)/u);
 });
 
 test("the goal sits in the Run status popover with its status, objective and controls", async () => {
