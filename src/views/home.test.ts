@@ -2173,6 +2173,41 @@ test("the attachment rail is as wide as the composer, so overflowing chips are c
   const media = styles.lastIndexOf("@media", dropped.index);
   assert.equal(styles.slice(media, styles.indexOf("{", media)).trim(),
     "@media (max-width: 932px) and (max-height: 500px) and (orientation: landscape)", "and it lives in the query the sheet's padding lives in");
+  // The sheet fades exactly the editor's inline inset, which is narrower than one chip gap, so a chip boundary landing on
+  // the clip edge leaves the band painting the gap: the rail looks finished while chips sit hidden past the edge. HUI
+  // declares its own trailing band and keeps the sheet's mask shapes. Both widths are multiples of the same token, so
+  // this guard compares the two multipliers rather than one hardcoded pixel value.
+  const insetBlockTimes = (value: string | undefined) => value === undefined ? Number.NaN
+    : Number(new RegExp("^calc\\(var\\(--chat-composer-editor-inset-block\\)\\s*\\*\\s*(\\d+(?:\\.\\d+)?)\\)$", "u").exec(value)?.[1]);
+  const gapTimes = insetBlockTimes(declared(railRules, "gap").at(0));
+  const fade = declared(railRules, "--chat-attachment-fade").at(-1);
+  assert.ok(fade, "the rail declares the width of its own trailing fade");
+  const fadeTimes = insetBlockTimes(fade);
+  assert.ok(Number.isFinite(gapTimes), `the sheet's chip gap is a multiple of the block inset: ${declared(railRules, "gap").join(", ")}`);
+  assert.ok(Number.isFinite(fadeTimes), `and so is HUI's band: ${fade}`);
+  assert.ok(fadeTimes > gapTimes, `the band (${fadeTimes}x the block inset) crosses a chip, not only the gap (${gapTimes}x)`);
+  // One selector per mask state, read off the cascade so the pinned sheet's rule and HUI's override both show up.
+  const masksFor = (atStart: string, atEnd: string) => {
+    const selector = `.chat-attachments-preview[data-scrollable="true"][data-at-start="${atStart}"][data-at-end="${atEnd}"]`;
+    return declared(named(rulesFor(selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")), selector), "mask-image")
+      .map((value) => value.replace(/\s+/gu, " ").trim());
+  };
+  const band = "black calc(100% - var(--chat-attachment-fade)), transparent 100%";
+  const offStart = masksFor("true", "false");
+  assert.equal(offStart.length, 2, "the sheet's start-only fade, then HUI's override of it");
+  assert.ok(offStart[0]!.includes("black calc(100% - var(--chat-composer-editor-inset-inline)), transparent 100%"),
+    `the sheet still fades only its own inset: ${offStart[0]}`);
+  assert.ok(offStart[1]!.includes(band), `the override widens the trailing stop alone: ${offStart[1]}`);
+  assert.ok(offStart[1]!.startsWith("linear-gradient(to right, black 0, "), `and keeps the shape: ${offStart[1]}`);
+  const twoSided = masksFor("false", "false");
+  assert.equal(twoSided.length, 2, "the sheet's two-sided fade, then HUI's override of it");
+  assert.ok(twoSided[1]!.includes("transparent 0, black var(--chat-composer-editor-inset-inline)"),
+    `the leading fade stays the sheet's: ${twoSided[1]}`);
+  assert.ok(twoSided[1]!.includes(band), `and only the trailing stop is HUI's band: ${twoSided[1]}`);
+  const atEnd = masksFor("false", "true");
+  assert.deepEqual(atEnd.length, 1, "the leading-only fade stays the sheet's rule, so HUI cannot drift from it");
+  assert.ok(atEnd[0]!.includes("black 100%") && !atEnd[0]!.includes("chat-attachment-fade"),
+    `an at-end rail fades nothing at its trailing edge: ${atEnd[0]}`);
 });
 
 test("the goal sits in the Run status popover with its status, objective and controls", async () => {

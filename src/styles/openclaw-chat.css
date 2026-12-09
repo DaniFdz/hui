@@ -288,7 +288,22 @@
    by the remove target's hit slop and pulls it back with a negative inline margin, so the rail's own clip edge sits
    outside the card and overflowing chips paint over its rounded border. HUI's rail is exactly the card's content width
    and clips at that inner edge; the sheet's trailing padding already keeps the 44x44 remove target inside it. */
-.chat-attachments-preview { list-style: none; width: 100%; margin-inline-end: 0; }
+/* The trailing band must be wider than one chip gap (three block insets in the sheet): the sheet fades exactly the
+   editor's inline inset, and at a phone width a chip boundary that lands on the clip edge leaves that narrow band
+   painting the gap and nothing else, so the rail reads as finished and the chips past the edge stay invisible. */
+.chat-attachments-preview {
+  --chat-attachment-fade: calc(var(--chat-composer-editor-inset-block) * 5);
+  list-style: none; width: 100%; margin-inline-end: 0;
+}
+/* HUI's widths over the pinned sheet's mask shapes: same gradients, only the trailing stop widened to the band above, so
+   a rail scrolled off its end always fades part of a chip. The at-end case is the sheet's leading-only fade, which needs
+   no width of its own, so HUI leaves that rule alone. */
+.chat-attachments-preview[data-scrollable="true"][data-at-start="true"][data-at-end="false"] {
+  mask-image: linear-gradient(to right, black 0, black calc(100% - var(--chat-attachment-fade)), transparent 100%);
+}
+.chat-attachments-preview[data-scrollable="true"][data-at-start="false"][data-at-end="false"] {
+  mask-image: linear-gradient(to right, transparent 0, black var(--chat-composer-editor-inset-inline), black calc(100% - var(--chat-attachment-fade)), transparent 100%);
+}
 /* The sheet pads the same card's inline end to cancel the overhang this rail no longer has, and that padding would
    otherwise inset the rail and the footer from the card's inner edge on a phone held sideways. */
 @media (max-width: 932px) and (max-height: 500px) and (orientation: landscape) {
