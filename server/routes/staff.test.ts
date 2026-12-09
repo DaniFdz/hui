@@ -104,6 +104,10 @@ test("a chief's pack goes to the host that keeps its home, never this gateway's 
     "a worker's chief writes its skills on that worker, and only a local chief writes here");
   assert.deepEqual(writes[0]!.skills.map((skill) => skill.name), pack.skills.map((skill) => skill.name), "the pack's own skills");
   assert.deepEqual(recorded, ["chief-remote", "chief-local"], "a chief is recorded whichever host keeps its skills");
+  // A chief delegates, steers and reports: its chat starts without the tools that would write the code itself.
+  const perGroup = created.map((body) => body["disabledTools"]);
+  assert.deepEqual(perGroup, [["write", "edit", "bash", "terminal"], ["write", "edit", "bash", "terminal"]],
+    "a new chief starts without write, edit, bash and terminal");
 });
 
 test("a host that keeps no bot skills gets no write, and the chief is still recorded", async () => {

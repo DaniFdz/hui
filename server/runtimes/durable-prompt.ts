@@ -24,12 +24,19 @@ import { join } from "node:path";
 import { DefaultResourceLoader, type BuildSystemPromptOptions, type Skill } from "@earendil-works/pi-coding-agent";
 import { defineExtension, section, type ConversationId, type PromptInput } from "@earendil-works/pi-durable";
 import type { Settings } from "../hui-settings.ts";
+import { STAFF_PACK_ROOT } from "../staff/pack.ts";
+import type { AutonomousMode } from "../api/sessions.ts";
 import { enabledBundledSkillPaths, isBundledSkillPreference } from "../pi/bundled-skills.ts";
 import { createPolicySettingsManager } from "./resource-policy.ts";
 import { HUI_DEFAULT_PROMPT, routeGuidelines, type RouteLine } from "./hui-prompt.ts";
 import { HUI_PRESENTATION_PROMPT } from "./hui-presentation.ts";
 import { huiToolDefinitions } from "./hui-tools.ts";
 import type { Contribution, RunPrompt } from "./durable-extensions.ts";
+
+/** The pack's own skills (`staff/skills`): `chief-mode`, its playbooks, `delegate`, `verify`, `review`, `plan`,
+ * `decision`, `principles` and `ship`. An Autonomous session loads them from here, so the method it follows is the one
+ * the pack ships rather than a copy somebody installed in a bot's folder. */
+const STAFF_SKILLS_DIR = join(STAFF_PACK_ROOT, "skills");
 
 export type PromptSettings = Pick<Settings, "disabledSkills" | "browser" | "codemode" | "disabledPlugins" | "notifications" | "models">;
 
@@ -50,7 +57,8 @@ export type PromptConversation = {
   /** A bot's own skill folders, loaded after its directory's. */
   skillDirs?: readonly string[];
   ultra?: boolean;
-  autonomous?: boolean;
+  /** The Autonomous mode the session runs in; absent while it is off. */
+  autonomousMode?: Exclude<AutonomousMode, "off">;
   /** Whether a Chief of Staff supervises the session: its plan is then text, since a chief cannot see a widget. */
   supervisedByChief?: boolean;
   /** The context file of the conversation's project, appended to the ones its directory carries. */
@@ -107,7 +115,7 @@ const HUI_TOOL_CONTRIBUTIONS: Record<string, Contribution> = {
  * `before_agent_start` follow PI's, already tagged, in `extension_sections`. */
 const SECTION_KEYS = [
   "preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "cwd", "extension_sections",
-  "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_goal", "hui_extensions", "hui_ultra",
+  "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_goal", "hui_coordination", "hui_extensions", "hui_ultra",
   "hui_autonomous",
 ] as const;
 const KNOWN_SECTIONS = new Set<string>(SECTION_KEYS);
@@ -164,32 +172,50 @@ export function ultraSection(delegates: boolean): string {
   ].join("\n");
 }
 
-/** Autonomous mode: the session plans, stops for its supervisor's approval, then drives the task to a draft pull request
- * and stops again only on a blocker or on its report. Its supervisor is the Chief of Staff that started it
- * (`server/heartbeat.ts`), or the operator otherwise. The plan takes the form that helps its supervisor judge the
- * change, and only uses a visual when one explains the change better than prose; a chief reads text and cannot see a
- * widget, so such a session writes the plan in its reply (`server/sessions/lead.ts`). */
-export function autonomousSection(delegates: boolean, supervisedByChief = false): string {
-  const report = "your last reply is your report: the goal and whether it was met, the pull request and its head commit, each check with its result, what remains and the proof gaps";
+/**
+ * Autonomous mode: the session plans, then drives the task to a verified outcome (a draft pull request when the task
+ * changes a repository, or the requested deliverable when it does not), and stops again only on a blocker or on its
+ * report. Two modes decide what happens after the plan: `plan-first` submits it with `submit_plan` and stops until the
+ * operator or its chief approves, and `full-auto` records the plan and carries on without waiting.
+ *
+ * Its supervisor is the Chief of Staff that started it, or the operator otherwise. The plan takes the form that helps
+ * its supervisor judge the change, and only uses a visual when one explains the change better than prose; a chief reads
+ * text and cannot see a widget, so such a session writes the plan in its reply (`server/sessions/lead.ts`). The pack's
+ * `chief-mode` skill says how to drive the work, and this session runs it in its own checkout with its own subagents:
+ * it never creates another session for a phase.
+ */
+export function autonomousSection(
+  mode: Exclude<AutonomousMode, "off">,
+  delegates: boolean,
+  supervisedByChief = false,
+): string {
+  const report = "your last reply is your report: the goal and whether it was met, what landed (the pull request and commit, or the artifact/result produced), each check with its result, what remains and the proof gaps";
   const planParts = "the goal, what changes, what stays, the evidence that will prove it, the risks, and where you will stop";
-  const plan = supervisedByChief
-    ? `1. Plan, then stop for approval. Investigate enough to plan, then end your turn with the plan and nothing else implemented. Write it for the chief who supervises you, following the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A chief reads text and cannot see a widget, so your reply carries the plan; a \`mermaid\` diagram or a table stays readable to them. Give ${planParts}, and end with one question that asks for approval or a change. Change nothing before the answer: a subagent's result or the passing of time is not approval.`
-    : `1. Plan, then stop for approval. Investigate enough to plan, then end your turn with the plan and nothing else implemented. Give the plan the form that helps its supervisor judge the change, in prose that follows the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A change to a screen, a control or a layout gets a before/after card with \`show_widget\`, following the \`visualize\` skill: the current screen and the planned one, drawn small side by side. A change to how parts fit, flow or move between states gets a \`mermaid\` diagram. A comparison or a set of numbers gets a table or a chart. When none of those explains the change better than words, a short text plan is the right plan: do not force a picture. Whatever the form, the plan gives ${planParts}, and keeps in prose only what the picture cannot show. End with one question that asks for approval or a change: neither the card nor the diagram can answer it. Change nothing before the answer: a subagent's result or the passing of time is not approval.`;
+  const shape = supervisedByChief
+    ? `Write it for the chief who supervises you, following the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A chief reads text and cannot see a widget, so the plan is text; a \`mermaid\` diagram or a table stays readable to them. Give ${planParts}.`
+    : `Give the plan the form that helps its supervisor judge the change, in prose that follows the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A change to a screen, a control or a layout gets a before/after card with \`show_widget\`, following the \`visualize\` skill: the current screen and the planned one, drawn small side by side. A change to how parts fit, flow or move between states gets a \`mermaid\` diagram. A comparison or a set of numbers gets a table or a chart. When none of those explains the change better than words, a short text plan is the right plan: do not force a picture. Whatever the form, the plan gives ${planParts}, and keeps in prose only what the picture cannot show.`;
+  const plan = mode === "full-auto"
+    ? `1. Plan, then go. Investigate enough to plan, then call \`submit_plan\` with the title, the summary and the plan itself. ${shape} The call records it on the operator's dashboard and does not wait for an answer: approval comes later, so do not stop for it. Change nothing before the call returns.`
+    : `1. Plan, then stop for approval. Investigate enough to plan, then call \`submit_plan\` with the title, the summary and the plan itself, and end your turn with nothing else implemented. ${shape} The call raises the plan on the operator's dashboard and returns at once; the answer arrives as a message, and that message is your approval. Change nothing before it: a subagent's result or the passing of time is not approval.`;
+  const after = mode === "full-auto"
+    ? "2. Execute the plan you submitted, then run the checks or measurements that prove it."
+    : "2. Execute the approved plan, then run the checks or measurements that prove it.";
   return [
     "## Autonomous mode",
-    "Autonomous mode is on for this session. You drive one task to a draft pull request that is ready for review. Decide every technical matter yourself: scope, design, tests, retries, model routes and review findings.",
-    "You report to whoever supervises you: the Chief of Staff that started this session, or otherwise the operator. A message from the operator always comes first. Where another part of this prompt says otherwise (Ultra, a pull request lead's phases, an active goal), these steps win.",
+    `Autonomous mode is on for this session, in \`${mode}\`. You drive the user's task end to end to a verified outcome: a draft pull request when the task changes a repository, or the requested deliverable (a new repo, a benchmark/hillclimb result, an investigation, a setup) when it does not. Decide every technical matter yourself: scope, design, tests, retries, model routes and review findings.`,
+    "You report to whoever supervises you: the Chief of Staff that started this session, or otherwise the operator. A message from the operator always comes first. Where another part of this prompt says otherwise (Ultra, a lead's phases, an active goal), these steps win.",
+    "Follow the bundled \`chief-mode\` skill in this session. Its playbooks are already loaded beside it, so read the one your task matches before you start. It leads this session's own workspace with its own subagents; you never create a session with \`create_session\` for a phase.",
     plan,
     ...delegates ? [
-      "2. Delegate every step to a subagent, one task each, and do not do their work yourself: an `explorer` or `planner` for the investigation, one `worker` per change, a fresh `verifier` for the deciding checks, a `reviewer` for the diff, and a fresh worker for each fix round. While subagents work, end your turn: their results wake you.",
-      "3. One checkout, one branch. Every subagent works in this session's own checkout, so spawn them without `worktree: true`: the branch, the worktree and the pull request are the session's, and a fix round sees what the change before it did. If this session works directly in the operator's checkout, say so before committing to its branch.",
+      "3. Execute the plan by delegating bounded steps to subagents, one task each, and do not do their work yourself: an `explorer` or `planner` for the investigation, one `worker` per unit of work, a fresh `verifier` for the deciding checks, a `reviewer` when code changed, and a fresh worker for each fix round. While subagents work, end your turn: their results wake you.",
+      "4. One workspace, one owner. Every subagent works in this session's own directory, so spawn them without `worktree: true`: any branch, worktree, files or pull request belong to this session, and a fix round sees what the change before it did. If this session works directly in the operator's checkout, say so before committing to its branch.",
     ] : [
-      "2. Implement the approved plan, then run the repository's own checks.",
-      "3. Read the whole diff against the plan: the intent, the logic and the failure paths. Fix what you find and check again.",
+      after,
+      "3. Review the whole result against the plan: the intent, the logic and the failure paths. Fix what you find and check again.",
     ],
-    "4. Verify before you call it done: the repository's checks have run, you have read the whole diff and compared it with what was approved.",
-    "5. Ship a draft. Open the pull request as a draft and update it as you go, until its checks pass and no review comment is open. Never mark it ready for review, never merge it, never deploy: the operator does both, and the operator decides when it leaves draft.",
-    `6. Stop three times, and only three. The plan, for approval. A blocker only your supervisor can clear, as one question at the end of your reply, never a question card and never the operator directly when a Chief of Staff started this session. And the report, when the draft pull request is tested, verified and ready for review: then ${report}.`,
+    "5. Verify before you call it done: the deciding checks or measurements have run, and you have compared the result with what was approved.",
+    "6. Deliver the outcome. When the task changes a repository, open the pull request as a draft and keep it moving until its checks pass and no review comment is open. Never mark it ready for review, never merge it, never deploy: the operator decides both. For non-PR work (starting a repo, hillclimbing a configuration, running an investigation), deliver and verify the requested artifact or report.",
+    `7. Stop three times, and only three. ${mode === "full-auto" ? "The plan, recorded as you go rather than asked for. " : "The plan, for approval. "}A blocker only your supervisor can clear, as one question at the end of your reply, never a question card and never the operator directly when a Chief of Staff started this session. And the report, when the task is verified and ready for review: then ${report}.`,
   ].join("\n");
 }
 
@@ -217,8 +243,12 @@ export class DurablePrompt {
   projectContextFor: (conversationId: ConversationId) => Promise<ContextFile | undefined> = async () => undefined;
   /** Whether the conversation's session is on Ultra. The Durable host answers. */
   ultraFor: (conversationId: ConversationId) => boolean = () => false;
-  /** Whether the conversation's session is in Autonomous mode. The Durable host answers. */
-  autonomousFor: (conversationId: ConversationId) => boolean = () => false;
+  /** The Autonomous mode the conversation's session runs in, or undefined while it is off. The Durable host answers. */
+  autonomousModeFor: (conversationId: ConversationId) => Exclude<AutonomousMode, "off"> | undefined = () => undefined;
+  /** The `## Coordination` section of a chief's chat or an Autonomous session: what its group is doing, what still
+   * needs the operator, and which revisions are in flight. Read on every request, never cached, so a compacted
+   * conversation still knows what its group is doing. The Durable host answers. */
+  coordinationFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The active goal of the conversation's session, as its own prompt section. The Durable host answers. */
   goalFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The PR-lead section of a session a chief created, if it is one. The Durable host answers. */
@@ -330,7 +360,9 @@ export class DurablePrompt {
       sections: {
         ...huiToolSections(selectedTools, contributions, (await this.#readSettings()).models.routes), ...(own ? { skills: own } : {}),
         ...(conversation.ultra ? { hui_ultra: ultraSection(selectedTools.includes("sessions_spawn")) } : {}),
-        ...(conversation.autonomous ? { hui_autonomous: autonomousSection(selectedTools.includes("sessions_spawn"), conversation.supervisedByChief === true) } : {}),
+        ...(conversation.autonomousMode
+          ? { hui_autonomous: autonomousSection(conversation.autonomousMode, selectedTools.includes("sessions_spawn"), conversation.supervisedByChief === true) }
+          : {}),
       },
       cwd,
       contextFiles: await withProjectContext(loader.getAgentsFiles().agentsFiles, conversation.projectFile),
@@ -346,16 +378,22 @@ export class DurablePrompt {
     const bot = conversationId === undefined ? undefined : await this.botSkillsFor(conversationId);
     const skillDirs = conversationId === undefined ? [] : await this.skillDirsFor(conversationId);
     const ultra = conversationId !== undefined && this.ultraFor(conversationId);
-    const autonomous = conversationId !== undefined && this.autonomousFor(conversationId);
+    const autonomousMode = conversationId === undefined ? undefined : this.autonomousModeFor(conversationId);
     const lead = conversationId === undefined ? undefined : await this.leadFor(conversationId);
     const chief = conversationId === undefined ? false : await this.chiefFor(conversationId);
     const projectFile = conversationId === undefined ? undefined : await this.projectContextFor(conversationId);
     const base = await this.options(cwd, selectedTools, extras?.contributions, {
-      ...(bot ? { bot } : {}), skillDirs, ultra, autonomous, supervisedByChief: lead !== undefined,
+      ...(bot ? { bot } : {}),
+      skillDirs: autonomousMode ? [...skillDirs, STAFF_SKILLS_DIR] : skillDirs,
+      ultra,
+      ...(autonomousMode ? { autonomousMode } : {}),
+      supervisedByChief: lead !== undefined,
       ...(projectFile ? { projectFile } : {}),
     });
     const goal = conversationId === undefined ? undefined : await this.goalFor(conversationId);
     if (goal) base.sections = { ...base.sections, hui_goal: goal };
+    const coordination = conversationId === undefined ? undefined : await this.coordinationFor(conversationId);
+    if (coordination) base.sections = { ...base.sections, hui_coordination: coordination };
     if (lead) base.sections = { ...base.sections, hui_lead: lead };
     if (chief) base.sections = { ...base.sections, hui_chief: chiefSection() };
     const gateway = await this.gatewayPrompt();

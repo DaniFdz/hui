@@ -55,10 +55,10 @@ import {
   datadogRoutes,
   diagnosticsRoutes,
   diffRoutes,
+  coordinationRoutes,
   extensionRoutes,
   fileRoutes,
   githubRoutes,
-  heartbeatRoutes,
   hostMetricsRoutes,
   jiraRoutes,
   localPathRoutes,
@@ -439,11 +439,6 @@ async function handleRequest(
     return;
   }
 
-  if (path === "/__hui/heartbeat") {
-    sendRouteResult(response, path, await heartbeatRoutes(routed));
-    return;
-  }
-
   if (path === "/__hui/staff/chiefs") {
     sendRouteResult(response, path, await staffRoutes.handle(routed));
     return;
@@ -465,6 +460,7 @@ async function handleRequest(
   if (answered(response, path, await notificationRoutes.handle(routed))) return;
 
   if (answered(response, path, await appRoutes.handle(routed))) return;
+  if (answered(response, path, await coordinationRoutes.handle(routed))) return;
   if (answered(response, path, await promptRoutes.handle(routed))) return;
   if (answered(response, path, await hostMetricsRoutes.handle(routed))) return;
   if (answered(response, path, await handleApiSchemaRoute(routed))) return;

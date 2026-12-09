@@ -1,0 +1,227 @@
+/** The status board's merge, proved without a gateway: one row per session a group works on, the state each one is in,
+ * a live pending question beside the durable asks, and the five numbers the header shows. */
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import type { CoordinationSessionRow, DurableAsk } from "../api/coordination.ts";
+import { coordinationCounts, liveAsk, orderAsks, projectCoordination, type CoordinationSessionFacts, type PendingQuestion } from "./projection.ts";
+import type { CoordinationState } from "./store.ts";
+
+const NOW = new Date("2026-04-01T12:00:00.000Z");
+
+const session = (id: string, extra: Partial<CoordinationSessionFacts> = {}): CoordinationSessionFacts => ({
+  id, title: `Session ${id}`, group: "hui", updatedAt: "2026-04-01T10:00:00.000Z", ...extra,
+});
+
+const storedRow = (id: string, extra: Partial<CoordinationSessionRow> = {}): CoordinationSessionRow => ({
+  sessionId: id, title: `Session ${id}`, group: "hui", state: "planning", dependsOn: [], files: [],
+  contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0,
+  updatedAt: "2026-04-01T10:00:00.000Z", ...extra,
+});
+
+const durableAsk = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
+  id, sessionId: "s1", sessionTitle: "Session s1", group: "hui", kind: "question", title: "Deploy?",
+  question: "Deploy to staging?", options: [], freeText: true, evidence: [], state: "open",
+  createdAt: "2026-04-01T09:00:00.000Z", ...extra,
+});
+
+function stored(extra: Partial<CoordinationState> = {}): CoordinationState {
+  return { version: 1, revision: 0, groups: {}, asks: [], ...extra };
+}
+
+const project = (input: {
+  sessions: CoordinationSessionFacts[];
+  questions?: Map<string, PendingQuestion[]>;
+  state?: CoordinationState;
+}) => projectCoordination({ sessions: input.sessions, pendingQuestionsBySession: input.questions ?? new Map(), stored: input.state ?? stored(), now: NOW });
+
+test("every session a group works on gets one row, and the ones nobody works on are left out", async () => {
+  const board = project({
+    sessions: [
+      session("planning"),
+      session("executing", { autonomous: true }),
+      session("done", { stage: "done" }),
+      session("blocked", { runFailedAt: "2026-04-01T09:00:00.000Z" }),
+      session("archived", { archived: true }),
+      session("child", { parentId: "planning" }),
+      session("bot-chat", { bot: "chief" }),
+    ],
+  });
+  assert.deepEqual(board.groups.map((group) => group.group), ["hui"]);
+  const rows = new Map(board.groups[0]!.sessions.map((row) => [row.sessionId, row.state]));
+  assert.deepEqual([...rows.keys()].sort(), ["blocked", "done", "executing", "planning"]);
+  assert.equal(rows.get("planning"), "planning");
+  assert.equal(rows.get("executing"), "executing");
+  assert.equal(rows.get("done"), "ready");
+  assert.equal(rows.get("blocked"), "blocked");
+  // Blocked first, so what cannot move without the operator is at the top of the lane.
+  assert.equal(board.groups[0]!.sessions[0]!.sessionId, "blocked");
+});
+
+test("a stored row lends the board what a chief knows, and a merged one keeps its state", async () => {
+  const board = project({
+    sessions: [session("s1"), session("s2", { stage: "done" })],
+    state: stored({
+      revision: 7,
+      groups: {
+        hui: {
+          revision: 3,
+          rows: {
+            s1: storedRow("s1", { planSummary: "Split the store", dependsOn: ["s0"], files: ["server/coordination/store.ts"], contractRev: 2, appliedRev: 1, supervisorAttempts: 1, supervisorBudget: 4, lastSupervisorNote: "Asked once" }),
+            s2: storedRow("s2", { state: "merged" }),
+          },
+          revisions: [{ seq: 1, statement: "Ship it", by: "operator", at: "2026-04-01T08:00:00.000Z", affectedSessionIds: ["s1"] }],
+        },
+      },
+    }),
+  });
+  const rows = new Map(board.groups[0]!.sessions.map((row) => [row.sessionId, row]));
+  const first = rows.get("s1")!;
+  assert.equal(first.state, "planning");
+  assert.equal(first.planSummary, "Split the store");
+  assert.deepEqual(first.dependsOn, ["s0"]);
+  assert.deepEqual(first.files, ["server/coordination/store.ts"]);
+  assert.equal(first.contractRev, 2);
+  assert.equal(first.appliedRev, 1);
+  assert.equal(first.supervisorAttempts, 1);
+  assert.equal(first.supervisorBudget, 4);
+  assert.equal(first.lastSupervisorNote, "Asked once");
+  assert.equal(rows.get("s2")!.state, "merged", "a chief who merged the work overrides the stage");
+  assert.equal(board.groups[0]!.revision, 3);
+  assert.deepEqual(board.groups[0]!.revisions.map((rev) => rev.seq), [1]);
+  assert.equal(board.revision, 7);
+  // A row nobody wrote was written against the group's current contract.
+  assert.equal(project({ sessions: [session("s3")], state: stored({ groups: { hui: { revision: 5, rows: {}, revisions: [] } } }) }).groups[0]!.sessions[0]!.contractRev, 5);
+});
+
+test("a live pending question becomes an ask, and the durable one it mirrors keeps what was recorded", async () => {
+  const question: PendingQuestion = {
+    id: "q1", method: "questionnaire", title: "Which database?",
+    questions: [{ header: "Database", question: "Which database should this use?", options: [
+      { label: "Postgres", description: "The boring one" }, { label: "SQLite" },
+    ] }],
+  };
+  const board = project({
+    sessions: [session("s1", { autonomous: true, initialPrompt: "Add the shared status dashboard.\nMore detail.", progress: {
+      markdown: "Writing the store.\nSecond line.", steps: [{ step: "Design", status: "completed" }, { step: "Write the store", status: "in_progress" }],
+    } })],
+    questions: new Map([["s1", [question]]]),
+    state: stored({ asks: [durableAsk("q1", { state: "answered", answeredAt: "2026-04-01T11:00:00.000Z", answerOptionId: "0" })] }),
+  });
+  assert.equal(board.asks.length, 1, "one card, not two");
+  const ask = board.asks[0]!;
+  assert.equal(ask.state, "answered", "what the store recorded about the card wins");
+  assert.equal(ask.answerOptionId, "0");
+  // The session's own facts still describe it once the store knows nothing.
+  const fresh = project({ sessions: [session("s1", { initialPrompt: "Add the dashboard." })], questions: new Map([["s1", [question]]]) });
+  assert.deepEqual(fresh.asks[0], {
+    id: "q1", sessionId: "s1", sessionTitle: "Session s1", group: "hui", kind: "question", title: "Which database?",
+    question: "Which database should this use?", originRequest: "Add the dashboard.",
+    questionId: "q1",
+    options: [{ id: "0", label: "Postgres", description: "The boring one" }, { id: "1", label: "SQLite" }],
+    freeText: true, evidence: [], state: "open", createdAt: NOW.toISOString(),
+  });
+  const described = project({ sessions: [session("s1", { initialPrompt: "Add the dashboard.\nSecond line.", progress: {
+    markdown: "Writing the store.\nSecond line.", steps: [{ step: "Design", status: "completed" }, { step: "Write the store", status: "in_progress" }],
+  } })], questions: new Map([["s1", [question]]]) }).asks[0]!;
+  assert.equal(described.originRequest, "Add the dashboard.", "the first line only");
+  assert.equal(described.blocks, "Write the store", "the step the card says it is on");
+  assert.equal(described.why, "Writing the store.");
+});
+
+test("a session with a live card is blocked on it, and a card with no session is left out of the rows", async () => {
+  const board = project({
+    sessions: [session("s1", { stage: "done" })],
+    questions: new Map([["s1", [{ id: "q1", method: "secret", title: "Stripe key", message: "Paste the test key" }]]]),
+  });
+  assert.equal(board.groups[0]!.sessions[0]!.state, "blocked", "waiting on the operator outranks a finished stage");
+  assert.equal(board.asks[0]!.kind, "secret");
+  assert.equal(board.asks[0]!.question, "Paste the test key");
+  assert.equal(board.asks[0]!.freeText, true);
+  assert.deepEqual(board.counts, { needsYou: 1, openPlans: 0, openQuestions: 1, inFlight: 0, ready: 0 });
+  // A question for a session the board does not draw (an archived one, or a child) is not shown.
+  const orphan = project({ sessions: [session("s1", { archived: true })], questions: new Map([["s1", [{ id: "q1", method: "confirm", title: "Go?", message: "Go?" }]]]) });
+  assert.deepEqual(orphan.asks, []);
+  assert.deepEqual(orphan.groups, []);
+});
+
+test("a runtime's own options are drawn in order, and a confirm takes no typed answer", () => {
+  const facts = session("s1");
+  assert.deepEqual(liveAsk(facts, { id: "q1", method: "select", title: "Which", options: ["Alpha", "Beta"] }, NOW).options, [
+    { id: "Alpha", label: "Alpha" }, { id: "Beta", label: "Beta" },
+  ]);
+  assert.equal(liveAsk(facts, { id: "q2", method: "confirm", title: "Proceed?", message: "Proceed?" }, NOW).freeText, false);
+  const recommended = liveAsk(facts, {
+    id: "q3", method: "questionnaire", title: "Pick",
+    questions: [{ header: "Pick", question: "Pick one", options: [{ label: "Slow" }, { label: "Fast" }] }],
+  }, NOW);
+  assert.deepEqual(recommended.options.map((option) => option.label), ["Slow", "Fast"]);
+});
+
+test("the counts say what still needs the operator and what is moving", () => {
+  const asks: DurableAsk[] = [
+    durableAsk("plan", { kind: "plan" }),
+    durableAsk("question", { kind: "question" }),
+    durableAsk("done", { state: "delivered" }),
+  ];
+  const rows = [
+    storedRow("a", { state: "planning" }), storedRow("b", { state: "executing" }), storedRow("c", { state: "ready" }),
+    storedRow("d", { state: "blocked" }), storedRow("e", { state: "merged" }),
+  ];
+  assert.deepEqual(coordinationCounts(asks, rows), { needsYou: 2, openPlans: 1, openQuestions: 1, inFlight: 2, ready: 1 });
+});
+
+test("the asks that still want the operator come first, newest first inside each half", () => {
+  const ordered = orderAsks([
+    durableAsk("old-open", { createdAt: "2026-04-01T08:00:00.000Z" }),
+    durableAsk("settled", { createdAt: "2026-04-01T11:00:00.000Z", state: "delivered" }),
+    durableAsk("new-open", { createdAt: "2026-04-01T10:00:00.000Z", state: "answered" }),
+  ]);
+  assert.deepEqual(ordered.map((ask) => ask.id), ["new-open", "old-open", "settled"]);
+});
+
+test("two groups keep their own rows, revisions and open asks, sorted by label", () => {
+  const board = project({
+    sessions: [session("s1", { group: "zeta" }), session("s2", { group: "alpha" })],
+    state: stored({ asks: [durableAsk("a1", { group: "zeta" }), durableAsk("a2", { group: "alpha", state: "delivered" })] }),
+  });
+  assert.deepEqual(board.groups.map((group) => group.group), ["alpha", "zeta"]);
+  assert.deepEqual(board.groups.map((group) => group.openAsks), [0, 1]);
+  assert.deepEqual(board.groups.map((group) => group.sessions.length), [1, 1]);
+});
+
+test("asks whose session is archived or deleted are omitted from the board snapshot", () => {
+  const board = project({
+    sessions: [session("archived-one", { archived: true })],
+    state: stored({ asks: [durableAsk("orphan", { sessionId: "deleted-one" }), durableAsk("archived-ask", { sessionId: "archived-one" })] }),
+  });
+  assert.deepEqual(board.asks, []);
+  assert.equal(board.counts.needsYou, 0);
+});
+
+test("archiving a session hides its row and asks, and restoring it brings both back", () => {
+  const state = stored({ asks: [durableAsk("a1", { sessionId: "s1" })] });
+  const archived = project({ sessions: [session("s1", { archived: true })], state });
+  assert.deepEqual(archived.asks, []);
+  assert.deepEqual(archived.groups, []);
+  assert.equal(archived.counts.needsYou, 0);
+
+  const restored = project({ sessions: [session("s1", { archived: false })], state });
+  assert.deepEqual(restored.asks.map((ask) => ask.id), ["a1"]);
+  assert.equal(restored.groups[0]?.sessions[0]?.sessionId, "s1");
+  assert.equal(restored.counts.needsYou, 1);
+});
+
+test("a state the gateway or a chief wrote stands, so a mode switch and a plan's approval reach the board at once", async () => {
+  const { projectCoordination } = await import("./projection.ts");
+  const facts = [{ id: "s1", title: "Parser rewrite", group: "hui", updatedAt: "2026-05-01T08:00:00.000Z" }];
+  const stored = (state: "planning" | "executing") => ({
+    version: 1, revision: 1, asks: [],
+    groups: { hui: { revision: 0, revisions: [], rows: { s1: { sessionId: "s1", title: "Parser rewrite", group: "hui", state, dependsOn: [], files: [], contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0, updatedAt: "2026-05-01T08:00:00.000Z" } } } },
+  }) as never;
+  const board = (state: "planning" | "executing") => projectCoordination({ sessions: facts, pendingQuestionsBySession: new Map(), stored: stored(state) });
+  assert.equal(board("executing").groups[0]!.sessions[0]!.state, "executing", "a session approved into executing says so before its record does");
+  assert.equal(board("planning").groups[0]!.sessions[0]!.state, "planning", "and one switched off says planning");
+  // A session that reached done is ready whatever a row said before it.
+  const done = projectCoordination({ sessions: [{ ...facts[0]!, stage: "done" }], pendingQuestionsBySession: new Map(), stored: stored("executing") });
+  assert.equal(done.groups[0]!.sessions[0]!.state, "ready");
+});

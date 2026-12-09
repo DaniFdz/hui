@@ -39,6 +39,7 @@ import type { BotChat, OfferedTool, ToolOrigin } from "./durable-offer.ts";
 import { invokeAgentTool } from "../agent-tools/bridge.ts";
 import { sessionGoalSection } from "../sessions/goals.ts";
 import { sessionLeadSection } from "../sessions/lead.ts";
+import type { AutonomousMode } from "../api/sessions.ts";
 
 /** The tools of `extension` the model may call: not the ones only other tools call, such as codemode's `models.*`. */
 export const modelCallable = (extension: Extension): ToolRegistration[] =>
@@ -217,6 +218,9 @@ export type DurableHostOptions = {
   goalFor?: (sessionId: string) => Promise<string | undefined>;
   /** The PR-lead section a session's next prompt carries; the gateway answers from its registry. */
   leadFor?: (sessionId: string) => Promise<string | undefined>;
+  /** The `## Coordination` section a chief's chat or an Autonomous session carries on every request; the gateway
+   * answers from its coordination store, and a host without one leaves it out. */
+  coordinationFor?: (sessionId: string) => Promise<string | undefined>;
   /** Resume interrupted runs when the store opens (default). `hui doctor` opens it without running any work. */
   resume?: boolean;
   /** OptChat constants a test changes (docs/optchat.md). */
@@ -329,8 +333,9 @@ export class DurableHost implements ExtensionHost {
   #fast = new Set<string>();
   /** HUI sessions on Ultra, whose prompt asks the agent to plan, delegate and verify. */
   #ultra = new Set<string>();
-  /** HUI sessions in Autonomous mode, whose prompt makes the agent the lead of its own task. */
-  #autonomous = new Set<string>();
+  /** HUI sessions in Autonomous mode, by the three-way mode they run in: a session absent from it is off. Its prompt
+   * makes the agent the lead of its own task, as a plan-first or a full-auto one. */
+  #autonomous = new Map<string, Exclude<AutonomousMode, "off">>();
   /** Each attributed request's identity, by its task invocation's abort signal. */
   #requestIdentities = new WeakMap<AbortSignal, string>();
   /** Each attributed request's HUI session, for its PI extensions' provider callbacks. */
@@ -420,7 +425,7 @@ export class DurableHost implements ExtensionHost {
       return dir ? await projectContextFile(dir).catch(() => undefined) : undefined;
     };
     this.prompt.ultraFor = (conversationId) => this.#ultra.has(this.#callers.get(conversationId) ?? "");
-    this.prompt.autonomousFor = (conversationId) => this.#autonomous.has(this.#callers.get(conversationId) ?? "");
+    this.prompt.autonomousModeFor = (conversationId) => this.#autonomous.get(this.#callers.get(conversationId) ?? "");
     // A Chief of Staff's chat carries its delegation rule on every request, never a skill body it must choose to read;
     // an ordinary bot's chat, a session's and a subagent's carry none.
     this.prompt.chiefFor = async (conversationId) => {
@@ -434,6 +439,13 @@ export class DurableHost implements ExtensionHost {
       this.prompt.goalFor = async (conversationId) => {
         const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
         return sessionId ? goalFor(sessionId).catch(() => undefined) : undefined;
+      };
+    }
+    const coordinationFor = options.coordinationFor;
+    if (coordinationFor) {
+      this.prompt.coordinationFor = async (conversationId) => {
+        const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+        return sessionId ? coordinationFor(sessionId).catch(() => undefined) : undefined;
       };
     }
     const leadFor = options.leadFor;
@@ -629,9 +641,29 @@ export class DurableHost implements ExtensionHost {
 
   isAutonomous(huiSessionId: string): boolean { return this.#autonomous.has(huiSessionId); }
 
+  /** The mode this session's prompt asks for, or undefined while it is off. */
+  autonomousMode(huiSessionId: string): Exclude<AutonomousMode, "off"> | undefined { return this.#autonomous.get(huiSessionId); }
+
+  /** The older toggle: on keeps a mode that is still on, and means plan-first otherwise. */
   setAutonomous(huiSessionId: string, on: boolean): void {
-    if (on) this.#autonomous.add(huiSessionId);
+    if (on) this.#autonomous.set(huiSessionId, this.#autonomous.get(huiSessionId) ?? "plan-first");
     else this.#autonomous.delete(huiSessionId);
+  }
+
+  /** The three-way mode, which decides whether the session's prompt submits a plan and stops or carries on. */
+  setAutonomousMode(huiSessionId: string, mode: AutonomousMode): void {
+    if (mode === "off") this.#autonomous.delete(huiSessionId);
+    else this.#autonomous.set(huiSessionId, mode);
+  }
+
+  /** The gateway's `## Coordination` section, wired once its services exist: the default host is built before the
+   * coordination store is. A conversation nobody attributed yet is asked for its HUI session, so a resumed run carries
+   * the section too. */
+  setCoordinationBrief(read: (sessionId: string) => Promise<string | undefined>): void {
+    this.prompt.coordinationFor = async (conversationId) => {
+      const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+      return sessionId ? read(sessionId).catch(() => undefined) : undefined;
+    };
   }
 
   #extensionsOf(conversationId: ConversationId): DurableExtensions | undefined {

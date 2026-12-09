@@ -772,16 +772,19 @@ popup also shows **Speed**: **Fast** asks the provider for its fast mode
 choices are kept per session and apply to its next model request; a proxy that
 does not support fast mode serves the request at standard speed or refuses it.
 
-Under Speed, **Autonomy** chooses who drives the session: **Supervised** (the
-default) or **Autonomous**, in the composer and on New Session. Autonomous makes
-the session drive its task to a draft pull request at whatever Effort you picked.
-It investigates, then stops with its plan, and changes nothing until you or its
-chief approve it. The plan takes the form that explains the change: a before/after
-card for a screen or control change, a diagram for an architecture or flow change,
-a table or chart for numbers, and a short text plan when nothing visual helps.
-Either way it gives the goal, the evidence, the risks and where it stops, and ends
-on one question. A session its chief started writes the plan in its reply, because
-the chief reads text. After approval it
+Under Speed, **Autonomy** chooses how much the session decides on its own: **Off**,
+**Plan-first** or **Full-auto**, in the composer and on New Session. Plan-first and
+Full-auto make the session drive its task to a draft pull request at whatever Effort
+you picked, and it follows the staff pack's own `chief-mode` skill in its own
+checkout. It investigates, then submits its plan with `submit_plan`: one card on the
+dashboard with the plan in it and three answers — approve and hand it to the group's
+Chief, approve and keep it in this chat, or ask for changes. Plan-first changes
+nothing until you or its chief answer; Full-auto records the same plan on the
+dashboard and carries on. The plan takes the form that explains the change: a
+before/after card for a screen or control change, a diagram for an architecture or
+flow change, a table or chart for numbers, and a short text plan when nothing visual
+helps; a session its chief started writes it in its reply, because the chief reads
+text. After approval it
 gives every step to a subagent, one task each, and the subagents work in the
 session's own checkout, so the branch and the pull request are the session's and a
 fix round sees what the change before it did. A fresh verifier runs the checks and
@@ -795,9 +798,13 @@ Who it reports to depends on who started it. A session you start reports in its
 own chat, and HUI notifies you when its run ends. A session a Chief of Staff starts
 runs Autonomous by default and reports to that chief, which brings you only the
 decisions it cannot take. Your own messages always come first in either case.
-Switch to Supervised while the session is idle to take it over: the chief HUI
-chose for it stops watching it, unless the gateway restarted since. New Session
-starts on Supervised each time.
+Switch to Off while the session is idle to take it over: the chief HUI chose for it
+stops watching it, unless the gateway restarted since. HUI's supervisor keeps a
+stalled session moving inside the gateway: it continues one that stopped, answers a
+question that is the session's own, and leaves your decisions on the dashboard.
+New Session opens on Settings → Tools → Supervisor's **How new sessions start**,
+which ships as Plan-first; Full-auto is the other choice there, and Off is always a
+choice on the form.
 
 ## Bots
 
@@ -1031,14 +1038,15 @@ access, an explicit owner-only approval or a material preference evidence cannot
 
 A status answer uses the `status` skill: one table row per session
 (`[title](/sessions/<id>?open=app)`, PR link, status and blockers), then one
-question only if it waits on you. HUI's heartbeat changes use the same shape.
+question only if it waits on you. A session HUI's supervisor continued uses the same shape.
 
-Each session the chief creates is **watched** by default. HUI runs the
-**heartbeat** itself, every 15 minutes, without a turn in a bot's chat. It reports
-a watched session that is idle, waiting, errored or done to the chief; it never
-prompts the watched session. The chief reads the last reply and decides: send
-one specific followup with `sessions_send`, or remove the watch if nothing is
-left. A generic continue is never sent.
+Each session the chief creates is **watched** by default, which is what lets the
+chief read it with `sessions_history` and continue it with `sessions_send`. HUI
+continues the session itself while it is **Autonomous**: a run it lost is resumed
+mechanically, a technical question is answered by HUI, and a stop that is really
+the operator's becomes one card on **/dashboard**. Nothing is written into the
+chief's chat, so a stop never costs a bot turn; the chief's watch is how it reads
+the session when you ask about it. A generic continue is never sent.
 
 After a task that failed, drifted, or needed a step the pack did not know, the chief adds one evidence-backed entry to its own **`lessons`** skill. It never edits the pack's skills: an edited pack file stops taking pack updates. The `lessons` skill is the bot's, and `hui doctor` reports it.
 

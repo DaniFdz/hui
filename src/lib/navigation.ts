@@ -131,6 +131,16 @@ export function isRoutablePage(page: HuiPage): boolean {
   return ROUTABLE_PAGES.has(page.id);
 }
 
+/**
+ * The ask a Dashboard link names: `/dashboard?ask=<id>`, the address HUI writes when it points an operator at one
+ * decision. The route's own canonicalising `replaceState` drops the query, so this is read from the address the browser
+ * arrived with, before that happens. An empty or missing value names no ask.
+ */
+export function dashboardAskFromSearch(search: string): string | undefined {
+  const ask = new URLSearchParams(search).get("ask")?.trim();
+  return ask ? ask : undefined;
+}
+
 /** Settings opened from the app returns to that route; a direct Settings URL has no origin. */
 export function settingsReturnTarget(current: NavigationTarget): NavigationTarget {
   return current.kind === "settings" ? { kind: "home" } : current;

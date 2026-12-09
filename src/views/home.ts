@@ -39,6 +39,7 @@ import type {
 } from "../api/sessions.ts";
 import type { WorkerView } from "../api/workers.ts";
 import type { ModelMetric } from "../api/schema/model-metrics.ts";
+import type { AutonomousMode } from "../api/schema/sessions.ts";
 import { attachmentPreview } from "../lib/attachments.ts";
 import { renderAttachmentFileIcon, resolveAttachmentFileIcon } from "../lib/attachment-file-icon.ts";
 import { subagentElapsed, subagentVisualState } from "../lib/subagent-activity.ts";
@@ -302,7 +303,8 @@ export type LaunchInput = LaunchIntent & {
   model?: string;
   thinking?: string;
   fast?: boolean;
-  autonomous?: boolean;
+  /** The Autonomous mode the new session starts in; absent leaves it off. */
+  autonomousMode?: Exclude<AutonomousMode, "off">;
   worker?: string;
   worktree?: boolean;
   branchName?: string;
@@ -347,8 +349,8 @@ export type HomeProps = {
   thinking: string;
   /** Fast mode; absent while the runtime cannot change speed. */
   fast?: boolean;
-  /** Autonomous mode; absent while the session cannot carry it. */
-  autonomous?: boolean;
+  /** The Autonomous mode the session runs in; absent while it cannot carry one, or is off. */
+  autonomousMode?: AutonomousMode;
   question: RuntimeQuestion | undefined;
   connection: SessionConnection;
   copiedId: string;
@@ -441,7 +443,7 @@ export type HomeProps = {
   onSelectModel: (provider: string, modelId: string) => void;
   onSelectThinking: (level: string) => void;
   onSelectFast: (fast: boolean) => void;
-  onSelectAutonomous: (autonomous: boolean) => void;
+  onSelectAutonomous: (mode: AutonomousMode) => void;
   onAbort: () => void;
   /** The composer's microphone, in the chat and on New Session. Absent where nothing can record. */
   dictation?: DictationProps;
@@ -496,11 +498,11 @@ export type HomeProps = {
   launchModel: RuntimeModel | undefined;
   launchThinking: string;
   launchFast: boolean;
-  launchAutonomous: boolean;
+  launchAutonomous: AutonomousMode;
   onSelectLaunchModel: (provider: string, modelId: string) => void;
   onSelectLaunchThinking: (level: string) => void;
   onSelectLaunchFast: (fast: boolean) => void;
-  onSelectLaunchAutonomous: (autonomous: boolean) => void;
+  onSelectLaunchAutonomous: (mode: AutonomousMode) => void;
   directorySuggestions: readonly string[];
   onDirectoryInput: (value: string) => void;
   branchPrefix: string;
@@ -572,7 +574,7 @@ export function launchInput(intent: LaunchIntent, props: LaunchPicks): LaunchInp
     ...(props.launchModel ? { model: modelValue(props.launchModel) } : {}),
     ...(props.launchThinking ? { thinking: props.launchThinking } : {}),
     ...(props.launchFast && props.launchModel?.fast ? { fast: true } : {}),
-    ...(props.launchAutonomous ? { autonomous: true } : {}),
+    ...(props.launchAutonomous === "off" ? {} : { autonomousMode: props.launchAutonomous }),
     ...(props.launchWorker ? { worker: props.launchWorker } : {}),
     ...(props.workspaceWorktree ? {
       worktree: true,
@@ -895,7 +897,7 @@ function renderLaunchForm(props: HomeProps) {
                       disabled: props.launching,
                       onSelect: props.onSelectLaunchThinking,
                       ...(props.launchModel?.fast ? { fast: { on: props.launchFast, onSelect: props.onSelectLaunchFast } } : {}),
-                      autonomy: { on: props.launchAutonomous, onSelect: props.onSelectLaunchAutonomous },
+                      autonomy: { mode: props.launchAutonomous, onSelect: props.onSelectLaunchAutonomous },
                     },
                   })}
                 </div>
@@ -2490,7 +2492,8 @@ function renderModelPicker(options: ModelPickerOptions) {
   // The chip names the model and the level it runs at, so a screen reader hears both without opening anything; a
   // catalog PI never reported is said here too, since the model then cannot be switched.
   const modelText = `Model: ${triggerName}${catalog ? "" : ". No model catalog available"}`;
-  const label = `${modelText} · Thinking: ${effortWord}${fast ? ", fast" : ""}${reasoning.autonomy?.on ? ", autonomous" : ""}`;
+  const mode = reasoning.autonomy?.mode;
+  const label = `${modelText} · Thinking: ${effortWord}${fast ? ", fast" : ""}${mode && mode !== "off" ? `, ${AUTONOMY_WORDS[mode]}` : ""}`;
   return html`<details class="chat-controls__inline-select chat-controls__model-picker" data-testid="model-picker" @keydown=${closeComposerPicker} @toggle=${openModelPicker}>
     <summary class="chat-controls__inline-select-trigger chat-controls__model-trigger" aria-label=${label} data-testid="model-picker-trigger" @click=${prepareComposerPicker}>
       ${current ? renderProviderIcon(current.provider, true) : nothing}
@@ -2874,6 +2877,9 @@ function renderTitleLine(props: HomeProps, session: SessionView) {
   return creator === nothing ? title : html`<div class="chat-pane__title-line">${title}${creator}</div>`;
 }
 
+/** How the chip names the mode it runs in: the operator reads the same words the control offers. */
+const AUTONOMY_WORDS: Record<AutonomousMode, string> = { off: "", "plan-first": "plan-first", "full-auto": "full-auto" };
+
 /** The chat header's Model·Reasoning chip: the way into the model list and, in the same popover, the Effort, Speed and
  * Autonomy controls. It left the composer's bottom bar, which now holds attach, the context ring, dictate and one
  * primary action, while the model and its reasoning stay one click away and the header says what the conversation runs
@@ -2893,7 +2899,7 @@ function renderModelChip(props: HomeProps) {
         disabled: !live || props.streaming || props.opening,
         onSelect: props.onSelectThinking,
         ...(props.fast !== undefined && props.currentModel?.fast ? { fast: { on: props.fast, onSelect: props.onSelectFast } } : {}),
-        ...(props.autonomous === undefined ? {} : { autonomy: { on: props.autonomous, onSelect: props.onSelectAutonomous } }),
+        ...(props.autonomousMode === undefined ? {} : { autonomy: { mode: props.autonomousMode, onSelect: props.onSelectAutonomous } }),
       },
     })}
   </div>`;

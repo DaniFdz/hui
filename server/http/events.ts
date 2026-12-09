@@ -52,7 +52,7 @@ export function watchSessionEvents(
         send("fast", { fast: message.fast });
         break;
       case "autonomous":
-        send("autonomous", { autonomous: message.autonomous });
+        send("autonomous", { autonomous: message.autonomous, mode: message.mode });
         break;
       case "closed":
         send("closed", {});

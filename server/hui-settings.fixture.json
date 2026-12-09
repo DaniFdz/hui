@@ -26,6 +26,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -101,6 +105,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -178,6 +186,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -253,6 +265,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -331,6 +347,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -416,6 +436,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -493,6 +517,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -572,6 +600,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -650,6 +682,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -727,6 +763,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -808,6 +848,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -892,6 +936,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -969,6 +1017,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -1050,6 +1102,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -1129,6 +1185,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -1208,6 +1268,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -1286,6 +1350,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -1363,6 +1431,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -1444,6 +1516,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -1523,6 +1599,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -1604,6 +1684,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -1684,6 +1768,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -1763,6 +1851,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -1844,6 +1936,10 @@
       "questions": {
         "timeoutMinutes": 5
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -1923,6 +2019,10 @@
       },
       "questions": {
         "timeoutMinutes": 10
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -2004,6 +2104,10 @@
       "questions": {
         "timeoutMinutes": 15
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -2084,6 +2188,10 @@
       "questions": {
         "timeoutMinutes": 30
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -2163,6 +2271,10 @@
       },
       "questions": {
         "timeoutMinutes": 60
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -2247,6 +2359,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -2330,6 +2446,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -2411,6 +2531,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -2491,6 +2615,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -2575,6 +2703,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -2654,6 +2786,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -2735,6 +2871,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -2814,6 +2954,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -2895,6 +3039,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -2974,6 +3122,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -3055,6 +3207,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -3134,6 +3290,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -3218,6 +3378,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": true,
         "executable": "/x",
@@ -3297,6 +3461,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -3378,6 +3546,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -3464,6 +3636,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -3544,6 +3720,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -3640,6 +3820,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -3745,6 +3929,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -3829,6 +4017,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -3906,6 +4098,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -3985,6 +4181,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -4062,6 +4262,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -4141,6 +4345,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -4218,6 +4426,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -4297,6 +4509,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -4374,6 +4590,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -4460,6 +4680,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -4539,6 +4763,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -4620,6 +4848,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -4700,6 +4932,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -4780,6 +5016,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -4859,6 +5099,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -4939,6 +5183,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -5019,6 +5267,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -5099,6 +5351,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -5179,6 +5435,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -5260,6 +5520,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -5339,6 +5603,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -5420,6 +5688,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -5499,6 +5771,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -5582,6 +5858,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -5662,6 +5942,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -5749,6 +6033,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -5837,6 +6125,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -5914,6 +6206,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -6049,6 +6345,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -6174,6 +6474,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -6254,6 +6558,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -6331,6 +6639,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -6410,6 +6722,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -6487,6 +6803,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -6566,6 +6886,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -6643,6 +6967,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -6724,6 +7052,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -6801,6 +7133,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -6881,6 +7217,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -6965,6 +7305,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -7046,6 +7390,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -7130,6 +7478,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -7211,6 +7563,10 @@
       },
       "questions": {
         "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
       },
       "vscode": {
         "enabled": false,
@@ -7295,6 +7651,10 @@
       "questions": {
         "timeoutMinutes": 0
       },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
       "vscode": {
         "enabled": false,
         "executable": "",
@@ -7316,6 +7676,340 @@
         },
         "push": {
           "enabled": true,
+          "subject": ""
+        }
+      },
+      "models": {
+        "primary": "",
+        "fallback": "",
+        "utility": "",
+        "thinking": "",
+        "retryAttempts": 3,
+        "routes": []
+      },
+      "calls": {
+        "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
+      "disabledSkills": [],
+      "disabledPlugins": [],
+      "labs": {
+        "denseObservability": false,
+        "detailedDebug": false
+      }
+    }
+  },
+  {
+    "input": {
+      "sessions": {
+        "supervisorMode": "rules-only"
+      }
+    },
+    "expected": {
+      "chat": {
+        "toolMarks": {},
+        "toolIcons": {}
+      },
+      "profileName": "HUI Operator",
+      "profileHandle": "",
+      "name": "",
+      "branchPrefix": "feature/",
+      "browser": {
+        "enabled": true,
+        "headless": true,
+        "executablePath": "",
+        "mirrorState": false,
+        "allowedOrigins": []
+      },
+      "codemode": {
+        "enabled": true
+      },
+      "screen": {
+        "enabled": false
+      },
+      "questions": {
+        "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "rules-only",
+        "autonomousDefault": "plan-first"
+      },
+      "vscode": {
+        "enabled": false,
+        "executable": "",
+        "provider": "auto",
+        "licenseAcceptedAt": ""
+      },
+      "power": {
+        "keepAwake": true
+      },
+      "notifications": {
+        "tool": false,
+        "runFinished": false,
+        "runFailed": true,
+        "needsInput": true,
+        "ntfy": {
+          "server": "https://ntfy.sh",
+          "topic": "",
+          "link": "web"
+        },
+        "push": {
+          "enabled": false,
+          "subject": ""
+        }
+      },
+      "models": {
+        "primary": "",
+        "fallback": "",
+        "utility": "",
+        "thinking": "",
+        "retryAttempts": 3,
+        "routes": []
+      },
+      "calls": {
+        "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
+      "disabledSkills": [],
+      "disabledPlugins": [],
+      "labs": {
+        "denseObservability": false,
+        "detailedDebug": false
+      }
+    }
+  },
+  {
+    "input": {
+      "sessions": {
+        "supervisorMode": "by-itself"
+      }
+    },
+    "expected": {
+      "chat": {
+        "toolMarks": {},
+        "toolIcons": {}
+      },
+      "profileName": "HUI Operator",
+      "profileHandle": "",
+      "name": "",
+      "branchPrefix": "feature/",
+      "browser": {
+        "enabled": true,
+        "headless": true,
+        "executablePath": "",
+        "mirrorState": false,
+        "allowedOrigins": []
+      },
+      "codemode": {
+        "enabled": true
+      },
+      "screen": {
+        "enabled": false
+      },
+      "questions": {
+        "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
+      "vscode": {
+        "enabled": false,
+        "executable": "",
+        "provider": "auto",
+        "licenseAcceptedAt": ""
+      },
+      "power": {
+        "keepAwake": true
+      },
+      "notifications": {
+        "tool": false,
+        "runFinished": false,
+        "runFailed": true,
+        "needsInput": true,
+        "ntfy": {
+          "server": "https://ntfy.sh",
+          "topic": "",
+          "link": "web"
+        },
+        "push": {
+          "enabled": false,
+          "subject": ""
+        }
+      },
+      "models": {
+        "primary": "",
+        "fallback": "",
+        "utility": "",
+        "thinking": "",
+        "retryAttempts": 3,
+        "routes": []
+      },
+      "calls": {
+        "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
+      "disabledSkills": [],
+      "disabledPlugins": [],
+      "labs": {
+        "denseObservability": false,
+        "detailedDebug": false
+      }
+    }
+  },
+  {
+    "input": {
+      "sessions": "rules-only"
+    },
+    "expected": {
+      "chat": {
+        "toolMarks": {},
+        "toolIcons": {}
+      },
+      "profileName": "HUI Operator",
+      "profileHandle": "",
+      "name": "",
+      "branchPrefix": "feature/",
+      "browser": {
+        "enabled": true,
+        "headless": true,
+        "executablePath": "",
+        "mirrorState": false,
+        "allowedOrigins": []
+      },
+      "codemode": {
+        "enabled": true
+      },
+      "screen": {
+        "enabled": false
+      },
+      "questions": {
+        "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
+      "vscode": {
+        "enabled": false,
+        "executable": "",
+        "provider": "auto",
+        "licenseAcceptedAt": ""
+      },
+      "power": {
+        "keepAwake": true
+      },
+      "notifications": {
+        "tool": false,
+        "runFinished": false,
+        "runFailed": true,
+        "needsInput": true,
+        "ntfy": {
+          "server": "https://ntfy.sh",
+          "topic": "",
+          "link": "web"
+        },
+        "push": {
+          "enabled": false,
+          "subject": ""
+        }
+      },
+      "models": {
+        "primary": "",
+        "fallback": "",
+        "utility": "",
+        "thinking": "",
+        "retryAttempts": 3,
+        "routes": []
+      },
+      "calls": {
+        "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
+      "disabledSkills": [],
+      "disabledPlugins": [],
+      "labs": {
+        "denseObservability": false,
+        "detailedDebug": false
+      }
+    }
+  },
+  {
+    "input": {
+      "sessions": {
+        "supervisorMode": 7
+      }
+    },
+    "expected": {
+      "chat": {
+        "toolMarks": {},
+        "toolIcons": {}
+      },
+      "profileName": "HUI Operator",
+      "profileHandle": "",
+      "name": "",
+      "branchPrefix": "feature/",
+      "browser": {
+        "enabled": true,
+        "headless": true,
+        "executablePath": "",
+        "mirrorState": false,
+        "allowedOrigins": []
+      },
+      "codemode": {
+        "enabled": true
+      },
+      "screen": {
+        "enabled": false
+      },
+      "questions": {
+        "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "plan-first"
+      },
+      "vscode": {
+        "enabled": false,
+        "executable": "",
+        "provider": "auto",
+        "licenseAcceptedAt": ""
+      },
+      "power": {
+        "keepAwake": true
+      },
+      "notifications": {
+        "tool": false,
+        "runFinished": false,
+        "runFailed": true,
+        "needsInput": true,
+        "ntfy": {
+          "server": "https://ntfy.sh",
+          "topic": "",
+          "link": "web"
+        },
+        "push": {
+          "enabled": false,
           "subject": ""
         }
       },

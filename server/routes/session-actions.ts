@@ -10,7 +10,7 @@ import type { BotService } from "../bots/service.ts";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import type { RouteSchema } from "../api/index.ts";
 import { SessionTools, ToolsError, routeSchemas as toolsRouteSchemas } from "../api/tools.ts";
-import { SessionAutonomousResponse, SessionConnectResponse, SessionError, SessionFastResponse, SessionOk, SessionPromptResponse, SessionResponse, sessionActionRouteSchemas } from "../api/sessions.ts";
+import { isAutonomousMode, SessionAutonomousResponse, SessionConnectResponse, SessionError, SessionFastResponse, SessionOk, SessionPromptResponse, SessionResponse, sessionActionRouteSchemas, type AutonomousMode } from "../api/sessions.ts";
 import { SessionClearResponse, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionOpenResponse, SessionThinkingResponse, SideQuestionResult, routeSchemas as sessionEventRouteSchemas } from "../api/session-events.ts";
 
 import { readHuiSettings } from "../hui-settings.ts";
@@ -50,6 +50,9 @@ export function createSessionActionRoutes(deps: {
   secretRequests: Pick<SecretRequests, "answer">;
   questionnaires: Pick<Questionnaires, "answer">;
   refreshProgress: (record: SessionRecord) => Promise<void>;
+  /** A changed mode is more than a preference: the shared status shows the session executing from the moment it is on.
+   * The gateway writes its row; a session that is not live yet answers when it boots. */
+  onAutonomousChange?: (record: SessionRecord, mode: AutonomousMode) => Promise<void>;
 }) {
   /** Prompts, steers and follow-ups by their client request id, so a resend never runs twice. */
   const recentRequests = new RecentRequests();
@@ -451,11 +454,21 @@ export function createSessionActionRoutes(deps: {
       }
       if (action[2] === "autonomous" && method === "POST") {
         const body = (await request.json()) as Record<string, unknown>;
-        if (typeof body["autonomous"] !== "boolean") {
-          return reply(SessionError, { error: "Autonomous mode must be true or false." }, 400);
+        // The three-way control sends `mode`; the older toggle sends a boolean, which keeps a mode that is still on and
+        // means plan-first when it turns the session on.
+        const current = liveSessions.autonomousMode(id);
+        const mode: AutonomousMode | undefined = isAutonomousMode(body["mode"])
+          ? body["mode"]
+          : typeof body["autonomous"] === "boolean"
+            ? body["autonomous"] ? (current === "off" ? "plan-first" : current) : "off"
+            : undefined;
+        if (!mode) {
+          return reply(SessionError, { error: "Autonomous mode must be off, plan-first or full-auto." }, 400);
         }
         try {
-          return reply(SessionAutonomousResponse, { autonomous: await liveSessions.setAutonomous(id, body["autonomous"]) });
+          const applied = await liveSessions.setAutonomousMode(id, mode);
+          await deps.onAutonomousChange?.(record, applied.mode);
+          return reply(SessionAutonomousResponse, { autonomous: applied.autonomous, mode: applied.mode });
         } catch (error) {
           return reply(SessionError, {
             error: error instanceof Error ? error.message : "Could not change the mode.",

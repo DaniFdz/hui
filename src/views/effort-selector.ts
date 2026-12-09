@@ -8,8 +8,21 @@ import { html, nothing } from "lit";
 import { icons } from "../lib/icons.ts";
 import { THINKING_LABELS, isThinkingLevel, PI_THINKING_LEVELS, THINKING_LEVELS, type ThinkingLevel } from "../lib/thinking.ts";
 import type { SliderChange } from "../components/ui-sdk/slider.ts";
+import type { AutonomousMode } from "../api/schema/sessions.ts";
 // Registers `<hui-slider>`, HUI's slider: the SDK's where the browser supports it, HUI's own native range below it.
 import "../components/ui-sdk/slider.ts";
+
+/** The three Autonomous modes, in the order the control draws them and named as the operator reads them: nothing is
+ * hidden behind a second click, and `Off` is a real choice rather than an absence. */
+const AUTONOMY_CHOICES = [
+  ["off", "Off"], ["plan-first", "Plan-first"], ["full-auto", "Full-auto"],
+] as const satisfies readonly (readonly [AutonomousMode, string])[];
+
+/** What the control's accessible name adds for a mode: nothing at Off, the mode's own name otherwise. */
+function autonomyWord(mode: AutonomousMode): string {
+  const text = AUTONOMY_CHOICES.find(([value]) => value === mode)?.[1];
+  return text && mode !== "off" ? `, ${text.toLowerCase()}` : "";
+}
 
 /** The trigger's gauge arc: a 240° dial from the lower left to the lower right. */
 const GAUGE_ARC = "M3.34 17a10 10 0 1 1 17.32 0";
@@ -42,8 +55,8 @@ export type EffortPanelOptions = {
   /** What the accessible name names after the colon; defaults to the raw level (Thinking: low). */
   ariaValue?: string;
   fast?: { on: boolean; onSelect: (fast: boolean) => void };
-  /** Autonomous mode: the session leads its own task and reports each stop to its chief of staff. */
-  autonomy?: { on: boolean; onSelect: (on: boolean) => void };
+  /** Autonomous mode, in its three-way form: off, plan-first (submit a plan and stop) or full-auto (record it and go). */
+  autonomy?: { mode: AutonomousMode; onSelect: (mode: AutonomousMode) => void };
   /** Close the panel after a selection (Settings) or leave it open for another adjustment (composer, model picker). */
   closeOnSelect?: boolean;
   onSelect: (level: string) => void;
@@ -271,9 +284,9 @@ export function renderEffortPanelBody(options: EffortPanelOptions) {
       ${autonomy ? html`<div class="chat-controls__speed-panel">
         <span class="chat-controls__effort-heading">Autonomy</span>
         <div class="chat-controls__speed-options" role="radiogroup" aria-label="Autonomy">
-          ${([[false, "Supervised"], [true, "Autonomous"]] as const).map(([value, text]) => html`<button type="button" role="radio"
-            class="chat-controls__speed-option" aria-checked=${String(autonomy.on === value)} ?disabled=${options.disabled}
-            @click=${() => { if (autonomy.on !== value) autonomy.onSelect(value); }}>${text}</button>`)}
+          ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" role="radio"
+            class="chat-controls__speed-option" aria-checked=${String(autonomy.mode === value)} ?disabled=${options.disabled}
+            @click=${() => { if (autonomy.mode !== value) autonomy.onSelect(value); }}>${text}</button>`)}
         </div>
       </div>` : nothing}
   `;
@@ -289,7 +302,7 @@ export function renderEffortSelector(options: EffortSelectorOptions) {
   const levels: readonly ThinkingLevel[] = known.length ? known : PI_THINKING_LEVELS;
   const { fast, autonomy } = options;
   const disabled = options.disabled || (levels.length < 2 && !fast && !autonomy);
-  const label = `${options.label}: ${ariaValue}${fast?.on ? ", fast" : ""}${autonomy?.on ? ", autonomous" : ""}`;
+  const label = `${options.label}: ${ariaValue}${fast?.on ? ", fast" : ""}${autonomy ? autonomyWord(autonomy.mode) : ""}`;
   return html`<details class=${`chat-controls__inline-select chat-controls__effort-picker ${options.className ?? ""}`} @keydown=${options.onKeydown} @toggle=${options.onToggle}>
     <summary class="chat-controls__inline-select-trigger chat-controls__effort-trigger ${disabled ? "chat-controls__inline-select-trigger--disabled" : ""}" aria-label=${label} aria-disabled=${String(disabled)} @click=${(event: MouseEvent) => {
       if (disabled) event.preventDefault();

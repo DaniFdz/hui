@@ -830,6 +830,7 @@ export class SettingsController implements ReactiveController {
       onDisablePush: () => void this.disablePushOnThisDevice(),
       onTestPush: () => void this.testPushNotification(),
       onChangeQuestions: (questions) => void this.save({ questions }),
+      onChangeSessions: (sessions) => void this.save({ sessions }),
       onChangeCalls: (calls) => void this.save({ calls }),
       onChangeDictation: (dictation) => this.save({ dictation }),
       onChangePower: (power) => void this.save({ power }).then(() => this.refreshPower()),

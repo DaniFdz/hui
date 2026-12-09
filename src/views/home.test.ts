@@ -1068,7 +1068,7 @@ test("New Session opens the same model and reasoning picker the chat's chip does
 
   const html = await renderWorkerSession("idle", {
     session: undefined, workers: [], directorySuggestions: [], groups: [], draft: "Run on Opus",
-    launchModels: [OPUS], launchModel: OPUS, launchThinking: "low", launchFast: true, launchAutonomous: false,
+    launchModels: [OPUS], launchModel: OPUS, launchThinking: "low", launchFast: true, launchAutonomous: "off",
   });
   assert.match(html, /aria-label=Model: Opus · Thinking: Low, fast data-testid="model-picker-trigger"/u, "one chip names the model and the reasoning the session will start on");
   assert.match(html, /class="chat-pane__model-effort-word">Low</u);
@@ -1540,16 +1540,22 @@ test("the chat's model chip reads the level its session runs at, and offers the 
   assert.doesNotMatch(await renderWorkerSession("idle", { models: [{ ...OPUS, fast: undefined }], currentModel: { ...OPUS, fast: undefined }, thinking: "high", fast: false }), /chat-controls__speed-panel/u);
 });
 
-test("Autonomy sits under Speed with Supervised or Autonomous, names the mode on the chip, and needs a session that carries it", async () => {
-  const on = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", fast: true, autonomous: true });
-  assert.match(on, new RegExp(chipLabel("Opus", "High", ", fast, autonomous"), "u"));
+test("Autonomy sits under Speed with Off, Plan-first or Full-auto, names the mode on the chip, and needs a session that carries it", async () => {
+  const on = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", fast: true, autonomousMode: "plan-first" });
+  assert.match(on, new RegExp(chipLabel("Opus", "High", ", fast, plan-first"), "u"));
   assert.match(on, /aria-label="Speed".*<span class="chat-controls__effort-heading">Autonomy<\/span> <div class="chat-controls__speed-options" role="radiogroup" aria-label="Autonomy">/u);
-  assert.match(on, /aria-checked=false[^>]*>Supervised<\/button>.*aria-checked=true[^>]*>Autonomous<\/button>/u);
+  // The mode is on the panel as three choices, and the one the session runs in is the one checked.
+  assert.match(on, /aria-checked=false[^>]*>Off<\/button>.*aria-checked=true[^>]*>Plan-first<\/button>.*aria-checked=false[^>]*>Full-auto<\/button>/u);
 
-  const off = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", autonomous: false });
+  const full = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", autonomousMode: "full-auto" });
+  assert.match(full, new RegExp(chipLabel("Opus", "High", ", full-auto"), "u"));
+  assert.match(full, /aria-checked=false[^>]*>Off<\/button>.*aria-checked=false[^>]*>Plan-first<\/button>.*aria-checked=true[^>]*>Full-auto<\/button>/u);
+
+  const off = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", autonomousMode: "off" });
   assert.match(off, new RegExp(chipLabel("Opus", "High"), "u"));
-  assert.match(off, /aria-checked=true[^>]*>Supervised<\/button>.*aria-checked=false[^>]*>Autonomous<\/button>/u);
+  assert.match(off, /aria-checked=true[^>]*>Off<\/button>.*aria-checked=false[^>]*>Plan-first<\/button>/u);
 
+  // A session that cannot carry the mode draws no Autonomy control at all.
   assert.doesNotMatch(await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high" }), /Autonomy/u);
 });
 

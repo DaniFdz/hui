@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vitest";
+import type { AskAnswerRequest, AskAnswerResponse, CoordinationSnapshot, DurableAsk } from "../api/coordination.ts";
 import type { HostMetrics } from "../api/schema/host.ts";
 import type { SessionGroup, SessionView } from "../api/schema/sessions.ts";
 import type { WorkerMetrics } from "../api/workers.ts";
@@ -27,6 +28,9 @@ type HistoryRead = Read<readonly HostMetrics[]> & { minutes: number };
 type WorkerHistoryRead = Read<Map<string, readonly HostMetrics[]>> & { minutes: number; ids: readonly string[] };
 type AnswerCall = Read<void> & { id: string; questionId: string; answer: { value: string } | { confirmed: boolean } };
 type ResumeCall = Read<void> & { id: string };
+type BoardRead = Read<CoordinationSnapshot>;
+type AskAnswerCall = Read<AskAnswerResponse> & { id: string; body: AskAnswerRequest };
+type AskDismissCall = Read<AskAnswerResponse> & { id: string };
 
 function setup() {
   const reads: Read<HostMetrics>[] = [];
@@ -35,6 +39,9 @@ function setup() {
   const workerHistoryReads: WorkerHistoryRead[] = [];
   const answerReads: AnswerCall[] = [];
   const resumeReads: ResumeCall[] = [];
+  const boardReads: BoardRead[] = [];
+  const askAnswers: AskAnswerCall[] = [];
+  const askDismissals: AskDismissCall[] = [];
   const host = { updates: 0, requestUpdate() { this.updates += 1; }, addController() {} };
   const page = { shown: true, groups: [] as readonly SessionGroup[] };
   const controller = new DashboardController(
@@ -45,8 +52,11 @@ function setup() {
     (minutes, ids) => new Promise((resolve, reject) => workerHistoryReads.push({ minutes, ids, resolve, reject })),
     (id, questionId, answer) => new Promise((resolve, reject) => answerReads.push({ id, questionId, answer, resolve, reject })),
     (id) => new Promise((resolve, reject) => resumeReads.push({ id, resolve, reject })),
+    () => new Promise((resolve, reject) => boardReads.push({ resolve, reject })),
+    (id, body) => new Promise((resolve, reject) => askAnswers.push({ id, body, resolve, reject })),
+    (id) => new Promise((resolve, reject) => askDismissals.push({ id, resolve, reject })),
   );
-  return { controller, host, reads, workerReads, historyReads, workerHistoryReads, answerReads, resumeReads, page };
+  return { controller, host, reads, workerReads, historyReads, workerHistoryReads, answerReads, resumeReads, boardReads, askAnswers, askDismissals, page };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -287,10 +297,10 @@ test("each lane opens on its own and stays open until the page is left or the la
   const list = (...sessions: SessionView[][]) => { page.groups = [{ label: "", sessions: sessions.flat() }]; controller.hostUpdate(); };
   list(running(5), running(4, "waiting"), running(4, "error"));
   controller.toggleList("flight");
-  controller.toggleList("answer");
-  assert.deepEqual([...controller.expandedLists], ["flight", "answer"], "each lane opens on its own");
+  controller.toggleList("needs-you");
+  assert.deepEqual([...controller.expandedLists], ["flight", "needs-you"], "each lane opens on its own");
   assert.equal(host.updates, 2);
-  controller.toggleList("answer");
+  controller.toggleList("needs-you");
   assert.deepEqual([...controller.expandedLists], ["flight"]);
 
   controller.refresh();
@@ -307,7 +317,7 @@ test("each lane opens on its own and stays open until the page is left or the la
   list(running(5), running(4, "error"));
   assert.deepEqual([...controller.expandedLists], [], "a lane that grows again starts folded");
 
-  controller.toggleList("fix");
+  controller.toggleList("needs-you");
   page.shown = false;
   controller.hostUpdate();
   page.shown = true;
@@ -320,14 +330,14 @@ test("a filter narrows the lanes the page folds", () => {
   page.groups = [{ label: "", sessions: [...running(5), ...running(4, "waiting", { group: "Beta" })] }];
   controller.hostUpdate();
   controller.toggleList("flight");
-  controller.toggleList("answer");
-  assert.deepEqual([...controller.expandedLists], ["flight", "answer"]);
+  controller.toggleList("needs-you");
+  assert.deepEqual([...controller.expandedLists], ["flight", "needs-you"]);
   controller.setFilters({ group: "Beta" });
   controller.hostUpdate();
-  assert.deepEqual([...controller.expandedLists], ["answer"], "a filter that empties a lane folds it");
+  assert.deepEqual([...controller.expandedLists], ["needs-you"], "a filter that empties a lane folds it");
   controller.clearFilters();
   controller.hostUpdate();
-  assert.deepEqual([...controller.expandedLists], ["answer"], "a lane that grows again starts folded");
+  assert.deepEqual([...controller.expandedLists], ["needs-you"], "a lane that grows again starts folded");
 });
 
 test("filters merge into what is set, and clearing restores every dimension", () => {
@@ -437,4 +447,210 @@ test("resuming a stopped session sends one request per session and keeps it bloc
   page.groups = [{ label: "", sessions: [{ ...session, status: "running" }] }];
   controller.hostUpdate();
   assert.deepEqual([...controller.busy], [], "a status change frees it too, so the running row is not stuck");
+});
+
+/** One decision waiting on the operator, as the board sends it. */
+function durableAsk(id: string, overrides: Partial<DurableAsk> = {}): DurableAsk {
+  return {
+    id, sessionId: "s1", sessionTitle: "Session s1", group: "hui", kind: "question", title: `Ask ${id}`,
+    question: "Which way?", options: [{ id: "left", label: "Left" }, { id: "right", label: "Right", recommended: true }],
+    freeText: true, evidence: [], state: "open", createdAt: "2026-11-04T11:00:00Z",
+    ...overrides,
+  };
+}
+
+/** One snapshot of the board, with the revision a poll compares. */
+function board(revision: number, asks: DurableAsk[] = [], needsYou = asks.length): CoordinationSnapshot {
+  return { revision, groups: [], asks, counts: { needsYou, openPlans: 0, openQuestions: needsYou, inFlight: 0, ready: 0 } };
+}
+
+const answered = (ask: DurableAsk): AskAnswerResponse => ({ ask });
+
+test("the board is read on the same poll, and only a moved revision redraws", async () => {
+  const { controller, host, boardReads } = setup();
+  controller.refresh();
+  controller.refresh();
+  assert.equal(boardReads.length, 1, "a slow gateway is not asked for the board twice");
+  boardReads[0]!.resolve(board(1, [durableAsk("a1")]));
+  await settle();
+  assert.equal(controller.board?.revision, 1);
+  assert.deepEqual(controller.asks.map((ask) => ask.id), ["a1"]);
+  const updates = host.updates;
+  controller.refresh();
+  boardReads[1]!.resolve(board(1, [durableAsk("a1")]));
+  await settle();
+  assert.equal(host.updates, updates, "the same revision is the same board, and redraws nothing");
+  controller.refresh();
+  boardReads[2]!.resolve(board(2, [durableAsk("a1"), durableAsk("a2")]));
+  await settle();
+  assert.equal(host.updates, updates + 1);
+  assert.deepEqual(controller.asks.map((ask) => ask.id), ["a1", "a2"]);
+});
+
+test("a failed board read says so once, and the last snapshot stays on the page", async () => {
+  const { controller, host, boardReads } = setup();
+  controller.refresh();
+  boardReads[0]!.resolve(board(1, [durableAsk("a1")]));
+  await settle();
+  controller.refresh();
+  boardReads[1]!.reject(new Error("board unreachable"));
+  await settle();
+  assert.equal(controller.boardError, "board unreachable");
+  assert.deepEqual(controller.asks.map((ask) => ask.id), ["a1"], "the asks the page holds stay");
+  const updates = host.updates;
+  controller.refresh();
+  boardReads[2]!.reject(new Error("board unreachable"));
+  await settle();
+  assert.equal(host.updates, updates, "the same failure redraws nothing");
+  controller.refresh();
+  boardReads[3]!.resolve(board(2));
+  await settle();
+  assert.equal(controller.boardError, "", "a read that answered clears it");
+  assert.deepEqual(controller.asks, []);
+});
+
+test("a link opens the work view and the card it names, and an ordinary visit marks nothing", () => {
+  const { controller, host } = setup();
+  controller.setTab("host");
+  assert.equal(host.updates, 1);
+  controller.setTab("host");
+  assert.equal(host.updates, 1, "the tab it is already on redraws nothing");
+  controller.focusAsk("a2");
+  assert.equal(controller.tab, "work", "a link shows the work, whatever the page was showing");
+  assert.equal(controller.focusedAskId, "a2");
+  assert.deepEqual([...controller.expandedAskIds], ["a2"], "and opens the card's context");
+  controller.focusAsk("   ");
+  assert.equal(controller.focusedAskId, null, "an empty value names no ask");
+  assert.equal(controller.tab, "work");
+});
+
+test("the first ask that wants the operator opens by itself, once, and stays folded after the operator closes it", async () => {
+  const { controller, boardReads } = setup();
+  controller.refresh();
+  boardReads[0]!.resolve(board(1, [durableAsk("settled", { state: "delivered" }), durableAsk("a1"), durableAsk("a2")]));
+  await settle();
+  assert.deepEqual([...controller.expandedAskIds], ["a1"], "the first card that still wants an answer");
+  controller.toggleAskContext("a1");
+  assert.deepEqual([...controller.expandedAskIds], [], "the operator can fold it");
+  controller.refresh();
+  boardReads[1]!.resolve(board(2, [durableAsk("a1"), durableAsk("a2"), durableAsk("a3")]));
+  await settle();
+  assert.deepEqual([...controller.expandedAskIds], [], "a later card does not open itself again");
+  controller.toggleAskContext("a3");
+  assert.deepEqual([...controller.expandedAskIds], ["a3"]);
+  controller.toggleAskContext("a3");
+  assert.deepEqual([...controller.expandedAskIds], []);
+});
+
+test("answering an ask sends the option, the words and the plan's digest, and reads the board again", async () => {
+  const { controller, askAnswers, boardReads } = setup();
+  const ask = durableAsk("a1", { kind: "plan", planDigest: "digest-1" });
+  controller.selectAskOption("a1", "right");
+  assert.equal(controller.selectedOptionByAsk.get("a1"), "right");
+  controller.selectAskOption("a1", "right");
+  assert.equal(controller.selectedOptionByAsk.has("a1"), false, "picking the same option again unpicks it");
+  controller.selectAskOption("a1", "right");
+  controller.setAskText("a1", "  and keep the old branch  ");
+  controller.answerDurableAsk(ask);
+  assert.deepEqual([...controller.busyAskIds], ["a1"]);
+  assert.equal(askAnswers.length, 1);
+  assert.equal(askAnswers[0]!.id, "a1");
+  assert.equal(askAnswers[0]!.body.optionId, "right");
+  assert.equal(askAnswers[0]!.body.text, "and keep the old branch");
+  assert.equal(askAnswers[0]!.body.expectedPlanDigest, "digest-1", "the plan's digest goes with the answer, so a stale one is refused");
+  assert.match(askAnswers[0]!.body.requestId, /^[\w-]+$/u, "an answer carries a request id, so a resend is the same decision");
+  const first = askAnswers[0]!.body.requestId;
+
+  askAnswers[0]!.reject(new Error("gateway unreachable"));
+  await settle();
+  assert.equal(controller.actionError, "gateway unreachable");
+  assert.deepEqual([...controller.busyAskIds], [], "a failure frees the card at once");
+  controller.answerDurableAsk(ask);
+  assert.equal(askAnswers[1]!.body.requestId, first, "the same answer retries with the id it already sent");
+  askAnswers[1]!.resolve(answered(ask));
+  await settle();
+  assert.deepEqual([...controller.busyAskIds], []);
+  assert.equal(controller.selectedOptionByAsk.has("a1"), false, "the card's draft goes with the decision");
+  assert.equal(controller.customTextByAsk.has("a1"), false);
+  assert.equal(boardReads.length, 1, "the board is read again at once, not on the next poll");
+
+  boardReads[0]!.resolve(board(2));
+  await settle();
+  assert.deepEqual(controller.asks, [], "the answered card leaves the lane");
+  controller.setAskText("a1", "again");
+  controller.selectAskOption("a1", "left");
+  controller.answerDurableAsk(durableAsk("a1"));
+  assert.notEqual(askAnswers[2]!.body.requestId, first, "a different answer is a different request");
+});
+
+test("a card with nothing to send asks the gateway nothing, and one already sending asks once", async () => {
+  const { controller, askAnswers } = setup();
+  const ask = durableAsk("a1");
+  controller.answerDurableAsk(ask);
+  assert.equal(askAnswers.length, 0, "no option and no words is no answer");
+  controller.setAskText("a1", "   ");
+  controller.answerDurableAsk(ask);
+  assert.equal(askAnswers.length, 0, "whitespace is no words");
+  controller.selectAskOption("a1", "left");
+  controller.answerDurableAsk(ask);
+  controller.answerDurableAsk(ask);
+  assert.equal(askAnswers.length, 1, "a second click while the answer is in flight asks nothing");
+});
+
+test("a question that asks yes or no answers with the confirmation, and dismissing a card posts its own route", async () => {
+  const { controller, askAnswers, askDismissals, boardReads } = setup();
+  const ask = durableAsk("a1", { options: [], freeText: false });
+  controller.answerDurableAsk(ask, true);
+  assert.deepEqual({ ...askAnswers[0]!.body, requestId: "r" }, { confirmed: true, requestId: "r" });
+  askAnswers[0]!.resolve(answered(ask));
+  await settle();
+  assert.equal(boardReads.length, 1, "a settled answer reads the board again");
+  boardReads[0]!.resolve(board(2));
+  await settle();
+  controller.answerDurableAsk(ask, false);
+  assert.equal(askAnswers[1]!.body.confirmed, false);
+  askAnswers[1]!.resolve(answered(ask));
+  await settle();
+  assert.equal(boardReads.length, 2, "and so does the next one");
+  boardReads[1]!.resolve(board(3));
+  await settle();
+
+  const plan = durableAsk("p1", { kind: "plan" });
+  controller.dismissDurableAsk(plan);
+  assert.deepEqual(askDismissals.map((call) => call.id), ["p1"]);
+  assert.deepEqual([...controller.busyAskIds], ["p1"]);
+  askDismissals[0]!.reject(new Error("that ask is already delivered"));
+  await settle();
+  assert.equal(controller.actionError, "that ask is already delivered");
+  assert.deepEqual([...controller.busyAskIds], [], "a refused dismissal frees the card");
+});
+
+test("a live question is answered with the label it offered under the question it came from", async () => {
+  const { controller, askAnswers } = setup();
+  const ask = durableAsk("q1", { questionId: "q1", options: [{ id: "Postgres", label: "Postgres" }] });
+  controller.selectAskOption("q1", "Postgres");
+  controller.answerDurableAsk(ask);
+  assert.deepEqual(askAnswers[0]!.body.answers, [{ selected: ["Postgres"] }],
+    "a questionnaire wants one answer per question beside the option, and the gateway ignores it for a select");
+  const written = durableAsk("plan-1", { kind: "plan", options: [{ id: "go", label: "Go" }], freeText: false });
+  controller.selectAskOption("plan-1", "go");
+  controller.answerDurableAsk(written);
+  assert.equal(askAnswers[1]!.body.answers, undefined, "a card the board raised itself is answered with its option alone");
+});
+
+test("the sidebar counts the decisions waiting on the operator, and never fewer than the sessions asking", async () => {
+  const { controller, boardReads, page } = setup();
+  page.groups = [{ label: "", sessions: [...running(2, "waiting"), ...running(3, "running")] }];
+  assert.equal(controller.needsYouCount, 2, "the session list knows about a question the board has not read yet");
+  controller.refresh();
+  boardReads[0]!.resolve(board(1, [durableAsk("a1"), durableAsk("a2"), durableAsk("a3")], 3));
+  await settle();
+  assert.equal(controller.needsYouCount, 3, "the board knows about a plan no session status shows");
+  boardReads.length = 0;
+  controller.refresh();
+  boardReads[0]!.resolve(board(2, [], 0));
+  await settle();
+  assert.equal(controller.needsYouCount, 2, "a board with nothing open leaves the sessions the list can see");
+  page.groups = [{ label: "", sessions: [] }];
+  assert.equal(controller.needsYouCount, 0);
 });

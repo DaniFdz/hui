@@ -18,12 +18,12 @@ import { createSessionWorktree } from "../git/worktrees.ts";
 import { CONTINUE_PROMPT, SUBAGENT_COMPLETION_MARKER } from "../agent-tools/subagent-completion.ts";
 import { interruptedRunPrompt } from "./interrupted-run.ts";
 import { CONTINUE_AFTER_ERROR_PROMPT, lastOperatorRequest } from "./digest.ts";
-import type { SessionRecord } from "./sessions.ts";
+import { resolveAutonomousMode, type SessionRecord } from "./sessions.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import type { Watcher } from "../api/watchers.ts";
 import type { SecretQuestion } from "../agent-tools/secret-requests.ts";
 import type { QuestionnairePrompt } from "../agent-tools/questionnaires.ts";
-import type { ProgressCard, SessionStatus } from "../api/sessions.ts";
+import type { AutonomousMode, ProgressCard, SessionStatus } from "../api/sessions.ts";
 import type { ModelMetric } from "../api/model-metrics.ts";
 
 /** A question HUI itself asks: a `secret_request` or an `ask_user_question` card. */
@@ -107,6 +107,8 @@ export type SessionSnapshot = {
   fast?: boolean;
   /** Autonomous mode; absent when the session cannot carry it (a bot's chat, a runtime without the mode). */
   autonomous?: boolean;
+  /** The mode behind `autonomous`: `plan-first` or `full-auto` when it is on, and absent when it is not. */
+  autonomousMode?: AutonomousMode;
   queue: RuntimeQueue;
   /** The runtime's questions, then HUI's own pending ones. */
   questions: readonly (RuntimeQuestion | HuiQuestion)[];
@@ -132,7 +134,7 @@ export type SessionStreamMessage =
   | { kind: "model"; model: RuntimeModel }
   | { kind: "thinking"; level: string }
   | { kind: "fast"; fast: boolean }
-  | { kind: "autonomous"; autonomous: boolean }
+  | { kind: "autonomous"; autonomous: boolean; mode: AutonomousMode }
   | { kind: "closed" };
 
 /** Lightweight gateway-wide lifecycle update. Detailed transcript/runtime
@@ -207,6 +209,8 @@ type Live = {
   thinking?: string;
   fast?: boolean;
   autonomous?: boolean;
+  /** The mode `autonomous` stands for; absent while it is off. */
+  autonomousMode?: AutonomousMode;
   queue: RuntimeQueue;
   /** Follow-ups not yet handed to the runtime. Keeping them here is what makes
    * OpenClaw-style edit, remove, and reorder operations truthful. */
@@ -214,6 +218,9 @@ type Live = {
   questions: Map<string, RuntimeQuestion>;
   compaction?: RuntimeCompaction;
   lastPrompt?: { text: string; attachments?: readonly PromptAttachment[] };
+  /** When this gateway last handed the session a prompt, whoever sent it: what tells HUI's supervisor that the
+   * session was spoken to recently, and that it may not be HUI's turn yet. */
+  promptedAt?: number;
   runOrigin?: string;
   runFailed?: boolean;
   stopped?: boolean;
@@ -335,6 +342,8 @@ export class LiveSessions {
   #suggestionSnapshot: (sessionId: string) => readonly TaskSuggestion[] = () => [];
   #watcherSnapshot: (sessionId: string) => readonly Watcher[] = () => [];
   #huiQuestions: (sessionId: string) => readonly HuiQuestion[] = () => [];
+  /** Told when a session's pending question cards may have changed, so a durable ask can follow each card. */
+  #questionWatchers = new Set<(id: string, questions: readonly (RuntimeQuestion | HuiQuestion)[]) => void>();
   /** Claims one automatic turn for a session's active goal, or answers nothing when there is none to pursue. */
   #goalContinuation: (sessionId: string) => Promise<string | undefined> = async () => undefined;
   /** Hands a settled conversation to the progress refresher; it never delays the settle. */
@@ -440,6 +449,12 @@ export class LiveSessions {
     return live ? this.#reported(live) : "idle";
   }
 
+  /** When this gateway last prompted the session, its first message or a follow-up: a session spoken to a moment ago is
+   * not one HUI's supervisor talks over. */
+  lastPromptAt(id: string): number | undefined {
+    return this.#live.get(id)?.promptedAt;
+  }
+
   questions(id: string): readonly (RuntimeQuestion | HuiQuestion)[] {
     return [...(this.#live.get(id)?.questions.values() ?? []), ...this.#huiQuestions(id)];
   }
@@ -466,6 +481,27 @@ export class LiveSessions {
    * answered like the runtime's, and like them they leave the session waiting. */
   setHuiQuestionProvider(provider: (sessionId: string) => readonly HuiQuestion[]): void {
     this.#huiQuestions = provider;
+  }
+
+  /** Watches every session's pending question cards: raised, answered in the chat or dropped with its turn. The
+   * gateway's shared status store keeps one durable ask in step with each card, so the dashboard and the chat never
+   * disagree about what is still waiting. Returns the unsubscribe. */
+  watchQuestionCards(listener: (id: string, questions: readonly (RuntimeQuestion | HuiQuestion)[]) => void): () => void {
+    this.#questionWatchers.add(listener);
+    return () => { this.#questionWatchers.delete(listener); };
+  }
+
+  /** The cards a session shows changed. A listener's failure is the listener's: it never disturbs the session. */
+  #publishQuestions(live: Live): void {
+    if (this.#questionWatchers.size === 0) return;
+    const questions = [...live.questions.values(), ...this.#huiQuestions(live.record.id)];
+    for (const listener of this.#questionWatchers) {
+      try {
+        listener(live.record.id, questions);
+      } catch {
+        // The session is the source of truth; a watcher that cannot keep up is reported by its own caller.
+      }
+    }
   }
 
   /** Every stop (the Stop button, rewind, automations, subagents) passes here. */
@@ -506,6 +542,8 @@ export class LiveSessions {
     // A HUI question starts or ends a wait, which the session list shows.
     this.#setStatus(live, this.#reported(live));
     this.#broadcastState(live);
+    // ...and it is a card the shared status board keeps, so its watcher hears the change too.
+    this.#publishQuestions(live);
   }
 
   revision(id: string): number | undefined {
@@ -605,6 +643,7 @@ export class LiveSessions {
       ...(live.thinking ? { thinking: live.thinking } : {}),
       ...(live.fast === undefined ? {} : { fast: live.fast }),
       ...(live.autonomous === undefined ? {} : { autonomous: live.autonomous }),
+      ...(live.autonomousMode === undefined || live.autonomous !== true ? {} : { autonomousMode: live.autonomousMode }),
       queue: this.#queueSnapshot(live),
       questions: [...live.questions.values(), ...this.#huiQuestions(id)],
       subagents: [...this.#subagentSnapshot(id)],
@@ -730,6 +769,7 @@ export class LiveSessions {
     live.promptAdmission = admission;
     live.promptPending = true;
     live.lastPrompt = { text, ...(attachments?.length ? { attachments } : {}) };
+    live.promptedAt = Date.now();
     if (!text.startsWith(SUBAGENT_COMPLETION_MARKER)) live.runOrigin = recoveryPrompt;
     live.stopped = undefined;
     if (live.record.runFailedAt !== undefined) {
@@ -982,6 +1022,7 @@ export class LiveSessions {
       live.queue = live.runtime.pendingQueue?.() ?? { steering: [], followUp: [] };
       live.followUps = [];
       live.questions = new Map((live.runtime.pendingQuestions?.() ?? []).map((question) => [question.id, question]));
+      this.#publishQuestions(live);
       live.lastPrompt = undefined;
       live.turnProducedOutput = false;
       live.fallbackAttempted = false;
@@ -1302,6 +1343,12 @@ export class LiveSessions {
     return this.#live.get(id)?.autonomous === true;
   }
 
+  /** The three-way mode the live session runs in, which its record carries when it is not live. */
+  autonomousMode(id: string): AutonomousMode {
+    const live = this.#live.get(id);
+    return live?.autonomous === true ? live.autonomousMode ?? "plan-first" : "off";
+  }
+
   async setThinking(id: string, level: string): Promise<void> {
     const live = this.#ready(id);
     if (!live.runtime?.setThinking) throw new Error(`${live.record.tool} cannot change thinking in this build.`);
@@ -1351,23 +1398,37 @@ export class LiveSessions {
     return live.fast === true;
   }
 
+  /** The older toggle: on means `plan-first`, unless the session already runs in a mode that is still on. */
   async setAutonomous(id: string, on: boolean): Promise<boolean> {
+    const current = this.autonomousMode(id);
+    const mode: AutonomousMode = on ? (current === "off" ? "plan-first" : current) : "off";
+    return (await this.setAutonomousMode(id, mode)).autonomous;
+  }
+
+  /** Applies one of the three modes live, persists it on the record and broadcasts it; every viewer then reads the mode
+   * it was switched to. Flipping it on hands the session to its Chief (`server/services.ts`). */
+  async setAutonomousMode(id: string, mode: AutonomousMode): Promise<{ autonomous: boolean; mode: AutonomousMode }> {
     const live = this.#ready(id);
     if (live.record.bot || live.record.subagent) throw new Error("A bot's chat or a subagent has no Autonomous mode.");
-    if (!live.runtime?.setAutonomous) throw new Error(`${live.record.tool} cannot run autonomously in this build.`);
+    if (!live.runtime?.setAutonomousMode && !live.runtime?.setAutonomous) throw new Error(`${live.record.tool} cannot run autonomously in this build.`);
+    const on = mode !== "off";
     const previous = live.runtime.currentAutonomous?.() === true;
-    await live.runtime.setAutonomous(on);
+    const previousMode = live.autonomousMode ?? "off";
+    if (live.runtime.setAutonomousMode) await live.runtime.setAutonomousMode(mode);
+    else await live.runtime.setAutonomous?.(on);
     try {
-      await this.#save(live, { autonomous: on || undefined });
+      await this.#save(live, { autonomous: on || undefined, autonomousMode: on ? mode : undefined });
     } catch (persistenceError) {
-      await live.runtime.setAutonomous(previous).catch(() => undefined);
+      if (live.runtime.setAutonomousMode) await live.runtime.setAutonomousMode(previousMode).catch(() => undefined);
+      else await live.runtime.setAutonomous?.(previous).catch(() => undefined);
       throw new SessionRegistryError("HUI could not save the mode, so the session keeps its previous one.", { cause: persistenceError });
     } finally {
-      live.autonomous = live.runtime.currentAutonomous?.() ?? live.autonomous;
-      this.#broadcast(live, { kind: "autonomous", autonomous: live.autonomous === true });
+      live.autonomous = live.runtime.currentAutonomous?.() ?? on;
+      live.autonomousMode = live.autonomous === true ? mode : undefined;
+      this.#broadcast(live, { kind: "autonomous", autonomous: live.autonomous === true, mode: live.autonomousMode ?? "off" });
     }
     if (previous !== (live.autonomous === true)) for (const listener of this.#autonomy) listener(id, live.autonomous === true);
-    return live.autonomous === true;
+    return { autonomous: live.autonomous === true, mode: live.autonomousMode ?? "off" };
   }
 
   async respondQuestion(id: string, questionId: string, response: RuntimeQuestionResponse): Promise<void> {
@@ -1385,6 +1446,7 @@ export class LiveSessions {
     }
     this.#setStatus(live, this.#reported(live));
     this.#broadcastState(live);
+    this.#publishQuestions(live);
   }
 
   async cancelQuestion(id: string, questionId: string): Promise<void> {
@@ -1402,6 +1464,7 @@ export class LiveSessions {
     }
     this.#setStatus(live, this.#reported(live));
     this.#broadcastState(live);
+    this.#publishQuestions(live);
   }
 
   /** Why a session without a runtime cannot take a request yet. */
@@ -1562,7 +1625,12 @@ export class LiveSessions {
         huiSessionId: live.record.id,
       });
       if (live.record.fast) await runtime.setFast?.(true);
-      if (live.record.autonomous && !live.record.bot && !live.record.subagent) await runtime.setAutonomous?.(true);
+      if (live.record.autonomous && !live.record.bot && !live.record.subagent) {
+        const mode = resolveAutonomousMode(live.record);
+        // A runtime that knows the three-way mode gets it; an older worker only knows the toggle.
+        if (runtime.setAutonomousMode) await runtime.setAutonomousMode(mode === "off" ? "plan-first" : mode).catch(() => undefined);
+        else await runtime.setAutonomous?.(true);
+      }
       // Deletion or gateway shutdown can happen while a runtime takes several
       // seconds to boot. Never attach or persist a process nobody owns.
       if (live.closed || this.#live.get(live.record.id) !== live) {
@@ -1577,8 +1645,10 @@ export class LiveSessions {
       // Only a runtime that can change speed reports one.
       live.fast = runtime.setFast ? runtime.currentFast?.() === true : undefined;
       live.autonomous = runtime.setAutonomous && !live.record.bot && !live.record.subagent ? runtime.currentAutonomous?.() === true : undefined;
+      live.autonomousMode = live.autonomous === true ? resolveAutonomousMode(live.record) : undefined;
       live.queue = runtime.pendingQueue?.() ?? { steering: [], followUp: [] };
       live.questions = new Map((runtime.pendingQuestions?.() ?? []).map((question) => [question.id, question]));
+      this.#publishQuestions(live);
       live.unsubscribe = runtime.subscribe((event) => this.#onEvent(live, runtime!, event));
       live.unsubscribeExit = runtime.onExit?.((unreachable) => this.#onExit(live, runtime!, unreachable));
       if (runtime.sessionFile) {
@@ -1730,6 +1800,7 @@ export class LiveSessions {
       // PI drops UI requests when their turn ends (Stop aborts a waiting tool).
       // One it no longer holds must not leave the session waiting forever.
       live.questions = new Map((runtime.pendingQuestions?.() ?? []).map((question) => [question.id, question]));
+      this.#publishQuestions(live);
       // PI owns durability. Once it settles, replace the replay projection
       // rather than trying to reconcile streamed fragments with JSONL history.
       // If that authoritative refresh failed, retain the complete projected
@@ -1817,6 +1888,7 @@ export class LiveSessions {
     } else if (event.type === "question") {
       live.questions.set(event.question.id, event.question);
       this.#setStatus(live, this.#reported(live));
+      this.#publishQuestions(live);
     } else if (event.type === "notice") {
       recordDiagnosticEvent({ area: "runtime", level: event.level, action: "notice", summary: `Runtime reported a ${event.level} notice`, detail: event.message, sessionId: live.record.id });
     } else if (event.type === "error") {
@@ -1851,8 +1923,8 @@ export class LiveSessions {
   }
 
   /** An active goal whose turn ended cleanly gets the next one from the queue. A stop, a failed run, an open
-   * question or input already waiting ends the pursuit here: the operator's next message picks it up. An Autonomous
-   * session's chief takes its next step instead. */
+   * question or input already waiting ends the pursuit here: the operator's next message picks it up. HUI's supervisor
+   * (not this queue) drives an Autonomous session that stops, so one is left alone here. */
   async #queueGoalContinuation(live: Live): Promise<void> {
     if (live.runFailed || live.stopped || live.questions.size || live.followUps.length || live.record.worker || live.autonomous) return;
     const text = await this.#goalContinuation(live.record.id).catch(() => undefined);

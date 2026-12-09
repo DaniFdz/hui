@@ -92,7 +92,33 @@ test("a second group cannot take a name that exists, and the first keeps its def
 
 test("empty New session defaults are stored as unset", async () => {
   await writeRegistry([]);
-  const created = await create({ name: "Plain", cwd: "", worker: "", workspaceMode: "", baseRef: "" });
+  const created = await create({ name: "Plain", cwd: "", worker: "", workspaceMode: "", baseRef: "", autonomousMode: "", supervisorMode: "" });
   assert.equal(created?.status, 200);
   assert.deepEqual(await readSessionGroups(), [{ label: "Plain" }]);
+});
+
+test("group settings persist and clear autonomousMode and supervisorMode overrides", async () => {
+  await writeRegistry([]);
+  const created = await create({ name: "Payments", autonomousMode: "full-auto", supervisorMode: "rules-only" });
+  assert.equal(created?.status, 200);
+  assert.deepEqual(await readSessionGroups(), [{ label: "Payments", autonomousMode: "full-auto", supervisorMode: "rules-only" }]);
+
+  const patch = (label: string, body: Record<string, unknown>) => routes.handle({
+    method: "PATCH",
+    path: `/__hui/session-groups/${encodeURIComponent(label)}`,
+    query: new URLSearchParams(),
+    headers: {},
+    json: async () => body,
+    bytes: async () => Buffer.alloc(0),
+    stream: () => (async function* () {})() as AsyncIterable<Buffer>,
+    signal: new AbortController().signal,
+  });
+
+  const off = await patch("Payments", { autonomousMode: "off", supervisorMode: "off" });
+  assert.equal(off?.status, 200);
+  assert.deepEqual(await readSessionGroups(), [{ label: "Payments", autonomousMode: "off", supervisorMode: "off" }]);
+
+  const cleared = await patch("Payments", { autonomousMode: "", supervisorMode: "" });
+  assert.equal(cleared?.status, 200);
+  assert.deepEqual(await readSessionGroups(), [{ label: "Payments" }]);
 });

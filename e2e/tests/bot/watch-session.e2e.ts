@@ -6,7 +6,7 @@ const call = (name: string, input: unknown) => `E2E_CALL:${Buffer.from(JSON.stri
 
 type Listed = { id: string; title: string; status: string; group: string };
 
-test("a watcher sees the session it started and can continue it", { tags: ["BOT-075"], platforms: ["web"] }, async ({ hui }) => {
+test("a watcher sees the session it started and can continue it", { tags: ["BOT-075"] }, async ({ hui }) => {
   const chief = await hui.createChief();
   const source = { id: chief.sessionId };
   try {

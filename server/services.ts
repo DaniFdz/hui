@@ -14,8 +14,6 @@ import { BotService } from "./bots/service.ts";
 import { remoteBots } from "./bots/remote.ts";
 import { createBotRoutes } from "./routes/bots.ts";
 import { createStaffRoutes } from "./routes/staff.ts";
-import { createHeartbeat } from "./heartbeat.ts";
-import { createHeartbeatRoutes } from "./routes/heartbeat.ts";
 import { createGatewayTriggers } from "./bots/triggers-gateway.ts";
 import { HOOK_REPORT_OP } from "./worker/protocol.ts";
 import { accountFullName, BotExportService } from "./bots/export.ts";
@@ -100,6 +98,15 @@ import { TaskSuggestionInputError, TaskSuggestionStore } from "./agent-tools/tas
 import { WatcherInputError, WatcherService } from "./agent-tools/watchers.ts";
 import { SecretFiles, SecretRequests } from "./agent-tools/secret-requests.ts";
 import { Questionnaires } from "./agent-tools/questionnaires.ts";
+import { CoordinationStore } from "./coordination/store.ts";
+import { coordinationBriefSection } from "./coordination/brief.ts";
+import { liveAsk } from "./coordination/projection.ts";
+import { CoordinationTools } from "./agent-tools/coordination.ts";
+import { Plans, type PlanSession } from "./agent-tools/plans.ts";
+import type { CoordinationSessionRow } from "./api/coordination.ts";
+import { createCoordinationRoutes } from "./routes/coordination.ts";
+import { createSupervisor, supervisorArtifactHash, type SupervisorOutcome } from "./coordination/supervisor.ts";
+import { createSupervisorJudge } from "./coordination/supervisor-judge.ts";
 import { summarizeWorkerStats } from "./agent-tools/worker-stats.ts";
 import { isChiefTitle, chiefGroupLabel } from "./bots/chief-title.ts";
 import { BacklogJiraFeed, BacklogStore, createBacklogLifecycle } from "./backlog.ts";
@@ -151,6 +158,7 @@ import { AttachmentInputError, readAttachments } from "./sessions/attachments.ts
 import {
   readRegistry,
   readSessionGroups,
+  resolveAutonomousMode,
   SessionNotFoundError,
   updateRegistry,
   type SessionGroupConfig,
@@ -454,60 +462,33 @@ export const watchers = new WatcherService({
 export const watcherRoutes = createWatcherRoutes({ watchers, readRegistry });
 const WATCH_LIMIT = 50;
 
-/** HUI's gateway heartbeat: it reports a watched session that needs judgment; the chief decides, not the gateway. */
-export const heartbeat = createHeartbeat({
-  records: readRegistry,
-  status: (id) => liveSessions.status(id),
-  isLive: (id) => liveSessions.isLive(id),
-  watchers: (id) => watchers.list(id),
-  subagents: (id) => liveSessions.subagents(id),
-  lastAssistant: (id) => {
-    const entries = liveSessions.transcript(id);
-    for (let index = entries.length - 1; index >= 0; index -= 1) {
-      const entry = entries[index];
-      if (entry?.kind === "message" && entry.role === "assistant") return entry.text;
-    }
-    return undefined;
-  },
-  // A chief's chat may be asleep or busy: the bots' delivery opens it, and a busy one refuses the report instead of
-  // queueing it, so the heartbeat keeps it pending and sends it when that chat's turn ends.
-  notify: async (id, text) => {
-    const chief = await bots.botForSession(id);
-    if (chief) await bots.send(chief.id, { text, whenBusy: "refuse" });
-    else await liveSessions.prompt(id, text);
-  },
-  bots: () => botRegistry.list(),
-  watch: async (watcherId, id, on) => {
-    await updateRegistry((records) => records.map((record) => record.id !== watcherId ? record : {
-      ...record, watches: on ? [...new Set([...(record.watches ?? []), id])] : (record.watches ?? []).filter((each) => each !== id),
-    }));
-  },
-  watchLimit: WATCH_LIMIT,
-});
-export const heartbeatRoutes = createHeartbeatRoutes({ heartbeat });
-/** Autonomous mode: a session a Chief of Staff started that stops is reported to its chief at once
- * (`heartbeat.supervise`), except a run that failed, which retries or shows its error. A session the operator started
- * reports in its own chat. Taken back with Supervised, it leaves the watch that gave it. */
-liveSessions.watchRunEnds(({ id, failed }) => {
-  if (failed || !liveSessions.isAutonomous(id)) return;
-  void heartbeat.supervise(id).then((watching) => {
-    if (!watching) recordDiagnosticEvent({ area: "session", level: "warning", action: "autonomous_chief_full", summary: `The chief already watches ${WATCH_LIMIT} sessions, so this autonomous session reports to no one`, sessionId: id });
-  }, (error: unknown) => recordDiagnosticEvent({
-    area: "session", level: "warning", action: "autonomous_report_failed", summary: "HUI could not report an autonomous session to its chief",
-    detail: error instanceof Error ? error.message : String(error), sessionId: id,
-  }));
-});
-/** A watcher's chat finishing a turn flushes what its heartbeat report was refused for; nothing pending reads nothing.
- * It never starts a scan by itself. */
+/** The newest assistant message of a session: what it last said, and what the supervisor reads as its progress. */
+function lastAssistantOf(id: string): string | undefined {
+  const entries = liveSessions.transcript(id);
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry?.kind === "message" && entry.role === "assistant") return entry.text;
+  }
+  return undefined;
+}
+
+/** One scan's outcome, in diagnostics: what the supervisor continued, answered or escalated, and nothing about the
+ * sessions it left alone, which is most of them. */
+export function reportSupervisor(outcome: SupervisorOutcome, sessionId?: string): void {
+  const acted = outcome.steps.filter((step) => step.action === "continued" || step.action === "resumed"
+    || step.action === "answered" || step.action === "escalated" || step.action === "asked");
+  if (!acted.length) return;
+  recordDiagnosticEvent({
+    area: "session", level: "info", action: "supervisor_acted",
+    summary: acted.map((step) => `${step.action} ${step.sessionId}`).join(", ").slice(0, 300),
+    ...(sessionId ? { sessionId } : {}),
+  });
+}
+
+/** A run of each session ended (`runEnds`): the supervisor judges that one session, and nothing else. */
 liveSessions.watchRunEnds(({ id }) => {
-  void heartbeat.watcherIdle(id).catch((error: unknown) => recordDiagnosticEvent({
-    area: "session", level: "warning", action: "heartbeat_flush_failed", summary: "HUI could not deliver a heartbeat report a busy chat refused",
-    detail: error instanceof Error ? error.message : String(error), sessionId: id,
-  }));
-});
-liveSessions.watchAutonomy((id, on) => {
-  if (!on) void heartbeat.release(id).catch((error: unknown) => recordDiagnosticEvent({
-    area: "session", level: "warning", action: "autonomous_release_failed", summary: "HUI could not take an autonomous session off its chief's watch",
+  void supervisor.runEnded(id).then((outcome) => reportSupervisor(outcome, id), (error: unknown) => recordDiagnosticEvent({
+    area: "session", level: "warning", action: "supervisor_failed", summary: "HUI's supervisor could not judge a session that stopped",
     detail: error instanceof Error ? error.message : String(error), sessionId: id,
   }));
 });
@@ -712,6 +693,191 @@ export const secretFiles = new SecretFiles();
 export const questionnaires = new Questionnaires({ onChange: (id) => liveSessions.notifySnapshot(id) });
 liveSessions.setHuiQuestionProvider((id) => [...secretRequests.questions(id), ...questionnaires.questions(id)]);
 
+/* ── shared status ── the board every group's sessions appear on, and the durable asks it answers. The store is the
+ * gateway's own file (`coordination/`), so an ask outlives a browser tab, a session's process and a restart. */
+export const coordinationStore = new CoordinationStore();
+export const coordinationRoutes = createCoordinationRoutes({
+  store: coordinationStore,
+  readSessions: readRegistry,
+  questions: (id) => liveSessions.questions(id),
+  // A live card settles in-process: HUI's own `secret_request` and `ask_user_question` cards in their own store, and a
+  // runtime's question through its runtime. Any other ask reaches its session as a prompt below.
+  answerQuestion: async (sessionId, questionId, body) => {
+    if (secretRequests.answer(sessionId, questionId, body)) return;
+    if (questionnaires.answer(sessionId, questionId, body)) return;
+    await liveSessions.respondQuestion(sessionId, questionId, typeof body["confirmed"] === "boolean"
+      ? { confirmed: body["confirmed"] }
+      : { value: typeof body["value"] === "string" ? body["value"] : "" });
+  },
+  prompt: (sessionId, prompt) => liveSessions.prompt(sessionId, prompt),
+  // Called later, never while these services are built: the supervisor is the next service below.
+  supervisor: (sessionId, action) => supervisor.control(sessionId, action),
+  // An approved plan changes what the session is before the message reaches it: the handoff makes it this group's
+  // Autonomous PR lead, and either approval moves its row on the board to executing.
+  onPlanAnswer: (sessionId, answer) => applyPlanAnswer(sessionId, answer),
+});
+/** HUI's supervisor: what continues an Autonomous session that stopped, with nobody watching. It reads the registry, the
+ * runtime's status and its own store, and it may prompt or answer a technical question; it can never abort, kill, delete
+ * or write into a bot's chat. Every number it obeys is in `coordination/supervisor-guards.ts`. */
+export const supervisor = createSupervisor({
+  store: coordinationStore,
+  records: readRegistry,
+  status: (id) => liveSessions.status(id),
+  isLive: (id) => liveSessions.isLive(id),
+  ensure: (record) => liveSessions.ensure(record),
+  watchers: (id) => watchers.list(id),
+  subagents: (id) => liveSessions.subagents(id),
+  questions: (id) => liveSessions.questions(id),
+  // An unsent composer draft never leaves the browser and no screen reports one to the gateway, so nothing here can
+  // say a draft is waiting. The guard stays a fact the supervisor reads, and this is the gateway saying it has none.
+  hasComposerDraft: () => undefined,
+  // The last prompt this gateway handed the session: the operator's own word when it is their turn, and never a
+  // prompt the supervisor itself just sent, which is what keeps it from talking over either of them.
+  lastOperatorAt: (id) => liveSessions.lastPromptAt(id),
+  lastAssistant: (id) => lastAssistantOf(id),
+  artifactHash: (record) => supervisorArtifactHash({
+    ...(lastAssistantOf(record.id) ? { lastReply: lastAssistantOf(record.id)! } : {}),
+    activity: liveSessions.transcript(record.id).length,
+  }),
+  prompt: (id, text) => liveSessions.prompt(id, text),
+  answerQuestion: async (sessionId, questionId, body) => {
+    if (secretRequests.answer(sessionId, questionId, body)) return;
+    if (questionnaires.answer(sessionId, questionId, body)) return;
+    await liveSessions.respondQuestion(sessionId, questionId, typeof body["confirmed"] === "boolean"
+      ? { confirmed: body["confirmed"] }
+      : { value: typeof body["value"] === "string" ? body["value"] : "" });
+  },
+  runJudge: createSupervisorJudge(),
+  settings: readHuiSettings,
+  // Each group answers for its own sessions, one registry read per group per pass (`supervisor.ts` reads it once).
+  groupSupervisorMode: async (group) => (await readSessionGroups()).find((each) => each.label === group)?.supervisorMode,
+  now: () => Date.now(),
+});
+/** The question cards each session was showing last: a card that is gone was answered there or dropped with its turn,
+ * and either way the ask it mirrored is settled instead of sitting on the board for good. */
+const raisedQuestionCards = new Map<string, Set<string>>();
+liveSessions.watchQuestionCards((sessionId, questions) => {
+  const current = new Set(questions.map(({ id }) => id));
+  const before = raisedQuestionCards.get(sessionId) ?? new Set<string>();
+  raisedQuestionCards.set(sessionId, current);
+  void (async () => {
+    const record = (await readRegistry()).find(({ id }) => id === sessionId);
+    if (!record) return;
+    for (const question of questions) await coordinationStore.raiseAsk(liveAsk(record, question));
+    for (const id of before) if (!current.has(id)) await coordinationStore.markDelivered(id).catch(() => undefined);
+  })().catch((error: unknown) => recordDiagnosticEvent({
+    area: "session", level: "warning", action: "coordination_ask_failed",
+    summary: "HUI could not keep a question card in step with the status board",
+    detail: error instanceof Error ? error.message : String(error), sessionId,
+  }));
+});
+
+/* ── plans and the coordination tools ── one session's plan becomes a dashboard card, and a group's chief reads and
+ * writes the same board the operator does. Both go through `coordination.json`, so nothing here lives in a session's
+ * process or a browser tab. */
+
+/** The session a plan or a revision belongs to, as the agent tools need it. */
+async function planSession(sessionId: string): Promise<PlanSession | undefined> {
+  const record = (await readRegistry()).find((each) => each.id === sessionId);
+  if (!record || record.subagent) return undefined;
+  return {
+    id: record.id,
+    title: record.title,
+    group: record.group,
+    autonomousMode: resolveAutonomousMode(record),
+    ...(record.updatedAt ? { updatedAt: record.updatedAt } : {}),
+  };
+}
+
+/** `submit_plan`: the plan a session states, and the card that approves it. */
+export const plans = new Plans({
+  store: coordinationStore,
+  session: planSession,
+  groupRevision: async (group) => (await coordinationStore.read()).groups[group]?.revision ?? 0,
+});
+
+/** Whether this conversation is a group chief's chat: only a chief answers another session's card or states a
+ * requirement the whole group must follow. */
+async function isChiefSession(sessionId: string): Promise<boolean> {
+  const record = (await readRegistry()).find((each) => each.id === sessionId);
+  return record?.bot ? bots.isChief(record.bot).catch(() => false) : false;
+}
+
+/** `read_coordination`, `answer_ask`, `record_revision` and `ack_revision`, on the board the dashboard shows. */
+export const coordinationTools = new CoordinationTools({
+  store: coordinationStore,
+  snapshot: () => coordinationRoutes.snapshot(),
+  answerAsk: (askId, request) => coordinationRoutes.answer(askId, request),
+  session: planSession,
+  isChief: isChiefSession,
+});
+
+/** A session's row on the shared status, as the gateway states it when its group has none yet. */
+function coordinationBaseRow(record: SessionRecord, state: CoordinationSessionRow["state"]): CoordinationSessionRow {
+  return {
+    sessionId: record.id,
+    title: record.title,
+    group: record.group,
+    state,
+    dependsOn: [],
+    files: [],
+    contractRev: 0,
+    appliedRev: 0,
+    supervisorAttempts: 0,
+    supervisorBudget: 0,
+    autoAnsweredCount: 0,
+    updatedAt: record.updatedAt,
+  };
+}
+
+/** Move one session's row on the board: what the supervisor and the dashboard read as it working. */
+async function setCoordinationState(record: SessionRecord, state: CoordinationSessionRow["state"]): Promise<void> {
+  await coordinationStore.patchSessionRow(record.group, coordinationBaseRow(record, state), { state, updatedAt: new Date().toISOString() });
+}
+
+/**
+ * An approved plan: the session's own record first, so the message it receives is true when it arrives.
+ *
+ * `approve-handoff` makes it the group's Autonomous PR lead (a Chief's session), `approve` starts the implementation in
+ * the session as it stands, and both move its row to `executing`. The registry write and the board write happen before
+ * the answer is delivered; a failure leaves the card open on the dashboard with the reason on it.
+ */
+async function applyPlanAnswer(sessionId: string, answer: "approve-handoff" | "approve"): Promise<void> {
+  const at = new Date().toISOString();
+  const records = await updateRegistry((all) => all.map((record) => {
+    if (record.id !== sessionId) return record;
+    const handoff = answer === "approve-handoff";
+    return {
+      ...record,
+      // A handed-off session runs plan-first from now on, as the group's PR lead; an approval that keeps it in this chat
+      // leaves its mode alone.
+      ...(handoff ? { lead: true as const, autonomous: true, autonomousMode: "plan-first" as const } : {}),
+      stage: "implementation" as const,
+      stageSource: "agent" as const,
+      updatedAt: at,
+    };
+  }));
+  const record = records.find((each) => each.id === sessionId);
+  if (!record) throw new Error("Conversation no longer exists.");
+  // A live runtime keeps its own copy of the mode; an idle one reads the record when it boots.
+  if (liveSessions.isLive(sessionId)) {
+    await liveSessions.setAutonomousMode(sessionId, resolveAutonomousMode(record)).catch(() => undefined);
+  }
+  await setCoordinationState(record, "executing");
+}
+
+/** The `## Coordination` section a chief's chat and an Autonomous session carry on every request, composed again each
+ * time so a compacted conversation still knows what its group is doing. */
+async function coordinationBriefFor(sessionId: string): Promise<string | undefined> {
+  const record = (await readRegistry()).find((each) => each.id === sessionId);
+  if (!record || record.subagent || !record.group) return undefined;
+  const chief = await isChiefSession(sessionId);
+  if (!chief && resolveAutonomousMode(record) === "off") return undefined;
+  return coordinationBriefSection(await coordinationRoutes.snapshot(), { group: record.group, sessionId, isChief: chief });
+}
+
+durableHost().setCoordinationBrief(coordinationBriefFor);
+
 async function notificationChat(sessionId: string): Promise<NotificationTarget | undefined> {
   const record = (await readRegistry()).find(({ id }) => id === sessionId);
   if (!record) return undefined;
@@ -832,8 +998,11 @@ async function createSessionFromAgent(callerSessionId: string, params: Record<st
     ...(defaults.baseRef ? { baseRef: defaults.baseRef } : {}),
     ...(lead.model ? { model: lead.model } : {}),
     ...(lead.thinking ? { thinking: lead.thinking } : {}),
-    // Autonomous from its first request, so the phase protocol and the mode reach the lead's first prompt.
+    // Autonomous from its first request, so the phase protocol and the mode reach the lead's first prompt. A group's
+    // own default picks the mode; its Off leaves the lead's plan-first, because the session it starts is this group's
+    // PR lead and a session that does not run Autonomous cannot lead.
     autonomous: true,
+    ...(defaults.autonomousMode && defaults.autonomousMode !== "off" ? { autonomousMode: defaults.autonomousMode } : {}),
   } as Record<string, unknown>);
   // The session is the PR lead, and the caller watches it for the heartbeat.
   await updateRegistry((records) => records.map((current) => {
@@ -955,6 +1124,12 @@ registerAgentToolHandler(async (invocation) => {
   if (invocation.action === "worker_stats") {
     return workerStatsFromAgent(invocation.callerSessionId);
   }
+  // A session's plan, and the four tools a chief or an executing session reads its group's board with.
+  if (invocation.action === "submit_plan") return plans.submit(invocation.callerSessionId, invocation.params);
+  if (invocation.action === "read_coordination") return coordinationTools.read(invocation.callerSessionId);
+  if (invocation.action === "answer_ask") return coordinationTools.answer(invocation.callerSessionId, invocation.params);
+  if (invocation.action === "record_revision") return coordinationTools.recordRevision(invocation.callerSessionId, invocation.params);
+  if (invocation.action === "ack_revision") return coordinationTools.ackRevision(invocation.callerSessionId, invocation.params);
   if (invocation.action === "set_stage") {
     return setAgentStage(invocation.callerSessionId, invocation.params);
   }
@@ -1245,6 +1420,12 @@ export const sessionActionRoutes = createSessionActionRoutes({
   subagents,
   secretRequests,
   questionnaires,
+  // Switching the mode on puts the session on the shared status as executing, and off leaves it planning: the board and
+  // the supervisor read the same row.
+  onAutonomousChange: async (record, mode) => {
+    const current = (await readRegistry()).find((each) => each.id === record.id) ?? record;
+    await setCoordinationState(current, mode === "off" ? "planning" : "executing");
+  },
   refreshProgress: (record) => sessionProgress.refresh(record.id, async () => {
     if (!liveSessions.ensure(record)) throw new Error(`unknown session: ${record.id}`);
     await liveSessions.booted(record.id);

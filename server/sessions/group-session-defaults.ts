@@ -1,11 +1,12 @@
 /**
  * The New session defaults a group lends to a session a Chief of Staff creates with `create_session`. A value the group
- * stores wins over the chief's argument and over the caller's context, so the group's directory, machine, Git mode and
- * base ref hold for every session it owns. An argument fills in only what the group leaves unset.
+ * stores wins over the chief's argument and over the caller's context, so the group's directory, machine, Git mode,
+ * base ref and Autonomous mode hold for every session it owns. An argument fills in only what the group leaves unset.
  *
  * A chief works in its own bot folder, which belongs to no project: a grouped session never falls back to it, and a
  * group that names no directory refuses with one sentence rather than place work in the bot's home.
  */
+import type { AutonomousMode } from "../api/sessions.ts";
 import type { SessionGroupConfig } from "./sessions.ts";
 
 /** A chief named `local` explicitly, or a worker to place the session on. */
@@ -38,10 +39,12 @@ export type GroupSessionDefaults = {
   worker?: string;
   worktree: boolean;
   baseRef?: string;
+  /** The mode the group starts its sessions in; absent leaves the session on the mode its creator's own defaults give. */
+  autonomousMode?: AutonomousMode;
 };
 
 export function groupSessionDefaults(options: {
-  group?: Pick<SessionGroupConfig, "cwd" | "workspaceMode" | "baseRef" | "worker">;
+  group?: Pick<SessionGroupConfig, "cwd" | "workspaceMode" | "baseRef" | "worker" | "autonomousMode">;
   caller: { cwd: string; worker?: string };
   requested?: { cwd?: string; worker?: RequestedWorker; worktree?: boolean; baseRef?: string };
 }): GroupSessionDefaults {
@@ -56,5 +59,9 @@ export function groupSessionDefaults(options: {
     ? groupGit.workspaceMode === "worktree"
     : requested.worktree === true;
   const baseRef = (groupGit?.baseRef ?? requested.baseRef) || undefined;
-  return { cwd, ...(worker ? { worker } : {}), worktree, ...(baseRef ? { baseRef } : {}) };
+  const autonomousMode = group?.autonomousMode;
+  return {
+    cwd, ...(worker ? { worker } : {}), worktree, ...(baseRef ? { baseRef } : {}),
+    ...(autonomousMode ? { autonomousMode } : {}),
+  };
 }

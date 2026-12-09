@@ -8,9 +8,9 @@
 import { DEFAULT_GPT_LIVE_VOICE, gptLiveVoice } from "../voice/calls.ts";
 import { voiceLanguage } from "../voice/languages.ts";
 import { PI_THINKING_LEVELS } from "../thinking.ts";
-import type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings } from "../../api/schema/settings.ts";
+import type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings, SessionDefaults } from "../../api/schema/settings.ts";
 
-export type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, DictationSettings } from "../../api/schema/settings.ts";
+export type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, DictationSettings, SessionDefaults } from "../../api/schema/settings.ts";
 
 export const QUESTION_TIMEOUTS = [0, 5, 10, 15, 30, 60] as const;
 
@@ -24,6 +24,9 @@ export const DEFAULT_NTFY_SETTINGS: NtfySettings = { server: DEFAULT_NTFY_SERVER
 export const DEFAULT_PUSH_SETTINGS: PushSettings = { enabled: false, subject: "" };
 /** Dictation runs on whichever provider can answer, with `whisper-1`, in whatever language the provider detects. */
 export const DEFAULT_DICTATION_SETTINGS: DictationSettings = { provider: "auto", model: "", language: "", command: "" };
+/** HUI drives Autonomous sessions by itself until the operator asks for its own rules alone. */
+/** A session nobody chose a mode for plans first: the operator sees the plan before any code moves. */
+export const DEFAULT_SESSION_SETTINGS: SessionDefaults = { supervisorMode: "auto", autonomousDefault: "plan-first" };
 const VSCODE_PROVIDERS: readonly VscodeProviderPreference[] = ["auto", "configured", "desktop", "managed", "path"];
 /** PI's provider-id form; whether a provider so named can answer is the gateway's status route's answer. */
 const DICTATION_PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,100}$/u;
@@ -41,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   codemode: { enabled: true },
   screen: { enabled: false },
   questions: { timeoutMinutes: 0 },
+  sessions: DEFAULT_SESSION_SETTINGS,
   vscode: DEFAULT_VSCODE_SETTINGS,
   power: { keepAwake: true },
   notifications: { tool: false, runFinished: false, runFailed: true, needsInput: true, ntfy: DEFAULT_NTFY_SETTINGS, push: DEFAULT_PUSH_SETTINGS },
@@ -65,6 +69,7 @@ export function normalizeSettings(raw: unknown): Settings {
     codemode: { enabled: !isRecord(source["codemode"]) || source["codemode"]["enabled"] !== false },
     screen: { enabled: isRecord(source["screen"]) && source["screen"]["enabled"] === true },
     questions: { timeoutMinutes: QUESTION_TIMEOUTS.find((minutes) => isRecord(source["questions"]) && source["questions"]["timeoutMinutes"] === minutes) ?? 0 },
+    sessions: normalizeSessionDefaults(source["sessions"]),
     vscode: normalizeVscodeSettings(source["vscode"]),
     power: normalizePower(source["power"]),
     notifications: normalizeNotifications(source["notifications"]),
@@ -113,6 +118,16 @@ function originPatterns(value: unknown): string[] {
     patterns.push(text);
   }
   return patterns;
+}
+
+/** A supervisor mode HUI does not know reads as `auto`: the gateway drives Autonomous sessions unless told otherwise,
+ * and only `full-auto` is a default a session nobody picked could fall into. */
+export function normalizeSessionDefaults(value: unknown): SessionDefaults {
+  const source = isRecord(value) ? value : {};
+  return {
+    supervisorMode: source["supervisorMode"] === "rules-only" ? "rules-only" : "auto",
+    autonomousDefault: source["autonomousDefault"] === "full-auto" ? "full-auto" : "plan-first",
+  };
 }
 
 export function normalizeBrowserSettings(value: unknown): BrowserSettings {

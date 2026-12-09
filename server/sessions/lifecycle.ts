@@ -24,6 +24,7 @@ import { resolveWorkingDirectory } from "../git/working-directories.ts";
 import { checkoutSessionRef, createSessionWorktree } from "../git/worktrees.ts";
 import { fallbackBranchName } from "../git/branch-names.ts";
 import type { SessionStage } from "../api/sessions.ts";
+import { isAutonomousMode } from "../api/sessions.ts";
 import { isSessionStage, SESSION_STAGES } from "./session-stages.ts";
 import { isThinkingLevel } from "./thinking.ts";
 import { sessionTreeIds } from "./session-tree.ts";
@@ -179,9 +180,17 @@ async function createSession(
   if (body["autonomous"] !== undefined && typeof body["autonomous"] !== "boolean") {
     throw new Error("Autonomous mode must be true or false.");
   }
+  if (body["autonomousMode"] !== undefined && !isAutonomousMode(body["autonomousMode"])) {
+    throw new Error("Autonomous mode must be off, plan-first or full-auto.");
+  }
   // A worker runs the same runtime a local session would.
   const runtimeTool = tool || defaultSessionTool();
-  const autonomous = body["autonomous"] === true && runtimeTool === "durable";
+  // The three-way mode wins over the older boolean; either one is only a Durable session's to carry.
+  const requestedMode = isAutonomousMode(body["autonomousMode"])
+    ? body["autonomousMode"]
+    : body["autonomous"] === true ? "plan-first" : "off";
+  const autonomousMode = runtimeTool === "durable" && requestedMode !== "off" ? requestedMode : undefined;
+  const autonomous = autonomousMode !== undefined;
   const settings = await readHuiSettings();
   // Sessions started without a choice (suggestions, backlog items) use the
   // primary route rather than whatever PI currently treats as its default.
@@ -202,6 +211,7 @@ async function createSession(
     ...(thinking ? { thinking } : {}),
     ...(fast ? { fast } : {}),
     ...(autonomous ? { autonomous } : {}),
+    ...(autonomousMode ? { autonomousMode } : {}),
     ...(seed.stage ? { stage: seed.stage, stageSource: "operator" as const } : {}),
     ...(seed.bot ? { bot: seed.bot.id, piSessionFile: seed.bot.piSessionFile } : {}),
     ...(seed.piSessionFile ? { piSessionFile: seed.piSessionFile } : {}),

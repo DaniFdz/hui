@@ -9,11 +9,16 @@ import { loadPiCommands } from "../api/pi.ts";
 import { loadGitCheckout, type GitCheckoutInfo, type RuntimeCommand, type SessionGroup } from "../api/sessions.ts";
 import { loadWorkingDirectorySuggestions } from "../api/working-directories.ts";
 import { loadWorkers, workerAction, type WorkerView } from "../api/workers.ts";
-import { groupCheckoutDefaults } from "../lib/group-session-defaults.ts";
+import type { AutonomousMode } from "../api/schema/sessions.ts";
+import { groupAutonomyDefault, groupCheckoutDefaults } from "../lib/group-session-defaults.ts";
 import type { PiSnapshot } from "../lib/pi.ts";
 import type { HomeProps } from "../views/home.ts";
 
-type LaunchDefaults = { group: string; cwd: string; workspaceMode?: "branch" | "worktree"; baseRef?: string };
+type LaunchDefaults = {
+  group: string; cwd: string; workspaceMode?: "branch" | "worktree"; baseRef?: string;
+  /** The mode the group itself starts sessions in; absent inherits Settings' Autonomous default. */
+  autonomousMode?: AutonomousMode;
+};
 
 export class LaunchController {
   defaults: LaunchDefaults | undefined;
@@ -25,7 +30,10 @@ export class LaunchController {
   /** PI's own default level: what New Session shows while Settings' default reasoning is unset. */
   #piThinking = "medium";
   fast = false;
-  autonomous = false;
+  /** The mode New session starts in: matches Settings' default (`plan-first`) so boot triggers no redundant redraw. */
+  autonomousMode: AutonomousMode = "plan-first";
+  /** Settings' own default for a session nobody picks a mode for; the form starts here on every open. */
+  defaultAutonomousMode: AutonomousMode = "plan-first";
   directorySuggestions: readonly string[] = [];
   /** The machine `directorySuggestions` came from: "" for this one, else a worker's id. A bot's Settings page shows only
    * its own machine's, so a bot on a worker is never offered this machine's folders. */
@@ -65,6 +73,7 @@ export class LaunchController {
           cwd: group.cwd ?? group.sessions[0]?.cwd ?? "",
           ...(group.workspaceMode ? { workspaceMode: group.workspaceMode } : {}),
           ...(group.baseRef ? { baseRef: group.baseRef } : {}),
+          ...(group.autonomousMode ? { autonomousMode: group.autonomousMode } : {}),
         }
       : undefined;
     // A group that names a machine runs there; the others keep the sticky choice.
@@ -80,7 +89,7 @@ export class LaunchController {
     this.branch = "";
     this.worktree = false;
     this.baseRef = "";
-    this.autonomous = false;
+    this.autonomousMode = this.defaultAutonomousMode;
     this.#host.requestUpdate();
   }
 
@@ -176,6 +185,15 @@ export class LaunchController {
     this.#set({ model });
   }
 
+  /** Settings' Autonomous default: New Session opens on it, so a visit to the form never starts where the last one left
+   * off, and a change to the setting reaches the form without a reload. A group opened here may state its own default,
+   * which wins over Settings for the sessions it starts. */
+  selectDefaultAutonomousMode(mode: AutonomousMode): void {
+    this.defaultAutonomousMode = mode;
+    const effective = groupAutonomyDefault(this.defaults, mode);
+    if (this.autonomousMode !== effective) this.#set({ autonomousMode: effective });
+  }
+
   loadWorkers(): void {
     void loadWorkers().then((list) => {
       this.workers = list;
@@ -204,7 +222,7 @@ export class LaunchController {
     }, attempt ? 1_500 : 400);
   }
 
-  #set(patch: Partial<Pick<LaunchController, "model" | "thinking" | "fast" | "autonomous" | "worker" | "worktree" | "baseRef" | "branch" | "branchSuggestionsOpen">>): void {
+  #set(patch: Partial<Pick<LaunchController, "model" | "thinking" | "fast" | "autonomousMode" | "worker" | "worktree" | "baseRef" | "branch" | "branchSuggestionsOpen">>): void {
     Object.assign(this, patch);
     this.#host.requestUpdate();
   }
@@ -222,8 +240,8 @@ export class LaunchController {
       onSelectLaunchThinking: (thinking) => this.#set({ thinking }),
       launchFast: this.fast,
       onSelectLaunchFast: (fast) => this.#set({ fast }),
-      launchAutonomous: this.autonomous,
-      onSelectLaunchAutonomous: (autonomous) => this.#set({ autonomous }),
+      launchAutonomous: this.autonomousMode,
+      onSelectLaunchAutonomous: (autonomousMode) => this.#set({ autonomousMode }),
       launchWorkers: this.workers,
       ...(this.worker ? { launchWorker: this.worker } : {}),
       onSelectLaunchWorker: (worker) => {

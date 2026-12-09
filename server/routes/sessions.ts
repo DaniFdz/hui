@@ -9,7 +9,10 @@ import { stat } from "node:fs/promises";
 import type { BotService } from "../bots/service.ts";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import type { RouteSchema } from "../api/index.ts";
-import { SessionError, SessionList, SessionOk, SessionResponse, SessionSearchResult, sessionRouteSchemas } from "../api/sessions.ts";
+import {
+  isAutonomousMode, isGroupSupervisorMode, SessionError, SessionList, SessionOk, SessionResponse, SessionSearchResult,
+  sessionRouteSchemas,
+} from "../api/sessions.ts";
 import { liveSessions } from "../sessions/live-sessions.ts";
 import { searchSessions } from "../sessions/search.ts";
 import {
@@ -128,6 +131,18 @@ async function sessionGroupDefaults(body: Record<string, unknown>, options: {
     defaults.workspaceMode = mode;
   }
   if ("baseRef" in body) defaults.baseRef = sessionText(body, "baseRef", SESSION_TITLE_MAX, { optional: false, allowEmpty: true })!;
+  // A mode the request states is stored, and an empty string or null clears the group's own answer so it inherits
+  // Settings' default again.
+  if ("autonomousMode" in body) {
+    const mode = body["autonomousMode"];
+    if (mode !== "" && mode !== null && !isAutonomousMode(mode)) throw new Error("Default autonomy must be off, plan-first or full-auto.");
+    defaults.autonomousMode = mode === "" || mode === null ? "" : mode;
+  }
+  if ("supervisorMode" in body) {
+    const mode = body["supervisorMode"];
+    if (mode !== "" && mode !== null && !isGroupSupervisorMode(mode)) throw new Error("Supervisor must be auto, rules-only or off.");
+    defaults.supervisorMode = mode === "" || mode === null ? "" : mode;
+  }
   return defaults;
 }
 

@@ -1,7 +1,7 @@
 /**
- * What a group lends a chief's new session: its stored directory, machine, Git mode and base ref beat the chief's
- * arguments and the caller's context, and an argument fills in what the group leaves unset. A chief's own folder is
- * never one of those places, so a grouped call with no directory refuses.
+ * What a group lends a chief's new session: its stored directory, machine, Git mode, base ref and Autonomous mode beat
+ * the chief's arguments and the caller's context, and an argument fills in what the group leaves unset. A chief's own
+ * folder is never one of those places, so a grouped call with no directory refuses.
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
@@ -81,6 +81,15 @@ test("a group's Git defaults need its own directory to describe", () => {
     caller,
     requested: { cwd: "/another/checkout" },
   }), { cwd: "/another/checkout", worker: "caller-worker", worktree: false });
+});
+
+test("a group's Autonomous default is lent to its sessions, and a group that states none lends none", () => {
+  assert.deepEqual(groupSessionDefaults({ group: { cwd: "/project/checkout", autonomousMode: "full-auto" }, caller }), {
+    cwd: "/project/checkout", worker: "caller-worker", worktree: false, autonomousMode: "full-auto",
+  });
+  assert.deepEqual(groupSessionDefaults({ group: { cwd: "/project/checkout" }, caller }), {
+    cwd: "/project/checkout", worker: "caller-worker", worktree: false,
+  }, "a group that states no mode leaves the session on its own");
 });
 
 test("a chief's call names a stored group, and a label no group carries is left to the call", () => {

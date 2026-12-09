@@ -555,6 +555,9 @@
   white-space: nowrap;
 }
 
+/* The Dashboard's count of decisions waiting on the operator: the entry keeps its label, the count sits at its end. */
+.app-shell .nav-item__count { flex: none; margin-inline-start: auto; background: var(--warn-subtle); color: var(--warn); }
+
 .app-shell .nav-item__icon svg {
   width: 16px;
   height: 16px;
@@ -762,6 +765,19 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  color: var(--text);
+  font-size: var(--control-ui-text-sm);
+}
+
+.app-shell .group-action-dialog__chief-title {
+  color: var(--text-strong);
+  font-size: var(--control-ui-text-sm);
+  font-weight: 600;
+}
+
+/* The chief a group already has: its name and what it is doing, never indented as the checkbox's description is. */
+.app-shell .group-action-dialog__chief-active {
+  margin: 0;
   color: var(--text);
   font-size: var(--control-ui-text-sm);
 }

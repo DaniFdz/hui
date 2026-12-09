@@ -178,6 +178,171 @@
         }
       }
     },
+    "AskAnswerRequest": {
+      "type": "object",
+      "required": [
+        "requestId"
+      ],
+      "properties": {
+        "optionId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          }
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "expectedPlanDigest": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        }
+      }
+    },
+    "AskAnswerResponse": {
+      "type": "object",
+      "required": [
+        "ask"
+      ],
+      "properties": {
+        "ask": {
+          "$ref": "#/$defs/DurableAsk"
+        }
+      }
+    },
+    "AskEvidence": {
+      "type": "object",
+      "required": [
+        "label"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "href": {
+          "type": "string"
+        }
+      }
+    },
+    "AskKind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "question"
+        },
+        {
+          "type": "string",
+          "const": "plan"
+        },
+        {
+          "type": "string",
+          "const": "secret"
+        },
+        {
+          "type": "string",
+          "const": "decision"
+        },
+        {
+          "type": "string",
+          "const": "stalled"
+        },
+        {
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "type": "string",
+          "const": "conflict"
+        },
+        {
+          "type": "string",
+          "const": "report"
+        }
+      ]
+    },
+    "AskListResponse": {
+      "type": "object",
+      "required": [
+        "revision",
+        "asks",
+        "counts"
+      ],
+      "properties": {
+        "revision": {
+          "type": "number"
+        },
+        "asks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DurableAsk"
+          }
+        },
+        "counts": {
+          "$ref": "#/$defs/CoordinationCounts"
+        }
+      }
+    },
+    "AskOption": {
+      "type": "object",
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "consequence": {
+          "type": "string"
+        },
+        "recommended": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AskState": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "open"
+        },
+        {
+          "type": "string",
+          "const": "answered"
+        },
+        {
+          "type": "string",
+          "const": "delivered"
+        },
+        {
+          "type": "string",
+          "const": "dismissed"
+        },
+        {
+          "type": "string",
+          "const": "expired"
+        }
+      ]
+    },
     "AutomationCancelResponse": {
       "type": "object",
       "required": [
@@ -684,6 +849,34 @@
         {
           "type": "string",
           "const": "script"
+        }
+      ]
+    },
+    "AutonomousDefault": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "plan-first"
+        },
+        {
+          "type": "string",
+          "const": "full-auto"
+        }
+      ]
+    },
+    "AutonomousMode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "type": "string",
+          "const": "plan-first"
+        },
+        {
+          "type": "string",
+          "const": "full-auto"
         }
       ]
     },
@@ -5109,6 +5302,191 @@
         }
       }
     },
+    "CoordinationCounts": {
+      "type": "object",
+      "required": [
+        "needsYou",
+        "openPlans",
+        "openQuestions",
+        "inFlight",
+        "ready"
+      ],
+      "properties": {
+        "needsYou": {
+          "type": "number"
+        },
+        "openPlans": {
+          "type": "number"
+        },
+        "openQuestions": {
+          "type": "number"
+        },
+        "inFlight": {
+          "type": "number"
+        },
+        "ready": {
+          "type": "number"
+        }
+      }
+    },
+    "CoordinationError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "CoordinationSessionRow": {
+      "type": "object",
+      "required": [
+        "sessionId",
+        "title",
+        "group",
+        "state",
+        "dependsOn",
+        "files",
+        "contractRev",
+        "appliedRev",
+        "supervisorAttempts",
+        "supervisorBudget",
+        "autoAnsweredCount",
+        "updatedAt"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/CoordinationSessionState"
+        },
+        "planSummary": {
+          "type": "string"
+        },
+        "planDigest": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "prLabel": {
+          "type": "string"
+        },
+        "prUrl": {
+          "type": "string"
+        },
+        "dependsOn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "contractRev": {
+          "type": "number"
+        },
+        "appliedRev": {
+          "type": "number"
+        },
+        "supervisorAttempts": {
+          "type": "number"
+        },
+        "supervisorBudget": {
+          "type": "number"
+        },
+        "autoAnsweredCount": {
+          "type": "number"
+        },
+        "lastSupervisorNote": {
+          "type": "string"
+        },
+        "totalContinuations": {
+          "type": "number"
+        },
+        "noProgressStreak": {
+          "type": "number"
+        },
+        "lastFingerprint": {
+          "type": "string"
+        },
+        "lastArtifactHash": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      }
+    },
+    "CoordinationSessionState": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "planning"
+        },
+        {
+          "type": "string",
+          "const": "executing"
+        },
+        {
+          "type": "string",
+          "const": "blocked"
+        },
+        {
+          "type": "string",
+          "const": "ready"
+        },
+        {
+          "type": "string",
+          "const": "merged"
+        }
+      ]
+    },
+    "CoordinationSnapshot": {
+      "type": "object",
+      "required": [
+        "revision",
+        "groups",
+        "asks",
+        "counts"
+      ],
+      "properties": {
+        "revision": {
+          "type": "number"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupCoordinationSummary"
+          }
+        },
+        "asks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DurableAsk"
+          }
+        },
+        "counts": {
+          "$ref": "#/$defs/CoordinationCounts"
+        }
+      }
+    },
     "DatadogConnection": {
       "type": "object",
       "required": [
@@ -5930,6 +6308,118 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "DurableAsk": {
+      "type": "object",
+      "required": [
+        "id",
+        "sessionId",
+        "sessionTitle",
+        "group",
+        "kind",
+        "title",
+        "question",
+        "options",
+        "freeText",
+        "evidence",
+        "state",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sessionTitle": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AskKind"
+        },
+        "title": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        },
+        "blocks": {
+          "type": "string"
+        },
+        "originRequest": {
+          "type": "string"
+        },
+        "planMarkdown": {
+          "type": "string"
+        },
+        "planDigest": {
+          "type": "string"
+        },
+        "questionId": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string"
+        },
+        "prLabel": {
+          "type": "string"
+        },
+        "prUrl": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AskOption"
+          }
+        },
+        "freeText": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AskEvidence"
+          }
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "answeredAt": {
+          "type": "string"
+        },
+        "deliveredAt": {
+          "type": "string"
+        },
+        "answeredBy": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "answerText": {
+          "type": "string"
+        },
+        "answerOptionId": {
+          "type": "string"
+        },
+        "deliveryError": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
         }
       }
     },
@@ -7129,19 +7619,54 @@
         "vale"
       ]
     },
-    "HeartbeatRun": {
+    "GroupCoordinationSummary": {
       "type": "object",
       "required": [
-        "notified"
+        "group",
+        "revision",
+        "sessions",
+        "revisions",
+        "openAsks"
       ],
       "properties": {
-        "notified": {
+        "group": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "number"
+        },
+        "sessions": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/CoordinationSessionRow"
           }
+        },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RequirementRevision"
+          }
+        },
+        "openAsks": {
+          "type": "number"
         }
       }
+    },
+    "GroupSupervisorMode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "type": "string",
+          "const": "rules-only"
+        },
+        {
+          "type": "string",
+          "const": "off"
+        }
+      ]
     },
     "HostMetrics": {
       "type": "object",
@@ -9735,6 +10260,48 @@
         }
       }
     },
+    "RequirementRevision": {
+      "type": "object",
+      "required": [
+        "seq",
+        "statement",
+        "by",
+        "at",
+        "affectedSessionIds"
+      ],
+      "properties": {
+        "seq": {
+          "type": "number"
+        },
+        "statement": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "operator"
+            },
+            {
+              "type": "string",
+              "const": "chief"
+            }
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "affectedSessionIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "RuntimeCommand": {
       "type": "object",
       "required": [
@@ -10316,14 +10883,29 @@
         }
       }
     },
+    "SessionAutonomousRequest": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/AutonomousMode"
+        },
+        "autonomous": {
+          "type": "boolean"
+        }
+      }
+    },
     "SessionAutonomousResponse": {
       "type": "object",
       "required": [
-        "autonomous"
+        "autonomous",
+        "mode"
       ],
       "properties": {
         "autonomous": {
           "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/AutonomousMode"
         }
       }
     },
@@ -10390,6 +10972,21 @@
         },
         "asOf": {
           "type": "number"
+        }
+      }
+    },
+    "SessionDefaults": {
+      "type": "object",
+      "required": [
+        "supervisorMode",
+        "autonomousDefault"
+      ],
+      "properties": {
+        "supervisorMode": {
+          "$ref": "#/$defs/SupervisorMode"
+        },
+        "autonomousDefault": {
+          "$ref": "#/$defs/AutonomousDefault"
         }
       }
     },
@@ -10942,6 +11539,12 @@
         "worker": {
           "type": "string"
         },
+        "autonomousMode": {
+          "$ref": "#/$defs/AutonomousMode"
+        },
+        "supervisorMode": {
+          "$ref": "#/$defs/GroupSupervisorMode"
+        },
         "sessions": {
           "type": "array",
           "items": {
@@ -10983,6 +11586,46 @@
         },
         "baseRef": {
           "type": "string"
+        },
+        "autonomousMode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "off"
+            },
+            {
+              "type": "string",
+              "const": "plan-first"
+            },
+            {
+              "type": "string",
+              "const": "full-auto"
+            },
+            {
+              "type": "string",
+              "const": ""
+            }
+          ]
+        },
+        "supervisorMode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "auto"
+            },
+            {
+              "type": "string",
+              "const": "rules-only"
+            },
+            {
+              "type": "string",
+              "const": "off"
+            },
+            {
+              "type": "string",
+              "const": ""
+            }
+          ]
         }
       }
     },
@@ -11064,6 +11707,12 @@
         },
         "worker": {
           "type": "string"
+        },
+        "autonomousMode": {
+          "$ref": "#/$defs/AutonomousMode"
+        },
+        "supervisorMode": {
+          "$ref": "#/$defs/GroupSupervisorMode"
         },
         "ids": {
           "type": "array",
@@ -12285,6 +12934,9 @@
         "stageOrigin": {
           "$ref": "#/$defs/SessionStageOrigin"
         },
+        "autonomousMode": {
+          "$ref": "#/$defs/AutonomousMode"
+        },
         "goal": {
           "$ref": "#/$defs/SessionGoal"
         },
@@ -12307,6 +12959,7 @@
         "browser",
         "codemode",
         "questions",
+        "sessions",
         "screen",
         "vscode",
         "power",
@@ -12380,6 +13033,9 @@
               "type": "number"
             }
           }
+        },
+        "sessions": {
+          "$ref": "#/$defs/SessionDefaults"
         },
         "screen": {
           "type": "object",
@@ -12823,6 +13479,56 @@
           ]
         }
       }
+    },
+    "SupervisorAction": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "pause"
+        },
+        {
+          "type": "string",
+          "const": "resume"
+        },
+        {
+          "type": "string",
+          "const": "continue-now"
+        }
+      ]
+    },
+    "SupervisorControl": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/SupervisorAction"
+        }
+      }
+    },
+    "SupervisorControlResponse": {
+      "type": "object",
+      "required": [
+        "row"
+      ],
+      "properties": {
+        "row": {
+          "$ref": "#/$defs/CoordinationSessionRow"
+        }
+      }
+    },
+    "SupervisorMode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "type": "string",
+          "const": "rules-only"
+        }
+      ]
     },
     "TaskSuggestion": {
       "type": "object",
@@ -16237,14 +16943,17 @@
       "JiraProjectsResponse"
     ],
     "settings": [
+      "AutonomousDefault",
       "BrowserSettings",
       "DictationSettings",
       "NtfyLink",
       "NtfySettings",
       "PushSettings",
+      "SessionDefaults",
       "Settings",
       "SettingsError",
       "SettingsRequest",
+      "SupervisorMode",
       "VscodeProviderPreference",
       "VscodeSettings"
     ],
@@ -16306,6 +17015,8 @@
       "ToolsError"
     ],
     "sessions": [
+      "AutonomousMode",
+      "GroupSupervisorMode",
       "JiraStatusCategory",
       "ProgressCard",
       "ProgressStep",
@@ -16314,6 +17025,7 @@
       "QuestionnaireOption",
       "QuestionnaireQuestion",
       "QuestionnaireResult",
+      "SessionAutonomousRequest",
       "SessionAutonomousResponse",
       "SessionConnectResponse",
       "SessionError",
@@ -16707,9 +17419,6 @@
     "staff": [
       "StaffChiefInput"
     ],
-    "heartbeat": [
-      "HeartbeatRun"
-    ],
     "extensions": [
       "ExtensionEnginesInfo",
       "ExtensionPage",
@@ -16755,6 +17464,26 @@
       "PromptImproveError",
       "PromptImproveRequest",
       "PromptImproveResponse"
+    ],
+    "coordination": [
+      "AskAnswerRequest",
+      "AskAnswerResponse",
+      "AskEvidence",
+      "AskKind",
+      "AskListResponse",
+      "AskOption",
+      "AskState",
+      "CoordinationCounts",
+      "CoordinationError",
+      "CoordinationSessionRow",
+      "CoordinationSessionState",
+      "CoordinationSnapshot",
+      "DurableAsk",
+      "GroupCoordinationSummary",
+      "RequirementRevision",
+      "SupervisorAction",
+      "SupervisorControl",
+      "SupervisorControlResponse"
     ]
   },
   "x-hui-routes": [
@@ -16773,6 +17502,30 @@
       },
       "response": {
         "$ref": "#/$defs/AppOpenResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/asks",
+      "response": {
+        "$ref": "#/$defs/AskListResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/asks/:id/answer",
+      "request": {
+        "$ref": "#/$defs/AskAnswerRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/AskAnswerResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/asks/:id/dismiss",
+      "response": {
+        "$ref": "#/$defs/AskAnswerResponse"
       }
     },
     {
@@ -17294,6 +18047,23 @@
     },
     {
       "method": "GET",
+      "path": "/__hui/coordination",
+      "response": {
+        "$ref": "#/$defs/CoordinationSnapshot"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/coordination/sessions/:id/supervisor",
+      "request": {
+        "$ref": "#/$defs/SupervisorControl"
+      },
+      "response": {
+        "$ref": "#/$defs/SupervisorControlResponse"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/__hui/datadog",
       "response": {
         "$ref": "#/$defs/DatadogConnection"
@@ -17435,13 +18205,6 @@
       "path": "/__hui/health",
       "response": {
         "$ref": "#/$defs/GatewayHealth"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/heartbeat",
-      "response": {
-        "$ref": "#/$defs/HeartbeatRun"
       }
     },
     {
@@ -17886,6 +18649,9 @@
     {
       "method": "POST",
       "path": "/__hui/sessions/:id/autonomous",
+      "request": {
+        "$ref": "#/$defs/SessionAutonomousRequest"
+      },
       "response": {
         "$ref": "#/$defs/SessionAutonomousResponse"
       }

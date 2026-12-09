@@ -3,6 +3,7 @@ import { GitHubError } from "../api/github.ts";
 import { DatadogError } from "../api/datadog.ts";
 import { JiraError } from "../api/jira.ts";
 import { PiError } from "../api/pi.ts";
+import { AskListResponse, CoordinationError, CoordinationSnapshot } from "../api/coordination.ts";
 import { PromptImproveError } from "../api/prompt.ts";
 import { ToolsError } from "../api/tools.ts";
 import { ProviderError } from "../api/providers.ts";
@@ -150,6 +151,12 @@ const CASES: Case[] = [
   ["DELETE /__hui/sessions/missing", 404, ["error"], true],
   ["POST /__hui/sessions/missing/prompt", 404, ["error"], true],
   ["GET /__hui/themes/file/missing", 404, ["error"], true],
+  ["GET /__hui/coordination", 200, ["asks", "counts", "groups", "revision"], false],
+  ["GET /__hui/asks", 200, ["asks", "counts", "revision"], false],
+  ["POST /__hui/asks/missing/answer", 400, ["error"], true],
+  ["POST /__hui/asks/missing/dismiss", 404, ["error"], true],
+  ["POST /__hui/coordination/sessions/missing/supervisor", 400, ["error"], true],
+  ["GET /__hui/coordination/sessions/missing/supervisor", 405, ["error"], true],
   ["GET /__hui/missing", 404, ["error"], true],
   ["GET /missing", 404, null, false],
 ];
@@ -195,6 +202,7 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (/\/terminals(?:\/|$)/u.test(path)) expectSchema(TerminalError, body);
     if (path.startsWith("/__hui/github") || path.startsWith("/__hui/session-activity")) expectSchema(GitHubError, body);
     if (path.startsWith("/__hui/datadog")) expectSchema(DatadogError, body);
+    if (path.startsWith("/__hui/asks") || /^\/__hui\/coordination\/sessions\//u.test(path)) expectSchema(CoordinationError, body);
     if (path.startsWith("/__hui/jira") || /\/jira(?:\/|$)/u.test(path)) expectSchema(JiraError, body);
     if (/^\/__hui\/(?:session-groups(?:\/[^/]+)?|sessions(?:\/[^/]+(?:\/(?:prompt|steer|follow-up|continue|compact|reload|abort|rewind|resume|question|fork|fast|connect))?)?)$/u.test(path)) expectSchema(SessionError, body);
   }
@@ -216,6 +224,8 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (path === "/__hui/workers/metrics") expectSchema(WorkerMetricsResponse, body);
     if (path === "/__hui/workers/metrics/history") expectSchema(WorkerMetricsHistoryResponse, body);
     if (path === "/__hui/host-metrics/history") expectSchema(HostMetricsHistory, body);
+    if (path === "/__hui/coordination") expectSchema(CoordinationSnapshot, body);
+    if (path === "/__hui/asks") expectSchema(AskListResponse, body);
   }
   return [response.status, body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body).sort() : null];
 }

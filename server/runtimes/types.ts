@@ -17,6 +17,7 @@ export type {
   CompactionReason, ContextUsagePart, QueuedMessage, SessionSpend, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQuestion, RuntimeQueue, RuntimeUsage,
 } from "../api/session-events.ts";
 import type { CompactionReason, RuntimeCommand, RuntimeModel, RuntimeQuestion, RuntimeQueue, RuntimeUsage } from "../api/session-events.ts";
+import type { AutonomousMode } from "../api/sessions.ts";
 import type { CallRecord } from "../calls-format.ts";
 import type { ModelMetric } from "../api/model-metrics.ts";
 
@@ -145,6 +146,9 @@ export type RuntimeSession = {
   /** Autonomous mode: the session's prompt makes it the lead of its own task, reporting to its chief of staff. */
   currentAutonomous?(): boolean;
   setAutonomous?(on: boolean): Promise<void>;
+  /** The three-way mode behind the toggle. A runtime that keeps a mode of its own supplies this; one that only knows
+   * the toggle leaves it out and the gateway keeps the mode on the record. */
+  setAutonomousMode?(mode: AutonomousMode): Promise<void>;
   pendingQueue?(): RuntimeQueue;
   pendingQuestions?(): readonly RuntimeQuestion[];
   respondQuestion?(id: string, response: RuntimeQuestionResponse): Promise<void>;

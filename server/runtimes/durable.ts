@@ -43,6 +43,7 @@ import type {
   TranscriptEntry,
 } from "./types.ts";
 import { RuntimeUnreachableError } from "./types.ts";
+import type { AutonomousMode } from "../api/sessions.ts";
 
 export const DURABLE_VERSION = "1.2.0";
 const REFERENCE_PREFIX = "durable:";
@@ -1501,6 +1502,12 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
   async setAutonomous(on: boolean): Promise<void> {
     if (this.#huiSessionId === undefined) throw new Error("Autonomous mode needs a HUI session.");
     this.#host.setAutonomous(this.#huiSessionId, on);
+  }
+
+  /** The three-way mode: the host keeps it with the session, so its prompt carries `plan-first` or `full-auto`. */
+  async setAutonomousMode(mode: AutonomousMode): Promise<void> {
+    if (this.#huiSessionId === undefined) throw new Error("Autonomous mode needs a HUI session.");
+    this.#host.setAutonomousMode(this.#huiSessionId, mode);
   }
 
   pendingQueue(): RuntimeQueue {

@@ -158,6 +158,33 @@ test("the sidebar lists Dashboard with the other destinations", () => {
   assert.match(rendered, /href=\/usage\b/u, "the other destinations stay");
 });
 
+test("the Dashboard entry counts the decisions waiting on the operator, and draws no count when there are none", () => {
+  const rendered = markup(renderSidebar({
+    view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [],
+    draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
+    importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
+    draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
+    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    gateways: GATEWAYS, dashboardNeedsCount: 3,
+  } as unknown as Parameters<typeof renderSidebar>[0]));
+  const dashboard = rendered.slice(rendered.indexOf("href=/dashboard"), rendered.indexOf("href=/contributions"));
+  assert.match(dashboard, /<span class="settings-count nav-item__count" data-testid="nav-dashboard-count">3<\/span>/u,
+    "the count sits inside the Dashboard entry, where the operator sees the queue from anywhere");
+  assert.match(dashboard, />Dashboard</u, "and the entry keeps its own name");
+  assert.doesNotMatch(rendered.slice(rendered.indexOf("href=/usage")), /nav-dashboard-count/u, "no other destination counts it");
+  for (const count of [0, undefined]) {
+    const quiet = markup(renderSidebar({
+      view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [],
+      draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
+      importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
+      draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
+      groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+      gateways: GATEWAYS, ...(count === undefined ? {} : { dashboardNeedsCount: count }),
+    } as unknown as Parameters<typeof renderSidebar>[0]));
+    assert.doesNotMatch(quiet, /nav-dashboard-count/u, `${count} decisions draw no badge`);
+  }
+});
+
 test("both sidebar lists show the same destinations and Settings", () => {
   for (const tab of ["agents", "bots"] as const) {
     const rendered = sidebar(1, "", tab);
