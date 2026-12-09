@@ -58,6 +58,15 @@ const PROGRESS_CARDS: readonly [match: string, summary: string, steps: string[]]
   ["ownership check", "The reviews are in; the ownership check is the next fix.",
     ["done: read the refund endpoint", "done: run the three reviews", "doing: add the ownership check", "todo: leave partial-refund tests"]],
 ];
+/** What HUI's rewrite asks for: the operator's draft, deepened. The draft is matched by what it is about, since the
+ * rewrite prompt carries the session's context and the operator's own words under its `DRAFT PROMPT` heading. */
+const REWRITES: readonly [match: string, rewrite: string][] = [
+  ["build times", "Chart this week's build times from the `ci` export in the storefront repository. Compare main with pull requests day by day, and name the Wednesday cache change if that is what made builds faster. Show the chart in the reply and say which command read the export."],
+  ["refund", "Rewrite the refund confirmation email in `emails/refund.js` so it names the amount and the day the money arrives. Keep it under 60 words, leave the existing template helpers alone, and prove it with the email test."],
+];
+/** What the demo's fake microphone transcribes to: one sentence, the way a provider answers a recording. */
+const DICTATION_TEXT = "Put the slowest job under it as a table.";
+
 function progressAnswer(digest: string): string {
   const [, summary, steps] = PROGRESS_CARDS.find(([match]) => digest.includes(match))
     ?? ["", "The change is underway.", ["done: read the request", "doing: work through the change", "todo: report back"]];
@@ -177,7 +186,7 @@ const scripts: Script[] = [
     when: "Chart this week's build times",
     title: "Chart this week's build times",
     turns: [
-      { wait: 500, think: "The CI export is in ci/build-times.csv. I'll summarize it per day.", calls: [{ name: "bash", input: { command: "column -s, -t < ci/build-times.csv", timeout: 30 } }] },
+      { wait: 500, think: "The CI export is in ci/build-times.csv. I'll summarize it per day.", calls: [{ name: "bash", input: { command: "cat ci/build-times.csv", timeout: 30 } }] },
       { wait: 500, calls: [{ name: "show_widget", input: { title: "Median build time this week", widget_code: WIDGET } }] },
       { say: "Builds dropped from **14 to 8 minutes** after Wednesday's dependency cache landed, on `main` and on pull requests alike. Toggle the series above to compare." },
     ],
@@ -559,6 +568,13 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
     response.writeHead(200, { "content-type": "image/png" });
     return response.end(datadogGraph);
   }
+  // HUI's dictation uploads the recording to the provider's OpenAI-compatible transcription route; the demo's fake
+  // microphone records silence, and this answers the one sentence every recording means.
+  if (request.method === "POST" && url.pathname.endsWith("/audio/transcriptions")) {
+    for await (const _chunk of request) { /* The upload is drained: nothing reads the audio. */ }
+    response.writeHead(200, { "content-type": "application/json" });
+    return response.end(JSON.stringify({ text: DICTATION_TEXT, language: "en", duration: 1.2 }));
+  }
   if (request.method !== "POST" || url.pathname !== "/v1/messages") {
     response.writeHead(404);
     return response.end();
@@ -579,6 +595,13 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
     const input = source.split("\n").slice(4).join(" ").trim();
     const short = (text: string) => text.length > 140 ? `${text.slice(0, 139)}…` : text;
     return plain(response, source.includes("\nCompress this message into one line") ? short(input) : short(input.replace(/\s+/gu, " ")));
+  }
+  // The composer's rewrite: the draft sits under the prompt's own heading, and the answer is that draft deepened.
+  const draftAt = source.indexOf("\nDRAFT PROMPT\n");
+  if (source.includes("Rewrite one prompt the operator is drafting for this session.") && draftAt !== -1) {
+    const draft = source.slice(draftAt + "\nDRAFT PROMPT\n".length).trim();
+    const rewrite = REWRITES.find(([match]) => draft.includes(match))?.[1] ?? draft;
+    return plain(response, rewrite);
   }
   // HUI's naming prompts quote the first message or task.
   const named = scripts.find((script) => source.includes(script.when));

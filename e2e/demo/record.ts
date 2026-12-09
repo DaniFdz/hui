@@ -196,6 +196,25 @@ export class Director {
     await sleep(250);
   }
 
+  /** Presses and holds a target for `ms` before letting go, as a hand does on the microphone: a press under a third of a
+   * second is only a tap. */
+  async hold(target: Target, ms: number) {
+    const { x, y } = await this.move(target);
+    await sleep(120);
+    await this.stage("stage.press(true)");
+    if (this.touch) {
+      await this.#touch("touchStart", [{ x, y }]);
+      await sleep(ms);
+      await this.#touch("touchEnd", []);
+    } else {
+      await this.#mouse("mousePressed", x, y, { button: "left", buttons: 1, clickCount: 1 });
+      await sleep(ms);
+      await this.#mouse("mouseReleased", x, y, { button: "left", buttons: 0, clickCount: 1 });
+    }
+    await this.stage("stage.press(false); stage.ripple()");
+    await sleep(250);
+  }
+
   /** A secondary click on a target or a point, for a page whose own menu opens on it: HUI's composer formats the selection
    * from the strip a right click opens. A phone's touch screen has no secondary click, so there is no fallback that would
    * film one there: the scene fails instead of showing a menu no finger can ask for. */
@@ -267,19 +286,39 @@ export class Director {
   /** Types like a person, one character at a time, into the field the cursor clicked. Focus is set too: after a click in
    * a widget's frame, Chrome keeps sending text there. A terminal clears its input as it goes, so it is not checked. */
   async type(text: string, options: { terminal?: boolean } = {}) {
-    // The before state and the focus in one round trip; the field is read the same way once the text is in.
-    const before = options.terminal ? undefined : await this.stage<Field>(`(() => { const element = window.found; element?.focus(); return (${FIELD})(element); })()`);
+    // The before state and the focus in one round trip; the field is read the same way once the text is in. The
+    // composer swaps its plain textarea for the editor after the page loads, so a target the swap has replaced is
+    // followed to the field that holds the page's focus, never typed into a detached node.
+    const before = options.terminal ? undefined : await this.stage<Field>(`(() => {
+      let element = window.found;
+      const active = element?.ownerDocument?.activeElement;
+      const editable = (node) => Boolean(node && (node.isContentEditable || node.tagName === "TEXTAREA" || node.tagName === "INPUT"));
+      // A replaced target, or a click that landed on a pane stacked over the one the find picked, types where the page
+      // put the focus: the surface the operator would type into.
+      if (element && !element.isConnected) element = active ?? null;
+      else if (editable(active) && active !== element && !element?.contains(active)) element = active;
+      window.found = element;
+      element?.focus();
+      return (${FIELD})(element);
+    })()`);
     for (const character of text) {
       await this.send("Input.insertText", { text: character });
       await sleep(26 + (character === " " ? 24 : Math.random() * 20));
     }
     if (options.terminal) return;
-    const after = await this.stage<Field>(`(${FIELD})(window.found)`);
     // A control proves itself with its value. A contenteditable can only prove that the keystrokes reached it: it kept
     // the focus, and its draft is not the one it held before. The typed source never appears there as typed, so it is
-    // not what the check looks for.
-    const typed = before?.editable ? after.editable && after.focused && after.text !== before.text : Boolean(after.value?.endsWith(text));
-    if (!typed) throw new Error(`Typing "${text}" did not reach the editor.`);
+    // not what the check looks for. CodeMirror renders the change on its own frame: the field is read until it shows it,
+    // to a deadline, so a slow paint is not read as a keystroke that never arrived.
+    let after = await this.stage<Field>(`(${FIELD})(window.found)`);
+    const reached = (field: Field | undefined) => before?.editable
+      ? Boolean(field?.editable && field.focused && field.text !== before.text)
+      : Boolean(field?.value?.endsWith(text));
+    for (const deadline = Date.now() + 2_000; !reached(after);) {
+      if (Date.now() > deadline) throw new Error(`Typing "${text}" did not reach the editor: ${JSON.stringify({ before, after })}`);
+      await sleep(50);
+      after = await this.stage<Field>(`(${FIELD})(window.found)`);
+    }
   }
 
   /** On a phone, scrolls the content under a target by (deltaX, deltaY): the finger drags the other way. */
@@ -375,13 +414,22 @@ export class Director {
 
   /** The scene's narration, synthesized before recording; absent without --voice. */
   voice: Map<string, Line> | undefined;
+  /** The scene's narration text, by key: without a voice track it gives each caption the reading time a silent beat
+   * needs, so a line a scene expects to be spoken is not cleared on the next frame. */
+  narrationText: Record<string, string> | undefined;
   /** Where each spoken line starts, in recording time. */
   readonly spoken: { file: string; at: number }[] = [];
   #speakingUntil = 0;
 
   /** Starts a line of the scene's narration once the previous one has ended, and returns while it plays. */
   async say(key: string) {
-    if (!this.voice) return;
+    if (!this.voice) {
+      // A silent clip still has to hold its picture: the line's own length paces the caption, at a speaking rate.
+      const said = this.narrationText?.[key] ?? "";
+      const words = said.trim() ? said.trim().split(/\s+/u).length : 8;
+      await sleep(Math.min(6_000, Math.max(1_500, Math.round((words / 2.8) * 1_000))));
+      return;
+    }
     const line = this.voice.get(key);
     if (!line) throw new Error(`The scene has no narration line "${key}".`);
     await this.quiet();
@@ -465,6 +513,10 @@ async function startChrome(profile: string, phone: boolean) {
   const resolved = await resolveBrowserExecutable("");
   if (!resolved.executable) throw new Error(resolved.error);
   const args = [...browserLaunchArguments({ profileDir: profile, headless: true, width: STAGE.width, height: STAGE.height }).filter((arg) => arg !== "about:blank"),
+    // Chromium's own fake microphone and camera. Typing and clicking are real; only the capture device is not, so the
+    // dictation clip records silence and still runs HUI's recorder, upload and provider route for real.
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
     ...(phone ? [] : [DESKTOP_POINTER])];
   const child = spawn(resolved.executable.path, args, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   const cdp = new CdpConnection(child.stdio[3] as Writable, child.stdio[4] as Readable);
@@ -594,6 +646,7 @@ async function record(scene: Scene, chapter: number, out: string, voice?: Map<st
     // Before recording starts: the clip opens on the loaded app.
     await scene.setup?.(context);
     director.voice = voice;
+    director.narrationText = scene.narration;
     spoken = director.spoken;
 
     const framesDir = join(work, "frames");
