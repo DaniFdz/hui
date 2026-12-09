@@ -2141,21 +2141,38 @@ test("subagent and watcher cards blur nothing behind them, so a long chat keeps 
 
 test("the attachment rail is as wide as the composer, so overflowing chips are clipped at the card's own edge", () => {
   const styles = readStyles("../styles/openclaw-chat.css").replace(/\/\*[\s\S]*?\*\//gu, "");
-  const railRules = styles.match(/(?<=^|[{}])[^{}]*\.chat-attachments-preview[^{}]*\{[^}]*\}/gu) ?? [];
-  // The cascade holds the rail's own rule, its phone block and the list reset in `openclaw-chat.css`, so a guard that
-  // read only the first would stay green while a later rule widened the rail again.
+  const rulesFor = (selector: string) => styles.match(new RegExp(`(?<=^|[{}])[^{}]*${selector}[^{}]*\\{[^}]*\\}`, "gu")) ?? [];
+  // Every declaration of one property, in source order, so the last one is the value the cascade ends on.
+  const declared = (rules: readonly string[], property: string) => rules.flatMap((rule) =>
+    [...rule.matchAll(new RegExp(`(?<![-\\w])${property}\\s*:\\s*([^;]+)`, "gu"))].map((match) => match[1]!.trim()));
+  const named = (rules: readonly string[], selector: string) => rules.filter((rule) => rule.slice(0, rule.indexOf("{")).trim() === selector);
+  const railRules = rulesFor("\\.chat-attachments-preview");
+  // The cascade holds the pinned sheet's rail rule and its phone block, then HUI's adaptation in `openclaw-chat.css`, so a
+  // guard that read only the first would stay green while a later rule widened the rail again.
   assert.ok(railRules.length > 1, `every rule for the rail, not only the first: found ${railRules.length}`);
-  // The rail is a scrollport, so a box wider than the composer paints its overflow chips over the card's border.
-  for (const rule of railRules) {
-    assert.doesNotMatch(rule, /(?:max-)?width:\s*calc\(\s*100%\s*\+/u, rule.trim());
-    assert.doesNotMatch(rule, /margin-inline-end/u, rule.trim());
-  }
-  const rail = railRules.find((rule) => rule.slice(0, rule.indexOf("{")).trim() === ".chat-attachments-preview");
-  assert.ok(rail, "the rail has its own rule");
-  assert.match(rail, /^\s*width:\s*100%;/mu);
-  assert.match(rail, /overflow-x:\s*auto/u, "the box that clips its overflow is the one that scrolls it");
+  // The rail is a scrollport, so the width the cascade ends on is where its overflowing chips are clipped: a box wider
+  // than the composer paints them over the card's border.
+  assert.equal(declared(railRules, "width").at(-1), "100%", "the rail ends up exactly as wide as the composer");
+  assert.equal(declared(railRules, "margin-inline-end").at(-1), "0", "and no negative inline margin pulls its edge back out");
+  assert.ok(declared(railRules, "width").includes("calc(100% + var(--chat-attachment-hit-slop))"),
+    "the pinned sheet keeps widening the rail, so HUI's own rule is what contains it and the snapshot stays verbatim");
+  assert.ok(declared(railRules, "overflow-x").includes("auto"), "the box that clips its overflow is the one that scrolls it");
   // The trailing padding is what keeps the 44x44 remove target's 18px overhang inside the rail's own border.
-  assert.match(rail, /padding-inline:[^;]*var\(--chat-composer-editor-inset-inline\)\s*\+\s*var\(--chat-attachment-hit-slop\)/u);
+  assert.ok(railRules.some((rule) => /padding-inline:[^;]*var\(--chat-composer-editor-inset-inline\)\s*\+\s*var\(--chat-attachment-hit-slop\)/u.test(rule)),
+    "the sheet's trailing padding keeps the remove target inside the rail's edge");
+  // The sheet pads the composer card's inline end to cancel that overhang: HUI's landscape override drops the padding it
+  // no longer needs, and keeps the room the remove target's upward overhang takes.
+  const card = ".agent-chat__input:has(.chat-attachments-preview)";
+  const cardRules = named(rulesFor("\\.agent-chat__input:has\\(\\.chat-attachments-preview\\)"), card);
+  assert.deepEqual(declared(cardRules, "padding-inline-end"), ["var(--chat-attachment-hit-slop)", "0"],
+    "the sheet still pads the card's inline end, and the override after it drops that padding alone");
+  assert.deepEqual(declared(cardRules, "padding-block-start"), ["var(--chat-attachment-hit-slop)"],
+    "the block-start padding the rail's upward overhang needs is untouched");
+  const dropped = /\.agent-chat__input:has\(\.chat-attachments-preview\)\s*\{[^}]*padding-inline-end:\s*0;[^}]*\}/u.exec(styles);
+  assert.ok(dropped, "the landscape override drops the card's inline-end padding");
+  const media = styles.lastIndexOf("@media", dropped.index);
+  assert.equal(styles.slice(media, styles.indexOf("{", media)).trim(),
+    "@media (max-width: 932px) and (max-height: 500px) and (orientation: landscape)", "and it lives in the query the sheet's padding lives in");
 });
 
 test("the goal sits in the Run status popover with its status, objective and controls", async () => {

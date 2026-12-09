@@ -284,7 +284,16 @@
 .chat-send-mode-menu button { width: 100%; min-height: var(--menu-item-height); padding: 6px 9px; border: 0; border-radius: var(--menu-item-radius); background: transparent; color: inherit; font: inherit; text-align: left; }
 .chat-send-mode-menu button:hover, .chat-send-mode-menu button:focus-visible { outline: 0; background: var(--menu-selected); }
 .chat-controls__inline-select-trigger select { min-width: 0; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }
-.chat-attachments-preview { list-style: none; }
+/* Keep the attachment rail inside the composer card, below the pinned sheet rather than in it: that sheet widens the rail
+   by the remove target's hit slop and pulls it back with a negative inline margin, so the rail's own clip edge sits
+   outside the card and overflowing chips paint over its rounded border. HUI's rail is exactly the card's content width
+   and clips at that inner edge; the sheet's trailing padding already keeps the 44x44 remove target inside it. */
+.chat-attachments-preview { list-style: none; width: 100%; margin-inline-end: 0; }
+/* The sheet pads the same card's inline end to cancel the overhang this rail no longer has, and that padding would
+   otherwise inset the rail and the footer from the card's inner edge on a phone held sideways. */
+@media (max-width: 932px) and (max-height: 500px) and (orientation: landscape) {
+  .agent-chat__input:has(.chat-attachments-preview) { padding-inline-end: 0; }
+}
 .chat-tool-msg-summary__icon svg { width: 16px; height: 16px; }
 .chat-controls__model-option[hidden] { display: none; }
 /* The model picker's own two-step popover (views/home.ts): the providers, then one provider's models, with the reasoning

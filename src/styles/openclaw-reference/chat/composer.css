@@ -1428,14 +1428,13 @@
   gap: calc(var(--chat-composer-editor-inset-block) * 3);
   flex-wrap: nowrap;
   flex-shrink: 0;
-  /* The rail is a scrollport, so it must clip the chips that overflow it at the
-     composer's own inner edge: its border box is exactly the width of the box it
-     sits in, and no chip can paint over the card's rounded border. The trailing
-     padding is what keeps the remove target's 18px overhang inside that border on
-     the last chip, and the leading and trailing masks further down are what hide
-     the cut and say more chips sit past either edge. */
-  width: 100%;
+  /* Extend only the scrollport's transparent bounds for the original remove
+     target and focus ring. The extra padding cancels the overlap, so the chips
+     keep the editor's visible inset without clipping the controls. */
+  width: calc(100% + var(--chat-attachment-hit-slop));
+  max-width: calc(100% + var(--chat-attachment-hit-slop));
   margin-block-start: calc(-1 * var(--chat-attachment-hit-slop));
+  margin-inline-end: calc(-1 * var(--chat-attachment-hit-slop));
   padding-block: calc(var(--chat-composer-editor-inset-block) * 2 + var(--chat-attachment-hit-slop))
     var(--chat-composer-editor-inset-block);
   padding-inline: var(--chat-composer-editor-inset-inline)

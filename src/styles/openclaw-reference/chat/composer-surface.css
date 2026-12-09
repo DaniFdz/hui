@@ -1075,11 +1075,9 @@
   }
 
   .agent-chat__input:has(.chat-attachments-preview) {
-    /* The rail's negative block margin lifts it over this scrollport's top edge, so
-       the remove target's upward overhang needs that room back here. Nothing pads
-       the inline end: the rail is already exactly as wide as the card's content box,
-       and its own trailing padding keeps the overhang inside the card's border. */
+    /* The rail's overhang must also clear this outer scrollport. */
     padding-block-start: var(--chat-attachment-hit-slop);
+    padding-inline-end: var(--chat-attachment-hit-slop);
   }
 
   .agent-chat__input:has(.agent-chat__attach-menu[open]) {
