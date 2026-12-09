@@ -335,6 +335,8 @@ export class LiveSessions {
   #suggestionSnapshot: (sessionId: string) => readonly TaskSuggestion[] = () => [];
   #watcherSnapshot: (sessionId: string) => readonly Watcher[] = () => [];
   #huiQuestions: (sessionId: string) => readonly HuiQuestion[] = () => [];
+  /** Told when a session's pending question cards may have changed, so a durable ask can follow each card. */
+  #questionWatchers = new Set<(id: string, questions: readonly (RuntimeQuestion | HuiQuestion)[]) => void>();
   /** Claims one automatic turn for a session's active goal, or answers nothing when there is none to pursue. */
   #goalContinuation: (sessionId: string) => Promise<string | undefined> = async () => undefined;
   /** Hands a settled conversation to the progress refresher; it never delays the settle. */
@@ -468,6 +470,27 @@ export class LiveSessions {
     this.#huiQuestions = provider;
   }
 
+  /** Watches every session's pending question cards: raised, answered in the chat or dropped with its turn. The
+   * gateway's shared status store keeps one durable ask in step with each card, so the dashboard and the chat never
+   * disagree about what is still waiting. Returns the unsubscribe. */
+  watchQuestionCards(listener: (id: string, questions: readonly (RuntimeQuestion | HuiQuestion)[]) => void): () => void {
+    this.#questionWatchers.add(listener);
+    return () => { this.#questionWatchers.delete(listener); };
+  }
+
+  /** The cards a session shows changed. A listener's failure is the listener's: it never disturbs the session. */
+  #publishQuestions(live: Live): void {
+    if (this.#questionWatchers.size === 0) return;
+    const questions = [...live.questions.values(), ...this.#huiQuestions(live.record.id)];
+    for (const listener of this.#questionWatchers) {
+      try {
+        listener(live.record.id, questions);
+      } catch {
+        // The session is the source of truth; a watcher that cannot keep up is reported by its own caller.
+      }
+    }
+  }
+
   /** Every stop (the Stop button, rewind, automations, subagents) passes here. */
   setAbortListener(listener: (sessionId: string) => void): void {
     this.#aborted = listener;
@@ -506,6 +529,8 @@ export class LiveSessions {
     // A HUI question starts or ends a wait, which the session list shows.
     this.#setStatus(live, this.#reported(live));
     this.#broadcastState(live);
+    // ...and it is a card the shared status board keeps, so its watcher hears the change too.
+    this.#publishQuestions(live);
   }
 
   revision(id: string): number | undefined {
@@ -982,6 +1007,7 @@ export class LiveSessions {
       live.queue = live.runtime.pendingQueue?.() ?? { steering: [], followUp: [] };
       live.followUps = [];
       live.questions = new Map((live.runtime.pendingQuestions?.() ?? []).map((question) => [question.id, question]));
+      this.#publishQuestions(live);
       live.lastPrompt = undefined;
       live.turnProducedOutput = false;
       live.fallbackAttempted = false;
@@ -1385,6 +1411,7 @@ export class LiveSessions {
     }
     this.#setStatus(live, this.#reported(live));
     this.#broadcastState(live);
+    this.#publishQuestions(live);
   }
 
   async cancelQuestion(id: string, questionId: string): Promise<void> {
@@ -1402,6 +1429,7 @@ export class LiveSessions {
     }
     this.#setStatus(live, this.#reported(live));
     this.#broadcastState(live);
+    this.#publishQuestions(live);
   }
 
   /** Why a session without a runtime cannot take a request yet. */
@@ -1579,6 +1607,7 @@ export class LiveSessions {
       live.autonomous = runtime.setAutonomous && !live.record.bot && !live.record.subagent ? runtime.currentAutonomous?.() === true : undefined;
       live.queue = runtime.pendingQueue?.() ?? { steering: [], followUp: [] };
       live.questions = new Map((runtime.pendingQuestions?.() ?? []).map((question) => [question.id, question]));
+      this.#publishQuestions(live);
       live.unsubscribe = runtime.subscribe((event) => this.#onEvent(live, runtime!, event));
       live.unsubscribeExit = runtime.onExit?.((unreachable) => this.#onExit(live, runtime!, unreachable));
       if (runtime.sessionFile) {
@@ -1730,6 +1759,7 @@ export class LiveSessions {
       // PI drops UI requests when their turn ends (Stop aborts a waiting tool).
       // One it no longer holds must not leave the session waiting forever.
       live.questions = new Map((runtime.pendingQuestions?.() ?? []).map((question) => [question.id, question]));
+      this.#publishQuestions(live);
       // PI owns durability. Once it settles, replace the replay projection
       // rather than trying to reconcile streamed fragments with JSONL history.
       // If that authoritative refresh failed, retain the complete projected
@@ -1817,6 +1847,7 @@ export class LiveSessions {
     } else if (event.type === "question") {
       live.questions.set(event.question.id, event.question);
       this.#setStatus(live, this.#reported(live));
+      this.#publishQuestions(live);
     } else if (event.type === "notice") {
       recordDiagnosticEvent({ area: "runtime", level: event.level, action: "notice", summary: `Runtime reported a ${event.level} notice`, detail: event.message, sessionId: live.record.id });
     } else if (event.type === "error") {

@@ -100,6 +100,9 @@ import { TaskSuggestionInputError, TaskSuggestionStore } from "./agent-tools/tas
 import { WatcherInputError, WatcherService } from "./agent-tools/watchers.ts";
 import { SecretFiles, SecretRequests } from "./agent-tools/secret-requests.ts";
 import { Questionnaires } from "./agent-tools/questionnaires.ts";
+import { CoordinationStore } from "./coordination/store.ts";
+import { liveAsk } from "./coordination/projection.ts";
+import { createCoordinationRoutes } from "./routes/coordination.ts";
 import { summarizeWorkerStats } from "./agent-tools/worker-stats.ts";
 import { isChiefTitle, chiefGroupLabel } from "./bots/chief-title.ts";
 import { BacklogJiraFeed, BacklogStore, createBacklogLifecycle } from "./backlog.ts";
@@ -711,6 +714,43 @@ export const secretRequests = new SecretRequests({ onChange: (id) => liveSession
 export const secretFiles = new SecretFiles();
 export const questionnaires = new Questionnaires({ onChange: (id) => liveSessions.notifySnapshot(id) });
 liveSessions.setHuiQuestionProvider((id) => [...secretRequests.questions(id), ...questionnaires.questions(id)]);
+
+/* ── shared status ── the board every group's sessions appear on, and the durable asks it answers. The store is the
+ * gateway's own file (`coordination/`), so an ask outlives a browser tab, a session's process and a restart. */
+export const coordinationStore = new CoordinationStore();
+export const coordinationRoutes = createCoordinationRoutes({
+  store: coordinationStore,
+  readSessions: readRegistry,
+  questions: (id) => liveSessions.questions(id),
+  // A live card settles in-process: HUI's own `secret_request` and `ask_user_question` cards in their own store, and a
+  // runtime's question through its runtime. Any other ask reaches its session as a prompt below.
+  answerQuestion: async (sessionId, questionId, body) => {
+    if (secretRequests.answer(sessionId, questionId, body)) return;
+    if (questionnaires.answer(sessionId, questionId, body)) return;
+    await liveSessions.respondQuestion(sessionId, questionId, typeof body["confirmed"] === "boolean"
+      ? { confirmed: body["confirmed"] }
+      : { value: typeof body["value"] === "string" ? body["value"] : "" });
+  },
+  prompt: (sessionId, prompt) => liveSessions.prompt(sessionId, prompt),
+});
+/** The question cards each session was showing last: a card that is gone was answered there or dropped with its turn,
+ * and either way the ask it mirrored is settled instead of sitting on the board for good. */
+const raisedQuestionCards = new Map<string, Set<string>>();
+liveSessions.watchQuestionCards((sessionId, questions) => {
+  const current = new Set(questions.map(({ id }) => id));
+  const before = raisedQuestionCards.get(sessionId) ?? new Set<string>();
+  raisedQuestionCards.set(sessionId, current);
+  void (async () => {
+    const record = (await readRegistry()).find(({ id }) => id === sessionId);
+    if (!record) return;
+    for (const question of questions) await coordinationStore.raiseAsk(liveAsk(record, question));
+    for (const id of before) if (!current.has(id)) await coordinationStore.markDelivered(id).catch(() => undefined);
+  })().catch((error: unknown) => recordDiagnosticEvent({
+    area: "session", level: "warning", action: "coordination_ask_failed",
+    summary: "HUI could not keep a question card in step with the status board",
+    detail: error instanceof Error ? error.message : String(error), sessionId,
+  }));
+});
 
 async function notificationChat(sessionId: string): Promise<NotificationTarget | undefined> {
   const record = (await readRegistry()).find(({ id }) => id === sessionId);

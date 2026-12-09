@@ -1,0 +1,183 @@
+/** The status board's routes: what they publish, and the dual-mode answer that is committed before it is delivered — in
+ * process to a session that still holds the question, as one prompt to a session that does not. */
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, test } from "vitest";
+import { AskAnswerResponse, AskListResponse, CoordinationError, CoordinationSnapshot, type DurableAsk } from "../api/coordination.ts";
+import type { RouteRequest } from "../http/route.ts";
+import { expectSchema } from "../test-support/api-schema.ts";
+import type { CoordinationSessionFacts, PendingQuestion } from "../coordination/projection.ts";
+import { CoordinationStore } from "../coordination/store.ts";
+import { createCoordinationRoutes } from "./coordination.ts";
+
+const root = await mkdtemp(join(tmpdir(), "hui-coordination-routes-"));
+afterAll(() => rm(root, { recursive: true, force: true }));
+
+let counter = 0;
+const newStore = () => new CoordinationStore({ file: join(root, `coordination-${counter += 1}.json`), now: () => new Date("2026-05-01T09:00:00.000Z") });
+
+function request(method: string, path: string, body?: unknown): RouteRequest {
+  return {
+    method, path, query: new URLSearchParams(), headers: {},
+    json: async () => body, bytes: async () => Buffer.alloc(0), stream: async function* () {}, signal: new AbortController().signal,
+  };
+}
+
+type Answered = { sessionId: string; questionId: string; body: Record<string, unknown> };
+
+function harness(options: {
+  sessions?: CoordinationSessionFacts[];
+  questions?: Record<string, PendingQuestion[]>;
+  prompt?: (sessionId: string, prompt: string) => Promise<unknown>;
+} = {}) {
+  const store = newStore();
+  const answered: Answered[] = [];
+  const prompted: Array<{ sessionId: string; prompt: string }> = [];
+  const sessions = options.sessions ?? [{ id: "s1", title: "Shared status", group: "hui", autonomous: true, updatedAt: "2026-05-01T08:00:00.000Z" }];
+  const { handle } = createCoordinationRoutes({
+    store,
+    readSessions: async () => sessions,
+    questions: (sessionId) => options.questions?.[sessionId] ?? [],
+    answerQuestion: async (sessionId, questionId, body) => { answered.push({ sessionId, questionId, body }); },
+    prompt: async (sessionId, prompt) => {
+      prompted.push({ sessionId, prompt });
+      if (options.prompt) await options.prompt(sessionId, prompt);
+      return { ok: true };
+    },
+  });
+  return { handle, store, answered, prompted, sessions };
+}
+
+const ask = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
+  id, sessionId: "s1", sessionTitle: "Shared status", group: "hui", kind: "plan", title: "Approve the plan",
+  question: "Approve the plan?", options: [{ id: "approve", label: "Approve", recommended: true }, { id: "reject", label: "Send it back" }],
+  freeText: true, evidence: [{ label: "3 tests pass" }], state: "open", createdAt: "2026-05-01T08:00:00.000Z",
+  planMarkdown: "# Plan", planDigest: "digest-1", ...extra,
+});
+
+test("the board publishes its groups, its asks and its counts", async () => {
+  const { handle, store } = harness();
+  await store.raiseAsk(ask("a1"));
+  const snapshot = await handle(request("GET", "/__hui/coordination"));
+  assert.equal(snapshot?.status, 200);
+  expectSchema(CoordinationSnapshot, snapshot?.body);
+  const board = snapshot!.body as { groups: Array<{ group: string; sessions: Array<{ state: string }> }>; asks: Array<{ id: string }>; counts: { needsYou: number } };
+  assert.deepEqual(board.groups.map((group) => group.group), ["hui"]);
+  assert.equal(board.groups[0]!.sessions[0]!.state, "blocked", "an open ask blocks its session on the board");
+  assert.deepEqual(board.asks.map((one) => one.id), ["a1"]);
+  assert.equal(board.counts.needsYou, 1);
+
+  const listed = await handle(request("GET", "/__hui/asks"));
+  assert.equal(listed?.status, 200);
+  expectSchema(AskListResponse, listed?.body);
+  assert.deepEqual((listed!.body as { asks: Array<{ id: string }> }).asks.map((one) => one.id), ["a1"]);
+
+  assert.equal((await handle(request("POST", "/__hui/coordination")))?.status, 405);
+  assert.equal((await handle(request("DELETE", "/__hui/asks")))?.status, 405);
+  assert.equal(await handle(request("GET", "/__hui/something-else")), undefined);
+});
+
+test("answering a live question settles it in-process and marks the ask delivered", async () => {
+  const { handle, store, answered, prompted } = harness({
+    questions: { s1: [{ id: "q1", method: "questionnaire", title: "Which database?", questions: [{ header: "Database", question: "Which one?", options: [{ label: "Postgres" }, { label: "SQLite" }] }] }] },
+  });
+  await store.raiseAsk(ask("q1", { kind: "question", questionId: "q1" }));
+  const response = await handle(request("POST", "/__hui/asks/q1/answer", { answers: [{ selected: ["Postgres"] }], requestId: "r1" }));
+  assert.equal(response?.status, 200);
+  expectSchema(AskAnswerResponse, response?.body);
+  assert.deepEqual(answered, [{ sessionId: "s1", questionId: "q1", body: { answers: [{ selected: ["Postgres"] }] } }]);
+  assert.deepEqual(prompted, [], "a live question is never also sent as a prompt");
+  const settled = (response!.body as { ask: DurableAsk }).ask;
+  assert.equal(settled.state, "delivered");
+  assert.equal(settled.deliveredAt, "2026-05-01T09:00:00.000Z");
+
+  // A resend of the same request is answered with the first outcome and delivers nothing again.
+  const resent = await handle(request("POST", "/__hui/asks/q1/answer", { answers: [{ selected: ["Postgres"] }], requestId: "r1" }));
+  assert.deepEqual((resent!.body as { ask: DurableAsk }).ask.state, "delivered");
+  assert.equal(answered.length, 1);
+});
+
+test("a question the session no longer holds is delivered as one prompt naming the ask", async () => {
+  const { handle, store, answered, prompted } = harness();
+  await store.raiseAsk(ask("a1"));
+  const response = await handle(request("POST", "/__hui/asks/a1/answer", { optionId: "approve", text: "Go ahead", requestId: "r1" }));
+  assert.equal(response?.status, 200);
+  assert.deepEqual(answered, []);
+  assert.deepEqual(prompted, [{ sessionId: "s1", prompt: "[hui: answer a1] Approve the plan\n\nApprove\n\nGo ahead" }]);
+  const settled = (response!.body as { ask: DurableAsk }).ask;
+  assert.equal(settled.state, "delivered");
+  assert.equal(settled.answerOptionId, "approve");
+  assert.equal(settled.answerText, "Approve\n\nGo ahead");
+});
+
+test("an answer that could not be delivered stays on the board with the reason, and can be corrected", async () => {
+  const { handle, store, prompted } = harness({ prompt: async () => { throw new Error("That session is still starting."); } });
+  await store.raiseAsk(ask("a1"));
+  const response = await handle(request("POST", "/__hui/asks/a1/answer", { optionId: "approve", requestId: "r1" }));
+  assert.equal(response?.status, 200);
+  const failed = (response!.body as { ask: DurableAsk }).ask;
+  assert.equal(failed.state, "answered", "the decision is kept, the card stays open");
+  assert.equal(failed.deliveryError, "That session is still starting.");
+  assert.equal(prompted.length, 1);
+
+  // The card is still the operator's: answering it again with another choice replaces the one that never landed.
+  const correcting = harness({ prompt: async () => undefined });
+  await correcting.store.raiseAsk(ask("a2"));
+  await correcting.store.recordAnswer("a2", { optionId: "approve", requestId: "r1" });
+  await correcting.store.markDeliveryError("a2", "That session is still starting.");
+  const corrected = await correcting.handle(request("POST", "/__hui/asks/a2/answer", { optionId: "reject", requestId: "r2" }));
+  assert.equal((corrected!.body as { ask: DurableAsk }).ask.state, "delivered");
+  assert.equal((corrected!.body as { ask: DurableAsk }).ask.answerOptionId, "reject");
+});
+
+test("a stale plan, a second different answer and an unknown ask are refused", async () => {
+  const { handle, store, prompted } = harness();
+  await store.raiseAsk(ask("a1"));
+  const stale = await handle(request("POST", "/__hui/asks/a1/answer", { optionId: "approve", requestId: "r1", expectedPlanDigest: "digest-2" }));
+  assert.equal(stale?.status, 409);
+  expectSchema(CoordinationError, stale?.body);
+  assert.match((stale!.body as { error: string }).error, /plan changed/u);
+  assert.deepEqual(prompted, [], "a refused answer delivers nothing");
+
+  assert.equal((await handle(request("POST", "/__hui/asks/a1/answer", { optionId: "approve", requestId: "r2", expectedPlanDigest: "digest-1" })))?.status, 200);
+  const conflicting = await handle(request("POST", "/__hui/asks/a1/answer", { optionId: "reject", requestId: "r3" }));
+  assert.equal(conflicting?.status, 409);
+  assert.match((conflicting!.body as { error: string }).error, /different answer/u);
+
+  assert.equal((await handle(request("POST", "/__hui/asks/missing/answer", { optionId: "approve", requestId: "r4" })))?.status, 404);
+});
+
+test("an answer needs a request id and something to answer with", async () => {
+  const { handle, store } = harness();
+  await store.raiseAsk(ask("a1"));
+  assert.equal((await handle(request("POST", "/__hui/asks/a1/answer", { optionId: "approve" })))?.status, 400);
+  assert.equal((await handle(request("POST", "/__hui/asks/a1/answer", { requestId: "r1" })))?.status, 400);
+  assert.match(((await handle(request("POST", "/__hui/asks/a1/answer", { requestId: "r1" })))!.body as { error: string }).error, /chosen option, typed text/u);
+  const unreadable = await handle({ ...request("POST", "/__hui/asks/a1/answer"), json: async () => { throw new Error("bad json"); } });
+  assert.equal(unreadable?.status, 400);
+  assert.equal((await handle(request("GET", "/__hui/asks/a1/answer")))?.status, 405);
+});
+
+test("dismissing takes a card off the board once", async () => {
+  const { handle, store } = harness();
+  await store.raiseAsk(ask("a1"));
+  const dismissed = await handle(request("POST", "/__hui/asks/a1/dismiss"));
+  assert.equal(dismissed?.status, 200);
+  expectSchema(AskAnswerResponse, dismissed?.body);
+  assert.equal((dismissed!.body as { ask: DurableAsk }).ask.state, "dismissed");
+  assert.equal(((await handle(request("POST", "/__hui/asks/a1/dismiss")))!.body as { ask: DurableAsk }).ask.state, "dismissed");
+  assert.equal((await handle(request("POST", "/__hui/asks/missing/dismiss")))?.status, 404);
+  assert.equal((await handle(request("GET", "/__hui/asks/a1/dismiss")))?.status, 405);
+  assert.equal((await handle(request("POST", "/__hui/asks/a1/explode")))?.status, 405);
+});
+
+test("a session the board does not draw raises no ask of its own", async () => {
+  const { handle } = harness({
+    sessions: [{ id: "s1", title: "Archived work", group: "hui", archived: true, updatedAt: "2026-05-01T08:00:00.000Z" }],
+    questions: { s1: [{ id: "q1", method: "confirm", title: "Go?", message: "Go?" }] },
+  });
+  const listed = await handle(request("GET", "/__hui/asks"));
+  assert.deepEqual((listed!.body as { asks: unknown[] }).asks, []);
+});

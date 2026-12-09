@@ -156,6 +156,7 @@ import "./components/terminal-pane.ts";
 import "./components/browser-pane.ts";
 import { SessionMultiplexer, type PanePresentation } from "./components/session-multiplexer.ts";
 import {
+  dashboardAskFromSearch,
   isRoutablePage,
   navigationPath,
   resolveNavigation,
@@ -996,12 +997,17 @@ export class HuiApp extends HuiElement {
    * New Session route, so a second sync cannot seed the composer again. */
   private shareSeed: string | undefined;
   private shareSeedRead = false;
+  /** The ask `/dashboard?ask=<id>` names, read from the address the same way and handed to the Dashboard when it opens. */
+  private dashboardAsk: string | undefined;
 
   private syncFromLocation() {
     const resolved = resolveNavigation(window.location.pathname);
     if (!this.embeddedPane && !this.shareSeedRead && resolved.target.kind === "page" && resolved.target.page.id === "new-session") {
       this.shareSeedRead = true;
       this.shareSeed = shareSeedFromSearch(window.location.search);
+    }
+    if (!this.embeddedPane && resolved.target.kind === "page" && resolved.target.page.id === "dashboard") {
+      this.dashboardAsk = dashboardAskFromSearch(window.location.search);
     }
     if (resolved.target.kind === "session") {
       let saved = parseSessionLayout(window.history.state?.huiSessionLayout);
@@ -1147,7 +1153,14 @@ export class HuiApp extends HuiElement {
       this.view = "surface";
       if (isPiSurface(target.page)) this.control.loadControlSurfaceData();
       if (isObservabilitySurface(target.page) || isOwnedSurface(target.page)) this.loadOperationalData();
-      if (target.page.id === "dashboard") this.dashboard.start();
+      if (target.page.id === "dashboard") {
+        this.dashboard.start();
+        // A link names one decision: the page shows its work, opens that card's context and marks it. Any other visit
+        // opens the page with nothing marked.
+        const focus = this.dashboardAsk;
+        this.dashboardAsk = undefined;
+        this.dashboard.focusAsk(focus ?? null);
+      }
       if (target.page.id === "cron" || target.page.id === "tasks") {
         this.automation.load();
         this.automation.startPolling();
@@ -1574,6 +1587,14 @@ export class HuiApp extends HuiElement {
     // Choosing a conversation shows its chat; its Work pane stays one selector choice away on narrow screens.
     this.work.hideNarrow();
     this.navigate({ kind: "session", id: session.id });
+  };
+
+  /** Opens a session a page's own link named: the collaborative way when the registry holds it, and the route itself
+   * when it does not, so a link never depends on a registry frame that has not arrived. */
+  private openSessionById = (id: string) => {
+    const session = this.sessions.groups.flatMap((group) => group.sessions).find((entry) => entry.id === id);
+    if (session) this.selectSession(session);
+    else this.navigate({ kind: "session", id });
   };
 
   private openSplitSession = (session: SessionView) => {
@@ -3707,6 +3728,10 @@ export class HuiApp extends HuiElement {
         groups: this.listedGroups,
         sessionsLoading: this.sessions.loading,
         sessionsError: this.sessions.error,
+        board: this.dashboard.board,
+        boardError: this.dashboard.boardError,
+        tab: this.dashboard.tab,
+        focusedAskId: this.dashboard.focusedAskId,
         metrics: this.dashboard.metrics,
         metricsError: this.dashboard.error,
         workers: this.dashboard.workers,
@@ -3724,18 +3749,28 @@ export class HuiApp extends HuiElement {
           onToggleMachine: this.dashboard.toggleMachine,
         },
         expandedLists: this.dashboard.expandedLists,
+        expandedAskIds: this.dashboard.expandedAskIds,
+        selectedOptionByAsk: this.dashboard.selectedOptionByAsk,
+        customTextByAsk: this.dashboard.customTextByAsk,
         filters: this.dashboard.filters,
         busy: this.dashboard.busy,
+        busyAskIds: this.dashboard.busyAskIds,
         actionError: this.dashboard.actionError,
         now: Date.now(),
+        onTab: this.dashboard.setTab,
         onRetry: this.dashboard.refresh,
         onToggleList: this.dashboard.toggleList,
+        onToggleAskContext: this.dashboard.toggleAskContext,
+        onSelectAskOption: this.dashboard.selectAskOption,
+        onAskText: this.dashboard.setAskText,
+        onAnswerAsk: this.dashboard.answerDurableAsk,
+        onDismissAsk: this.dashboard.dismissDurableAsk,
         onFilters: this.dashboard.setFilters,
         onClearFilters: this.dashboard.clearFilters,
         onDismissActionError: this.dashboard.dismissActionError,
         onAnswer: this.dashboard.answer,
         onResume: this.dashboard.resume,
-        onOpenSession: this.selectSession,
+        onOpenSession: this.openSessionById,
       }),
       onOpenSettings: () => this.navigate({ kind: "settings", page: "integrations" }),
       onOpenSession: (id) => this.navigate({ kind: "session", id }),
@@ -3806,6 +3841,7 @@ export class HuiApp extends HuiElement {
       splitSessionId: "",
       openSessionIds: new Set(this.work.layout && sessionPanes(this.work.layout).length > 1 ? sessionPanes(this.work.layout).map(({ sessionId }) => sessionId) : []),
       groups: this.listedGroups,
+      dashboardNeedsCount: this.dashboard.needsYouCount,
       bots: this.shellBotsProps(),
       draftSessionIds: this.composer.draftSessionIds,
       collapsed: this.sessions.collapsed,

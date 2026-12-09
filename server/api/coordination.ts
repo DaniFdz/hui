@@ -1,0 +1,174 @@
+/** Published payloads of the shared status dashboard: one row per session a group works on, the durable asks a chief
+ * or a session raises for the operator, and the answers the dashboard sends back. The store that keeps them is
+ * `server/coordination/`; the routes are `server/routes/coordination.ts`. */
+import { Type, type Static } from "typebox";
+
+export const AskKind = Type.Union([
+  Type.Literal("question"), Type.Literal("plan"), Type.Literal("secret"), Type.Literal("decision"),
+  Type.Literal("stalled"), Type.Literal("failed"), Type.Literal("conflict"), Type.Literal("report"),
+], { $id: "AskKind" });
+export type AskKind = Static<typeof AskKind>;
+
+export const AskState = Type.Union([
+  Type.Literal("open"), Type.Literal("answered"), Type.Literal("delivered"), Type.Literal("dismissed"),
+  Type.Literal("expired"),
+], { $id: "AskState" });
+export type AskState = Static<typeof AskState>;
+
+/** One choice a card draws; `recommended` sorts it first, so the suggested answer is where the eye lands. */
+export const AskOption = Type.Object({
+  id: Type.String(), label: Type.String(), description: Type.Optional(Type.String()),
+  consequence: Type.Optional(Type.String()), recommended: Type.Optional(Type.Boolean()),
+}, { $id: "AskOption" });
+export type AskOption = Static<typeof AskOption>;
+
+/** One fact behind an ask: a test that passed, a file that conflicts, a pull request that is waiting. */
+export const AskEvidence = Type.Object({
+  label: Type.String(), detail: Type.Optional(Type.String()), href: Type.Optional(Type.String()),
+}, { $id: "AskEvidence" });
+export type AskEvidence = Static<typeof AskEvidence>;
+
+/**
+ * One thing the operator must decide, kept by the gateway rather than by a browser or a session's process: a question
+ * a chat asked, a plan waiting for approval, a stall, a failure. `id` is also the pending question's id when the ask
+ * came from a live question, so answering it in the chat and answering it on the dashboard settle one card.
+ */
+export const DurableAsk = Type.Object({
+  id: Type.String(),
+  sessionId: Type.String(),
+  sessionTitle: Type.String(),
+  group: Type.String(),
+  kind: AskKind,
+  title: Type.String(),
+  question: Type.String(),
+  /** Why the session cannot go on without the answer. */
+  why: Type.Optional(Type.String()),
+  /** What the session is waiting on, in the card's own words. */
+  blocks: Type.Optional(Type.String()),
+  /** The request that started the work this ask is about ("You asked"). */
+  originRequest: Type.Optional(Type.String()),
+  planMarkdown: Type.Optional(Type.String()),
+  /** The plan's digest when the ask was raised: an answer that names another one is stale. */
+  planDigest: Type.Optional(Type.String()),
+  /** The live pending question this ask mirrors, when there is one. */
+  questionId: Type.Optional(Type.String()),
+  /** Which phase the card belongs to, when the ask is a plan's approval. */
+  stage: Type.Optional(Type.String()),
+  prLabel: Type.Optional(Type.String()),
+  prUrl: Type.Optional(Type.String()),
+  options: Type.Array(AskOption),
+  /** The card also takes an answer typed by the operator. */
+  freeText: Type.Boolean(),
+  evidence: Type.Array(AskEvidence),
+  state: AskState,
+  createdAt: Type.String(),
+  answeredAt: Type.Optional(Type.String()),
+  deliveredAt: Type.Optional(Type.String()),
+  answeredBy: Type.Optional(Type.String()),
+  /** The client request that recorded the answer: a resend of it is answered with the first outcome. */
+  requestId: Type.Optional(Type.String()),
+  answerText: Type.Optional(Type.String()),
+  answerOptionId: Type.Optional(Type.String()),
+  /** Why the answer was committed but not delivered to the session: the card stays open until it lands. */
+  deliveryError: Type.Optional(Type.String()),
+  /** What a repeated raise of the same question would carry: two asks with one fingerprint are one ask. */
+  fingerprint: Type.Optional(Type.String()),
+}, { $id: "DurableAsk" });
+export type DurableAsk = Static<typeof DurableAsk>;
+
+export const CoordinationSessionState = Type.Union([
+  Type.Literal("planning"), Type.Literal("executing"), Type.Literal("blocked"), Type.Literal("ready"),
+  Type.Literal("merged"),
+], { $id: "CoordinationSessionState" });
+export type CoordinationSessionState = Static<typeof CoordinationSessionState>;
+
+/** One session as the status board shows it: what it is doing, what it waits on, and what a chief knows about it. */
+export const CoordinationSessionRow = Type.Object({
+  sessionId: Type.String(),
+  title: Type.String(),
+  group: Type.String(),
+  state: CoordinationSessionState,
+  planSummary: Type.Optional(Type.String()),
+  planDigest: Type.Optional(Type.String()),
+  branch: Type.Optional(Type.String()),
+  prLabel: Type.Optional(Type.String()),
+  prUrl: Type.Optional(Type.String()),
+  /** Sessions whose work this one builds on. */
+  dependsOn: Type.Array(Type.String()),
+  /** The files a chief reserved for it, so two sessions never edit one file. */
+  files: Type.Array(Type.String()),
+  /** The contract revision the plan was written against, and the one applied. */
+  contractRev: Type.Number(),
+  appliedRev: Type.Number(),
+  supervisorAttempts: Type.Number(),
+  supervisorBudget: Type.Number(),
+  autoAnsweredCount: Type.Number(),
+  lastSupervisorNote: Type.Optional(Type.String()),
+  updatedAt: Type.String(),
+}, { $id: "CoordinationSessionRow" });
+export type CoordinationSessionRow = Static<typeof CoordinationSessionRow>;
+
+/** One change to what the group must deliver, in the order the operator or the chief stated it. */
+export const RequirementRevision = Type.Object({
+  seq: Type.Number(),
+  statement: Type.String(),
+  by: Type.Union([Type.Literal("operator"), Type.Literal("chief")]),
+  at: Type.String(),
+  affectedSessionIds: Type.Array(Type.String()),
+}, { $id: "RequirementRevision" });
+export type RequirementRevision = Static<typeof RequirementRevision>;
+
+export const GroupCoordinationSummary = Type.Object({
+  group: Type.String(),
+  /** The group's requirement revision: what its sessions' plans were written against. */
+  revision: Type.Number(),
+  sessions: Type.Array(CoordinationSessionRow),
+  revisions: Type.Array(RequirementRevision),
+  openAsks: Type.Number(),
+}, { $id: "GroupCoordinationSummary" });
+export type GroupCoordinationSummary = Static<typeof GroupCoordinationSummary>;
+
+/** The five numbers the dashboard's header shows. */
+export const CoordinationCounts = Type.Object({
+  needsYou: Type.Number(), openPlans: Type.Number(), openQuestions: Type.Number(), inFlight: Type.Number(),
+  ready: Type.Number(),
+}, { $id: "CoordinationCounts" });
+export type CoordinationCounts = Static<typeof CoordinationCounts>;
+
+export const CoordinationSnapshot = Type.Object({
+  revision: Type.Number(),
+  groups: Type.Array(GroupCoordinationSummary),
+  asks: Type.Array(DurableAsk),
+  counts: CoordinationCounts,
+}, { $id: "CoordinationSnapshot" });
+export type CoordinationSnapshot = Static<typeof CoordinationSnapshot>;
+
+export const AskListResponse = Type.Object({
+  revision: Type.Number(), asks: Type.Array(DurableAsk), counts: CoordinationCounts,
+}, { $id: "AskListResponse" });
+export type AskListResponse = Static<typeof AskListResponse>;
+
+/** An answer: a chosen option, typed text, a questionnaire's per-question answers, or a confirmation. */
+export const AskAnswerRequest = Type.Object({
+  optionId: Type.Optional(Type.String()),
+  text: Type.Optional(Type.String()),
+  answers: Type.Optional(Type.Array(Type.Object({}, { additionalProperties: true }))),
+  confirmed: Type.Optional(Type.Boolean()),
+  /** The plan digest the operator saw: an answer that names another one never reaches the session. */
+  expectedPlanDigest: Type.Optional(Type.String()),
+  requestId: Type.String(),
+}, { $id: "AskAnswerRequest" });
+export type AskAnswerRequest = Static<typeof AskAnswerRequest>;
+
+export const AskAnswerResponse = Type.Object({ ask: DurableAsk }, { $id: "AskAnswerResponse" });
+export type AskAnswerResponse = Static<typeof AskAnswerResponse>;
+
+export const CoordinationError = Type.Object({ error: Type.String() }, { $id: "CoordinationError" });
+export type CoordinationError = Static<typeof CoordinationError>;
+
+export const routeSchemas = [
+  { method: "GET", path: "/__hui/coordination", response: CoordinationSnapshot },
+  { method: "GET", path: "/__hui/asks", response: AskListResponse },
+  { method: "POST", path: "/__hui/asks/:id/answer", request: AskAnswerRequest, response: AskAnswerResponse },
+  { method: "POST", path: "/__hui/asks/:id/dismiss", response: AskAnswerResponse },
+];

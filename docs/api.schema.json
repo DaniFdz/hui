@@ -178,6 +178,171 @@
         }
       }
     },
+    "AskAnswerRequest": {
+      "type": "object",
+      "required": [
+        "requestId"
+      ],
+      "properties": {
+        "optionId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          }
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "expectedPlanDigest": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        }
+      }
+    },
+    "AskAnswerResponse": {
+      "type": "object",
+      "required": [
+        "ask"
+      ],
+      "properties": {
+        "ask": {
+          "$ref": "#/$defs/DurableAsk"
+        }
+      }
+    },
+    "AskEvidence": {
+      "type": "object",
+      "required": [
+        "label"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "href": {
+          "type": "string"
+        }
+      }
+    },
+    "AskKind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "question"
+        },
+        {
+          "type": "string",
+          "const": "plan"
+        },
+        {
+          "type": "string",
+          "const": "secret"
+        },
+        {
+          "type": "string",
+          "const": "decision"
+        },
+        {
+          "type": "string",
+          "const": "stalled"
+        },
+        {
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "type": "string",
+          "const": "conflict"
+        },
+        {
+          "type": "string",
+          "const": "report"
+        }
+      ]
+    },
+    "AskListResponse": {
+      "type": "object",
+      "required": [
+        "revision",
+        "asks",
+        "counts"
+      ],
+      "properties": {
+        "revision": {
+          "type": "number"
+        },
+        "asks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DurableAsk"
+          }
+        },
+        "counts": {
+          "$ref": "#/$defs/CoordinationCounts"
+        }
+      }
+    },
+    "AskOption": {
+      "type": "object",
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "consequence": {
+          "type": "string"
+        },
+        "recommended": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AskState": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "open"
+        },
+        {
+          "type": "string",
+          "const": "answered"
+        },
+        {
+          "type": "string",
+          "const": "delivered"
+        },
+        {
+          "type": "string",
+          "const": "dismissed"
+        },
+        {
+          "type": "string",
+          "const": "expired"
+        }
+      ]
+    },
     "AutomationCancelResponse": {
       "type": "object",
       "required": [
@@ -5109,6 +5274,176 @@
         }
       }
     },
+    "CoordinationCounts": {
+      "type": "object",
+      "required": [
+        "needsYou",
+        "openPlans",
+        "openQuestions",
+        "inFlight",
+        "ready"
+      ],
+      "properties": {
+        "needsYou": {
+          "type": "number"
+        },
+        "openPlans": {
+          "type": "number"
+        },
+        "openQuestions": {
+          "type": "number"
+        },
+        "inFlight": {
+          "type": "number"
+        },
+        "ready": {
+          "type": "number"
+        }
+      }
+    },
+    "CoordinationError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "CoordinationSessionRow": {
+      "type": "object",
+      "required": [
+        "sessionId",
+        "title",
+        "group",
+        "state",
+        "dependsOn",
+        "files",
+        "contractRev",
+        "appliedRev",
+        "supervisorAttempts",
+        "supervisorBudget",
+        "autoAnsweredCount",
+        "updatedAt"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/CoordinationSessionState"
+        },
+        "planSummary": {
+          "type": "string"
+        },
+        "planDigest": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "prLabel": {
+          "type": "string"
+        },
+        "prUrl": {
+          "type": "string"
+        },
+        "dependsOn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "contractRev": {
+          "type": "number"
+        },
+        "appliedRev": {
+          "type": "number"
+        },
+        "supervisorAttempts": {
+          "type": "number"
+        },
+        "supervisorBudget": {
+          "type": "number"
+        },
+        "autoAnsweredCount": {
+          "type": "number"
+        },
+        "lastSupervisorNote": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      }
+    },
+    "CoordinationSessionState": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "planning"
+        },
+        {
+          "type": "string",
+          "const": "executing"
+        },
+        {
+          "type": "string",
+          "const": "blocked"
+        },
+        {
+          "type": "string",
+          "const": "ready"
+        },
+        {
+          "type": "string",
+          "const": "merged"
+        }
+      ]
+    },
+    "CoordinationSnapshot": {
+      "type": "object",
+      "required": [
+        "revision",
+        "groups",
+        "asks",
+        "counts"
+      ],
+      "properties": {
+        "revision": {
+          "type": "number"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupCoordinationSummary"
+          }
+        },
+        "asks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DurableAsk"
+          }
+        },
+        "counts": {
+          "$ref": "#/$defs/CoordinationCounts"
+        }
+      }
+    },
     "DatadogConnection": {
       "type": "object",
       "required": [
@@ -5930,6 +6265,118 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "DurableAsk": {
+      "type": "object",
+      "required": [
+        "id",
+        "sessionId",
+        "sessionTitle",
+        "group",
+        "kind",
+        "title",
+        "question",
+        "options",
+        "freeText",
+        "evidence",
+        "state",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sessionTitle": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AskKind"
+        },
+        "title": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        },
+        "blocks": {
+          "type": "string"
+        },
+        "originRequest": {
+          "type": "string"
+        },
+        "planMarkdown": {
+          "type": "string"
+        },
+        "planDigest": {
+          "type": "string"
+        },
+        "questionId": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string"
+        },
+        "prLabel": {
+          "type": "string"
+        },
+        "prUrl": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AskOption"
+          }
+        },
+        "freeText": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AskEvidence"
+          }
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "answeredAt": {
+          "type": "string"
+        },
+        "deliveredAt": {
+          "type": "string"
+        },
+        "answeredBy": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "answerText": {
+          "type": "string"
+        },
+        "answerOptionId": {
+          "type": "string"
+        },
+        "deliveryError": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
         }
       }
     },
@@ -7128,6 +7575,39 @@
         "spruce",
         "vale"
       ]
+    },
+    "GroupCoordinationSummary": {
+      "type": "object",
+      "required": [
+        "group",
+        "revision",
+        "sessions",
+        "revisions",
+        "openAsks"
+      ],
+      "properties": {
+        "group": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "number"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoordinationSessionRow"
+          }
+        },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RequirementRevision"
+          }
+        },
+        "openAsks": {
+          "type": "number"
+        }
+      }
     },
     "HeartbeatRun": {
       "type": "object",
@@ -9732,6 +10212,45 @@
         },
         "url": {
           "type": "string"
+        }
+      }
+    },
+    "RequirementRevision": {
+      "type": "object",
+      "required": [
+        "seq",
+        "statement",
+        "by",
+        "at",
+        "affectedSessionIds"
+      ],
+      "properties": {
+        "seq": {
+          "type": "number"
+        },
+        "statement": {
+          "type": "string"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "operator"
+            },
+            {
+              "type": "string",
+              "const": "chief"
+            }
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "affectedSessionIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -16755,6 +17274,23 @@
       "PromptImproveError",
       "PromptImproveRequest",
       "PromptImproveResponse"
+    ],
+    "coordination": [
+      "AskAnswerRequest",
+      "AskAnswerResponse",
+      "AskEvidence",
+      "AskKind",
+      "AskListResponse",
+      "AskOption",
+      "AskState",
+      "CoordinationCounts",
+      "CoordinationError",
+      "CoordinationSessionRow",
+      "CoordinationSessionState",
+      "CoordinationSnapshot",
+      "DurableAsk",
+      "GroupCoordinationSummary",
+      "RequirementRevision"
     ]
   },
   "x-hui-routes": [
@@ -16773,6 +17309,30 @@
       },
       "response": {
         "$ref": "#/$defs/AppOpenResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/asks",
+      "response": {
+        "$ref": "#/$defs/AskListResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/asks/:id/answer",
+      "request": {
+        "$ref": "#/$defs/AskAnswerRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/AskAnswerResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/asks/:id/dismiss",
+      "response": {
+        "$ref": "#/$defs/AskAnswerResponse"
       }
     },
     {
@@ -17290,6 +17850,13 @@
       "path": "/__hui/calls",
       "response": {
         "$ref": "#/$defs/CallsStatus"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/coordination",
+      "response": {
+        "$ref": "#/$defs/CoordinationSnapshot"
       }
     },
     {

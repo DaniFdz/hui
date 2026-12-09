@@ -1,16 +1,26 @@
 /**
- * The Dashboard's projection of the session list the app already holds, in two independent parts. Lanes say what the
- * operator can do with each top-level session in flight: answer a question, fix a session that stopped, read an unread
- * answer, watch the ones still in flight, or pick up parked work. A stopped session is in Fix whether its last run
- * failed (it settles idle with a live runtime, so the row can resume it) or its runtime is no longer connected (the
- * row can only open it, to be retried in the session). A lane keeps its sessions in the order the operator should take
- * them: the longest wait first for the resting lanes, the newest first for the ones in flight. Filters narrow the lanes
- * without reordering them, by group, status, worker, Kanban stage and a text query over the title, the displayed path
- * and the group, and feed the page's counts and filter choices. A choice's count is what picking it would show: the
- * sessions that pass the other filters, its own dimension left out. The choices themselves always come from every
- * session in flight, so they do not vanish while the operator filters. A finished session (idle in Done) is counted
- * apart and sits in no lane; subagents count on their parent; archived sessions are not sessions here.
+ * The Dashboard's projection of the two things it draws, from state the app already holds: the sessions in the registry,
+ * and the durable asks the gateway's status board holds. One projection, three lanes, each naming what the operator can
+ * do next. `Needs you` holds every ask still waiting on a decision and every stopped session no ask speaks for — a
+ * session whose runtime went away (`error`, `disconnected`) or whose last turn failed (it settles idle with a live
+ * runtime, so the row can resume it). `In flight` holds the ones at work, and `Ready & Parked` the ones whose answer
+ * nobody must give: an idle session, an unread answer, a session idle in Done and anything a chief recorded as ready.
+ * A lane keeps its rows in the order the operator should take them: the longest wait first, because a decision that has
+ * waited is the one to answer; `In flight` leads with the newest, because that is where the work is. An ask comes before
+ * a stopped session in `Needs you`: one can be answered here, the other only opened.
+ *
+ * Filters narrow the lanes without reordering them, by group, status, worker, Kanban stage and a text query. A session
+ * answers every dimension; an ask carries a group and text and no status, worker or stage, so one is dropped as soon as
+ * any of those three narrows the board. A choice's count is what picking it would show — the rows that pass the other
+ * filters, its own dimension left out — and the choices themselves always come from every session in flight and every
+ * ask, so they do not vanish while the operator filters.
+ *
+ * `coordinationRowBySession` reads the board's own row for a session, which is where a chief's metadata lives: what the
+ * session is doing, what it depends on, how many contract revisions it still owes, and how the supervisor spent its
+ * budget. A row that names a session the registry no longer lists is the caller's to ignore. Subagents count on their
+ * parent and archived sessions are not sessions here.
  */
+import type { CoordinationSessionRow, CoordinationSnapshot, DurableAsk } from "../api/schema/coordination.ts";
 import type { SessionGroup, SessionStage, SessionStatus, SessionView } from "../api/schema/sessions.ts";
 import { SESSION_STAGE_LABELS, isSessionStage } from "./kanban.ts";
 import { sessionGroupLabel } from "./session/sessions.ts";
@@ -25,39 +35,46 @@ export const DASHBOARD_STATUS_LABELS: Readonly<Record<SessionStatus, string>> = 
   idle: "Idle",
 };
 
+/** The rows a lane draws before its Show all button. */
 export const DASHBOARD_ROWS = 3;
 
 /** The worker value of a session running on this gateway, which has no worker record. */
 export const LOCAL_WORKER = "local";
 
-/** What the operator can do with a session in flight. */
-export type SessionLaneKey = "answer" | "fix" | "unread" | "flight" | "parked";
-export type SessionLane = { key: SessionLaneKey; label: string; sessions: SessionView[] };
+/** What a lane says the operator can do, in lane order. */
+export type SessionLaneKey = "needs-you" | "flight" | "ready";
+
+/** One thing a lane draws: a decision waiting on the operator, or a session. */
+export type DashboardRow =
+  | { kind: "ask"; ask: DurableAsk }
+  | { kind: "session"; session: SessionView };
+
+export type SessionLane = { key: SessionLaneKey; label: string; rows: readonly DashboardRow[] };
 
 const LANES: readonly { key: SessionLaneKey; label: string }[] = [
-  { key: "answer", label: "Answer" },
-  { key: "fix", label: "Fix" },
-  { key: "unread", label: "Unread" },
+  { key: "needs-you", label: "Needs you" },
   { key: "flight", label: "In flight" },
-  { key: "parked", label: "Parked" },
+  { key: "ready", label: "Ready & Parked" },
 ];
 
-/** The lane a session belongs to, first reason it holds winning. A run that is going again is no decision, even while
- * the turn before it is still on record as failed, and a question comes before any stop. Fix holds a runtime that is
- * not connected (`error`, `disconnected`) and, because a failed turn settles the session idle rather than error, one
- * whose last run failed. Only then does an idle session's unread answer name its lane; a read one is parked. */
+/** The lane a session is drawn in. A pending question is the ask the board holds, so its session is named by that card
+ * and is not drawn twice; a session that is only stopped, or only waiting for a question no ask speaks for yet, is. */
 export function laneOf(session: SessionView): SessionLaneKey {
   switch (session.status) {
     case "running":
     case "starting":
     case "reconnecting": return "flight";
-    case "waiting": return "answer";
+    case "waiting":
     case "error":
-    case "disconnected": return "fix";
-    case "idle":
-      if (session.runFailed) return "fix";
-      return session.unread ? "unread" : "parked";
+    case "disconnected": return "needs-you";
+    case "idle": return session.runFailed ? "needs-you" : "ready";
   }
+}
+
+/** Whether an ask still wants the operator: raised and unanswered, or answered and not yet delivered. The gateway's own
+ * rule (`server/coordination/projection.ts`), so the lane draws exactly the cards its counts name. */
+export function askNeedsOperator(ask: DurableAsk): boolean {
+  return ask.state === "open" || ask.state === "answered";
 }
 
 /** What narrows the lanes. An empty value is no filter on that dimension. */
@@ -65,7 +82,7 @@ export type SessionFilters = { group: string; status: SessionStatus | ""; worker
 
 export const EMPTY_FILTERS: SessionFilters = { group: "", status: "", worker: "", stage: "", query: "" };
 
-/** One value a filter offers, with how many sessions in flight carry it. */
+/** One value a filter offers, with how many rows in flight carry it. */
 export type FilterOption = { value: string; label: string; count: number };
 export type FilterOptions = { groups: FilterOption[]; statuses: FilterOption[]; workers: FilterOption[]; stages: FilterOption[] };
 
@@ -74,19 +91,26 @@ export type SessionSummary = {
   total: number;
   /** Top-level sessions in flight that pass the filters. */
   matched: number;
-  /** Idle in Done: counted only, never filtered. */
-  finished: number;
+  /** Every ask that still wants the operator and passes the filters. */
+  asks: number;
   /** Over the matched sessions. */
   statuses: Record<SessionStatus, number>;
   /** Over the matched sessions. */
   stages: Record<SessionStage, number>;
-  /** Always all five, in lane order. */
+  /** Always all three, in lane order. */
   lanes: SessionLane[];
   subagents: ReadonlyMap<string, { total: number; active: number }>;
 };
 
-const matchesQuery = (session: SessionView, query: string) =>
-  `${session.title} ${session.displayCwd} ${session.group}`.toLocaleLowerCase().includes(query);
+const sessionText = (session: SessionView) => `${session.title} ${session.displayCwd} ${session.group}`;
+/** What an ask's text query reads: the card's own words, the session it belongs to and its group. */
+const askText = (ask: DurableAsk) =>
+  `${ask.title} ${ask.question} ${ask.sessionTitle} ${ask.group} ${ask.options.map((option) => option.label).join(" ")}`;
+
+const readTime = (value: string): number | undefined => {
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? undefined : time;
+};
 
 /** Which of the five dimensions a session passes, each on its own, so a filter's choice can be counted with the other
  * dimensions applied and its own left out. `query` is already trimmed and lowercased. */
@@ -96,7 +120,7 @@ function passesDimensions(session: SessionView, filters: SessionFilters, query: 
     status: !filters.status || session.status === filters.status,
     worker: !filters.worker || (session.worker?.id ?? LOCAL_WORKER) === filters.worker,
     stage: !filters.stage || (isSessionStage(session.stage) && session.stage === filters.stage),
-    query: !query || matchesQuery(session, query),
+    query: !query || sessionText(session).toLocaleLowerCase().includes(query),
   };
 }
 
@@ -105,38 +129,50 @@ function matches(session: SessionView, filters: SessionFilters, query: string): 
   return passed.group && passed.status && passed.stage && passed.worker && passed.query;
 }
 
-/** Whether a session passes every dimension of the filters. Archived sessions, subagents and finished sessions are
- * the caller's to leave out: this only reads the dimensions. */
+/** Whether a session passes every dimension of the filters. Archived sessions, subagents and asks are the caller's to
+ * leave out: this only reads the dimensions. */
 export function matchesFilters(session: SessionView, filters: SessionFilters): boolean {
   return matches(session, filters, filters.query.trim().toLocaleLowerCase());
 }
 
-/** Whether a session is idle in Done, the one state that counts as finished rather than in flight. */
-const isFinished = (session: SessionView) => session.status === "idle" && session.stage === "done";
-
-/** Whether a session is in flight: a top-level session that is not archived and not idle in Done. */
-function inFlight(session: SessionView): boolean {
-  return !session.archived && !session.parentId && !isFinished(session);
+/** The dimensions an ask carries on its own: its group and its text. It has no status, worker or stage, so a filter on
+ * one of those three leaves it out, and `except` names the dimension a count leaves out. */
+function askPasses(ask: DurableAsk, filters: SessionFilters, query: string, except?: keyof SessionFilters): boolean {
+  const passed = {
+    group: !filters.group || ask.group === filters.group,
+    status: !filters.status,
+    worker: !filters.worker,
+    stage: !filters.stage,
+    query: !query || askText(ask).toLocaleLowerCase().includes(query),
+  };
+  return (Object.keys(passed) as (keyof SessionFilters)[])
+    .every((dimension) => dimension === except || passed[dimension]);
 }
 
-const updatedTime = (session: SessionView): number | undefined => {
-  const time = Date.parse(session.updatedAt);
-  return Number.isNaN(time) ? undefined : time;
-};
+/** Whether an ask passes the filters: the same dimensions a session is narrowed by, read on what an ask carries. */
+export function askMatchesFilters(ask: DurableAsk, filters: SessionFilters): boolean {
+  return askPasses(ask, filters, filters.query.trim().toLocaleLowerCase());
+}
+
+/** Whether a session is in flight: a top-level session that is not archived. A session idle in Done is one of them:
+ * it is finished with its work, which is what `Ready & Parked` says. */
+function inFlight(session: SessionView): boolean {
+  return !session.archived && !session.parentId;
+}
 
 /** Longest wait first; a time HUI cannot read sorts last. */
-const longestWaitFirst = (a: SessionView, b: SessionView) => {
-  const first = updatedTime(a);
-  const second = updatedTime(b);
+const longestWaitFirst = (a: DashboardRow, b: DashboardRow) => {
+  const first = readTime(a.kind === "ask" ? a.ask.createdAt : a.session.updatedAt);
+  const second = readTime(b.kind === "ask" ? b.ask.createdAt : b.session.updatedAt);
   if (first === undefined) return second === undefined ? 0 : 1;
   if (second === undefined) return -1;
   return first - second;
 };
 
 /** Newest first; a time HUI cannot read sorts last. */
-const newestFirst = (a: SessionView, b: SessionView) => {
-  const first = updatedTime(a);
-  const second = updatedTime(b);
+const newestFirst = (a: DashboardRow, b: DashboardRow) => {
+  const first = readTime(a.kind === "ask" ? a.ask.createdAt : a.session.updatedAt);
+  const second = readTime(b.kind === "ask" ? b.ask.createdAt : b.session.updatedAt);
   if (first === undefined) return second === undefined ? 0 : 1;
   if (second === undefined) return -1;
   return second - first;
@@ -145,15 +181,20 @@ const newestFirst = (a: SessionView, b: SessionView) => {
 const emptyStatuses = (): Record<SessionStatus, number> => ({ waiting: 0, error: 0, disconnected: 0, reconnecting: 0, running: 0, starting: 0, idle: 0 });
 const emptyStages = (): Record<SessionStage, number> => ({ investigation: 0, implementation: 0, testing: 0, done: 0 });
 
-export function summarizeSessions(groups: readonly SessionGroup[], filters: SessionFilters = EMPTY_FILTERS): SessionSummary {
+export function summarizeSessions(
+  groups: readonly SessionGroup[],
+  filters: SessionFilters = EMPTY_FILTERS,
+  asks: readonly DurableAsk[] = [],
+): SessionSummary {
   const statuses = emptyStatuses();
   const stages = emptyStages();
   const subagents = new Map<string, { total: number; active: number }>();
-  const buckets: Record<SessionLaneKey, SessionView[]> = { answer: [], fix: [], unread: [], flight: [], parked: [] };
+  const buckets: Record<SessionLaneKey, DashboardRow[]> = { "needs-you": [], flight: [], ready: [] };
   const query = filters.query.trim().toLocaleLowerCase();
+  const waiting = asks.filter(askNeedsOperator);
+  const asked = new Set(waiting.map((ask) => ask.sessionId));
   let total = 0;
   let matched = 0;
-  let finished = 0;
   // One pass over the list: each session is filtered once and dropped into its lane, never refiltered per lane.
   for (const group of groups) {
     for (const session of group.sessions) {
@@ -163,28 +204,32 @@ export function summarizeSessions(groups: readonly SessionGroup[], filters: Sess
         subagents.set(session.parentId, { total: count.total + 1, active: count.active + (session.status === "idle" ? 0 : 1) });
         continue;
       }
-      if (isFinished(session)) {
-        finished += 1;
-        continue;
-      }
       total += 1;
       if (!matches(session, filters, query)) continue;
       matched += 1;
       statuses[session.status] += 1;
       if (isSessionStage(session.stage)) stages[session.stage] += 1;
-      buckets[laneOf(session)].push(session);
+      const lane = laneOf(session);
+      // The card speaks for the session: one decision is answered once, and its row would repeat it.
+      if (lane === "needs-you" && asked.has(session.id)) continue;
+      buckets[lane].push({ kind: "session", session });
     }
   }
+  const asking = waiting.filter((ask) => askPasses(ask, filters, query));
+  buckets["needs-you"].push(...asking.map((ask): DashboardRow => ({ kind: "ask", ask })));
   return {
     total,
     matched,
-    finished,
+    asks: asking.length,
     statuses,
     stages,
     lanes: LANES.map(({ key, label }) => ({
       key,
       label,
-      sessions: buckets[key].sort(key === "flight" ? newestFirst : longestWaitFirst),
+      // An ask leads the lane it is in: it can be answered here, a stopped session can only be opened.
+      rows: key === "needs-you"
+        ? [...buckets[key].filter((row) => row.kind === "ask").sort(longestWaitFirst), ...buckets[key].filter((row) => row.kind === "session").sort(longestWaitFirst)]
+        : buckets[key].sort(key === "flight" ? newestFirst : longestWaitFirst),
     })),
     subagents,
   };
@@ -192,12 +237,16 @@ export function summarizeSessions(groups: readonly SessionGroup[], filters: Sess
 
 const byCountThenLabel = (a: FilterOption, b: FilterOption) => b.count - a.count || a.label.localeCompare(b.label);
 
-/** The values the operator can filter by. The choices always come from every session in flight so a value never
- * disappears while another filter is active, and a choice is only offered when it can narrow: an ungrouped session has
- * no group option because the empty value already means every group. Each count is what picking that choice would
- * show: the sessions that pass every other dimension, its own left out, so a picker never promises rows it would not
- * draw. */
-export function filterOptions(groups: readonly SessionGroup[], filters: SessionFilters = EMPTY_FILTERS): FilterOptions {
+/** The values the operator can filter by. The choices always come from every session in flight and every ask that needs
+ * the operator, so a value never disappears while another filter is active, and a choice is only offered when it can
+ * narrow: an ungrouped session has no group option because the empty value already means every group. Each count is what
+ * picking that choice would show: the rows that pass every other dimension, its own left out, so a picker never promises
+ * rows it would not draw. A status, worker or stage count is the sessions' alone, because an ask carries none of them. */
+export function filterOptions(
+  groups: readonly SessionGroup[],
+  filters: SessionFilters = EMPTY_FILTERS,
+  asks: readonly DurableAsk[] = [],
+): FilterOptions {
   const groupCounts = new Map<string, number>();
   const statusCounts = new Map<SessionStatus, number>();
   const stageCounts = new Map<SessionStage, number>();
@@ -219,10 +268,28 @@ export function filterOptions(groups: readonly SessionGroup[], filters: SessionF
       });
     }
   }
+  // An ask is a row of the board too: it adds to the group counts, and to nothing else.
+  for (const ask of asks) {
+    if (!askNeedsOperator(ask)) continue;
+    if (ask.group) bump(groupCounts, ask.group, askPasses(ask, filters, query, "group"));
+  }
   return {
     groups: [...groupCounts].map(([value, count]) => ({ value, label: sessionGroupLabel(value), count })).sort(byCountThenLabel),
     statuses: [...statusCounts].map(([value, count]) => ({ value, label: DASHBOARD_STATUS_LABELS[value], count })).sort(byCountThenLabel),
     workers: [...workerCounts].map(([value, { name, count }]) => ({ value, label: name, count })).sort(byCountThenLabel),
     stages: [...stageCounts].map(([value, count]) => ({ value, label: SESSION_STAGE_LABELS[value], count })).sort(byCountThenLabel),
   };
+}
+
+/** Each session's row on the status board, by session id: what a chief recorded about it. A row lives in one group, so
+ * one index covers the whole snapshot. */
+export function coordinationRowBySession(snapshot: CoordinationSnapshot | undefined): ReadonlyMap<string, CoordinationSessionRow> {
+  const rows = new Map<string, CoordinationSessionRow>();
+  for (const group of snapshot?.groups ?? []) for (const row of group.sessions) rows.set(row.sessionId, row);
+  return rows;
+}
+
+/** How many of a group's requirement revisions a session has not taken on yet, which is what its `Δ` chip says. */
+export function pendingRevisions(row: CoordinationSessionRow): number {
+  return Math.max(0, row.contractRev - row.appliedRev);
 }

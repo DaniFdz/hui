@@ -1,9 +1,16 @@
 /**
- * Owns the Dashboard page's activity monitor: the poll that runs while the page shows and the document is visible (it
- * stops itself once the page is gone, however the app left it), each machine's last read or error, the samples its
- * chart draws for this gateway's host and every worker (`history` on open and when the chart changes, then one sample
- * per poll), which machines the chart and cards show, the metric and window it draws, and which session lanes show
- * every row instead of the first three. A lane folds again when the page is left or it shrinks to three rows.
+ * Owns the Dashboard page: the poll that runs while the page shows and the document is visible (it stops itself once the
+ * page is gone, however the app left it), each machine's last read or error, the samples its chart draws for this
+ * gateway's host and every worker (`history` on open and when the chart changes, then one sample per poll), which
+ * machines the chart and cards show, the metric and window it draws, and which tab of the page is in front.
+ *
+ * It also reads the gateway's shared status board on the same cycle and with the same discipline as the machine reads:
+ * one read in flight, and a snapshot is assigned only when its `revision` moved, so an idle board redraws nothing. The
+ * board's asks are the operator's decisions: the controller owns which ask the page has open (`?ask=<id>` names one), the
+ * option and the words typed on each card, and the answers and dismissals it sends. An answer carries one request id per
+ * ask and answer, so a resend after a failure is the same decision rather than a second one, and both a settled answer
+ * and a dismissal read the board again at once instead of waiting for the next poll.
+ *
  * The session counts and lanes come from the session list the app already holds, narrowed by the filters the operator
  * sets, which survive leaving the page and back. It also answers a waiting session and resumes a stopped one, one
  * action at a time per session, keeping the last action's error until the operator dismisses it or the next action
@@ -12,12 +19,14 @@
  * arrives on the app's own stream.
  */
 import type { ReactiveController, ReactiveControllerHost } from "lit";
+import { answerAsk, dismissAsk, fetchCoordination } from "../api/coordination.ts";
+import type { AskAnswerRequest, AskAnswerResponse, CoordinationSnapshot, DurableAsk } from "../api/coordination.ts";
 import { loadHostMetrics, loadHostMetricsHistory } from "../api/control-surfaces.ts";
 import type { HostMetrics } from "../api/schema/host.ts";
 import type { SessionGroup, SessionView } from "../api/schema/sessions.ts";
 import { answerQuestion, resumeSession } from "../api/sessions.ts";
 import { loadWorkerMetrics, loadWorkerMetricsHistory, type WorkerMetrics } from "../api/workers.ts";
-import { DASHBOARD_ROWS, EMPTY_FILTERS, summarizeSessions, type SessionFilters } from "../lib/dashboard.ts";
+import { DASHBOARD_ROWS, EMPTY_FILTERS, askNeedsOperator, summarizeSessions, type SessionFilters } from "../lib/dashboard.ts";
 import { CHART_WINDOWS, type ChartMetric, type ChartWindow } from "../lib/metric-chart.ts";
 
 export const DASHBOARD_POLL_MS = 5_000;
@@ -26,6 +35,9 @@ export const DASHBOARD_HISTORY_MS = 30 * 60_000;
 export const GATEWAY_MACHINE = "gateway";
 /** A read further apart than this from the last one left a gap the chart cannot fill from its samples. */
 const GAP_MS = 30_000;
+
+/** The page's two views: the work in flight, and the machines that run it. */
+export type DashboardTab = "work" | "host";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -46,6 +58,13 @@ const unchanged = (previous: readonly WorkerMetrics[], next: readonly WorkerMetr
       && worker.error === other.error && worker.metrics?.sampledAt === other.metrics?.sampledAt;
   });
 
+/** One decision's request id, kept with the answer it was sent for: the same answer resends it, another gets its own. */
+type AskRequest = { requestId: string; answer: string };
+
+/** A request id the gateway can deduplicate on. It is only an identifier, so the platform's own is enough. */
+const requestId = (): string =>
+  globalThis.crypto?.randomUUID?.() ?? `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
 export class DashboardController implements ReactiveController {
   metrics: HostMetrics | undefined;
   error = "";
@@ -53,13 +72,15 @@ export class DashboardController implements ReactiveController {
   workersError = "";
   chartMetric: ChartMetric = "cpu";
   chartWindow: ChartWindow = CHART_WINDOWS[0];
+  /** Which view of the page is in front. */
+  tab: DashboardTab = "work";
   /** Machines whose cards and line the operator hid; a new worker shows until it is hidden too. */
   hiddenMachines: ReadonlySet<string> = new Set();
   /** Each machine's samples, this gateway's under `GATEWAY_MACHINE`. */
   samples: ReadonlyMap<string, readonly HostMetrics[]> = new Map();
   /** The instant the pointer (or the keyboard) is on in the chart, or none. */
   chartHover: number | null = null;
-  /** Expanded lane keys; a lane stays open only while it has more than `DASHBOARD_ROWS` sessions. */
+  /** Expanded lane keys; a lane stays open only while it has more than `DASHBOARD_ROWS` rows. */
   expandedLists: ReadonlySet<string> = new Set();
   /** What narrows the lanes; it survives leaving the page and back, and a reload clears it. */
   filters: SessionFilters = EMPTY_FILTERS;
@@ -68,6 +89,20 @@ export class DashboardController implements ReactiveController {
   busy: ReadonlySet<string> = new Set();
   /** The last action's failure, shown until the operator dismisses it or the next action starts. */
   actionError = "";
+  /** The gateway's shared status board, as of its last read; `undefined` until one arrived. */
+  board: CoordinationSnapshot | undefined;
+  /** Why the last read of the board failed, kept until one succeeds. */
+  boardError = "";
+  /** The ask a link named (`/dashboard?ask=<id>`), which the page opens and marks. */
+  focusedAskId: string | null = null;
+  /** Asks whose context block is open. The first open ask opens by itself, and a link names its own. */
+  expandedAskIds: ReadonlySet<string> = new Set();
+  /** The option picked on each ask, by ask id. */
+  selectedOptionByAsk: ReadonlyMap<string, string> = new Map();
+  /** The operator's own words on each ask, by ask id. */
+  customTextByAsk: ReadonlyMap<string, string> = new Map();
+  /** Asks with an answer or a dismissal in flight, so a card cannot send twice. */
+  busyAskIds: ReadonlySet<string> = new Set();
   readonly #host: Pick<ReactiveControllerHost, "requestUpdate">;
   readonly #shown: () => boolean;
   readonly #groups: () => readonly SessionGroup[];
@@ -77,17 +112,25 @@ export class DashboardController implements ReactiveController {
   readonly #loadWorkerHistory: (minutes: number, ids: readonly string[]) => Promise<ReadonlyMap<string, readonly HostMetrics[]>>;
   readonly #answer: (id: string, questionId: string, answer: AnswerChoice) => Promise<void>;
   readonly #resume: (id: string) => Promise<void>;
+  readonly #loadBoard: () => Promise<CoordinationSnapshot>;
+  readonly #answerAsk: (id: string, body: AskAnswerRequest) => Promise<AskAnswerResponse>;
+  readonly #dismissAsk: (id: string) => Promise<AskAnswerResponse>;
   /** The session list and filters the lanes were last folded against. */
   #folded: { groups: readonly SessionGroup[]; filters: SessionFilters } | undefined;
   /** What each successfully acted-on session must no longer show before it is free again: the question it answered,
    * or the status and failed run its resume started from. A session missing from the list is freed too. */
   #awaiting = new Map<string, (session: SessionView | undefined) => boolean>();
+  /** One request id per ask and answer, so a resend of the same decision is not a second one. */
+  #requests = new Map<string, AskRequest>();
+  /** Whether the first open ask has already been opened by itself, which happens once per visit. */
+  #seeded = false;
   #timer: ReturnType<typeof setInterval> | undefined;
   /** One read in flight per machine list, so a worker that is slow to answer never holds back this gateway's own
    * cards or the next poll of them. */
   #pendingHost: Promise<void> | undefined;
   #pendingWorkers: Promise<void> | undefined;
   #pendingHistory: Promise<void> | undefined;
+  #pendingBoard: Promise<void> | undefined;
 
   constructor(
     host: Pick<ReactiveControllerHost, "requestUpdate" | "addController">, shown: () => boolean, groups: () => readonly SessionGroup[],
@@ -96,6 +139,9 @@ export class DashboardController implements ReactiveController {
     loadWorkerHistory: (minutes: number, ids: readonly string[]) => Promise<ReadonlyMap<string, readonly HostMetrics[]>> = loadWorkerMetricsHistory,
     answer: (id: string, questionId: string, answer: AnswerChoice) => Promise<void> = answerQuestion,
     resume: (id: string) => Promise<void> = resumeSession,
+    loadBoard: () => Promise<CoordinationSnapshot> = () => fetchCoordination(),
+    answerDurable: (id: string, body: AskAnswerRequest) => Promise<AskAnswerResponse> = answerAsk,
+    dismissDurable: (id: string) => Promise<AskAnswerResponse> = dismissAsk,
   ) {
     this.#host = host;
     this.#shown = shown;
@@ -106,6 +152,9 @@ export class DashboardController implements ReactiveController {
     this.#loadWorkerHistory = loadWorkerHistory;
     this.#answer = answer;
     this.#resume = resume;
+    this.#loadBoard = loadBoard;
+    this.#answerAsk = answerDurable;
+    this.#dismissAsk = dismissDurable;
     host.addController(this);
   }
 
@@ -125,10 +174,68 @@ export class DashboardController implements ReactiveController {
     const filters = this.filters;
     if (this.#folded?.groups === groups && this.#folded.filters === filters) return;
     this.#folded = { groups, filters };
-    const sizes = new Map<string, number>(summarizeSessions(groups, filters).lanes.map((lane) => [lane.key, lane.sessions.length]));
+    const sizes = new Map<string, number>(summarizeSessions(groups, filters, this.asks).lanes.map((lane) => [lane.key, lane.rows.length]));
     const kept = [...this.expandedLists].filter((key) => (sizes.get(key) ?? 0) > DASHBOARD_ROWS);
     if (kept.length < this.expandedLists.size) this.expandedLists = new Set(kept);
   }
+
+  /** Every ask the board holds that still wants the operator. */
+  get asks(): readonly DurableAsk[] {
+    return (this.board?.asks ?? []).filter(askNeedsOperator);
+  }
+
+  /** What the sidebar's Dashboard entry counts: the decisions waiting on the operator. The board knows about a plan
+   * nobody's status shows, and the session list knows about a question the last board read has not seen yet, so the
+   * larger of the two is what HUI says, and neither can hide the other. */
+  get needsYouCount(): number {
+    const waiting = this.#groups().reduce((count, group) => count + group.sessions.filter((session) =>
+      !session.archived && !session.parentId && session.status === "waiting").length, 0);
+    return Math.max(this.board?.counts.needsYou ?? 0, waiting);
+  }
+
+  setTab = (tab: DashboardTab): void => {
+    if (tab === this.tab) return;
+    this.tab = tab;
+    this.#host.requestUpdate();
+  };
+
+  /** Opens an ask the address named: the page shows its work and the card's context, and marks the card. */
+  focusAsk(askId: string | null): void {
+    const previous = this.focusedAskId;
+    const focused = askId?.trim() ? askId.trim() : null;
+    this.focusedAskId = focused;
+    this.tab = "work";
+    const next = new Set(this.expandedAskIds);
+    if (previous && previous !== focused) next.delete(previous);
+    if (focused) next.add(focused);
+    this.expandedAskIds = next;
+    this.#host.requestUpdate();
+  }
+
+  toggleAskContext = (id: string): void => {
+    const next = new Set(this.expandedAskIds);
+    if (!next.delete(id)) next.add(id);
+    this.expandedAskIds = next;
+    this.#host.requestUpdate();
+  };
+
+  selectAskOption = (id: string, optionId: string): void => {
+    const next = new Map(this.selectedOptionByAsk);
+    if (next.get(id) === optionId) next.delete(id);
+    else next.set(id, optionId);
+    this.selectedOptionByAsk = next;
+    this.#host.requestUpdate();
+  };
+
+  /** The operator's own words on one card. The page redraws with them because **Send Answer** turns on with the first
+   * character typed; the field itself is written back with `live`, so the caret stays where it was. */
+  setAskText = (id: string, text: string): void => {
+    const next = new Map(this.customTextByAsk);
+    if (text) next.set(id, text);
+    else next.delete(id);
+    this.customTextByAsk = next;
+    this.#host.requestUpdate();
+  };
 
   toggleList = (key: string): void => {
     const next = new Set(this.expandedLists);
@@ -154,8 +261,8 @@ export class DashboardController implements ReactiveController {
     this.#host.requestUpdate();
   };
 
-  /** Answers a waiting session; another click asks nothing while its answer is in flight and until the list shows the
-   * question gone, so the row still on screen cannot answer twice. */
+  /** Answers a waiting session's own question route; another click asks nothing while its answer is in flight and until
+   * the list shows the question gone, so the row still on screen cannot answer twice. */
   answer = (session: SessionView, question: NonNullable<SessionView["question"]>, answer: AnswerChoice): void => {
     const id = session.id;
     const questionId = question.id;
@@ -169,6 +276,80 @@ export class DashboardController implements ReactiveController {
     void this.#act(id, () => this.#resume(id), (current) =>
       current === undefined || current.status !== status || current.runFailed !== runFailed);
   };
+
+  /** Answers one ask with what the card holds: the option picked, the operator's own words, or the yes or no a question
+   * that asks one takes. Nothing to answer sends nothing, and a card already sending asks nothing again. */
+  answerDurableAsk = (ask: DurableAsk, confirmed?: boolean): void => {
+    const body = this.#answerBody(ask, confirmed);
+    if (!body) return;
+    void this.#actOnAsk(ask, () => this.#answerAsk(ask.id, body));
+  };
+
+  /** Takes one ask off the board. */
+  dismissDurableAsk = (ask: DurableAsk): void => {
+    void this.#actOnAsk(ask, () => this.#dismissAsk(ask.id));
+  };
+
+  /** What sending this card would ask, or nothing when it holds no answer yet. A crossed `confirmed` is the answer to a
+   * question that asks yes or no, which is what a runtime's own confirm question is: it offers no option and takes no
+   * words, so the card's two buttons are its whole answer. */
+  #answerBody(ask: DurableAsk, confirmed?: boolean): AskAnswerRequest | undefined {
+    if (confirmed !== undefined) return { requestId: this.#requestId(ask.id, JSON.stringify({ confirmed })), confirmed };
+    const optionId = this.selectedOptionByAsk.get(ask.id);
+    const option = optionId === undefined ? undefined : ask.options.find((choice) => choice.id === optionId);
+    const text = (this.customTextByAsk.get(ask.id) ?? "").trim();
+    const answer: Omit<AskAnswerRequest, "requestId"> = {
+      ...(option ? { optionId: option.id } : {}),
+      // A live question that is a questionnaire wants its answer under the question it came from, beside the choice.
+      ...(option && ask.questionId !== undefined ? { answers: [{ selected: [option.label] }] } : {}),
+      ...(text ? { text } : {}),
+      ...(ask.planDigest ? { expectedPlanDigest: ask.planDigest } : {}),
+    };
+    if (!option && !text) return undefined;
+    return { requestId: this.#requestId(ask.id, JSON.stringify(answer)), ...answer };
+  }
+
+  /** The request id for one ask and one answer: the same answer resends the id it was given, so a retry after a failure
+   * is the decision already recorded rather than a second, different one. */
+  #requestId(askId: string, answer: string): string {
+    const known = this.#requests.get(askId);
+    if (known?.answer === answer) return known.requestId;
+    const next = { requestId: requestId(), answer };
+    this.#requests.set(askId, next);
+    return next.requestId;
+  }
+
+  /** Sends one ask's answer or dismissal: marks the card busy, then settles it with the request's answer or its error,
+   * reading the board again the moment it settled so the lane shows what the gateway now holds. */
+  async #actOnAsk(ask: DurableAsk, request: () => Promise<AskAnswerResponse>): Promise<void> {
+    if (this.busyAskIds.has(ask.id)) return;
+    this.busyAskIds = new Set(this.busyAskIds).add(ask.id);
+    this.actionError = "";
+    this.#host.requestUpdate();
+    try {
+      await request();
+    } catch (error) {
+      this.actionError = message(error);
+      const free = new Set(this.busyAskIds);
+      free.delete(ask.id);
+      this.busyAskIds = free;
+      this.#host.requestUpdate();
+      return;
+    }
+    const free = new Set(this.busyAskIds);
+    free.delete(ask.id);
+    this.busyAskIds = free;
+    // The decision is the gateway's now: the card's own draft goes with it, and the id it sent is spent.
+    this.#requests.delete(ask.id);
+    const options = new Map(this.selectedOptionByAsk);
+    options.delete(ask.id);
+    this.selectedOptionByAsk = options;
+    const texts = new Map(this.customTextByAsk);
+    texts.delete(ask.id);
+    this.customTextByAsk = texts;
+    this.#host.requestUpdate();
+    this.#refreshBoard();
+  }
 
   /** Runs one action for a session: marks it busy, then settles it with the request's answer or its error. A request
    * that succeeded keeps the session busy until `changed` sees the list catch up; a failure frees it at once, so the
@@ -265,7 +446,24 @@ export class DashboardController implements ReactiveController {
   refresh = (): void => {
     this.#pendingHost ??= this.#readHost().finally(() => { this.#pendingHost = undefined; });
     this.#pendingWorkers ??= this.#readWorkers().finally(() => { this.#pendingWorkers = undefined; });
+    this.#beginBoardRead();
   };
+
+  /** Reads the board again the moment the read in flight answered, which is what an answer or a dismissal asks for: the
+   * next poll must not be what shows the decision settled. */
+  #refreshBoard(): void {
+    const pending = this.#pendingBoard;
+    if (!pending) {
+      this.#beginBoardRead();
+      return;
+    }
+    void pending.then(() => this.#beginBoardRead());
+  }
+
+  #beginBoardRead(): void {
+    if (this.#pendingBoard) return;
+    this.#pendingBoard = this.#readCoordination().finally(() => { this.#pendingBoard = undefined; });
+  }
 
   async #readHost(): Promise<void> {
     await this.#load().then((metrics) => {
@@ -287,6 +485,19 @@ export class DashboardController implements ReactiveController {
       if (gap || arrived) void this.#readHistory();
     }, (error: unknown) => {
       if (this.#failWorkers(message(error))) this.#host.requestUpdate();
+    });
+  }
+
+  /** Reads the status board: a snapshot the page already holds redraws nothing, because `revision` is the store's write
+   * counter and an unchanged board is the same board. */
+  async #readCoordination(): Promise<void> {
+    await this.#loadBoard().then((board) => {
+      if (this.#applyBoard(board)) this.#host.requestUpdate();
+    }, (error: unknown) => {
+      const failure = message(error);
+      if (failure === this.boardError) return;
+      this.boardError = failure;
+      this.#host.requestUpdate();
     });
   }
 
@@ -356,6 +567,21 @@ export class DashboardController implements ReactiveController {
     this.workersError = "";
     if (!changed) return false;
     this.workers = workers;
+    return true;
+  }
+
+  /** Assigns the board only when its revision moved, and opens the first ask that still wants the operator once, so the
+   * page never shows a decision folded away the moment it arrives. */
+  #applyBoard(board: CoordinationSnapshot): boolean {
+    const changed = Boolean(this.boardError) || board.revision !== this.board?.revision;
+    this.boardError = "";
+    if (!changed) return false;
+    this.board = board;
+    if (!this.#seeded) {
+      this.#seeded = true;
+      const first = board.asks.find(askNeedsOperator);
+      if (first) this.expandedAskIds = new Set(this.expandedAskIds).add(first.id);
+    }
     return true;
   }
 }

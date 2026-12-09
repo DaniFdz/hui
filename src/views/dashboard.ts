@@ -1,26 +1,37 @@
 /**
- * The Dashboard page: a queue of the decisions the sessions in flight wait on, with the activity
- * monitor beside it. The queue narrows by group, status, worker, stage and a text query, a choice's long name shortened
- * there so the count beside it stays readable; it counts what it shows in a stat strip, and lists one lane per reason —
- * Answer, Fix, Unread, In flight, Parked — with the session to pick up first at the top of each and three rows per lane
- * until its Show all button opens it. Every row says when it changed and keeps one link into its session: the title's,
- * beside the option buttons or *Open to answer*. An Answer row answers a select or confirm question in place and a Fix
- * row resumes a session whose last run failed; both report their own failure until the operator dismisses it. An In
- * flight row that has no progress card reads its own status, so a starting or reconnecting session does not claim to be
- * running. A Fix row whose runtime is not connected keeps its reason and only opens the session, because a dead runtime
- * cannot continue. The activity monitor is one chart with a line per selected machine over the last 5, 15 or 30 minutes,
- * a switch for the metric it draws, chips that choose the machines it and the cards show, and a card per host metric for
- * each of them with its value and a bar. A metric that reads above 85% is marked; one the host can't report says so.
- * A value too long for its card wraps between its parts, and the disk path keeps its end on one line.
+ * The Dashboard page: two views behind one tab strip. **Work** is the queue of decisions the sessions in flight wait on —
+ * three lanes, *Needs you*, *In flight* and *Ready & Parked* — and **Host metrics** is the activity monitor that was
+ * beside it. Work owns the whole width while it shows, on a desktop and a phone alike.
+ *
+ * A *Needs you* card is a decision answered in place, never a link out to the chat that asked: the kind of decision, the
+ * session it belongs to, its group, its pull request and how long it has waited lead it; the question follows; *Context*
+ * opens what the operator needs to decide (what it blocks, what they asked for, why it is asked, its evidence, and the
+ * whole plan when there is one); and its options are radio cards with the recommended one marked, a box for the
+ * operator's own words and one **Send Answer** that stays disabled until there is something to send. A question that
+ * asks yes or no has those two buttons instead. **Open session** keeps its link into the chat, and **Dismiss** puts aside
+ * a card that is not a live question. A stopped session no card speaks for keeps its **Resume** or its **Open** here,
+ * with the provider's own reason. An *In flight* row adds what the status board knows: whether it is planning or
+ * executing, how many contract revisions it still owes, how the supervisor spent its budget and what it depends on.
+ * A *Ready & Parked* row says what it waits for — an unread answer, a finished stage, or nothing.
+ *
+ * The queue narrows by group, status, worker, stage and a text query, a choice's long name shortened there so the count
+ * beside it stays readable, and it counts what it shows in three cells. The asks narrow by group and text too. One link
+ * (`/dashboard?ask=<id>`) opens the Work view with that card's context and marks it. The activity monitor is one chart
+ * with a line per selected machine over the last 5, 15 or 30 minutes, a switch for the metric it draws, chips that choose
+ * the machines it and the cards show, and a card per host metric for each of them with its value and a bar. A metric that
+ * reads above 85% is marked; one the host can't report says so.
  */
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
+import type { AskKind, CoordinationSessionRow, CoordinationSessionState, CoordinationSnapshot, DurableAsk } from "../api/schema/coordination.ts";
 import type { HostMetrics } from "../api/schema/host.ts";
 import type { ProgressCard, SessionGroup, SessionStage, SessionStatus, SessionView } from "../api/schema/sessions.ts";
 import type { WorkerMetrics } from "../api/workers.ts";
+import type { HuiTab } from "../components/ui-sdk/tabs.ts";
+import "../components/ui-sdk/tabs.ts";
 import {
-  DASHBOARD_ROWS, DASHBOARD_STATUS_LABELS, filterOptions, summarizeSessions,
-  type FilterOption, type FilterOptions, type SessionFilters, type SessionLane, type SessionSummary,
+  DASHBOARD_ROWS, DASHBOARD_STATUS_LABELS, coordinationRowBySession, filterOptions, pendingRevisions, summarizeSessions,
+  type DashboardRow, type FilterOption, type FilterOptions, type SessionFilters, type SessionLane, type SessionLaneKey, type SessionSummary,
 } from "../lib/dashboard.ts";
 import { isSessionStage, SESSION_STAGE_LABELS } from "../lib/kanban.ts";
 import { relativeTime } from "../lib/message-metadata.ts";
@@ -47,6 +58,36 @@ const CHOICE_NAME = 24;
 /** One colour per machine, in the order its chip appears. */
 const SERIES_COLORS = ["var(--session-color-blue)", "var(--session-color-green)", "var(--session-color-purple)", "var(--session-color-orange)", "var(--session-color-pink)", "var(--session-color-cyan)", "var(--session-color-yellow)", "var(--session-color-red)"];
 
+/** What each kind of decision is called on its card. */
+const ASK_KIND_LABELS: Readonly<Record<AskKind, string>> = {
+  question: "Question",
+  plan: "Plan",
+  secret: "Secret",
+  decision: "Decision",
+  stalled: "Stalled",
+  conflict: "Conflict",
+  failed: "Failed",
+  report: "Report",
+};
+
+/**
+ * The kinds a card may be put aside. A live question — one a session is blocked on right now — is settled by answering
+ * it, which is what the session is waiting for; a plan, a stall, a failure, a conflict or a report is the board's own
+ * card, so dismissing it only stops it asking.
+ */
+const DISMISSIBLE_KINDS: ReadonlySet<AskKind> = new Set(["plan", "decision", "stalled", "failed", "conflict", "report"]);
+
+/** What the status board says a session is doing, when that is worth a chip in the lane it is drawn in. */
+const COORDINATION_STATE_LABELS: Readonly<Record<CoordinationSessionState, string>> = {
+  planning: "Planning",
+  executing: "Executing",
+  blocked: "Blocked",
+  ready: "Ready",
+  merged: "Merged",
+};
+
+export type DashboardTab = "work" | "host";
+
 export type DashboardChartProps = {
   /** The machine this gateway runs on, which the controller keys its samples by. */
   gateway: string;
@@ -66,10 +107,19 @@ export type DashboardProps = {
   groups: readonly SessionGroup[];
   sessionsLoading: boolean;
   sessionsError: string;
+  /** The gateway's shared status board: its asks and its rows. */
+  board: CoordinationSnapshot | undefined;
+  boardError: string;
+  /** Which of the page's two views is in front. */
+  tab: DashboardTab;
+  /** The ask a link named, which the page marks. */
+  focusedAskId: string | null;
   /** What narrows the lanes; a filter is set when any dimension is non-empty. */
   filters: SessionFilters;
   /** Session ids with an action in flight. */
   busy: ReadonlySet<string>;
+  /** Ask ids with an answer or a dismissal in flight. */
+  busyAskIds: ReadonlySet<string>;
   /** The last action's failure, shown until the operator dismisses it. */
   actionError: string;
   metrics: HostMetrics | undefined;
@@ -77,16 +127,29 @@ export type DashboardProps = {
   workers: readonly WorkerMetrics[];
   workersError: string;
   chart: DashboardChartProps;
+  /** Lane keys shown in full. */
   expandedLists: ReadonlySet<string>;
+  /** Ask ids whose context block is open. */
+  expandedAskIds: ReadonlySet<string>;
+  /** The option picked on each ask. */
+  selectedOptionByAsk: ReadonlyMap<string, string>;
+  /** The operator's own words on each ask. */
+  customTextByAsk: ReadonlyMap<string, string>;
   now: number;
+  onTab: (tab: DashboardTab) => void;
   onRetry: () => void;
   onToggleList: (key: string) => void;
+  onToggleAskContext: (id: string) => void;
+  onSelectAskOption: (id: string, optionId: string) => void;
+  onAskText: (id: string, text: string) => void;
+  onAnswerAsk: (ask: DurableAsk, confirmed?: boolean) => void;
+  onDismissAsk: (ask: DurableAsk) => void;
   onFilters: (patch: Partial<SessionFilters>) => void;
   onClearFilters: () => void;
   onDismissActionError: () => void;
   onAnswer: (session: SessionView, question: NonNullable<SessionView["question"]>, answer: { value: string } | { confirmed: boolean }) => void;
   onResume: (session: SessionView) => void;
-  onOpenSession: (session: SessionView) => void;
+  onOpenSession: (id: string) => void;
 };
 
 type Metric = { value: string; detail: string; path?: string; percent?: number };
@@ -234,12 +297,13 @@ function machineBlock(machine: Machine, processTitle: string) {
   </article>`;
 }
 
+/** The second view: one chart and a card per host metric for every machine HUI may read. */
 function activitySection(props: DashboardProps) {
   const { chart: state } = props;
   const all = machines(props, state.gateway);
   const shown = all.filter((machine) => !state.hidden.has(machine.id));
   const retry = html`<button class="btn btn--sm" type="button" @click=${props.onRetry}>Retry</button>`;
-  return html`<section class="settings-section dashboard-page__activity" data-testid="dashboard-activity"><header class="settings-section__header"><div class="settings-section__copy"><h2 class="settings-section__heading">Activity</h2><p class="settings-section__desc">This gateway's host and every worker's own machine, sampled every 15 seconds, and every 5 while this page is open. Opening this page never wakes a worker.</p></div></header>
+  return html`<section class="settings-section dashboard-page__activity" data-testid="dashboard-activity"><header class="settings-section__header"><div class="settings-section__copy"><h2 class="settings-section__heading">Host metrics</h2><p class="settings-section__desc">This gateway's host and every worker's own machine, sampled every 15 seconds, and every 5 while this page is open. Opening this page never wakes a worker.</p></div></header>
     ${props.metricsError && props.metrics ? html`<div class="callout warning dashboard-callout" role="alert">The last read of this machine failed: ${props.metricsError}. Showing the one before.${retry}</div>` : nothing}
     ${props.workersError ? html`<div class="callout warning dashboard-callout" role="alert">Could not read the workers: ${props.workersError}</div>` : nothing}
     <div class="dashboard-machines" role="group" aria-label="Machines">${all.map((machine, index) => machineChip(props, machine, index))}</div>
@@ -255,7 +319,7 @@ function activitySection(props: DashboardProps) {
 /** Whether any filter narrows the lanes, so the filter bar and its Clear button are worth drawing. */
 const hasFilters = (filters: SessionFilters) => Boolean(filters.group || filters.status || filters.worker || filters.stage || filters.query.trim());
 
-/** The dotted session line: each part that has something to say, separated by a middle dot. */
+/** The dotted line of a row: each part that has something to say, separated by a middle dot. */
 const dotted = (parts: readonly unknown[]) => parts
   .filter((part) => typeof part === "string" ? part.length > 0 : part !== nothing && part !== undefined)
   .flatMap((part, index) => (index === 0 ? [part] : [" · ", part]));
@@ -283,19 +347,23 @@ function progressReading(card: ProgressCard | undefined): string | undefined {
   return note === "" ? undefined : note;
 }
 
-/** Why a stopped session is in the Fix lane: what the run reported, else what HUI knows about how it stopped. */
+/** Why a stopped session is in a lane: what the run reported, else what HUI knows about how it stopped. */
 const failureOf = (session: SessionView) => session.failure?.trim()
   || (session.status === "disconnected" ? "Disconnected" : "The last run failed.");
 
 const pause = (event: MouseEvent) => event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
 
-/** A link to the session that opens it in place, keeping a modified click for the browser. */
-function sessionAnchor(session: SessionView, props: DashboardProps, className: string, content: unknown, label?: string) {
-  const href = navigationPath({ kind: "session", id: session.id });
+function chip(kind: string, label: string, tone?: string, tooltip?: string) {
+  return html`<span class="dashboard-chip dashboard-chip--${kind}" data-tone=${tone ?? nothing} data-hui-tooltip=${tooltip ?? nothing}>${label}</span>`;
+}
+
+/** A link into a session that opens it in place, keeping a modified click for the browser. */
+function sessionAnchor(id: string, className: string, content: unknown, props: DashboardProps, label?: string) {
+  const href = navigationPath({ kind: "session", id });
   const open = (event: MouseEvent) => {
     if (pause(event)) return;
     event.preventDefault();
-    props.onOpenSession(session);
+    props.onOpenSession(id);
   };
   // The title link takes its name from its own text; an action link says which session it opens.
   return label === undefined
@@ -303,37 +371,40 @@ function sessionAnchor(session: SessionView, props: DashboardProps, className: s
     : html`<a class=${className} href=${href} aria-label=${label} @click=${open}>${content}</a>`;
 }
 
-/** A pointer click anywhere on a row that is not a link or a button opens its session. */
-function rowClick(session: SessionView, props: DashboardProps) {
-  return (event: MouseEvent) => {
-    if (pause(event)) return;
-    if ((event.target as Element | null)?.closest("a, button")) return;
-    props.onOpenSession(session);
-  };
-}
-
-function chip(kind: string, label: string, tone?: string, tooltip?: string) {
-  return html`<span class="dashboard-chip dashboard-chip--${kind}" data-tone=${tone ?? nothing} data-hui-tooltip=${tooltip ?? nothing}>${label}</span>`;
-}
-
-/** The chips a row keeps in its compact meta line: its machine, an unread mark outside the Unread lane, its subagents
- * and its pull requests. A chip whose name is already on the row adds nothing and is left out. */
-function sessionChips(lane: SessionLane, session: SessionView, summary: SessionSummary) {
+/** The chips a session row keeps in its compact meta line: its machine, an unread mark outside the lane that says it,
+ * its subagents and its pull requests. A chip whose name is already on the row adds nothing and is left out. */
+function sessionChips(lane: SessionLaneKey, session: SessionView, summary: SessionSummary) {
   const subagents = summary.subagents.get(session.id);
   return [
     // A chip ends in an ellipsis when its name is wider than its row, so it keeps the whole name in HUI's tooltip.
     session.worker ? chip("worker", session.worker.name, undefined, session.worker.name) : nothing,
-    session.unread && lane.key !== "unread" ? chip("unread", "Unread") : nothing,
+    session.unread && lane !== "ready" ? chip("unread", "Unread") : nothing,
     subagents ? chip("subagent", `${subagents.total} subagent${subagents.total === 1 ? "" : "s"}${subagents.active ? ` · ${subagents.active} running` : ""}`) : nothing,
     ...(session.pullRequests ?? []).map((pullRequest) => chip("pr", `#${pullRequest.number}${pullRequest.state ? ` ${pullRequestStateLabel(pullRequest.state)}` : ""}`,
       pullRequest.state ?? "unknown", pullRequestAccessibleLabel(pullRequest))),
   ].filter((entry) => entry !== nothing);
 }
 
-/** The one-line answer control of a waiting session, by the method the question asks for. A row keeps one way into
- * its session: the option buttons beside *Open*, or *Open to answer* alone, because the title already links there. */
+/** What the status board adds to a row at work: the state it is in, the contract revisions it still owes, the
+ * supervisor's budget and what it depends on. A row the board does not hold adds nothing. */
+function coordinationChips(row: CoordinationSessionRow | undefined, rows: ReadonlyMap<string, CoordinationSessionRow>): unknown[] {
+  if (!row) return [];
+  const pending = pendingRevisions(row);
+  return [
+    row.state === "planning" || row.state === "executing" || row.state === "blocked" ? chip("state", COORDINATION_STATE_LABELS[row.state], row.state) : nothing,
+    pending ? chip("pending", `Δ${pending} pending`, "pending", `${pending} contract revision${pending === 1 ? "" : "s"} not applied yet`) : nothing,
+    row.supervisorAttempts > 0 ? chip("supervisor", `auto ${row.supervisorAttempts}/${row.supervisorBudget}`, "supervisor", "Runs the supervisor spent on this session") : nothing,
+    row.autoAnsweredCount > 0 ? chip("auto", `auto-answered ${row.autoAnsweredCount}`, "auto", "Questions HUI answered for the supervisor") : nothing,
+    ...row.dependsOn.map((id) => chip("depends", `after ${rows.get(id)?.title ?? id.slice(0, 8)}`, "depends", rows.get(id)?.title ?? id)),
+  ];
+}
+
+/** The one-line answer control of a waiting session that no card speaks for yet: the method the question asks for. A
+ * row keeps one way into its session — the option buttons, or *Open to answer* alone, because the title already links
+ * there. A session the board holds is drawn as its card instead, so this is the fallback for a question the last read
+ * has not seen. */
 function answerActions(session: SessionView, props: DashboardProps) {
-  const open = sessionAnchor(session, props, "dashboard-action dashboard-action--link", "Open", `Open ${session.title}`);
+  const open = sessionAnchor(session.id, "dashboard-action dashboard-action--link", "Open", props, `Open ${session.title}`);
   const question = session.question;
   if (!question) return [open];
   const busy = props.busy.has(session.id);
@@ -342,21 +413,20 @@ function answerActions(session: SessionView, props: DashboardProps) {
       @click=${() => props.onAnswer(session, question, choice)}>${busy ? "Answering…" : label}</button>`;
   if (question.method === "select") {
     const choices = (question.options ?? []).slice(0, MAX_ANSWER_OPTIONS);
-    // A select the gateway sent without options holds one over 120 characters: it answers in the session, where the
-    // whole list is drawn, because no button may name a choice the agent did not offer.
     if (choices.length) return [...choices.map((option) => answer(option, { value: option })), open];
   }
   if (question.method === "confirm") return [answer("Yes", { confirmed: true }), answer("No", { confirmed: false }), open];
-  return [sessionAnchor(session, props, "dashboard-action dashboard-action--link", "Open to answer")];
+  return [sessionAnchor(session.id, "dashboard-action dashboard-action--link", "Open to answer", props)];
 }
 
-/** What the row offers by its lane: answering or resuming in place, and always a way into the session. Resume is offered
- * only for an idle session, the one state the resume route accepts: a failed turn settles idle with its runtime still
- * there, while `error` and `disconnected` mean the runtime is gone, so that row opens the session to be retried. */
-function rowActions(lane: SessionLane, session: SessionView, props: DashboardProps) {
-  if (lane.key === "answer") return answerActions(session, props);
-  const open = sessionAnchor(session, props, "dashboard-action dashboard-action--link", "Open", `Open ${session.title}`);
-  if (lane.key !== "fix" || session.status !== "idle") return [open];
+/** What a session row offers by its lane: resuming or answering in place, and always a way into the session. Resume is
+ * offered only for an idle session, the one state the resume route accepts: a failed turn settles idle with its runtime
+ * still there, while `error` and `disconnected` mean the runtime is gone, so that row opens the session to be retried. */
+function rowActions(lane: SessionLaneKey, session: SessionView, props: DashboardProps) {
+  const open = sessionAnchor(session.id, "dashboard-action dashboard-action--link", "Open", props, `Open ${session.title}`);
+  if (lane !== "needs-you") return [open];
+  if (session.status === "waiting" && session.question) return answerActions(session, props);
+  if (session.status !== "idle") return [open];
   const busy = props.busy.has(session.id);
   return [
     html`<button class="btn btn--sm dashboard-action" type="button" ?disabled=${busy} @click=${() => props.onResume(session)}>${busy ? "Resuming…" : "Resume"}</button>`,
@@ -364,35 +434,135 @@ function rowActions(lane: SessionLane, session: SessionView, props: DashboardPro
   ];
 }
 
-function sessionRow(lane: SessionLane, session: SessionView, props: DashboardProps, summary: SessionSummary) {
-  const questionTitle = session.question?.title?.trim();
-  const progress = progressReading(session.progress);
-  // The question leads its row in quotes; the session's own title moves to the line below, with why it is listed there.
-  const question = lane.key === "answer" && questionTitle ? `“${questionTitle}”` : undefined;
-  const leads = question !== undefined;
-  const title = question ?? session.title;
+/** What a row says it waits for, in its own lane. */
+function rowReason(lane: SessionLaneKey, session: SessionView): unknown {
+  if (lane === "needs-you") {
+    // A question is the card's to state; a row here is a session that stopped, or one no card speaks for yet.
+    return session.status === "waiting" ? nothing : html`<p class="dashboard-row__failure">${failureOf(session)}</p>`;
+  }
+  if (lane === "flight") return html`<p class="dashboard-row__progress">${progressReading(session.progress) ?? DASHBOARD_STATUS_LABELS[session.status]}</p>`;
+  if (session.unread) return html`<p class="dashboard-row__progress"><span class="dashboard-row__why" data-tone="info">Unread answer</span></p>`;
+  return nothing;
+}
+
+/** The meta line under a session's title: its group, stage, and the verb its lane gives the time it changed. */
+function rowLine(lane: SessionLaneKey, session: SessionView, props: DashboardProps): unknown[] {
   const group = session.group ? sessionGroupLabel(session.group) : nothing;
   const stage = isSessionStage(session.stage) ? SESSION_STAGE_LABELS[session.stage] : nothing;
-  const detail = lane.key === "fix" ? html`<p class="dashboard-row__failure">${failureOf(session)}</p>`
-    : lane.key === "flight" ? html`<p class="dashboard-row__progress">${progress ?? DASHBOARD_STATUS_LABELS[session.status]}</p>`
-    : lane.key === "unread" && progress ? html`<p class="dashboard-row__progress">${progress}</p>`
-    : nothing;
-  const line = lane.key === "answer"
-    ? dotted([leads ? session.title : nothing, group, stage, ago("waiting", session.updatedAt, props.now)])
-    : lane.key === "fix" ? dotted([group, stage, ago("stopped", session.updatedAt, props.now)])
-    : lane.key === "parked" ? dotted([group, stage, ago("last answer read", session.updatedAt, props.now)])
-    : dotted([group, stage, lane.key === "unread" || lane.key === "flight" ? timeAgo(session.updatedAt, props.now) : nothing]);
-  const chips = sessionChips(lane, session, summary);
-  return html`<li class="dashboard-row dashboard-row--${lane.key}" data-testid="dashboard-row" data-session-id=${session.id} @click=${rowClick(session, props)}>
+  if (lane === "needs-you") return dotted([group, stage, ago("stopped", session.updatedAt, props.now)]);
+  if (lane === "flight") return dotted([group, stage, timeAgo(session.updatedAt, props.now)]);
+  return dotted([group, isSessionStage(session.stage) ? stage : "Parked", session.unread ? nothing : ago("last answer read", session.updatedAt, props.now)]);
+}
+
+function sessionRow(lane: SessionLane, session: SessionView, props: DashboardProps, summary: SessionSummary, rows: ReadonlyMap<string, CoordinationSessionRow>) {
+  const line = rowLine(lane.key, session, props);
+  const chips = [...sessionChips(lane.key, session, summary), ...(lane.key === "flight" ? coordinationChips(rows.get(session.id), rows) : [])]
+    .filter((entry) => entry !== nothing);
+  const question = lane.key === "needs-you" && session.status === "waiting" ? session.question?.title?.trim() : undefined;
+  return html`<li class="dashboard-row dashboard-row--${lane.key}" data-testid="dashboard-row" data-session-id=${session.id}>
     <div class="dashboard-row__head">
-      ${sessionAnchor(session, props, "dashboard-row__title", html`<span class="dashboard-row__title-text">${title}</span>`)}
-      ${lane.key === "answer" && !leads ? html`<span class="dashboard-row__why" data-tone="waiting">Waiting for your answer</span>` : nothing}
-      ${lane.key === "unread" ? html`<span class="dashboard-row__why" data-tone="info">Unread answer</span>` : nothing}
+      ${sessionAnchor(session.id, "dashboard-row__title", html`<span class="dashboard-row__title-text">${question ? `“${question}”` : session.title}</span>`, props)}
+      ${lane.key === "needs-you" && question ? html`<span class="dashboard-row__why" data-tone="waiting">Waiting for your answer</span>` : nothing}
     </div>
-    ${detail}
-    ${line.length ? html`<p class="dashboard-row__line">${line}</p>` : nothing}
+    ${rowReason(lane.key, session)}
+    ${line.length ? html`<p class="dashboard-row__line">${question ? dotted([session.title, ...line]) : line}</p>` : nothing}
     ${chips.length ? html`<p class="dashboard-row__chips">${chips}</p>` : nothing}
-    <div class="dashboard-row__actions">${rowActions(lane, session, props)}</div>
+    <div class="dashboard-row__actions">${rowActions(lane.key, session, props)}</div>
+  </li>`;
+}
+
+/** One line of an ask's context: what it is called, and what it says. */
+function contextLine(label: string, value: string) {
+  return html`<div class="dashboard-ask__context-line"><span class="dashboard-ask__context-label">${label}</span><p class="dashboard-ask__context-value">${value}</p></div>`;
+}
+
+/** The options an ask offers as radio cards, the recommended one marked. A card is a thumb-sized target at a phone's
+ * width: the whole row is the control. */
+function askOptions(ask: DurableAsk, props: DashboardProps) {
+  const selected = props.selectedOptionByAsk.get(ask.id);
+  const busy = props.busyAskIds.has(ask.id);
+  if (!ask.options.length) {
+    // A question that offers no option and takes no words asks yes or no, which is what a runtime's own confirm does.
+    if (ask.freeText) return nothing;
+    return html`<fieldset class="dashboard-ask__choices dashboard-ask__choices--confirm"><legend class="dashboard-ask__legend">Your answer</legend>
+      <div class="dashboard-ask__confirm">
+        <button class="btn btn--sm dashboard-ask__confirm-yes" type="button" ?disabled=${busy} @click=${() => props.onAnswerAsk(ask, true)}>${busy ? "Sending…" : "Yes"}</button>
+        <button class="btn btn--sm dashboard-ask__confirm-no" type="button" ?disabled=${busy} @click=${() => props.onAnswerAsk(ask, false)}>No</button>
+      </div>
+    </fieldset>`;
+  }
+  return html`<fieldset class="dashboard-ask__choices"><legend class="dashboard-ask__legend">Your answer</legend>
+    ${ask.options.map((option) => html`<label class="dashboard-option ${option.id === selected ? "dashboard-option--selected" : ""}">
+      <input type="radio" name=${`ask-${ask.id}-option`} value=${option.id} .checked=${option.id === selected}
+        ?disabled=${busy} @change=${() => props.onSelectAskOption(ask.id, option.id)} />
+      <span class="dashboard-option__body">
+        <span class="dashboard-option__line"><span class="dashboard-option__label">${option.label}</span>${option.recommended ? html`<span class="dashboard-option__badge">Recommended</span>` : nothing}</span>
+        ${option.description ? html`<span class="dashboard-option__description">${option.description}</span>` : nothing}
+        ${option.consequence ? html`<span class="dashboard-option__consequence">${option.consequence}</span>` : nothing}
+      </span>
+    </label>`)}
+  </fieldset>`;
+}
+
+/** The box for the operator's own words, which a question that takes them always offers beside its options. */
+function askTextInput(ask: DurableAsk, props: DashboardProps) {
+  if (!ask.freeText) return nothing;
+  const busy = props.busyAskIds.has(ask.id);
+  return html`<label class="dashboard-ask__text">
+    <span class="dashboard-ask__text-label">Or answer in your own words</span>
+    <input type="text" autocomplete="off" .value=${live(props.customTextByAsk.get(ask.id) ?? "")} ?disabled=${busy}
+      @input=${(event: Event) => props.onAskText(ask.id, (event.target as HTMLInputElement).value)} />
+  </label>`;
+}
+
+/** One decision waiting on the operator, answered where it is written. */
+function askCard(ask: DurableAsk, props: DashboardProps) {
+  const busy = props.busyAskIds.has(ask.id);
+  const expanded = props.expandedAskIds.has(ask.id);
+  const focused = props.focusedAskId === ask.id;
+  const confirm = ask.options.length === 0 && !ask.freeText;
+  const canSend = Boolean(props.selectedOptionByAsk.get(ask.id) || (props.customTextByAsk.get(ask.id) ?? "").trim());
+  const contextId = `dashboard-ask-context-${ask.id}`;
+  const group = ask.group ? sessionGroupLabel(ask.group) : nothing;
+  const pr = ask.prLabel
+    ? ask.prUrl
+      ? html`<a class="dashboard-chip dashboard-chip--pr" href=${ask.prUrl} target="_blank" rel="noreferrer noopener">${ask.prLabel}</a>`
+      : chip("pr", ask.prLabel)
+    : nothing;
+  return html`<li class="dashboard-ask dashboard-ask--${ask.kind} ${focused ? "dashboard-ask--focused" : ""}" data-testid="dashboard-ask"
+    data-ask-id=${ask.id} data-kind=${ask.kind} data-focused=${String(focused)}>
+    <div class="dashboard-ask__head">
+      <span class="dashboard-chip dashboard-chip--kind" data-kind=${ask.kind}>${ASK_KIND_LABELS[ask.kind]}</span>
+      ${sessionAnchor(ask.sessionId, "dashboard-ask__session", ask.sessionTitle, props)}
+      ${group === nothing ? nothing : html`<span class="dashboard-ask__group">${group}</span>`}
+      ${pr}
+      ${ago("waiting", ask.createdAt, props.now)}
+      <button class="dashboard-ask__context-toggle" type="button" aria-expanded=${String(expanded)} aria-controls=${contextId}
+        @click=${() => props.onToggleAskContext(ask.id)}>${expanded ? "Hide context" : "Context"}</button>
+    </div>
+    ${ask.title.trim() && ask.title.trim() !== ask.question.trim() ? html`<p class="dashboard-ask__title">${ask.title}</p>` : nothing}
+    <p class="dashboard-ask__question">${ask.question}</p>
+    ${ask.answerText && !expanded ? html`<p class="dashboard-ask__answered">Answered “${ask.answerText}” and not delivered yet.</p>` : nothing}
+    ${expanded ? html`<div class="dashboard-ask__context" id=${contextId}>
+      ${ask.blocks ? contextLine("Blocks", ask.blocks) : nothing}
+      ${ask.originRequest ? contextLine("You asked", ask.originRequest) : nothing}
+      ${ask.why ? contextLine("Why", ask.why) : nothing}
+      ${ask.evidence.length ? html`<div class="dashboard-ask__context-line"><span class="dashboard-ask__context-label">Evidence</span><p class="dashboard-ask__chips">${ask.evidence.map((evidence) => evidence.href
+        ? html`<a class="dashboard-chip dashboard-chip--evidence" href=${evidence.href} target="_blank" rel="noreferrer noopener" data-hui-tooltip=${evidence.detail ?? nothing}>${evidence.label}</a>`
+        : chip("evidence", evidence.label, undefined, evidence.detail))}</p></div>` : nothing}
+      ${ask.planMarkdown ? html`<div class="dashboard-ask__context-line"><span class="dashboard-ask__context-label">Plan</span><pre class="dashboard-ask__plan" data-testid="dashboard-ask-plan" tabindex="0">${ask.planMarkdown}</pre></div>` : nothing}
+    </div>` : nothing}
+    ${askOptions(ask, props)}
+    ${askTextInput(ask, props)}
+    <div class="dashboard-ask__actions">
+      ${confirm ? nothing : html`<button class="btn btn--sm dashboard-ask__send" type="button" ?disabled=${!canSend || busy}
+        @click=${() => props.onAnswerAsk(ask)}>${busy ? "Sending…" : "Send Answer"}</button>`}
+      ${sessionAnchor(ask.sessionId, "dashboard-action dashboard-action--link", "Open session", props, `Open ${ask.sessionTitle}`)}
+      ${DISMISSIBLE_KINDS.has(ask.kind) ? html`<button class="btn btn--sm dashboard-ask__dismiss" type="button" ?disabled=${busy}
+        @click=${() => props.onDismissAsk(ask)}>Dismiss</button>` : nothing}
+    </div>
+    ${ask.deliveryError ? html`<p class="dashboard-ask__error" role="alert">${ask.deliveryError}</p>` : nothing}
+    ${ask.state === "answered" ? html`<p class="dashboard-ask__note">Your answer is recorded. It reached no session yet, so the card stays.</p>` : nothing}
   </li>`;
 }
 
@@ -416,7 +586,7 @@ function filterBar(props: DashboardProps, choices: FilterOptions) {
   const { filters } = props;
   return html`<div class="dashboard-filters" data-testid="dashboard-filters">
     <div class="data-table-search dashboard-filters__search">
-      <input type="search" aria-label="Search sessions" placeholder="Search title or project" autocomplete="off"
+      <input type="search" aria-label="Search sessions" placeholder="Search title, project or decision" autocomplete="off"
         .value=${live(filters.query)} @input=${(event: Event) => props.onFilters({ query: (event.target as HTMLInputElement).value })} />
     </div>
     <div class="dashboard-filters__field">${filterPicker("Group", "All groups", filters.group, choices.groups, (group) => props.onFilters({ group }))}</div>
@@ -427,11 +597,11 @@ function filterBar(props: DashboardProps, choices: FilterOptions) {
   </div>`;
 }
 
-/** How many of the sessions in flight pass the filters, and how many are only counted because they are finished. */
+/** How many of the sessions in flight pass the filters, and how many decisions wait beside them. */
 function countLine(props: DashboardProps, summary: SessionSummary) {
   return html`<p class="dashboard-count" role="status" data-testid="dashboard-count">
     <strong class="dashboard-count__matched">${summary.matched} of ${summary.total} ${summary.total === 1 ? "session" : "sessions"}</strong>
-    ${summary.finished ? html`<span class="dashboard-count__finished">· ${summary.finished} finished</span>` : nothing}
+    ${summary.asks ? html`<span class="dashboard-count__asks">· ${summary.asks} ${summary.asks === 1 ? "decision" : "decisions"}</span>` : nothing}
     ${props.sessionsLoading && summary.total > 0 ? html`<span class="dashboard-count__updating" data-testid="dashboard-updating">Updating…</span>` : nothing}
   </p>`;
 }
@@ -439,14 +609,14 @@ function countLine(props: DashboardProps, summary: SessionSummary) {
 /** What each lane holds, in lane order; a lane with nothing in it reads muted. */
 function statStrip(summary: SessionSummary) {
   return html`<ul class="dashboard-stats" data-testid="dashboard-stats">${summary.lanes.map((lane) => html`
-    <li class="dashboard-stat${lane.sessions.length ? "" : " dashboard-stat--zero"}" data-lane=${lane.key}>
-      <strong class="dashboard-stat__count">${lane.sessions.length}</strong><span class="dashboard-stat__label">${lane.label}</span>
+    <li class="dashboard-stat${lane.rows.length ? "" : " dashboard-stat--zero"}" data-lane=${lane.key}>
+      <strong class="dashboard-stat__count">${lane.rows.length}</strong><span class="dashboard-stat__label">${lane.label}</span>
     </li>`)}</ul>`;
 }
 
 function emptyState(props: DashboardProps, summary: SessionSummary) {
   if (!hasFilters(props.filters)) {
-    return html`<p class="dashboard-empty" data-testid="dashboard-empty">${summary.finished ? "No sessions in flight." : "No sessions yet."}</p>`;
+    return html`<p class="dashboard-empty" data-testid="dashboard-empty">${summary.total ? "No sessions in flight." : "No sessions yet."}</p>`;
   }
   return html`<div class="dashboard-empty-state" data-testid="dashboard-empty">
     <p class="dashboard-empty">No sessions match these filters.</p>
@@ -454,44 +624,69 @@ function emptyState(props: DashboardProps, summary: SessionSummary) {
   </div>`;
 }
 
-function laneSection(lane: SessionLane, props: DashboardProps, summary: SessionSummary) {
+function laneSection(lane: SessionLane, props: DashboardProps, summary: SessionSummary, rows: ReadonlyMap<string, CoordinationSessionRow>) {
   const id = `dashboard-list-${lane.key}`;
-  const expanded = props.expandedLists.has(lane.key);
-  const shown = expanded ? lane.sessions : lane.sessions.slice(0, DASHBOARD_ROWS);
+  const focusedBeyond = props.focusedAskId !== null && lane.rows.slice(DASHBOARD_ROWS).some((row) => row.kind === "ask" && row.ask.id === props.focusedAskId);
+  const expanded = props.expandedLists.has(lane.key) || focusedBeyond;
+  const shown = expanded ? lane.rows : lane.rows.slice(0, DASHBOARD_ROWS);
+  const draw = (row: DashboardRow) => row.kind === "ask" ? askCard(row.ask, props) : sessionRow(lane, row.session, props, summary, rows);
   return html`<section class="dashboard-lane" data-testid=${`dashboard-lane-${lane.key}`} data-lane=${lane.key}>
     <header class="dashboard-lane__head">
       <h3 class="dashboard-lane__title"><span class="dashboard-lane__dot" aria-hidden="true"></span>${lane.label}</h3>
-      <span class="settings-count">${lane.sessions.length}</span>
+      <span class="settings-count">${lane.rows.length}</span>
     </header>
-    <ul class="dashboard-rows" id=${id}>${shown.map((session) => sessionRow(lane, session, props, summary))}</ul>
-    ${lane.sessions.length > DASHBOARD_ROWS ? html`<button class="dashboard-more" type="button" aria-controls=${id} aria-expanded=${String(expanded)} @click=${() => props.onToggleList(lane.key)}>${expanded ? "Show fewer" : `Show all ${lane.sessions.length}`}</button>` : nothing}
+    <ul class="dashboard-rows" id=${id}>${shown.map(draw)}</ul>
+    ${lane.rows.length > DASHBOARD_ROWS ? html`<button class="dashboard-more" type="button" aria-controls=${id} aria-expanded=${String(expanded)} @click=${() => props.onToggleList(lane.key)}>${expanded ? "Show fewer" : `Show all ${lane.rows.length}`}</button>` : nothing}
   </section>`;
 }
 
-function sessionsSection(props: DashboardProps) {
-  const summary = summarizeSessions(props.groups, props.filters);
+/** The first view: the three lanes of work, narrowed and counted. */
+function workSection(props: DashboardProps) {
+  const summary = summarizeSessions(props.groups, props.filters, props.board?.asks ?? []);
   // Each choice counts what picking it would show, so the pickers need the filters that are on.
-  const choices = filterOptions(props.groups, props.filters);
-  const lanes = summary.lanes.filter((lane) => lane.sessions.length);
-  const actionError = props.actionError ? html`<div class="callout danger dashboard-callout" role="alert" data-testid="dashboard-action-error">${props.actionError}<button class="btn btn--sm" type="button" @click=${props.onDismissActionError}>Dismiss</button></div>` : nothing;
-  const empty = summary.matched === 0
+  const choices = filterOptions(props.groups, props.filters, props.board?.asks ?? []);
+  const rows = coordinationRowBySession(props.board);
+  const lanes = summary.lanes.filter((lane) => lane.rows.length);
+  const empty = summary.lanes.every((lane) => lane.rows.length === 0)
     ? props.sessionsLoading && summary.total === 0
       ? html`<p class="dashboard-empty" role="status">Reading sessions…</p>`
       : emptyState(props, summary)
     : nothing;
-  return html`<section class="settings-section dashboard-page__sessions" data-testid="dashboard-sessions">
-    <header class="settings-section__header"><div class="settings-section__copy"><h2 class="settings-section__heading">Sessions</h2><p class="settings-section__desc">The sessions that stopped and the ones still running, grouped by what they need from you.</p></div></header>
+  const actionError = props.actionError ? html`<div class="callout danger dashboard-callout" role="alert" data-testid="dashboard-action-error">${props.actionError}<button class="btn btn--sm" type="button" @click=${props.onDismissActionError}>Dismiss</button></div>` : nothing;
+  return html`<section class="settings-section dashboard-page__work" data-testid="dashboard-work">
     ${props.sessionsError ? html`<div class="callout danger dashboard-callout" role="alert">${props.sessionsError}</div>` : nothing}
-    ${summary.total || hasFilters(props.filters) ? filterBar(props, choices) : nothing}
+    ${props.boardError ? html`<div class="callout warning dashboard-callout" role="alert" data-testid="dashboard-board-error">Could not read the status board: ${props.boardError}</div>` : nothing}
+    ${summary.total || summary.asks || hasFilters(props.filters) ? filterBar(props, choices) : nothing}
     ${countLine(props, summary)}
     ${statStrip(summary)}
     ${actionError}
     ${empty}
-    ${lanes.map((lane) => laneSection(lane, props, summary))}
+    ${lanes.map((lane) => laneSection(lane, props, summary, rows))}
   </section>`;
+}
+
+/** The page's two views, in strip order: the work in flight (with how many decisions wait on the operator) and the
+ * machines that run it. */
+function viewTabs(props: DashboardProps): readonly HuiTab[] {
+  const waiting = summarizeSessions(props.groups, props.filters, props.board?.asks ?? []).lanes[0]?.rows.length ?? 0;
+  const tab = (value: DashboardTab, label: unknown): HuiTab => ({
+    value,
+    label,
+    boxClass: `dashboard-tab ${props.tab === value ? "dashboard-tab--active" : ""}`,
+    buttonClass: "dashboard-tab__select",
+    labelClass: "dashboard-tab__label",
+  });
+  return [
+    tab("work", html`Work${waiting ? html`<span class="settings-count dashboard-tab__count" data-testid="dashboard-tab-count">${waiting}</span>` : nothing}`),
+    tab("host", "Host metrics"),
+  ];
 }
 
 export function renderDashboard(props: DashboardProps): TemplateResult {
   return html`<header class="content-header content-header--settings"><div><div class="page-title">Dashboard</div><div class="page-subtitle">The sessions in flight and the resource use of the machines that run them.</div></div></header>
-    <main class="settings-page settings-page--wide dashboard-page" data-testid="dashboard">${sessionsSection(props)}${activitySection(props)}</main>`;
+    <main class="settings-page settings-page--wide dashboard-page" data-testid="dashboard">
+      <hui-tabs class="dashboard-tabs" aria-label="Dashboard views" .value=${props.tab} .tabs=${viewTabs(props)}
+        @hui-tab-select=${(event: CustomEvent<{ value: string }>) => props.onTab(event.detail.value === "host" ? "host" : "work")}></hui-tabs>
+      ${props.tab === "host" ? activitySection(props) : workSection(props)}
+    </main>`;
 }
