@@ -2175,17 +2175,41 @@ test("the attachment rail is as wide as the composer, so overflowing chips are c
     "@media (max-width: 932px) and (max-height: 500px) and (orientation: landscape)", "and it lives in the query the sheet's padding lives in");
   // The sheet fades exactly the editor's inline inset, which is narrower than one chip gap, so a chip boundary landing on
   // the clip edge leaves the band painting the gap: the rail looks finished while chips sit hidden past the edge. HUI
-  // declares its own trailing band and keeps the sheet's mask shapes. Both widths are multiples of the same token, so
-  // this guard compares the two multipliers rather than one hardcoded pixel value.
+  // declares its own trailing band and keeps the sheet's mask shapes, widening it where a phone rail shows only about two
+  // chips. Both widths are multiples of the same token, so this guard compares the multipliers rather than one hardcoded
+  // pixel value, and it reads every band the sheet declares rather than only the one the cascade ends on.
   const insetBlockTimes = (value: string | undefined) => value === undefined ? Number.NaN
     : Number(new RegExp("^calc\\(var\\(--chat-composer-editor-inset-block\\)\\s*\\*\\s*(\\d+(?:\\.\\d+)?)\\)$", "u").exec(value)?.[1]);
   const gapTimes = insetBlockTimes(declared(railRules, "gap").at(0));
-  const fade = declared(railRules, "--chat-attachment-fade").at(-1);
-  assert.ok(fade, "the rail declares the width of its own trailing fade");
-  const fadeTimes = insetBlockTimes(fade);
   assert.ok(Number.isFinite(gapTimes), `the sheet's chip gap is a multiple of the block inset: ${declared(railRules, "gap").join(", ")}`);
-  assert.ok(Number.isFinite(fadeTimes), `and so is HUI's band: ${fade}`);
-  assert.ok(fadeTimes > gapTimes, `the band (${fadeTimes}x the block inset) crosses a chip, not only the gap (${gapTimes}x)`);
+  // Every band in the sheet, each with the media query it sits in (empty at the top level): a phone band and the desktop
+  // one are both read off the stylesheet's own text, and neither number is written here.
+  const bands: { fade: string; times: number; media: string }[] = [];
+  const open: { depth: number; query: string }[] = [];
+  let depth = 0;
+  const declarations = /@media([^{]*)\{|([{}])|(?<![-\w])--chat-attachment-fade\s*:\s*([^;}]+)/gu;
+  for (const match of styles.matchAll(declarations)) {
+    const [, query, brace, value] = match;
+    if (query !== undefined) { depth += 1; open.push({ depth, query: `@media${query}`.replace(/\s+/gu, " ").trim() }); }
+    else if (brace === "{") depth += 1;
+    else if (brace === "}") { depth -= 1; while (open.at(-1) && open.at(-1)!.depth > depth) open.pop(); }
+    else if (value !== undefined) {
+      const fade = value.trim();
+      bands.push({ fade, times: insetBlockTimes(fade), media: open.at(-1)?.query ?? "" });
+    }
+  }
+  assert.ok(bands.length > 1, `every band the sheet declares, not only the first: found ${bands.length}`);
+  for (const band of bands) {
+    assert.ok(Number.isFinite(band.times), `HUI's band is a multiple of the block inset: ${band.media} ${band.fade}`);
+    assert.ok(band.times > gapTimes,
+      `the band (${band.times}x the block inset${band.media ? ` in ${band.media}` : ""}) crosses a chip, not only the gap (${gapTimes}x)`);
+  }
+  const base = bands.filter((band) => band.media === "");
+  const narrow = bands.filter((band) => band.media.includes("max-width: 768px"));
+  assert.equal(base.length, 1, `one band for the desktop rail: ${base.map((band) => band.fade).join(", ")}`);
+  assert.equal(narrow.length, 1, `and one the phone override declares: ${narrow.map((band) => band.media).join(", ")}`);
+  assert.ok(narrow[0]!.times > base[0]!.times,
+    `the band a phone gets (${narrow[0]!.times}x the block inset) is wider than the desktop one (${base[0]!.times}x)`);
   // One selector per mask state, read off the cascade so the pinned sheet's rule and HUI's override both show up.
   const masksFor = (atStart: string, atEnd: string) => {
     const selector = `.chat-attachments-preview[data-scrollable="true"][data-at-start="${atStart}"][data-at-end="${atEnd}"]`;

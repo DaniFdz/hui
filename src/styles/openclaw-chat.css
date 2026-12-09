@@ -304,6 +304,12 @@
 .chat-attachments-preview[data-scrollable="true"][data-at-start="false"][data-at-end="false"] {
   mask-image: linear-gradient(to right, transparent 0, black var(--chat-composer-editor-inset-inline), black calc(100% - var(--chat-attachment-fade)), transparent 100%);
 }
+/* At a phone width the rail shows roughly two chips, so the band above reaches only a chip's trailing border and the rail
+   reads as finished; ten block insets dissolve a visible part of the trailing chip, while desktop keeps the tighter band
+   because it shows more chips and needs less of the ramp. */
+@media (max-width: 768px) {
+  .chat-attachments-preview { --chat-attachment-fade: calc(var(--chat-composer-editor-inset-block) * 10); }
+}
 /* The sheet pads the same card's inline end to cancel the overhang this rail no longer has, and that padding would
    otherwise inset the rail and the footer from the card's inner edge on a phone held sideways. */
 @media (max-width: 932px) and (max-height: 500px) and (orientation: landscape) {
