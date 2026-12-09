@@ -1046,23 +1046,23 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-full);
   color: inherit;
-  opacity: .85;
+  opacity: .95;
   text-decoration: none;
 }
 .app-shell .session-group__chief:hover { background: color-mix(in srgb, var(--bg-hover) 78%, transparent); opacity: 1; }
 .app-shell .session-group__chief:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* sm draws a 32px face and a 28px emoji tile, far larger than this 24px header line needs; both read at 16px, centred in
- * the 22px target, and a face and an emoji read at the same size in the same place. */
-.app-shell .session-group__chief .bot-avatar--face hui-bot-face { --bot-face-size: 16px; }
-.app-shell .session-group__chief .bot-avatar--emoji { width: 16px; height: 16px; margin: 0; font-size: 10px; }
+/* sm draws a 32px face and a 28px emoji tile, far larger than this 24px header line needs; both read at 18px, centred in
+ * the 24px target, so a face and an emoji read at the same size in the same place. */
+.app-shell .session-group__chief .bot-avatar--face hui-bot-face { --bot-face-size: 18px; }
+.app-shell .session-group__chief .bot-avatar--emoji { width: 18px; height: 18px; margin: 0; font-size: 11px; }
 @media (hover: none), (pointer: coarse) {
   .app-shell .session-group__chief { width: 32px; height: 32px; }
-  .app-shell .session-group__chief .bot-avatar--face hui-bot-face { --bot-face-size: 18px; }
-  .app-shell .session-group__chief .bot-avatar--emoji { width: 18px; height: 18px; font-size: 11px; }
+  .app-shell .session-group__chief .bot-avatar--face hui-bot-face { --bot-face-size: 20px; }
+  .app-shell .session-group__chief .bot-avatar--emoji { width: 20px; height: 20px; font-size: 12px; }
 }
 
 .app-shell .sidebar-recent-session__text {

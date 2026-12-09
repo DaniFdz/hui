@@ -1110,9 +1110,9 @@ test("a group with a chief draws that chief in its header as the one link to its
 
   // It matches the ＋ and ⋯ beside it, and grows where the pointer is a finger.
   const styles = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
-  assert.match(styles, /\.session-group__chief \{[^}]*?width: 22px;[^}]*?height: 22px;/u, "the target matches the header's other controls");
-  assert.match(styles, /\.session-group__chief \.bot-avatar--face hui-bot-face \{ --bot-face-size: 16px; \}/u, "a face draws at 16px");
-  assert.match(styles, /\.session-group__chief \.bot-avatar--emoji \{ width: 16px; height: 16px; margin: 0; font-size: 10px; \}/u, "an emoji tile reads at that same 16px");
+  assert.match(styles, /\.session-group__chief \{[^}]*?width: 24px;[^}]*?height: 24px;/u, "the target fills the header's own line");
+  assert.match(styles, /\.session-group__chief \.bot-avatar--face hui-bot-face \{ --bot-face-size: 18px; \}/u, "a face draws at 18px");
+  assert.match(styles, /\.session-group__chief \.bot-avatar--emoji \{ width: 18px; height: 18px; margin: 0; font-size: 11px; \}/u, "an emoji tile reads at that same 18px");
   assert.match(styles, /@media \(hover: none\), \(pointer: coarse\) \{\s*\.app-shell \.session-group__chief \{ width: 32px; height: 32px; \}/u, "and 32px on a phone");
   assert.doesNotMatch(styles, /session-row-creator/u, "the row's old mark is gone from the stylesheet too");
 
