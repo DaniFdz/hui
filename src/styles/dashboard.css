@@ -143,6 +143,7 @@
 .dashboard-empty { margin: 0; color: var(--muted); }
 .dashboard-empty-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-4); border: 1px dashed var(--border); border-radius: var(--radius-lg); }
 .dashboard-callout .btn { margin-inline-start: var(--space-3); }
+.dashboard-archived { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--control-ui-text-xs); }
 
 /* --- The machines the activity monitor shows, the one chart over them, and their cards --- */
 .dashboard-machines { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-end: var(--space-3); }

@@ -184,6 +184,7 @@ export function projectCoordination(input: {
   const asks = new Map<string, DurableAsk>();
   const bySession = new Map(visible.map((session) => [session.id, session]));
   for (const ask of input.stored.asks) {
+    // An archived or deleted session's stored asks stay out of the live board; unarchiving restores them, and doctor clears orphans.
     if (bySession.has(ask.sessionId)) asks.set(ask.id, ask);
   }
   for (const [sessionId, questions] of input.pendingQuestionsBySession) {

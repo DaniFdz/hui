@@ -3855,6 +3855,11 @@ export class HuiApp extends HuiElement {
         onAnswer: this.dashboard.answer,
         onResume: this.dashboard.resume,
         onOpenSession: this.openSessionById,
+        onArchiveSession: (session) => this.setSessionMetadata(session, { archived: true }, "Session archived."),
+        onOpenArchived: () => {
+          this.sessions.sessionsPageProps().onState("archived");
+          this.openPageById("sessions");
+        },
       }),
       onOpenSettings: () => this.navigate({ kind: "settings", page: "integrations" }),
       onOpenSession: (id) => this.navigate({ kind: "session", id }),

@@ -198,6 +198,19 @@ test("asks whose session is archived or deleted are omitted from the board snaps
   assert.equal(board.counts.needsYou, 0);
 });
 
+test("archiving a session hides its row and asks, and restoring it brings both back", () => {
+  const state = stored({ asks: [durableAsk("a1", { sessionId: "s1" })] });
+  const archived = project({ sessions: [session("s1", { archived: true })], state });
+  assert.deepEqual(archived.asks, []);
+  assert.deepEqual(archived.groups, []);
+  assert.equal(archived.counts.needsYou, 0);
+
+  const restored = project({ sessions: [session("s1", { archived: false })], state });
+  assert.deepEqual(restored.asks.map((ask) => ask.id), ["a1"]);
+  assert.equal(restored.groups[0]?.sessions[0]?.sessionId, "s1");
+  assert.equal(restored.counts.needsYou, 1);
+});
+
 test("a state the gateway or a chief wrote stands, so a mode switch and a plan's approval reach the board at once", async () => {
   const { projectCoordination } = await import("./projection.ts");
   const facts = [{ id: "s1", title: "Parser rewrite", group: "hui", updatedAt: "2026-05-01T08:00:00.000Z" }];
