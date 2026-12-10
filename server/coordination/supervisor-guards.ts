@@ -74,13 +74,17 @@ export function isHardBlockedQuestion(question: GuardQuestion): boolean {
 }
 
 /**
- * Whether this question is a card only the operator fills in: a questionnaire with more than one question. The gateway
- * composes one answer entry for a questionnaire it answers itself, and the session's `parseAnswers` wants one per
- * question, so its own attempt would be refused after the fact — and that refusal is written onto the operator's open
- * card. It is the operator's from the start, so it is left where they already look, like a hard-blocked question.
+ * Whether this question is a card only the operator fills in: a questionnaire with more than one question, or one whose
+ * question offers no option to pick — a slider's number or a long text. The gateway composes one answer entry for a
+ * questionnaire it answers itself, and that answer names an option, so the session's `parseAnswers` wants one entry per
+ * question and a slider's or a text's own answer where there is no option: its own attempt would be refused after the
+ * fact, and that refusal is written onto the operator's open card. It is the operator's from the start, so it is left
+ * where they already look, like a hard-blocked question.
  */
 export function isOperatorOnlyQuestion(question: GuardQuestion): boolean {
-  return (question.questions?.length ?? 0) > 1;
+  const questions = question.questions ?? [];
+  if (questions.length > 1) return true;
+  return questions.length === 1 && (questions[0]!.options ?? []).length === 0;
 }
 
 /** Why the supervisor leaves a session alone; every one of them is a decision somebody else already made. */
@@ -182,9 +186,9 @@ export function classifyStop(facts: StopFacts, now = Date.now()): StopDecision {
   if (facts.composerDraftAt !== undefined && now - facts.composerDraftAt < COMPOSER_DRAFT_TTL_MS) return skip("composer-draft");
   if (facts.lastOperatorAt !== undefined && now - facts.lastOperatorAt < OPERATOR_COOLDOWN_MS) return skip("operator-cooldown");
 
-  // A technical question first: it is why the session stopped, and answering it is what moves the work. A
-  // questionnaire with several questions is the operator's card, so the session waits exactly where a hard-blocked one
-  // leaves it rather than having the gateway's one-entry answer refused onto that card.
+  // A technical question first: it is why the session stopped, and answering it is what moves the work. A card only the
+  // operator fills in is theirs, so the session waits exactly where a hard-blocked one leaves it rather than having the
+  // gateway's answer refused onto that card.
   if (facts.question && isOperatorOnlyQuestion(facts.question)) return skip("hard-question");
   if (facts.question && !isHardBlockedQuestion(facts.question)) return { kind: "triage-question", question: facts.question };
 

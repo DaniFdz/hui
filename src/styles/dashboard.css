@@ -106,6 +106,9 @@
 /* A questionnaire's card answers each question it draws: one block per question, so a choice never reads as the answer
  * to the next question. */
 .dashboard-ask__question-block { display: grid; gap: var(--space-2); min-width: 0; }
+/* A question's header and its question read as one head, which its own fieldset and words box name themselves by; the
+ * wrapper keeps the rhythm the two paragraphs had as siblings of the card. */
+.dashboard-ask__question-head { display: grid; gap: var(--space-2); min-width: 0; }
 .dashboard-ask__question-header { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; overflow-wrap: anywhere; }
 .dashboard-ask__answered, .dashboard-ask__note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); }
 .dashboard-ask__error { margin: 0; color: var(--danger); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }

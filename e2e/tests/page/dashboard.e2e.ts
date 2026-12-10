@@ -188,7 +188,7 @@ test("a decision is answered on the board, from the options its card draws", { t
   // A questionnaire lists its first question's options here too, and the operator can also answer in their own words.
   const questionnaire = card(screen, "Which scope should the queue answer?");
   await expect(questionnaire.getByRole("radio", /Every lane/u)).toBeVisible();
-  await questionnaire.getByLabel("Or answer in your own words").fill("Every lane, and the backlog too.");
+  await questionnaire.getByRole("textbox", /Or answer in your own words/u).fill("Every lane, and the backlog too.");
   await questionnaire.getByRole("button", "Send Answer").tap();
   await expect(screen.getByTestId("dashboard-ask")).toHaveCount(0);
   await expect(needs).toHaveCount(0, { timeout: 30_000 });
@@ -224,25 +224,28 @@ test("a questionnaire card draws every question it asks and answers them togethe
   await expect(questionnaire.getByText("Which scope should the queue answer?")).toHaveCount(1);
   await expect(questionnaire.getByText("How often should the queue redraw?")).toHaveCount(1);
   // Each question keeps its own option set and its own box for words, under its own text and in the order asked.
-  const optionGroups = questionnaire.getByRole("group", "Your answer");
-  await expect(optionGroups).toHaveCount(2);
-  await expect(optionGroups.nth(0).getByRole("radio")).toHaveCount(2);
-  await expect(optionGroups.nth(1).getByRole("radio")).toHaveCount(2);
+  // No two of them share a name: each names the question it answers, so a reader is told which one it fills in.
+  const scope = questionnaire.getByRole("group", /Your answer.*Which scope should the queue answer\?/u);
+  const cadence = questionnaire.getByRole("group", /Your answer.*How often should the queue redraw\?/u);
+  await expect(questionnaire.getByRole("group")).toHaveCount(2);
+  await expect(scope.getByRole("radio")).toHaveCount(2);
+  await expect(cadence.getByRole("radio")).toHaveCount(2);
   // A string name matches the whole accessible name, so each option is found by the label the card draws first.
-  await expect(optionGroups.nth(0).getByRole("radio", "One lane", { exact: false })).toBeVisible();
-  await expect(optionGroups.nth(0).getByRole("radio", "Every lane", { exact: false })).toBeVisible();
-  await expect(optionGroups.nth(1).getByRole("radio", "Every minute", { exact: false })).toBeVisible();
-  await expect(optionGroups.nth(1).getByRole("radio", "Every fifteen minutes", { exact: false })).toBeVisible();
-  await expect(optionGroups.nth(1).getByRole("radio", "One lane", { exact: false })).toHaveCount(0);
-  await expect(questionnaire.getByLabel("Or answer in your own words")).toHaveCount(2);
+  await expect(scope.getByRole("radio", "One lane", { exact: false })).toBeVisible();
+  await expect(scope.getByRole("radio", "Every lane", { exact: false })).toBeVisible();
+  await expect(cadence.getByRole("radio", "Every minute", { exact: false })).toBeVisible();
+  await expect(cadence.getByRole("radio", "Every fifteen minutes", { exact: false })).toBeVisible();
+  await expect(cadence.getByRole("radio", "One lane", { exact: false })).toHaveCount(0);
+  await expect(questionnaire.getByRole("textbox", /Or answer in your own words.*Which scope should the queue answer\?/u)).toHaveCount(1);
+  await expect(questionnaire.getByRole("textbox", /Or answer in your own words.*How often should the queue redraw\?/u)).toHaveCount(1);
   const send = questionnaire.getByRole("button", "Send Answer");
   await expect(send).toBeDisabled();
 
   // Answering the first question turns Send Answer on, and pressing it asks the gateway for nothing: the card names the
   // question that is still blank, stays as it was, and the board still holds the ask open with no answer on it.
   const answerPost = await hui.intercept("POST", /\/__hui\/asks\/[^/]+\/answer$/u);
-  await optionGroups.nth(0).getByRole("radio", "Every lane", { exact: false }).tap();
-  await expect(optionGroups.nth(0).getByRole("radio", "Every lane", { exact: false })).toBeChecked();
+  await scope.getByRole("radio", "Every lane", { exact: false }).tap();
+  await expect(scope.getByRole("radio", "Every lane", { exact: false })).toBeChecked();
   await expect(send).toBeEnabled();
   await send.tap();
   await expect(questionnaire.getByRole("alert")).toHaveText("Answer “Cadence”, or cancel.");
@@ -254,7 +257,7 @@ test("a questionnaire card draws every question it asks and answers them togethe
   expect(refused?.answerAnswers).toBeUndefined();
 
   // Both questions answered, the one send posts one answer entry per question and the card leaves Needs you.
-  await optionGroups.nth(1).getByRole("radio", "Every fifteen minutes", { exact: false }).tap();
+  await cadence.getByRole("radio", "Every fifteen minutes", { exact: false }).tap();
   await send.tap();
   await answerPost.arrived();
   expect(JSON.parse(answerPost.request().body)).toMatchObject({ answers: [{ selected: ["Every lane"] }, { selected: ["Every fifteen minutes"] }] });

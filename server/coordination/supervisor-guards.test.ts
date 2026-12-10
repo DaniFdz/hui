@@ -87,7 +87,7 @@ test("an open technical question is the reason the session stopped, and a hard-b
   assert.deepEqual(classifyStop(facts({ question, status: "waiting", lastOperatorAt: NOW - 1_000 }), NOW), { kind: "skip", skip: "operator-cooldown" });
 });
 
-test("a questionnaire of more than one question is the operator's card, and one question is HUI's to answer", () => {
+test("a questionnaire of more than one question, or one whose question offers no option, is the operator's card, and one question of options is HUI's to answer", () => {
   const two = {
     id: "q1", method: "questionnaire", title: "Scope",
     questions: [
@@ -96,11 +96,19 @@ test("a questionnaire of more than one question is the operator's card, and one 
     ],
   };
   const one = { id: "q2", method: "questionnaire", title: "Naming", questions: [{ header: "Naming", question: "camelCase or snake_case?", options: ["camelCase"] }] };
+  // A single question with nothing to pick is a slider's number or a long text: the gateway's answer names an option,
+  // so the session refuses it and writes that refusal onto the operator's own card.
+  const slider = { id: "q3", method: "questionnaire", title: "Lanes", questions: [{ header: "Lanes", question: "How many lanes should the queue draw?", options: [] }] };
+  const text = { id: "q4", method: "questionnaire", title: "Naming", questions: [{ header: "Naming", question: "What should the queue be called?", options: [] }] };
   assert.equal(isOperatorOnlyQuestion(two), true);
   assert.equal(isOperatorOnlyQuestion(one), false);
+  assert.equal(isOperatorOnlyQuestion(slider), true);
+  assert.equal(isOperatorOnlyQuestion(text), true);
   // HUI composes one answer entry for a questionnaire and the session wants one per question, so it never answers this
   // one: the session waits exactly where a hard-blocked question leaves it, with the card on the dashboard.
   assert.deepEqual(classifyStop(facts({ question: two, status: "waiting" }), NOW), { kind: "skip", skip: "hard-question" });
+  assert.deepEqual(classifyStop(facts({ question: slider, status: "waiting" }), NOW), { kind: "skip", skip: "hard-question" });
+  assert.deepEqual(classifyStop(facts({ question: text, status: "waiting" }), NOW), { kind: "skip", skip: "hard-question" });
   assert.deepEqual(classifyStop(facts({ question: one, status: "waiting" }), NOW), { kind: "triage-question", question: one });
   // A plain technical question keeps the rule it had: HUI answers it itself.
   assert.deepEqual(classifyStop(facts({ question: { id: "q3", method: "question", title: "Which runner?", options: ["vitest"] }, status: "waiting" }), NOW), {

@@ -108,9 +108,14 @@ export type SessionSummary = {
 };
 
 const sessionText = (session: SessionView) => `${session.title} ${session.displayCwd} ${session.group}`;
-/** What an ask's text query reads: the card's own words, the session it belongs to and its group. */
-const askText = (ask: DurableAsk) =>
-  `${ask.title} ${ask.question} ${ask.sessionTitle} ${ask.group} ${ask.options.map((option) => option.label).join(" ")}`;
+/** What an ask's text query reads: the card's own words on every question it draws, the session it belongs to and its
+ * group. A questionnaire's later questions are as much the card's words as its first one's. */
+const askText = (ask: DurableAsk) => `${ask.title} ${ask.question} ${ask.sessionTitle} ${ask.group} ${askQuestionsText(ask)}`;
+
+/** Every question's header, question and option labels, as one line the query reads. */
+const askQuestionsText = (ask: DurableAsk) => askCardQuestions(ask)
+  .flatMap((question) => [question.header, question.question, ...question.options.map((option) => option.label)])
+  .join(" ");
 
 const readTime = (value: string): number | undefined => {
   const time = Date.parse(value);
@@ -299,13 +304,19 @@ export function pendingRevisions(row: CoordinationSessionRow): number {
   return Math.max(0, row.contractRev - row.appliedRev);
 }
 
-/** One question a card draws: its own words, how it takes an answer, and the options it offers. */
+/** One question a card draws: its own words, how it takes an answer, the options it offers, and what its own field needs
+ * to draw and to check what it is given — a slider's range, step and unit, and a long text's placeholder. */
 export type AskCardQuestion = {
   header: string;
   question: string;
   input: "options" | "slider" | "text";
   multiSelect: boolean;
   options: readonly AskOption[];
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  placeholder?: string;
 };
 
 /** What the operator put on one question so far: the option ids it picked and the words it typed. */
@@ -326,6 +337,12 @@ export function askCardQuestions(ask: DurableAsk): AskCardQuestion[] {
       input: question.input,
       multiSelect: question.multiSelect === true,
       options: question.options,
+      // A slider's own range and the unit it counts in, and a long text's prompt: each field draws what it was given.
+      ...(question.min === undefined ? {} : { min: question.min }),
+      ...(question.max === undefined ? {} : { max: question.max }),
+      ...(question.step === undefined ? {} : { step: question.step }),
+      ...(question.unit === undefined ? {} : { unit: question.unit }),
+      ...(question.placeholder === undefined ? {} : { placeholder: question.placeholder }),
     }));
   }
   return [{ header: "", question: ask.question, input: "options", multiSelect: false, options: ask.options }];
@@ -339,15 +356,31 @@ export function askDrafts(ask: DurableAsk, drafts: ReadonlyMap<string, readonly 
 }
 
 /** Whether one question holds an answer: a pick or words for an options question, words for a text one, and words that
- * are a number for a slider. */
+ * are a number its own range takes for a slider. */
 export function askQuestionAnswered(question: AskCardQuestion, draft: AskDraft | undefined): boolean {
   if (!draft) return false;
   const words = draft.text.trim();
   switch (question.input) {
     case "options": return draft.selected.length > 0 || words.length > 0;
     case "text": return words.length > 0;
-    case "slider": return words.length > 0 && Number.isFinite(Number(words));
+    case "slider": return words.length > 0 && sliderTakes(question, Number(words));
   }
+}
+
+/**
+ * Whether a number is one the question's own range takes: inside it, and on one of its steps. This is the check the
+ * session makes before it answers (`questionnaires.ts`'s own bounds, with the same tolerance), so a number it would
+ * refuse is one the card does not count as an answer — the card names that question instead of committing a refusal. A
+ * card handed no range checks none: its question said nothing to check.
+ */
+function sliderTakes(question: AskCardQuestion, value: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  if (question.min !== undefined && value < question.min) return false;
+  if (question.max !== undefined && value > question.max) return false;
+  if (question.step === undefined) return true;
+  if (!(question.step > 0)) return false;
+  const min = question.min ?? 0;
+  return Math.abs(Math.round((value - min) / question.step) * question.step + min - value) <= 1e-9;
 }
 
 /** The first question of a card that is still waiting for the operator, in the order the card draws them: what a card
@@ -380,8 +413,8 @@ export function askAnswerEntries(ask: DurableAsk, drafts: ReadonlyMap<string, re
 
 /** What the gateway already holds as answered on this card, as drafts index-aligned with `askCardQuestions`, so a reload
  * or a redraw draws the operator's answer back as picked; `undefined` when the ask holds no answer at all. A card
- * answered before HUI kept one entry per question holds a single option (and the words it sent, which repeat that
- * option's label), so only words of their own are drawn back. */
+ * answered before HUI kept one entry per question holds a single option, and one answer in its own words: `answerText`
+ * repeats that option's label first, so the words beyond it are what the operator typed. */
 export function storedAskDrafts(ask: DurableAsk): AskDraft[] | undefined {
   const questions = askCardQuestions(ask);
   const answers = ask.answerAnswers ?? [];
@@ -401,9 +434,18 @@ export function storedAskDrafts(ask: DurableAsk): AskDraft[] | undefined {
   const option = ask.answerOptionId === undefined
     ? undefined
     : ask.options.find((each) => each.id === ask.answerOptionId);
-  const words = option ? "" : ask.answerText ?? "";
+  const recorded = ask.answerText ?? "";
+  const words = option ? wordsBeyondLabel(recorded, option.label) : recorded;
   if (!option && !words) return undefined;
   return questions.map((_, index) => index === 0
     ? { selected: option ? [option.id] : [], text: words }
     : emptyDraft());
+}
+
+/** The words an answer typed beside the option it picked: the recorded text repeats that option's label first, separated
+ * from the operator's own words by a blank line, so what follows the label is theirs. A text no longer than the label
+ * is the label alone, and leaves no words. */
+function wordsBeyondLabel(answerText: string, label: string): string {
+  const prefix = `${label}\n\n`;
+  return answerText.length > prefix.length && answerText.startsWith(prefix) ? answerText.slice(prefix.length) : "";
 }

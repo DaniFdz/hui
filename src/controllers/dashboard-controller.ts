@@ -13,7 +13,11 @@
  *
  * A card answers every question it draws: a live questionnaire carries one per question, and any other ask is the one
  * question it always was. A card that has one of them still blank sends nothing and says which one it waits on, and a
- * card the gateway answered but could not deliver keeps its drafts, so the operator retries what they chose.
+ * card the gateway answered but could not deliver keeps its drafts, so the operator retries what they chose. A question
+ * that takes one answer takes it one way, as the chat's own card does: the operator's words give up the option it
+ * picked, and a pick gives up the words, so a live questionnaire never sends two answers to one question while a
+ * question that takes several keeps both. A card the board raised itself keeps its `optionId` and its `text` together,
+ * because that is one answer its own session is told, not two.
  *
  * The session counts and lanes come from the session list the app already holds, narrowed by the filters the operator
  * sets, which survive leaving the page and back. It also answers a waiting session and resumes a stopped one, one
@@ -227,23 +231,40 @@ export class DashboardController implements ReactiveController {
   };
 
   /** Picks one option on one question of a card. A question that takes one option sets it — a radio has no unchecked
-   * state, so clicking it again keeps it — while a question that takes several toggles the option it names. */
+   * state, so clicking it again keeps it — and, where one answer is all the question takes, gives up the words it held;
+   * a question that takes several toggles the option it names and keeps them. */
   selectAskOption = (id: string, questionIndex: number, optionId: string): void => {
-    const ask = this.asks.find((each) => each.id === id);
-    const multiSelect = ask ? askCardQuestions(ask)[questionIndex]?.multiSelect === true : false;
+    const { several, oneAnswer } = this.#questionShape(id, questionIndex);
     this.#writeDraft(id, questionIndex, (current) => ({
       ...current,
-      selected: multiSelect
+      selected: several
         ? (current.selected.includes(optionId) ? current.selected.filter((each) => each !== optionId) : [...current.selected, optionId])
         : [optionId],
+      ...(oneAnswer ? { text: "" } : {}),
     }));
   };
 
   /** The operator's own words on one question of a card. The page redraws with them because **Send Answer** turns on
-   * with the first character typed; the field itself is written back with `live`, so the caret stays where it was. */
+   * with the first character typed; the field itself is written back with `live`, so the caret stays where it was.
+   * Words on a question that takes one answer replace the option it picked, as the chat's own card does, so the card
+   * never sends two answers to one question; a question that takes several keeps both. */
   setAskText = (id: string, questionIndex: number, text: string): void => {
-    this.#writeDraft(id, questionIndex, (current) => ({ ...current, text }));
+    const { oneAnswer } = this.#questionShape(id, questionIndex);
+    this.#writeDraft(id, questionIndex, (current) => ({ ...current, text, ...(oneAnswer && text.trim() ? { selected: [] } : {}) }));
   };
+
+  /**
+   * What one question of a card holds on its own. A live questionnaire sends one `answers` entry per question, and the
+   * session refuses a question that takes one answer both a pick and words (`"Scope" takes one answer.`), so such a
+   * question holds one or the other. A card the board raised itself sends its `optionId` and its `text` together, which
+   * is the answer its own session is told and its own card records, so it keeps both.
+   */
+  #questionShape(id: string, questionIndex: number): { several: boolean; oneAnswer: boolean } {
+    const ask = this.asks.find((each) => each.id === id);
+    const question = ask ? askCardQuestions(ask)[questionIndex] : undefined;
+    const several = question?.multiSelect === true;
+    return { several, oneAnswer: Boolean(ask?.questions?.length) && !several };
+  }
 
   /** Writes one question's draft, padding the card's drafts up to it, and clears whatever the card last complained
    * about: the operator is answering it. */

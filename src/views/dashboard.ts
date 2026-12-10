@@ -9,9 +9,12 @@
  * whole plan when there is one); and its options are radio cards with the recommended one marked, a box for the
  * operator's own words and one **Send Answer** that stays disabled until there is something to send. A live questionnaire
  * draws one block per question, each with its own options, its own words box and its own header, and **Send Answer** sends
- * them together. A question that asks yes or no has those two buttons instead. **Open session** keeps its link into the
- * chat, and **Dismiss** puts aside a card that is not a live question. A stopped session no card speaks for keeps its
- * **Resume** or its **Open** here, with the provider's own reason. An *In flight* row adds what the status board knows:
+ * them together. A question that offers one answer takes it one way, a pick or the operator's own words, and each
+ * question's fieldset and words box name the question they answer, so two questions of one card never read alike to a
+ * reader; a slider's number carries the range, step and unit it was asked with, and a long text its prompt. A question
+ * that asks yes or no has those two buttons instead. **Open session** keeps its link into the chat, and **Dismiss** puts
+ * aside a card that is not a live question. A stopped session no card speaks for keeps its **Resume** or its **Open**
+ * here, with the provider's own reason. An *In flight* row adds what the status board knows:
  * whether it is planning or executing, how many contract revisions it still owes, how the supervisor spent its budget
  * and what it depends on. A *Ready & Parked* row says what it waits for — an unread answer, a finished stage, or nothing.
  *
@@ -490,14 +493,24 @@ function contextLine(label: string, value: string) {
   return html`<div class="dashboard-ask__context-line"><span class="dashboard-ask__context-label">${label}</span><p class="dashboard-ask__context-value">${value}</p></div>`;
 }
 
+/** One question's name, as a screen reader reads it: its header when it has one, then the question it asks. */
+const questionName = (question: AskCardQuestion): string => [question.header.trim(), question.question].filter(Boolean).join(": ");
+
+/** The element a question's own controls name themselves by: its head, drawn once per question of a card. */
+const questionHeadId = (ask: DurableAsk, index: number) => `dashboard-ask-${ask.id}-question-${index}`;
+
+/** The id of the visible words of one question's box, which the box names itself by beside its head. */
+const answerLabelId = (ask: DurableAsk, index: number) => `dashboard-ask-${ask.id}-words-${index}`;
+
 /** The options one question offers as radio cards — or check cards, for a question that takes several — with the
- * recommended one marked. A card is a thumb-sized target at a phone's width: the whole row is the control. */
+ * recommended one marked. A card is a thumb-sized target at a phone's width: the whole row is the control. Two
+ * questions of one card never read alike: the fieldset's legend names the question it belongs to. */
 function askOptions(ask: DurableAsk, question: AskCardQuestion, draft: AskDraft, index: number, count: number, props: DashboardProps) {
   if (!question.options.length) return nothing;
   const busy = props.busyAskIds.has(ask.id);
   // Every question keeps its own radio group, and the one question of an ordinary ask keeps the name it always had.
   const name = `ask-${ask.id}-option${count > 1 ? `-${index}` : ""}`;
-  return html`<fieldset class="dashboard-ask__choices"><legend class="dashboard-ask__legend">Your answer</legend>
+  return html`<fieldset class="dashboard-ask__choices"><legend class="dashboard-ask__legend">Your answer<span class="sr-only">: ${questionName(question)}</span></legend>
     ${question.options.map((option) => html`<label class="dashboard-option ${draft.selected.includes(option.id) ? "dashboard-option--selected" : ""}">
       <input type=${question.multiSelect ? "checkbox" : "radio"} name=${name} value=${option.id}
         .checked=${draft.selected.includes(option.id)} ?disabled=${busy} @change=${() => props.onSelectAskOption(ask.id, index, option.id)} />
@@ -514,30 +527,49 @@ function askOptions(ask: DurableAsk, question: AskCardQuestion, draft: AskDraft,
  * options does, and an options question does when the ask takes free text at all. */
 const takesWords = (ask: DurableAsk, question: AskCardQuestion) => question.input !== "options" || ask.freeText;
 
+/** What the words box calls itself where the operator reads it: a question that offers options says its words are the
+ * way round them, one that offers none says the words are the answer, and a slider's number names the unit it counts in
+ * because a bare number cannot. */
+function wordsLabel(question: AskCardQuestion): string {
+  const label = question.options.length ? "Or answer in your own words" : "Your answer";
+  return question.unit ? `${label} (${question.unit})` : label;
+}
+
 /** The box for the operator's own words on one question, which every question that takes them always offers beside its
- * options. A slider's answer is a number, so its box takes one. */
+ * options. A slider's answer is a number, so its box takes one from the range and step the question was asked with; a
+ * long text's box says what to write in it. Neither takes more than the runtime records. */
 function askTextInput(ask: DurableAsk, question: AskCardQuestion, draft: AskDraft, index: number, props: DashboardProps) {
   if (!takesWords(ask, question)) return nothing;
   const busy = props.busyAskIds.has(ask.id);
+  const labelId = answerLabelId(ask, index);
+  const value = live(draft.text);
+  const onInput = (event: Event) => props.onAskText(ask.id, index, (event.target as HTMLInputElement).value);
+  const field = question.input === "slider"
+    ? html`<input type=number autocomplete="off" maxlength="4000" .value=${value} ?disabled=${busy} @input=${onInput}
+        aria-labelledby=${`${labelId} ${questionHeadId(ask, index)}`}
+        min=${question.min ?? nothing} max=${question.max ?? nothing} step=${question.step ?? nothing} />`
+    : html`<input type=text autocomplete="off" maxlength="4000" .value=${value} ?disabled=${busy} @input=${onInput}
+        aria-labelledby=${`${labelId} ${questionHeadId(ask, index)}`}
+        placeholder=${question.placeholder ?? nothing} />`;
   return html`<label class="dashboard-ask__text">
-    <span class="dashboard-ask__text-label">Or answer in your own words</span>
-    <input type=${question.input === "slider" ? "number" : "text"} autocomplete="off" .value=${live(draft.text)} ?disabled=${busy}
-      @input=${(event: Event) => props.onAskText(ask.id, index, (event.target as HTMLInputElement).value)} />
+    <span class="dashboard-ask__text-label" id=${labelId}>${wordsLabel(question)}</span>
+    ${field}
   </label>`;
 }
 
-/** One question's own words on a card: its header when it has one, and the question it asks. */
-function askQuestionHead(question: AskCardQuestion) {
+/** One question's own words on a card: its header when it has one, and the question it asks, under one id that its own
+ * fieldset and its own words box name themselves by, so a reader is told which question a control answers. */
+function askQuestionHead(ask: DurableAsk, question: AskCardQuestion, index: number) {
   const header = question.header.trim();
-  return html`${header ? html`<p class="dashboard-ask__question-header">${header}</p>` : nothing}
-    <p class="dashboard-ask__question">${question.question}</p>`;
+  return html`<div class="dashboard-ask__question-head" id=${questionHeadId(ask, index)}>${header ? html`<p class="dashboard-ask__question-header">${header}</p>` : nothing}
+    <p class="dashboard-ask__question">${question.question}</p></div>`;
 }
 
 /** One question of a card that draws several: its header, its question, its own options and its own words box, kept
  * together so the answer to one question never reads as the answer to the next. */
 function askQuestionBlock(ask: DurableAsk, question: AskCardQuestion, draft: AskDraft, index: number, count: number, props: DashboardProps) {
   return html`<div class="dashboard-ask__question-block">
-    ${askQuestionHead(question)}
+    ${askQuestionHead(ask, question, index)}
     ${askOptions(ask, question, draft, index, count, props)}
     ${askTextInput(ask, question, draft, index, props)}
   </div>`;
@@ -591,7 +623,7 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
         @click=${() => props.onToggleAskContext(ask.id)}>${expanded ? "Hide context" : "Context"}</button>
     </div>
     ${ask.title.trim() && ask.title.trim() !== ask.question.trim() ? html`<p class="dashboard-ask__title">${ask.title}</p>` : nothing}
-    ${several ? nothing : askQuestionHead(questions[0]!)}
+    ${several ? nothing : askQuestionHead(ask, questions[0]!, 0)}
     ${ask.answerText && !expanded ? html`<p class="dashboard-ask__answered">Answered “${ask.answerText}” and not delivered yet.</p>` : nothing}
     ${expanded ? html`<div class="dashboard-ask__context" id=${contextId}>
       ${hasContext ? nothing : html`<p class="dashboard-ask__context-value">Nothing else is recorded on this card yet.</p>`}

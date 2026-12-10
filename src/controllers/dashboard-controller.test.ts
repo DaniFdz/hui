@@ -632,6 +632,46 @@ test("a questionnaire's card carries one answer per question it draws, each unde
   assert.equal(askAnswers[1]!.body.optionId, "First option");
 });
 
+test("a question that takes one answer takes it one way, as the chat's own card does", async () => {
+  const { controller, boardReads, askAnswers } = setup();
+  const ask = durableAsk("q1", {
+    questionId: "q1",
+    questions: [
+      { header: "Scope", question: "Which scope?", input: "options", options: [{ id: "0", label: "One lane" }, { id: "1", label: "Every lane" }] },
+      { header: "Changes", question: "Which changes ship?", input: "options", multiSelect: true, options: [{ id: "0", label: "Retry" }, { id: "1", label: "Metrics" }] },
+    ],
+  });
+  controller.refresh();
+  boardReads[0]!.resolve(board(1, [ask]));
+  await settle();
+
+  // Typing on a question that takes one answer gives up the option it had picked: the session refuses two answers, and
+  // the chat's own card does the same.
+  controller.selectAskOption("q1", 0, "1");
+  controller.setAskText("q1", 0, "the backlog too");
+  assert.deepEqual(controller.askDraftsByAsk.get("q1"), [{ selected: [], text: "the backlog too" }],
+    "words replace the pick of a question that takes one answer");
+  // Picking gives up the words the question held, so the two are never sent together.
+  controller.selectAskOption("q1", 0, "0");
+  assert.deepEqual(controller.askDraftsByAsk.get("q1"), [{ selected: ["0"], text: "" }],
+    "a pick gives up the words, because one question takes one answer");
+  // Whitespace is not words, so it leaves the pick it would otherwise replace.
+  controller.setAskText("q1", 0, "   ");
+  assert.deepEqual(controller.askDraftsByAsk.get("q1")![0]!.selected, ["0"], "a blank box is no words to replace a pick with");
+  controller.setAskText("q1", 0, "");
+
+  // A question that takes several keeps both: words are one more answer beside the options it picked.
+  controller.selectAskOption("q1", 1, "0");
+  controller.setAskText("q1", 1, "and the docs");
+  controller.selectAskOption("q1", 1, "1");
+  assert.deepEqual(controller.askDraftsByAsk.get("q1")![1], { selected: ["0", "1"], text: "and the docs" },
+    "a question that takes several keeps its words beside every option it picks");
+
+  controller.answerDurableAsk(ask);
+  assert.deepEqual(askAnswers[0]!.body.answers, [{ selected: ["One lane"] }, { selected: ["Retry", "Metrics"], custom: "and the docs" }],
+    "so no question sends two answers at once, and the card still answers every question it draws");
+});
+
 test("pressing Send with a question still blank names it and posts nothing", async () => {
   const { controller, host, askAnswers } = setup();
   const ask = durableAsk("q1", {
@@ -684,6 +724,23 @@ test("a board read draws a recorded answer back as picked, and never overwrites 
     "a draft the operator typed is never overwritten by what the board records");
   controller.answerDurableAsk(typed);
   assert.equal(askAnswers[0]!.body.text, "my own words", "and it is what the card sends");
+
+  // A card answered with an option and words beside it, before HUI kept a draft per question, draws both back: a resend
+  // is then the same answer the store already holds rather than a different one that drops the words.
+  const both = durableAsk("a3", {
+    state: "answered", answerOptionId: "right", answerText: "Right\n\nand keep the old branch", deliveryError: "That session is still starting.",
+  });
+  controller.refresh();
+  boardReads[2]!.resolve(board(3, [both]));
+  await settle();
+  assert.deepEqual(controller.askDraftsByAsk.get("a3"), [{ selected: ["right"], text: "and keep the old branch" }],
+    "the option it picked and the words it typed beside it both come back");
+  controller.answerDurableAsk(both);
+  const resent = askAnswers[1]!.body;
+  assert.equal(resent.optionId, "right");
+  assert.equal(resent.text, "and keep the old branch");
+  assert.equal([both.options.find((each) => each.id === resent.optionId)!.label, resent.text].join("\n\n"), both.answerText,
+    "a resend of the drawn-back draft says what the store recorded, so it is the same answer and not a second one");
 });
 
 test("a card with nothing to send asks the gateway nothing, and one already sending asks once", async () => {

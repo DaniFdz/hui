@@ -339,7 +339,8 @@ test("the options are radio cards, the recommended one marked, and Send Answer w
   });
   const markup = page({ board: board([], [asked]) });
   const drawn = card(markup, "a1");
-  assert.match(drawn, /<legend class="dashboard-ask__legend">Your answer</u);
+  assert.match(drawn, /<legend class="dashboard-ask__legend">Your answer<span class="sr-only">: Which scope should the retry cover\?</u,
+    "the legend keeps its words for the operator and names the question it answers for a reader");
   assert.match(drawn, /<input type=radio name=ask-a1-option value=flag/u);
   assert.match(drawn, /dashboard-option__label">Behind a flag<\/span><span class="dashboard-option__badge">Recommended<\/span>/u, "the recommended choice says so");
   assert.match(drawn, /dashboard-option__description">One group first\./u);
@@ -356,12 +357,54 @@ test("the options are radio cards, the recommended one marked, and Send Answer w
 });
 
 test("the operator's own words have their own box, and a question that takes none has none", () => {
-  const asked = ask("a1", { freeText: true });
+  const asked = ask("a1", { freeText: true, options: [{ id: "left", label: "Left" }] });
   const drawn = card(page({ board: board([], [asked]), askDraftsByAsk: new Map([["a1", [{ selected: [], text: "Ship it behind a flag" }]]]) }), "a1");
-  assert.match(drawn, /dashboard-ask__text-label">Or answer in your own words</u);
-  assert.match(drawn, /<input type=text autocomplete="off"/u);
+  assert.match(drawn, /dashboard-ask__text-label" id=dashboard-ask-a1-words-0>Or answer in your own words</u,
+    "a question that offers options says its words are the way round them");
+  assert.match(drawn, /<input type=text autocomplete="off" maxlength="4000"/u, "the box takes no more than the runtime records");
+  assert.match(drawn, /aria-labelledby=dashboard-ask-a1-words-0 dashboard-ask-a1-question-0/u,
+    "the box names its own label and the question it answers, so two boxes never read alike");
+  // A question that offers nothing to pick says the words are the answer, and one that takes no words draws no box at all.
+  assert.match(card(page({ board: board([], [ask("a3", { freeText: true, options: [] })]) }), "a3"),
+    /dashboard-ask__text-label" id=dashboard-ask-a3-words-0>Your answer</u);
   assert.doesNotMatch(card(page({ board: board([], [ask("a2", { freeText: false, options: [{ id: "yes", label: "Yes" }] })]) }), "a2"), /dashboard-ask__text/u,
     "a card that offers options and no words draws no box");
+});
+
+test("each question of a card names itself to a reader, and its own field draws the bounds it was asked with", () => {
+  const asked = ask("q1", {
+    question: "Which scope should the queue answer?",
+    options: [{ id: "0", label: "One lane" }, { id: "1", label: "Every lane" }],
+    questions: [
+      { header: "Scope", question: "Which scope should the queue answer?", input: "options", options: [{ id: "0", label: "One lane" }, { id: "1", label: "Every lane" }] },
+      { header: "Cadence", question: "How often should the queue redraw?", input: "options", options: [{ id: "0", label: "Every minute" }] },
+      { header: "Lanes", question: "How many lanes?", input: "slider", options: [], min: 1, max: 9, step: 2, unit: "lanes" },
+      { header: "Naming", question: "What should the queue be called?", input: "text", options: [], placeholder: "Type the queue's name" },
+    ],
+  });
+  const drawn = card(page({ board: board([], [asked]) }), "q1");
+  // Every question's own head carries the id its fieldset and its words box name themselves by, so no two controls of
+  // one card read alike to a screen reader.
+  for (const [index, name] of [[0, "Scope: Which scope should the queue answer?"], [1, "Cadence: How often should the queue redraw?"],
+    [2, "Lanes: How many lanes?"], [3, "Naming: What should the queue be called?"]] as const) {
+    assert.match(drawn, new RegExp(`dashboard-ask__question-head" id=dashboard-ask-q1-question-${index}>`, "u"), `question ${index} heads its own block`);
+    assert.match(drawn, new RegExp(`aria-labelledby=dashboard-ask-q1-words-${index} dashboard-ask-q1-question-${index}`, "u"),
+      `the words box of ${index} names its label and its question`);
+    // A question that offers options draws the fieldset whose legend names its own question beside the visible words.
+    if (index < 2) {
+      assert.match(drawn, new RegExp(`dashboard-ask__legend">Your answer<span class="sr-only">: ${name.replaceAll(/[?.]/gu, "\\$&")}<`, "u"),
+        `the fieldset of ${index} names its own question`);
+    }
+  }
+  assert.equal(drawn.match(/dashboard-ask__legend">Your answer/gu)?.length, 2, "only the questions that offer options draw a fieldset");
+
+  // A slider's number is the range and step it was asked with, and its label says what the number counts in.
+  assert.match(drawn, /min=1\s+max=9\s+step=2/u);
+  assert.match(drawn, /dashboard-ask__text-label" id=dashboard-ask-q1-words-2>Your answer \(lanes\)</u);
+  // A long text says what to write in it, and is given no bounds.
+  assert.match(drawn, /placeholder=Type the queue's name/u);
+  assert.equal(drawn.match(/min=/gu)?.length, 1, "only the slider's field is given a range");
+  assert.equal(drawn.match(/maxlength="4000"/gu)?.length, 4, "every words box takes no more than the runtime records");
 });
 
 test("a question that asks yes or no answers with its two buttons, and sends no third one", () => {
@@ -432,7 +475,7 @@ test("an ask without questions draws exactly what it draws today: one question, 
   });
   const drawn = card(page({ board: board([], [asked]) }), "a1");
   // The order the card has always drawn: the question line, the fieldset of radio cards, then the words box.
-  const order = ["dashboard-ask__question\">Ship the retry loop behind a flag?", "dashboard-ask__legend\">Your answer<", "name=ask-a1-option value=flag", "dashboard-ask__text-label\">Or answer in your own words<"]
+  const order = ["dashboard-ask__question\">Ship the retry loop behind a flag?", "dashboard-ask__legend\">Your answer", "name=ask-a1-option value=flag", "dashboard-ask__text-label\" id=dashboard-ask-a1-words-0>Or answer in your own words<"]
     .map((marker) => drawn.indexOf(marker));
   assert.deepEqual(order.map((at) => at >= 0), [true, true, true, true], `the card draws every part: ${order.join(", ")}`);
   assert.deepEqual([...order].sort((one, other) => one - other), order, "and in the order it always did");
@@ -463,7 +506,8 @@ test("a questionnaire card draws every question it answers, each with its own op
   assert.match(drawn, /<input type=radio name=ask-q1-option-0 value=0/u);
   assert.match(drawn, /<input type=radio name=ask-q1-option-1 value=1/u);
   // The words box keeps its own label for every question, and a slider's takes a number.
-  assert.equal(drawn.match(/Or answer in your own words/gu)?.length, 3, "every question offers its own words box");
+  assert.equal(drawn.match(/Or answer in your own words/gu)?.length, 2, "every question that offers options offers its own words beside them");
+  assert.match(drawn, /dashboard-ask__text-label" id=dashboard-ask-q1-words-2>Your answer</u, "a question that offers no option says the words are the answer");
   assert.match(drawn, /<input type=number autocomplete="off"/u, "a slider's answer is a number");
   assert.match(drawn, /dashboard-ask__send" type="button" \?disabled=true/u, "nothing to send until a question is answered");
 

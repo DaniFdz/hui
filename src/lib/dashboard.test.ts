@@ -188,6 +188,16 @@ test("an ask carries a group and text, and no status, worker or stage a filter m
   assert.equal(askMatchesFilters(asks[0]!, { ...EMPTY_FILTERS, query: "session of plan" }), true, "and the session it belongs to");
   assert.equal(askMatchesFilters(asks[0]!, { ...EMPTY_FILTERS, query: "elsewhere" }), false);
 
+  // A questionnaire draws every question it asks, so every one of them is the card's own words.
+  const questionnaire = ask("two", { title: "Scope", question: "Which scope?", options: [{ id: "0", label: "One lane" }], questions: [
+    { header: "Scope", question: "Which scope should the queue answer?", input: "options", options: [{ id: "0", label: "One lane" }] },
+    { header: "Cadence", question: "How often should the queue redraw?", input: "options", options: [{ id: "0", label: "Every fifteen minutes" }] },
+  ] });
+  for (const query of ["cadence", "fifteen", "how often", "scope"]) {
+    assert.equal(askMatchesFilters(questionnaire, { ...EMPTY_FILTERS, query }), true, `a card is found by ${query}, one of its later questions`);
+  }
+  assert.equal(askMatchesFilters(questionnaire, { ...EMPTY_FILTERS, query: "elsewhere" }), false);
+
   const summary = summarizeSessions(listed(session("run", { status: "running" })), { ...EMPTY_FILTERS, status: "running" }, asks);
   assert.deepEqual(ids(summary.lanes.flatMap((entry) => entry.rows)), ["run"], "the ask is filtered out of the lane with it");
   assert.equal(summary.asks, 0);
@@ -384,6 +394,30 @@ test("a question holds an answer once its own input has one", () => {
   const slider = { header: "", question: "How many?", input: "slider" as const, multiSelect: false, options: [] };
   assert.equal(askQuestionAnswered(slider, { selected: [], text: "4" }), true, "a slider takes a number");
   assert.equal(askQuestionAnswered(slider, { selected: [], text: "four" }), false, "and a word that is not one is no answer");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "" }), false, "a number nobody typed answers nothing");
+});
+
+test("a slider answers only with a number its own range takes, on one of its own steps", () => {
+  const slider = askCardQuestions(ask("s", {
+    question: "How many lanes?",
+    questions: [{ header: "Lanes", question: "How many lanes?", input: "slider", options: [], min: 1, max: 9, step: 2, unit: "lanes" }],
+  }))[0]!;
+  assert.deepEqual([slider.min, slider.max, slider.step, slider.unit], [1, 9, 2, "lanes"], "the card is handed the range it checked");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "5" }), true, "a number inside the range and on a step is the answer");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "1" }), true, "the range's own ends are inside it");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "9" }), true);
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "0" }), false, "below the range is no answer");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "11" }), false, "above the range is none either");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "4" }), false, "and a number between two steps is not one");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "four" }), false);
+
+  // The waiting question names the slider, so the card says which one it needs rather than posting what the session refuses.
+  const card = ask("s", {
+    question: "How many lanes?",
+    questions: [{ header: "Lanes", question: "How many lanes?", input: "slider", options: [], min: 1, max: 9, step: 1 }],
+  });
+  assert.equal(unansweredAskQuestion(card, new Map([["s", [{ selected: [], text: "12" }]]]))?.header, "Lanes", "a number the session would refuse leaves the question waiting");
+  assert.equal(unansweredAskQuestion(card, new Map([["s", [{ selected: [], text: "6" }]]])), undefined);
 });
 
 test("the first question still waiting is the one the card names, in the order it draws them", () => {
@@ -424,6 +458,20 @@ test("what the gateway already recorded is drawn back as drafts, matched to the 
 
   const written = ask("a2", { state: "answered", answerText: "behind a flag", freeText: true });
   assert.deepEqual(storedAskDrafts(written), [{ selected: [], text: "behind a flag" }], "words alone come back as words");
+
+  // A card answered before HUI kept one entry per question recorded its words after the option's own label, so what
+  // follows that label is what the operator typed and the box draws it back rather than dropping it on a reload.
+  const both = ask("a5", {
+    state: "answered", answerText: "Behind a flag\n\nand keep the old branch", answerOptionId: "flag",
+    options: [{ id: "flag", label: "Behind a flag" }],
+  });
+  assert.deepEqual(storedAskDrafts(both), [{ selected: ["flag"], text: "and keep the old branch" }],
+    "an option and the words typed beside it both come back");
+  assert.deepEqual(storedAskDrafts({ ...both, answerText: "Behind a flag" }), [{ selected: ["flag"], text: "" }],
+    "a text no longer than the label is the label alone, and leaves no words");
+  assert.deepEqual(storedAskDrafts({ ...both, answerText: "behind a flag\n\nand keep the old branch" }), [{ selected: ["flag"], text: "" }],
+    "and the words are only found behind the label the option actually repeats");
+
   assert.equal(storedAskDrafts(ask("a3")), undefined, "an ask nobody answered records no draft");
   assert.deepEqual(storedAskDrafts(ask("a4", { state: "delivered", answerAnswers: [{ selected: ["Postgres"] }], questions: questionnaire, answerText: "Postgres" }))
     ?.map((draft) => draft.selected), [["0"], []], "an answer for one question leaves the others empty");
