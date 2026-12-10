@@ -1,7 +1,8 @@
 /*
  * The Dashboard page: its two views behind one tab strip, the Work view's filter bar, count line, three lanes of rows and
- * the decision cards answered in place, and the activity monitor's machines, one chart and host metric cards. The view
- * that is in front owns the whole width, and every control and card works at 360px.
+ * the decision cards answered in place, each row opening its own status on its head's toggle, and the activity
+ * monitor's machines, one chart and host metric cards. The view that is in front owns the whole width, and every
+ * control and card works at 360px.
  */
 .dashboard-page { font-size: var(--text-base); }
 .dashboard-page__work, .dashboard-page__activity { min-width: 0; }
@@ -54,7 +55,9 @@
 .dashboard-rows { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .dashboard-row { display: grid; gap: var(--space-1); min-width: 0; padding: var(--space-3) var(--space-2); border-block-start: 1px solid var(--border); }
 .dashboard-rows > .dashboard-row:first-child { border-block-start: 0; }
-.dashboard-row__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); min-width: 0; }
+/* The head's line centres, not baselines: the title and the why-chip share it with the two icon controls, and a
+ * baseline would hang those controls below a one-line title. */
+.dashboard-row__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
 .dashboard-row__title { min-width: 0; color: var(--text-strong); font-weight: 600; line-height: 1.35; text-decoration: none; }
 .dashboard-row__title:hover .dashboard-row__title-text { text-decoration: underline; }
 .dashboard-row__title:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
@@ -83,6 +86,47 @@
 .dashboard-action--link { display: inline-flex; align-items: center; min-height: 32px; color: var(--accent); font-size: var(--control-ui-text-sm); text-decoration: none; }
 .dashboard-action--link:hover { text-decoration: underline; }
 .dashboard-action--link:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* --- A row's own status: the head's tools, the toggle that opens the panel, and the panel itself --- */
+.dashboard-row__tools { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
+/* One icon per control, the size of a word: the archive button Ready & Parked rows carry and the toggle every row has. */
+.dashboard-row__toggle, .dashboard-row__archive { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
+.dashboard-row__toggle svg, .dashboard-row__archive svg { width: 16px; height: 16px; }
+.dashboard-row__toggle:hover, .dashboard-row__archive:hover { background: var(--bg-hover); color: var(--text); }
+.dashboard-row__toggle:focus-visible, .dashboard-row__archive:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* Neither control has a disabled state: archiving sets a flag a second press asks for again, and a toggle always toggles. */
+/* A finger gets the same 44px every other coarse rule in HUI gives it. */
+@media (pointer: coarse) { .dashboard-row__toggle, .dashboard-row__archive { width: 44px; height: 44px; } }
+.dashboard-detail { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-elevated); }
+.dashboard-detail__section { display: grid; gap: var(--space-1); min-width: 0; }
+.dashboard-detail__heading { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.dashboard-detail__state { margin: 0; min-width: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 600; overflow-wrap: anywhere; }
+.dashboard-detail__value { margin: 0; color: var(--text); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
+.dashboard-detail__note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); overflow-wrap: anywhere; }
+.dashboard-detail__flag { color: var(--danger); }
+.dashboard-detail__failure { margin: 0; color: var(--danger); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
+.dashboard-detail__metric { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); margin: 0; min-width: 0; color: var(--text); font-size: var(--control-ui-text-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dashboard-detail__metric-label { color: var(--muted); font-size: var(--control-ui-text-xs); }
+/* The change a measured goal moved by carries no verdict: a number that fell is a win only where the metric says it
+ * is, so it reads in the same muted colour as the chat's own goal line rather than painted green. */
+.dashboard-detail__change { color: var(--muted); }
+.dashboard-detail__steps { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.dashboard-detail__step { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; color: var(--text); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
+.dashboard-detail__mark { flex: none; display: inline-flex; color: currentColor; }
+.dashboard-detail__mark svg { width: 14px; height: 14px; }
+.dashboard-detail__step[data-status="completed"] .dashboard-detail__mark { color: var(--ok); }
+.dashboard-detail__step[data-status="in_progress"] .dashboard-detail__mark { color: var(--info); }
+/* The step in hand is a filled dot, so "doing" reads apart from an empty "still to do" ring at a glance. */
+.dashboard-detail__step[data-status="in_progress"] .dashboard-detail__mark svg circle { fill: currentColor; }
+.dashboard-detail__step[data-status="pending"] .dashboard-detail__mark { color: var(--muted); }
+/* The step in hand reads stronger than a completed one: the marks keep their own colour, the step's own text carries the weight. */
+.dashboard-detail__step[aria-current="step"] { color: var(--text-strong); font-weight: 600; }
+.dashboard-detail__helpers { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.dashboard-detail__child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; text-decoration: none; }
+.dashboard-detail__child-title { min-width: 0; overflow-wrap: anywhere; }
+.dashboard-detail__child:hover .dashboard-detail__child-title { text-decoration: underline; }
+.dashboard-detail__child:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
+.dashboard-detail__child-status { color: var(--muted); font-size: var(--control-ui-text-xs); }
 
 /* --- A decision: the card that is answered where it is written --- */
 .dashboard-ask { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-elevated); }
@@ -212,5 +256,7 @@
   /* The action row's own rule sets 32px at a higher specificity than a bare class, so the thumb size is set there. */
   .dashboard-ask__actions .btn, .dashboard-ask__confirm .btn { min-height: 44px; padding-inline: var(--space-3); }
   .dashboard-ask__context-toggle { min-height: 44px; }
+  /* The head's two icon controls become thumb-sized targets where the pointer is a finger. */
+  .dashboard-row__toggle, .dashboard-row__archive { min-height: 44px; min-width: 44px; }
   .dashboard-chart__plot { height: 190px; }
 }

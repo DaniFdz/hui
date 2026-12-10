@@ -28,7 +28,7 @@ function ask(id: string, extra: Partial<DurableAsk> = {}): DurableAsk {
 function row(extra: Partial<CoordinationSessionRow> = {}): CoordinationSessionRow {
   return {
     sessionId: "s1", title: "Fix the tests", group: "hui", state: "planning", dependsOn: [], files: [],
-    contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0,
+    contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0, driver: "operator",
     updatedAt: "2026-01-01T00:00:00.000Z", ...extra,
   };
 }

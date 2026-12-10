@@ -199,6 +199,10 @@ function sessionRow(
     supervisorBudget: stored?.supervisorBudget ?? 0,
     autoAnsweredCount: stored?.autoAnsweredCount ?? 0,
     ...(stored?.lastSupervisorNote ? { lastSupervisorNote: stored.lastSupervisorNote } : {}),
+    ...(stored?.paused ? { paused: true as const } : {}),
+    // Who keeps it moving. An Autonomous session is the supervisor's to continue; every other one waits for the operator,
+    // which is what a chief needs to read before it treats a row as someone else's to push.
+    driver: facts.autonomous ? "supervisor" as const : "operator" as const,
     updatedAt: facts.updatedAt ?? stored?.updatedAt ?? new Date(0).toISOString(),
   };
 }

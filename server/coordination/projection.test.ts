@@ -15,7 +15,7 @@ const session = (id: string, extra: Partial<CoordinationSessionFacts> = {}): Coo
 
 const storedRow = (id: string, extra: Partial<CoordinationSessionRow> = {}): CoordinationSessionRow => ({
   sessionId: id, title: `Session ${id}`, group: "hui", state: "planning", dependsOn: [], files: [],
-  contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0,
+  contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0, driver: "operator",
   updatedAt: "2026-04-01T10:00:00.000Z", ...extra,
 });
 
@@ -307,11 +307,35 @@ test("a state the gateway or a chief wrote stands, so a mode switch and a plan's
   const facts = [{ id: "s1", title: "Parser rewrite", group: "hui", updatedAt: "2026-05-01T08:00:00.000Z" }];
   const stored = (state: "planning" | "executing" | "ready") => ({
     version: 1, revision: 1, asks: [],
-    groups: { hui: { revision: 0, revisions: [], rows: { s1: { sessionId: "s1", title: "Parser rewrite", group: "hui", state, dependsOn: [], files: [], contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0, updatedAt: "2026-05-01T08:00:00.000Z" } } } },
+    groups: { hui: { revision: 0, revisions: [], rows: { s1: { sessionId: "s1", title: "Parser rewrite", group: "hui", state, dependsOn: [], files: [], contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0, driver: "operator", updatedAt: "2026-05-01T08:00:00.000Z" } } } },
   }) as never;
   const board = (state: "planning" | "executing" | "ready") => projectCoordination({ sessions: facts, pendingQuestionsBySession: new Map(), stored: stored(state) });
   assert.equal(board("executing").groups[0]!.sessions[0]!.state, "executing", "a session approved into executing says so before its record does");
   assert.equal(board("planning").groups[0]!.sessions[0]!.state, "planning", "and one switched off says planning");
   // A row a chief or the gateway settled as ready stands over what the facts would derive.
   assert.equal(board("ready").groups[0]!.sessions[0]!.state, "ready", "finished work the gateway recorded stays finished");
+});
+
+test("every row says who keeps it moving: the supervisor for an Autonomous session, the operator for anything else", () => {
+  const board = project({
+    sessions: [
+      session("handed-off", { autonomous: true }),
+      session("kept", { autonomous: false }),
+      session("unknown-mode"),
+    ],
+    state: stored(),
+  });
+  const driver = (id: string) => board.groups.flatMap((group) => group.sessions).find((row) => row.sessionId === id)?.driver;
+  assert.equal(driver("handed-off"), "supervisor");
+  assert.equal(driver("kept"), "operator");
+  assert.equal(driver("unknown-mode"), "operator", "a row whose mode nobody stated is the operator's");
+});
+
+test("a stored driver never overrides the session's own record", () => {
+  // A row written while the session was Autonomous, then handed back to the operator: the projection re-derives it.
+  const board = project({
+    sessions: [session("kept", { autonomous: false })],
+    state: stored({ groups: { hui: { revision: 0, revisions: [], rows: { kept: storedRow("kept", { state: "executing", driver: "supervisor" }) } } } }),
+  });
+  assert.equal(board.groups[0]!.sessions[0]!.driver, "operator");
 });

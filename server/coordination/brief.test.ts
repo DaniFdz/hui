@@ -17,6 +17,7 @@ const row = (sessionId: string, extra: Partial<CoordinationSessionRow> = {}): Co
   supervisorAttempts: 0,
   supervisorBudget: 0,
   autoAnsweredCount: 0,
+  driver: "operator",
   updatedAt: "2026-05-01T09:00:00.000Z",
   ...extra,
 });
@@ -56,9 +57,35 @@ test("a chief reads its group, the cards waiting on the operator and the revisio
   assert.match(section, /^## Coordination\n/u);
   assert.match(section, /You are this group's chief\. `read_coordination` reads this again, `answer_ask` answers a card/u);
   assert.match(section, /Group «hui», requirement revision r2: 1 executing\./u);
-  assert.match(section, /- executing: Parser rewrite · plan: Rewrite the parser · 1 file reserved · Δ1 revision pending/u);
+  assert.match(section, /- executing: Parser rewrite · plan: Rewrite the parser · you drive it · 1 file reserved · Δ1 revision pending/u, "the chief is told whose move the row is");
   assert.match(section, /Needs you \(1\): plan "The parser rewrite"\./u);
   assert.match(section, /Revision r2 \(chief\): Keep the old flag name/u);
+});
+
+test("a chief sees a supervised row and an operator-driven one, and a paused supervisor says so", () => {
+  const rows = snapshot({
+    groups: [{
+      group: "hui",
+      revision: 0,
+      sessions: [
+        { ...snapshot().groups[0]!.sessions[0]!, title: "Handed off", driver: "supervisor" as const },
+        { ...snapshot().groups[0]!.sessions[0]!, title: "Kept by the operator", driver: "operator" as const },
+        { ...snapshot().groups[0]!.sessions[0]!, title: "Escalated", driver: "supervisor" as const, paused: true },
+      ],
+      revisions: [],
+      openAsks: 0,
+    }],
+  });
+  const section = coordinationBriefSection(rows, { group: "hui", sessionId: "chief", isChief: true })!;
+  assert.match(section, /- executing: Handed off · plan: Rewrite the parser · supervisor/u);
+  assert.match(section, /- executing: Kept by the operator · plan: Rewrite the parser · you drive it/u, "an approved-but-kept session is visible to the chief");
+  assert.match(section, /- executing: Escalated · plan: Rewrite the parser · supervisor · paused/u);
+});
+
+test("a session's own line does not tell it who drives it", () => {
+  const section = coordinationBriefSection(snapshot(), { group: "hui", sessionId: "s1", isChief: false })!;
+  assert.match(section, /Your session: executing: Parser rewrite · plan: Rewrite the parser/u);
+  assert.doesNotMatch(section, /you drive it|supervisor/u);
 });
 
 test("a session reads itself, what it builds on and the revision it owes an acknowledgement for", () => {

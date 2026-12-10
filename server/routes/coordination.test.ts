@@ -67,7 +67,7 @@ function harness(options: {
 /** One session's row as the supervisor would leave it. */
 const row = (sessionId: string, extra: Partial<CoordinationSessionRow> = {}): CoordinationSessionRow => ({
   sessionId, title: "Shared status", group: "hui", state: "executing", dependsOn: [], files: [], contractRev: 0,
-  appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 5, autoAnsweredCount: 0, updatedAt: "2026-05-01T09:00:00.000Z", ...extra,
+  appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 5, autoAnsweredCount: 0, driver: "operator", updatedAt: "2026-05-01T09:00:00.000Z", ...extra,
 });
 
 const ask = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
@@ -380,7 +380,7 @@ test("a session HUI's supervisor cannot drive is refused, and one it does not kn
   assert.match((supervised!.body as { error: string }).error, /does not run Autonomous/u);
 });
 
-test("approving with the handoff changes the session before it is told, and approving without it does not", async () => {
+test("an approval starts the work before the session is told, and a rejection sends the plan back", async () => {
   const handoffs: Array<{ sessionId: string; answer: string }> = [];
   const store = newStore();
   const prompted: Array<{ sessionId: string; prompt: string }> = [];
@@ -393,26 +393,32 @@ test("approving with the handoff changes the session before it is told, and appr
     supervisor: async (sessionId) => row(sessionId),
     onPlanAnswer: async (sessionId, answer) => { handoffs.push({ sessionId, answer }); },
   });
-  await store.raiseAsk(ask("p1", { options: [{ id: "approve-handoff", label: "Approve & hand off to Chief", recommended: true }, { id: "approve", label: "Approve, keep mine" }, { id: "changes", label: "Request changes" }] }));
+  await store.raiseAsk(ask("p1", { options: [{ id: "approve", label: "Approve", recommended: true }, { id: "reject", label: "Reject" }] }));
 
-  const handoff = await handle(request("POST", "/__hui/asks/p1/answer", { optionId: "approve-handoff", requestId: "r1" }));
-  assert.equal(handoff?.status, 200);
-  assert.deepEqual(handoffs, [{ sessionId: "s1", answer: "approve-handoff" }], "the record changes before the message is delivered");
-  assert.deepEqual(prompted, [{ sessionId: "s1", prompt: "[hui: plan approved & handed off to Chief] Execute the approved plan." }]);
-  assert.equal((handoff!.body as { ask: DurableAsk }).ask.state, "delivered");
-
-  // A second plan answered without the handoff keeps the session as it is, and says so.
-  await store.raiseAsk(ask("p2", { planDigest: "digest-2" }));
-  const approved = await handle(request("POST", "/__hui/asks/p2/answer", { optionId: "approve", requestId: "r2" }));
+  const approved = await handle(request("POST", "/__hui/asks/p1/answer", { optionId: "approve", requestId: "r1" }));
   assert.equal(approved?.status, 200);
-  assert.deepEqual(handoffs.map((each) => each.answer), ["approve-handoff", "approve"]);
+  assert.deepEqual(handoffs, [{ sessionId: "s1", answer: "approve" }], "the record changes before the message is delivered");
+  assert.deepEqual(prompted, [{ sessionId: "s1", prompt: "[hui: plan approved] Execute the approved plan." }]);
+  assert.equal((approved!.body as { ask: DurableAsk }).ask.state, "delivered");
+
+  // A rejection sends the plan back with the operator's words, and starts nothing.
+  await store.raiseAsk(ask("p2", { planDigest: "digest-2" }));
+  const rejected = await handle(request("POST", "/__hui/asks/p2/answer", { optionId: "reject", text: "Keep the old flag name", requestId: "r2" }));
+  assert.equal(rejected?.status, 200);
+  assert.deepEqual(handoffs.map((each) => each.answer), ["approve", "reject"]);
+  assert.deepEqual(prompted.at(-1), { sessionId: "s1", prompt: "[hui: plan rejected] Keep the old flag name" });
+
+  // A card raised before the answer set changed still settles: its handoff id is read as an approval.
+  await store.raiseAsk(ask("p3", { planDigest: "digest-3", options: [{ id: "approve-handoff", label: "Approve & hand off to Chief", recommended: true }] }));
+  await handle(request("POST", "/__hui/asks/p3/answer", { optionId: "approve-handoff", requestId: "r3" }));
+  assert.deepEqual(handoffs.map((each) => each.answer), ["approve", "reject", "approve"]);
   assert.deepEqual(prompted.at(-1), { sessionId: "s1", prompt: "[hui: plan approved] Execute the approved plan." });
 
-  // Anything else a plan card offers is an ordinary answer, delivered with the ask's own words.
-  await store.raiseAsk(ask("p3", { planDigest: "digest-3" }));
-  await handle(request("POST", "/__hui/asks/p3/answer", { optionId: "changes", text: "Keep the old flag name", requestId: "r3" }));
-  assert.equal(handoffs.length, 2, "requesting changes starts nothing");
-  assert.match(prompted.at(-1)!.prompt, /^\[hui: answer p3\] Approve the plan\n\nchanges\n\nKeep the old flag name/u);
+  // Words with no option are the operator saying something else: delivered, nothing started.
+  await store.raiseAsk(ask("p4", { planDigest: "digest-4" }));
+  await handle(request("POST", "/__hui/asks/p4/answer", { text: "Wait for the schema change first", requestId: "r4" }));
+  assert.equal(handoffs.length, 3, "typing words starts nothing");
+  assert.match(prompted.at(-1)!.prompt, /^\[hui: answer p4\] Approve the plan\n\nWait for the schema change first/u);
 });
 
 test("a handoff that could not be written leaves the card on the board with the reason", async () => {

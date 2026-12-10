@@ -370,7 +370,7 @@ test("a gateway starting opens every Autonomous session it may drive, once each"
     ],
     isLive: (id) => id === "live",
   });
-  await h.store.patchSessionRow("hui", { sessionId: "paused", title: "Paused", group: "hui", state: "executing", dependsOn: [], files: [], contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 5, autoAnsweredCount: 0, updatedAt: TIME }, { paused: true });
+  await h.store.patchSessionRow("hui", { sessionId: "paused", title: "Paused", group: "hui", state: "executing", dependsOn: [], files: [], contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 5, autoAnsweredCount: 0, driver: "supervisor", updatedAt: TIME }, { paused: true });
   await h.supervisor.boot();
   assert.deepEqual(h.booted, ["cold"]);
 });

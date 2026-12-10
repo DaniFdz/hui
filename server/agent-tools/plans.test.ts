@@ -46,7 +46,7 @@ test("a plan's digest names its text and its connections, so two different plans
   assert.match(base, /^[0-9a-f]{64}$/u);
 });
 
-test("plan-first raises one card with the plan, its digest, the handoff recommended and room for an answer", async () => {
+test("plan-first raises one card with the plan, its digest, Approve recommended and room for an answer", async () => {
   const { plans, store } = harness();
   const result = await plans.submit("s1", { ...plan, files: ["server/parse.ts"], dependsOn: ["s0"], risks: ["two parsers at once"] });
   assert.equal(result.status, "awaiting-approval");
@@ -65,7 +65,11 @@ test("plan-first raises one card with the plan, its digest, the handoff recommen
   assert.equal(card.planDigest, result.planDigest);
   assert.equal(card.freeText, true);
   assert.deepEqual(card.options, PLAN_OPTIONS.map((option) => ({ ...option })));
-  assert.equal(card.options.find((option) => option.recommended)?.id, "approve-handoff");
+  assert.equal(card.options.find((option) => option.recommended)?.id, "approve");
+  // Approve or reject, and nothing that decides who owns the work: the board shows the session either way.
+  assert.deepEqual(card.options.map((option) => option.id), ["approve", "reject"]);
+  assert.equal(card.options.find((option) => option.id === "reject")?.label, "Reject");
+  assert.match(card.options.find((option) => option.id === "approve")?.description ?? "", /Chief reads its row/u);
   assert.equal(card.why, "Risks: two parsers at once");
   assert.deepEqual(card.evidence, [{ label: "Files this plan touches", detail: "server/parse.ts" }]);
 

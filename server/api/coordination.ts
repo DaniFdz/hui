@@ -147,6 +147,10 @@ export const CoordinationSessionRow = Type.Object({
   lastArtifactHash: Type.Optional(Type.String()),
   /** The supervisor stopped driving this session: the operator paused it, or it escalated and waits for them. */
   paused: Type.Optional(Type.Boolean()),
+  /** Who keeps this work moving: HUI's supervisor continues an Autonomous session that stops, and every other session
+   * waits for the operator. Derived from the session's own mode, so a chief reading the board never has to guess whose
+   * move a row is, handed off or kept. */
+  driver: Type.Union([Type.Literal("supervisor"), Type.Literal("operator")]),
   updatedAt: Type.String(),
 }, { $id: "CoordinationSessionRow" });
 export type CoordinationSessionRow = Static<typeof CoordinationSessionRow>;

@@ -29,22 +29,26 @@ export function answerPrompt(ask: DurableAsk, answer: string): string {
   return `[hui: answer ${ask.id}] ${ask.title}\n\n${answer}`;
 }
 
-/** The two answers a plan card gives that start the work, and what each one means for the session. */
-export type PlanAnswer = "approve-handoff" | "approve";
+/** What a plan card's answer means for the session: approval starts the work, rejection sends the plan back, and any
+ * other words are the operator saying something else. Autonomy is not part of the answer: the session's own mode decides
+ * whether HUI's supervisor continues it, which the board reports as the row's `driver`. */
+export type PlanAnswer = "approve" | "reject";
 
-/** A plan card's approval, as the session reads it. The handoff names itself, because the session's mode changed with
- * it: `plan-first` from now on, under its group's chief. */
-export function planApprovalPrompt(answer: PlanAnswer): string {
-  return answer === "approve-handoff"
-    ? "[hui: plan approved & handed off to Chief] Execute the approved plan."
-    : "[hui: plan approved] Execute the approved plan.";
+/** A plan card's answer, as the session reads it. Rejection carries the operator's words when they gave any. */
+export function planApprovalPrompt(answer: PlanAnswer, words?: string): string {
+  if (answer === "reject") {
+    return `[hui: plan rejected] ${words ?? "Rework the plan and submit it again."}`;
+  }
+  return words ? `[hui: plan approved] Execute the approved plan.\n\n${words}` : "[hui: plan approved] Execute the approved plan.";
 }
 
-/** The plan answer this request means, if it is one: only a `plan` card answered with an approval starts work. */
+/** The plan answer this request means, if it is one: an approval starts work, a rejection sends it back, and anything
+ * else the operator types is only words. `approve-handoff` is read as `approve`, so a card raised before this answer set
+ * changed still settles the way its reader expects. */
 function planAnswer(ask: DurableAsk, request: AskAnswerRequest): PlanAnswer | undefined {
   if (ask.kind !== "plan") return undefined;
-  if (request.optionId === "approve-handoff") return "approve-handoff";
-  if (request.optionId === "approve") return "approve";
+  if (request.optionId === "approve" || request.optionId === "approve-handoff") return "approve";
+  if (request.optionId === "reject" || request.optionId === "changes") return "reject";
   return undefined;
 }
 
@@ -172,16 +176,17 @@ export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
       answeredBy: "operator",
     });
     if (committed.state === "delivered") return committed;
-    const approved = planAnswer(committed, request);
-    if (approved) return deliverPlanApproval(committed, approved);
+    const verdict = planAnswer(committed, request);
+    if (verdict) return deliverPlanApproval(committed, verdict, text(request.text));
     return live ? answerInProcess(committed, live, request) : promptSession(committed, answerText(ask, request));
   }
 
-  /** A plan approval: the session's own record and its row on the board first, then the one message that starts it. */
-  async function deliverPlanApproval(ask: DurableAsk, approved: PlanAnswer): Promise<DurableAsk> {
+  /** A plan's answer: the session's own record and its row on the board first, then the one message it reads. An approval
+   * starts the work; a rejection sends the plan back with the operator's words. */
+  async function deliverPlanApproval(ask: DurableAsk, verdict: PlanAnswer, words?: string): Promise<DurableAsk> {
     try {
-      await deps.onPlanAnswer?.(ask.sessionId, approved);
-      await deps.prompt(ask.sessionId, planApprovalPrompt(approved));
+      await deps.onPlanAnswer?.(ask.sessionId, verdict);
+      await deps.prompt(ask.sessionId, planApprovalPrompt(verdict, words));
     } catch (error) {
       return store.markDeliveryError(ask.id, error instanceof Error ? error.message : "HUI could not reach that session.");
     }

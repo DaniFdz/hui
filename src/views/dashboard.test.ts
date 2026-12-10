@@ -6,6 +6,7 @@ import type { HostMetrics } from "../api/schema/host.ts";
 import type { SessionGroup, SessionView } from "../api/schema/sessions.ts";
 import type { WorkerMetrics } from "../api/workers.ts";
 import { EMPTY_FILTERS, type SessionFilters } from "../lib/dashboard.ts";
+import { icons } from "../lib/icons.ts";
 import { renderDashboard, type DashboardChartProps, type DashboardProps, type DashboardTab } from "./dashboard.ts";
 
 /** A template's text with every nested template and value in place; handlers and directives drop out. */
@@ -169,7 +170,7 @@ function board(rows: CoordinationSessionRow[] = [], asks: DurableAsk[] = []): Co
 function row(sessionId: string, overrides: Partial<CoordinationSessionRow> = {}): CoordinationSessionRow {
   return {
     sessionId, title: `Session ${sessionId}`, group: "hui", state: "executing", dependsOn: [], files: [],
-    contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0,
+    contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0, driver: "operator",
     updatedAt: "2026-10-23T11:55:00Z",
     ...overrides,
   };
@@ -180,8 +181,9 @@ function view(overrides: Partial<DashboardProps> = {}) {
     groups: [], sessionsLoading: false, sessionsError: "", board: undefined, boardError: "", tab: "work", focusedAskId: null,
     filters: EMPTY_FILTERS, busy: new Set(), busyAskIds: new Set(), actionError: "",
     metrics: undefined, metricsError: "", workers: [], workersError: "", chart: chart(), expandedLists: new Set(),
+    expandedRows: new Set(),
     expandedAskIds: new Set(), askDraftsByAsk: new Map(), askErrorByAsk: new Map(), now: NOW,
-    onTab: () => {}, onRetry: () => {}, onToggleList: () => {}, onToggleAskContext: () => {}, onSelectAskOption: () => {},
+    onTab: () => {}, onRetry: () => {}, onToggleList: () => {}, onToggleRow: () => {}, onToggleAskContext: () => {}, onSelectAskOption: () => {},
     onAskText: () => {}, onAnswerAsk: () => {}, onDismissAsk: () => {}, onFilters: () => {}, onClearFilters: () => {},
     onDismissActionError: () => {}, onAnswer: () => {}, onResume: () => {}, onOpenSession: () => {},
     ...overrides,
@@ -242,6 +244,38 @@ function actionAt(value: unknown, attribute: string, label: string): (event: unk
 
 const click = {} as MouseEvent;
 
+/** The handler of the one button a view draws with `className`: an icon button shows no text for `actionAt` to read, so
+ * it is found by the class it is given. */
+function classAction(value: unknown, className: string): (event: unknown) => void {
+  const found: ((event: unknown) => void)[] = [];
+  const walk = (current: unknown): void => {
+    if (Array.isArray(current)) {
+      current.forEach(walk);
+      return;
+    }
+    if (!current || typeof current !== "object" || !("strings" in current && "values" in current)) return;
+    const template = current as { strings: readonly string[]; values: readonly unknown[] };
+    if (template.strings.some((part) => part.includes(`class="${className}"`))) {
+      const at = template.strings.findIndex((part) => part.includes("@click="));
+      const bound = at < 0 ? undefined : template.values[at];
+      assert.equal(typeof bound, "function", `${className} reports a click`);
+      found.push(bound as (event: unknown) => void);
+    }
+    template.values.forEach(walk);
+  };
+  walk(value);
+  assert.equal(found.length, 1, `one ${className} in the view`);
+  return found[0]!;
+}
+
+/** One row's own status panel, from its own test id to the row drawn after it. */
+function detailOf(markup: string): string {
+  const start = markup.indexOf('data-testid="dashboard-detail"');
+  assert.ok(start >= 0, "a row's status panel is drawn");
+  const next = markup.indexOf("data-session-id=", start);
+  return markup.slice(start, next < 0 ? undefined : next);
+}
+
 test("the page is two views behind one tab strip: Work, with the decisions it holds, and Host metrics", () => {
   const tabs = strip(view({ board: board([], [ask("a1"), ask("a2")]) }));
   assert.deepEqual(tabs.map((tab) => tab.value), ["work", "host"], "Work leads and the machines follow");
@@ -268,6 +302,13 @@ test("picking a tab reports which one, and nothing else", () => {
   stripHandler[0]!.handler({ detail: { value: "host" } });
   stripHandler[0]!.handler({ detail: { value: "elsewhere" } });
   assert.deepEqual(picked, ["host", "work"], "a value the strip does not know falls back to the work view");
+});
+
+test("the page header draws the title alone, with no subtitle under it", () => {
+  const markup = page();
+  assert.match(markup, /<div class="page-title" data-testid="page-title">Dashboard<\/div>/u, "the title is the page's own, as every other page's is");
+  assert.doesNotMatch(markup, /page-subtitle/u, "the page keeps its title only");
+  assert.match(hostPage(), /data-testid="page-title">Dashboard</u, "and both views carry it");
 });
 
 test("the work view is three lanes, each holding what the operator can do next", () => {
@@ -586,7 +627,7 @@ test("a card speaks for its session, so the same decision is not drawn twice", (
   assert.match(markup, /dashboard-stat__count">1</u, "the strip still counts it");
 });
 
-test("a stopped session no card speaks for keeps its Resume or its Open, and only a card's own question answers in place", () => {
+test("a stopped session no card speaks for keeps its Resume and its title's link, and only a card's own question answers in place", () => {
   const groups = listed(
     session("failed", { status: "idle", runFailed: true, failure: "The provider answered 401." }),
     session("crashed", { status: "error", failure: "The runtime exited." }),
@@ -603,7 +644,10 @@ test("a stopped session no card speaks for keeps its Resume or its Open, and onl
   const crashedRow = laneMarkup.slice(laneMarkup.indexOf("data-session-id=crashed"));
   assert.match(crashedRow, /dashboard-row__failure">The runtime exited\./u);
   assert.doesNotMatch(crashedRow.slice(0, crashedRow.indexOf("</li>")), /Resume/u, "a dead runtime cannot continue");
-  assert.match(crashedRow, />Open</u, "the session still opens, so the operator retries it there");
+  assert.doesNotMatch(crashedRow.slice(0, crashedRow.indexOf("</li>")), />Open|dashboard-action--link/u,
+    "the row offers no Open: its title is the session's one way in");
+  assert.match(crashedRow, /class=dashboard-row__title href=\/sessions\/crashed[^>]*><span class="dashboard-row__title-text">Session crashed<\/span>/u,
+    "the title links into the session, where the operator retries it");
 
   const waitingRow = laneMarkup.slice(laneMarkup.indexOf("data-session-id=waiting"));
   assert.deepEqual([...waitingRow.matchAll(/dashboard-action" type="button" \?disabled=false\s+@click=>([^<]+)</gu)].map((match) => match[1]), ["main", "next"],
@@ -732,6 +776,165 @@ test("each lane shows three rows and opens on its own Show all button", () => {
   assert.match(lane(expanded, "ready"), /aria-expanded=false/u, "opening one lane leaves the others folded");
 });
 
+test("a folded row builds no status panel, and its toggle reports the session it belongs to", () => {
+  const groups = listed(session("runner", { status: "running" }));
+  const markup = page({ groups });
+  assert.doesNotMatch(markup, /data-testid="dashboard-detail"/u, "a folded row builds none of its panel");
+  assert.match(markup, /dashboard-row__toggle" type="button" aria-expanded=false aria-controls= aria-label=Status of Session runner/u,
+    "the row says what its toggle is, and that it is folded");
+  assert.doesNotMatch(markup, /aria-controls=dashboard-detail/u, "a folded toggle names no panel it has not built");
+  const toggled: string[] = [];
+  const render = view({ groups, onToggleRow: (id) => toggled.push(id) });
+  classAction(render, "dashboard-row__toggle")(click);
+  assert.deepEqual(toggled, ["runner"], "the toggle reports its own row's session");
+});
+
+test("an open row says what the session is, its plan, its goal, its helpers and why it stopped", () => {
+  const goal = {
+    objective: "Cut the p95 to 200ms", status: "active" as const, createdAt: "2026-10-23T09:00:00Z", updatedAt: "2026-10-23T11:00:00Z",
+    continuations: 2, metric: { label: "p95", unit: "ms", direction: "lower" as const },
+    attempts: [
+      { n: 1, hypothesis: "Cache the read", value: 300, decision: "baseline" as const, at: "2026-10-23T10:00:00Z" },
+      { n: 2, hypothesis: "Batch the writes", value: 240, decision: "kept" as const, at: "2026-10-23T11:00:00Z" },
+    ],
+  };
+  const helpers = [
+    ...Array.from({ length: 6 }, (_, index) => session(`helper-${index + 1}`, {
+      parentId: "runner", title: `Helper ${index + 1}`, status: "idle",
+    })),
+    session("helper-7", { parentId: "runner", title: "Helper 7", status: "running" }),
+    // Archived children are the ones the row's own chip leaves out, so the panel leaves them out too.
+    session("helper-old", { parentId: "runner", title: "Archived helper", status: "running", archived: true }),
+  ];
+  const groups = listed(session("runner", {
+    status: "running", group: "hui", model: "sonnet", thinking: "high",
+    worker: { id: "w1", name: "Workspace One" }, displayCwd: "~/work/hui", createdAt: "2026-10-23T10:00:00Z",
+    goal,
+    progress: { markdown: "# Plan", steps: [
+      { step: "Read the code", status: "completed" },
+      { step: "Write the loop", status: "in_progress" },
+      { step: "Ship it", status: "pending" },
+    ] },
+  }), ...helpers);
+  const rows = [
+    row("runner", {
+      contractRev: 3, appliedRev: 1, planSummary: "Split the retry loop", branch: "feat/retry", dependsOn: ["planner"],
+      files: ["src/a.ts", "src/b.ts"], supervisorAttempts: 1, supervisorBudget: 4, autoAnsweredCount: 2,
+      lastSupervisorNote: "Held back one run.", paused: true,
+    }),
+    row("planner"),
+  ];
+  const markup = page({ groups, board: board(rows), expandedRows: new Set(["runner"]) });
+  assert.equal(markup.match(/data-testid="dashboard-detail"/gu)?.length, 1, "only the open row builds a panel");
+  assert.match(markup, /dashboard-row__toggle" type="button" aria-expanded=true aria-controls=dashboard-detail-runner/u);
+  assert.match(markup, /data-testid="dashboard-detail" role="group" aria-label=Status of Session runner/u,
+    "the panel is a named group, so the name it carries is exposed");
+  const detail = detailOf(markup);
+
+  // What the session is: one line, the pill's own word and where it is at — never a dump of the row's raw fields.
+  assert.match(detail, /dashboard-detail__state">Running · Workspace One</u,
+    "the status line reads the status and the machine it runs on, dotted like the page's other lines");
+  for (const gone of ["Status", "Stage", "Group", "Machine", "Model", "Folder", "Created", "Last change", "State", "Branch", "Files", "Supervisor", "Paused"]) {
+    assert.doesNotMatch(detail, new RegExp(`<dt>${gone}</dt>`, "u"), `the panel draws no ${gone} fact any more`);
+  }
+  assert.doesNotMatch(detail, /dashboard-detail__facts|dashboard-detail__board/u, "neither the facts list nor the board block is drawn");
+
+  // How far the plan got: the chat's own Task progress card, one marked line per step and the step in hand named.
+  assert.match(detail, /dashboard-detail__heading">Plan<\/h4>/u);
+  assert.match(detail, /dashboard-detail__note">1 of 3 steps</u);
+  for (const [status, step] of [["completed", "Read the code"], ["in_progress", "Write the loop"], ["pending", "Ship it"]] as const) {
+    // The text renderer leaves an attribute whose value is `nothing` empty; the DOM drops it, so only the step in hand carries a value.
+    const current = status === "in_progress" ? "step" : "";
+    assert.match(detail, new RegExp(`<li class="dashboard-detail__step" data-status=${status} aria-current=${current}>\\s*<span class="dashboard-detail__mark" aria-hidden="true"><svg[^]*?<\\/span><span>${step}<\\/span>`, "u"),
+      `a ${status} step carries its own mark`);
+  }
+  assert.match(detail, /<li class="dashboard-detail__step" data-status=in_progress aria-current=step>/u, "the step in hand is the one marked current");
+  assert.equal(detail.match(/aria-current=step/gu)?.length, 1, "and only one step is in hand");
+
+  // The goal, and the run the best one is measured against.
+  assert.match(detail, /dashboard-detail__heading">Goal<\/h4>/u);
+  assert.match(detail, /dashboard-detail__value">Cut the p95 to 200ms</u);
+  assert.match(detail, /dashboard-detail__note">Pursuing goal · 2 automatic turns</u, "the goal reads in the chat's own words");
+  assert.match(detail, /data-testid="dashboard-detail-metric"><span class="dashboard-detail__metric-label">p95<\/span> 300ms <span aria-hidden="true">→<\/span> 240ms <span class="dashboard-detail__change">−20\.0%<\/span>/u,
+    "the metric line reads its baseline, its best run and the change between them");
+  assert.ok(detail.indexOf('dashboard-detail__heading">Plan') < detail.indexOf('dashboard-detail__heading">Goal'),
+    "the plan leads the goal, as the chat's own Run status does");
+
+  // The helpers working for it, six of them and the rest counted, the running one first and no archived one at all.
+  assert.match(detail, /dashboard-detail__heading">Helpers<\/h4>/u);
+  assert.match(detail, /data-testid="dashboard-row-child">\s*<a class=dashboard-detail__child href=\/sessions\/helper-7[^>]*><span class="dashboard-detail__child-title">Helper 7<\/span><span class="dashboard-detail__child-status">Running<\/span><\/a>/u,
+    "a child links into its own session with what it is doing, and the running one leads the list");
+  assert.equal(detail.match(/data-testid="dashboard-row-child"/gu)?.length, 6, "six helpers are listed");
+  assert.match(detail, /\+1 more</u, "and the rest are counted");
+  assert.doesNotMatch(detail, /Archived helper/u, "an archived child is not listed, because the row's chip does not count it");
+
+  // A card with no steps reads its first line of notes, and a part the session has nothing for is left out.
+  const noted = detailOf(page({ groups: listed(session("noted", { status: "running", progress: { markdown: "Investigate the retry\nsecond line", steps: [] } })),
+    expandedRows: new Set(["noted"]) }));
+  assert.match(noted, /dashboard-detail__value">Investigate the retry</u);
+  assert.doesNotMatch(noted, /dashboard-detail__heading">Goal|dashboard-detail__heading">Helpers|dashboard-detail__heading">Why it stopped/u,
+    "a session with no goal, helper or stop draws none of them");
+
+  // A session with no progress card reads the plan the status board holds, with the state it records beside it.
+  const planned = detailOf(page({
+    groups: listed(session("planned", { status: "running" })),
+    board: board([row("planned", { state: "planning", planSummary: "Split the retry loop" })]),
+    expandedRows: new Set(["planned"]),
+  }));
+  assert.match(planned, /dashboard-detail__heading">Plan<\/h4>/u, "a board-only plan keeps the Plan heading");
+  assert.match(planned, /dashboard-detail__value">Split the retry loop</u, "the plan summary the board holds is drawn as the plan");
+  assert.match(planned, /dashboard-detail__note">Planning</u, "with the state the board records beside it");
+  assert.doesNotMatch(planned, /dashboard-detail__board|<dt>State<\/dt>/u, "and no other board field is dumped beside it");
+
+  const failed = detailOf(page({ groups: listed(session("failed", { status: "idle", runFailed: true })), expandedRows: new Set(["failed"]) }));
+  assert.match(failed, /dashboard-detail__state">Idle <span class="dashboard-detail__flag">· Last run failed<\/span>/u,
+    "an idle session whose last run failed says so on its status line");
+  assert.match(failed, /dashboard-detail__failure">The last run failed\.</u, "a failed turn with nothing on record still says why it stopped");
+  const crashed = detailOf(page({ groups: listed(session("crashed", { status: "error", failure: "The runtime exited." })), expandedRows: new Set(["crashed"]) }));
+  assert.match(crashed, /dashboard-detail__heading">Why it stopped<\/h4>/u);
+  assert.match(crashed, /dashboard-detail__failure">The runtime exited\.</u, "the run's own words are kept verbatim when it left them");
+  // An error with nothing on record — a cold session after a gateway restart — reads what its row reads, never less.
+  const cold = detailOf(page({ groups: listed(session("cold", { status: "error" })), expandedRows: new Set(["cold"]) }));
+  assert.match(cold, /dashboard-detail__heading">Why it stopped<\/h4>/u);
+  assert.match(cold, /dashboard-detail__failure">The last run failed\.</u);
+  const lost = detailOf(page({ groups: listed(session("lost", { status: "disconnected" })), expandedRows: new Set(["lost"]) }));
+  assert.match(lost, /dashboard-detail__failure">Disconnected</u);
+});
+
+test("a Ready & Parked row archives from one icon button, and its title is the only way into the session", () => {
+  const groups = listed(session("parked", { status: "idle", title: "Parked work" }));
+  const archived: string[] = [];
+  const render = view({ groups, onArchiveSession: (target) => archived.push(target.id) });
+  const ready = lane(text(render), "ready");
+  assert.doesNotMatch(ready, /dashboard-row__actions/u, "the lane draws no actions row at all");
+  assert.doesNotMatch(ready, />Open<|dashboard-action--link/u, "and no Open beside the title");
+  assert.match(ready, /<button class="dashboard-row__archive" type="button" aria-label=Archive Parked work data-hui-tooltip=Archive Parked work @click=>/u,
+    "the head carries one icon button, named and tooltipped in HUI's own tooltip");
+  assert.match(ready, /<div class="dashboard-row__tools">\s*<button class="dashboard-row__archive"[^]*?<\/button>\s*<button class="dashboard-row__toggle"/u,
+    "the archive button and the toggle share the head's tools, the archive first");
+  assert.ok(ready.includes(text(icons.archive)), "the button carries HUI's own archive glyph");
+  assert.ok(!ready.includes(text(icons.box)), "and not the package glyph it used to carry");
+  assert.match(ready, /class=dashboard-row__title href=\/sessions\/parked[^>]*><span class="dashboard-row__title-text">Parked work<\/span>/u, "the title still opens the session");
+  classAction(render, "dashboard-row__archive")(click);
+  assert.deepEqual(archived, ["parked"], "the button reports the session it archives");
+  assert.doesNotMatch(lane(text(view({ groups, busy: new Set(["parked"]), onArchiveSession: () => {} })), "ready"), /\?disabled=true/u,
+    "a second press asks for the same flag, so no work in flight ever disables it");
+  assert.doesNotMatch(lane(page({ groups }), "ready"), /dashboard-row__archive/u, "a page that cannot archive draws no button");
+});
+
+test("the archived footer recovers from a button the size of the page's other actions", () => {
+  const groups = listed(session("old", { status: "idle", archived: true }));
+  const opened: number[] = [];
+  const render = view({ groups, onOpenArchived: () => opened.push(1) });
+  const markup = workArea(text(render));
+  assert.match(markup, /data-testid="dashboard-archived"[\s\S]*1 archived session kept on disk\./u);
+  assert.match(markup, /<button class="btn btn--sm" type="button" @click=>Recover in Sessions<\/button>/u,
+    "the footer's one action is a button of the page's own size, not a link");
+  assert.doesNotMatch(markup, /dashboard-action--link/u, "no standalone link-shaped action is left on the page");
+  actionAt(render, "@click=", "Recover in Sessions")(click);
+  assert.deepEqual(opened, [1]);
+});
+
 test("an answer or a resume in flight disables its buttons and says what it is doing", () => {
   const groups = listed(
     session("ask", { status: "waiting", question: { id: "q", method: "confirm", title: "Continue?" } }),
@@ -741,7 +944,7 @@ test("an answer or a resume in flight disables its buttons and says what it is d
   const needsYou = lane(markup, "needs-you");
   assert.equal(needsYou.match(/\?disabled=true\s+@click=>Answering…</gu)?.length, 2, "both answers are inert");
   assert.match(needsYou, /\?disabled=true\s+@click=>Resuming…</u);
-  assert.match(needsYou, />Open</u, "the way into the session stays open");
+  assert.doesNotMatch(needsYou, />Open|dashboard-action--link/u, "no row in Needs you draws a link out of its actions");
   assert.match(lane(page({ groups }), "needs-you"), /\?disabled=false @click=>Resume</u);
 });
 
@@ -773,6 +976,34 @@ test("the CSS lays the two views out one at a time, keeps the thumbs at 44px and
   assert.match(rule(".dashboard-filters"), /display: flex;[^]*flex-wrap: wrap/u, "the filter bar wraps instead of overflowing");
   assert.match(rule(".dashboard-row"), /min-width: 0/u);
   assert.match(rule(".dashboard-row__title-text"), /-webkit-line-clamp: 2;[^]*overflow-wrap: anywhere/u, "a title takes two lines and never widens its row");
+  assert.match(rule(".dashboard-row__head"), /display: flex;[^]*align-items: center/u,
+    "the head centres its line, so the icon controls sit on the title's own line instead of hanging below a one-line title");
+  assert.match(rule(".dashboard-row__tools"), /display: flex;[^]*margin-inline-start: auto/u, "the head's tools take the end of the line");
+  assert.match(css, /\.dashboard-row__toggle, \.dashboard-row__archive \{[^}]*width: 28px; height: 28px;[^}]*border: 0;[^}]*background: transparent;[^}]*color: var\(--muted\)/u,
+    "the toggle and the archive button are small square ghost icon buttons");
+  assert.match(css, /\.dashboard-row__toggle svg, \.dashboard-row__archive svg \{ width: 16px; height: 16px; \}/u);
+  assert.match(css, /\.dashboard-row__toggle:focus-visible, \.dashboard-row__archive:focus-visible \{ outline: 2px solid var\(--ring\)/u, "both keep the page's focus ring");
+  assert.match(css, /@media \(pointer: coarse\) \{ \.dashboard-row__toggle, \.dashboard-row__archive \{ width: 44px; height: 44px; \} \}/u,
+    "and grow to the 44px every other coarse rule in HUI uses");
+  assert.match(css, /@media \(max-width: 640px\) \{[^]*\.dashboard-row__toggle, \.dashboard-row__archive \{ min-height: 44px; min-width: 44px; \}/u,
+    "a phone's row-head controls are thumb-sized");
+  assert.match(rule(".dashboard-detail"), /display: grid;[^]*gap: var\(--space-2\);[^]*min-width: 0;[^]*border: 1px solid var\(--border\);[^]*border-radius: var\(--radius-md\);[^]*background: var\(--bg-elevated\)/u,
+    "the status panel is a bordered grid that never widens its row");
+  assert.match(rule(".dashboard-detail__state"), /color: var\(--text-strong\);[^]*font-weight: 600;[^]*overflow-wrap: anywhere/u,
+    "the status line takes the panel's strongest word and still wraps");
+  assert.match(rule(".dashboard-detail__steps"), /display: grid;[^]*list-style: none/u);
+  assert.match(css, /\.dashboard-detail__step\[aria-current="step"\] \{ color: var\(--text-strong\); font-weight: 600; \}/u,
+    "the step in hand reads stronger than a completed one");
+  assert.doesNotMatch(css, /\.dashboard-detail__facts|\.dashboard-detail__fact |\.dashboard-detail__note-inline/u,
+    "the facts list the panel used to dump is gone");
+  assert.match(css, /\.dashboard-detail__step\[data-status="completed"\] \.dashboard-detail__mark \{ color: var\(--ok\); \}/u);
+  assert.match(css, /\.dashboard-detail__step\[data-status="in_progress"\] \.dashboard-detail__mark \{ color: var\(--info\); \}/u);
+  assert.match(css, /\.dashboard-detail__step\[data-status="in_progress"\] \.dashboard-detail__mark svg circle \{ fill: currentColor; \}/u,
+    "the step in hand is a filled dot, so work in hand reads apart from a ring still to do");
+  assert.match(css, /\.dashboard-detail__step\[data-status="pending"\] \.dashboard-detail__mark \{ color: var\(--muted\); \}/u);
+  assert.match(rule(".dashboard-detail__helpers"), /display: grid;[^]*list-style: none/u);
+  assert.match(rule(".dashboard-detail__change"), /color: var\(--muted\)/u, "a measured change is drawn without a verdict on whether it is good");
+  assert.match(rule(".dashboard-detail__child"), /flex-wrap: wrap/u, "a helper row wraps too");
   assert.match(rule(".dashboard-ask__question"), /overflow-wrap: anywhere/u);
   assert.match(rule(".dashboard-ask__plan"), /max-height: 40vh;[^]*overflow: auto;[^]*white-space: pre-wrap/u, "a plan scrolls in its own box");
   assert.match(rule(".dashboard-option"), /min-height: 40px/u, "a choice is a target on a desktop too");

@@ -827,6 +827,7 @@ function coordinationBaseRow(record: SessionRecord, state: CoordinationSessionRo
     supervisorAttempts: 0,
     supervisorBudget: 0,
     autoAnsweredCount: 0,
+    driver: record.autonomous ? "supervisor" : "operator",
     updatedAt: record.updatedAt,
   };
 }
@@ -837,32 +838,18 @@ async function setCoordinationState(record: SessionRecord, state: CoordinationSe
 }
 
 /**
- * An approved plan: the session's own record first, so the message it receives is true when it arrives.
+ * A plan's answer, written to the session's row on the board before the message is delivered, so the words it reads are
+ * true when they arrive.
  *
- * `approve-handoff` makes it the group's Autonomous PR lead (a Chief's session), `approve` starts the implementation in
- * the session as it stands, and both move its row to `executing`. The registry write and the board write happen before
- * the answer is delivered; a failure leaves the card open on the dashboard with the reason on it.
+ * Approval starts the work where it stands: the row moves to `executing`. Autonomy is not part of the answer — the
+ * session keeps the mode it was started with, so one already in `plan-first` is still an Autonomous lead HUI's
+ * supervisor continues, and the board's `driver` says so either way. Rejection changes nothing: the session keeps
+ * planning until it submits another plan. A failed write leaves the card open on the dashboard with the reason on it.
  */
-async function applyPlanAnswer(sessionId: string, answer: "approve-handoff" | "approve"): Promise<void> {
-  const at = new Date().toISOString();
-  const records = await updateRegistry((all) => all.map((record) => {
-    if (record.id !== sessionId) return record;
-    const handoff = answer === "approve-handoff";
-    return {
-      ...record,
-      // A handed-off session runs plan-first from now on, as the group's PR lead; an approval that keeps it in this chat
-      // leaves its mode alone.
-      ...(handoff ? { lead: true as const, autonomous: true, autonomousMode: "plan-first" as const } : {}),
-      updatedAt: at,
-    };
-  }));
-  const record = records.find((each) => each.id === sessionId);
+async function applyPlanAnswer(sessionId: string, answer: "approve" | "reject"): Promise<void> {
+  const record = (await readRegistry()).find((each) => each.id === sessionId);
   if (!record) throw new Error("Conversation no longer exists.");
-  // A live runtime keeps its own copy of the mode; an idle one reads the record when it boots.
-  if (liveSessions.isLive(sessionId)) {
-    await liveSessions.setAutonomousMode(sessionId, resolveAutonomousMode(record)).catch(() => undefined);
-  }
-  await setCoordinationState(record, "executing");
+  if (answer === "approve") await setCoordinationState(record, "executing");
 }
 
 /** The `## Coordination` section a chief's chat and an Autonomous session carry on every request, composed again each

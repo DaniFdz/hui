@@ -5858,10 +5858,14 @@ that carries only the older boolean reads as Plan-first.
   sessions it builds on and the contract revision it was written against into the session's row on the shared board, and
   returns at once. In Off and Plan-first it raises one `plan` ask the operator can answer after a reload; in Full-auto it
   records the plan and blocks nothing.
-- **An approval can hand the session over.** The card offers *Approve & hand off to Chief* (the recommended answer),
-  *Approve, keep mine* and *Request changes*. The handoff makes the session `lead`, `autonomous` and `plan-first`
-  before it is told, and it then receives one message and carries on as the group Chief's PR lead. Approving without it
-  starts the work in the session as it stands. Nothing is sent into the chief's chat to make either happen.
+- **An approval is yes or no, and the chief sees the session either way.** The card offers *Approve*
+  (the recommended answer) and *Reject*, plus the box for anything else the operator wants to say. Approving starts the
+  work in the session as it stands, and it receives one message and carries on; rejecting sends the plan back with the
+  operator's words and starts nothing. The answer decides nothing about ownership: the session keeps the mode it was
+  started with, so an Autonomous one is still the group's PR lead with HUI's supervisor continuing it, and the others
+  are the operator's to drive. Either way the session keeps its row on the shared board, with the plan, the files it
+  reserved and a `driver` of `supervisor` or `operator`, so the group's chief reads every session in its group,
+  approved or rejected. Nothing is sent into the chief's chat to make either happen.
 - **The method ships with the session.** An Autonomous session loads the staff pack's own skills — `chief-mode`, its
   playbooks and the skills beside them — and follows them inside its own checkout with its own subagents. It never
   creates a session for a phase.
@@ -5871,3 +5875,52 @@ that carries only the older boolean reads as Plan-first.
   `## Coordination` prompt section composed on each request, so a compacted history never loses what the group is doing.
 - **A chief does not write code by default.** A new Chief of Staff bot starts without `write`, `edit`, `bash` and
   `terminal`; the operator can turn any of them back on in Tools & skills.
+
+### A dashboard row opens its own status (2026-12-09)
+
+The owner raised three complaints about the Dashboard: its subtitle repeated the title, a
+**Recover in Sessions** link did not look like the buttons around it, and every parked
+row spent space on a button and a link it did not need. A row now says everything about
+its own session where it stands, and nothing on the page draws a second way in.
+
+- **The page keeps its title alone.** Dashboard draws no subtitle — the title says what
+  the page is and the queue under it says the rest — and its title is the page's own
+  `page-title`, as every page's is.
+- **A row's title is its one way into the session.** No lane draws a plain **Open**, and
+  a select or a confirm row draws its option buttons alone. What a row offers is the
+  answer given in place, and, in *Needs you*, **Resume** for an idle session whose last
+  run failed — the one the runtime can still continue. *Open to answer* stays for a
+  question that wants typed words, a secret, the editor or a questionnaire, and the
+  ready lane draws no actions at all.
+- **Every row's head ends in one toggle**, named *Status of <title>*, which opens that
+  row's own status in place and folds it again. It answers as the chat's Run status
+  popover does, not as a dump of the row's fields: the status word in one line, with
+  *Last run failed* beside it when the last run did, then, only on a worker, the
+  machine's name; the plan as Task progress draws it — *n of m steps* with one marked
+  line per step and the step in hand marked as the current one — or its first line of
+  notes for a card that lists no steps, and the plan summary the status board holds, with
+  the board's own state word beside it, when the runtime has written no card; the goal,
+  with the line a measured goal is read on (the metric, its baseline, the best run and
+  the change between them); the helpers working under it, each linking into its own
+  session with that session's status; and why it stopped. No folder, model, timestamp,
+  group or other status-board field is drawn there — the folded row's chips already say
+  what the board adds to a session at work. A part the session has nothing for is left
+  out, a folded row builds none of it, and an open row stays open across leaving the page
+  and back.
+- **A *Ready & Parked* row archives itself** from one icon button in its head, carrying
+  HUI's own archive glyph — a lid over a box with a slot — and named *Archive <title>*,
+  tooltipped in HUI's own tooltip. The row draws no other action for it.
+- **The archived sessions the page counts end in a button.** **Recover in Sessions** is
+  a `btn btn--sm`, the size and shape Retry, Dismiss and Resume use, so nothing on the
+  page is an unlabelled action shaped like a link any more; the ask cards keep their
+  own *Open session*.
+- **The helpers are read once per render.** The sessions that work under an open row
+  come from one index of `props.groups`, built once per render and only while the page
+  holds a row marked open — never from a walk of the session list per row. That index
+  counts the children the row's own chip counts, the `subagent`-marked ones and no
+  archived session, and sorts siblings by the sidebar's own status ranking, so a
+  running helper leads the list.
+
+This supersedes the row-action sentence of [Dashboard is a queue of
+decisions](#dashboard-is-a-queue-of-decisions-2026-11-14) that says a row draws
+**Open** beside its option buttons.
