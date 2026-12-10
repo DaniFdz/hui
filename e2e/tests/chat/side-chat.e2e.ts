@@ -23,14 +23,14 @@ test("/btw answers in the Side chat Work view, which stays out of the transcript
   await expect(screen.getByText("Asking utility model…")).toBeVisible();
   await expect(screen.getByText("which file are we editing?")).toBeVisible();
   await expect(screen.getByText("This exchange is not added to the main transcript.")).toBeVisible();
-  await expect(wire).toHaveValue("");
   await asked.deliver();
   await expect(screen.getByText("Fixture response.")).toBeVisible();
   await expect(screen.getByText("Ephemeral · hui-e2e/fixture")).toBeVisible();
   await expect(screen.getByText("Asking utility model…")).toBeHidden();
-  // A phone draws the Side chat as the whole screen, so the transcript it must stay out of is read once that destination
-  // is left; a desktop keeps both on screen and `hideWork` has nothing to do.
+  // A phone draws the Side chat as the whole screen, so the transcript and the composer it must stay out of are read once
+  // that destination is left; a desktop keeps both on screen and `hideWork` has nothing to do.
   await hideWork(screen);
+  await expect(wire).toHaveValue("");
   await expect(transcript.getByText("Start a conversation")).toBeVisible();
   await expect(transcript.getByText("which file are we editing?")).toBeHidden();
 

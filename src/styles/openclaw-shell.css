@@ -1171,6 +1171,10 @@
 .app-shell wa-dropdown.session-menu::part(menu) {
   min-width: 224px;
   max-width: min(264px, calc(100vw - 16px));
+  /* A phone's session menu holds more rows than the screen: it takes the room the popup was measured to have and
+   * scrolls, instead of running past the bottom edge with the Delete row out of reach. */
+  max-height: var(--auto-size-available-height, calc(100vh - 16px));
+  overflow-y: auto;
 }
 
 .app-shell .sidebar-list__note {
