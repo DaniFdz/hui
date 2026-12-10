@@ -5742,6 +5742,15 @@ waits, worked from the row that waits.
   `docs/api.md`. `failure` is absent when nothing names the failure — a cold
   session has no loaded transcript to quote — so the row falls back to *The
   last run failed.*, or *Disconnected* when that is why it stopped.
+- **A card draws every question of the questionnaire it answers.** A card mirrored
+  from a live `ask_user_question` draws each question the questionnaire carries —
+  its header, its own options and its own box for the operator's own words — and
+  answers them together, one entry per question, in the order they were asked. A
+  card with a question still blank sends nothing and names that question in the
+  card, *Answer “<header>”, or cancel.*, instead of committing half a decision. A
+  card whose committed answer did not reach its session keeps what the operator
+  picked and typed, and a board read draws a stored answer back as picked, so a
+  reload never loses a decision the gateway holds.
 - **The activity monitor is unchanged** and sits beside the lanes from 1200px
   and below them otherwise.
 
