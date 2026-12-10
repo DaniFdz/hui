@@ -8,6 +8,7 @@ import {
   fenceEnterAt,
   fenceLineNumbers,
   indentMarkdownLines,
+  leaveListOnDelete,
   isHttpUrl,
   isInsideOpenCodeFence,
   wrapSelectionAsLink,
@@ -140,6 +141,16 @@ test("Enter inside a fence closes it below the caret, adds lines in it, and leav
   // The closing fence line itself is outside the block, where Enter sends.
   assert.equal(fenceEnterAt("```\ncode\n```", 12), undefined);
   assert.equal(fenceEnterAt("plain prose", 5), undefined);
+});
+
+test("delete on an empty list item leaves the list in one press", () => {
+  // The marker goes and the caret stays on the line it was on, so the next delete joins the lines above.
+  assert.deepEqual(leaveListOnDelete("- one\n- ", 9), { text: "- one\n", start: 6, end: 6 });
+  assert.deepEqual(leaveListOnDelete("- one\n  * ", 12), { text: "- one\n", start: 6, end: 6 });
+  assert.deepEqual(leaveListOnDelete("- ", 2), { text: "", start: 0, end: 0 });
+  // An item holding text is the browser's own deletion.
+  assert.equal(leaveListOnDelete("- one", 5), undefined);
+  assert.equal(leaveListOnDelete("plain", 5), undefined);
 });
 
 test("Enter keeps a table's rows going and ends it on a row holding no text", () => {

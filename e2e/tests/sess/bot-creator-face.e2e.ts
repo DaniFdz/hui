@@ -1,7 +1,8 @@
 /**
- * A Chief of Staff starts an ordinary session with create_session. That session's sidebar row shows the chief's own face
- * as a link of its own, which opens the chief's chat while the row's title still opens the session; the open session's
- * header shows a "Started by <chief>" chip that leads to the chief's chat too (SESS-081). The chief's own chat also lists
+ * A Chief of Staff starts an ordinary session with create_session. No sidebar row carries a bot mark: the group the
+ * session belongs to draws its chief's own face in the group header, one link per group that opens the chief's chat
+ * while the row's title still opens the session; the open session's header shows a "Started by <chief>" chip that leads
+ * to the chief's chat too (SESS-081). The chief's own chat also lists
  * what it started: its Run status popover's Sessions section shows the same session, live while it runs, and opens it on a
  * tap (SESS-082).
  */
@@ -12,7 +13,7 @@ const call = (name: string, input: unknown) => `E2E_CALL:${Buffer.from(JSON.stri
 
 type ListedSession = { id: string; title: string; group: string; status: string };
 
-test("a session a chief started shows the chief's face in its row and a Started by chip in its header", { tags: ["SESS-081"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a session a chief started draws its chief in the group header, and its own header keeps the Started by chip", { tags: ["SESS-081"], platforms: ["web"] }, async ({ screen, hui }) => {
   const chief = await hui.createChief();
   const title = "Started by the chief";
   const listed = async () => (await hui.api<{ groups: Array<{ sessions: ListedSession[] }> }>("GET", "/__hui/sessions"))
@@ -29,15 +30,15 @@ test("a session a chief started shows the chief's face in its row and a Started 
     await expect.poll(find, { timeout: 30_000 }).toHaveLength(1);
     const [created] = await find();
 
-    // The row's face is a link of its own, named for the chat it opens, beside the title's own link.
+    // One link per group, in the group header: the row itself draws no bot mark of its own.
     await hui.open("/");
     await hui.sessionList();
     const row = screen.getByTestId("session-row").filter({ hasText: title });
-    await hui.expectLinkTo(row, `Open ${chief.name}'s chat`, `/bots/${chief.id}`);
-    const face = row.getByRole("link", { name: `Open ${chief.name}'s chat` });
-    await expect(face).toBeVisible();
     const sessionLink = row.getByRole("link", { name: new RegExp(`^${title}, status`, "u") });
     await expect(sessionLink).toBeVisible();
+    const face = screen.getByRole("link", { name: `Open ${chief.name}'s chat` });
+    await expect(face).toHaveCount(1);
+    await expect(face).toBeVisible();
 
     // The face opens the chief's chat, never the session. Its header keeps the panel toggle, not an actions menu.
     await face.tap();

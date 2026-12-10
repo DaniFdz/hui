@@ -266,6 +266,19 @@ export function continueBlockOnShiftEnter(text: string, caret: number): TextEdit
 }
 
 /**
+ * Backspace or Delete on a list item holding no text leaves the list in that one press: the marker goes and the caret
+ * stays where the line was, which is what an empty item's own delete means. `undefined` on an item with text, where the
+ * browser's own deletion is what the operator asked for.
+ */
+export function leaveListOnDelete(text: string, caret: number): TextEdit | undefined {
+  const at = Math.max(0, Math.min(caret, text.length));
+  const { start, end, line } = lineBounds(text, at);
+  const item = LIST_ITEM_RE.exec(line);
+  if (!item || item[6]!.trim() !== "") return undefined;
+  return { text: text.slice(0, start) + text.slice(end), start, end: start };
+}
+
+/**
  * Enter on a table row keeps the table going: the next row carries the same number of cells with the caret in the
  * first one. A row holding no text drops the row and leaves the blank line that ends the table, so the prose typed
  * next is its own paragraph. `undefined` elsewhere.

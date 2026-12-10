@@ -783,7 +783,7 @@ const cases: UseCase[] = [
   {
     id: "SESS-081",
     title: "See which bot started a session",
-    behaviour: "A session a Chief of Staff started with create_session shows that bot's face in its sidebar row and a \"Started by <name>\" chip in its chat header. The face is a link of its own, named \"Open <name>'s chat\", drawn beside the title and leading to that bot's chat: clicking it opens that chat, while clicking the row's title still opens the session. The chip is drawn in the session's header, named \"Started by <name>\" and leading to the same chat, and clicking it opens that chat too.",
+    behaviour: "A session a Chief of Staff started with create_session shows a \"Started by <name>\" chip in its chat header, named \"Started by <name>\" and leading to that bot's chat, and clicking it opens that chat. Its sidebar row carries no bot mark: the group it belongs to draws its own chief's face in the group header instead, one link per group named \"Open <name>'s chat\", and clicking that link opens the chief's chat while the row's title still opens the session.",
     spec: ["SPEC.md#session-born-subagents", "docs/api.md#shapes", "docs/api.md#bots"],
     surfaces: ["nav:session", "nav:bot"],
     journeys: ["bots"],
