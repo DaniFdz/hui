@@ -25,6 +25,8 @@ const { BotService, botsSection, hopOf, MAX_BOT_HOPS, resolveAccess, sessionBots
 const { BotMemoryUnavailableError } = await import("./memory.ts");
 const { AUTOMATION_SUSPENDED } = await import("../automation.ts");
 const { localBotFiles } = await import("./home.ts");
+const { SHIPPED_BOTS } = await import("./defaults.ts");
+const { BOT_ADMIN_TOOL } = await import("./admin.ts");
 type SessionRecord = import("../sessions/sessions.ts").SessionRecord;
 type BotConversationInput = import("./service.ts").BotConversationInput;
 type BotOffer = import("./service.ts").BotOffer;
@@ -422,6 +424,8 @@ async function harness(t: TestContext, options: { messagesPerHour?: number; memo
   });
   return {
     dir, botsDir, sessions, service, registry, conversations, memoryCalls, tasks, created, removed, chats, histories, remote, soulChecks, reports, keys,
+    /** `bot-defaults.json`, beside the harness's own `bots.json`: never the operator's. */
+    defaultsFile: join(dir, "bot-defaults.json"),
     /** The bot's SOUL.md on disk, or undefined. */
     soulFile: (botId: string) => readFile(join(botsDir, botId, "SOUL.md"), "utf8").catch(() => undefined),
     records: () => records,
@@ -862,6 +866,29 @@ test("a bot has every tool and skill until the operator turns some off: lists ar
   assert.deepEqual(h.conversations.lists.get("durable:1"), { disabledTools: [], disabledSkills: [] });
   await h.service.archive("plain");
   await assert.rejects(h.service.update("plain", { disabledTools: ["bash"] }), BotConflictError);
+});
+
+test("a bot's catalog shows bot_admin as always on for HUI's bot maker alone", async (t) => {
+  const h = await harness(t);
+  const steve = await h.service.create({ name: "Steve", title: "Bot maker", soul: SOUL }, { shipped: "steve" });
+  const ada = await h.service.create({ name: "Ada", soul: SOUL });
+  const his = await h.service.catalog(steve.id);
+  assert.deepEqual(his.alwaysOn.map((tool) => tool.name), ["write_soul", "set_profile", "request_access", "load_skill", "zoom", "date", "bot_admin"], "the tool that makes and changes bots is his, and nobody's to turn off");
+  assert.equal(his.tools.some((tool) => tool.name === "bot_admin"), false, "never a switch");
+  assert.equal(his.disabledTools.includes("bot_admin"), false);
+  const hers = await h.service.catalog(ada.id);
+  assert.deepEqual(hers.alwaysOn.map((tool) => tool.name), ["write_soul", "set_profile", "request_access", "load_skill", "zoom", "date"], "an ordinary bot does not even see it");
+  // Archived, he stops being HUI's bot maker until the operator restores him.
+  await h.service.archive(steve.id);
+  assert.equal((await h.service.catalog(steve.id)).alwaysOn.some((tool) => tool.name === "bot_admin"), false);
+  await h.service.restore(steve.id);
+  const back = await h.service.catalog(steve.id);
+  // The entry's name is the tool's own (`BOT_ADMIN_TOOL` in `admin.ts`), which this module cannot import without
+  // closing an import cycle; this is where the two are held together.
+  assert.deepEqual(back.alwaysOn.filter((tool) => tool.name === BOT_ADMIN_TOOL), [{ name: "bot_admin", description: "Make and change this HUI's other bots: only its bot maker has it" }]);
+  assert.equal(back.alwaysOn.filter((tool) => tool.name === BOT_ADMIN_TOOL).length, 1, "once, and always on");
+  // It cannot be turned off through the API either: it is not one of the tools the chat offers.
+  await assert.rejects(h.service.update(steve.id, { disabledTools: ["bot_admin"] }), /Unknown tool: bot_admin/u);
 });
 
 test("a bot's catalog lists what can be turned off and what is, its pending access request, and repairs the roster's copy", async (t) => {
@@ -2186,4 +2213,127 @@ test("a bot's cost counts its chat and every subagent under it, never another se
   const record = (id: string, parentId?: string): SessionRecord => ({ id, title: id, group: "", cwd: h.dir, tool: "durable", createdAt: now, updatedAt: now, ...(parentId ? { parentId } : {}) });
   h.setRecords([...h.records(), record("child", ada.sessionId), record("grandchild", "child"), record("other"), record("other-child", "other")]);
   assert.equal((await h.service.usage(ada.handle)).sessions, 3);
+});
+
+test("HUI's own bots are seeded once: Steve is created with his soul and mark, and a later start creates nothing", async (t) => {
+  const h = await harness(t);
+  assert.deepEqual(await h.service.seedDefaults(), { created: 1, adopted: 0 });
+  const [steve] = await h.service.list();
+  assert.ok(steve);
+  assert.deepEqual([steve.handle, steve.name, steve.title, steve.tagging], ["steve", "Steve", "Bot maker", "mention"]);
+  assert.deepEqual(steve.avatar, { shape: "hexagon", ears: "antenna", color: "#2fc49a" });
+  assert.equal("shipped" in steve, false, "HUI's mark is never in a view");
+  assert.equal(await h.soulFile(steve.id), `${SHIPPED_BOTS.find((def) => def.key === "steve")!.soul}\n`, "its persona is its SOUL.md");
+  assert.equal(steve.soul, true, "so it has no first conversation to run");
+  assert.deepEqual(h.created.map((entry) => entry.body["title"]), ["Steve"]);
+  assert.equal(h.created[0]!.body["worker"], undefined, "a shipped bot runs where the gateway does");
+  assert.equal(h.created[0]!.body["handle"], undefined, "its handle is the registry's to keep unique");
+
+  const marker = JSON.parse(await readFile(h.defaultsFile, "utf8")) as { version: number; seeded: Record<string, { at: string; botId?: string; handle?: string }> };
+  assert.equal(marker.version, 1);
+  assert.deepEqual(Object.keys(marker.seeded), ["steve"]);
+  assert.equal(marker.seeded["steve"]!.botId, steve.id);
+  assert.equal(marker.seeded["steve"]!.handle, "steve");
+  assert.equal(marker.seeded["steve"]!.at, new Date("2026-10-05T10:00:00.000Z").toISOString());
+  assert.equal((await stat(h.defaultsFile)).mode & 0o777, 0o600);
+
+  assert.deepEqual(await h.service.seedDefaults(), { created: 0, adopted: 0 }, "the next start finds it seeded");
+  assert.equal(h.created.length, 1, "and creates nothing");
+  assert.equal((await h.service.list()).length, 1);
+});
+
+test("two seeding runs at once make one Steve", async (t) => {
+  const h = await harness(t);
+  const runs = await Promise.all([h.service.seedDefaults(), h.service.seedDefaults()]);
+  assert.deepEqual(runs.map((run) => run.created), [1, 1], "the second run is the first one");
+  assert.equal((await h.service.list()).length, 1);
+  assert.equal(h.created.length, 1);
+});
+
+test("a shipped bot the operator archived or deleted is never brought back", async (t) => {
+  const h = await harness(t);
+  await h.service.seedDefaults();
+  const steve = (await h.service.list())[0]!;
+  await h.service.archive(steve.id);
+  assert.deepEqual(await h.service.seedDefaults(), { created: 0, adopted: 0 });
+  assert.deepEqual((await h.service.list({ archived: "all" })).map((bot) => [bot.handle, bot.archived]), [["steve", true]]);
+
+  await h.service.delete(steve.id);
+  assert.deepEqual(await h.service.seedDefaults(), { created: 0, adopted: 0 });
+  assert.deepEqual(await h.service.list({ archived: "all" }), [], "a deleted Steve stays deleted");
+  assert.equal(h.created.length, 1);
+});
+
+test("an operator's own @steve stays theirs: HUI's Steve becomes @steve-2, and the run says so", async (t) => {
+  const h = await harness(t);
+  const mine = await h.service.create({ name: "Steve", soul: SOUL });
+  assert.equal(mine.handle, "steve");
+  assert.deepEqual(await h.service.seedDefaults(), { created: 1, adopted: 0 });
+  const seeded = (await h.service.list()).find((bot) => bot.id !== mine.id)!;
+  assert.equal(seeded.handle, "steve-2");
+  assert.equal(seeded.name, "Steve", "the name is the operator's to share");
+  const marker = JSON.parse(await readFile(h.defaultsFile, "utf8")) as { seeded: Record<string, { handle?: string }> };
+  assert.equal(marker.seeded["steve"]!.handle, "steve-2", "the marker remembers the handle it got");
+  assert.deepEqual(h.reports.filter((report) => report.action === "bot_defaults_handle_renamed").map((report) => report.summary),
+    ["@steve was taken, so Steve, one of HUI's own bots, is @steve-2"]);
+});
+
+test("a record marked while the marker lost it is adopted at the next start, not created a second time", async (t) => {
+  const h = await harness(t);
+  await h.service.seedDefaults();
+  const steve = (await h.service.list())[0]!;
+  await rm(h.defaultsFile);
+  assert.deepEqual(await h.service.seedDefaults(), { created: 0, adopted: 1 });
+  assert.equal((await h.service.list()).length, 1, "the record with the mark is HUI's own bot already");
+  const marker = JSON.parse(await readFile(h.defaultsFile, "utf8")) as { seeded: Record<string, { at: string; botId?: string; handle?: string }> };
+  assert.deepEqual(marker.seeded["steve"], { at: new Date("2026-10-05T10:00:00.000Z").toISOString(), botId: steve.id, handle: "steve" });
+  assert.deepEqual(await h.service.seedDefaults(), { created: 0, adopted: 0 }, "and it is seeded for good now");
+});
+
+test("a bot-defaults.json HUI cannot read is left as it is, and that start seeds nothing", async (t) => {
+  const h = await harness(t);
+  await writeFile(h.defaultsFile, "{ not json");
+  assert.deepEqual(await h.service.seedDefaults(), { created: 0, adopted: 0 });
+  assert.equal(await readFile(h.defaultsFile, "utf8"), "{ not json", "HUI never overwrites a marker it cannot read");
+  assert.deepEqual(await h.service.list(), [], "and creates nothing this time");
+  assert.deepEqual(h.reports.map((report) => report.action), ["bot_defaults_marker_unreadable"]);
+  assert.match(h.reports[0]!.detail ?? "", /not valid JSON/u);
+});
+
+test("a bots.json HUI cannot read skips seeding, and writes no marker", async (t) => {
+  const h = await harness(t);
+  await writeFile(join(h.dir, "bots.json"), "{ not json");
+  assert.deepEqual(await h.service.seedDefaults(), { created: 0, adopted: 0 });
+  assert.deepEqual(h.reports.map((report) => report.action), ["bot_defaults_registry_unreadable"]);
+  assert.equal(existsSync(h.defaultsFile), false, "nothing is marked as seeded");
+});
+
+test("a shipped bot that could not be created is reported, and the next start tries again", async (t) => {
+  const h = await harness(t);
+  h.failCreateSession(new Error("the store is busy"));
+  assert.deepEqual(await h.service.seedDefaults(), { created: 0, adopted: 0 });
+  assert.deepEqual(h.reports.filter((report) => report.action === "bot_defaults_seed_failed").map((report) => report.detail), ["the store is busy"]);
+  assert.equal(existsSync(h.defaultsFile), false, "a failed create marks nothing");
+  h.failCreateSession(undefined);
+  assert.deepEqual(await h.service.seedDefaults(), { created: 1, adopted: 0 });
+  assert.equal((await h.service.list()).length, 1);
+});
+
+test("only HUI's own bot maker may configure bots, and only while it is active", async (t) => {
+  const h = await harness(t);
+  assert.equal(h.service.canConfigureBots("nobody"), false, "an empty registry configures nothing");
+  await h.service.seedDefaults();
+  const steve = (await h.service.list())[0]!;
+  const mine = await h.service.create({ name: "Ada", soul: SOUL });
+  assert.equal(h.service.canConfigureBots(steve.id), true);
+  assert.equal(h.service.canConfigureBots(mine.id), false, "a bot the operator made configures nothing");
+  assert.equal(await h.service.shippedKey("steve"), "steve");
+  assert.equal(await h.service.shippedKey(steve.id), "steve");
+  assert.equal(await h.service.shippedKey(mine.id), undefined);
+  await assert.rejects(h.service.shippedKey("nobody"), BotNotFoundError);
+
+  await h.service.archive(steve.id);
+  assert.equal(h.service.canConfigureBots(steve.id), false, "an archived bot maker configures nothing");
+  await h.service.restore(steve.id);
+  assert.equal(h.service.canConfigureBots(steve.id), true);
 });

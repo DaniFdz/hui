@@ -839,6 +839,17 @@ compacted or cleared; while the compactor is summarizing, `hui bot chat` says
 "Summarizing memory…", and the turn itself never waits for it. `hui bot memory` shows MEMORY.md, `hui bot user` USER.md,
 and `hui bot history` the chat's own history (`--zoom`, `--html`).
 
+**Steve, the bot maker.** A gateway that has never run starts with one bot of
+HUI's own: **Steve** (`@steve`), *Bot maker*, in the roster like every other
+bot. Tag him with `@steve` and ask for a bot: he asks what it should do, makes
+it and writes its SOUL.md, and changes an existing bot's name, profile, soul,
+tools or skills later. His chat is the only one offered `bot_admin`, and it
+changes a bot on your own message alone: a routine's, a trigger's or another
+bot's turn never can. He keeps his own look and SOUL.md as any bot does; his
+tools and skills are yours to set in Settings → Bots. HUI seeds him once, on a
+machine that has never run: archive or delete him and he stays gone, and the
+**+** still makes bots without him.
+
 ### The Bots tab
 
 An **Agents | Bots** switch tops the sidebar. **Agents** is the usual sidebar;
@@ -893,10 +904,10 @@ the same on every screen.
 ### Creating and editing
 
 Setting a bot up works like [Grok Bot](https://docs.x.ai/grok-bot/bots): there
-is no form. The **+** above the roster (or **New bot** in an empty roster)
-creates a bot at once and opens its chat (with a remote worker, + asks where:
-[Bots on a worker](#bots-on-a-worker)). It is called *New Bot* until you tell
-it its name: its first message greets you and asks what to call it, and it
+is no form. The **+** above the roster (or **New bot**, which an empty roster
+shows) creates a bot at once and opens its chat (with a remote worker, + asks
+where: [Bots on a worker](#bots-on-a-worker)). It is called *New Bot* until you
+tell it its name: its first message greets you and asks what to call it, and it
 renames itself when you answer ([below](#soul-and-the-first-conversation)).
 Everything else starts on the defaults: the model and thinking level a new
 session gets, Settings' utility model, Settings' call voice, *Auto* for
@@ -1559,9 +1570,9 @@ Call, and closes when the call ends.
 
 ### Importing and exporting
 
-**+ → Import bot…** makes a bot from another platform's template (also from the
-empty roster). Pick a file or a folder, paste a Grok Bot marketplace link, or
-paste text. HUI reads:
+**+ → Import bot…** makes a bot from another platform's template (an empty
+roster offers it beside **New bot**). Pick a file or a folder, paste a Grok Bot
+marketplace link, or paste text. HUI reads:
 
 - **Grok Bot** marketplace links (`https://x.ai/bot/marketplace/bots/…`): its name,
   instructions, memories, skills, routines and integrations. HUI fetches the page

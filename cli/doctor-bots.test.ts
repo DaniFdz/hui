@@ -1,6 +1,6 @@
 /** `hui doctor`'s bot files check: old single-file souls are reported, a memory section moves, and the rest is left to the bot. */
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, rm, access } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm, access, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "vitest";
@@ -114,4 +114,69 @@ test("a memory section too long for MEMORY.md is reported failed and nothing is 
   assert.equal(await readFile(join(homes, "ada", "SOUL.md"), "utf8"), `I am Ada.\n\n## What you already know\n\n${"x".repeat(10_001)}`, "the soul is left as it was");
   const missing = await readFile(join(homes, "ada", "MEMORY.md"), "utf8").catch(() => "");
   assert.equal(missing, "", "and no MEMORY.md is written");
+});
+
+async function shippedFixture(bots: Array<Record<string, unknown> & { id: string; handle: string }>, marker?: unknown) {
+  const root = await mkdtemp(join(tmpdir(), "hui-doctor-bots-"));
+  dirs.push(root);
+  const file = join(root, "bots.json");
+  const homes = join(root, "bots");
+  const defaults = join(root, "bot-defaults.json");
+  await writeFile(file, JSON.stringify({
+    version: 1,
+    bots: bots.map((bot) => ({ name: bot.handle, sessionId: `s-${bot.id}`, cwd: join(homes, bot.id), createdAt: "", updatedAt: "", split: true, ...bot })),
+  }));
+  if (marker !== undefined) await writeFile(defaults, typeof marker === "string" ? marker : JSON.stringify(marker));
+  return { check: createBotsCheck({ file, dir: homes, defaultsFile: defaults }), file };
+}
+
+test("a bot HUI ships whose record lost its mark is reported, and --fix puts the mark back and nothing else", async () => {
+  const seeded = { version: 1, seeded: { steve: { at: "2026-10-05T10:00:00.000Z", botId: "s1", handle: "steve" } } };
+  const { check, file } = await shippedFixture([{ id: "s1", handle: "steve" }, { id: "b1", handle: "ada", shipped: "steve" }], seeded);
+  const before = await check.inspect();
+  assert.equal(before.status, "issue");
+  assert.deepEqual(before.items.map((item) => [item.id, item.status]), [["s1", "issue"]], "only the record that lost its mark");
+  assert.match(before.items[0]!.detail ?? "", /seeded it as HUI's own @steve.*--fix restores the mark/u);
+  assert.equal(before.summary, "1 bot HUI ships lost its mark");
+
+  assert.ok(check.fix);
+  const fixed = await check.fix();
+  assert.deepEqual([fixed.status, fixed.items.map((item) => [item.id, item.status])], ["fixed", [["s1", "fixed"]]]);
+  assert.match(fixed.items[0]!.detail ?? "", /restored HUI's mark that it ships this bot \(@steve\)/u);
+  assert.doesNotMatch(fixed.notes.join("\n"), /Start the gateway/u, "nothing moved: no split is asked for");
+  const written = JSON.parse(await readFile(file, "utf8")) as { version: number; bots: Array<Record<string, unknown>> };
+  assert.equal(written.version, 1);
+  assert.deepEqual(written.bots.map((bot) => [bot["id"], bot["shipped"], bot["cwd"]]), [["s1", "steve", join(file, "..", "bots", "s1")], ["b1", "steve", join(file, "..", "bots", "b1")]], "the rest of every record is left as it was");
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.deepEqual((await check.inspect()).items, [], "the mark is back, and nothing else is left");
+});
+
+test("a marker for a bot that still carries its mark, or whose record is gone, is nothing to fix; one HUI can't read says nothing", async () => {
+  const seeded = { version: 1, seeded: { steve: { at: "2026-10-05T10:00:00.000Z", botId: "s1", handle: "steve" } } };
+  assert.deepEqual((await (await shippedFixture([{ id: "s1", handle: "steve", shipped: "steve" }], seeded)).check.inspect()).items, [], "the mark is there");
+  assert.deepEqual((await (await shippedFixture([{ id: "b1", handle: "ada" }], seeded)).check.inspect()).items, [], "a deleted Steve stays deleted");
+  assert.deepEqual((await (await shippedFixture([{ id: "s1", handle: "steve" }], { version: 1, seeded: { scout: { at: "" } } })).check.inspect()).items, [], "a marker with no bot id says nothing");
+  const broken = await shippedFixture([{ id: "s1", handle: "steve" }], "{ not json");
+  assert.deepEqual([(await broken.check.inspect()).status, (await broken.check.inspect()).items], ["ok", []], "a marker HUI leaves alone is not doctor's to report");
+});
+
+test("a bot that lost its mark and keeps a memory section is fixed twice, in one --fix", async () => {
+  const root = await mkdtemp(join(tmpdir(), "hui-doctor-bots-"));
+  dirs.push(root);
+  const file = join(root, "bots.json");
+  const homes = join(root, "bots");
+  await mkdir(join(homes, "s1"), { recursive: true, mode: 0o700 });
+  await writeFile(join(homes, "s1", "SOUL.md"), "I am Steve.\n\n## What you already know\n\n- Madrid");
+  await writeFile(file, JSON.stringify({ version: 1, bots: [{ id: "s1", handle: "steve", name: "Steve", sessionId: "s-s1", cwd: join(homes, "s1"), createdAt: "", updatedAt: "", split: true }] }));
+  await writeFile(join(root, "bot-defaults.json"), JSON.stringify({ version: 1, seeded: { steve: { at: "2026-10-05T10:00:00.000Z", botId: "s1", handle: "steve" } } }));
+  const check = createBotsCheck({ file, dir: homes });
+  const before = await check.inspect();
+  assert.deepEqual(before.items.map((item) => item.status), ["issue", "issue"]);
+  assert.ok(check.fix);
+  const fixed = await check.fix();
+  assert.deepEqual([fixed.status, fixed.items.map((item) => item.status)], ["fixed", ["fixed", "fixed"]]);
+  const written = JSON.parse(await readFile(file, "utf8")) as { bots: Array<Record<string, unknown>> };
+  assert.equal(written.bots[0]!["shipped"], "steve");
+  assert.equal(await readFile(join(homes, "s1", "SOUL.md"), "utf8"), "I am Steve.\n");
+  assert.equal(await readFile(join(homes, "s1", "MEMORY.md"), "utf8"), "- Madrid\n");
 });

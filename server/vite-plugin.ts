@@ -33,17 +33,17 @@ export function huiConfig(options: BackendOptions = {}): Plugin {
         // Vite restarts by creating this server, closing the previous one (its
         // `closeBundle` stops that backend and releases the Durable store) and
         // only then listening. Starting here keeps the two backends apart.
-        server.httpServer.once("listening", () => { void startBackend(options); });
+        server.httpServer.once("listening", () => { void startBackend({ ...options, seedDefaults: true }); });
         const detach = attachTerminalTransport(server.httpServer);
         const detachStreams = attachLiveStreams(server.httpServer);
         server.httpServer.once("close", () => { detach(); detachStreams(); });
       } else {
-        void startBackend(options);
+        void startBackend({ ...options, seedDefaults: true });
       }
       server.middlewares.use(middleware);
     },
     configurePreviewServer(server) {
-      void startBackend(options);
+      void startBackend({ ...options, seedDefaults: true });
       const detach = attachTerminalTransport(server.httpServer);
       const detachStreams = attachLiveStreams(server.httpServer);
       server.httpServer.once("close", () => { detach(); detachStreams(); });

@@ -3328,6 +3328,41 @@ everything the Bots tab can, through the same routes.
 
 The contract is [docs/api.md#bots](docs/api.md#bots).
 
+### HUI ships one bot: Steve, the bot maker
+
+Steve (`@steve`, *Bot maker*) is a bot HUI makes for the operator at a gateway's
+start, like the skills HUI ships: one of the operator's own once it exists, who
+they rename, hide, archive or delete as they do any other. He is described like
+a skill and waits for the operator's `@steve`, and the operator comes to him for
+a bot that does not exist yet, or a bot that should fit better. What makes him a
+bot maker is one tool no other bot has, `bot_admin`:
+
+- **Nobody else has it.** A bot's chat is offered `bot_admin` while its record
+  carries HUI's own mark (`shipped: "steve"`) and it is not archived. It is one of
+  a bot's own tools, never a switch, and an ordinary bot's Tools & skills page
+  never lists it.
+- **The operator's own turns.** Every action that changes a bot — `create`,
+  `edit`, `write` a SOUL.md or BOOTSTRAP.md, `tools`, `skills`, `archive`,
+  `restore` — needs the operator's turn or HUI's kickoff, as `set_profile` and
+  `write_soul` do: one a routine, a trigger, another bot, a session or an import
+  started is refused, naming what started it. `list` and `show` read in any turn.
+- **Never itself, and never a permanent delete.** Steve edits himself with
+  `set_profile` and `write_soul`, and the operator sets his own tools and skills
+  in Settings → Bots. `bot_admin` has no delete: deleting a bot for good takes its
+  chat, its memory and its folder, so it stays the operator's own decision in
+  Settings → Bots, and the tool archives instead.
+- **Made once, ever.** `bot-defaults.json` beside `bots.json` records the key
+  HUI has seeded, so archiving or deleting Steve never brings him back, and a
+  `bots.json` or marker that cannot be read skips that boot rather than
+  overwriting it. The operator already having `@steve` gives HUI's bot the next
+  free handle (`steve-2`) rather than a second bot. HUI's own bots are not
+  templates: an export of one is refused, with its SOUL.md as what to write a
+  bot of the operator's own from (below).
+- **One of two seeds.** The staff pack's *Chief of Staff* is seeded the same way
+  and recorded in its own `staff.json` (decision below); Steve comes from
+  `SHIPPED_BOTS` in `server/bots/defaults.ts`, so a gateway that has never run
+  starts with both.
+
 ## Gateway extensions
 
 HUI's first extendability seam beside PI's own packages, extensions and skills: a

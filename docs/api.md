@@ -2355,6 +2355,7 @@ type BotRecord = {
   archived?: boolean;
   disabledTools?: string[];    // tools the operator turned off in its chat; absent: none (below)
   disabledSkills?: BotSkillRef[]; // skills turned off; absent: none
+  shipped?: string;            // HUI's own mark on a bot it ships (`defaults.ts`): that bot's key. Internal: never in `BotView`, never set by a request (below)
   sessionId: string;           // HUI session record of the chat
   createdAt: string;
   updatedAt: string;
@@ -2562,6 +2563,78 @@ Bots have no switch: their routes, calls and chats are always there. A
 top-level `bots` object (`bots.showTab`, older still). Nothing reads either key,
 and the next settings save drops them. Session views keep naming a bot's chat
 (`bot`), so the browser keeps it out of every session list.
+
+### HUI's own bots
+
+HUI ships one bot of its own, **Steve** (`@steve`, *Bot maker*,
+`SHIPPED_BOTS` in `server/bots/defaults.ts`). It is an ordinary bot of the
+operator's once it exists: same record, same routes, same chat, and the operator
+renames, hides, archives or deletes it like any other. A bot record it made
+carries `shipped: "steve"`; that mark is internal to `bots.json`, is never in
+`BotView`, and no request can set it (`POST /__hui/bots` answers 400 to
+`shipped`, and the create path that writes it is the gateway's own).
+
+Seeding runs at a gateway's start, after the Durable store opens, and once per
+key:
+
+```
+<CONFIG_DIR>/bot-defaults.json
+{ "version": 1, "seeded": { "steve": { "at": "2026-11-04T09:00:00.000Z", "botId": "…", "handle": "steve" } } }
+```
+
+- **Once, ever.** A key the marker holds is never created again: archiving or
+deleting Steve does not resurrect him, and `hui doctor` does not put him back.
+  A record that already carries its mark while the marker lost it (a crash
+  between the create and its marker write) is adopted into the marker instead of
+  being created a second time.
+- **A unique handle.** "Steve" becomes `steve`; when the operator already had a
+  `@steve`, the new bot gets `steve-2` (`-3`… on collision, as any derived handle
+  does), the marker remembers the handle it got, and the start reports that it
+  was renamed.
+- **A marker it cannot use is left alone.** An unreadable, invalid or
+  newer-version `bot-defaults.json` skips that boot's seeding and is never
+  overwritten, so a newer HUI's marker survives a downgrade and an unknown key is
+  kept as it is. Keys this HUI does not know are kept too.
+- **Not a template.** A bot carrying `shipped` is refused by
+  `POST /__hui/bots/:id/export/review` and `/export` with 409: its instructions
+  rely on HUI's own capabilities, which a new owner's HUI may not have.
+
+### The bot maker's `bot_admin` tool
+
+`bot_admin` is the one tool that makes and changes bots, and only HUI's bot maker
+has it: a bot's chat is offered it while its record carries `shipped: "steve"`
+and it is not archived, and no other bot's chat ever is. It is one of a bot's
+own tools (`BOT_OWN_TOOLS`), so it is never a switch, and its catalog shows it
+under `alwaysOn` for Steve alone. The rules live in `server/bots/admin.ts` and
+the tool in `server/bots/durable-admin.ts`, which reaches them through HUI's
+agent-tool bridge as the calling chat's session, so they are the same on this
+gateway and on a worker's host.
+
+| `action` | What it does | Arguments |
+| --- | --- | --- |
+| `list` | Every bot, archived ones included, with its handle, name, title and what is off in its chat | `includeArchived` |
+| `show` | One bot as stored: profile, model and thinking, directory and worker, what is off, its SOUL.md and BOOTSTRAP.md | `bot` |
+| `create` | A new bot, with the SOUL.md it starts from when one is given | `name`, and any of `handle`, `title`, `description`, `tagging`, `soul`, `bootstrap`, `emoji`, `shape`, `ears`, `color`, `model`, `thinking`, `cwd`, `disabledTools`, `disabledSkills` |
+| `edit` | Its profile | `bot`, and any of `name`, `handle`, `title`, `description`, `tagging`, `emoji`, `shape`, `ears`, `color`, `model`, `thinking`, `hidden`, `cwd` |
+| `write` | Replaces `SOUL.md` or `BOOTSTRAP.md` whole (`""` removes it) | `bot`, `file` (`soul` or `bootstrap`), `text` |
+| `tools`, `skills` | Turns what its chat offers on (`on`) and off (`off`) by name | `bot`, `on`, `off` |
+| `archive`, `restore` | The reversible off switch | `bot` |
+
+- **The operator's own turns.** Every action that changes something (`create`,
+  `edit`, `write`, `tools`, `skills`, `archive`, `restore`) needs the operator's
+  turn, or HUI's kickoff: a turn a routine, a trigger, another bot, a session or
+  an import started is refused, naming what started it, as `set_profile` and
+  `write_soul` are. `list` and `show` change nothing and read in any turn.
+- **Never itself.** `bot_admin` does not change the bot calling it: Steve edits
+  himself with `set_profile` and `write_soul`, and the operator sets his own
+  tools and skills in Settings → Bots. USER.md and MEMORY.md are the bot's own
+  and are not writable here.
+- **No permanent delete.** `action: "delete"` is refused, with where the real
+  delete lives (Settings → Bots). Archive is the tool's way to retire a bot.
+- **Every field is checked.** A field given to the wrong action, an unknown
+  field, an unknown bot, a taken handle or a name that is not a tool its chat
+  offers is a refusal the model reads and takes to the operator, never a silent
+  no-op.
 
 ### Routes
 
