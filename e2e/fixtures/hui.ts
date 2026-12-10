@@ -283,6 +283,9 @@ export type Hui = {
   /** A node's viewport rect by CSS selector, or null when the page has no such node: the settled geometry a layout
    * assertion reads, rather than a screenshot. */
   rect(selector: string): Promise<{ x: number; y: number; width: number; height: number } | null>;
+  /** Several nodes' viewport rects, by CSS selector and in the same order, read in one page read: a relation between
+   * two boxes cannot straddle a layout change that moved both of them, as one rect per call can. */
+  rects(selectors: readonly string[]): Promise<Array<{ x: number; y: number; width: number; height: number } | null>>;
   /**
    * A morph's frames: the box's painted rect and the trigger it starts and ends on, read on every animation frame while
    * `action` runs, from before the box's first frame until its own animation ends. No sleep: the read ends when the
@@ -1399,6 +1402,12 @@ function huiTest(offline: boolean) {
         const { x, y, width, height } = node.getBoundingClientRect();
         return { x, y, width, height };
       }, selector),
+      rects: (selectors) => browser().evaluate((queries) => queries.map((query) => {
+        const node = document.querySelector(query);
+        if (!node) return null;
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { x, y, width, height };
+      }), [...selectors]),
       stepState: (step, state) => expect(step).toHaveAttribute("data-status", state),
       tapAt,
       scrollSideways: async (target) => {
