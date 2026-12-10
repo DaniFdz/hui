@@ -6338,18 +6338,21 @@ Removes a settled watcher, its log and its exit record; returns `{ watchers }`
 
 The session snapshot/SSE `snapshot` event carries an optional `watchers: Watcher[]`
 (omitted when empty). The view is `{ id, purpose, target, outcome, command,
-logPath, state, pid, exitCode?, startedAt, endedAt?, lastLine, keepRunning? }`;
-`state` is `running`, `done`, `failed`, `stopped` or `dead`. The registry is
+logPath, state, pid, exitCode?, startedAt, endedAt?, lastLine, liveness?,
+keepRunning? }`; `state` is `running`, `done`, `failed`, `stopped` or `dead`, and
+`liveness: "unconfirmed"` qualifies a running one. The registry is
 `~/.config/hui/watchers.json` (records carry `keepRunning: true` when set);
 logs and exit records live under `~/.config/hui/watchers/`. State is derived on
 read and on the gateway's poll, which re-emits the session snapshot when a
-watcher's state or latest log line changes. `running` means HUI can prove its
-shell is the recorded PID — `ps` reports the watcher's own script in that
-process's command line — or that process is gone and a process of its group
-whose age matches still runs. A check that cannot answer, or a PID the kernel
-gave to another process, reads `dead`; only the seconds right after `start` or
-`restart` count as proof by themselves. `stop` still ends what a failed check
-could not rule out, and `restart` refuses while death is unproven.
+watcher's state, latest log line or liveness changes. `running` means HUI can
+prove its shell is the recorded PID — its command line, which `/proc/<pid>/cmdline`
+supplies on Linux and `ps` on macOS, names the watcher's own script — or that the
+process is gone and a process of its group whose start time matches still runs.
+A PID the kernel gave to another process reads `dead`; a check that cannot answer
+keeps the watcher `running` with `liveness: "unconfirmed"`, because no answer is
+not a death. Only the seconds right after `start` or `restart` count as proof by
+themselves. `stop` still ends what a failed check could not rule out, and
+`restart` refuses while death is unproven.
 A `keepRunning` watcher read `dead` on a poll, the first of which runs ten
 seconds after the gateway starts, starts again in place with a new PID and
 start time once its death is proven, then its log gets `[HUI] Started again at

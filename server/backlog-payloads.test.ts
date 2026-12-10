@@ -94,6 +94,8 @@ type LegacyWatcher = {
   startedAt: string;
   endedAt?: string;
   lastLine: string;
+  /** A running watcher HUI could not check: no answer is not a death. */
+  liveness?: "unconfirmed";
   keepRunning?: true;
 };
 type LegacyProgressStepStatus = "pending" | "in_progress" | "completed";
