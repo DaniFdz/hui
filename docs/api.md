@@ -1665,12 +1665,14 @@ operator's own words, `answers` carries a questionnaire's per-question answers, 
 It answers `{ ask }` with the ask as it stands, `404` for an unknown ask, `409` for a stale plan or a second different
 answer, and `400` for a body with nothing to answer with.
 
-A `kind: "plan"` ask is what `submit_plan` raised. Answering it `approve-handoff` changes what the session is before
-the message reaches it: its record becomes `lead: true`, `autonomous: true` and `autonomousMode: "plan-first"`, its
-row moves to `executing`, and it receives
-`[hui: plan approved & handed off to Chief] Execute the approved plan.`. Answering `approve` keeps the session as it
-is, moves its row to `executing` and delivers `[hui: plan approved] Execute the approved plan.`; its row then reports
-`driver: "operator"`, so the group's chief reads it as the operator's work rather than its own. A write that fails
+A `kind: "plan"` ask is what `submit_plan` raised, and it offers `approve` and `reject` plus the box for anything
+else the operator wants to say. Answering `approve` moves the session's row to `executing` before the message reaches
+it, then delivers `[hui: plan approved] Execute the approved plan.` with the operator's words under it when they typed
+any. Answering `reject` changes nothing and delivers `[hui: plan rejected] <the operator's words>`, so the session
+reworks the plan. Typing words without choosing an option delivers them as any other answer and starts nothing.
+Autonomy is not part of the answer: the session keeps the mode it was started with, and the row's `driver` reports
+whether HUI's supervisor continues it or the operator does. A card raised before this answer set changed still settles:
+`approve-handoff` is read as `approve` and `changes` as `reject`. A write that fails
 while doing either leaves the card `answered` with `deliveryError`, so the operator can answer it again.
 
 ### `POST /__hui/asks/:id/dismiss`
