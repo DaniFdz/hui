@@ -28,6 +28,23 @@ export const AskEvidence = Type.Object({
 }, { $id: "AskEvidence" });
 export type AskEvidence = Static<typeof AskEvidence>;
 
+/** One question's answer from a questionnaire card: the labels it chose and words of its own. */
+export const AskAnswer = Type.Object({
+  selected: Type.Optional(Type.Array(Type.String())),
+  custom: Type.Optional(Type.String()),
+}, { $id: "AskAnswer", additionalProperties: true });
+export type AskAnswer = Static<typeof AskAnswer>;
+
+/** One question a card draws: its own options and its own words box. */
+export const AskQuestion = Type.Object({
+  header: Type.String(),
+  question: Type.String(),
+  input: Type.Union([Type.Literal("options"), Type.Literal("slider"), Type.Literal("text")]),
+  multiSelect: Type.Optional(Type.Boolean()),
+  options: Type.Array(AskOption),
+}, { $id: "AskQuestion" });
+export type AskQuestion = Static<typeof AskQuestion>;
+
 /**
  * One thing the operator must decide, kept by the gateway rather than by a browser or a session's process: a question
  * a chat asked, a plan waiting for approval, a stall, a failure. `id` is also the pending question's id when the ask
@@ -57,6 +74,9 @@ export const DurableAsk = Type.Object({
   prLabel: Type.Optional(Type.String()),
   prUrl: Type.Optional(Type.String()),
   options: Type.Array(AskOption),
+  /** Every question the card draws, when the live question is a questionnaire; `question`, `options` and `freeText`
+   * stay the first question's, which the lane row and every other ask kind read. */
+  questions: Type.Optional(Type.Array(AskQuestion)),
   /** The card also takes an answer typed by the operator. */
   freeText: Type.Boolean(),
   evidence: Type.Array(AskEvidence),
@@ -69,6 +89,8 @@ export const DurableAsk = Type.Object({
   requestId: Type.Optional(Type.String()),
   answerText: Type.Optional(Type.String()),
   answerOptionId: Type.Optional(Type.String()),
+  /** The per-question answer as committed, so a card whose delivery failed draws the operator's answer back. */
+  answerAnswers: Type.Optional(Type.Array(AskAnswer)),
   /** Why the answer was committed but not delivered to the session: the card stays open until it lands. */
   deliveryError: Type.Optional(Type.String()),
   /** What a repeated raise of the same question would carry: two asks with one fingerprint are one ask. */
@@ -166,7 +188,8 @@ export type AskListResponse = Static<typeof AskListResponse>;
 export const AskAnswerRequest = Type.Object({
   optionId: Type.Optional(Type.String()),
   text: Type.Optional(Type.String()),
-  answers: Type.Optional(Type.Array(Type.Object({}, { additionalProperties: true }))),
+  /** One entry per question the card draws, index-aligned with its `questions`; `AskAnswer` is permissive on purpose. */
+  answers: Type.Optional(Type.Array(AskAnswer)),
   confirmed: Type.Optional(Type.Boolean()),
   /** The plan digest the operator saw: an answer that names another one never reaches the session. */
   expectedPlanDigest: Type.Optional(Type.String()),

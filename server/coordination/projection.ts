@@ -41,8 +41,11 @@ export type PendingQuestion = {
   message?: string;
   /** A runtime select's choices, as labels. */
   options?: readonly string[];
-  /** A questionnaire's questions, each with the options its card draws. */
-  questions?: readonly { header: string; question: string; options: readonly { label: string; description?: string }[] }[];
+  /** A questionnaire's questions, each with the options its card draws and how it takes its answer. */
+  questions?: readonly {
+    header: string; question: string; input?: string; multiSelect?: boolean;
+    options: readonly { label: string; description?: string }[];
+  }[];
 };
 
 /** States in the order the board lists them: what cannot move without the operator first. */
@@ -63,14 +66,31 @@ function askKind(question: PendingQuestion): DurableAsk["kind"] {
   return question.method === "secret" ? "secret" : "question";
 }
 
+/** The options a question offers, a recommended one first so the suggested answer is where the eye lands. */
+function questionOptions(options: readonly { label: string; description?: string }[] | undefined): DurableAsk["options"] {
+  const drawn: DurableAsk["options"] = (options ?? []).map((option, index) => ({
+    id: String(index), label: option.label, ...(option.description ? { description: option.description } : {}),
+  }));
+  return [...drawn].sort((left, right) => Number(right.recommended === true) - Number(left.recommended === true));
+}
+
 /** The options a pending question offers, a recommended one first so the suggested answer is where the eye lands. */
 function askOptions(question: PendingQuestion): DurableAsk["options"] {
-  const options: DurableAsk["options"] = question.method === "questionnaire" && question.questions?.length
-    ? (question.questions[0]!.options ?? []).map((option, index) => ({
-      id: String(index), label: option.label, ...(option.description ? { description: option.description } : {}),
-    }))
-    : (question.options ?? []).map((label) => ({ id: label, label }));
+  if (question.method === "questionnaire" && question.questions?.length) return questionOptions(question.questions[0]!.options);
+  const options: DurableAsk["options"] = (question.options ?? []).map((label) => ({ id: label, label }));
   return [...options].sort((left, right) => Number(right.recommended === true) - Number(left.recommended === true));
+}
+
+/** Every question a questionnaire card draws, each with its own options; `undefined` for any other ask kind. */
+function askQuestions(question: PendingQuestion): DurableAsk["questions"] {
+  if (question.method !== "questionnaire" || !question.questions?.length) return undefined;
+  return question.questions.map((each) => ({
+    header: each.header,
+    question: each.question,
+    input: (each.input ?? "options") as "options" | "slider" | "text",
+    ...(each.multiSelect === true ? { multiSelect: true } : {}),
+    options: questionOptions(each.options),
+  }));
 }
 
 /** The question itself: a questionnaire asks its first question, a secret asks for the value it names. */
@@ -87,6 +107,7 @@ export function liveAsk(session: CoordinationSessionFacts, question: PendingQues
   const blocks = currentStep(session.progress);
   const why = firstLine(session.progress?.markdown, 400);
   const originRequest = firstLine(session.initialPrompt, 200);
+  const questions = askQuestions(question);
   return {
     id: question.id,
     sessionId: session.id,
@@ -100,6 +121,7 @@ export function liveAsk(session: CoordinationSessionFacts, question: PendingQues
     ...(originRequest ? { originRequest } : {}),
     questionId: question.id,
     options: askOptions(question),
+    ...(questions ? { questions } : {}),
     freeText: question.method !== "confirm",
     evidence: [],
     state: "open",

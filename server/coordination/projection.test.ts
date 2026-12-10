@@ -96,7 +96,7 @@ test("a stored row lends the board what a chief knows, and a merged one keeps it
 test("a live pending question becomes an ask, and the durable one it mirrors keeps what was recorded", async () => {
   const question: PendingQuestion = {
     id: "q1", method: "questionnaire", title: "Which database?",
-    questions: [{ header: "Database", question: "Which database should this use?", options: [
+    questions: [{ header: "Database", question: "Which database should this use?", input: "options", options: [
       { label: "Postgres", description: "The boring one" }, { label: "SQLite" },
     ] }],
   };
@@ -118,6 +118,10 @@ test("a live pending question becomes an ask, and the durable one it mirrors kee
     question: "Which database should this use?", originRequest: "Add the dashboard.",
     questionId: "q1",
     options: [{ id: "0", label: "Postgres", description: "The boring one" }, { id: "1", label: "SQLite" }],
+    questions: [{
+      header: "Database", question: "Which database should this use?", input: "options",
+      options: [{ id: "0", label: "Postgres", description: "The boring one" }, { id: "1", label: "SQLite" }],
+    }],
     freeText: true, evidence: [], state: "open", createdAt: NOW.toISOString(),
   });
   const described = project({ sessions: [session("s1", { initialPrompt: "Add the dashboard.\nSecond line.", progress: {
@@ -144,6 +148,40 @@ test("a session with a live card is blocked on it, and a card with no session is
   assert.deepEqual(orphan.groups, []);
 });
 
+test("a card draws every question of a questionnaire, each with its own options, and the first one is the ask's own", () => {
+  const ask = liveAsk(session("s1"), {
+    id: "q1", method: "questionnaire", title: "Scope",
+    questions: [
+      { header: "Scope", question: "How far should this go?", input: "options", options: [
+        { label: "The store only", description: "Ship the file, leave the board alone" }, { label: "The board too" },
+      ] },
+      { header: "Naming", question: "What should the flag be called?", input: "text", multiSelect: false, options: [] },
+    ],
+  }, NOW);
+  assert.deepEqual(ask.questions, [
+    { header: "Scope", question: "How far should this go?", input: "options", options: [
+      { id: "0", label: "The store only", description: "Ship the file, leave the board alone" }, { id: "1", label: "The board too" },
+    ] },
+    { header: "Naming", question: "What should the flag be called?", input: "text", options: [] },
+  ]);
+  assert.equal(ask.question, "How far should this go?", "the ask's own question stays the first one's");
+  assert.deepEqual(ask.options.map((option) => option.label), ["The store only", "The board too"], "and so do its options");
+  assert.equal(ask.freeText, true);
+  // A multi-select question says so, and each question numbers its own options.
+  const multi = liveAsk(session("s1"), {
+    id: "q2", method: "questionnaire", title: "Tools",
+    questions: [
+      { header: "Tools", question: "Which may it use?", input: "options", multiSelect: true, options: [{ label: "bash" }, { label: "write" }] },
+      { header: "Notes", question: "Anything else?", input: "text", options: [] },
+    ],
+  }, NOW);
+  assert.deepEqual(multi.questions?.map((each) => [each.header, each.input, each.multiSelect]), [
+    ["Tools", "options", true], ["Notes", "text", undefined],
+  ]);
+  assert.deepEqual(multi.questions?.[0]?.options, [{ id: "0", label: "bash" }, { id: "1", label: "write" }]);
+  assert.deepEqual(multi.questions?.[1]?.options, []);
+});
+
 test("a runtime's own options are drawn in order, and a confirm takes no typed answer", () => {
   const facts = session("s1");
   assert.deepEqual(liveAsk(facts, { id: "q1", method: "select", title: "Which", options: ["Alpha", "Beta"] }, NOW).options, [
@@ -152,7 +190,7 @@ test("a runtime's own options are drawn in order, and a confirm takes no typed a
   assert.equal(liveAsk(facts, { id: "q2", method: "confirm", title: "Proceed?", message: "Proceed?" }, NOW).freeText, false);
   const recommended = liveAsk(facts, {
     id: "q3", method: "questionnaire", title: "Pick",
-    questions: [{ header: "Pick", question: "Pick one", options: [{ label: "Slow" }, { label: "Fast" }] }],
+    questions: [{ header: "Pick", question: "Pick one", input: "options", options: [{ label: "Slow" }, { label: "Fast" }] }],
   }, NOW);
   assert.deepEqual(recommended.options.map((option) => option.label), ["Slow", "Fast"]);
 });

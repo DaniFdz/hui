@@ -10,8 +10,8 @@
  * pause it, resume it, or continue it now.
  */
 import {
-  AskAnswerResponse, AskListResponse, CoordinationError, CoordinationSnapshot, type AskAnswerRequest, type DurableAsk,
-  type CoordinationSessionRow, type SupervisorAction, SupervisorControlResponse,
+  AskAnswerResponse, AskListResponse, CoordinationError, CoordinationSnapshot, type AskAnswer, type AskAnswerRequest,
+  type AskQuestion, type DurableAsk, type CoordinationSessionRow, type SupervisorAction, SupervisorControlResponse,
 } from "../api/coordination.ts";
 export { routeSchemas } from "../api/coordination.ts";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
@@ -52,10 +52,22 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
 
 /** The answer in words, for the session that receives it and for the card that stays on the board. */
 function answerText(ask: DurableAsk, request: AskAnswerRequest): string {
+  // A questionnaire card answers each question it draws, so the session reads one line per question with its answer.
+  if (request.answers && ask.questions?.length) return answersText(ask.questions, request.answers);
   const option = request.optionId ? ask.options.find((each) => each.id === request.optionId) : undefined;
   return [option?.label ?? text(request.optionId), text(request.text), typeof request.confirmed === "boolean" ? (request.confirmed ? "Yes" : "No") : undefined]
     .filter((part): part is string => part !== undefined)
     .join("\n\n");
+}
+
+/** One line per answered question: its header, then the labels it chose and the words typed for it. A question the card
+ * drew and the operator left alone is left out. */
+function answersText(questions: readonly AskQuestion[], answers: readonly AskAnswer[]): string {
+  return questions.flatMap((question, index): string[] => {
+    const answer = answers[index];
+    const parts = [...answer?.selected ?? [], text(answer?.custom) ?? ""].filter((part) => part.length > 0);
+    return parts.length ? [`${question.header}: ${parts.join(", ")}`] : [];
+  }).join("\n");
 }
 
 /**
@@ -83,7 +95,7 @@ function parseAnswer(body: unknown): AskAnswerRequest | string {
   if (raw["optionId"] === undefined && raw["text"] === undefined && raw["answers"] === undefined && raw["confirmed"] === undefined) {
     return "A chosen option, typed text, questionnaire answers or a confirmation is required.";
   }
-  const answers = Array.isArray(raw["answers"]) ? raw["answers"] as Record<string, unknown>[] : undefined;
+  const answers = Array.isArray(raw["answers"]) ? raw["answers"] as AskAnswer[] : undefined;
   return {
     ...(text(raw["optionId"]) ? { optionId: text(raw["optionId"]) } : {}),
     ...(typeof raw["text"] === "string" ? { text: raw["text"] } : {}),
@@ -137,6 +149,7 @@ export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
     const committed = await store.recordAnswer(id, {
       ...(request.optionId === undefined ? {} : { optionId: request.optionId }),
       ...(request.expectedPlanDigest === undefined ? {} : { expectedPlanDigest: request.expectedPlanDigest }),
+      ...(request.answers === undefined ? {} : { answers: request.answers }),
       requestId: request.requestId,
       text: answerText(ask, request),
       answeredBy: "operator",

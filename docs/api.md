@@ -1659,7 +1659,11 @@ otherwise. What a chief or HUI's supervisor records about it — `dependsOn`, `f
 **An ask** (`DurableAsk`) is one thing the operator must decide. Its `id` is also the pending question's id when the ask
 came from a live `ask_user_question` or `secret_request` card, so answering it in the chat and answering it on the board
 settle one card: a card the chat no longer shows marks its ask `delivered`. `state` is `open`, `answered` (committed and
-not yet delivered), `delivered`, `dismissed` or `expired`.
+not yet delivered), `delivered`, `dismissed` or `expired`. An ask mirrored from a questionnaire carries every question the
+card draws in `questions` — each with its own `header`, `question`, `input`, `multiSelect` and `options` — while its own
+`question`, `options` and `freeText` stay the first question's, which the lane row and every other ask kind read. An
+answered ask keeps the per-question answer it committed in `answerAnswers`, so a card whose delivery failed draws the
+operator's answer back.
 
 An answer is **committed before it is delivered**. A session that still holds the pending question settles it in
 process; any other (a gateway that restarted, a plan nobody is blocked on, an escalated ask) receives one prompt,
@@ -1683,7 +1687,10 @@ that still want the operator come first, newest first within each half. Other me
 
 Answers one ask. The body is `{ requestId, optionId?, text?, answers?, confirmed?, expectedPlanDigest? }`:
 `requestId` is required and makes a resend idempotent, `optionId` names one of the ask's `options`, `text` is the
-operator's own words, `answers` carries a questionnaire's per-question answers, and `confirmed` answers a yes-or-no.
+operator's own words, `answers` is an `AskAnswer[]` with one entry per question the card draws — `selected` labels and
+`custom` words, index-aligned with the ask's `questions` — and `confirmed` answers a yes-or-no. The session refuses an
+answer whose entries do not match its questions (`Answer each question, or cancel.`), which leaves the ask `answered`
+with that `deliveryError` rather than answering half a questionnaire.
 It answers `{ ask }` with the ask as it stands, `404` for an unknown ask, `409` for a stale plan or a second different
 answer, and `400` for a body with nothing to answer with.
 
