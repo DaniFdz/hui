@@ -1228,12 +1228,11 @@ export const scenes: Scene[] = [
       await d.quiet();
       await d.zoom();
 
-      // Open one from the run: its header names the bot that started it, and so does its sidebar row.
+      // Open one from the run: its header names the bot that started it, and its group's header carries that bot's face.
       await d.click({ css: ".chat-run-status__session", nth: 0 });
       await d.waitFor({ css: "[data-testid='chat-pane-creator']" }, 30_000);
       await d.click({ css: "#sidebar-tab-sessions" });
-      await scrollIn(d, '[data-testid="session-row-creator"]');
-      await d.waitFor({ css: "[data-testid='session-row-creator']" }, 15_000);
+      await d.waitFor({ css: "[data-testid='session-group-chief']" }, 15_000);
       await d.caption("Started by a bot, with its brief");
       await d.zoom({ css: "[data-testid='chat-pane-creator']" }, 1.9);
       await d.pause(3_000);

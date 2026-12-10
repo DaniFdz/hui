@@ -396,15 +396,15 @@ function renderJiraBadge(session: SessionView) {
 
 const menusShown = new Set<string>();
 
-/** The roster by id, built once per shell render: a row asks for the bot that started its session without searching the
- * list, and a bot the roster no longer holds leaves an ordinary row. */
-function botIndex(bots: readonly BotView[]): ReadonlyMap<string, BotView> {
+/** Each group's Chief of Staff by its group label, built once per shell render: the group header asks for the one bot
+ * that runs its sessions without searching the roster, and a group with none draws no chief at all. */
+function chiefsByGroup(bots: readonly BotView[]): ReadonlyMap<string, BotView> {
   const index = new Map<string, BotView>();
-  for (const bot of bots) index.set(bot.id, bot);
+  for (const bot of bots) if (bot.group && !bot.archived) index.set(bot.group, bot);
   return index;
 }
 
-function sessionRow(session: SessionView, selected: boolean, props: ShellProps, botsById: ReadonlyMap<string, BotView>, depth = 0, hasChildren = false, treeCollapsed = false) {
+function sessionRow(session: SessionView, selected: boolean, props: ShellProps, depth = 0, hasChildren = false, treeCollapsed = false) {
   const open = props.menuFor === session.id;
   if (open) menusShown.add(session.id);
   const splitOpen = props.openSessionIds?.has(session.id) ?? props.splitSessionId === session.id;
@@ -424,10 +424,6 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
   const stage = isSessionStage(session.stage) ? session.stage : undefined;
   const showJiraLead = Boolean(session.jiraIssues?.length) && !attention && !busy
     && !(depth > 0 && session.subagent);
-  // The bot that started this session, while the roster still has it and the shell can open its chat. It sits between the
-  // title and the pull request marks, as its own link: the row keeps opening the session.
-  const creatorBot = session.createdBy ? botsById.get(session.createdBy.id) : undefined;
-  const openCreator = creatorBot ? props.onOpenBot : undefined;
   return html`
     <div
       class="session-row-wrap session-row-host sidebar-recent-session sidebar-recent-session--single-line ${depth > 0 ? "sidebar-recent-session--child" : ""} ${selected ? "sidebar-recent-session--active" : ""} ${splitOpen ? "sidebar-recent-session--split" : ""} ${session.pinned ? "session-row-host--pinned" : ""} ${session.unread ? "sidebar-recent-session--unread" : ""} ${stage ? "sidebar-recent-session--staged" : ""} ${session.status === "running" ? "session-row-host--running" : ""} ${hasDraft ? "sidebar-recent-session--has-draft" : ""} ${session.status === "error" ? "sidebar-recent-session--attention-danger" : ""} ${dragging ? "sidebar-recent-session--dragging" : ""} ${props.sessionMovePendingId === session.id ? "sidebar-recent-session--moving" : ""}"
@@ -494,19 +490,6 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
       </a>
       </ui-tree-item-label>
       <span data-hui-tree-actions>
-      ${creatorBot && openCreator ? html`<a
-        href=${navigationPath({ kind: "bot", id: creatorBot.id })}
-        class="session-row-creator"
-        draggable="false"
-        data-testid="session-row-creator"
-        aria-label=${`Open ${creatorBot.name}'s chat`}
-        @click=${(event: MouseEvent) => {
-          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          closeContainingDrawer(event, false, true);
-          openCreator(creatorBot.id);
-        }}
-      >${renderBotAvatar(creatorBot, "sm")}</a>` : nothing}
       ${renderPullRequestBadges(session)}
       <span class="sidebar-recent-session__aside session-row-aside">
       <span class="session-row-actions">
@@ -599,7 +582,7 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
 }
 
 /** One root tree's rows, nested: the root is the item, and the rows below it at the next depth are its group. */
-function sessionTreeItems(rows: readonly SidebarSessionTreeRow[], props: ShellProps, botsById: ReadonlyMap<string, BotView>, root?: { className: string; stage: string | undefined }): TemplateResult | typeof nothing {
+function sessionTreeItems(rows: readonly SidebarSessionTreeRow[], props: ShellProps, root?: { className: string; stage: string | undefined }): TemplateResult | typeof nothing {
   const [first, ...rest] = rows;
   if (!first) return nothing;
   const children: SidebarSessionTreeRow[][] = [];
@@ -611,12 +594,12 @@ function sessionTreeItems(rows: readonly SidebarSessionTreeRow[], props: ShellPr
   // long stage bar and the panel stay the same shape they had on the wrapper.
   return html`<ui-tree-item value=${first.session.id} ?branch=${first.hasChildren}
     class=${root?.className || nothing} data-session-stage=${root?.stage ?? nothing}>
-    ${sessionRow(first.session, first.session.id === props.selectedSessionId, props, botsById, first.depth, first.hasChildren, first.collapsed)}
-    ${!first.collapsed && children.length ? html`<ui-tree-group>${children.map((child) => sessionTreeItems(child, props, botsById))}</ui-tree-group>` : nothing}
+    ${sessionRow(first.session, first.session.id === props.selectedSessionId, props, first.depth, first.hasChildren, first.collapsed)}
+    ${!first.collapsed && children.length ? html`<ui-tree-group>${children.map((child) => sessionTreeItems(child, props))}</ui-tree-group>` : nothing}
   </ui-tree-item>`;
 }
 
-function groupSection(group: SidebarSessionGroup, props: ShellProps, botsById: ReadonlyMap<string, BotView>, filtering: boolean): TemplateResult {
+function groupSection(group: SidebarSessionGroup, props: ShellProps, chiefs: ReadonlyMap<string, BotView>, filtering: boolean): TemplateResult {
   const fold = filtering ? undefined : { selectedId: props.selectedSessionId, toggled: props.toggledSessionTrees };
   // Each root and its visible descendants form one tree, nested the way the library reads it: a row's visible children
   // sit in its own group and a folded branch renders none, so `sessionTreeRows` alone decides what shows. Once
@@ -640,7 +623,7 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, botsById: R
       @action=${(event: Event) => { const id = treeOpenedId(event); if (id) open(id); }}
       @expandedchange=${(event: Event) => {
         for (const id of treeExpandedChanges(treeExpandedIds(event), expanded)) props.onToggleSessionTree(id);
-      }}>${trees.map((tree) => sessionTreeItems(tree, props, botsById,
+      }}>${trees.map((tree) => sessionTreeItems(tree, props,
         tree.length > 1 && tree.some(({ session }) => session.id === props.selectedSessionId)
           ? { className: "session-tree session-tree--active", stage: isSessionStage(tree[0]!.session.stage) ? tree[0]!.session.stage : undefined }
           : undefined))}</ui-tree>`;
@@ -673,6 +656,9 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, botsById: R
     return event.clientY < rect.top + rect.height / 2 ? "before" : "after";
   };
   const groupDrop = acceptsGroup && props.groupDropTarget?.group === group.label ? props.groupDropTarget.position : undefined;
+  // The group's Chief of Staff, when the roster holds one and the shell can open its chat: one link per group rather than
+  // a mark on every row a bot started.
+  const chief = chiefs.get(group.label);
   return html`
     <section
       class="session-group sidebar-recent-sessions__group ${dropActive ? "sidebar-recent-sessions__group--session-drop" : ""} ${groupDrop ? `sidebar-recent-sessions__group--section-drop-${groupDrop}` : ""} ${props.draggingGroup === group.label ? "sidebar-recent-sessions__group--dragging" : ""}"
@@ -754,6 +740,19 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, botsById: R
           <span class="session-group__label sidebar-recent-sessions__label-text">${sessionGroupLabel(group.label)}</span>
         </button>
         <span class="sidebar-session-group-actions">
+          ${chief && props.onOpenBot ? html`<a
+            href=${navigationPath({ kind: "bot", id: chief.id })}
+            class="session-group__chief"
+            draggable="false"
+            data-testid="session-group-chief"
+            aria-label=${`Open ${chief.name}'s chat`}
+            @click=${(event: MouseEvent) => {
+              if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              closeContainingDrawer(event, false, true);
+              props.onOpenBot?.(chief.id);
+            }}
+          >${renderBotAvatar(chief, "sm")}</a>` : nothing}
           <button type="button" aria-label=${`New session in ${sessionGroupLabel(group.label)}`} @click=${(event: Event) => {
             closeContainingDrawer(event);
             openNewSession(props, group.kind === "project" ? { label: "ungrouped", cwd: group.cwd, sessions: [] } : group);
@@ -925,8 +924,8 @@ export function renderSidebar(props: ShellProps) {
   const query = props.search.trim().toLocaleLowerCase();
   const filtering = Boolean(query) || props.sessionOptions.status !== "all";
   const visibleGroups = sidebarSessionGroups(props.groups, props.search, props.sessionOptions);
-  // One index for the whole list, so a row never searches the roster.
-  const botsById = botIndex(props.bots.roster.bots);
+  // One index for the whole list, so a group header never searches the roster.
+  const chiefs = chiefsByGroup(props.bots.roster.bots);
   // The Agents and Bots lists keep the same destinations: the tab only swaps
   // the session list for the bot roster and the search's name.
   const botsTab = props.bots.tab === "bots" ? props.bots : undefined;
@@ -1098,7 +1097,7 @@ export function renderSidebar(props: ShellProps) {
                       ${filtering ? nothing : renderImportNote(props)}
                     </div>
                   `
-                : html`${visibleGroups.map((group) => groupSection(group, props, botsById, filtering))}`
+                : html`${visibleGroups.map((group) => groupSection(group, props, chiefs, filtering))}`
         }
           </div>`}
           </div>
