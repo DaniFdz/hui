@@ -1669,7 +1669,8 @@ A `kind: "plan"` ask is what `submit_plan` raised. Answering it `approve-handoff
 the message reaches it: its record becomes `lead: true`, `autonomous: true` and `autonomousMode: "plan-first"`, its
 row moves to `executing`, and it receives
 `[hui: plan approved & handed off to Chief] Execute the approved plan.`. Answering `approve` keeps the session as it
-is, moves its row to `executing` and delivers `[hui: plan approved] Execute the approved plan.`. A write that fails
+is, moves its row to `executing` and delivers `[hui: plan approved] Execute the approved plan.`; its row then reports
+`driver: "operator"`, so the group's chief reads it as the operator's work rather than its own. A write that fails
 while doing either leaves the card `answered` with `deliveryError`, so the operator can answer it again.
 
 ### `POST /__hui/asks/:id/dismiss`
