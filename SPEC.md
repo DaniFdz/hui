@@ -14,7 +14,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 |---|---|
 | `sidebar-agent-card` — identity card at the top | removed; HUI has no agent identity selector |
 | `sidebar-brand` — brand line with actions | the collapse toggle at the top-left (wide layout), then the Agents and Bots switch; session search is the field below it |
-| `sidebar-nav` — page destinations | Contributions, Kanban, Sessions, Usage, then Settings; no Home entry. Both the Agents and Bots lists show it. Automations, Plugins and Skills live in Settings. Other retained pages stay reachable by URL and the command palette; dropped OpenClaw routes are absent |
+| `sidebar-nav` — page destinations | Contributions, Sessions, Usage, then Settings; no Home entry. Both the Agents and Bots lists show it. Automations, Plugins and Skills live in Settings. Other retained pages stay reachable by URL and the command palette; dropped OpenClaw routes are absent |
 | `sidebar-online` / session sections — collapsible groups of rows | groups, flattened, with session rows |
 | `sidebar-footer-bar` — identity + connection state | keeps the gateway serving this page, whose menu lists the others; Settings is the last sidebar destination |
 | main region — header, body, composer | session header, transcript, composer |
@@ -161,8 +161,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   the ungrouped section is **OTHER**, after custom groups in their saved order. Stored labels remain
   unchanged, including their original casing.
 - **Filter & sort** groups sessions by custom group, project directory or not at
-  all; sorts by creation time, last update, name or development stage
-  (Investigation to Done, recency breaking ties); filters by live HUI status;
+  all; sorts by creation time, last update or name; filters by live HUI status;
   and hides empty groups always, never or only while filtering. Pinned sessions
   remain first. These browser-local preferences do not mutate the registry.
   Project groups are directory projections, not editable custom groups. Only
@@ -208,8 +207,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   the draft. "Link Jira work item…" links an existing item: it lists recently
   viewed work items and searches Jira by key, pasted URL or summary text.
   Once a session is linked, those two items are hidden; the sidebar menu's
-  "Open in" and "Copy" submenus gain the latest linked item, and the Kanban card
-  menu offers "Open in Jira" and "Copy Jira link".
+  "Open in" and "Copy" submenus gain the latest linked item.
   Settings → Integrations → Jira walks the operator through creating an Atlassian
   API token; HUI verifies it and keeps it server-side only.
 - Agents record bugs or problems found along the way with `suggest_task`
@@ -500,7 +498,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   up to that reply into a new conversation, which opens at once as a new session
   in the same group, titled `<title> (fork)`, on the source's model and
   reasoning. The source keeps its history and any run in flight. The copy starts
-  unpinned and read, without an icon, Jira links, a Kanban stage or OptChat. A
+  unpinned and read, without an icon, Jira links or OptChat. A
   failure keeps the dialog open with its reason and removes a worktree it had
   made. A reply followed by its tool calls, a bot's chat and sessions still on
   PI offer no fork.
@@ -1087,7 +1085,7 @@ The same page saves the **default reasoning** new sessions and bots start on:
 PI's levels from Off through Maximum, or **Use PI default** (the default), which
 follows PI's own `defaultThinkingLevel` at the runtime. A model that supports
 fewer levels is sent the closest one it has. New Session starts on this level,
-and a session created without one (a suggestion or backlog item) takes it too;
+and a session created without one (a suggestion) takes it too;
 HUI's Ultra is a session's own delegation mode, never a saved default.
 **Subagent routes** are a fourth, operator-named part of that block: each route
 names a model (and optionally a reasoning level), and a session spawns a subagent
@@ -1858,7 +1856,7 @@ from separate HUI state.
 
 Failed chat actions, including rejected continuation requests, show a dismissible
 error toast instead of an inline page note. Session-launch validation remains
-inline in its form. Outcomes of sidebar, Kanban, Sessions and bot actions (copying
+inline in its form. Outcomes of sidebar, Sessions and bot actions (copying
 an ID or link, moving or reordering, Jira create/link, bulk delete, bot changes)
 use the same dismissible toast: successes clear after 6 seconds, while failures
 and in-progress messages stay until replaced or dismissed.
@@ -2779,106 +2777,6 @@ decisions that still need the operator in its final reply. In place of the
 card the transcript shows that it expired, with its questions and options; the
 operator answers by replying in the chat.
 
-## Kanban
-
-**Kanban** sits directly below Contributions in the sidebar (`/kanban`). It has
-five columns: **Backlog**, then the development stages Investigation,
-Implementation, Testing and Done.
-
-**Backlog holds backlog items, never sessions.** Items come from two sources:
-
-- Jira work items assigned to the connected account (`assignee =
-  currentUser()`) in the To Do status category (To Do, Backlog, …) and not yet
-  linked to any session. Their summary, status, type and description are read
-  live and cached briefly; HUI stores only their custom group. Without a Jira
-  connection, or when Jira cannot be reached, the column shows local tasks and a
-  quiet note, never an error wall.
-- Local tasks HUI owns (title, problem, optional fix and working directory),
-  saved from a suggested-task card with **Add to backlog**. A local task that is
-  later filed in or linked to Jira keeps one card, now with its Jira key.
-
-Every backlog item has a custom group (OTHER by default). With Custom groups
-lanes it sits in its group's lane; with Project lanes a local task with a
-directory sits in that project, everything else in an OTHER lane; with None in
-the single lane. Dragging an item to another lane *inside* Backlog only changes
-its group. Its ⋯ menu offers **Start session…**, **Move to group**, **Create
-Jira task…** and **Link existing Jira work item…** (local tasks without a key;
-the existing dialogs, prefilled with title, problem and fix), **Open in Jira**
-when linked, **Copy**, and **Remove from backlog…** (local tasks, confirmed).
-
-**Starting work.** Dragging an item onto a stage cell, clicking its title or
-choosing **Start session…** (Investigation) opens a dialog that grows step by
-step. First it asks only for the folder or repository (with the new-session
-page's directory suggestions); Start stays disabled until the folder is
-inspected. A folder that is not a Git repository ends the form with a short
-note. A Git checkout asks **Branch** (work in the current checkout) or **New
-worktree**, with Branch preselected. Both modes share one branch picker,
-initialized to the repository default branch as soon as inspection completes.
-Changing modes preserves the selected branch or commit. Branch switches the
-current checkout to that ref before the session starts. New worktree adds a
-**Branch suffix** field, shown as `<branchPrefix><name>`, and creates the new
-checkout from the selected ref. The
-name is suggested by the utility model from the task (a 2–4 word kebab-case
-description without type words, prefix or Jira key; the title's first words
-without a utility model or on failure). The suggestion is requested as soon as
-the folder is known to be a checkout, shows a loading state while pending,
-never replaces a name the operator typed, and a request for an earlier folder
-is ignored. Changing the folder resets every later step. Start creates a
-session with the item's title, the
-target lane's group (Custom groups) or the item's group, an operator placement
-in the target column, and a first prompt of the Jira summary and description
-or the local problem and proposed fix. A Jira item is linked to the new session
-and so leaves the backlog; a local task is removed once the first prompt is
-accepted. A failure keeps the item and shows the error in the dialog; Cancel
-changes nothing; nothing moves optimistically.
-
-Sessions sit in the stage columns. A session with no stored stage (or a stored
-legacy `backlog`) is in Investigation. Within a cell cards are ordered by
-session status, top to bottom: Error, Waiting input, Done (a finished run you
-have not read), Working (running or starting) and Idle; pins, then recency,
-break ties. Session cards show the status, one chip per pull request the
-session created (`#12`, coloured by its state, the full reference in its
-accessible name, and the description in the sidebar marks' hovercard), and,
-when linked, the Jira key and status with the sidebar's Jira hovercard. A
-session running on a worker names it beside the status. Each pull-request chip
-opens that pull request on GitHub in a new tab.
-
-A **View** menu, stored in the browser like the sidebar's Filter & sort,
-configures the board: lanes by Project (default), Custom groups or None; sort
-by Status (default), Last updated or Created; Active/Archived/All (backlog
-items only appear outside Archived); which columns are visible (at least one);
-whether subagent sessions are shown (hidden by default); and when empty lanes
-are hidden. **Reset view** restores the defaults. A search field filters by
-title, path, group, pull request and Jira key. **Refresh** also rereads the
-assigned Jira items.
-
-Stages move in three ways, with the precedence in
-[docs/api.md#session-stages](docs/api.md#session-stages):
-
-- The operator drags a card to another stage cell, uses the card's ⋯ menu, or
-  presses Shift+←/→ on its focused title. Nothing moves until the server
-  confirms; the card is inert meanwhile and keeps focus afterwards. An operator
-  placement is marked with a pin and wins until **Let the agent decide**.
-  Backlog refuses sessions like another project's lane does.
-- The session's agent calls the HUI `set_stage` tool as the work changes stage.
-- Pull requests advance the card: open or draft → Testing, merged → Done.
-
-Clicking anywhere on a session card (outside its links and menu) opens its
-session. Its ⋯ menu also offers **Create Jira work item…**, **Link Jira work
-item…** and, when linked, **Open in Jira**. Stages are HUI presentation
-metadata; PI never sees them.
-
-With **Custom groups** lanes, dragging a session card into another lane also
-moves the session to that group (OTHER clears it), in the same PATCH as any
-stage change. The card menu's **Move to group** does the same in every view. A
-project lane is the session's working directory, fixed at creation, so other
-projects' lanes dim and refuse the card while it is dragged.
-
-Stages share one palette (`--stage-*` in `tokens.css`): Backlog muted,
-Investigation green, Implementation blue, Testing yellow, Done purple. Sidebar
-session rows show a leading bar in their stage colour; an explicit session
-colour keeps its bar, and child rows keep their tree guide.
-
 ## Worktrees
 
 Settings → Worktrees (`/settings/worktrees`; the old `/worktrees` link redirects there) lists the linked worktrees (never the main checkout) of the
@@ -3254,7 +3152,7 @@ everything the Bots tab can, through the same routes.
   row after the collapse toggle (arrow keys, Home/End; the browser remembers the
   tab): Agents is the sidebar as before, and Bots swaps the session list for the
   roster. Both lists keep the primary navigation, ending with Settings. Bot
-  chats, the subagents a bot spawns and their own subagents never appear in the Sessions list, its search, Kanban, the Sessions page, the command palette or session
+  chats, the subagents a bot spawns and their own subagents never appear in the Sessions list, its search, the Sessions page, the command palette or session
   pickers; a message from one still names and links it; Automations labels their routines
   *Bot · name* and words
   their schedules as the bot's panel does (*Daily at 08:00*), and shows who
@@ -3655,9 +3553,9 @@ before it is a default. So it sits behind `settings.labs.dashboard`, a
   at the top of the sidebar and in the command palette.
 - **Sessions come from the list the app already holds**, with no new route:
   counts by status (Needs input, Error, Disconnected, Reconnecting, Running,
-  Starting, Idle) and by Kanban stage, then every session that is not idle,
-  the ones needing the operator first, each with its stage, worker when remote,
-  how long since it changed and a *Subagent* mark for a child. A row opens its
+  Starting, Idle), then lists the sessions needing the operator first and the
+  ones still in flight grouped by status, each with its worker when remote, how
+  long since it changed and a *Subagent* mark for a child. A row opens its
   session. Archived sessions and bot chats are left out.
 - **The host comes from `GET /__hui/host-metrics`**: CPU, memory, disk (the
   volume holding HUI's config), network, GPU and the gateway process. The page
@@ -3674,21 +3572,15 @@ before it is a default. So it sits behind `settings.labs.dashboard`, a
 
 The Dashboard counted every session that was not archived, idle subagents of
 old sessions included, so it read *1039 sessions* when 23 top-level sessions
-were open. The owner asked to hide the finished ones.
+were open.
 
 - **A subagent is not a session here.** It is never in the total, the status
-  bar, the stage pipeline or the lists; its parent's row carries a chip,
+  bar or the lists; its parent's row carries a chip,
   *3 subagents*, or *2 subagents · 1 running* while any of them is not idle.
-- **A finished session is only counted.** One that is idle in Done is left
-  out of everything else and shown as *· 2 finished* after the total, or
-  *No sessions in flight · 2 finished* when nothing else is left. An idle
-  session in another stage is parked work and stays counted, and the Done
-  segment of the pipeline counts the sessions in Done still running or
-  waiting.
 
 This supersedes the *Sessions come from the list* part of [Dashboard page
 behind Labs → Dashboard](#dashboard-page-behind-labs--dashboard-to-iterate-on-it-2026-10-23)
-where it counts every session and marks a child as a *Subagent*.
+where it marks a child as a *Subagent*.
 
 ### Dashboard lists show three rows each (2026-10-27)
 
@@ -3698,28 +3590,27 @@ owner asked to "limit the sessions we show to maybe 3 in the list".
 - **Each list shows its first three rows**, newest first: *Needs you* and each
   status group. A longer one ends in **Show all 12**, which opens that list in
   place; open, it ends in **Show fewer**. Each list opens on its own. The
-  headings, the summary and the pipeline still count every session.
+  headings and the summary still count every session.
 - **An open list stays open** across a metrics read and a session list refresh,
   new sessions included. It folds again when it is down to three rows or fewer
   and when the operator leaves the page.
 
 ### Needs you counts every session that stopped (2026-10-27)
 
-The Dashboard read *Nothing needs you* in green while six sessions sat idle in
-Testing with their pull requests open. The owner answered "Is not true that
-nothing needs me".
+The Dashboard read *Nothing needs you* in green while six sessions sat idle
+with their pull requests open. The owner answered "Is not true that nothing
+needs me".
 
 - **A session that stopped needs the operator.** *Needs you* is every
-  top-level session that is not running, starting or reconnecting, unless it is
-  finished: *Needs input*, *Error*, *Disconnected*, and an idle session in any
-  stage but Done. The summary reads *4 need you* in the warning color, and the
-  list is newest first.
+  top-level session that is not running, starting or reconnecting: *Needs
+  input*, *Error*, *Disconnected* and *Idle*. The summary reads *4 need you* in
+  the warning color, and the list is newest first.
 - **Each row says why it waits**: its status chip (*Needs input* in the warning
   color, *Error* or *Disconnected* in the danger one, *Idle* plain) next to its
-  stage, worker, subagent and pull request chips.
+  worker, subagent and pull request chips.
 - **An error or a disconnect is listed once**, under *Needs you*: they always
-  stop the session, so the separate *Errors* group is gone. The status bar, the
-  legend and the stage pipeline still count every status.
+  stop the session, so the separate *Errors* group is gone. The status bar and
+  the legend still count every status.
 - **With nothing waiting** it keeps *Nothing needs you*, which now only happens
   when every session is running, starting or reconnecting; the page no longer
   says *Every session is idle.*
@@ -4287,7 +4178,7 @@ Soul and Memory leaving the panel rather than shrinking to a row each.
 The panel's overview said what a bot does on its own (routines, triggers, their runs, its cost) and never what the
 sessions its chat started are doing, so the operator read that off the Agents list. Under its profile, the overview now
 draws **Work** first among what the bot does on its own: the sessions the bot started with `create_session`, in three
-lanes read from their live status, never their stage: **Needs you** (a question waiting, an error, a disconnected
+lanes read from their live status: **Needs you** (a question waiting, an error, a disconnected
 machine, or a run that failed and left the session idle), **Working** (a turn starting, running or reconnecting) and
 **Recent** (everything else, a failed worktree creation included, since that is not a status). A session sits in one
 lane and is counted once; the section's header counts the lanes it has (*1 needs you · 1 working · 7 recent*) and a
@@ -4744,7 +4635,7 @@ Session, never in a bot's chat or a subagent, and persists as `autonomous: true`
   in its own chat, with the desktop notification HUI already sends when one of its runs ends.
 - **What is not reported at once.** A stop while the session's subagents or watchers still work and its reply does
   not end on a question (they wake it), a run the operator stopped and a failed run (it retries or shows its error).
-  Scans run one at a time so a stop is reported once, and a report is sent only when its facts change (status, stage,
+  Scans run one at a time so a stop is reported once, and a report is sent only when its facts change (status,
   goal status and objective, Autonomous flag and last reply). A report whose chief chat is busy sends nothing and
   records no fingerprint, so it goes out recomputed, once, at that chat's next run end or at the next scan. The
   fingerprint lives in memory, so a restart reports a live watched session once more; a session not open in this
@@ -4850,7 +4741,7 @@ on the same spot while the sidebar is collapsed.
 
 The owner asked for Settings to sit under Usage instead of in the sidebar's
 header, for the primary navigation to stay visible on the Bots tab, and for the
-Settings shell to keep the sidebar's width. Contributions, Kanban, Sessions,
+Settings shell to keep the sidebar's width. Contributions, Sessions,
 Usage and Settings are one scrolling list, and the Agents and Bots lists both
 draw it; the footer below them keeps this page's gateway. The Settings rail and
 the main sidebar are one column at one stored width, each with the same *Resize
@@ -5707,10 +5598,8 @@ nobody had read looked the same as parked work.
 - **Each tier leads with its longest wait**, by the time of the session's last
   message, so the top of the list is what has waited on the operator the most. A
   time HUI can't read sorts last within its tier.
-- **An unread row says so**: an *Unread* chip beside its status, stage, worker,
+- **An unread row says so**: an *Unread* chip beside its status, worker,
   subagent and pull request chips.
-- **A finished session stays out**, unread or not: one idle in Done is only
-  counted after the total.
 - The *Running*, *Starting* and *Reconnecting* groups keep their own headings and
   their newest-first order.
 
@@ -5734,7 +5623,7 @@ is one of HUI's pages everywhere.
 
 - **No switch turns it on.** *Dashboard* sits at the top of the sidebar and in
   the command palette on every install, so the primary navigation reads
-  Dashboard, Contributions, Kanban, Sessions and Usage, and `/dashboard` opens
+  Dashboard, Contributions, Sessions and Usage, and `/dashboard` opens
   it. The *Dashboard* switch is gone from the Labs page.
 - **An older settings file is read, not rewritten.** `settings.labs.dashboard`
   is no longer a setting: a file that still holds it loads without it, and the
@@ -5745,9 +5634,9 @@ This supersedes the *behind Labs* part of [Dashboard page behind Labs →
 Dashboard, to iterate on it](#dashboard-page-behind-labs--dashboard-to-iterate-on-it-2026-10-23).
 ### Dashboard is a queue of decisions (2026-11-14)
 
-The Dashboard was a status board: a *Needs you* list under status counts and a
-stage pipeline. It is now a queue of decisions, one lane per reason a session
-waits, worked from the row that waits.
+The Dashboard was a status board: a *Needs you* list under status counts. It is now
+a queue of decisions, one lane per reason a session waits, worked from the row
+that waits.
 
 - **Five lanes, in this order**: *Answer* (a session waiting on the operator),
   *Fix* (a session whose last run failed or whose runtime is not connected),
@@ -5761,8 +5650,7 @@ waits, worked from the row that waits.
   lane reads its zero beside the ones that are there.
 - **What needs the operator is Answer, Fix and Unread.** Parked work is listed
   but is not a decision waiting on the operator, and the page no longer says
-  *Needs you*. A finished session (idle in Done) stays out of every lane and is
-  only counted after the total.
+  *Needs you*.
 - **Order inside a lane is unchanged**: longest wait first in Answer, Fix,
   Unread and Parked, newest first in In flight, and a time HUI can't read sorts
   last.
@@ -5790,16 +5678,16 @@ waits, worked from the row that waits.
   while a select or a confirm draws its option buttons beside **Open**. An
   action the gateway refuses says so above the lanes until **Dismiss**.
 - **The filters narrow every lane at once**: **Search sessions** over the title,
-  path and group, beside the Group, Status, Worker and Stage pickers,
+  path and group, beside the Group, Status and Worker pickers,
   AND-combined. A choice carries the count it would show — counted with the
   other filters applied and its own left out, so picking it matches that many
   — and always comes from every session in flight, so a value never vanishes
   while another filter is set. A name too long for the filter row is shortened
   in the choice, ending in an ellipsis, so the count it carries stays readable
   while picking it still filters by the whole name. The lanes' counts and the
-  *n* of *n of m sessions* follow what passes, *m* stays every session in flight
-  with the finished ones after it, nothing matching reads *No sessions match
-  these filters.*, and **Clear** appears while any filter is set. The filters
+  *n* of *n of m sessions* follow what passes, *m* stays every session in flight,
+  nothing matching reads *No sessions match these filters.*, and **Clear**
+  appears while any filter is set. The filters
   survive leaving the page and coming back, and a reload clears them.
 - **The session list carries two more fields for these rows**: `question` (the
   pending question's id, method, one-line title and, for a select, its options)
@@ -5962,7 +5850,7 @@ that carries only the older boolean reads as Plan-first.
   returns at once. In Off and Plan-first it raises one `plan` ask the operator can answer after a reload; in Full-auto it
   records the plan and blocks nothing.
 - **An approval can hand the session over.** The card offers *Approve & hand off to Chief* (the recommended answer),
-  *Approve, keep mine* and *Request changes*. The handoff makes the session `lead`, `plan-first` and `implementation`
+  *Approve, keep mine* and *Request changes*. The handoff makes the session `lead`, `autonomous` and `plan-first`
   before it is told, and it then receives one message and carries on as the group Chief's PR lead. Approving without it
   starts the work in the session as it stands. Nothing is sent into the chief's chat to make either happen.
 - **The method ships with the session.** An Autonomous session loads the staff pack's own skills — `chief-mode`, its

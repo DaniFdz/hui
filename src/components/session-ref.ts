@@ -74,7 +74,7 @@ export class HuiSessionRef extends Base {
     const current = { id: reference.id, title: reference.title, status };
     const update = sessionRefUpdate(this.#shown, current);
     if (update === "none") {
-      // The stage or pull-request count moved on: the tooltip follows without touching the chip.
+      // Only the pull-request count moved on: the tooltip follows without touching the chip.
       this.#relabel(reference);
       return;
     }

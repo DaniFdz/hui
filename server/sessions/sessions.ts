@@ -15,12 +15,11 @@ import { CONFIG_DIR } from "../paths.ts";
 import { isAutonomousMode, isGroupSupervisorMode } from "../api/sessions.ts";
 import type {
   AutonomousMode, GroupSupervisorMode, ProgressCard, SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus,
-  SessionStage, SessionStageSource,
 } from "../api/sessions.ts";
 import { parseProgressCard } from "./progress-card.ts";
-import { isSessionStage, isSessionStageSource } from "./session-stages.ts";
 
-const REGISTRY_FILE = join(CONFIG_DIR, "sessions.json");
+/** HUI's registry file; `hui doctor --fix` rewrites it through `writeRegistryDocument`. */
+export const REGISTRY_FILE = join(CONFIG_DIR, "sessions.json");
 
 /** Bumped when the shape changes in a way older code could not read. */
 const REGISTRY_VERSION = 2;
@@ -104,14 +103,6 @@ export type SessionRecord = {
   /** Jira work items created for this session from HUI, oldest first. Only
    * the reference is stored; Jira facts are fetched and cached in memory. */
   jiraIssues?: { key: string; url: string }[];
-  /** Kanban development stage and who placed it. Absent (or a legacy stored
-   * `backlog`, which is dropped on read) means Investigation. An operator
-   * placement wins over agent and pull-request updates. */
-  stage?: SessionStage;
-  stageSource?: SessionStageSource;
-  /** Lower-case PR URLs already known at the last explicit placement; they no
-   * longer advance the stage. Server-only, never returned in views. */
-  stagePullRequests?: string[];
   /** The objective this conversation pursues, with how far it got. Absent on
    * every session without a goal, so existing registries need no migration. */
   goal?: SessionGoal;
@@ -392,11 +383,6 @@ function toRecord(raw: unknown): SessionRecord | undefined {
   const watches = Array.isArray(raw["watches"])
     ? raw["watches"].filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 200).slice(0, 50)
     : [];
-  const stage = isSessionStage(raw["stage"]) ? raw["stage"] : undefined;
-  const stageSource = stage && isSessionStageSource(raw["stageSource"]) ? raw["stageSource"] : undefined;
-  const stagePullRequests = Array.isArray(raw["stagePullRequests"])
-    ? raw["stagePullRequests"].filter((url): url is string => typeof url === "string" && /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/u.test(url)).slice(-20)
-    : [];
   const goal = storedGoal(raw["goal"]);
   const progress = parseProgressCard(raw["progress"]);
   const investigation = toInvestigation(raw["investigation"]);
@@ -432,8 +418,6 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     ...(createdByBot ? { createdByBot } : {}),
     ...(botSkills ? { botSkills } : {}),
     ...(jiraIssues.length ? { jiraIssues } : {}),
-    ...(stage ? { stage, stageSource: stageSource ?? "agent" } : {}),
-    ...(stagePullRequests.length ? { stagePullRequests } : {}),
     ...(goal ? { goal } : {}),
     ...(investigation ? { investigation } : {}),
     createdAt: str(raw["createdAt"]),
@@ -569,17 +553,21 @@ export function sessionRegistryWrites(): number {
 }
 
 /**
- * Writes through a temporary file and renames, so a crash mid-write cannot leave
- * a truncated registry behind.
+ * Writes the registry file's document through a temporary file and a rename, so a crash mid-write cannot leave a
+ * truncated registry behind. `hui doctor --fix` uses it to rewrite the file's raw records.
  */
+export async function writeRegistryDocument(document: unknown): Promise<void> {
+  await mkdir(dirname(REGISTRY_FILE), { recursive: true });
+  // A unique temporary name: two writers (a boot racing a rename, or two HUI
+  // instances) must not clobber each other and fail the rename.
+  const temporary = `${REGISTRY_FILE}.${process.pid}-${randomUUID().slice(0, 8)}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+  await rename(temporary, REGISTRY_FILE);
+}
+
 async function writeRegistryState(registry: Registry): Promise<void> {
   try {
-    await mkdir(dirname(REGISTRY_FILE), { recursive: true });
-    // A unique temporary name: two writers (a boot racing a rename, or two HUI
-    // instances) must not clobber each other and fail the rename.
-    const temporary = `${REGISTRY_FILE}.${process.pid}-${randomUUID().slice(0, 8)}.tmp`;
-    await writeFile(temporary, `${JSON.stringify(registry, null, 2)}\n`, "utf8");
-    await rename(temporary, REGISTRY_FILE);
+    await writeRegistryDocument(registry);
     writes += 1;
   } catch (error) {
     throw new SessionRegistryError("HUI's session registry could not be written.", {

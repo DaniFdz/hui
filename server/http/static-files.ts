@@ -16,7 +16,7 @@ const PAGE = /^\/[a-z][a-z0-9-]*$/u;
 const DEEP_LINK = new RegExp(`^/(?:${DEEP_LINK_SECTIONS.join("|")})/[^.]*$`, "u");
 
 /** Whether a decoded pathname is an app route: Home, a top-level page (`/skills`,
- * `/kanban`) or a deep link. A deep link with a dot in it is a file request. */
+ * `/usage`) or a deep link. A deep link with a dot in it is a file request. */
 export function isAppRoutePath(path: string): boolean {
   return path === "/" || PAGE.test(path) || DEEP_LINK.test(path);
 }

@@ -3,8 +3,6 @@ import type { SessionView } from "./sessions.ts";
 
 export type TaskSuggestion = { "id": string; "title": string; "problem": string; "fix": string; "cwd": string; "worker"?: string; "createdAt": string; };
 
-export type TaskSuggestionBacklogResponse = { "taskId": string; "suggestions": Array<TaskSuggestion>; };
-
 export type TaskSuggestionError = { "error": string; };
 
 export type TaskSuggestionStartMode = ("session") | ("worktree") | ("current");

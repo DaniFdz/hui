@@ -26,7 +26,6 @@ export type RoutableSettingsPage = (typeof ROUTABLE_SETTINGS_PAGES)[number];
 
 export type NavigationTarget =
   | { kind: "home" }
-  | { kind: "kanban" }
   | { kind: "page"; page: HuiPage }
   /** A page contributed by an enabled gateway extension, at /ext/<id>. */
   | { kind: "extension-page"; id: string }
@@ -57,10 +56,6 @@ export function resolveNavigation(pathname: string): NavigationResolution {
   const segments = pathname.split("/").filter(Boolean);
   if (segments.length === 0) {
     return { target: { kind: "home" }, path: "/" };
-  }
-
-  if (segments.length === 1 && segments[0] === "kanban") {
-    return { target: { kind: "kanban" }, path: "/kanban" };
   }
 
   // Worktrees moved into Settings; keep old links working.
@@ -111,8 +106,6 @@ export function navigationPath(target: NavigationTarget): string {
   switch (target.kind) {
     case "home":
       return "/";
-    case "kanban":
-      return "/kanban";
     case "page":
       return `/${encodeURIComponent(target.page.id)}`;
     case "extension-page":

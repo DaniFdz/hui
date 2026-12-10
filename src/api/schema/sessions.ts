@@ -63,12 +63,6 @@ export type SessionResponse = { "session": SessionView; };
 
 export type SessionSearchResult = { "hits": Array<{ "id": string; "snippet": string; "matches": number; }>; "unsearched": Array<{ "worker": string; "error": string; }>; };
 
-export type SessionStage = ("investigation") | ("implementation") | ("testing") | ("done");
-
-export type SessionStageOrigin = (SessionStageSource) | ("default");
-
-export type SessionStageSource = ("operator") | ("agent") | ("pullRequest");
-
 export type SessionStatus = ("idle") | ("running") | ("waiting") | ("starting") | ("error") | ("reconnecting") | ("disconnected");
 
 export type SessionStatusStreamFrame = ({ "event": "snapshot"; "data": { "statuses": Array<SessionStatusUpdate>; }; }) | ({ "event": "status"; "data": SessionStatusUpdate; }) | ({ "event": "sessions"; "data": SessionListUpdate; });
@@ -77,7 +71,7 @@ export type SessionStatusUpdate = { "id": string; "status": SessionStatus; "unre
 
 export type SessionSubagent = { "taskId": string; "label"?: string; "status": SubagentStatus; "startedAt": string; "updatedAt": string; "endedAt"?: string; "error"?: string; "completionDelivery"?: ("pending") | ("delivered"); "collect"?: true; };
 
-export type SessionView = { "progress"?: ProgressCard; "pullRequests"?: Array<SessionPullRequest>; "jiraIssues"?: Array<SessionJiraIssue>; "id": string; "title": string; "group": string; "cwd": string; "displayCwd": string; "worker"?: { "id": string; "name": string; }; "tool": string; "status": SessionStatus; "creating"?: WorktreeProgress; "creationError"?: string; "initialPrompt"?: string; "runtime"?: { "active": true; "memoryBytes"?: number; "bootDurationMs"?: number; }; "interrupted"?: true; "runFailed"?: true; "question"?: { "id": string; "method": ("select") | ("confirm") | ("input") | ("editor") | ("secret") | ("questionnaire"); "title": string; "options"?: Array<string>; }; "failure"?: string; "background"?: true; "model"?: string; "thinking"?: string; "pinned"?: true; "archived"?: true; "unread"?: true; "icon"?: string; "parentId"?: string; "subagent"?: SessionSubagent; "bot"?: { "id": string; "handle": string; "name": string; }; "createdBy"?: { "id": string; "handle": string; "name": string; }; "stage": SessionStage; "stageOrigin": SessionStageOrigin; "autonomousMode"?: AutonomousMode; "goal"?: SessionGoal; "createdAt": string; "updatedAt": string; };
+export type SessionView = { "progress"?: ProgressCard; "pullRequests"?: Array<SessionPullRequest>; "jiraIssues"?: Array<SessionJiraIssue>; "id": string; "title": string; "group": string; "cwd": string; "displayCwd": string; "worker"?: { "id": string; "name": string; }; "tool": string; "status": SessionStatus; "creating"?: WorktreeProgress; "creationError"?: string; "initialPrompt"?: string; "runtime"?: { "active": true; "memoryBytes"?: number; "bootDurationMs"?: number; }; "interrupted"?: true; "runFailed"?: true; "question"?: { "id": string; "method": ("select") | ("confirm") | ("input") | ("editor") | ("secret") | ("questionnaire"); "title": string; "options"?: Array<string>; }; "failure"?: string; "background"?: true; "model"?: string; "thinking"?: string; "pinned"?: true; "archived"?: true; "unread"?: true; "icon"?: string; "parentId"?: string; "subagent"?: SessionSubagent; "bot"?: { "id": string; "handle": string; "name": string; }; "createdBy"?: { "id": string; "handle": string; "name": string; }; "autonomousMode"?: AutonomousMode; "goal"?: SessionGoal; "createdAt": string; "updatedAt": string; };
 
 export type SubagentStatus = ("starting") | ("running") | ("completed") | ("failed") | ("cancelled") | ("timed_out") | ("interrupted");
 

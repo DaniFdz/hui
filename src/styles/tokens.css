@@ -43,10 +43,4 @@
   --status-idle: var(--muted);
   --status-stopped: var(--muted);
   --status-waiting: var(--warn);
-  /* Development-stage palette, shared by the Kanban board and session rows. */
-  --stage-backlog: var(--muted);
-  --stage-investigation: var(--session-color-green);
-  --stage-implementation: var(--session-color-blue);
-  --stage-testing: var(--session-color-yellow);
-  --stage-done: var(--session-color-purple);
 }

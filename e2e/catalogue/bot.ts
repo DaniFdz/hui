@@ -165,7 +165,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-017",
     title: "Keep bot chats out of the session lists",
-    behaviour: "A bot's chat and the subagents it spawns never appear in the Sessions list, its search, Kanban, the Sessions page, the command palette or session pickers. Automations labels a bot's routine \"Bot · <name>\" with its schedule worded as the bot's panel words it.",
+    behaviour: "A bot's chat and the subagents it spawns never appear in the Sessions list, its search, the Sessions page, the command palette or session pickers. Automations labels a bot's routine \"Bot · <name>\" with its schedule worded as the bot's panel words it.",
     spec: ["SPEC.md#bots"],
     surfaces: [],
     journeys: ["bots"],

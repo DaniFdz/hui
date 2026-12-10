@@ -10,7 +10,7 @@
  * never leaves `/dashboard`. The gateway answers a technical question itself; it never decides one that belongs to
  * the operator.
  */
-import type { SessionGoalStatus, SessionStage, SessionStatus } from "../api/sessions.ts";
+import type { SessionGoalStatus, SessionStatus } from "../api/sessions.ts";
 import { interruptedRunPrompt } from "../sessions/interrupted-run.ts";
 
 /** How many continuations in a row a session may be given without producing anything before it waits for the operator. */
@@ -77,7 +77,7 @@ export function isHardBlockedQuestion(question: GuardQuestion): boolean {
 /** Why tier 0 left a session alone. `group-off` is the one the group's own Supervisor setting decides, before any rule
  * reads the session. */
 export type StopSkip =
-  | "not-autonomous" | "planning" | "paused" | "archived" | "bot-chat" | "subagent" | "done" | "goal-settled"
+  | "not-autonomous" | "planning" | "paused" | "archived" | "bot-chat" | "subagent" | "goal-settled"
   | "active-turn" | "queued" | "watcher-running" | "subagent-working" | "hard-question" | "composer-draft"
   | "operator-cooldown" | "unchanged" | "group-off";
 
@@ -107,7 +107,6 @@ export type StopFacts = {
   planning: boolean;
   /** The supervisor was paused for it, by the operator or by its own escalation. */
   paused: boolean;
-  stage?: SessionStage;
   goalStatus?: SessionGoalStatus;
   status: SessionStatus;
   /** Messages queued in the session's chat, which continue it once the turn ends. */
@@ -162,7 +161,7 @@ export function classifyStop(facts: StopFacts, now = Date.now()): StopDecision {
   if (facts.archived) return skip("archived");
   if (facts.botChat) return skip("bot-chat");
   if (facts.subagent) return skip("subagent");
-  if (facts.stage === "done") return skip("done");
+  // A finished goal is the one fact that settles a session: its goal is complete, or the operator paused it.
   if (facts.goalStatus === "complete" || facts.goalStatus === "paused") return skip("goal-settled");
   if (activeTurn(facts.status)) return skip("active-turn");
   if (facts.queued > 0) return skip("queued");

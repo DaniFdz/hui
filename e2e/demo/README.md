@@ -4,7 +4,7 @@
 
 ```sh
 node e2e/demo/record.ts                 # every clip, then overview.mp4
-node e2e/demo/record.ts kanban bots     # only these clips, and their overview
+node e2e/demo/record.ts bots phone      # only these clips, and their overview
 node e2e/demo/record.ts --out ~/Movies/hui-demo
 node e2e/demo/record.ts bots --keep     # keep frames, logs and the demo HUI's folders
 node e2e/demo/record.ts --accept-vscode-license   # every clip, including the VS Code one
@@ -47,8 +47,8 @@ optional paths, not as part of a clip.
 - Each clip launches a fresh `e2e/visual-verification.mjs launch --demo`: real
   HUI, Pi Durable and tools, isolated state, the fake GitHub and Datadog CLIs, and
   a scripted model (`provider.ts`) instead of a real one. `seed.ts` creates the
-  demo world: small Git repositories under `/tmp/acme-*`, sessions across Kanban
-  stages, backlog tasks, GitHub pull requests and Acme's Datadog org.
+  demo world: small Git repositories under `/tmp/acme-*`, sessions of an
+  imaginary team, GitHub pull requests and Acme's Datadog org.
 - The Rich chat clip's Datadog card needs a graph: before recording, its scene
   draws one on the stage (Chrome renders the SVG) and uploads it to the scripted
   model's server, which serves it as the fake pup's snapshot.

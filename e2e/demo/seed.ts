@@ -1,7 +1,6 @@
 /**
  * The demo world: an isolated HUI with a few small Git repositories, sessions
- * of an imaginary team across Kanban stages, local backlog tasks, settings and
- * its Datadog org.
+ * of an imaginary team, settings and its Datadog org.
  * Run by `visual-verification.mjs launch --demo` before the gateway starts,
  * with XDG_CONFIG_HOME, PI_CODING_AGENT_DIR, HUI_E2E_WORKSPACE and HUI_FAKE_GH_DIR.
  */
@@ -138,25 +137,25 @@ await appendFile(join(workspace, "payments-api", "src/refunds/route.js"), "\nexp
 gitIn(join(workspace, "payments-api"))("commit", "-q", "-a", "-m", "Partial refunds endpoint (#148)");
 
 type Seed = {
-  title: string; repo: string; group: string; stage: string; ago: number; ask: string; answer: string; unread?: boolean;
+  title: string; repo: string; group: string; ago: number; ask: string; answer: string; unread?: boolean;
   model: "claude-sonnet-4-5" | "gpt-5.1" | "gemini-3-pro";
   /** A file the session read before it answered: its content is in the transcript, so the context carries it. */
   read?: string;
 };
 const seeds: Seed[] = [
-  { title: "Apple Pay at checkout", repo: "storefront", group: "Storefront", stage: "implementation", ago: 3, ask: "Add Apple Pay to checkout behind the payments flag", answer: "Apple Pay is wired into the payment sheet; I'm adding the merchant validation endpoint next.", model: "claude-sonnet-4-5" },
-  { title: "Flaky checkout e2e test", repo: "storefront", group: "Storefront", stage: "investigation", ago: 12, ask: "Why does checkout.spec fail one run in ten?", answer: "The test clicks Pay before the totals request settles. I'm confirming with a trace.", unread: true, model: "claude-sonnet-4-5" },
-  { title: "Search results skeleton", repo: "storefront", group: "Storefront", stage: "testing", ago: 41, ask: "Show a skeleton while search results load", answer: "Done: skeleton rows match the result card height, so nothing jumps. Ready for review.", model: "gpt-5.1" },
-  { title: "Upgrade to Vite 8", repo: "storefront", group: "Storefront", stage: "done", ago: 180, ask: "Upgrade the storefront to Vite 8", answer: "Upgraded; the build is 31% faster and all tests pass.", model: "claude-sonnet-4-5" },
-  { title: "Rate limiter on Redis", repo: "payments-api", group: "Payments", stage: "implementation", ago: 7, ask: "Move the rate limiter from memory to Redis", answer: "The sliding window now lives in Redis; I'm load testing it.", model: "claude-sonnet-4-5" },
-  { title: "Retry-safe webhooks", repo: "payments-api", group: "Payments", stage: "testing", ago: 55, ask: "Make the Stripe webhook handler idempotent", answer: "Processed event ids are stored for 7 days, so retries are ignored. Tests cover duplicates.", model: "gemini-3-pro" },
-  { title: "JPY rounding fix", repo: "payments-api", group: "Payments", stage: "done", ago: 300, ask: "Totals in JPY round to the wrong yen", answer: "Fixed: zero-decimal currencies skip the cents conversion.", model: "gpt-5.1" },
-  { title: "Offline receipts", repo: "mobile-app", group: "Mobile", stage: "investigation", ago: 25, ask: "Can receipts work offline?", answer: "Yes, with a small local queue. I'm sketching the sync rules.", model: "claude-sonnet-4-5" },
-  { title: "Dark mode receipts", repo: "mobile-app", group: "Mobile", stage: "implementation", ago: 18, ask: "Receipts are unreadable in dark mode", answer: "Receipt colors now come from the theme tokens; checking contrast on every screen.", model: "gpt-5.1" },
+  { title: "Apple Pay at checkout", repo: "storefront", group: "Storefront", ago: 3, ask: "Add Apple Pay to checkout behind the payments flag", answer: "Apple Pay is wired into the payment sheet; I'm adding the merchant validation endpoint next.", model: "claude-sonnet-4-5" },
+  { title: "Flaky checkout e2e test", repo: "storefront", group: "Storefront", ago: 12, ask: "Why does checkout.spec fail one run in ten?", answer: "The test clicks Pay before the totals request settles. I'm confirming with a trace.", unread: true, model: "claude-sonnet-4-5" },
+  { title: "Search results skeleton", repo: "storefront", group: "Storefront", ago: 41, ask: "Show a skeleton while search results load", answer: "Done: skeleton rows match the result card height, so nothing jumps. Ready for review.", model: "gpt-5.1" },
+  { title: "Upgrade to Vite 8", repo: "storefront", group: "Storefront", ago: 180, ask: "Upgrade the storefront to Vite 8", answer: "Upgraded; the build is 31% faster and all tests pass.", model: "claude-sonnet-4-5" },
+  { title: "Rate limiter on Redis", repo: "payments-api", group: "Payments", ago: 7, ask: "Move the rate limiter from memory to Redis", answer: "The sliding window now lives in Redis; I'm load testing it.", model: "claude-sonnet-4-5" },
+  { title: "Retry-safe webhooks", repo: "payments-api", group: "Payments", ago: 55, ask: "Make the Stripe webhook handler idempotent", answer: "Processed event ids are stored for 7 days, so retries are ignored. Tests cover duplicates.", model: "gemini-3-pro" },
+  { title: "JPY rounding fix", repo: "payments-api", group: "Payments", ago: 300, ask: "Totals in JPY round to the wrong yen", answer: "Fixed: zero-decimal currencies skip the cents conversion.", model: "gpt-5.1" },
+  { title: "Offline receipts", repo: "mobile-app", group: "Mobile", ago: 25, ask: "Can receipts work offline?", answer: "Yes, with a small local queue. I'm sketching the sync rules.", model: "claude-sonnet-4-5" },
+  { title: "Dark mode receipts", repo: "mobile-app", group: "Mobile", ago: 18, ask: "Receipts are unreadable in dark mode", answer: "Receipt colors now come from the theme tokens; checking contrast on every screen.", model: "gpt-5.1" },
   // The Work pane clip's conversation (demo-10).
-  { title: "Order totals as currency", repo: "storefront", group: "Storefront", stage: "investigation", ago: 2, ask: "Order totals show up as raw numbers, like 1234.5. Format them as currency.", answer: "I'll add a small formatter and use it on the orders page. Open a terminal and I'll run the tests there, so you can watch.", model: "claude-sonnet-4-5" },
+  { title: "Order totals as currency", repo: "storefront", group: "Storefront", ago: 2, ask: "Order totals show up as raw numbers, like 1234.5. Format them as currency.", answer: "I'll add a small formatter and use it on the orders page. Open a terminal and I'll run the tests there, so you can watch.", model: "claude-sonnet-4-5" },
   // The cost clip's conversation (demo-11): it read the API reference, so its context carries more than its prompt.
-  { title: "Audit the refunds docs", repo: "payments-api", group: "Payments", stage: "testing", ago: 26, read: "docs/payments.md", ask: "Check that docs/payments.md still matches POST /refunds.", answer: "It drifted: `src/refunds/route.js` refunds `request.body.lines`, while the doc's `POST /refunds` example still sends a single `amount`. I'd fix the example to send `lines`, then run it against the staging endpoint.", model: "claude-sonnet-4-5" },
+  { title: "Audit the refunds docs", repo: "payments-api", group: "Payments", ago: 26, read: "docs/payments.md", ask: "Check that docs/payments.md still matches POST /refunds.", answer: "It drifted: `src/refunds/route.js` refunds `request.body.lines`, while the doc's `POST /refunds` example still sends a single `amount`. I'd fix the example to send `lines`, then run it against the staging endpoint.", model: "claude-sonnet-4-5" },
 ];
 
 const text = (value: string) => [{ type: "text", text: value }];
@@ -217,21 +216,14 @@ for (const [index, seed] of seeds.entries()) {
   sessions.push({
     id: `demo-${index + 1}`, title: seed.title, group: seed.group, cwd, tool: "durable", piSessionFile: `durable:${conversation.id}`,
     model: `${spend.provider}/${spend.model}`, createdAt: new Date(at - 4 * MINUTE).toISOString(), updatedAt: new Date(at).toISOString(), source: "hui",
-    stage: seed.stage, stageSource: "agent", ...(seed.unread ? { unread: true } : {}),
+    ...(seed.unread ? { unread: true } : {}),
   });
 }
 await host.close();
 
-const task = (title: string, repo: string, group: string, problem: string, fix: string) =>
-  ({ id: `demo-${repo}-${title.toLowerCase().replace(/\W+/gu, "-")}`, title, problem, fix, cwd: join(workspace, repo), group, createdAt: new Date(now - 2 * 86_400_000).toISOString() });
 await mkdir(CONFIG_DIR, { recursive: true });
 const groups = [["Storefront", "storefront"], ["Payments", "payments-api"], ["Mobile", "mobile-app"], ["Docs", "docs"]].map(([label, repo]) => ({ label, cwd: join(workspace, repo!) }));
 await writeFile(join(CONFIG_DIR, "sessions.json"), JSON.stringify({ version: 2, groups, sessions }));
-await writeFile(join(CONFIG_DIR, "backlog.json"), JSON.stringify({ version: 1, jira: {}, tasks: [
-  task("Add CSV export to the orders page", "storefront", "Storefront", "Support keeps asking engineers for order exports. The orders page has no way to download what it shows.", "Add an Export CSV button that downloads the visible rows."),
-  task("Rotate the Stripe webhook secret", "payments-api", "Payments", "The webhook signing secret has not been rotated since launch.", "Support two secrets during the rotation window."),
-  task("Document the release checklist", "docs", "Docs", "Releases depend on one person remembering the steps.", "Write the checklist in docs/releasing.md."),
-] }));
 await writeFile(join(CONFIG_DIR, "settings.json"), JSON.stringify({
   // The gateway's own name, so the sidebar footer names the demo's machine instead of this host's hostname.
   name: "Studio", profileName: "Dana", models: { primary: "hui-e2e/fixture", fallback: "", utility: "hui-e2e/fixture" },

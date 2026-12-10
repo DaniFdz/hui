@@ -23,12 +23,9 @@ import { workers } from "../workers.ts";
 import { resolveWorkingDirectory } from "../git/working-directories.ts";
 import { checkoutSessionRef, createSessionWorktree } from "../git/worktrees.ts";
 import { fallbackBranchName } from "../git/branch-names.ts";
-import type { SessionStage } from "../api/sessions.ts";
 import { isAutonomousMode } from "../api/sessions.ts";
-import { isSessionStage, SESSION_STAGES } from "./session-stages.ts";
 import { isThinkingLevel } from "./thinking.ts";
 import { sessionTreeIds } from "./session-tree.ts";
-import { knownPullRequestUrls } from "./stages.ts";
 import { pendingSessions, pendingStatus, publishPendingStatus, type createSessionViews, type PendingSession, type PendingStatusUpdate } from "./views.ts";
 import type { SessionStatus, SessionView, WorktreeProgress } from "../api/sessions.ts";
 
@@ -83,12 +80,10 @@ async function createSession(
   sessions: Pick<typeof liveSessions, "accept" | "ensure"> = liveSessions,
   registryUpdater: typeof updateRegistry = updateRegistry,
   onWorktreeProgress?: (progress: WorktreeProgress) => void,
-  /** Server-decided fields, never taken from a browser body: an operator
-   * stage placement (a started backlog item). `onPending` receives the
+  /** Server-decided fields, never taken from a browser body. `onPending` receives the
    * provisional record once the body is valid, again once it is named.
    * `nameSession` replaces the utility-model call in tests. */
   seed: {
-    stage?: SessionStage;
     onPending?: (record: SessionRecord) => void;
     nameSession?: typeof generateSessionNames;
     /** A bot's chat: its bot, and the Durable conversation already created for it (bot-service.ts). */
@@ -192,7 +187,7 @@ async function createSession(
   const autonomousMode = runtimeTool === "durable" && requestedMode !== "off" ? requestedMode : undefined;
   const autonomous = autonomousMode !== undefined;
   const settings = await readHuiSettings();
-  // Sessions started without a choice (suggestions, backlog items) use the
+  // Sessions started without a choice (suggestions) use the
   // primary route rather than whatever PI currently treats as its default.
   const model = requestedModel || settings.models.primary;
   // The same goes for reasoning: Settings' default, else PI's own default at
@@ -212,7 +207,6 @@ async function createSession(
     ...(fast ? { fast } : {}),
     ...(autonomous ? { autonomous } : {}),
     ...(autonomousMode ? { autonomousMode } : {}),
-    ...(seed.stage ? { stage: seed.stage, stageSource: "operator" as const } : {}),
     ...(seed.bot ? { bot: seed.bot.id, piSessionFile: seed.bot.piSessionFile } : {}),
     ...(seed.piSessionFile ? { piSessionFile: seed.piSessionFile } : {}),
     ...(seed.investigation ? { investigation: seed.investigation } : {}),
@@ -347,7 +341,7 @@ async function forkFromSession(
 /**
  * Registers a fork's conversation copy as a session of its own. It takes what runs the work from the source (its
  * directory, worker, group, runtime, model and reasoning) and none of the operator's marks: it starts unpinned, read,
- * without an icon, Jira links or a Kanban stage. Pull request marks come from the transcript, so pull requests the
+ * without an icon or Jira links. Pull request marks come from the transcript, so pull requests the
  * source opened before the fork point show on the copy too. It shares the source's checkout; nothing in Git changes.
  */
 async function forkSession(
@@ -474,25 +468,6 @@ async function updateSession(
     const icon = body["icon"].trim();
     if (icon.length > 32) throw new Error("Session icon must be at most 32 characters.");
     patch.icon = icon || undefined;
-  }
-  if ("stage" in body) {
-    // An operator placement; `null` hands the column back to the agent and
-    // pull-request signals, starting again from Investigation. Backlog holds
-    // backlog items, never sessions.
-    if (body["stage"] === null) {
-      patch.stage = undefined;
-      patch.stageSource = undefined;
-      patch.stagePullRequests = undefined;
-    } else if (body["stage"] === "backlog") {
-      throw new Error("Sessions cannot be moved to Backlog; it holds backlog items only.");
-    } else if (isSessionStage(body["stage"])) {
-      patch.stage = body["stage"];
-      patch.stageSource = "operator";
-      const known = knownPullRequestUrls(id);
-      patch.stagePullRequests = known.length ? known : undefined;
-    } else {
-      throw new Error(`Session stage must be null or one of: ${SESSION_STAGES.join(", ")}.`);
-    }
   }
   if (Object.keys(patch).length === 0) {
     throw new Error("Nothing to change.");

@@ -1,6 +1,5 @@
-/** Filing a suggested task instead of starting it: to the Kanban backlog as a local task, and into a new worktree on a
- * branch named with the configured prefix (AGENT-051, AGENT-048). */
-import { basename } from "node:path";
+/** Filing a suggested task instead of starting it: into a new worktree on a branch named with the configured prefix
+ * (AGENT-048). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { expectChatTitle } from "../sess/chat-header.ts";
@@ -17,38 +16,12 @@ const suggest = (suggestion: Record<string, unknown>) =>
 /** How a rendered prompt reads: Markdown code as the words it styles. */
 const styled = (text: string) => text.replaceAll("`", "");
 
-test("Add to backlog tells the operator it landed, removes the row, and the board's Backlog holds it as a local task", { tags: ["AGENT-051"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const row = screen.getByTestId("suggested-task").filter({ hasText: SUGGESTION.title });
-  const board = screen.getByLabel("Kanban board");
-  const session = await hui.createSession({ title: "Filed to the backlog" });
-  await hui.open(`/sessions/${session.id}`);
-  await hui.prompt(session, suggest(SUGGESTION));
-  await expect(row).toBeVisible();
-
-  // A row's actions are drawn once it is open; without Jira its one filing action is its own button.
-  await row.getByText(SUGGESTION.title).tap();
-  await expect(row.getByRole("button", "More filing options")).toBeHidden();
-  await expect(row.getByRole("button", "Create Jira task")).toBeHidden();
-
-  await row.getByRole("button", "Add to backlog").tap();
-  await expect(screen.getByText(`Added “${SUGGESTION.title}” to the Kanban backlog.`)).toBeVisible();
-  await expect(row).toHaveCount(0);
-
-  // The board's Backlog keeps it as a local task with its problem's first line and the conversation's directory.
-  await hui.open("/kanban");
-  const filed = board.getByRole("button", { name: `${SUGGESTION.title}, local task. Start a session` });
-  await expect(filed).toBeVisible();
-  await expect(board.getByText("Local task").first()).toBeVisible();
-  await expect(board.getByText(/^The terminal pane header in src\/components\/terminal-pane\.ts still switches/u)).toBeVisible();
-  await expect(board.getByText(basename(hui.workspace)).first()).toBeVisible();
-});
-
 test("Start in a new worktree creates a checkout on a branch with the configured prefix, opens the row as its first turn and removes it", { tags: ["AGENT-048"], platforms: ["web"] }, async ({ screen, hui }) => {
   const row = screen.getByTestId("suggested-task").filter({ hasText: SUGGESTION.title });
   // A session swap leaves the pane it came from on screen for a moment: the open conversation is the visible one.
   const transcript = screen.getByTestId("transcript", { visible: true });
   const repo = await hui.repository();
-  // The branch name comes from HUI's utility model, as a worktree started from the board gets its own.
+  // The branch name comes from HUI's utility model.
   const settings = await hui.api<{ branchPrefix: string; models: Record<string, unknown> }>("GET", "/__hui/settings");
   await hui.api("PUT", "/__hui/settings", { ...settings, models: { ...settings.models, utility: "hui-e2e/fixture" } });
 

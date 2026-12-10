@@ -34,7 +34,7 @@ test("the gateway path names the chat the hand-off opens", () => {
 });
 
 test("only a chat route hands off", () => {
-  for (const pathname of ["/", "/kanban", "/sessions", "/settings/appearance", "/not-a-route"]) {
+  for (const pathname of ["/", "/about", "/sessions", "/settings/appearance", "/not-a-route"]) {
     assert.equal(appHandoffUrl({ pathname, search: "?open=app", userAgent: mac }), undefined, pathname);
   }
 });

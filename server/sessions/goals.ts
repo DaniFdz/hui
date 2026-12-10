@@ -3,7 +3,7 @@
  * clear, the agent's report that it is done or blocked, the append-only log of measured attempts the agent records
  * with `record_goal_attempt`, and the automatic turn HUI queues while a goal is active.
  * The record lives in the session registry (`sessions.ts`), so it survives restarts and reaches the prompt the same
- * way the Kanban stage does. Goals belong to sessions this gateway runs: a worker's session keeps its own registry.
+ * way the model and reasoning do. Goals belong to sessions this gateway runs: a worker's session keeps its own registry.
  */
 import type { SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus } from "../api/sessions.ts";
 import { recordDiagnosticEvent } from "../observability.ts";

@@ -1,11 +1,10 @@
 /**
  * One-off utility-model prompts that sit beside a session rather than in its conversation: naming a new
- * session and its worktree branch, suggesting a branch for a backlog task, answering /btw side questions and
- * rewriting a draft prompt. Naming always has a deterministic fallback, so a missing model or failed call never
- * blocks session creation; a rewrite has none, so it reports why it could not run.
+ * session and its worktree branch, answering /btw side questions and rewriting a draft prompt. Naming always has a
+ * deterministic fallback, so a missing model or failed call never blocks session creation; a rewrite has none, so it
+ * reports why it could not run.
  */
 import type { Settings } from "../hui-settings.ts";
-import type { BacklogItem, SuggestedBranchName } from "../api/backlog.ts";
 import { fallbackBranchName, normalizeSuggestedBranchName } from "../git/branch-names.ts";
 import type { TranscriptEntry } from "../runtimes/types.ts";
 import { runPiUtilityPrompt } from "../runtimes/pi.ts";
@@ -130,7 +129,7 @@ export async function generateSessionNames(options: {
           `The branch already starts with the prefix "${prefix}", so return only the short description that follows it.`,
           "Return 2-4 lowercase English words joined by hyphens (kebab-case), describing what changes.",
           "Do not include type words such as feature, fix, bugfix, hotfix or chore, the prefix, slashes, quotes, or any explanation.",
-          "Examples: rate-limit-jira-proxy; retry-oauth-callback; document-backlog-file.",
+          "Examples: rate-limit-jira-proxy; retry-oauth-callback; tidy-release-logs.",
           "",
           `Session title: ${options.title}`,
         ];
@@ -155,62 +154,6 @@ export async function generateSessionTitle(options: {
   run?: typeof runPiUtilityPrompt;
 }): Promise<string> {
   return (await generateSessionNames(options)).title;
-}
-
-const BRANCH_CONTEXT_MAX = 4_000;
-
-export type SuggestedWorktreeName = SuggestedBranchName;
-
-/** Task facts the utility model reads to name a branch, bounded. */
-function branchNameContext(item: Pick<BacklogItem, "title" | "problem" | "fix" | "jira">): string {
-  return [
-    `Title: ${item.title}`,
-    ...(item.jira?.summary && item.jira.summary !== item.title ? [`Jira summary: ${item.jira.summary}`] : []),
-    ...(item.jira?.description ? [`Description:\n${item.jira.description}`] : []),
-    ...(item.problem ? [`Problem:\n${item.problem}`] : []),
-    ...(item.fix ? [`Proposed fix:\n${item.fix}`] : []),
-  ].join("\n\n").slice(0, BRANCH_CONTEXT_MAX);
-}
-
-/**
- * Suggests the part of a new worktree branch after the configured prefix: a
- * 2-4 word kebab-case description from the task. Uses the utility model when
- * one is configured and falls back to the task title's first meaningful words
- * without one, on failure, or when the answer normalizes to nothing.
- */
-export async function suggestWorktreeName(options: {
-  cwd: string;
-  item: Pick<BacklogItem, "title" | "problem" | "fix" | "jira">;
-  settings: Settings;
-  run?: typeof runPiUtilityPrompt;
-}): Promise<SuggestedWorktreeName> {
-  const { item, settings } = options;
-  const jiraKey = item.jira?.key ?? "";
-  const fallback = (): SuggestedWorktreeName => ({ name: fallbackBranchName(item.title, jiraKey), source: "fallback" });
-  const model = settings.models.utility;
-  if (!model) return fallback();
-  const prefix = settings.branchPrefix;
-  const run = options.run ?? runPiUtilityPrompt;
-  try {
-    const result = await run({
-      cwd: options.cwd,
-      model,
-      prompt: [
-        "Name the Git branch for this coding task.",
-        `The branch already starts with the prefix "${prefix}", so return only the short description that follows it.`,
-        "Return 2-4 lowercase English words joined by hyphens (kebab-case), describing what changes.",
-        "Do not include type words such as feature, fix, bugfix, hotfix or chore, the prefix, a Jira key, slashes, quotes, or any explanation.",
-        "Examples: rate-limit-jira-proxy; retry-oauth-callback; document-backlog-file.",
-        "",
-        branchNameContext(item),
-      ].join("\n"),
-      timeoutMs: 20_000,
-    });
-    const name = normalizeSuggestedBranchName(result, { prefix, jiraKey });
-    return name ? { name, source: "model" } : fallback();
-  } catch {
-    return fallback();
-  }
 }
 
 export function visibleContext(entries: readonly TranscriptEntry[]): string {

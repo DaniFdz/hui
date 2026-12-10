@@ -1194,7 +1194,7 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 .chat-operation-toast[data-level="error"] .app-toast__icon { color: var(--danger); }
 /* HUI's icons carry no intrinsic size; match the 16px glyph of the other toast variants. */
 .chat-operation-toast .app-toast__dismiss svg { width: 16px; height: 16px; }
-/* Sidebar, Kanban, Sessions and bot action outcomes share the chat toast's place. */
+/* Sidebar, Sessions and bot action outcomes share the chat toast's place. */
 .action-toast {
   top: var(--app-toast-shell-top, calc(64px + var(--safe-area-top)));
 }
@@ -1207,8 +1207,8 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 /* Suggested task rows (OpenClaw task-suggestion port). Each suggestion is a
    folded row at the transcript's live edge; opening it shows where the work
    would run, the problem, the proposed fix and the actions. HUI adds a
-   secondary Jira action beside the primary start action instead of a split
-   button. The row is the disclosure, so there is no pager and no Show details
+   secondary Jira filing action beside the start split button, and without Jira
+   Start is the row's only action. The row is the disclosure, so there is no pager and no Show details
    step, and no overlay geometry or shadow is left from the card. */
 .chat-suggestion {
   /* The vendored `.task-suggestion__start` rules read these from the card
@@ -1289,10 +1289,6 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
   background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text);
 }
-/* Jira connected: "Create Jira task" is a split button like the start menu;
-   the chevron shares the secondary (outlined) look of the Jira action. */
-.task-suggestion__file-group .task-suggestion__jira.task-suggestion__start--primary { --task-suggestion-start-radius: 11px 0 0 11px; }
-.task-suggestion__backlog svg { color: var(--muted); }
 .task-suggestion__jira-icon { display: inline-flex; color: #2684ff; }
 .task-suggestion__jira-icon svg { width: 13px; height: 13px; }
 .task-suggestion__start .hui-orbit { transform: scale(.7); }

@@ -48,7 +48,7 @@ In a feature branch from `origin/main`:
 - `provider.ts`: the scripted agent's turns, keyed by the prompt's `when`. Its
   tool calls run for real, so they must work in the repositories `seed.ts` creates.
   A script that cannot go on throws; never fake a result.
-- `seed.ts`: any sessions, backlog items or files the clip starts from.
+- `seed.ts`: any sessions or files the clip starts from.
 
 Wait for visible state, never for time. Record one clip at a time while you
 iterate (`node e2e/demo/record.ts <scene>`); a failure saves

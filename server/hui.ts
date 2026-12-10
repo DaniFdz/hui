@@ -46,7 +46,6 @@ import { pendingSessions, pendingStatus, pendingStatusSubscribers, type PendingS
 import {
   attachmentRoutes,
   automationRoutes,
-  backlogRoutes,
   botList,
   botRoutes,
   botTemplateRoutes,
@@ -499,8 +498,6 @@ async function handleRequest(
 
   // `/__hui/sessions/:id/live…`: a conversation's own live session (`routes/sessions-live.ts`).
   if (answered(response, path, await sessionLiveRoutes.handle(routed))) return;
-
-  if (answered(response, path, await backlogRoutes.handle(routed))) return;
 
   if (answered(response, path, await taskSuggestionRoutes.handle(routed))) return;
 

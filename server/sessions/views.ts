@@ -1,20 +1,18 @@
 /**
- * What the browser sees of a session: the `SessionView` wire shape built from a registry record and its live state,
- * the grouped session list (with the stages pull requests prove persisted), and worktree sessions still pending
- * creation. `createSessionViews(deps)` takes the gateway services a view reads.
+ * What the browser sees of a session: the `SessionView` wire shape built from a registry record and its live state, the
+ * grouped session list, and worktree sessions still pending creation. `createSessionViews(deps)` takes the gateway
+ * services a view reads.
  */
 import { displayPath } from "../git/working-directories.ts";
 import { liveSessions, type HuiQuestion, type SessionStatusUpdate } from "./live-sessions.ts";
-import { recordDiagnosticEvent } from "../observability.ts";
 import { pullRequestsFromTranscript, type PullRequestStatuses } from "../integrations/pull-requests.ts";
 import { runtimeMemoryByPid } from "../runtimes/resources.ts";
 import type { RuntimeQuestion, TranscriptEntry } from "../runtimes/types.ts";
 import { botTurnOrigin } from "../runtimes/turn-origins.ts";
-import { groupSessions, readSessionRegistry, resolveAutonomousMode, sessionRegistryWrites, updateRegistry, type SessionRecord, type SubagentRecord } from "./sessions.ts";
+import { groupSessions, readSessionRegistry, resolveAutonomousMode, sessionRegistryWrites, type SessionRecord, type SubagentRecord } from "./sessions.ts";
 import type { WatcherService } from "../agent-tools/watchers.ts";
 import { workers } from "../workers.ts";
 import type { SessionJiraIssue, SessionStatus, SessionSubagent, SessionView, WorktreeProgress } from "../api/sessions.ts";
-import { effectiveSessionStage, stageRank } from "./session-stages.ts";
 
 /** Worktree sessions whose checkout is still being created, shown in the
  * sidebar before their record exists. Memory only: a restart forgets them. */
@@ -50,34 +48,9 @@ export function publishPendingStatus(update: PendingStatusUpdate): void {
   for (const subscriber of pendingStatusSubscribers) subscriber(update);
 }
 
-/** Pull-request evidence is only visible while a transcript is loaded. Persist
- * each advance it proves so a cold session keeps its column after a restart.
- * Only a changed stage writes; ordinary polling stays read-only. */
-let stagePersistence: Promise<unknown> = Promise.resolve();
 /** The registry write count the last built list saw. */
 let listedWrites = -1;
 let listedPending = -1;
-function persistInferredStages(records: readonly SessionRecord[], views: readonly SessionView[]): void {
-  const stored = new Map(records.map((record) => [record.id, record.stage]));
-  const inferred = new Map(views
-    .filter((view) => view.stageOrigin === "pullRequest" && stored.get(view.id) !== view.stage)
-    .map((view) => [view.id, view.stage]));
-  if (!inferred.size) return;
-  stagePersistence = stagePersistence.then(() => updateRegistry((current) => current.map((record) => {
-    const stage = inferred.get(record.id);
-    if (!stage || record.stageSource === "operator" || record.stage === stage) return record;
-    return stageRank(stage) > stageRank(effectiveSessionStage(record).stage)
-      ? { ...record, stage, stageSource: "pullRequest" }
-      : record;
-  }))).catch((error: unknown) => {
-    recordDiagnosticEvent({
-      area: "session",
-      level: "error",
-      action: "session_stage_persist_failed",
-      summary: error instanceof Error ? error.message : "Could not persist an inferred session stage.",
-    });
-  });
-}
 
 /** Flags sessions whose own turn may be idle while work they started goes on:
  * a running watcher, or a running subagent anywhere below them. */
@@ -227,7 +200,6 @@ export function createSessionViews(deps: SessionViewDeps) {
       // A bot's own forever chat never reports a creator: `createdByBot` on such a record would say the bot started
       // itself, so the bot field itself, not the roster, decides.
       ...(createdBy && !bot ? { createdBy } : {}),
-      ...effectiveSessionStage(record, pullRequests),
       ...autonomousView(record),
       ...(record.goal ? { goal: record.goal } : {}),
       createdAt: record.createdAt,
@@ -279,7 +251,6 @@ export function createSessionViews(deps: SessionViewDeps) {
     }));
     const all = views.flatMap((group) => group.sessions);
     markBackgroundWork(all, (id) => deps.watchers().list(id).some((watcher) => watcher.state === "running"));
-    persistInferredStages(registry.sessions, all);
     listedWrites = writes;
     listedPending = pendingSessions.revision;
     return views;

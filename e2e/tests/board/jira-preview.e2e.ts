@@ -28,9 +28,10 @@ test("a Jira mark's hover card names the work item, its status, summary and Mark
   await world.prompt(unreadable, call("bash", { command: "jira issue create -s'Missing' || echo https://acme.atlassian.net/browse/CI-999" }));
 
   await hui.open(`${world.url}/`);
-  const row = screen.getByRole("link", { name: /^Docs cleanup, status idle, tool \w+, stage investigation, Jira CI-1, in progress: Pipeline reliability, 1 more linked$/u });
+  const row = screen.getByRole("link", { name: /^Docs cleanup, status idle, tool \w+, Jira CI-1, in progress: Pipeline reliability, 1 more linked$/u });
   await expect(row).toBeVisible();
-  await expect(screen.getByRole("link", { name: /^Unreadable item, status .*Jira CI-999, status unavailable$/u })).toBeVisible();
+  const unreadRow = screen.getByRole("link", { name: /^Unreadable item, status .*Jira CI-999, status unavailable$/u });
+  await expect(unreadRow).toBeVisible();
 
   await hui.peek(row.getByTestId("jira-mark"));
   const card = screen.getByRole("tooltip");
@@ -50,10 +51,10 @@ test("a Jira mark's hover card names the work item, its status, summary and Mark
   await expect.poll(async () => (await workstreams.boundingBox())!.y).toBeLessThan(resting);
   await expect(card.getByText("CI-1 · Epic")).toBeVisible();
 
-  // A card mark previews the same way, and an item Jira cannot read says how to reach it instead of showing nothing.
-  await hui.open(`${world.url}/kanban`);
-  const board = screen.getByLabel("Kanban board");
-  await hui.peek(board.getByRole("listitem").filter({ hasText: "Unreadable item" }).getByTestId("jira-mark"));
+  // An item Jira cannot read says how to reach it instead of showing nothing. The page is read again first, so the card
+  // that is still open over the list cannot stand between the pointer and the other mark.
+  await hui.open(`${world.url}/`);
+  await hui.peek(unreadRow.getByTestId("jira-mark"));
   const unread = screen.getByRole("tooltip");
   await expect(unread.getByText(/^CI-999$/u)).toBeVisible();
   await expect(unread.getByText("Jira details are unavailable. Open the work item to view it.")).toBeVisible();

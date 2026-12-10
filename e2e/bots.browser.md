@@ -301,7 +301,7 @@ cleanup closed every port), with two bots created through `POST /__hui/bots`
    48 px row whose labels share the chat header's centre line. The header has
    no other control.
 2. Every route was checked: Home, the session, both bots, Contributions,
-   Automations, Kanban, Plugins and Skills. On each, the toggle and the restore
+   Automations, Plugins and Skills. On each, the toggle and the restore
    control both sit at (10, 10), 28×28, so there is no mouse travel. Nothing
    visible lies under the restore control, it is the topmost element at its
    centre, and a second click on the same spot re-expands the sidebar.

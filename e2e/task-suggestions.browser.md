@@ -81,9 +81,9 @@ details*. The summary holds the flag, *Suggested task*, the title and a
 chevron; opening it draws, in place, the full title (so a summary that
 ellipsizes at phone width stays readable), the directory chip, *Problem* and
 *Proposed fix* as Markdown (*Not known yet.* when the agent gave no fix), the
-*Copy task* / *Dismiss suggestion* controls and the action row (*Add to
-backlog*, or *Create Jira task* with *More filing options* once Jira is
-connected; *Start in a new session* with *More start options*). The
+*Copy task* / *Dismiss suggestion* controls and the action row (*Create
+Jira task* once Jira is connected; *Start in a new session* with *More start
+options*). The
 transcript's top-right gutter and its `1/2` counter are gone: several rows all
 read at once. The session header gained a flag button whose name and count read
 *2 suggested tasks*, then *1 suggested task*, and is gone with the last row;
@@ -96,8 +96,8 @@ Geometry, measured on 2026-12-05 at `a3ae133c` (Chromium 1440×900 and
   768×36; an opened row is 768×248. The composer starts 30 px below the
   folded rows and 72 px below the opened row. The header flag is 28×28.
 - 390×844: the column is 374 px wide at x=8. A folded row is 374×36; an opened
-  row is 374×284. The action pair stays on one line inside the row (Add to
-  backlog 126 px, Start in a new session plus its chevron 200 px). The composer
+  row is 374×284. The action pair stays on one line inside the row (Start in a
+  new session plus its chevron 200 px). The composer
   starts 30 px below the folded rows and 72 px below the opened row.
 - 390×844 folded titles ellipsize; the opened body shows the same title whole
   on one line (352 px), which is why it repeats there.
@@ -128,5 +128,5 @@ iPhone-engine layout of the rows is unproven here; the browser captures are
 Chromium and the touch proof is the android WebView. The launcher's provider
 is scripted, so the transcript wording is fixture text, and no Jira fixture was
 started, so *Create Jira task* was not driven by hand in that run (the shared
-suite's `suggestion-jira` and `jira-backlog-*` tests cover it). The clipboard's
+suite's `suggestion-jira` test covers it). The clipboard's
 content is not readable through the Browser tool; the shared test asserts it.

@@ -19,7 +19,7 @@ import {
 function session(id: string, overrides: Partial<SessionView> = {}): SessionView {
   return {
     id, title: id, group: "Work", cwd: "/work/app", tool: "pi", status: "idle",
-    displayCwd: "", stage: "investigation", stageOrigin: "default", createdAt: "2026-09-20T00:00:00Z", updatedAt: "2026-09-20T00:00:00Z", ...overrides,
+    displayCwd: "", createdAt: "2026-09-20T00:00:00Z", updatedAt: "2026-09-20T00:00:00Z", ...overrides,
   };
 }
 
@@ -68,23 +68,6 @@ test("all sorts keep pins first and never mutate the source registry order", () 
     assert.deepEqual(result.find((group) => group.label === "Work")?.sessions.map((session) => session.id), expected);
   }
   assert.deepEqual(groups, before);
-});
-
-test("stage sort follows the board order, keeps pins first and breaks ties by recency", () => {
-  const staged: SessionGroup[] = [{ label: "Work", sessions: [
-    session("Done", { stage: "done" }),
-    // No stored stage: sorts with Investigation (sessions never sit in Backlog).
-    session("Unplaced"),
-    session("Testing", { stage: "testing" }),
-    session("Investigation old", { stage: "investigation" }),
-    session("Investigation new", { stage: "investigation", updatedAt: "2026-09-25T00:00:00Z" }),
-    session("Pinned done", { stage: "done", pinned: true }),
-  ] }];
-  assert.deepEqual(
-    sidebarSessionGroups(staged, "", { ...defaults, sortBy: "stage" })[0]?.sessions.map(({ id }) => id),
-    ["Pinned done", "Investigation new", "Investigation old", "Unplaced", "Testing", "Done"],
-  );
-  assert.equal(normalizeSidebarSessionOptions({ sortBy: "stage" }).sortBy, "stage");
 });
 
 test("status filters intersect with search and preserve the collapsed-group identity", () => {

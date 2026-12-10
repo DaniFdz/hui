@@ -487,14 +487,20 @@ test("one seam draws each overlay surface's Web Awesome markup, and no view draw
       .map(({ name }) => name))].sort();
     assert.deepEqual(names, allowed[surface] ?? [], `${surface}: draw HUI's markup and let the seam put the box under it`);
   }
-  // A native `<dialog>` is the four action dialogs' fallback, drawn by the seam alone; every other module that drew one
-  // moved onto `<hui-dialog>`.
+  // A native `<dialog>` is an action dialog's fallback, drawn by the seam alone; every other module that drew one moved
+  // onto `<hui-dialog>`. The scan names the action dialogs HUI has, so the two rules below read a set that is stated
+  // rather than one that a count happens to cover: a dialog that arrives or goes is a decision here, and a conversion
+  // this scan never read cannot pass by shrinking it.
   const actionDialogs = SOURCES
     .filter(({ name }) => !name.endsWith(".test.ts"))
     .filter(({ name }) => /^src\/components\/[^/]+-dialog\.ts$/u.test(name))
     .map(({ name }) => name)
     .sort();
-  assert.ok(actionDialogs.length >= 4, "the scan finds the action dialogs it converts");
+  assert.deepEqual(actionDialogs, [
+    "src/components/fork-dialog.ts",
+    "src/components/jira-create-dialog.ts",
+    "src/components/jira-link-dialog.ts",
+  ], "the scan finds every action dialog the components draw");
   const native = SOURCES
     .filter(({ name }) => actionDialogs.includes(name))
     .filter(({ source }) => /<dialog[\s>]/u.test(withoutComments(source)))

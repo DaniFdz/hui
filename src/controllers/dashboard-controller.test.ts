@@ -279,7 +279,7 @@ test("a worker that is slow to answer neither holds back this gateway's cards no
 function running(count: number, status: SessionView["status"] = "running", overrides: Partial<SessionView> = {}): SessionView[] {
   return Array.from({ length: count }, (_, index) => ({
     id: `${status}${index}`, title: `${status} ${index}`, group: "", cwd: "/w", displayCwd: "/w", tool: "pi", status,
-    stage: "investigation", stageOrigin: "default", createdAt: "2026-10-23T10:00:00Z", updatedAt: "2026-10-23T10:00:00Z",
+    createdAt: "2026-10-23T10:00:00Z", updatedAt: "2026-10-23T10:00:00Z",
     ...overrides,
   }));
 }
@@ -355,12 +355,12 @@ test("filters merge into what is set, and clearing restores every dimension", ()
 
 test("filters survive the page being hidden and shown again", () => {
   const { controller, page } = setup();
-  controller.setFilters({ stage: "testing" });
+  controller.setFilters({ worker: "local" });
   page.shown = false;
   controller.hostUpdate();
   page.shown = true;
   controller.hostUpdate();
-  assert.deepEqual(controller.filters, { ...EMPTY_FILTERS, stage: "testing" }, "leaving the page only folds its lanes");
+  assert.deepEqual(controller.filters, { ...EMPTY_FILTERS, worker: "local" }, "leaving the page only folds its lanes");
 });
 
 test("answering a session marks it busy, sends its question and answer once, and keeps it busy until the list moves on", async () => {

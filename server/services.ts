@@ -1,6 +1,6 @@
 /**
  * The gateway's services, built once at import time in the order they depend on each other: PI, workers and
- * sessions first, then bots, tools, integrations, automation and the backlog, with the route modules that serve them.
+ * sessions first, then bots, tools and integrations, with the route modules that serve them.
  */
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -99,6 +99,7 @@ import { TaskSuggestionInputError, TaskSuggestionStore } from "./agent-tools/tas
 import { WatcherInputError, WatcherService } from "./agent-tools/watchers.ts";
 import { SecretFiles, SecretRequests } from "./agent-tools/secret-requests.ts";
 import { Questionnaires } from "./agent-tools/questionnaires.ts";
+import { createTaskSuggestionStart } from "./agent-tools/task-suggestion-start.ts";
 import { CoordinationStore } from "./coordination/store.ts";
 import { coordinationBriefSection } from "./coordination/brief.ts";
 import { liveAsk } from "./coordination/projection.ts";
@@ -110,7 +111,6 @@ import { createSupervisor, supervisorArtifactHash, type SupervisorOutcome } from
 import { createSupervisorJudge } from "./coordination/supervisor-judge.ts";
 import { summarizeWorkerStats } from "./agent-tools/worker-stats.ts";
 import { isChiefTitle, chiefGroupLabel } from "./bots/chief-title.ts";
-import { BacklogJiraFeed, BacklogStore, createBacklogLifecycle } from "./backlog.ts";
 import { terminals, TerminalError } from "./terminals/terminals.ts";
 import { createSessionListHub } from "./sessions/list.ts";
 import { createFileRoutes } from "./routes/files.ts";
@@ -119,7 +119,6 @@ import { createAttachmentRoutes } from "./routes/attachments.ts";
 import { createThemeRoutes } from "./routes/themes.ts";
 import { createLocalPathRoutes } from "./routes/local-paths.ts";
 import { createAutomationRoutes } from "./routes/automation.ts";
-import { createBacklogRoutes } from "./routes/backlog.ts";
 import { createTaskSuggestionRoutes } from "./routes/task-suggestions.ts";
 import { createWatcherRoutes } from "./routes/watchers.ts";
 import { createPiRoutes } from "./routes/pi.ts";
@@ -167,7 +166,6 @@ import {
 } from "./sessions/sessions.ts";
 import { createSessionLifecycle, defaultSessionTool, SESSION_TITLE_MAX } from "./sessions/lifecycle.ts";
 import { groupNamed, groupSessionDefaults, type RequestedWorker } from "./sessions/group-session-defaults.ts";
-import { setAgentStage } from "./sessions/stages.ts";
 import { claimGoalContinuation, recordGoalAttempt, updateGoalFromAgent } from "./sessions/goals.ts";
 import { SessionProgress } from "./sessions/session-progress.ts";
 import { createSessionViews } from "./sessions/views.ts";
@@ -855,8 +853,6 @@ async function applyPlanAnswer(sessionId: string, answer: "approve-handoff" | "a
       // A handed-off session runs plan-first from now on, as the group's PR lead; an approval that keeps it in this chat
       // leaves its mode alone.
       ...(handoff ? { lead: true as const, autonomous: true, autonomousMode: "plan-first" as const } : {}),
-      stage: "implementation" as const,
-      stageSource: "agent" as const,
       updatedAt: at,
     };
   }));
@@ -1134,9 +1130,6 @@ registerAgentToolHandler(async (invocation) => {
   if (invocation.action === "answer_ask") return coordinationTools.answer(invocation.callerSessionId, invocation.params);
   if (invocation.action === "record_revision") return coordinationTools.recordRevision(invocation.callerSessionId, invocation.params);
   if (invocation.action === "ack_revision") return coordinationTools.ackRevision(invocation.callerSessionId, invocation.params);
-  if (invocation.action === "set_stage") {
-    return setAgentStage(invocation.callerSessionId, invocation.params);
-  }
   if (invocation.action === "update_goal") {
     return updateGoalFromAgent(invocation.callerSessionId, invocation.params);
   }
@@ -1470,21 +1463,13 @@ const botAdmin = new BotAdmin({
   restore: (target) => bots.restore(target),
 });
 
-/* ── backlog ── local tasks and HUI metadata in backlog.json; assigned To Do
- * Jira items are read live through a short cache. */
-const backlogStore = new BacklogStore();
-const backlogFeed = new BacklogJiraFeed();
-const { startTaskSuggestion, saveSuggestionToBacklog, listBacklog, findBacklogItem, startBacklogItem } = createBacklogLifecycle({
+/* ── task suggestions ── a card starts its own session, a new worktree or the
+ * conversation it came from. */
+const { startTaskSuggestion } = createTaskSuggestionStart({
   liveSessions,
   lifecycle: { createSession, waitForSessionReady },
   views: sessionViews,
   taskSuggestions,
-  backlogStore,
-  backlogFeed,
-  jiraConfig: () => jiraConfig,
-  jiraConfigReady,
-  jiraClient,
-  jiraStatuses,
   defaultSessionTool,
   SESSION_TITLE_MAX,
   SessionNotFoundError,
@@ -1494,18 +1479,5 @@ export const taskSuggestionRoutes = createTaskSuggestionRoutes({
   taskSuggestions,
   readRegistry,
   startTaskSuggestion,
-  saveSuggestionToBacklog,
   sessionMutationErrorStatus,
-});
-export const backlogRoutes = createBacklogRoutes({
-  listBacklog,
-  findBacklogItem,
-  startBacklogItem,
-  backlogStore,
-  backlogFeed,
-  jiraConfigReady,
-  jiraConfig: () => jiraConfig,
-  jiraClient,
-  jiraStatuses,
-  createAssignedJiraIssue,
 });

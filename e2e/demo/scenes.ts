@@ -88,7 +88,6 @@ let photoFile = "";
  * image in a message bubble, so this one is wide enough for the message's own thumbnail to show what it is. */
 const SUNSET_PNG = "iVBORw0KGgoAAAANSUhEUgAAAcAAAAD8CAIAAABviONGAAAACXBIWXMAAAABAAAAAQBPJcTWAAALfElEQVR4nO3dd5BdVR3AcV5m7YWaAMIgo+M4I/+gggWwgWJBQUyy1PTe6RN6IIGEIi0hCekJpJCCZdRRRuzYpTg6o+MIiCCQhGLvo8tsePvYLMnu2XPvueXz+YO575Hs+/3zvjnn3rf3NQ5725g9AOi7tkbqCQBKSkABArU1FBQgiBUoQCABBQjUsYWXUIAQVqAAgQQUIJCr8ACBrEABAnUEVEIBQtjCAwSyhQcIJKAAgWzhAQK5iAQQyBYeIFDbAAUFCGIFChDIRSSAQC4iAQSyhQcIZAsPEMgKFCCQgAIE8p1IAIGsQAECCShAIFfhAQJZgQIE8ptIAIFs4QEC2cIDBBJQgEBuqAwQyEUkgEAuIgEEcg4UIJCAAgSyhQcI5CISQCBbeIBAtvAAgaxAAQIJKEAg34kEEMgKFCCQgAIEchUeIJAVKEAgv4kEEMgNlQEC2cIDBHIRCSCQFShAIBeRAALZwgMEsoUHCCSgAIFs4QECuYgEEMgWHiCQLTxAICtQgEACChDIdyIBBLICBQgkoACB3FAZIJAVKEAgF5EAAlmBAgQSUIBAfpUTIJAVKEAgt7MDCGQLDxDIFh4gkIACBLKFBwjkIhJAIFt4gEC28ACBrEABAgkoQKC2AfbwAEGsQAECuYgEEMgKFCCQgAIEsoUHCCSgAIE6tvD/Sz0DQCm1DbAChcycteH03v/hm05dl90kZKFjC28FCjHNWH9G2F9sre3Np62NNA4Zcg4U4pi+LrCbPWpW+JbTlbS4rEChX6atPTPTn9/s8vwz7sj0hQjgHCgEmnJHtunsprPUt54powViBQp9Nvn2YaleurPaC4fdnmoAWvlNJOiDSenS2aqj4Is0tACsQKG3Jq4ZnnqELp0pXzx8TepBaq1x2+AZqWeAEhi/ukD1bLVkhIYm01gyZHrqGaDQxq0akXqE3Vs6cnXqEeqosXTotNQzQHGNXTky9Qi9tWzUqtQj1E5jWbuAQs/GrBiZeoS+WT56VeoR6qWxvH1q6hmgiEavGJV6hBArRq9MPUKNNFaeIqDQ3cjlpaxnp1VjNDQnjVWnTkk9AxTLiGWjU4/QX6vHrkg9Qi00Vp8moNBl+NLS17PTmnEamjkfpIcuw5aMST1CNN7aOXAzEaimjn8M1k5YnnqKimusPXNS6hmgEE5fPDb1CPGtm7gs9QhV1lgnoLDHHqdVsZ6d1mtoZpwDhYrzHs9O487hE1PPAIm1LxyXeoRsbZy8NPUI1WQFCtXnbZ6RxqaRE1LPACkNWTA+9Qh52Dx1SeoRKsgKFGrBOz0LjbtG1eKfX+jRyfNrtAP73LTbUo9QNVagUBfe7NE1Pj+msh9/g1076ebafQj6CzMWpR6hUjpWoKlHAPLi/R5X2wCreqgN7/e4Gl8aX53bz0DvnXDD5NQjpPHlcxamHqE6XESCevGWj6jNKRGoFW/5iJwDhXrxlo+o8bVJJf7yLAhz/HW1/i7Fu89fkHqEimi75sE9mw9mHv5cwlGAfDgNGktb64N5D+zVeXDh25UUKsunQWNp6/HZuffvKOnF73g2x2GAPDgNGkvPAW266r69m8eXiClUggVoLLsJaKs5L8T00nc+k80wQB6cA42lDwFtmv2zfToPLjtCSaF8nAONJSSgTVf+dJ/m8awjn+73MEAenAONpV8BbTXrJ/t2HlzxLiWl0I6Zc1bqERKzAo0lWkCbLv/xvs3jK9+9PfrPh36699Ibj559duopUnIONJb4AW112Y/26zyY/Z5tmb4Q0HsCGku2AW269IcDm8dXiSkkNSD1AJWRU0BbXfxCTK9+79b8Xx2wAo0lQUCbLvrBoObx3KPEFHLiIlIsKQPa6sLv74jpvKOfSjsJVJ4VaCxFCWjTzHv3bx5fe4yYQnwDrEAjKVxAW13wva6YXve+JxNOAlViBRpLoQPa6vzvHtB5cL2SQj/cP/s6C9BYShPQpvNeKGmHz77/iYSTUF4PzLn28EsuSD1FGpafEZUvoK3O/c6BzeMbPiCmsHsuwUdU7oC2OufbXTG96YN/SDgJFJk7iURUnYC2Outbb2ge3/whMYUdfjH3GivQiKoZ0FYzvtkV01uOfTzhJBTKL+fNO2zmzNRT5M0J0LiqH9BW079xUPN4/nFiSu1YfsZVr4C2mnZPV0xvPe6xhJNAPn51zVy3EYmrvgFtNeWeg1sfLvywntbCr6+d+9YLLkw9RX4sP6MT0B5M/npXTxd95PcJJ4GInACNrnHsUXX/eoM+WXz8o6lHILK3nHdx6hHy8Jvrr0o9QgVZgfbNxLsPaX245KN6Sjm4gUgWrEBjWvqx36UegRBvOueS1CNk66Eb5qQeoZqsQGMa99U3tj5cpqcUwMM3zLH6zIiAZmjsi3u6/OOPJBqE3XjkxtmHnn1p6imy4tpRdmzhU1r5iUdSj0CXQ86qYEMfvWl26hGqzAo0pVFfObTbM6tOeDjFIFSW5WemrECLbvUnJTU/B0+/LPUIMT12y5WpR6g4AS2lNZ96KPUIlXXQtMtTjxDH4/OvSD1C9QloddxxoqrGceDU0jf0iQXqmQcBrb61J/429Qjlc8DUWalHCPfkglmpR6gLF5Gq74wvvrnH59edJKwV9NSts9w0JDdWoPRg/ae1dY9Bk2elHqHPti6clXqEehFQ+mz9yTU62TpoUmnOh25d5Lxn3gSU+NZ/plIfvRo0sQSfbdq62CeWEhBQ0lg/+JHUI/TBoAmF/iWlrbf5daM0BJRCWz+kKDdkGTS+oHds2rrEnZaSEVCqYMPQnG7MOnBcge6+vG2peyQnJqDUy4b2/n5Hy8CxF0WZpJ+2Lbs69QgIKOxkwym7/1bBgWOSfRvdtuVzU7003fggPXR36p0H7/bPbGjM6/jvwNEzsx+ny7YVz7+ob9csDitQiO+eu4fF/YHbV1wT9wcShRUoxHfc8bfv4v/2Pq/bV16748iqs5AEFPK2i7x2tnX7qut2PNbNYrOFhxK484ynUo9AD6xAoQROWbv/zk/eeebW/CehlYBCWZ1yx6Cdn9w4bFv+k9SWgEKltN8+cOcnNw7fnv8kdSCgUH3ta/br9szGEU8nmaRiBBTqqH31vt2e2TjymSSTlJqAAs9rX7VPt2c2jno2ySQlIqBAz9pX7t36cNPo51JNUlgCCvTK0BV7tT7cNOaPqSYpDgEFQgxdvmfrw01j/pRqkoQEFIhg6PLXtz7cNLYWPRVQIL6hy7p6umncnxNOkikBBbI1dOnrWh9uHv+XVJNEJ6BAroYseW3zePOEvyacpP8EFEhmyG2vaR5vnvi3hJOEEVCgEIYsfnXzePOkvyecpPcEFCicIYte1fpwy+R/pJpk1wQUKLrBC1/ZebBlyj/TTtKNgAKlMfjWVzSPt0z9V8JJOgkoUEqDF7y8ebxl2r+TzCCgQOkNnv+y5vGW6f/p/w888ryf9+aPCShQKYNv6craXTP+23lwxLkPZvFaAgqUwKOP3hfwt444N/ogLyKgQObC8ld8AgrsRlXz138CCnWhg9EJKJSVICYnoFA4ylgWAgp508fKEFCITyJrQkAhkEoioLArKskuCCjsoJX0lYBSR1pJFAJKxWkl2RFQqkMryZmAUlZySXICSjnIJQUkoBSRXFIKAkohKCZlJKAkIJdUg4CSB8WkkgSUTCgmdSCgxKGY1JCAEkgxQUDpLcWEbgSUl6SYsGsCShfFhD4R0LoTTQgmoLWjmBCLgFafYkJGBLSaRBNyIKAVoZiQPwEtMdGEtAS0TBQTCkVAC00xocgEtHBEE8pCQNNTTCgpAU1DNKECBDQnignVI6BZUUyoPAGNRjGhbgS0X0QT6kxA+0YxgSYB3Q3FBF6KgHanmEAv1T2gcgkEq11AFROIpfoBVUwgI1ULqFwCuSl3QOUSSKhMAZVLoFCKG1C5BAru//VSQH6MheOBAAAAAElFTkSuQmCC";
 const soul = (who: string) => `# Who I am\n${who} Short answers, always with the next step.\n`;
-const card = (title: string, column?: string): Target => ({ css: `${column ? `.kanban-cell--${column} ` : ""}.kanban-card__title`, text: title });
 const link = (text: string): Target => ({ css: "a", text });
 
 /** Brings a chat element to the middle of the view once it is there, as a reader scrolls to it before looking. */
@@ -433,118 +432,6 @@ async function frameRepainted(d: Director, before: string, timeout = 30_000) {
 }
 
 export const scenes: Scene[] = [
-  {
-    name: "kanban",
-    chapter: "Kanban",
-    path: "/dashboard",
-    ready: { contains: "The sessions in flight" },
-    storage: { "hui.kanban-options": JSON.stringify({ groupBy: "custom" }) },
-    narration: {
-      dashboard: "Start on the Dashboard. Every session in flight, what needs you first, and how the machine is doing.",
-      board: "The Kanban board puts the same sessions in the stage their work is in.",
-      drag: "When the work moves on, drag the card along.",
-      backlog: "A backlog item starts its own session, in a fresh Git worktree, with a branch name suggested for you.",
-      work: "The agent gets going right away: it reads the code, writes the change, and runs the tests.",
-      progress: "And H U I keeps a task progress card for it, so you can see how far along it is without reading the chat.",
-      stage: "Agents keep the board up to date themselves. Tell this one that CI passed, and it moves its own card to Testing.",
-    },
-    async run({ director: d }) {
-      await d.caption("One page shows what is in flight");
-      await d.say("dashboard");
-      await d.move({ css: "[data-testid='dashboard-stats']" });
-      await d.zoom({ css: "[data-testid='dashboard-stats']" }, 1.4);
-      await d.pause(2_000);
-      await d.quiet();
-      await d.zoom();
-      await d.click(link("Kanban"));
-      await d.waitFor({ contains: "Drag a backlog item" });
-      await d.caption("Every session is a card, in the stage its work is in");
-      await d.say("board");
-      await d.move(card("Apple Pay at checkout"));
-      await d.pause(1_600);
-
-      // The drag plays at 1.0: under the stage's zoom Chrome draws the dragged card twice, at two scales.
-      await d.caption("Drag a card when the work moves on");
-      await d.say("drag");
-      await d.quiet();
-      await d.drag({ css: ".kanban-card", contains: "Search results skeleton" }, { css: ".kanban-cell--done", nth: 0 });
-      await d.waitFor(card("Search results skeleton", "done"));
-      await d.pause(900);
-
-      // The dialog is the picture "in its own worktree" names, so choosing that option and its suggested branch is the
-      // cut: the line starts with the choice made, not with "Current checkout · main" selected under it.
-      await d.cut(async () => {
-        await d.click(card("Add CSV export to the orders page"));
-        await d.waitFor("New worktree");
-        await d.zoom({ css: ".backlog-start-dialog" }, 1.3);
-        await d.click("New worktree");
-        await d.waitFor({ contains: "feature/orders-csv-export" });
-        await cameraRested(d);
-        await caughtUp(d);
-      });
-      await d.caption("Start a backlog item in its own worktree");
-      await d.pause(1_200);
-      await d.say("backlog");
-      await d.quiet();
-
-      // Starting the session, the card it puts on the board and the session it opens are the wait: the line that reads
-      // the new session starts on it, framed on its own work instead of a slice of the sidebar.
-      const started = card("Add CSV export to the orders page", "investigation");
-      const tests = { css: "[data-testid='message-row']", contains: "node --test" };
-      await d.cut(async () => {
-        await d.click({ css: "button", text: "Start session" });
-        await d.zoom();
-        await d.waitFor(started, 40_000);
-        await d.click(started);
-        await d.waitFor(tests, 60_000);
-        await centre(d, tests);
-        await d.zoom(tests, 1.35);
-        await cameraRested(d);
-        await caughtUp(d);
-      });
-      await d.caption("The agent gets to work right away");
-      await d.say("work");
-      await d.pause(1_400);
-      await d.quiet();
-      await d.zoom();
-
-      // The plan is the Run status panel's now: the pill counts its steps, and the operator opens the panel. Opening it
-      // and waiting for the card are a cut, so the line starts with the progress card on screen.
-      const progress = { css: "[data-testid='task-progress']" };
-      await d.cut(async () => {
-        await d.waitFor({ css: ".chat-run-status__trigger" }, 60_000);
-        if (!(await d.find({ css: ".chat-run-status__trigger[aria-expanded='true']" }))) await d.click({ css: ".chat-run-status__trigger" });
-        await d.waitFor(progress, 20_000);
-        await d.pause(600);
-        await d.zoom(progress, 1.45);
-        await cameraRested(d);
-        await caughtUp(d);
-      });
-      await d.caption("HUI keeps a task progress card");
-      await d.say("progress");
-      await d.pause(2_400);
-      await d.quiet();
-      await d.zoom();
-
-      // Telling the session that CI passed, the agent moving its card and the board showing it are a cut: the closing
-      // line reads the moved card, and the clip ends on the wide board it was moved on.
-      const moved = card("Apple Pay at checkout", "testing");
-      await d.cut(async () => {
-        await d.click(link("Apple Pay at checkout"));
-        await send(d, "CI passed on Apple Pay. Move it to review.");
-        await d.waitFor({ contains: "moved this card to" }, 30_000);
-        await d.click(link("Kanban"));
-        await d.waitFor(moved, 30_000);
-        await centre(d, moved);
-        await cameraRested(d);
-        await caughtUp(d);
-      });
-      await d.caption("Agents report their own stage");
-      await d.say("stage");
-      await d.quiet();
-      await d.caption();
-    },
-  },
   {
     name: "integrations",
     chapter: "Rich chat",
@@ -1537,7 +1424,6 @@ export const scenes: Scene[] = [
     device: "phone",
     path: "/sessions/demo-1",
     ready: { contains: "Add Apple Pay to checkout" },
-    storage: { "hui.kanban-options": JSON.stringify({ groupBy: "custom" }) },
     narration: {
       phone: "And it all works on your phone. Reach your laptop over your private network, and your sessions are right there.",
       ask: "Check in on an agent from anywhere,",

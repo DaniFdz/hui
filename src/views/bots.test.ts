@@ -474,7 +474,7 @@ const NOW = Date.parse(at(10));
 function startedSession(id: string, title: string, overrides: Partial<SessionView> = {}): SessionView {
   return {
     id, title, group: "g", cwd: "/work", displayCwd: "/work", tool: "durable", status: "idle",
-    stage: "investigation", stageOrigin: "default", createdAt: at(0), updatedAt: at(0), ...overrides,
+    createdAt: at(0), updatedAt: at(0), ...overrides,
   } as SessionView;
 }
 

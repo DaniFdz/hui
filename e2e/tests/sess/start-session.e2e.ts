@@ -20,7 +20,7 @@ test("New Session starts a session that answers its first message", { tags: ["SE
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   // A phone keeps the sidebar in its drawer: open it before reading the row it holds.
   await hui.sessionList();
-  await expect(screen.getByRole("link", { name: /, status idle, tool durable, stage investigation$/u })).toHaveCount(1);
+  await expect(screen.getByRole("link", { name: /, status idle, tool durable$/u })).toHaveCount(1);
 });
 
 test("an unsent New Session message survives a reload", { tags: ["SESS-001"], platforms: ["web"] }, async ({ screen, hui }) => {

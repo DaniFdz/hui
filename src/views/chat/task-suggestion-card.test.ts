@@ -44,14 +44,13 @@ const terminal: TaskSuggestion = { id: "s2", title: "Drop the native select", pr
 type Calls = {
   starts: [string, string][];
   toggles: [string, boolean][];
-  backlog: string[];
   jira: string[];
   copies: string[];
   dismissals: string[];
 };
 
 function render(overrides: Partial<TaskSuggestionCardProps> = {}): { view: unknown; html: string; calls: Calls } {
-  const calls: Calls = { starts: [], toggles: [], backlog: [], jira: [], copies: [], dismissals: [] };
+  const calls: Calls = { starts: [], toggles: [], jira: [], copies: [], dismissals: [] };
   const props: TaskSuggestionCardProps = {
     // The snapshot lists the newest first.
     suggestions: [terminal, picker],
@@ -62,7 +61,6 @@ function render(overrides: Partial<TaskSuggestionCardProps> = {}): { view: unkno
     onToggle: (suggestion, open) => calls.toggles.push([suggestion.id, open]),
     onStart: (suggestion, mode) => calls.starts.push([suggestion.id, mode]),
     onCreateJira: (suggestion) => calls.jira.push(suggestion.id),
-    onAddToBacklog: (suggestion) => calls.backlog.push(suggestion.id),
     onCopy: (suggestion) => calls.copies.push(suggestion.id),
     onDismiss: (suggestion) => calls.dismissals.push(suggestion.id),
     ...overrides,
@@ -142,11 +140,10 @@ test("a folded row's disclosure hands back that row and its new open state", () 
   assert.deepEqual(open.calls.toggles, [], "a controlled row that already matches its state does not loop");
 });
 
-test("copy, dismiss, backlog and start call back with that row's suggestion", async () => {
+test("copy, dismiss and start call back with that row's suggestion", async () => {
   const { view, calls } = render({ suggestions: [picker], expanded: new Set(["suggestion:s1"]) });
   handlers(view, 'aria-label=Copy task')[0]!({});
   handlers(view, 'aria-label="Dismiss suggestion"')[0]!({});
-  handlers(view, "task-suggestion__backlog")[0]!({});
   handlers(view, "task-suggestion__start--run")[0]!({});
   // The start split button's menu carries its own mode, applied once Web Awesome restores focus.
   handlers(view, 'task-suggestion__start-menu" placement')[0]!({ detail: { item: { getAttribute: () => "worktree" } } });
@@ -154,35 +151,30 @@ test("copy, dismiss, backlog and start call back with that row's suggestion", as
   await vi.waitFor(() => assert.deepEqual(calls.starts, [["s1", "session"], ["s1", "worktree"]]));
   assert.deepEqual(calls.copies, ["s1"]);
   assert.deepEqual(calls.dismissals, ["s1"]);
-  assert.deepEqual(calls.backlog, ["s1"]);
   assert.deepEqual(calls.jira, []);
 });
 
-test("with Jira, the row files to Jira and its menu still offers the backlog", async () => {
+test("with Jira, the row's Create Jira task files it", () => {
   const { view, calls } = render({ suggestions: [picker], expanded: new Set(["suggestion:s1"]), jiraConfigured: true });
   handlers(view, 'task-suggestion__jira" ?disabled=')[0]!({});
-  handlers(view, 'task-suggestion__file-menu" placement')[0]!({ detail: { item: { getAttribute: () => "backlog" } } });
-  // The menu's pick lands a microtask later, so the poll waits for the arrival instead of the clock.
-  await vi.waitFor(() => assert.deepEqual(calls.backlog, ["s1"]));
   assert.deepEqual(calls.jira, ["s1"]);
 });
 
-test("without Jira a row files to the backlog only", () => {
+test("without Jira, Start is the row's only action", () => {
   const opened = row(render({ expanded: new Set(["suggestion:s1"]) }).html, "s1");
-  assert.match(opened, /class="task-suggestion__start task-suggestion__jira task-suggestion__backlog"/);
+  assert.match(opened, /class="task-suggestion__start task-suggestion__start--primary task-suggestion__start--run"/);
   assert.doesNotMatch(opened, /Create Jira task/u);
-  assert.doesNotMatch(opened, /task-suggestion__file-menu/u);
+  assert.doesNotMatch(opened, /task-suggestion__jira/u, "no filing action at all without Jira");
+  assert.doesNotMatch(opened, /aria-label="More filing options"/u, "one filing action needs no menu");
 });
 
-test("with Jira, Create Jira task is a split button whose menu adds Add to backlog", () => {
+test("with Jira, Create Jira task sits beside the start split button as the secondary action", () => {
   const opened = row(render({ expanded: new Set(["suggestion:s1"]), jiraConfigured: true }).html, "s1");
-  assert.match(opened, /task-suggestion__start--primary task-suggestion__jira[\s\S]*Create Jira task/u);
-  assert.match(opened, /task-suggestion__file-menu[\s\S]*value="jira"[\s\S]*Create Jira task[\s\S]*value="backlog"[\s\S]*Add to backlog/u);
-  assert.match(opened, /aria-label="More filing options"/);
-  assert.doesNotMatch(opened, /task-suggestion__backlog/u);
-  // The start split button is unchanged.
-  assert.match(opened, /aria-label="More start options"/);
-  assert.match(opened, /<hui-menu class="session-menu task-suggestion__start-menu"/u, "both split menus are the overlay seam's");
+  assert.match(opened, /class="task-suggestion__start task-suggestion__jira"[^>]*>[\s\S]*Create Jira task/u);
+  assert.match(opened, /aria-label="More start options"/u);
+  assert.doesNotMatch(opened, /aria-label="More filing options"/u, "Create Jira task is the only filing action");
+  assert.doesNotMatch(opened, /value="backlog"/u, "nothing files to a backlog");
+  assert.match(opened, /<hui-menu class="session-menu task-suggestion__start-menu"/u, "the start split menu is the overlay seam's");
 });
 
 test("the suggestion's menus carry their rows onto the seam, which draws the dropdown or the library's menu", () => {
