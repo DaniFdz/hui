@@ -21,9 +21,9 @@
  * parent and archived sessions are not sessions here.
  *
  * One decision's card is read here too, so the controller and the view agree on what it draws: the questions it answers
- * (`askCardQuestions`), the drafts index-aligned with them (`askDrafts`), whether each of them is answered yet
- * (`askQuestionAnswered`, `unansweredAskQuestion`), what sending the card would answer (`askAnswerEntries`), and what the
- * gateway already holds as answered (`storedAskDrafts`).
+ * (`askCardQuestions`), the drafts index-aligned with them (`askDrafts`), which one of them the card is showing
+ * (`askStep`), whether each of them is answered yet (`askQuestionAnswered`, `unansweredAskQuestion`), what sending the
+ * card would answer (`askAnswerEntries`), and what the gateway already holds as answered (`storedAskDrafts`).
  */
 import type { AskAnswer, AskOption, CoordinationSessionRow, CoordinationSnapshot, DurableAsk } from "../api/schema/coordination.ts";
 import type { SessionGroup, SessionStatus, SessionView } from "../api/schema/sessions.ts";
@@ -334,6 +334,18 @@ export function askCardQuestions(ask: DurableAsk): AskCardQuestion[] {
     }));
   }
   return [{ header: "", question: ask.question, input: "options", multiSelect: false, options: ask.options }];
+}
+
+/**
+ * Which of its questions a card is showing: the step the operator last moved it to, held inside the questions the card
+ * draws, so a board that drops a question never leaves the card past its last one. A card nobody stepped is on its
+ * first question, which is also what a card with one question always shows.
+ */
+export function askStep(ask: DurableAsk, steps: ReadonlyMap<string, number>): number {
+  const count = askCardQuestions(ask).length;
+  const held = steps.get(ask.id);
+  if (held === undefined || !Number.isFinite(held)) return 0;
+  return Math.min(Math.max(0, Math.trunc(held)), count - 1);
 }
 
 /** What the operator has on each question of one card, index-aligned with `askCardQuestions`: a question it has not

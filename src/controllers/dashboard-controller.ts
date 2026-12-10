@@ -12,7 +12,9 @@
  * a settled answer and a dismissal read the board again at once instead of waiting for the next poll.
  *
  * A card answers every question it draws: a live questionnaire carries one per question, and any other ask is the one
- * question it always was. A card that has one of them still blank sends nothing and says which one it waits on, and a
+ * question it always was. A questionnaire is stepped through one question at a time, as the chat's own card is, and the
+ * controller holds the step each card is on beside its drafts, cleared with them once the answer is delivered. A card
+ * that has one of them still blank sends nothing and says which one it waits on, wherever it was stepped to, and a
  * card the gateway answered but could not deliver keeps its drafts, so the operator retries what they chose. A question
  * that takes one answer takes it one way, as the chat's own card does: the operator's words give up the option it
  * picked, and a pick gives up the words, so a live questionnaire never sends two answers to one question while a
@@ -36,7 +38,7 @@ import type { SessionGroup, SessionView } from "../api/schema/sessions.ts";
 import { answerQuestion, resumeSession } from "../api/sessions.ts";
 import { loadWorkerMetrics, loadWorkerMetricsHistory, type WorkerMetrics } from "../api/workers.ts";
 import {
-  DASHBOARD_ROWS, EMPTY_FILTERS, askAnswerEntries, askCardQuestions, askDrafts, askNeedsOperator, storedAskDrafts,
+  DASHBOARD_ROWS, EMPTY_FILTERS, askAnswerEntries, askCardQuestions, askDrafts, askNeedsOperator, askStep, storedAskDrafts,
   summarizeSessions, unansweredAskQuestion, type AskDraft, type SessionFilters,
 } from "../lib/dashboard.ts";
 import { CHART_WINDOWS, type ChartMetric, type ChartWindow } from "../lib/metric-chart.ts";
@@ -114,6 +116,8 @@ export class DashboardController implements ReactiveController {
   expandedAskIds: ReadonlySet<string> = new Set();
   /** What the operator picked and typed on each card, one draft per question it draws, by ask id. */
   askDraftsByAsk: ReadonlyMap<string, readonly AskDraft[]> = new Map();
+  /** Which of its questions each card is showing, by ask id: a questionnaire draws one question at a time. */
+  askStepByAsk: ReadonlyMap<string, number> = new Map();
   /** Why the last attempt to send one card asked nothing, by ask id: the question still waiting for its answer. */
   askErrorByAsk: ReadonlyMap<string, string> = new Map();
   /** Asks with an answer or a dismissal in flight, so a card cannot send twice. */
@@ -257,6 +261,21 @@ export class DashboardController implements ReactiveController {
     this.#writeDraft(id, questionIndex, (current) => ({ ...current, text, ...(oneAnswer && text.trim() ? { selected: [] } : {}) }));
   };
 
+  /** Which of its questions one card is showing, held inside the questions it draws: a card nobody stepped is on its
+   * first, and a board that drops a question never leaves the card past its last one. */
+  askStepOf(ask: DurableAsk): number {
+    return askStep(ask, this.askStepByAsk);
+  }
+
+  /** Steps one card to one of its questions. **Next** never waits for an answer, so the operator can walk past a blank
+   * question and come back to it; the card names it when they press **Send Answer**. */
+  setAskStep = (id: string, step: number): void => {
+    const next = new Map(this.askStepByAsk);
+    next.set(id, step);
+    this.askStepByAsk = next;
+    this.#host.requestUpdate();
+  };
+
   /**
    * What one question of a card holds on its own. A live questionnaire sends one `answers` entry per question, and the
    * session refuses a question that takes one answer both a pick and words (`"Scope" takes one answer.`), so such a
@@ -346,7 +365,7 @@ export class DashboardController implements ReactiveController {
     if (confirmed === undefined) {
       const missing = unansweredAskQuestion(ask, this.askDraftsByAsk);
       if (missing) {
-        // The card draws every question, so it names the one that holds it rather than sending half an answer.
+        // The card names the first question that holds it, in its own order, rather than sending half an answer.
         this.#setAskError(ask.id, `Answer “${missing.header || missing.question}”, or cancel.`);
         this.#host.requestUpdate();
         return;
@@ -424,6 +443,10 @@ export class DashboardController implements ReactiveController {
       const drafts = new Map(this.askDraftsByAsk);
       drafts.delete(ask.id);
       this.askDraftsByAsk = drafts;
+      // The card is done with: a later card of the same id opens on its first question, as a new one does.
+      const steps = new Map(this.askStepByAsk);
+      steps.delete(ask.id);
+      this.askStepByAsk = steps;
     }
     this.#host.requestUpdate();
     this.#refreshBoard();

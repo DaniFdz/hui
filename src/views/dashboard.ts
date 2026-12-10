@@ -8,15 +8,16 @@
  * opens what the operator needs to decide (what it blocks, what they asked for, why it is asked, its evidence, and the
  * whole plan when there is one); and its options are radio cards with the recommended one marked, a box for the
  * operator's own words and one **Send Answer** that stays disabled until there is something to send. A live questionnaire
- * draws one block per question, each with its own options, its own words box and its own header, and **Send Answer** sends
- * them together. A question that offers one answer takes it one way, a pick or the operator's own words, and each
- * question's fieldset and words box name the question they answer, so two questions of one card never read alike to a
- * reader; a slider's number carries the range, step and unit it was asked with, and a long text its prompt. A question
- * that asks yes or no has those two buttons instead. **Open session** keeps its link into the chat, and **Dismiss** puts
- * aside a card that is not a live question. A stopped session no card speaks for keeps its **Resume** here, with the
- * provider's own reason. An *In flight* row adds what the status board knows: whether it is planning or executing, how
- * many contract revisions it still owes, how the supervisor spent its budget and what it depends on. A *Ready &
- * Parked* row says what it waits for — an unread answer, or nothing.
+ * steps through its questions as the chat's own card does: *Step n of m* with a segmented progress bar, one question's
+ * block at a time with its own options, its own words box and its own header, and **Back** and **Next** under it, with
+ * **Send Answer** on the last question sending every answer together. A question that offers one answer takes it one
+ * way, a pick or the operator's own words, and each question's fieldset and words box name the question they answer, so
+ * two questions of one card never read alike to a reader; a slider's number carries the range, step and unit it was
+ * asked with, and a long text its prompt. A question that asks yes or no has those two buttons instead. **Open session**
+ * keeps its link into the chat, and **Dismiss** puts aside a card that is not a live question. A stopped session no card
+ * speaks for keeps its **Resume** here, with the provider's own reason. An *In flight* row adds what the status board
+ * knows: whether it is planning or executing, how many contract revisions it still owes, how the supervisor spent its
+ * budget and what it depends on. A *Ready & Parked* row says what it waits for — an unread answer, or nothing.
  *
  * A session row's title is the one way into its session: no lane draws an **Open** link beside it. The head's own
  * toggle opens that session's status in place, in the shape the chat's Run status popover uses rather than a dump of the
@@ -42,7 +43,7 @@ import type { HuiTab } from "../components/ui-sdk/tabs.ts";
 import "../components/ui-sdk/tabs.ts";
 import { goalStatusLabel } from "../lib/chat/run-status.ts";
 import {
-  DASHBOARD_ROWS, DASHBOARD_STATUS_LABELS, askCardQuestions, askDrafts, askQuestionAnswered, coordinationRowBySession, filterOptions,
+  DASHBOARD_ROWS, DASHBOARD_STATUS_LABELS, askCardQuestions, askDrafts, askQuestionAnswered, askStep, coordinationRowBySession, filterOptions,
   pendingRevisions, summarizeSessions,
   type AskCardQuestion, type AskDraft, type DashboardRow, type FilterOption, type FilterOptions, type SessionFilters, type SessionLane,
   type SessionLaneKey, type SessionSummary,
@@ -154,6 +155,8 @@ export type DashboardProps = {
   expandedAskIds: ReadonlySet<string>;
   /** What the operator picked and typed on each card, one draft per question it draws. */
   askDraftsByAsk: ReadonlyMap<string, readonly AskDraft[]>;
+  /** Which of its questions each card is showing, by ask id: a live questionnaire draws one question at a time. */
+  askStepByAsk: ReadonlyMap<string, number>;
   /** Why the last attempt to send a card asked nothing, by ask id. */
   askErrorByAsk: ReadonlyMap<string, string>;
   now: number;
@@ -165,6 +168,8 @@ export type DashboardProps = {
   onSelectAskOption: (id: string, questionIndex: number, optionId: string) => void;
   onAskText: (id: string, questionIndex: number, text: string) => void;
   onAnswerAsk: (ask: DurableAsk, confirmed?: boolean) => void;
+  /** Steps a card to one of its questions. */
+  onAskStep: (id: string, step: number) => void;
   onDismissAsk: (ask: DurableAsk) => void;
   onFilters: (patch: Partial<SessionFilters>) => void;
   onClearFilters: () => void;
@@ -726,6 +731,22 @@ function askQuestionBlock(ask: DurableAsk, question: AskCardQuestion, draft: Ask
   </div>`;
 }
 
+/**
+ * Where a card is among its questions, drawn above the one question it shows: *Step n of m* and one segment per
+ * question, the ones already passed done, the one showing current and the rest still to come. A card with one question is
+ * never on a step, so it draws none of this.
+ */
+function askStepper(step: number, count: number) {
+  return html`<div class="dashboard-ask__stepper" data-testid="dashboard-ask-stepper">
+    <p class="dashboard-ask__step-label">STEP ${step + 1} OF ${count}</p>
+    <div class="dashboard-ask__progress" role="progressbar" aria-label=${`Step ${step + 1} of ${count}`}
+      aria-valuemin="1" aria-valuemax=${count} aria-valuenow=${step + 1}>
+      ${Array.from({ length: count }, (_, index) => html`<span class="dashboard-ask__segment"
+        data-state=${index < step ? "done" : index === step ? "current" : "todo"}></span>`)}
+    </div>
+  </div>`;
+}
+
 /** The two buttons a question that asks yes or no takes, which is what a runtime's own confirm is: it offers no option
  * and takes no words, so there is nothing left to send. */
 function askConfirm(ask: DurableAsk, props: DashboardProps) {
@@ -748,9 +769,13 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
   // A question that offers no option and takes no words asks yes or no, which is what a runtime's own confirm does.
   const confirm = !ask.questions?.length && ask.options.length === 0 && !ask.freeText;
   const canSend = questions.some((question, index) => askQuestionAnswered(question, drafts[index]));
-  // One question draws the card it always drew; several draw one block each, so the card answers every one of them.
+  // One question draws the card it always drew; several are stepped through, the chat's own card's way, so the card
+  // shows one question at a time and sends every answer together from the last one.
   const several = questions.length > 1;
-  // The card draws every question it answers, so the one that holds it back says which one it waits on.
+  const step = askStep(ask, props.askStepByAsk);
+  const last = step === questions.length - 1;
+  // A question still blank anywhere holds the card back, so its complaint names the first of them even when the card is
+  // not on that question: **Next** walks past it, **Send Answer** says which one it waits on.
   const askError = props.askErrorByAsk.get(ask.id) ?? "";
   const contextId = `dashboard-ask-context-${ask.id}`;
   // A card the board raised from a live question often has nothing but its question: the panel says so rather than
@@ -787,11 +812,14 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
       ${ask.planMarkdown ? html`<div class="dashboard-ask__context-line"><span class="dashboard-ask__context-label">Plan</span><pre class="dashboard-ask__plan" data-testid="dashboard-ask-plan" tabindex="0">${ask.planMarkdown}</pre></div>` : nothing}
     </div>` : nothing}
     ${confirm ? askConfirm(ask, props) : several
-      ? questions.map((question, index) => askQuestionBlock(ask, question, drafts[index]!, index, questions.length, props))
+      ? html`${askStepper(step, questions.length)}${askQuestionBlock(ask, questions[step]!, drafts[step]!, step, questions.length, props)}`
       : html`${askOptions(ask, questions[0]!, drafts[0]!, 0, questions.length, props)}${askTextInput(ask, questions[0]!, drafts[0]!, 0, props)}`}
     <div class="dashboard-ask__actions">
-      ${confirm ? nothing : html`<button class="btn btn--sm dashboard-ask__send" type="button" ?disabled=${!canSend || busy}
-        @click=${() => props.onAnswerAsk(ask)}>${busy ? "Sending…" : "Send Answer"}</button>`}
+      ${confirm ? nothing : html`
+        ${step > 0 ? html`<button class="btn btn--sm dashboard-ask__back" type="button" @click=${() => props.onAskStep(ask.id, step - 1)}>Back</button>` : nothing}
+        ${several && !last ? html`<button class="btn btn--sm dashboard-ask__next" type="button" @click=${() => props.onAskStep(ask.id, step + 1)}>Next <span class="dashboard-ask__arrow" aria-hidden="true">→</span></button>` : nothing}
+        ${last ? html`<button class="btn btn--sm dashboard-ask__send" type="button" ?disabled=${!canSend || busy}
+          @click=${() => props.onAnswerAsk(ask)}>${busy ? "Sending…" : "Send Answer"}</button>` : nothing}`}
       ${sessionAnchor(ask.sessionId, "dashboard-action dashboard-action--link", "Open session", props, `Open ${ask.sessionTitle}`)}
       ${DISMISSIBLE_KINDS.has(ask.kind) ? html`<button class="btn btn--sm dashboard-ask__dismiss" type="button" ?disabled=${busy}
         @click=${() => props.onDismissAsk(ask)}>Dismiss</button>` : nothing}

@@ -632,6 +632,8 @@ test("a questionnaire's card carries one answer per question it draws, each unde
   });
   controller.selectAskOption("q1", 0, "1");
   controller.setAskText("q1", 1, "  aurora  ");
+  // The operator sends from the last question the card stepped to; the body still carries every question it asks.
+  controller.setAskStep("q1", 1);
   controller.answerDurableAsk(ask);
   assert.deepEqual(askAnswers[0]!.body.answers, [{ selected: ["SQLite"] }, { selected: [], custom: "aurora" }],
     "one entry per question, in the card's order, each with the label it offered");
@@ -643,6 +645,56 @@ test("a questionnaire's card carries one answer per question it draws, each unde
   controller.answerDurableAsk(select);
   assert.equal(askAnswers[1]!.body.answers, undefined, "an ask outside a questionnaire keeps the option it always sent");
   assert.equal(askAnswers[1]!.body.optionId, "First option");
+});
+
+test("a card steps one question at a time, and its step stays inside the questions it draws", () => {
+  const { controller, host } = setup();
+  const ask = durableAsk("q1", {
+    questionId: "q1",
+    questions: [
+      { header: "Storage", question: "Which store?", input: "options", options: [{ id: "0", label: "Postgres" }] },
+      { header: "Naming", question: "What should it be called?", input: "text", options: [] },
+    ],
+  });
+  assert.equal(controller.askStepOf(ask), 0, "a card nobody stepped is on its first question");
+  const updates = host.updates;
+  controller.setAskStep("q1", 1);
+  assert.equal(controller.askStepOf(ask), 1, "stepping moves the card to the question it names");
+  assert.ok(host.updates > updates, "and the page draws it there");
+  controller.setAskStep("q1", 9);
+  assert.equal(controller.askStepOf(ask), 1, "a step past the last question is held on it");
+  controller.setAskStep("q1", -3);
+  assert.equal(controller.askStepOf(ask), 0, "and one before the first on it");
+  // A board that drops a question never leaves the card past its last one.
+  controller.setAskStep("q1", 1);
+  assert.equal(controller.askStepOf(durableAsk("q1", { questions: [ask.questions![1]!] })), 0,
+    "a card that now asks one question opens on it");
+  assert.equal(controller.askStepOf(durableAsk("any")), 0, "a card nobody stepped at all is on its one question");
+});
+
+test("a delivered answer takes the card's step with its drafts, and one it could not deliver keeps both", async () => {
+  const { controller, askAnswers } = setup();
+  const ask = durableAsk("q1", {
+    questionId: "q1",
+    questions: [
+      { header: "Storage", question: "Which store?", input: "options", options: [{ id: "0", label: "Postgres" }] },
+      { header: "Naming", question: "What should it be called?", input: "text", options: [] },
+    ],
+  });
+  controller.selectAskOption("q1", 0, "0");
+  controller.setAskText("q1", 1, "aurora");
+  controller.setAskStep("q1", 1);
+  controller.answerDurableAsk(ask);
+  askAnswers[0]!.resolve(answered({ ...ask, state: "answered", deliveryError: "That session is still starting." }));
+  await settle();
+  assert.equal(controller.askStepOf(ask), 1, "a card whose answer was not delivered stays on the question the operator left it on");
+  assert.deepEqual(controller.askDraftsByAsk.get("q1")?.map((draft) => draft.text), ["", "aurora"], "and keeps what they put on it");
+
+  controller.answerDurableAsk(ask);
+  askAnswers[1]!.resolve(delivered(ask));
+  await settle();
+  assert.equal(controller.askStepByAsk.has("q1"), false, "a delivered answer takes the step with the drafts");
+  assert.equal(controller.askStepOf(ask), 0, "so a card of the same id opens on its first question again");
 });
 
 test("a question that takes one answer takes it one way, as the chat's own card does", async () => {
@@ -694,10 +746,12 @@ test("pressing Send with a question still blank names it and posts nothing", asy
     ],
   });
   controller.selectAskOption("q1", 0, "0");
+  // The card is on the last question, which Next reached without an answer: Send names the one still blank anyway.
+  controller.setAskStep("q1", 1);
   const updates = host.updates;
   controller.answerDurableAsk(ask);
   assert.equal(askAnswers.length, 0, "a half answer posts nothing at all");
-  assert.equal(controller.askErrorByAsk.get("q1"), "Answer \u201cNaming\u201d, or cancel.", "the card names the question that holds it back");
+  assert.equal(controller.askErrorByAsk.get("q1"), "Answer \u201cNaming\u201d, or cancel.", "the card names the first question that holds it back");
   assert.ok(host.updates > updates, "the card redraws with the reason");
 
   controller.setAskText("q1", 1, "aurora");

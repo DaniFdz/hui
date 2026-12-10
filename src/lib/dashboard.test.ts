@@ -11,7 +11,7 @@ import type { AskQuestion, CoordinationSessionRow, CoordinationSnapshot, Durable
 import type { SessionGroup, SessionView } from "../api/schema/sessions.ts";
 import {
   EMPTY_FILTERS, LOCAL_WORKER, askAnswerEntries, askCardQuestions, askDrafts, askMatchesFilters, askNeedsOperator,
-  askQuestionAnswered, coordinationRowBySession, filterOptions, laneOf, matchesFilters, pendingRevisions, storedAskDrafts,
+  askQuestionAnswered, askStep, coordinationRowBySession, filterOptions, laneOf, matchesFilters, pendingRevisions, storedAskDrafts,
   summarizeSessions, unansweredAskQuestion,
   type DashboardRow, type SessionFilters, type SessionLaneKey, type SessionSummary,
 } from "./dashboard.ts";
@@ -365,6 +365,19 @@ test("a card's drafts are index-aligned with its questions, and a question nobod
     [{ selected: ["1"], text: "now" }, { selected: [], text: "" }], "a question the operator has not reached is padded, never dropped");
   assert.deepEqual(askDrafts(two, new Map([["q", [{ selected: ["1"], text: "" }, { selected: [], text: "aurora" }, { selected: [], text: "extra" }]]])),
     [{ selected: ["1"], text: "" }, { selected: [], text: "aurora" }], "a draft past the last question is not drawn");
+});
+
+test("a card is on the question the operator stepped it to, held inside the questions it draws", () => {
+  const two = ask("q", { questions: questionnaire });
+  assert.equal(askStep(two, new Map()), 0, "a card nobody stepped is on its first question");
+  assert.equal(askStep(two, new Map([["q", 1]])), 1, "and one stepped reads its own step");
+  assert.equal(askStep(two, new Map([["q", 7]])), 1, "a step past the last question is held on it");
+  assert.equal(askStep(two, new Map([["q", -2]])), 0, "and one before the first on it");
+  assert.equal(askStep(two, new Map([["q", Number.NaN]])), 0, "a step that is no number opens on the first question");
+  // A board that drops a question never leaves the card past its last one, and a card with one question is always on it.
+  assert.equal(askStep(ask("q", { questions: [questionnaire[1]!] }), new Map([["q", 1]])), 0, "a card that now asks one question opens on it");
+  assert.equal(askStep(ask("plain"), new Map([["plain", 3]])), 0, "and so does an ask that is not a questionnaire");
+  assert.equal(askStep(ask("other"), new Map([["q", 1]])), 0, "another card's step is not this card's");
 });
 
 test("a question holds an answer once its own input has one", () => {
