@@ -5,7 +5,8 @@ import { test } from "vitest";
 import { INTERRUPTED_RUN_PROMPT, interruptedRunPrompt } from "../sessions/interrupted-run.ts";
 import {
   COMPOSER_DRAFT_TTL_MS, MAX_SESSION_CONTINUATIONS, MAX_STALL_CONTINUATIONS, NO_PROGRESS_ESCALATE_STREAK,
-  OPERATOR_COOLDOWN_MS, classifyStop, isHardBlockedQuestion, progressAfterContinuation, type StopFacts,
+  OPERATOR_COOLDOWN_MS, classifyStop, isHardBlockedQuestion, isOperatorOnlyQuestion, progressAfterContinuation,
+  type StopFacts,
 } from "./supervisor-guards.ts";
 
 const NOW = Date.parse("2026-05-01T12:00:00.000Z");
@@ -84,6 +85,27 @@ test("an open technical question is the reason the session stopped, and a hard-b
   assert.deepEqual(classifyStop(facts({ question: { id: "q2", method: "secret", title: "API key" }, status: "waiting" }), NOW), { kind: "triage-stop" });
   // A question is never answered while the operator is still typing: the cooldown settles first.
   assert.deepEqual(classifyStop(facts({ question, status: "waiting", lastOperatorAt: NOW - 1_000 }), NOW), { kind: "skip", skip: "operator-cooldown" });
+});
+
+test("a questionnaire of more than one question is the operator's card, and one question is HUI's to answer", () => {
+  const two = {
+    id: "q1", method: "questionnaire", title: "Scope",
+    questions: [
+      { header: "Scope", question: "How far should this go?", options: ["The store only", "The board too"] },
+      { header: "Naming", question: "What should the flag be called?", options: ["--dry-run", "--plan-only"] },
+    ],
+  };
+  const one = { id: "q2", method: "questionnaire", title: "Naming", questions: [{ header: "Naming", question: "camelCase or snake_case?", options: ["camelCase"] }] };
+  assert.equal(isOperatorOnlyQuestion(two), true);
+  assert.equal(isOperatorOnlyQuestion(one), false);
+  // HUI composes one answer entry for a questionnaire and the session wants one per question, so it never answers this
+  // one: the session waits exactly where a hard-blocked question leaves it, with the card on the dashboard.
+  assert.deepEqual(classifyStop(facts({ question: two, status: "waiting" }), NOW), { kind: "skip", skip: "hard-question" });
+  assert.deepEqual(classifyStop(facts({ question: one, status: "waiting" }), NOW), { kind: "triage-question", question: one });
+  // A plain technical question keeps the rule it had: HUI answers it itself.
+  assert.deepEqual(classifyStop(facts({ question: { id: "q3", method: "question", title: "Which runner?", options: ["vitest"] }, status: "waiting" }), NOW), {
+    kind: "triage-question", question: { id: "q3", method: "question", title: "Which runner?", options: ["vitest"] },
+  });
 });
 
 test("a session that ran out of room escalates instead of trying again", () => {

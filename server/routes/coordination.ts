@@ -87,6 +87,22 @@ function questionBody(ask: DurableAsk, question: PendingQuestion, request: AskAn
   return { value: option?.label ?? text(request.optionId) ?? custom ?? "" };
 }
 
+/** The questionnaire answers a card sends: one entry per question, its `selected` labels and its `custom` words. A
+ * malformed entry is refused here, where the message can name it, rather than committed and refused by the session. */
+function parseAnswersField(raw: unknown): AskAnswer[] | string {
+  if (!Array.isArray(raw)) return "answers must be an array, with one entry per question the card draws.";
+  for (const [index, entry] of raw.entries()) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return `answers[${index}] must be an object.`;
+    const selected = (entry as Record<string, unknown>)["selected"];
+    if (selected !== undefined && (!Array.isArray(selected) || selected.some((label) => typeof label !== "string"))) {
+      return `answers[${index}].selected must be a list of the labels it chose.`;
+    }
+    const custom = (entry as Record<string, unknown>)["custom"];
+    if (custom !== undefined && typeof custom !== "string") return `answers[${index}].custom must be text.`;
+  }
+  return raw as AskAnswer[];
+}
+
 function parseAnswer(body: unknown): AskAnswerRequest | string {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return "An answer is required.";
   const raw = body as Record<string, unknown>;
@@ -95,11 +111,12 @@ function parseAnswer(body: unknown): AskAnswerRequest | string {
   if (raw["optionId"] === undefined && raw["text"] === undefined && raw["answers"] === undefined && raw["confirmed"] === undefined) {
     return "A chosen option, typed text, questionnaire answers or a confirmation is required.";
   }
-  const answers = Array.isArray(raw["answers"]) ? raw["answers"] as AskAnswer[] : undefined;
+  const answers = raw["answers"] === undefined ? undefined : parseAnswersField(raw["answers"]);
+  if (typeof answers === "string") return answers;
   return {
     ...(text(raw["optionId"]) ? { optionId: text(raw["optionId"]) } : {}),
     ...(typeof raw["text"] === "string" ? { text: raw["text"] } : {}),
-    ...(answers ? { answers } : {}),
+    ...(answers === undefined ? {} : { answers }),
     ...(typeof raw["confirmed"] === "boolean" ? { confirmed: raw["confirmed"] } : {}),
     ...(text(raw["expectedPlanDigest"]) ? { expectedPlanDigest: text(raw["expectedPlanDigest"]) } : {}),
     requestId,

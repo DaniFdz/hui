@@ -7,7 +7,7 @@
  * the state rules without a gateway, a registry or a session process.
  */
 import type {
-  CoordinationCounts, CoordinationSessionRow, CoordinationSessionState, CoordinationSnapshot,
+  AskQuestion, CoordinationCounts, CoordinationSessionRow, CoordinationSessionState, CoordinationSnapshot,
   DurableAsk, GroupCoordinationSummary,
 } from "../api/coordination.ts";
 import type { SessionStage } from "../api/sessions.ts";
@@ -45,6 +45,10 @@ export type PendingQuestion = {
   questions?: readonly {
     header: string; question: string; input?: string; multiSelect?: boolean;
     options: readonly { label: string; description?: string }[];
+    /** A slider's range, its step and what its value counts in (`questionnaires.ts`'s own bounds). */
+    min?: number; max?: number; step?: number; unit?: string;
+    /** A text question's prompt for the field. */
+    placeholder?: string;
   }[];
 };
 
@@ -74,6 +78,16 @@ function questionOptions(options: readonly { label: string; description?: string
   return [...drawn].sort((left, right) => Number(right.recommended === true) - Number(left.recommended === true));
 }
 
+/** What a slider's own card needs to label and check the number it takes; a question with no bounds carries none. */
+function sliderBounds(question: { min?: number; max?: number; step?: number; unit?: string }): Partial<AskQuestion> {
+  return {
+    ...(question.min === undefined ? {} : { min: question.min }),
+    ...(question.max === undefined ? {} : { max: question.max }),
+    ...(question.step === undefined ? {} : { step: question.step }),
+    ...(question.unit === undefined ? {} : { unit: question.unit }),
+  };
+}
+
 /** The options a pending question offers, a recommended one first so the suggested answer is where the eye lands. */
 function askOptions(question: PendingQuestion): DurableAsk["options"] {
   if (question.method === "questionnaire" && question.questions?.length) return questionOptions(question.questions[0]!.options);
@@ -81,16 +95,24 @@ function askOptions(question: PendingQuestion): DurableAsk["options"] {
   return [...options].sort((left, right) => Number(right.recommended === true) - Number(left.recommended === true));
 }
 
-/** Every question a questionnaire card draws, each with its own options; `undefined` for any other ask kind. */
+/** Every question a questionnaire card draws, each with its own options and the bounds its own field needs;
+ * `undefined` for any other ask kind. */
 function askQuestions(question: PendingQuestion): DurableAsk["questions"] {
   if (question.method !== "questionnaire" || !question.questions?.length) return undefined;
-  return question.questions.map((each) => ({
-    header: each.header,
-    question: each.question,
-    input: (each.input ?? "options") as "options" | "slider" | "text",
-    ...(each.multiSelect === true ? { multiSelect: true } : {}),
-    options: questionOptions(each.options),
-  }));
+  return question.questions.map((each) => {
+    const input = (each.input ?? "options") as "options" | "slider" | "text";
+    return {
+      header: each.header,
+      question: each.question,
+      input,
+      ...(each.multiSelect === true ? { multiSelect: true } : {}),
+      options: questionOptions(each.options),
+      // A slider's own range, step and unit: without them the card draws a bare number box and cannot check what it is
+      // given, so it would commit an answer the session's `parseAnswers` then refuses.
+      ...(input === "slider" ? sliderBounds(each) : {}),
+      ...(input === "text" && each.placeholder !== undefined ? { placeholder: each.placeholder } : {}),
+    };
+  });
 }
 
 /** The question itself: a questionnaire asks its first question, a secret asks for the value it names. */

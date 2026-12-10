@@ -182,6 +182,26 @@ test("a card draws every question of a questionnaire, each with its own options,
   assert.deepEqual(multi.questions?.[1]?.options, []);
 });
 
+test("a slider's bounds and a text box's prompt reach the card, so it can check the number it is given", () => {
+  const ask = liveAsk(session("s1"), {
+    id: "q1", method: "questionnaire", title: "Budget",
+    questions: [
+      { header: "Budget", question: "How much may it spend?", input: "slider", multiSelect: false, options: [], min: 0, max: 100, step: 5, unit: "\u20ac" },
+      { header: "Name", question: "What should it be called?", input: "text", multiSelect: false, options: [], placeholder: "A short name" },
+    ],
+  }, NOW);
+  assert.deepEqual(ask.questions, [
+    { header: "Budget", question: "How much may it spend?", input: "slider", options: [], min: 0, max: 100, step: 5, unit: "\u20ac" },
+    { header: "Name", question: "What should it be called?", input: "text", options: [], placeholder: "A short name" },
+  ], "a slider carries the range, the step and the unit its own card labels the answer with");
+  // A question with no bounds of its own carries none: an options question checks its labels, not a range.
+  const plains = liveAsk(session("s1"), {
+    id: "q2", method: "questionnaire", title: "Pick",
+    questions: [{ header: "Pick", question: "Pick one", input: "options", options: [{ label: "Slow" }, { label: "Fast" }] }],
+  }, NOW);
+  assert.deepEqual(Object.keys(plains.questions![0]!).sort(), ["header", "input", "options", "question"]);
+});
+
 test("a runtime's own options are drawn in order, and a confirm takes no typed answer", () => {
   const facts = session("s1");
   assert.deepEqual(liveAsk(facts, { id: "q1", method: "select", title: "Which", options: ["Alpha", "Beta"] }, NOW).options, [

@@ -14,7 +14,7 @@ export type AskListResponse = { "revision": number; "asks": Array<DurableAsk>; "
 
 export type AskOption = { "id": string; "label": string; "description"?: string; "consequence"?: string; "recommended"?: boolean; };
 
-export type AskQuestion = { "header": string; "question": string; "input": ("options") | ("slider") | ("text"); "multiSelect"?: boolean; "options": Array<AskOption>; };
+export type AskQuestion = { "header": string; "question": string; "input": ("options") | ("slider") | ("text"); "multiSelect"?: boolean; "options": Array<AskOption>; "min"?: number; "max"?: number; "step"?: number; "unit"?: string; "placeholder"?: string; };
 
 export type AskState = ("open") | ("answered") | ("delivered") | ("dismissed") | ("expired");
 

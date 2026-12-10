@@ -35,13 +35,24 @@ export const AskAnswer = Type.Object({
 }, { $id: "AskAnswer", additionalProperties: true });
 export type AskAnswer = Static<typeof AskAnswer>;
 
-/** One question a card draws: its own options and its own words box. */
+/** One question a card draws: its own options and its own words box, with what a slider or a text box needs to check
+ * and label the answer it takes. */
 export const AskQuestion = Type.Object({
   header: Type.String(),
   question: Type.String(),
   input: Type.Union([Type.Literal("options"), Type.Literal("slider"), Type.Literal("text")]),
   multiSelect: Type.Optional(Type.Boolean()),
   options: Type.Array(AskOption),
+  /** The lowest value a slider takes: a card that draws one checks its answer against it. */
+  min: Type.Optional(Type.Number()),
+  /** The highest value a slider takes. */
+  max: Type.Optional(Type.Number()),
+  /** How far one move of a slider goes. */
+  step: Type.Optional(Type.Number()),
+  /** What a slider's value counts in, as its card labels it (€, hours). */
+  unit: Type.Optional(Type.String()),
+  /** What a text box's field holds itself out for. */
+  placeholder: Type.Optional(Type.String()),
 }, { $id: "AskQuestion" });
 export type AskQuestion = Static<typeof AskQuestion>;
 
