@@ -103,6 +103,10 @@
 .dashboard-ask__context-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .dashboard-ask__title { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 600; }
 .dashboard-ask__question { margin: 0; color: var(--text-strong); font-size: var(--text-base); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+/* A questionnaire's card answers each question it draws: one block per question, so a choice never reads as the answer
+ * to the next question. */
+.dashboard-ask__question-block { display: grid; gap: var(--space-2); min-width: 0; }
+.dashboard-ask__question-header { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; overflow-wrap: anywhere; }
 .dashboard-ask__answered, .dashboard-ask__note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); }
 .dashboard-ask__error { margin: 0; color: var(--danger); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
 .dashboard-ask__context { display: grid; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }

@@ -465,6 +465,8 @@ function board(revision: number, asks: DurableAsk[] = [], needsYou = asks.length
 }
 
 const answered = (ask: DurableAsk): AskAnswerResponse => ({ ask });
+/** The gateway took the answer and handed it to the session: the card is done with it. */
+const delivered = (ask: DurableAsk): AskAnswerResponse => ({ ask: { ...ask, state: "delivered" } });
 
 test("the board is read on the same poll, and only a moved revision redraws", async () => {
   const { controller, host, boardReads } = setup();
@@ -545,18 +547,19 @@ test("the first ask that wants the operator opens by itself, once, and stays fol
 test("answering an ask sends the option, the words and the plan's digest, and reads the board again", async () => {
   const { controller, askAnswers, boardReads } = setup();
   const ask = durableAsk("a1", { kind: "plan", planDigest: "digest-1" });
-  controller.selectAskOption("a1", "right");
-  assert.equal(controller.selectedOptionByAsk.get("a1"), "right");
-  controller.selectAskOption("a1", "right");
-  assert.equal(controller.selectedOptionByAsk.has("a1"), false, "picking the same option again unpicks it");
-  controller.selectAskOption("a1", "right");
-  controller.setAskText("a1", "  and keep the old branch  ");
+  controller.selectAskOption("a1", 0, "right");
+  assert.deepEqual(controller.askDraftsByAsk.get("a1"), [{ selected: ["right"], text: "" }]);
+  controller.selectAskOption("a1", 0, "right");
+  assert.deepEqual(controller.askDraftsByAsk.get("a1"), [{ selected: ["right"], text: "" }],
+    "a radio has no unchecked state: picking the same option again keeps it picked");
+  controller.setAskText("a1", 0, "  and keep the old branch  ");
   controller.answerDurableAsk(ask);
   assert.deepEqual([...controller.busyAskIds], ["a1"]);
   assert.equal(askAnswers.length, 1);
   assert.equal(askAnswers[0]!.id, "a1");
   assert.equal(askAnswers[0]!.body.optionId, "right");
   assert.equal(askAnswers[0]!.body.text, "and keep the old branch");
+  assert.equal(askAnswers[0]!.body.answers, undefined, "a card that is not a questionnaire sends no per-question answer");
   assert.equal(askAnswers[0]!.body.expectedPlanDigest, "digest-1", "the plan's digest goes with the answer, so a stale one is refused");
   assert.match(askAnswers[0]!.body.requestId, /^[\w-]+$/u, "an answer carries a request id, so a resend is the same decision");
   const first = askAnswers[0]!.body.requestId;
@@ -567,20 +570,120 @@ test("answering an ask sends the option, the words and the plan's digest, and re
   assert.deepEqual([...controller.busyAskIds], [], "a failure frees the card at once");
   controller.answerDurableAsk(ask);
   assert.equal(askAnswers[1]!.body.requestId, first, "the same answer retries with the id it already sent");
-  askAnswers[1]!.resolve(answered(ask));
+  askAnswers[1]!.resolve(delivered(ask));
   await settle();
   assert.deepEqual([...controller.busyAskIds], []);
-  assert.equal(controller.selectedOptionByAsk.has("a1"), false, "the card's draft goes with the decision");
-  assert.equal(controller.customTextByAsk.has("a1"), false);
+  assert.equal(controller.askDraftsByAsk.has("a1"), false, "a delivered answer takes the card's draft with it");
   assert.equal(boardReads.length, 1, "the board is read again at once, not on the next poll");
 
   boardReads[0]!.resolve(board(2));
   await settle();
   assert.deepEqual(controller.asks, [], "the answered card leaves the lane");
-  controller.setAskText("a1", "again");
-  controller.selectAskOption("a1", "left");
+  controller.setAskText("a1", 0, "again");
+  controller.selectAskOption("a1", 0, "left");
   controller.answerDurableAsk(durableAsk("a1"));
   assert.notEqual(askAnswers[2]!.body.requestId, first, "a different answer is a different request");
+});
+
+test("a card answered but not delivered keeps its drafts and the request id it sent, so the operator retries it", async () => {
+  const { controller, askAnswers, boardReads } = setup();
+  const ask = durableAsk("a1");
+  controller.selectAskOption("a1", 0, "right");
+  controller.answerDurableAsk(ask);
+  const first = askAnswers[0]!.body.requestId;
+  askAnswers[0]!.resolve(answered({ ...ask, state: "answered", answerOptionId: "right", deliveryError: "That session is still starting." }));
+  await settle();
+  assert.deepEqual(controller.askDraftsByAsk.get("a1"), [{ selected: ["right"], text: "" }],
+    "a commit whose delivery failed stays the operator's, so the card keeps what they chose");
+  assert.deepEqual([...controller.busyAskIds], [], "and the card can send again");
+
+  controller.answerDurableAsk(ask);
+  assert.equal(askAnswers.length, 2, "the retry posts the answer it already committed");
+  assert.equal(askAnswers[1]!.body.requestId, first, "a retry must resend the same request id, or it is a second decision");
+  askAnswers[1]!.resolve(delivered(ask));
+  await settle();
+  assert.equal(controller.askDraftsByAsk.has("a1"), false, "a delivered answer finally takes the draft with it");
+  boardReads[0]!.resolve(board(3, [{ ...ask, state: "delivered" }]));
+  await settle();
+  assert.equal(controller.askDraftsByAsk.has("a1"), false, "nor does a board read draw it back once it landed");
+});
+
+test("a questionnaire's card carries one answer per question it draws, each under its own question", async () => {
+  const { controller, askAnswers } = setup();
+  const ask = durableAsk("q1", {
+    questionId: "q1",
+    questions: [
+      { header: "Storage", question: "Which store?", input: "options", options: [{ id: "0", label: "Postgres" }, { id: "1", label: "SQLite" }] },
+      { header: "Naming", question: "What should it be called?", input: "text", options: [] },
+    ],
+  });
+  controller.selectAskOption("q1", 0, "1");
+  controller.setAskText("q1", 1, "  aurora  ");
+  controller.answerDurableAsk(ask);
+  assert.deepEqual(askAnswers[0]!.body.answers, [{ selected: ["SQLite"] }, { selected: [], custom: "aurora" }],
+    "one entry per question, in the card's order, each with the label it offered");
+  assert.equal(askAnswers[0]!.body.optionId, undefined, "a questionnaire answers its questions, not the card's first option");
+  assert.equal(askAnswers[0]!.body.text, undefined);
+
+  const select = durableAsk("s1", { questionId: "s1", freeText: false, options: [{ id: "First option", label: "First option" }] });
+  controller.selectAskOption("s1", 0, "First option");
+  controller.answerDurableAsk(select);
+  assert.equal(askAnswers[1]!.body.answers, undefined, "an ask outside a questionnaire keeps the option it always sent");
+  assert.equal(askAnswers[1]!.body.optionId, "First option");
+});
+
+test("pressing Send with a question still blank names it and posts nothing", async () => {
+  const { controller, host, askAnswers } = setup();
+  const ask = durableAsk("q1", {
+    questions: [
+      { header: "Storage", question: "Which store?", input: "options", options: [{ id: "0", label: "Postgres" }] },
+      { header: "Naming", question: "What should it be called?", input: "text", options: [] },
+    ],
+  });
+  controller.selectAskOption("q1", 0, "0");
+  const updates = host.updates;
+  controller.answerDurableAsk(ask);
+  assert.equal(askAnswers.length, 0, "a half answer posts nothing at all");
+  assert.equal(controller.askErrorByAsk.get("q1"), "Answer \u201cNaming\u201d, or cancel.", "the card names the question that holds it back");
+  assert.ok(host.updates > updates, "the card redraws with the reason");
+
+  controller.setAskText("q1", 1, "aurora");
+  assert.equal(controller.askErrorByAsk.has("q1"), false, "answering the question clears the card's complaint");
+  controller.answerDurableAsk(ask);
+  assert.equal(askAnswers.length, 1, "with every question answered it sends");
+
+  // A card with one question and nothing on it says the question, not a blank header.
+  const plain = durableAsk("p1", { question: "Which way?", freeText: true, options: [] });
+  controller.answerDurableAsk(plain);
+  assert.equal(controller.askErrorByAsk.get("p1"), "Answer \u201cWhich way?\u201d, or cancel.");
+  assert.equal(askAnswers.length, 1);
+});
+
+test("a board read draws a recorded answer back as picked, and never overwrites what the operator has", async () => {
+  const { controller, boardReads, askAnswers } = setup();
+  const answeredBefore = durableAsk("a1", {
+    state: "answered", answerAnswers: [{ selected: ["Right"] }, { selected: [], custom: "now" }],
+    questions: [
+      { header: "Direction", question: "Which way?", input: "options", options: [{ id: "0", label: "Left" }, { id: "1", label: "Right" }] },
+      { header: "When", question: "When?", input: "text", options: [] },
+    ],
+  });
+  const typed = durableAsk("a2", { freeText: true, options: [] });
+  controller.refresh();
+  boardReads[0]!.resolve(board(1, [answeredBefore, typed]));
+  await settle();
+  assert.deepEqual(controller.askDraftsByAsk.get("a1"), [{ selected: ["1"], text: "" }, { selected: [], text: "now" }],
+    "the committed answer is matched back to the option ids the card draws");
+  assert.equal(controller.askDraftsByAsk.has("a2"), false, "a card with no answer on it starts empty");
+
+  controller.setAskText("a2", 0, "my own words");
+  controller.refresh();
+  boardReads[1]!.resolve(board(2, [answeredBefore, { ...typed, state: "answered", answerText: "the recorded words" }]));
+  await settle();
+  assert.deepEqual(controller.askDraftsByAsk.get("a2"), [{ selected: [], text: "my own words" }],
+    "a draft the operator typed is never overwritten by what the board records");
+  controller.answerDurableAsk(typed);
+  assert.equal(askAnswers[0]!.body.text, "my own words", "and it is what the card sends");
 });
 
 test("a card with nothing to send asks the gateway nothing, and one already sending asks once", async () => {
@@ -588,11 +691,12 @@ test("a card with nothing to send asks the gateway nothing, and one already send
   const ask = durableAsk("a1");
   controller.answerDurableAsk(ask);
   assert.equal(askAnswers.length, 0, "no option and no words is no answer");
-  controller.setAskText("a1", "   ");
+  controller.setAskText("a1", 0, "   ");
   controller.answerDurableAsk(ask);
   assert.equal(askAnswers.length, 0, "whitespace is no words");
-  controller.selectAskOption("a1", "left");
+  controller.selectAskOption("a1", 0, "left");
   controller.answerDurableAsk(ask);
+  assert.equal(controller.askErrorByAsk.has("a1"), false, "a card that sends has nothing left to complain about");
   controller.answerDurableAsk(ask);
   assert.equal(askAnswers.length, 1, "a second click while the answer is in flight asks nothing");
 });
@@ -625,17 +729,21 @@ test("a question that asks yes or no answers with the confirmation, and dismissi
   assert.deepEqual([...controller.busyAskIds], [], "a refused dismissal frees the card");
 });
 
-test("a live question is answered with the label it offered under the question it came from", async () => {
+test("the operator's answer goes under the question it came from, per question", async () => {
   const { controller, askAnswers } = setup();
-  const ask = durableAsk("q1", { questionId: "q1", options: [{ id: "Postgres", label: "Postgres" }] });
-  controller.selectAskOption("q1", "Postgres");
+  const ask = durableAsk("q1", {
+    questionId: "q1",
+    questions: [{ header: "Scope", question: "Which scope?", input: "options", options: [{ id: "0", label: "Postgres" }] }],
+  });
+  controller.selectAskOption("q1", 0, "0");
   controller.answerDurableAsk(ask);
   assert.deepEqual(askAnswers[0]!.body.answers, [{ selected: ["Postgres"] }],
-    "a questionnaire wants one answer per question beside the option, and the gateway ignores it for a select");
+    "a questionnaire wants one answer per question, and the card sends the label the question offered");
   const written = durableAsk("plan-1", { kind: "plan", options: [{ id: "go", label: "Go" }], freeText: false });
-  controller.selectAskOption("plan-1", "go");
+  controller.selectAskOption("plan-1", 0, "go");
   controller.answerDurableAsk(written);
   assert.equal(askAnswers[1]!.body.answers, undefined, "a card the board raised itself is answered with its option alone");
+  assert.equal(askAnswers[1]!.body.optionId, "go");
 });
 
 test("the sidebar counts the decisions waiting on the operator, and never fewer than the sessions asking", async () => {

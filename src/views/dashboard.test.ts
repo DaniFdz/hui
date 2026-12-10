@@ -180,7 +180,7 @@ function view(overrides: Partial<DashboardProps> = {}) {
     groups: [], sessionsLoading: false, sessionsError: "", board: undefined, boardError: "", tab: "work", focusedAskId: null,
     filters: EMPTY_FILTERS, busy: new Set(), busyAskIds: new Set(), actionError: "",
     metrics: undefined, metricsError: "", workers: [], workersError: "", chart: chart(), expandedLists: new Set(),
-    expandedAskIds: new Set(), selectedOptionByAsk: new Map(), customTextByAsk: new Map(), now: NOW,
+    expandedAskIds: new Set(), askDraftsByAsk: new Map(), askErrorByAsk: new Map(), now: NOW,
     onTab: () => {}, onRetry: () => {}, onToggleList: () => {}, onToggleAskContext: () => {}, onSelectAskOption: () => {},
     onAskText: () => {}, onAnswerAsk: () => {}, onDismissAsk: () => {}, onFilters: () => {}, onClearFilters: () => {},
     onDismissActionError: () => {}, onAnswer: () => {}, onResume: () => {}, onOpenSession: () => {},
@@ -340,7 +340,7 @@ test("the options are radio cards, the recommended one marked, and Send Answer w
   const markup = page({ board: board([], [asked]) });
   const drawn = card(markup, "a1");
   assert.match(drawn, /<legend class="dashboard-ask__legend">Your answer</u);
-  assert.match(drawn, /<input type="radio" name=ask-a1-option value=flag/u);
+  assert.match(drawn, /<input type=radio name=ask-a1-option value=flag/u);
   assert.match(drawn, /dashboard-option__label">Behind a flag<\/span><span class="dashboard-option__badge">Recommended<\/span>/u, "the recommended choice says so");
   assert.match(drawn, /dashboard-option__description">One group first\./u);
   assert.match(drawn, /dashboard-option__consequence">Ships today\./u, "what the choice costs reads muted under it");
@@ -348,18 +348,18 @@ test("the options are radio cards, the recommended one marked, and Send Answer w
   assert.doesNotMatch(card(markup, "a1").slice(drawn.indexOf("Hold until Monday")), /dashboard-option__badge/u, "only the recommended one is marked");
   assert.match(drawn, /dashboard-ask__send" type="button" \?disabled=true/u, "nothing to send yet");
 
-  assert.match(card(page({ board: board([], [asked]), selectedOptionByAsk: new Map([["a1", "hold"]]) }), "a1"), /\?disabled=false/u);
-  assert.match(card(page({ board: board([], [asked]), selectedOptionByAsk: new Map([["a1", "hold"]]) }), "a1"), /dashboard-option--selected">\s*<input type="radio" name=ask-a1-option value=hold/u);
-  assert.match(card(page({ board: board([], [asked]), customTextByAsk: new Map([["a1", "  "]]) }), "a1"), /dashboard-ask__send" type="button" \?disabled=true/u,
+  assert.match(card(page({ board: board([], [asked]), askDraftsByAsk: new Map([["a1", [{ selected: ["hold"], text: "" }]]]) }), "a1"), /\?disabled=false/u);
+  assert.match(card(page({ board: board([], [asked]), askDraftsByAsk: new Map([["a1", [{ selected: ["hold"], text: "" }]]]) }), "a1"), /dashboard-option--selected">\s*<input type=radio name=ask-a1-option value=hold/u);
+  assert.match(card(page({ board: board([], [asked]), askDraftsByAsk: new Map([["a1", [{ selected: [], text: "  " }]]]) }), "a1"), /dashboard-ask__send" type="button" \?disabled=true/u,
     "whitespace is not an answer");
-  assert.match(card(page({ board: board([], [asked]), customTextByAsk: new Map([["a1", "make it async"]]) }), "a1"), /\?disabled=false/u);
+  assert.match(card(page({ board: board([], [asked]), askDraftsByAsk: new Map([["a1", [{ selected: [], text: "make it async" }]]]) }), "a1"), /\?disabled=false/u);
 });
 
 test("the operator's own words have their own box, and a question that takes none has none", () => {
   const asked = ask("a1", { freeText: true });
-  const drawn = card(page({ board: board([], [asked]), customTextByAsk: new Map([["a1", "Ship it behind a flag"]]) }), "a1");
+  const drawn = card(page({ board: board([], [asked]), askDraftsByAsk: new Map([["a1", [{ selected: [], text: "Ship it behind a flag" }]]]) }), "a1");
   assert.match(drawn, /dashboard-ask__text-label">Or answer in your own words</u);
-  assert.match(drawn, /<input type="text" autocomplete="off"/u);
+  assert.match(drawn, /<input type=text autocomplete="off"/u);
   assert.doesNotMatch(card(page({ board: board([], [ask("a2", { freeText: false, options: [{ id: "yes", label: "Yes" }] })]) }), "a2"), /dashboard-ask__text/u,
     "a card that offers options and no words draws no box");
 });
@@ -369,6 +369,7 @@ test("a question that asks yes or no answers with its two buttons, and sends no 
   const answers: Array<{ ask: string; confirmed: boolean | undefined }> = [];
   const render = view({ board: board([], [asked]), onAnswerAsk: (entry: DurableAsk, confirmed?: boolean) => answers.push({ ask: entry.id, confirmed }) });
   const drawn = card(text(render), "q1");
+  assert.match(drawn, /dashboard-ask__question">Which scope should the retry cover\?</u, "the question itself still reads on the card");
   assert.match(drawn, /dashboard-ask__legend">Your answer</u);
   assert.match(drawn, /\?disabled=false\s+@click=>Yes</u);
   assert.match(drawn, /\?disabled=false\s+@click=>No</u);
@@ -396,14 +397,14 @@ test("the page marks the card a link named, and reports the two actions a card t
   assert.match(card(markup, "a2"), /aria-expanded=true/u, "the linked card's context is open");
 
   const toggled: string[] = [];
-  const selected: Array<[string, string]> = [];
-  const typed: Array<[string, string]> = [];
+  const selected: Array<[string, number, string]> = [];
+  const typed: Array<[string, number, string]> = [];
   const render = view({
     board: board([], [asked]),
-    selectedOptionByAsk: new Map([["a2", "left"]]),
+    askDraftsByAsk: new Map([["a2", [{ selected: ["left"], text: "" }]]]),
     onToggleAskContext: (id) => toggled.push(id),
-    onSelectAskOption: (id, option) => selected.push([id, option]),
-    onAskText: (id, value) => typed.push([id, value]),
+    onSelectAskOption: (id, index, option) => selected.push([id, index, option]),
+    onAskText: (id, index, value) => typed.push([id, index, value]),
   });
   actionAt(render, "@click=", "Context")(click);
   assert.deepEqual(toggled, ["a2"]);
@@ -412,8 +413,8 @@ test("the page marks the card a link named, and reports the two actions a card t
   void option(click);
   const field = actions(render, "@input=").at(-1)!.handler;
   void field({ target: { value: "ship it" } } as unknown);
-  assert.deepEqual(selected, [["a2", "left"]]);
-  assert.deepEqual(typed, [["a2", "ship it"]]);
+  assert.deepEqual(selected, [["a2", 0, "left"]], "an option names the question it belongs to");
+  assert.deepEqual(typed, [["a2", 0, "ship it"]], "and so does a question's own words");
 });
 
 test("an answer already recorded but not delivered says so on its card", () => {
@@ -424,12 +425,88 @@ test("an answer already recorded but not delivered says so on its card", () => {
   assert.match(drawn, /dashboard-ask__answered">Answered “Behind a flag” and not delivered yet\./u);
 });
 
+test("an ask without questions draws exactly what it draws today: one question, its choices and its words box", () => {
+  const asked = ask("a1", {
+    question: "Ship the retry loop behind a flag?",
+    options: [{ id: "flag", label: "Behind a flag" }, { id: "hold", label: "Hold until Monday" }],
+  });
+  const drawn = card(page({ board: board([], [asked]) }), "a1");
+  // The order the card has always drawn: the question line, the fieldset of radio cards, then the words box.
+  const order = ["dashboard-ask__question\">Ship the retry loop behind a flag?", "dashboard-ask__legend\">Your answer<", "name=ask-a1-option value=flag", "dashboard-ask__text-label\">Or answer in your own words<"]
+    .map((marker) => drawn.indexOf(marker));
+  assert.deepEqual(order.map((at) => at >= 0), [true, true, true, true], `the card draws every part: ${order.join(", ")}`);
+  assert.deepEqual([...order].sort((one, other) => one - other), order, "and in the order it always did");
+  assert.doesNotMatch(drawn, /dashboard-ask__question-block/u, "one question is not a block");
+  assert.doesNotMatch(drawn, /dashboard-ask__question-header/u, "and it invents no header");
+  assert.equal(drawn.match(/dashboard-ask__question">/gu)?.length, 1, "the question is drawn once, not twice");
+});
+
+test("a questionnaire card draws every question it answers, each with its own options and its own words", () => {
+  const asked = ask("q1", {
+    question: "Which store should the queue use?",
+    options: [{ id: "0", label: "Postgres" }, { id: "1", label: "SQLite" }],
+    questions: [
+      { header: "Storage", question: "Which store should the queue use?", input: "options", options: [{ id: "0", label: "Postgres" }, { id: "1", label: "SQLite" }] },
+      { header: "Naming", question: "What should the queue be called?", input: "options", options: [{ id: "0", label: "Aurora" }, { id: "1", label: "Ledger" }] },
+      { header: "Rollout", question: "How many lanes?", input: "slider", options: [] },
+    ],
+  });
+  const drawn = card(page({ board: board([], [asked]) }), "q1");
+  assert.equal(drawn.match(/dashboard-ask__question-block/gu)?.length, 3, "one block per question it draws");
+  for (const [header, question] of [["Storage", "Which store"], ["Naming", "What should the queue"], ["Rollout", "How many lanes"]] as const) {
+    assert.match(drawn, new RegExp(`dashboard-ask__question-header">${header}<`, "u"), `${header} names its own block`);
+    assert.match(drawn, new RegExp(`dashboard-ask__question">${question}[^<]*<`, "u"), "and the question reads under it");
+  }
+  // Each question's choices are its own, in its own radio group, so picking one never answers another.
+  assert.match(drawn, /dashboard-option__label">SQLite</u);
+  assert.match(drawn, /dashboard-option__label">Ledger</u);
+  assert.match(drawn, /<input type=radio name=ask-q1-option-0 value=0/u);
+  assert.match(drawn, /<input type=radio name=ask-q1-option-1 value=1/u);
+  // The words box keeps its own label for every question, and a slider's takes a number.
+  assert.equal(drawn.match(/Or answer in your own words/gu)?.length, 3, "every question offers its own words box");
+  assert.match(drawn, /<input type=number autocomplete="off"/u, "a slider's answer is a number");
+  assert.match(drawn, /dashboard-ask__send" type="button" \?disabled=true/u, "nothing to send until a question is answered");
+
+  const partly = card(page({
+    board: board([], [asked]),
+    askDraftsByAsk: new Map([["q1", [{ selected: ["1"], text: "" }, { selected: [], text: "" }, { selected: [], text: "" }]]]),
+  }), "q1");
+  assert.match(partly, /dashboard-option--selected">\s*<input type=radio name=ask-q1-option-0 value=1/u, "a stored draft draws as selected");
+  assert.match(partly, /dashboard-ask__send" type="button" \?disabled=false/u,
+    "Send Answer turns on with any question answered, so pressing it can name the one still missing");
+
+  const multi = card(page({
+    board: board([], [ask("m1", { questions: [{ header: "Changes", question: "Which changes ship?", input: "options", multiSelect: true, options: [{ id: "0", label: "Retry" }, { id: "1", label: "Metrics" }] }] })]),
+    askDraftsByAsk: new Map([["m1", [{ selected: ["0", "1"], text: "" }]]]),
+  }), "m1");
+  assert.match(multi, /<input type=checkbox name=ask-m1-option value=0[^>]*.checked=true/u, "a question that takes several draws checks");
+  assert.equal(multi.match(/\.checked=true/gu)?.length, 2, "and every chosen one is checked");
+});
+
+test("a question still holding the card back says which one it is, in the card's own error slot", () => {
+  const asked = ask("q1", {
+    questions: [
+      { header: "Storage", question: "Which store?", input: "options", options: [{ id: "0", label: "Postgres" }] },
+      { header: "Naming", question: "What should it be called?", input: "text", options: [] },
+    ],
+  });
+  const drawn = card(page({ board: board([], [asked]), askErrorByAsk: new Map([["q1", "Answer “Naming”, or cancel."]]) }), "q1");
+  assert.match(drawn, /dashboard-ask__error" role="alert">Answer “Naming”, or cancel\.</u);
+  const failed = ask("q2", { options: [{ id: "go", label: "Go" }], state: "answered", deliveryError: "That session is still starting." });
+  const both = card(page({
+    board: board([], [failed]),
+    askErrorByAsk: new Map([["q2", "Answer “Naming”, or cancel."]]),
+  }), "q2");
+  assert.match(both, /dashboard-ask__error" role="alert">Answer “Naming”, or cancel\.</u);
+  assert.match(both, /dashboard-ask__error" role="alert">That session is still starting\.</u, "the gateway's own reason still draws");
+});
+
 test("a card being answered disables its own controls and says what it is doing", () => {
   const asked = ask("a1", { options: [{ id: "flag", label: "Behind a flag" }] });
-  const markup = page({ board: board([], [asked]), busyAskIds: new Set(["a1"]), selectedOptionByAsk: new Map([["a1", "flag"]]) });
+  const markup = page({ board: board([], [asked]), busyAskIds: new Set(["a1"]), askDraftsByAsk: new Map([["a1", [{ selected: ["flag"], text: "" }]]]) });
   const drawn = card(markup, "a1");
   assert.match(drawn, /\?disabled=true\s+@click=>Sending…</u);
-  assert.match(drawn, /<input type="radio" name=ask-a1-option value=flag[^>]*\?disabled=true/u, "the choices wait too");
+  assert.match(drawn, /<input type=radio name=ask-a1-option value=flag[^>]*\?disabled=true/u, "the choices wait too");
   assert.match(drawn, />Open session</u, "the way into the session stays open");
 });
 
