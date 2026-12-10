@@ -151,6 +151,16 @@ test("every block key edits the draft rather than sending it: fence Enter, list 
   await message.press("Enter");
   await expect(wire).toHaveValue("| name | count |\n\n");
 
+  // An empty item's own delete leaves the list in one press, and one holding text deletes like any other line.
+  await message.fill("- one");
+  await message.press("Enter");
+  await expect(wire).toHaveValue("- one\n- ");
+  await message.press("Backspace");
+  await expect(wire).toHaveValue("- one\n");
+  await message.fill("- one");
+  await message.press("Backspace");
+  await expect(wire).toHaveValue("- on");
+
   // Enter continues a list on its next marker, and on an item holding no text it ends the list.
   await message.fill("- one");
   await message.press("Enter");

@@ -438,6 +438,13 @@
   text-indent: -1.6em;
 }
 
+/* The marker's characters stay in the document so the caret and the delete keys keep working; they are drawn away here
+   and stood in for by the gutter glyph. */
+.agent-chat__composer-combobox > .cm-editor .cm-md-list-marker {
+  font-size: 0;
+  color: transparent;
+}
+
 .agent-chat__composer-combobox > .cm-editor .cm-md-list-line::before {
   content: var(--cm-md-list-marker, "\2022");
   display: inline-block;
