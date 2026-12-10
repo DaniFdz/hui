@@ -19,11 +19,11 @@ const bots = async (world: World): Promise<Bot[]> => [
   ...(await world.api<{ bots: Bot[] }>("GET", "/__hui/bots?archived=1")).bots,
 ];
 
-test("an empty roster explains what a bot is, a pending read says Loading bots…, a failed read shows Retry, and archived bots leave No active bots", { tags: ["BOT-003"], platforms: ["web"] }, async ({ screen, hui }) => {
-  // This gateway is the test's: deleting the bot a fresh gateway seeds leaves a gateway with none, and no other test
-  // reads it. The launcher answers before the gateway's backend has seeded that bot, so the roster is read until it
-  // holds one; a delete that lands while the pack is still being written into the bot's folder is then refused with the
-  // folder it could not remove, and the drain reads the roster and tries again until it stays empty.
+test("an empty roster explains what a bot is, a pending read says Loading bots…, a failed read shows Retry, and archived bots leave No active bots", { tags: ["BOT-003"] }, async ({ screen, hui }) => {
+  // This gateway is the test's: deleting the bots a fresh gateway seeds leaves a gateway with none, and no other test
+  // reads it. The gateway answers only once it has seeded them, so the first read already holds one; a delete that lands
+  // while a bot's folder is still being written is refused with the folder it could not remove, and the drain reads the
+  // roster and tries again until it stays empty.
   const world = await hui.world("plain");
   await expect.poll(async () => (await bots(world)).length, { timeout: 60_000 }).not.toBe(0);
   const drain = async () => {
@@ -83,4 +83,30 @@ test("an empty roster explains what a bot is, a pending read says Loading bots�
   await expect(screen.getByRole("button", "Show archived (1)")).toBeEnabled();
   await expect(empty.getByRole("button", "New bot")).toBeVisible();
   await expect(empty.getByRole("button", "Import bot…")).toBeVisible();
+});
+
+test("a bot stream cut before its first frame leaves a readable roster, not a spinner", { tags: ["BOT-003"] }, async ({ screen, hui }) => {
+  // A gateway of its own: this test drains it, and no other test reads it.
+  const world = await hui.world("plain");
+  await expect.poll(async () => (await bots(world)).length, { timeout: 60_000 }).not.toBe(0);
+  const drain = async () => {
+    for (const bot of await bots(world)) await world.api("DELETE", `/__hui/bots/${bot.id}?permanent=1`).catch(() => undefined);
+    return (await bots(world)).length;
+  };
+  await expect.poll(drain, { timeout: 60_000 }).toBe(0);
+
+  // The gateway begins the stream and the connection dies before any frame arrives: the browser's
+  // ERR_INCOMPLETE_CHUNKED_ENCODING, which failed a retry-free nightly. The client must read the list over HTTP instead of
+  // waiting for a stream that may not come back. The read is the proof, because a local gateway reconnects fast enough to
+  // hide the difference on screen; a gateway that keeps dropping the stream is what the nightly hit.
+  const read = await hui.intercept("GET", /\/__hui\/bots$/u);
+  const cut = await hui.intercept("GET", /\/__hui\/bots\/events$/u);
+  await hui.open(`${world.url}/`);
+  await cut.arrived();
+  await cut.deliverAndDrop();
+  await expect.poll(read.count, { timeout: 15_000 }).toBe(1);
+  await read.deliver();
+  await roster(screen, hui);
+  await expect(screen.getByText("No bots yet")).toBeVisible();
+  await expect(screen.getByRole("alert")).toHaveCount(0);
 });

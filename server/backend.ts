@@ -74,7 +74,25 @@ function initializeWatchers(): void {
  * development server and a gateway do; a test or a tool that only needs the routes does not). */
 export type BackendOptions = { automationClock?: Clock; seedDefaults?: boolean };
 
+/** The start this process is running, so a request that arrives first waits for it. A development server starts the
+ * backend beside its own listen call, and the browser may ask for the roster before the bots HUI ships exist: a read
+ * that answered then would be a list HUI is about to add to. Production awaits \`startBackend\` before it listens. */
+let starting: Promise<void> | undefined;
+
+/** Resolves once the backend this process started is up, its shipped bots seeded; immediately when none has begun. */
+export function whenBackendStarted(): Promise<void> {
+  return starting ?? Promise.resolve();
+}
+
 export async function startBackend(options: BackendOptions = {}): Promise<void> {
+  const run = startBackendOnce(options);
+  starting = run;
+  // A settled start is no longer worth waiting for, and the next one replaces it.
+  void run.catch(() => undefined).finally(() => { if (starting === run) starting = undefined; });
+  return run;
+}
+
+async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   automationClockBinding.bind(options.automationClock);
   // Warnings, errors and lifecycle events also go to stderr: the managed
   // gateway appends it to gateway.log and a development server prints it.
@@ -151,10 +169,12 @@ export async function startBackend(options: BackendOptions = {}): Promise<void> 
     summary: "The Durable session store did not open",
     detail: error instanceof Error ? error.message : String(error),
   }));
-  // HUI's own bots, once per machine: their chat is a Durable conversation, so they
-  // wait for the store. A start that leaves them out (a test, a tool) sets no option.
+  // HUI's own bots, once per machine: their chat is a Durable conversation, so they wait for the store, and the start
+  // waits for them. A roster read the moment a gateway answers must not be a list HUI is still about to add a bot to:
+  // the app's first stream frame, the launcher's readiness and every test that drains a roster then read one list.
+  // A start that leaves them out (a test, a tool) sets no option.
   if (options.seedDefaults) {
-    void opened.then(() => bots.seedDefaults()).then((seeded) => {
+    await opened.then(() => bots.seedDefaults()).then((seeded) => {
       if (seeded.created || seeded.adopted) {
         recordDiagnosticEvent({
           area: "session", level: "info", action: "bot_defaults_seeded",

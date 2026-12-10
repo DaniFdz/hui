@@ -14,6 +14,8 @@ const fake = vi.hoisted(() => ({
   patches: [] as { id: string; patch: Record<string, unknown>; answer: (outcome: BotView | Error) => void }[],
   calls: [] as { call: string; body?: unknown; answer: (outcome: unknown) => void }[],
   modal: [] as string[],
+  /** The next list read fails with this, so a test can see what a drop plus a failed read leaves on screen. */
+  failNextRead: undefined as Error | undefined,
 }));
 
 const pending = (call: string, body?: unknown) => new Promise((resolve, reject) => {
@@ -117,7 +119,13 @@ vi.mock("../api/bots.ts", () => ({
     fake.streams.push(stream);
     return () => { stream.stopped = true; };
   },
-  loadBots: async () => { fake.reads += 1; return fake.list; },
+  loadBots: async () => {
+    fake.reads += 1;
+    const failure = fake.failNextRead;
+    fake.failNextRead = undefined;
+    if (failure) throw failure;
+    return fake.list;
+  },
   updateBot: (id: string, patch: Record<string, unknown>) => new Promise<BotView>((resolve, reject) => {
     fake.patches.push({ id, patch, answer: (outcome) => outcome instanceof Error ? reject(outcome) : resolve(outcome) });
   }),
@@ -684,4 +692,29 @@ test("archiving a bot leaves an action's outcome on screen: it waits behind the 
   assert.equal(toast.port.has(action), true, "and the outcome waits behind it rather than being cleared");
   toast.port.dismiss(archive.id);
   assert.equal(toast.port.notice?.id, action, "the outcome comes back once the archive closes");
+});
+
+test("a stream that drops before the first list reads the list instead of leaving the roster waiting", async () => {
+  const { controller } = setup();
+  controller.sync();
+  assert.equal(controller.loaded, false);
+  fake.streams[0]!.handlers.onConnection("reconnecting");
+  // The read the drop starts: the roster reaches its empty state from HTTP, with no Retry to press.
+  await vi.waitFor(() => assert.equal(controller.loaded, true));
+  assert.equal(fake.reads, 1);
+  assert.equal(controller.error, "");
+  assert.equal(controller.loading, false);
+});
+
+test("a stream that drops before the first list shows the read's own failure, and Retry reads again", async () => {
+  const { controller } = setup();
+  controller.sync();
+  fake.failNextRead = new Error("The roster could not be read.");
+  fake.streams[0]!.handlers.onConnection("reconnecting");
+  await vi.waitFor(() => assert.equal(controller.error, "The roster could not be read."));
+  assert.equal(controller.loaded, false);
+  fake.failNextRead = undefined;
+  controller.retry();
+  await vi.waitFor(() => assert.equal(controller.loaded, true));
+  assert.equal(controller.error, "");
 });

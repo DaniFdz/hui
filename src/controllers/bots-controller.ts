@@ -152,7 +152,14 @@ export class BotsController implements ReactiveController {
       },
       onConnection: (state) => {
         this.streamLive = state === "live";
-        if (state === "reconnecting" && !this.loaded) this.#set({ error: "Could not reach the gateway for the bot list. Retrying…" });
+        // A stream that drops before it ever sent the list must not leave the roster on a spinner or an error nobody can
+        // clear: the list is readable over HTTP, so the first drop reads it once. A read of its own that fails is what
+        // the operator then sees, with Retry. The stream keeps reconnecting beside it and its frames win, because only a
+        // later revision replaces the list.
+        if (state === "reconnecting" && !this.loaded) {
+          this.#set({ error: "Could not reach the gateway for the bot list. Retrying…" });
+          void this.refresh();
+        }
         if (state === "unsupported") {
           this.#streamUnsupported = true;
           this.#streamStop = undefined;
@@ -168,7 +175,8 @@ export class BotsController implements ReactiveController {
     else this.sync();
   }
 
-  /** Retry from an error state: restart a stopped stream or read the list. */
+  /** Retry from an error state: restart a stopped stream, and read the list, which is the path that works when the
+   * stream does not. */
   retry = () => {
     this.#set({ error: "" });
     if (this.#streamUnsupported || this.streamLive) {
@@ -178,6 +186,8 @@ export class BotsController implements ReactiveController {
     this.#streamStop?.();
     this.#streamStop = undefined;
     this.sync();
+    // A roster that never loaded is answered by the read rather than by a stream that may not come back.
+    if (!this.loaded) void this.refresh();
   };
 
   /** One read at a time; a change that lands meanwhile reads once more after it.

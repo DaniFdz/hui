@@ -25,12 +25,12 @@ const cases: UseCase[] = [
   {
     id: "BOT-003",
     title: "See the roster when there are no bots or it can't be read",
-    behaviour: "With no bots the roster says \"No bots yet\", explains what a bot is and offers New bot and Import bot…; with only archived ones it says \"No active bots\". While the first read is pending it says \"Loading bots…\", and a failed read shows the error with Retry, which loads the roster once the gateway answers.",
+    behaviour: "With no bots the roster says \"No bots yet\", explains what a bot is and offers New bot and Import bot…; with only archived ones it says \"No active bots\". While the first read is pending it says \"Loading bots…\", and a failed read shows the error with Retry, which loads the roster once the gateway answers. A bot stream that dies before its first frame — the browser's own ERR_INCOMPLETE_CHUNKED_ENCODING — does not leave the roster on a spinner: the client reads the list over HTTP, and a read that fails is what reaches the operator.",
     spec: ["SPEC.md#bots", "docs/api.md#get-__huibots", "docs/api.md#get-__huibotsevents"],
     surfaces: ["route:GET /__hui/bots", "route:GET /__hui/bots/events"],
     journeys: ["bots"],
     web: "required",
-    phone: "backlog",
+    phone: "required",
   },
   {
     id: "BOT-004",

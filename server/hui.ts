@@ -21,6 +21,7 @@ import { CALLS_ROUTE } from "./routes/calls.ts";
 import type { BotsUpdate } from "./bots-format.ts";
 
 import { attachVscodeTransport, isVscodeProxyPath, proxyVscodeHttp, serveVscodeEnter } from "./vscode/proxy.ts";
+import { whenBackendStarted } from "./backend.ts";
 import { VSCODE_ENTER_PATH } from "./vscode/contract.ts";
 import { attachBrowserTransport } from "./browser/transport.ts";
 import { attachScreenTransport } from "./screen/transport.ts";
@@ -532,7 +533,10 @@ export const middleware: Connect.NextHandleFunction = (request, response, next) 
     next();
     return;
   }
-  handleRequest(request, response).catch((error: unknown) => {
+  // A development server starts the backend beside its own listen call, and its shipped bots are seeded inside that
+  // start: a request that answered first would hand the browser a roster HUI is about to add to. Production awaits the
+  // start before it listens, so this waits for nothing there.
+  whenBackendStarted().then(() => handleRequest(request, response)).catch((error: unknown) => {
     // The browser gets a generic message; the request's diagnostic keeps the cause.
     if (error instanceof Error && error.message) responseFailures.set(response, error.message);
     sendJson(response, 500, { error: "config backend failed" });
