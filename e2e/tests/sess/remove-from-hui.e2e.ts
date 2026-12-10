@@ -7,7 +7,8 @@ type Session = { id: string; title: string; cwd: string; creating?: unknown; bot
 type Listed = { groups: { sessions: Session[] }[] };
 
 test("Remove from HUI deletes only the tree's registry rows, leaving the PI transcripts and the Git worktree on disk", { tags: ["SESS-068"] }, async ({ screen, hui }) => {
-  // A bot's chat is a session record the Bots tab owns: the seeded Chief of Staff is not part of this tree.
+  // A bot's chat is a session record the Bots tab owns: the bots HUI seeds (its bot maker and the Chief of Staff) are
+  // not part of this tree, so this list is the sessions this test made.
   const listed = async () => (await hui.api<Listed>("GET", "/__hui/sessions")).groups.flatMap((group) => group.sessions).filter((session) => !session.bot);
   const remove = async (title: string) => {
     await hui.sessionList();

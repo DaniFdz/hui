@@ -29,7 +29,7 @@
 import { BOT_FACTS_FILE, localBotFacts, type BotFacts } from "./facts.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, realpath, rm, rmdir, stat } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 
 import {
   agentReplyTo, agentTagPrefix, BOT_FACE_EARS_LABELS, BOT_FACE_SHAPE_LABELS, BOT_LIMITS, botColorName, botFaceColor, botKickoffName, botKickoffText, botLook,
@@ -45,6 +45,7 @@ import { recentMessages } from "./calls.ts";
 import type { AutomationTask } from "../automation.ts";
 import { SUBAGENT_COMPLETION_MARKER } from "../agent-tools/subagent-completion.ts";
 import { WATCHER_EVENT_MARKER } from "../agent-tools/watcher-events.ts";
+import { DefaultBotsStore, planShippedBots, SHIPPED_BOTS, type DefaultBotsFile, type ShippedBot } from "./defaults.ts";
 import { BotMemoryUnavailableError, type BotMemory, type BotMemorySettings } from "./memory.ts";
 import { AUTOMATION_SUSPENDED, AutomationRetryError } from "../automation.ts";
 import {
@@ -66,6 +67,10 @@ import { isChiefTitle } from "./chief-title.ts";
 /** `message_bot` messages one bot may send per hour: a backstop behind the hop guard. */
 const MESSAGES_PER_HOUR = 30;
 const HOUR_MS = 3_600_000;
+/** HUI's bot maker's own tool (`BOT_ADMIN_TOOL`, `admin.ts`), which `catalog` lists as always on for that one bot and
+ * never as a switch. Spelled here rather than imported: `admin.ts` reads this service's types, and a constant would
+ * close an import cycle (`R10` in docs/map.md). `service.test.ts` checks the two agree. */
+const BOT_ADMIN_ALWAYS_ON = { name: "bot_admin", description: "Make and change this HUI's other bots: only its bot maker has it" };
 /** Bot-to-bot messages a chain may cross before HUI stops it. */
 export const MAX_BOT_HOPS = 3;
 const READY_TIMEOUT_MS = 60_000;
@@ -244,6 +249,10 @@ export type BotServiceDeps = {
   workers?: BotWorkers;
   modelKeyUnavailable?: (provider: string, signal: AbortSignal) => Promise<boolean>;
   botsDir?: string;
+  /** `bot-defaults.json`, the marker of the bots HUI has seeded; absent: beside the registry's own file. */
+  defaultsFile?: string;
+  /** The bots HUI ships, seeded once at a start; absent: `SHIPPED_BOTS`. */
+  shippedBots?: readonly ShippedBot[];
   now?: () => number;
   messagesPerHour?: number;
   readyTimeoutMs?: number;
@@ -281,6 +290,8 @@ export class BotService {
   readonly #sessions: BotSessions;
   readonly #deps: BotServiceDeps;
   readonly #botsDir: string;
+  readonly #defaultsFile: string;
+  readonly #shippedBots: readonly ShippedBot[];
   readonly #now: () => number;
   readonly #messagesPerHour: number;
   readonly #readyTimeoutMs: number;
@@ -292,6 +303,8 @@ export class BotService {
   /** Bots on a worker whose newest message, or whether they have a SOUL.md, is being read there, in the background. */
   #reading = new Set<string>();
   #readingSouls = new Set<string>();
+  /** The seeding run in flight: two starts in one process create each shipped bot once. */
+  #seeding: Promise<{ created: number; adopted: number }> | undefined;
   /** Whether each bot has a soul, and the chat state it was read in: the bot list asks every second, and only a turn
    * (the bot writing SOUL.md), HUI's own write or a hand edit (`SOUL_RECHECK_MS`) can change it. */
   #souls = new Map<string, { key: string; soul: boolean }>();
@@ -301,6 +314,8 @@ export class BotService {
     this.#registry = deps.registry;
     this.#sessions = deps.sessions;
     this.#botsDir = deps.botsDir ?? BOTS_DIR;
+    this.#defaultsFile = deps.defaultsFile ?? join(dirname(this.#registry.file), "bot-defaults.json");
+    this.#shippedBots = deps.shippedBots ?? SHIPPED_BOTS;
     this.#now = deps.now ?? Date.now;
     this.#messagesPerHour = deps.messagesPerHour ?? MESSAGES_PER_HOUR;
     this.#readyTimeoutMs = deps.readyTimeoutMs ?? READY_TIMEOUT_MS;
@@ -351,6 +366,78 @@ export class BotService {
     return bot ? { id: bot.id, handle: bot.handle, name: bot.name } : undefined;
   }
 
+  /** Whether the bot with this id is HUI's own bot maker, and still active: it, and only it, may make and change bots for
+   * the operator. From the last registry read, like `identity`. */
+  canConfigureBots(botId: string): boolean {
+    const bot = this.#registry.cached.find((candidate) => candidate.id === botId);
+    return bot?.shipped === "steve" && !bot.archived;
+  }
+
+  /** The shipped-bot key a bot carries (`defaults.ts`), by id, handle or name: undefined for every bot the operator made.
+   * Never part of a view: HUI's own bots are not templates. */
+  async shippedKey(target: string): Promise<string | undefined> {
+    return (await this.resolve(target)).shipped;
+  }
+
+  /**
+   * HUI's own bots (`SHIPPED_BOTS`), created once and recorded in `bot-defaults.json` so that archiving or deleting one
+   * never brings it back. Called at a gateway's start (`backend.ts`), after the Durable store opened: a shipped bot's
+   * chat is an ordinary Durable conversation. Each create and its marker write happen together, so a crash between
+   * them adopts the record at the next start instead of creating a second one. A `bots.json` or a marker that cannot be
+   * read skips the seeding of that boot (reported, and the marker is never overwritten).
+   */
+  seedDefaults(): Promise<{ created: number; adopted: number }> {
+    // One run at a time: the marker is read before anything is made, so two runs would both find it empty.
+    return this.#seeding ??= this.#seedDefaults().finally(() => { this.#seeding = undefined; });
+  }
+
+  async #seedDefaults(): Promise<{ created: number; adopted: number }> {
+    let records: readonly BotRecord[];
+    try {
+      records = await this.#registry.list();
+    } catch (error) {
+      this.#report("warning", "bot_defaults_registry_unreadable", "HUI's own bots were not created: bots.json could not be read", error);
+      return { created: 0, adopted: 0 };
+    }
+    const store = new DefaultBotsStore(this.#defaultsFile);
+    const read = await store.read();
+    if (!read.ok) {
+      this.#report("warning", "bot_defaults_marker_unreadable", "HUI's own bots were not created: bot-defaults.json could not be read, and HUI left it as it is", new Error(read.problem));
+      return { created: 0, adopted: 0 };
+    }
+    const plan = planShippedBots(this.#shippedBots, read.marker, records, new Date(this.#now()).toISOString());
+    let marker: DefaultBotsFile = plan.marker;
+    // A record already marked while the marker lost it: the marker follows the record, never a second bot.
+    if (plan.adopt.length) await this.#writeMarker(store, marker);
+    let created = 0;
+    for (const def of plan.create) {
+      let bot: BotView;
+      try {
+        bot = await this.create(shippedBotInput(def), { shipped: def.key });
+      } catch (error) {
+        this.#report("warning", "bot_defaults_seed_failed", `${def.name}, one of HUI's own bots, could not be created; HUI tries again at its next start`, error);
+        continue;
+      }
+      // Written at once, so a start that stops here finds the bot seeded rather than making a second one.
+      marker = { ...marker, seeded: { ...marker.seeded, [def.key]: { at: new Date(this.#now()).toISOString(), botId: bot.id, handle: bot.handle } } };
+      await this.#writeMarker(store, marker);
+      created += 1;
+      if (bot.handle !== def.key) {
+        this.#report("warning", "bot_defaults_handle_renamed", `@${def.key} was taken, so ${def.name}, one of HUI's own bots, is @${bot.handle}`);
+      }
+    }
+    return { created, adopted: plan.adopt.length };
+  }
+
+  /** The marker as it stands. A write that fails leaves it to the next start, which adopts the records it already made. */
+  async #writeMarker(store: DefaultBotsStore, marker: DefaultBotsFile): Promise<void> {
+    try {
+      await store.write(marker);
+    } catch (error) {
+      this.#report("warning", "bot_defaults_marker_write_failed", "bot-defaults.json could not be written; HUI adopts the bots it already made at its next start", error);
+    }
+  }
+
   /** The bot whose chat this session is. The registry decides: a record whose bot is gone is an ordinary session. */
   async botForSession(sessionId: string): Promise<BotRecord | undefined> {
     return (await this.#registry.list()).find((bot) => bot.sessionId === sessionId);
@@ -375,8 +462,11 @@ export class BotService {
    * speaks first. On a worker, its home folder, SOUL.md and conversation are
    * made there, its chat is a remote session (the first turn goes through it
    * like any message), and HUI must be connected to the worker.
+   *
+   * `internal.shipped` is HUI's own (`seedDefaults`): the key of the bot HUI ships this creates, marked on its record and
+   * never in a view. No request reaches it.
    */
-  async create(body: unknown): Promise<BotView> {
+  async create(body: unknown, internal: { shipped?: string } = {}): Promise<BotView> {
     const input = normalizeBotInput(body);
     if (input.handle && (await this.#registry.list()).some((bot) => bot.handle === input.handle)) {
       throw new BotConflictError(`@${input.handle} is already taken.`);
@@ -480,6 +570,7 @@ export class BotService {
           ...(input.voice ? { voice: input.voice } : {}),
           ...(input.hidden ? { hidden: true } : {}),
           ...mirrored(access ?? NOTHING_OFF),
+          ...(internal.shipped ? { shipped: internal.shipped } : {}),
           split: true,
           sessionId: session.id,
           createdAt: now,
@@ -610,6 +701,9 @@ export class BotService {
    * archived bot's chat, or one that can't start, gets only the tools every chat has (`live: false`). Its pending
    * access request comes along, so the Tools & skills page can answer it too. A bot on a worker: from its document and offer
    * there, skills by their mirrored paths; while HUI is not connected to the worker, a 503 that names it.
+   *
+   * For HUI's bot maker it also shows `bot_admin` as always on: the tool that makes and changes bots is his alone and
+   * nobody's to turn off, so it is not a switch in anyone's list.
    */
   async catalog(target: string): Promise<BotCatalog> {
     const bot = await this.resolve(target);
@@ -620,10 +714,12 @@ export class BotService {
     const [access, offer] = await Promise.all([conversations.access(reference), conversations.offer(reference, bot.cwd)]);
     await this.#mirror(bot.id, access);
     const request = this.#accessRequest(bot);
+    // HUI's bot maker also has `BOT_ADMIN_ALWAYS_ON`: the tool that makes and changes bots is his alone, and nobody's
+    // to turn off, so it is not a switch in anyone's list.
     return {
       tools: offer.tools.map((tool) => ({ ...tool, enabled: !access.disabledTools.includes(tool.name) })),
       skills: offer.skills.map((skill) => ({ ...skill, enabled: !access.disabledSkills.some((ref) => sameSkill(ref, skill)) })),
-      alwaysOn: offer.alwaysOn,
+      alwaysOn: this.canConfigureBots(bot.id) ? [...offer.alwaysOn, BOT_ADMIN_ALWAYS_ON] : offer.alwaysOn,
       disabledTools: access.disabledTools,
       disabledSkills: access.disabledSkills,
       live: offer.live,
@@ -1429,7 +1525,7 @@ export class BotService {
     // A worker's bot: what the worker last reported, never a request to it.
     const memory = reference ? await Promise.resolve().then(() => this.#ports(bot).memory.status(reference)).catch(() => undefined) : undefined;
     const lastMessage = await this.#lastMessage(bot, record);
-    const { worker, split: _split, ...stored } = bot;
+    const { worker, split: _split, shipped: _shipped, ...stored } = bot;
     const soul = await this.#hasSoul(bot, record);
     return {
       ...stored,
@@ -1828,6 +1924,16 @@ function sortBots(bots: readonly BotRecord[]): BotRecord[] {
 
 function memorySettings(name: string, model: string | undefined, thinking: string | undefined): BotMemorySettings {
   return { name, ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) };
+}
+
+/** How `seedDefaults` creates a bot HUI ships: its profile and SOUL.md. Never a handle (the registry keeps it unique) or
+ * a worker: a shipped bot runs where the gateway does. */
+function shippedBotInput(def: ShippedBot): Record<string, unknown> {
+  return {
+    name: def.name, title: def.title, description: def.description, soul: def.soul,
+    ...(def.tagging ? { tagging: def.tagging } : {}),
+    ...(def.avatar ? { avatar: def.avatar } : {}),
+  };
 }
 
 /** Only the fields of the shared contract, whatever else the memory reports. */

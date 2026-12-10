@@ -57,6 +57,7 @@ import { AutomationService, automationStoreFailure, executeAutomationTask } from
 import { createAutomationClockBinding } from "./automation-clock.ts";
 import { BotRoutines, routineDisableBody } from "./bots/routines.ts";
 import { ROUTINES_TOOL } from "./bots/durable-routines.ts";
+import { BotAdmin, BOT_ADMIN_TOOL } from "./bots/admin.ts";
 import { resolveWorkingDirectory } from "./git/working-directories.ts";
 import { aggregateUsage, readObservability, recordDiagnosticEvent } from "./observability.ts";
 import { UsageReports } from "./usage.ts";
@@ -431,6 +432,8 @@ durableHost().configureDurableBots(createDurableBots(durableHost(), {
   projectDir: async (botId) => (await groupForBot(botId))?.cwd,
   // A chief's chat carries its delegation rule on every request (`hui_chief`), and an ordinary bot's carries none.
   isChief: (botId) => bots.isChief(botId),
+  // Only HUI's bot maker is offered `bot_admin`: the roster says which bot that is, and the gateway owns every rule.
+  capability: (botId) => bots.canConfigureBots(botId),
 }));
 workers.serve("bot.section", async (workerId, params) => {
   const botId = typeof params["botId"] === "string" ? params["botId"] : undefined;
@@ -1109,6 +1112,7 @@ registerAgentToolHandler(async (invocation) => {
   // A bot's gated tools judge its run by every input it took, as the host running the chat saw them (`runOrigins`).
   if (invocation.action === "set_profile") return bots.setProfile(invocation.callerSessionId, invocation.params, invocation.runOrigins);
   if (invocation.action === ROUTINES_TOOL) return botRoutines.handle(invocation.callerSessionId, invocation.params, invocation.runOrigins);
+  if (invocation.action === BOT_ADMIN_TOOL) return botAdmin.handle(invocation.callerSessionId, invocation.params, invocation.runOrigins);
   if (invocation.action === "triggers") return triggers.service.tool(invocation.callerSessionId, invocation.params);
   if (invocation.action === "suggest_task" || invocation.action === "dismiss_task") {
     const caller = (await readRegistry()).find(({ id }) => id === invocation.callerSessionId);
@@ -1448,6 +1452,22 @@ const botRoutines = new BotRoutines({
   botForSession: (sessionId) => bots.botForSession(sessionId),
   readSessions: readRegistry,
   automation,
+});
+/** HUI's bot maker's `bot_admin` tool: the operator's other bots, behind the gateway's own guards. */
+const botAdmin = new BotAdmin({
+  botForSession: (sessionId) => bots.botForSession(sessionId),
+  canConfigureBots: (botId) => bots.canConfigureBots(botId),
+  readSessions: readRegistry,
+  resolve: (target) => bots.resolve(target),
+  list: (options) => bots.list(options),
+  catalog: (target) => bots.catalog(target),
+  create: (body) => bots.create(body),
+  update: (target, body) => bots.update(target, body),
+  setSoul: (target, raw) => bots.setSoul(target, raw),
+  setBootstrap: (target, raw) => bots.setBootstrap(target, raw),
+  file: (target, file) => bots.file(target, file),
+  archive: (target) => bots.archive(target),
+  restore: (target) => bots.restore(target),
 });
 
 /* ── backlog ── local tasks and HUI metadata in backlog.json; assigned To Do

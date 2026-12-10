@@ -303,8 +303,10 @@ test("Usage searches its sessions by title, id or model, sorts them and reads th
     await expect(sort).toHaveAttribute("aria-label", `Sort sessions: ${option}`);
   };
   const rows = () => sessions.getByTestId("usage-session-row");
-  const titles = async () => (await rows().allTextContents())
-    .map((text) => (/Usage coverage alpha/u.test(text) ? "alpha" : /Usage coverage beta/u.test(text) ? "beta" : text));
+  // The page lists every session that recorded usage, a bot's chat included: the counts here are this test's own.
+  const ours = () => rows().filter({ hasText: /Usage coverage/u });
+  const titles = async () => (await ours().allTextContents())
+    .map((text) => /Usage coverage (alpha|beta)/u.exec(text)?.[1] ?? text);
 
   const first = await richTurn(screen, hui, "Usage coverage alpha");
   await screen.getByLabel("Message").fill("E2E_RICH");
@@ -315,13 +317,13 @@ test("Usage searches its sessions by title, id or model, sorts them and reads th
 
   await hui.open("/usage");
   await expect(sessions).toBeVisible();
-  await expect(rows()).toHaveCount(2);
+  await expect(ours()).toHaveCount(2);
   await expect.poll(titles).toEqual(["beta", "alpha"]);
 
   await sortBy("Tokens");
   await expect.poll(titles).toEqual(["alpha", "beta"]);
   await sortBy("Cost");
-  await expect(rows()).toHaveCount(2);
+  await expect(ours()).toHaveCount(2);
 
   await filter.fill("alpha");
   await expect(rows()).toHaveCount(1);
@@ -331,14 +333,14 @@ test("Usage searches its sessions by title, id or model, sorts them and reads th
   await expect(screen.getByText("No sessions match your search.")).toBeVisible();
   await clear.tap();
   await expect(filter).toHaveValue("");
-  await expect(rows()).toHaveCount(2);
+  await expect(ours()).toHaveCount(2);
   await expect(clear).toBeHidden();
 
   await filter.fill(first.id);
   await expect(rows()).toHaveCount(1);
   await clear.tap();
   await filter.fill("hui-e2e/fixture");
-  await expect(rows()).toHaveCount(2);
+  await expect(ours()).toHaveCount(2);
   await clear.tap();
 
   const before = await totals.allTextContents();
@@ -348,7 +350,7 @@ test("Usage searches its sessions by title, id or model, sorts them and reads th
   await expect.poll(calls).toBeGreaterThan(recorded);
   await screen.getByRole("button", "Refresh").tap();
   await expect.poll(() => totals.allTextContents()).not.toEqual(before);
-  await expect(rows()).toHaveCount(2);
+  await expect(ours()).toHaveCount(2);
   await expect(screen.getByTestId("usage-report")).toBeVisible();
 });
 test("Usage starts a session that explains an expensive session or pull request, and says when it already did", { tags: ["PAGE-046"], platforms: ["web"] }, async ({ screen, hui }) => {

@@ -29,7 +29,7 @@ import type { CallCompletion } from "./call-helper.ts";
 import { runCommand } from "../git/worktree-inventory.ts";
 
 export type BotExportDeps = {
-  bots: Pick<BotService, "get" | "list" | "soul" | "file">;
+  bots: Pick<BotService, "get" | "list" | "soul" | "file" | "shippedKey">;
   /** What a new bot's chat is offered, here or on a worker: its tools are the built-in ones an export lists. */
   offer(worker?: string): Promise<BotOffer>;
   routines: { tasks(): Promise<readonly AutomationTask[]> };
@@ -155,6 +155,7 @@ export class BotExportService {
     if (unknown.length) throw new BotInputError(`Unknown field${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")}.`);
     if (typeof body["review"] !== "string" || !body["review"]) throw new BotInputError("review must name the review the picks are for.");
     const bot = await this.#deps.bots.get(target);
+    await this.#refuseShipped(bot);
     const held = this.#reviews.get(bot.id);
     if (!held || held.review.id !== body["review"]) throw new BotConflictError("This review is gone (HUI restarted, or a newer review replaced it): review the bot again.");
     if ((await this.#read(bot)).hash !== held.hash) throw new BotConflictError(`${bot.name} changed since its review: review it again before you download it.`);
@@ -176,6 +177,13 @@ export class BotExportService {
     const picks = this.#picks(review, body["picks"]);
     const build = buildExport(review, picks);
     return { name: build.fileName, data: writeZip(build.files.map((file) => ({ path: file.path, data: Buffer.from(file.text, "utf8") })), ZIP_DATE) };
+  }
+
+  /** HUI's own bots are not templates (`defaults.ts`): they work through HUI's own capabilities, which a new owner's HUI
+   * may not have and an import from another platform never does, so what travelled would be a bot that can't do its job. */
+  async #refuseShipped(bot: BotView): Promise<void> {
+    if (!(await this.#deps.bots.shippedKey(bot.id))) return;
+    throw new BotConflictError(`${bot.name} is one of HUI's own bots: its instructions rely on HUI's built-in capabilities, so it can't be exported as a template. Read its SOUL.md and write your own from it.`);
   }
 
   /** The passages the operator added, as sent: at most 50, each a quote, a group and what it becomes. */
@@ -211,6 +219,7 @@ export class BotExportService {
 
   /** What of the bot would travel, read where it runs, and its hash: exactly what the export holds, nothing else. */
   async #read(bot: BotView): Promise<Input> {
+    await this.#refuseShipped(bot);
     const own = this.#deps.skills(bot.worker?.id);
     const [soul, bootstrap, tasks, triggers, offer, skills] = await Promise.all([
       this.#deps.bots.soul(bot.id),

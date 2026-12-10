@@ -63,6 +63,25 @@ test("a bot's chat goes without what the operator turned off, and without its ow
   assert.equal(access.botMayCall(off(["request_access", "load_skill"]), "request_access"), true, "its own tools can't be turned off");
 });
 
+test("bot_admin is HUI's bot maker's own tool: only a host that says so offers it, and it is never a switch", () => {
+  const offer = ["read", "bash", "message_bot", "routines", "bot_admin", "request_access", "load_skill"].map((name) => ({ name }));
+  const plan = (context: { configure?: boolean } = {}, lists: BotAccess = NONE) => access.planBotTools(offer, lists, { memory: [], skillsOn: 1, skillsOff: 0, ...context });
+  // Nothing off and one skill on, read and bash kept: only its own tools it has no use for are removed.
+  // Omitted (a worker's host, which has no roster) is the same as false: nobody else is offered it.
+  assert.deepEqual(names(plan().removed), ["bot_admin", "request_access", "load_skill"]);
+  assert.deepEqual(names(plan({ configure: false }).removed), ["bot_admin", "request_access", "load_skill"]);
+  assert.deepEqual(names(plan({ configure: true }).removed), ["request_access", "load_skill"], "HUI's bot maker keeps it");
+  assert.deepEqual(names(plan({ configure: true }).listable), ["read", "bash", "message_bot", "routines"], "never a switch in anyone's list");
+  assert.deepEqual(names(plan({ configure: true }, off(["bot_admin"])).removed), ["bot_admin", "request_access", "load_skill"], "an explicit entry takes it away");
+  // One of a bot's own tools, so the bridge lets the call through and the gateway refuses a caller that may not.
+  assert.ok(access.BOT_OWN_TOOLS.includes("bot_admin"));
+  assert.equal(access.botMayCall(NONE, "bot_admin"), true);
+  assert.equal(access.botMayCall(off(["bot_admin"]), "bot_admin"), true);
+  // Never in the always-on list every bot's chat carries: the entry belongs to the one bot (`service.catalog`).
+  assert.equal(access.BOT_ALWAYS_ON.some((tool) => tool.name === "bot_admin"), false);
+  assert.equal(access.BOT_TOOLS["bot_admin"]?.label, "Manage bots", "the entry its catalog describes it with");
+});
+
 test("skills are named by name and source, bundled ones by their stable preference path", () => {
   const bundled = bundledSkills[0];
   assert.deepEqual(access.skillRef({ name: bundled.name, filePath: bundled.path }), { name: bundled.name, path: bundled.preferencePath });
@@ -416,7 +435,7 @@ test("a bot has every tool and skill a session in its directory has until the op
   const { id, session } = await f.bot(NONE);
   assert.equal(plainTools.at(-1), "message_bot", "a session tags bots too");
   assert.deepEqual(names((await session.inspect()).tools), [...plainTools, "write_soul", "update_user", "update_memory", "set_profile", "triggers", "routines"], "every tool, message_bot, its soul and profile tools, its triggers and its routines");
-  assert.deepEqual((await (await f.host.open()).snapshot(AgentDoc, id, durableContext))?.tools, { remove: ["notify_user", "request_access", "load_skill"] },
+  assert.deepEqual((await (await f.host.open()).snapshot(AgentDoc, id, durableContext))?.tools, { remove: ["notify_user", "bot_admin", "request_access", "load_skill"] },
     "its own tools wait until it has a use for them, and the notification tool until Settings turns it on");
   assert.deepEqual(names(session.botOffer()), [...plainTools, "triggers", "routines"], "the operator can turn off any of them but its essentials");
   assert.deepEqual(session.botOffer().find((tool) => tool.name === "triggers"), {
@@ -441,7 +460,7 @@ test("what the operator turns off leaves a bot's offer, extension tools included
   const tools = names((await session.inspect()).tools);
   for (const name of ["bash", "fixture_other", "terminal", "load_skill"]) assert.ok(!tools.includes(name), name);
   for (const name of ["read", "write", "fixture_echo", "sessions_spawn", "message_bot", "request_access"]) assert.ok(tools.includes(name), name);
-  assert.deepEqual((await (await f.host.open()).snapshot(AgentDoc, id, durableContext))?.tools, { remove: ["notify_user", "bash", "terminal", "fixture_other", "load_skill"] }, "removed by name");
+  assert.deepEqual((await (await f.host.open()).snapshot(AgentDoc, id, durableContext))?.tools, { remove: ["notify_user", "bash", "terminal", "fixture_other", "bot_admin", "load_skill"] }, "removed by name");
   await session.prompt("plain turn");
   await settledWith(session, answered("Fixture response"));
   const [first] = await requests(f.log);
