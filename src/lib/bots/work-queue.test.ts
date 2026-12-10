@@ -22,8 +22,6 @@ function session(id: string, overrides: Partial<SessionView> = {}): SessionView 
     displayCwd: "/work",
     tool: "durable",
     status: "idle",
-    stage: "investigation",
-    stageOrigin: "default",
     createdAt: "2026-11-20T09:00:00.000Z",
     updatedAt: "2026-11-20T09:00:00.000Z",
     ...overrides,
@@ -41,12 +39,11 @@ test("a question waiting and a failed run need the operator, counted once even w
   assert.equal(queue.rows.length, 1);
 });
 
-test("every lane boundary reads the status, not the stage", () => {
+test("every lane boundary reads the status alone", () => {
   for (const status of ["error", "disconnected"] as const) assert.equal(workLane(session("a", { status })), "needs-you", status);
   assert.equal(workLane(session("a", { status: "idle", runFailed: true })), "needs-you", "a run that failed and settled");
   for (const status of ["running", "starting", "reconnecting"] as const) assert.equal(workLane(session("a", { status })), "working", status);
   assert.equal(workLane(session("a", { status: "idle" })), "recent");
-  assert.equal(workLane(session("a", { status: "idle", stage: "implementation" })), "recent", "a stage never moves a session");
   assert.equal(workLane(session("a", { status: "idle", creationError: "Could not create the worktree" })), "recent", "a failed worktree is not a status");
   // An idle session whose last run succeeded has no failed-run mark, whatever else the row carries.
   assert.equal(workLane(session("a", { status: "idle", runFailed: undefined })), "recent");

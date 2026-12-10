@@ -161,26 +161,6 @@ button:disabled{background:#a5b4fc}
 </body></html>`;
 
 const scripts: Script[] = [
-  // Kanban: a backlog item started in its own worktree, and an agent moving its own card.
-  {
-    when: "Add CSV export to the orders page",
-    title: "Add CSV export to orders",
-    branch: "orders-csv-export",
-    turns: [
-      { wait: 2_500, think: "The orders table lives in src/orders. Let me read it before adding an export.", calls: [{ name: "read", input: { path: "src/orders/orders-page.js" } }] },
-      { wait: 1_200, think: "Every row is already in memory, so the export can stay client-side.", calls: [{ name: "write", input: { path: "src/orders/export-csv.js", content: "/** Orders as CSV, one row per order, quoted where needed. */\nexport function toCsv(orders) {\n  const quote = (value) => /[\",\\n]/.test(String(value)) ? `\"${String(value).replaceAll('\"', '\"\"')}\"` : String(value);\n  const header = [\"id\", \"customer\", \"total\", \"status\"];\n  return [header, ...orders.map((order) => header.map((key) => order[key]))].map((row) => row.map(quote).join(\",\")).join(\"\\n\");\n}\n" } }] },
-      { wait: 1_200, calls: [{ name: "bash", input: { command: "node --test test/", timeout: 60 } }] },
-      { say: "Added **Export CSV** to the orders page:\n\n- `toCsv()` in `src/orders/export-csv.js` quotes commas, quotes and newlines\n- the button downloads the rows on screen\n- `node --test` passes (4 tests)" },
-    ],
-  },
-  {
-    when: "CI passed on Apple Pay",
-    turns: [
-      { wait: 600, think: "CI is green, so this is ready for review.", calls: [{ name: "bash", input: { command: "git log --oneline -1", timeout: 30 } }] },
-      { wait: 500, calls: [{ name: "set_stage", input: { stage: "testing" } }] },
-      { say: "Apple Pay is ready for review, so I moved this card to **Testing**." },
-    ],
-  },
   // Integrations: an interactive widget from real data.
   {
     when: "Chart this week's build times",

@@ -15,7 +15,6 @@ import { UpdateError, UpdateSnapshot } from "../api/updates.ts";
 import { WorkerError, WorkerMetricsHistoryResponse, WorkerMetricsResponse, WorkersResponse } from "../api/workers.ts";
 import { HostMetricsHistory } from "../api/host.ts";
 import { TerminalError } from "../api/terminals.ts";
-import { BacklogError } from "../api/backlog.ts";
 import { TaskSuggestionError } from "../api/task-suggestions.ts";
 import { WatcherError } from "../api/watchers.ts";
 import { WorktreeError, WorktreeInventory, WorkspaceInspection, WorktreeRemovalResponse } from "../api/worktrees.ts";
@@ -144,8 +143,6 @@ const CASES: Case[] = [
   ["POST /__hui/session-groups", 400, ["error"], true],
   ["DELETE /__hui/session-groups/missing", 400, ["error"], true],
   ["DELETE /__hui/sessions", 405, ["error"], true],
-  ["POST /__hui/backlog", 405, ["error"], true],
-  ["DELETE /__hui/backlog/items/missing", 404, ["error"], true],
   ["DELETE /__hui/sessions/missing/suggestions/s1", 404, ["error"], true],
   ["DELETE /__hui/sessions/missing/watchers/w1", 404, ["error"], true],
   ["DELETE /__hui/sessions/missing", 404, ["error"], true],
@@ -186,7 +183,6 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (["/__hui/health", "/__hui/observability", "/__hui/diagnostics/export", "/__hui/diagnostics/ui-errors"].includes(path)) expectSchema(DiagnosticsError, body);
     if (["/__hui/directories", "/__hui/local-paths", "/__hui/git-checkout"].includes(path)) expectSchema(LocalPathError, body);
     if (path.startsWith("/__hui/themes")) expectSchema(ThemeError, body);
-    if (path.startsWith("/__hui/backlog")) expectSchema(BacklogError, body);
     if (/\/suggestions\//u.test(path)) expectSchema(TaskSuggestionError, body);
     if (/\/watchers\//u.test(path)) expectSchema(WatcherError, body);
     if (path.startsWith("/__hui/worktrees") || path === "/__hui/workspaces") expectSchema(WorktreeError, body);

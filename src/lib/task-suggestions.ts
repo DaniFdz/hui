@@ -33,7 +33,7 @@ export function parseTaskSuggestions(value: unknown): TaskSuggestion[] {
   });
 }
 
-/** The last path segment, which is how a Kanban card names where its work would run. */
+/** The last path segment, which is how a suggested task's path chip names where its work would run. */
 export function taskSuggestionLocation(cwd: string): string {
   const trimmed = cwd.replace(/[\\/]+$/u, "");
   return trimmed.split(/[\\/]/u).at(-1) || cwd;

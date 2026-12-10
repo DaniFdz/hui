@@ -24,7 +24,7 @@ export type CoordinationSessionState = ("planning") | ("executing") | ("blocked"
 
 export type CoordinationSnapshot = { "revision": number; "groups": Array<GroupCoordinationSummary>; "asks": Array<DurableAsk>; "counts": CoordinationCounts; };
 
-export type DurableAsk = { "id": string; "sessionId": string; "sessionTitle": string; "group": string; "kind": AskKind; "title": string; "question": string; "why"?: string; "blocks"?: string; "originRequest"?: string; "planMarkdown"?: string; "planDigest"?: string; "questionId"?: string; "stage"?: string; "prLabel"?: string; "prUrl"?: string; "options": Array<AskOption>; "freeText": boolean; "evidence": Array<AskEvidence>; "state": AskState; "createdAt": string; "answeredAt"?: string; "deliveredAt"?: string; "answeredBy"?: string; "requestId"?: string; "answerText"?: string; "answerOptionId"?: string; "deliveryError"?: string; "fingerprint"?: string; };
+export type DurableAsk = { "id": string; "sessionId": string; "sessionTitle": string; "group": string; "kind": AskKind; "title": string; "question": string; "why"?: string; "blocks"?: string; "originRequest"?: string; "planMarkdown"?: string; "planDigest"?: string; "questionId"?: string; "prLabel"?: string; "prUrl"?: string; "options": Array<AskOption>; "freeText": boolean; "evidence": Array<AskEvidence>; "state": AskState; "createdAt": string; "answeredAt"?: string; "deliveredAt"?: string; "answeredBy"?: string; "requestId"?: string; "answerText"?: string; "answerOptionId"?: string; "deliveryError"?: string; "fingerprint"?: string; };
 
 export type GroupCoordinationSummary = { "group": string; "revision": number; "sessions": Array<CoordinationSessionRow>; "revisions": Array<RequirementRevision>; "openAsks": number; };
 

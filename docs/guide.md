@@ -1411,7 +1411,7 @@ URL it always had.
   at a bound that says so (or what `gh` couldn't read).
 - **Its own place.** The listener keeps track of what it already read. While
   the trigger is off or its bot archived, HUI answers 409 and keeps nothing, so the listener sends those events again later; `"catchUp": true`
-  delivers a backlog as one message.
+  delivers everything it missed as one message.
 - **On your tailnet.** The URL answers only this machine and your tailnet;
   exposing it to the internet with Tailscale Funnel is up to you, and then its
   token is all that guards it. A bot on a worker reports to that machine's own
@@ -2204,6 +2204,21 @@ session in its own directory, and signing in again in Settings → Integrations 
 Datadog fixes it. There is no `--fix` for it, since the sign-in runs in a
 browser. Until each org is signed in again, the check fails and `hui doctor`
 exits with status 1.
+
+### Kanban
+
+HUI no longer has a Kanban board, so nothing reads the backlog file it kept or the
+development stage it stored on a session. `hui doctor` lists a
+`~/.config/hui/backlog.json` left behind, with how many local tasks it holds, and
+every session record that still carries a stage field (`stage`, `stageSource` or
+`stagePullRequests`), naming the first two sessions. `--fix` deletes the file and
+rewrites `sessions.json` without those fields, keeping every other field as it
+was; it keeps no copy, because there is no backlog to restore the tasks into, and
+the board's grouping of Jira work items goes with the file. Jira itself is
+untouched: the connection, the work items a session created or linked, and their
+cards all stay. A `backlog.json` that can't be read may still hold tasks and notes
+of your own, so the check reports it and leaves it for you to inspect and remove;
+until then it exits 1.
 
 ### Appearance in `settings.json`
 

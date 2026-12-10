@@ -26,7 +26,6 @@ const {
 const { sessionMutationErrorStatus } = await import("./routes/sessions.ts");
 const { readAttachments, storeAttachmentFile } = await import("./sessions/attachments.ts");
 const { createSessionLifecycle } = await import("./sessions/lifecycle.ts");
-const { setAgentStage } = await import("./sessions/stages.ts");
 const { createSessionViews } = await import("./sessions/views.ts");
 const {
   createSession,
@@ -392,38 +391,13 @@ test("PATCH checks existence inside the serialized mutation", async () => {
   );
 });
 
-test("PATCH places a stage as the operator and null hands it back", async () => {
-  const store = async (mutate: (records: readonly SessionRecord[]) => readonly SessionRecord[]) => [...mutate([{ ...record(), stage: "implementation", stageSource: "agent" }])];
-  const placed = await updateSession(record().id, { stage: "testing" }, store);
-  assert.equal(placed.stage, "testing");
-  assert.equal(placed.stageSource, "operator");
-  const cleared = await updateSession(record().id, { stage: null }, store);
-  assert.equal(cleared.stage, undefined);
-  assert.equal(cleared.stageSource, undefined);
-  await assert.rejects(() => updateSession(record().id, { stage: "shipping" }, store), /Session stage must be/);
-  await assert.rejects(() => updateSession(record().id, { stage: "backlog" }, store), /cannot be moved to Backlog/);
-});
-
-test("set_stage updates an agent stage but reports an operator placement instead of overriding it", async () => {
-  let stored: SessionRecord = record();
-  const store = async (mutate: (records: readonly SessionRecord[]) => readonly SessionRecord[]) => {
-    const next = [...mutate([stored])];
-    stored = next[0]!;
-    return next;
-  };
-  assert.deepEqual(await setAgentStage(stored.id, { stage: "investigation" }, store, () => ["https://github.com/o/r/pull/1"]), {
-    stage: "investigation", applied: true, message: "Stage set to Investigation.",
-  });
-  assert.equal(stored.stageSource, "agent");
-  assert.deepEqual(stored.stagePullRequests, ["https://github.com/o/r/pull/1"]);
-  stored = { ...stored, stage: "testing", stageSource: "operator" };
-  const refused = await setAgentStage(stored.id, { stage: "done" }, store);
-  assert.equal(refused.applied, false);
-  assert.equal(refused.stage, "testing");
-  assert.equal(stored.stage, "testing");
-  await assert.rejects(() => setAgentStage(stored.id, { stage: "later" }, store), /stage must be one of/);
-  await assert.rejects(() => setAgentStage(stored.id, { stage: "backlog" }, store), /Backlog holds backlog items/);
-  await assert.rejects(() => setAgentStage("missing", { stage: "done" }, store), /no longer exists/);
+test("PATCH ignores a stage key like every other it does not know", async () => {
+  const store = async (mutate: (records: readonly SessionRecord[]) => readonly SessionRecord[]) => [...mutate([record()])];
+  await assert.rejects(() => updateSession(record().id, { stage: "testing" }, store), /Nothing to change/);
+  const renamed = await updateSession(record().id, { title: "Renamed", stage: "testing" }, store);
+  assert.equal(renamed.title, "Renamed");
+  assert.equal("stage" in renamed, false);
+  assert.equal("stageSource" in renamed, false);
 });
 
 test("create and PATCH enforce the same bounded metadata contract", async () => {
@@ -531,7 +505,7 @@ test("a fork registers its conversation copy as a session of its own, without th
   const sessions = { accept: () => undefined, ensure: (started_: SessionRecord) => { started.push(started_); return true; } };
   const source: SessionRecord = {
     ...record(), id: "fork-source", title: "Plan the API", group: "backend", tool: "durable", piSessionFile: "durable:1",
-    model: "x/chosen", thinking: "high", pinned: true, unread: true, icon: "🚀", stage: "testing", stageSource: "operator",
+    model: "x/chosen", thinking: "high", pinned: true, unread: true, icon: "🚀",
     bot: "bot-1", parentId: "parent-1", createdByBot: "bot-1",
     jiraIssues: [{ key: "HUI-1", url: "https://example.atlassian.net/browse/HUI-1" }],
   };
@@ -542,7 +516,7 @@ test("a fork registers its conversation copy as a session of its own, without th
     { title: forked.title, group: forked.group, cwd: forked.cwd, tool: forked.tool, model: forked.model, thinking: forked.thinking, piSessionFile: forked.piSessionFile },
     { title: "Plan the API (fork)", group: "backend", cwd: source.cwd, tool: "durable", model: "x/chosen", thinking: "high", piSessionFile: "durable:2" },
   );
-  for (const mark of ["pinned", "unread", "icon", "stage", "stageSource", "jiraIssues", "bot", "parentId", "createdByBot"] as const) {
+  for (const mark of ["pinned", "unread", "icon", "jiraIssues", "bot", "parentId", "createdByBot"] as const) {
     assert.equal(forked[mark], undefined, mark);
   }
   assert.deepEqual(stored.map((session) => session.id), [forked.id], "registered before its runtime starts");

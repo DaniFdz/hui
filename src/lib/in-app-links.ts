@@ -1,6 +1,6 @@
 /**
  * Links in chat that point back into the app: a Markdown link whose target is one of HUI's own routes
- * (`/sessions/<id>`, `/bots/<id>`, `/settings/models`, `/kanban`, `/`) navigates through the app's own route instead of
+ * (`/sessions/<id>`, `/bots/<id>`, `/settings/models`, `/dashboard`, `/`) navigates through the app's own route instead of
  * reloading the document. Every other link, and every click that asks the browser for something else (a modifier key,
  * another button, a new tab, a download, a selection the drag across the link just made), is left to the browser. Here
  * is the rule for one click, kept a pure read so it is testable without a DOM, the one delegated listener the shell

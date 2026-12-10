@@ -313,7 +313,7 @@ test("a new session without a chosen level starts on Settings' default reasoning
   assert.equal((await put({ primary: "hui-e2e/fixture", thinking: "high" })).status, 200);
   const created = await call("/__hui/sessions", "POST", { cwd: workspace, title: "Default reasoning" });
   assert.equal(created.status, 200, JSON.stringify(created.body));
-  assert.equal((created.body["session"] as { thinking?: string }).thinking, "high", "what a suggestion or backlog item gets");
+  assert.equal((created.body["session"] as { thinking?: string }).thinking, "high", "what a suggestion gets");
   const chosen = await call("/__hui/sessions", "POST", { cwd: workspace, title: "Chosen reasoning", thinking: "low" });
   assert.equal(chosen.status, 200, JSON.stringify(chosen.body));
   assert.equal((chosen.body["session"] as { thinking?: string }).thinking, "low");

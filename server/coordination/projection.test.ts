@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { CoordinationSessionRow, DurableAsk } from "../api/coordination.ts";
+import type { SessionGoal } from "../api/sessions.ts";
 import { coordinationCounts, liveAsk, orderAsks, projectCoordination, type CoordinationSessionFacts, type PendingQuestion } from "./projection.ts";
 import type { CoordinationState } from "./store.ts";
 
@@ -16,6 +17,12 @@ const storedRow = (id: string, extra: Partial<CoordinationSessionRow> = {}): Coo
   sessionId: id, title: `Session ${id}`, group: "hui", state: "planning", dependsOn: [], files: [],
   contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0,
   updatedAt: "2026-04-01T10:00:00.000Z", ...extra,
+});
+
+/** A session's own objective, which is the settled signal now that the board's stage is gone. */
+const goal = (status: SessionGoal["status"]): SessionGoal => ({
+  objective: "Ship the shared status dashboard", status, createdAt: "2026-04-01T08:00:00.000Z",
+  updatedAt: "2026-04-01T11:00:00.000Z", continuations: 0,
 });
 
 const durableAsk = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
@@ -39,7 +46,6 @@ test("every session a group works on gets one row, and the ones nobody works on 
     sessions: [
       session("planning"),
       session("executing", { autonomous: true }),
-      session("done", { stage: "done" }),
       session("blocked", { runFailedAt: "2026-04-01T09:00:00.000Z" }),
       session("archived", { archived: true }),
       session("child", { parentId: "planning" }),
@@ -48,18 +54,17 @@ test("every session a group works on gets one row, and the ones nobody works on 
   });
   assert.deepEqual(board.groups.map((group) => group.group), ["hui"]);
   const rows = new Map(board.groups[0]!.sessions.map((row) => [row.sessionId, row.state]));
-  assert.deepEqual([...rows.keys()].sort(), ["blocked", "done", "executing", "planning"]);
+  assert.deepEqual([...rows.keys()].sort(), ["blocked", "executing", "planning"]);
   assert.equal(rows.get("planning"), "planning");
   assert.equal(rows.get("executing"), "executing");
-  assert.equal(rows.get("done"), "ready");
   assert.equal(rows.get("blocked"), "blocked");
   // Blocked first, so what cannot move without the operator is at the top of the lane.
   assert.equal(board.groups[0]!.sessions[0]!.sessionId, "blocked");
 });
 
-test("a stored row lends the board what a chief knows, and a merged one keeps its state", async () => {
+test("a stored row lends the board what a chief knows, and a settled one keeps its state", async () => {
   const board = project({
-    sessions: [session("s1"), session("s2", { stage: "done" })],
+    sessions: [session("s1"), session("s2"), session("s3")],
     state: stored({
       revision: 7,
       groups: {
@@ -68,6 +73,7 @@ test("a stored row lends the board what a chief knows, and a merged one keeps it
           rows: {
             s1: storedRow("s1", { planSummary: "Split the store", dependsOn: ["s0"], files: ["server/coordination/store.ts"], contractRev: 2, appliedRev: 1, supervisorAttempts: 1, supervisorBudget: 4, lastSupervisorNote: "Asked once" }),
             s2: storedRow("s2", { state: "merged" }),
+            s3: storedRow("s3", { state: "ready" }),
           },
           revisions: [{ seq: 1, statement: "Ship it", by: "operator", at: "2026-04-01T08:00:00.000Z", affectedSessionIds: ["s1"] }],
         },
@@ -85,12 +91,38 @@ test("a stored row lends the board what a chief knows, and a merged one keeps it
   assert.equal(first.supervisorAttempts, 1);
   assert.equal(first.supervisorBudget, 4);
   assert.equal(first.lastSupervisorNote, "Asked once");
-  assert.equal(rows.get("s2")!.state, "merged", "a chief who merged the work overrides the stage");
+  assert.equal(rows.get("s2")!.state, "merged", "a chief who merged the work says so, and the row keeps it");
+  assert.equal(rows.get("s3")!.state, "ready", "a row a chief marked ready is finished work");
   assert.equal(board.groups[0]!.revision, 3);
   assert.deepEqual(board.groups[0]!.revisions.map((rev) => rev.seq), [1]);
   assert.equal(board.revision, 7);
   // A row nobody wrote was written against the group's current contract.
   assert.equal(project({ sessions: [session("s3")], state: stored({ groups: { hui: { revision: 5, rows: {}, revisions: [] } } }) }).groups[0]!.sessions[0]!.contractRev, 5);
+});
+
+test("a session's own finished goal is what makes it ready, once nothing blocks it and no chief merged it", () => {
+  const board = project({
+    sessions: [
+      session("finished", { goal: goal("complete") }),
+      session("paused", { goal: goal("paused") }),
+      session("no-goal"),
+      session("blocked-finished", { goal: goal("complete"), runFailedAt: "2026-04-01T09:00:00.000Z" }),
+      session("merged-finished", { goal: goal("complete") }),
+    ],
+    // A stored row that still says the session is executing does not outrank its own settled goal.
+    state: stored({ groups: { hui: { revision: 0, rows: {
+      finished: storedRow("finished", { state: "executing" }),
+      "merged-finished": storedRow("merged-finished", { state: "merged" }),
+    }, revisions: [] } } }),
+  });
+  const rows = new Map(board.groups[0]!.sessions.map((row) => [row.sessionId, row.state]));
+  assert.equal(rows.get("finished"), "ready", "a completed goal is finished work awaiting its merge");
+  assert.equal(rows.get("paused"), "planning", "a paused goal is the supervisor's to settle, so the row is derived as before");
+  assert.equal(rows.get("no-goal"), "planning", "a session with no goal says nothing about being finished");
+  assert.equal(rows.get("blocked-finished"), "blocked", "what cannot move without the operator comes before a finished goal");
+  assert.equal(rows.get("merged-finished"), "merged", "a chief who merged the work still says so");
+  assert.equal(board.counts.ready, 1, "only the session whose goal finished counts as ready");
+  assert.equal(board.counts.inFlight, 2, "and the other two still move");
 });
 
 test("a live pending question becomes an ask, and the durable one it mirrors keeps what was recorded", async () => {
@@ -130,10 +162,11 @@ test("a live pending question becomes an ask, and the durable one it mirrors kee
 
 test("a session with a live card is blocked on it, and a card with no session is left out of the rows", async () => {
   const board = project({
-    sessions: [session("s1", { stage: "done" })],
+    sessions: [session("s1")],
+    state: stored({ groups: { hui: { revision: 0, rows: { s1: storedRow("s1", { state: "ready" }) }, revisions: [] } } }),
     questions: new Map([["s1", [{ id: "q1", method: "secret", title: "Stripe key", message: "Paste the test key" }]]]),
   });
-  assert.equal(board.groups[0]!.sessions[0]!.state, "blocked", "waiting on the operator outranks a finished stage");
+  assert.equal(board.groups[0]!.sessions[0]!.state, "blocked", "waiting on the operator outranks a finished row");
   assert.equal(board.asks[0]!.kind, "secret");
   assert.equal(board.asks[0]!.question, "Paste the test key");
   assert.equal(board.asks[0]!.freeText, true);
@@ -214,14 +247,13 @@ test("archiving a session hides its row and asks, and restoring it brings both b
 test("a state the gateway or a chief wrote stands, so a mode switch and a plan's approval reach the board at once", async () => {
   const { projectCoordination } = await import("./projection.ts");
   const facts = [{ id: "s1", title: "Parser rewrite", group: "hui", updatedAt: "2026-05-01T08:00:00.000Z" }];
-  const stored = (state: "planning" | "executing") => ({
+  const stored = (state: "planning" | "executing" | "ready") => ({
     version: 1, revision: 1, asks: [],
     groups: { hui: { revision: 0, revisions: [], rows: { s1: { sessionId: "s1", title: "Parser rewrite", group: "hui", state, dependsOn: [], files: [], contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0, updatedAt: "2026-05-01T08:00:00.000Z" } } } },
   }) as never;
-  const board = (state: "planning" | "executing") => projectCoordination({ sessions: facts, pendingQuestionsBySession: new Map(), stored: stored(state) });
+  const board = (state: "planning" | "executing" | "ready") => projectCoordination({ sessions: facts, pendingQuestionsBySession: new Map(), stored: stored(state) });
   assert.equal(board("executing").groups[0]!.sessions[0]!.state, "executing", "a session approved into executing says so before its record does");
   assert.equal(board("planning").groups[0]!.sessions[0]!.state, "planning", "and one switched off says planning");
-  // A session that reached done is ready whatever a row said before it.
-  const done = projectCoordination({ sessions: [{ ...facts[0]!, stage: "done" }], pendingQuestionsBySession: new Map(), stored: stored("executing") });
-  assert.equal(done.groups[0]!.sessions[0]!.state, "ready");
+  // A row a chief or the gateway settled as ready stands over what the facts would derive.
+  assert.equal(board("ready").groups[0]!.sessions[0]!.state, "ready", "finished work the gateway recorded stays finished");
 });

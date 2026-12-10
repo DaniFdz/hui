@@ -24,7 +24,7 @@ const NAVIGATION_TIMEOUT_MS = 4_000;
 const TEMPORARY_STATUS = new Set([502, 503, 504]);
 const MANIFESTS = new Set(["/offline-build.json", "/offline-inventory.json"]);
 const STATIC_FILE = /\.[a-z0-9]+$/iu;
-const PAGES = new Set(["/", "/about", "/activity", "/config", "/contributions", "/connection", "/cron", "/dashboard", "/debug", "/labs", "/logs", "/memory-import", "/model-providers", "/model-setup", "/new-session", "/plugin", "/plugins", "/profile", "/sessions", "/skill-workshop", "/skills", "/tasks", "/usage", "/kanban", "/worktrees", "/settings", "/bots"]);
+const PAGES = new Set(["/", "/about", "/activity", "/config", "/contributions", "/connection", "/cron", "/dashboard", "/debug", "/labs", "/logs", "/memory-import", "/model-providers", "/model-setup", "/new-session", "/plugin", "/plugins", "/profile", "/sessions", "/skill-workshop", "/skills", "/tasks", "/usage", "/worktrees", "/settings", "/bots"]);
 const DEEP_LINK = /^\/(?:sessions|bots)\/[^/.]+$/u;
 const SETTINGS = /^\/settings\/(?:appearance|notifications|connection|integrations|workers|worktrees|models|tools|skills|automation|plugins|memory|security|diagnostics|sessions)$/u;
 

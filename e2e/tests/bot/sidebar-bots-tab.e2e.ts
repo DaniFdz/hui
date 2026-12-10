@@ -13,7 +13,7 @@ test("Agents and Bots keep the navigation and swap only the list, with the choic
   const navigation = screen.getByLabel("Primary navigation");
   const checkNavigation = async () => {
     await expect(navigation).toBeVisible();
-    await expect.poll(() => hui.textOf(navigation)).toBe("Dashboard Contributions Kanban Sessions Usage Settings");
+    await expect.poll(() => hui.textOf(navigation)).toBe("Dashboard Contributions Sessions Usage Settings");
   };
   await expect(agents).toBeVisible();
   await expect(bots).toBeVisible();

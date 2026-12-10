@@ -12,7 +12,7 @@ import {
 
 const ID = "195c3659-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OTHER = "195c3659-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-const session = (id: string, extra: Partial<SessionView> = {}) => ({ id, title: id, status: "idle", stage: "investigation", ...extra }) as SessionView;
+const session = (id: string, extra: Partial<SessionView> = {}) => ({ id, title: id, status: "idle", ...extra }) as SessionView;
 const group = (...sessions: SessionView[]) => ({ label: "ungrouped", sessions }) as unknown as SessionGroup;
 
 test("a reference names a full id or a hex prefix of at least eight characters", () => {
@@ -50,26 +50,24 @@ test("a registry id in another case resolves from any case of the query", () => 
   assert.equal(lookupSessionReference("195c3659")?.title, "Fix the drawer");
 });
 
-test("a resolved reference carries the title, status, stage and pull requests the registry holds", () => {
+test("a resolved reference carries the title, status and pull requests the registry holds", () => {
   const pullRequests = [{ number: 7, repository: "hui", url: "https://example.com/7" }, { number: 8, repository: "hui", url: "https://example.com/8" }];
-  publishSessionReferences([group(session(ID, { title: "Fix the drawer", status: "running", stage: "implementation", worker: { id: "w", name: "devbox" }, pullRequests }))]);
+  publishSessionReferences([group(session(ID, { title: "Fix the drawer", status: "running", worker: { id: "w", name: "devbox" }, pullRequests }))]);
   const reference = lookupSessionReference("195c3659");
   assert.deepEqual(reference, {
     id: ID,
     title: "Fix the drawer",
     status: "running",
     worker: { id: "w", name: "devbox" },
-    stage: "implementation",
     pullRequestCount: 2,
   });
   assert.equal(sessionReferenceLabel(reference!), "Open session Fix the drawer (Running)");
-  assert.equal(sessionReferenceDetail(reference!), "Fix the drawer · Running · Implementation · 2 pull requests");
+  assert.equal(sessionReferenceDetail(reference!), "Fix the drawer · Running · 2 pull requests");
 });
 
-test("a reference with no stage and no pull request says only what it has", () => {
-  publishSessionReferences([group(session(ID, { title: "Fix the drawer", stage: undefined }))]);
+test("a reference with no pull request says only what it has", () => {
+  publishSessionReferences([group(session(ID, { title: "Fix the drawer" }))]);
   const reference = lookupSessionReference(ID);
-  assert.equal(reference?.stage, undefined);
   assert.equal(sessionReferenceDetail(reference!), "Fix the drawer · Idle");
   assert.equal(sessionReferenceDetail({ ...reference!, pullRequestCount: 1 }), "Fix the drawer · Idle · 1 pull request");
 });

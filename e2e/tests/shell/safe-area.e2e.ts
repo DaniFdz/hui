@@ -72,7 +72,7 @@ test("every route's own chrome starts below the status bar, not only the shell's
   const starts = [
     { route: "/", chrome: "Open navigation" },
     { route: "/sessions", chrome: "Open navigation" },
-    { route: "/kanban", chrome: "Open navigation" },
+    { route: "/dashboard", chrome: "Open navigation" },
     { route: "/usage", chrome: "Open navigation" },
     { route: "/settings/appearance", chrome: "Open settings navigation" },
     { route: "/settings/integrations", chrome: "Open settings navigation" },

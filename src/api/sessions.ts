@@ -5,7 +5,7 @@
  */
 import type {
   AutonomousMode, GroupSupervisorMode, QuestionnaireQuestion, SessionGroupCreateRequest, SessionList, SessionListUpdate,
-  SessionSearchResult, SessionStage, SessionStatus, SessionView, TranscriptMetrics,
+  SessionSearchResult, SessionStatus, SessionView, TranscriptMetrics,
 } from "./schema/sessions.ts";
 
 /** One question's answer from the questionnaire card: chosen labels and typed text. */
@@ -318,8 +318,6 @@ export async function renameSession(
     archived?: boolean;
     unread?: boolean;
     icon?: string;
-    /** Operator placement; `null` hands the stage back to the agent. */
-    stage?: SessionStage | null;
   },
 ): Promise<SessionView> {
   const body = await fetchJson<{ session?: SessionView }>(

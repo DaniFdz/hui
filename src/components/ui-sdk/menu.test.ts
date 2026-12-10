@@ -59,7 +59,7 @@ function view(value: unknown): string {
 }
 
 const PANEL: MenuPanelOptions = {
-  className: "session-menu kanban-card__stage-menu",
+  className: "session-menu sidebar-session-sort-menu",
   placement: "bottom-end",
   distance: "4",
   label: "Options for Fix the thing",
@@ -84,7 +84,7 @@ function markup(kind: "wa" | "sdk", overrides: Partial<MenuPanelOptions> = {}): 
 test("below the floor the seam draws the Web Awesome dropdown the views drew themselves, with the host's class on it", () => {
   assert.equal(
     markup("wa"),
-    '<wa-dropdown class="session-menu kanban-card__stage-menu" placement="bottom-end" distance="4" '
+    '<wa-dropdown class="session-menu sidebar-session-sort-menu" placement="bottom-end" distance="4" '
       + 'aria-label="Options for Fix the thing" .open=false @wa-show=fn @wa-hide=fn @wa-after-show=fn '
       + '@wa-after-hide=fn @wa-select=fn></wa-dropdown>',
     "one dropdown carrying everything the view once set on its own, and the five listeners re-reporting from the host",
@@ -94,7 +94,7 @@ test("below the floor the seam draws the Web Awesome dropdown the views drew the
 test("a menu with no placement, distance or label says so: Web Awesome's own defaults apply rather than HUI's guesses", () => {
   assert.equal(
     markup("wa", { placement: null, distance: null, label: null }),
-    '<wa-dropdown class="session-menu kanban-card__stage-menu" placement=nothing distance=nothing aria-label=nothing '
+    '<wa-dropdown class="session-menu sidebar-session-sort-menu" placement=nothing distance=nothing aria-label=nothing '
       + '.open=false @wa-show=fn @wa-hide=fn @wa-after-show=fn @wa-after-hide=fn @wa-select=fn></wa-dropdown>',
   );
 });

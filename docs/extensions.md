@@ -26,7 +26,7 @@ product contract is in [SPEC.md](../SPEC.md#gateway-extensions).
 | Add a new Work view kind (terminal, diff, VS Code…) | **No** | Core HUI owns Work views and their processes |
 | Add a Settings page | **No** | No settings contribution point |
 | Call HUI's own routes or DOM from a panel/page | **No** | The bridge forwards only the extension's declared routes |
-| Read HUI's sessions, backlog, usage or settings | **Not yet** | No general context API; `github.contributions` is the first capability |
+| Read HUI's sessions, usage or settings | **Not yet** | No general context API; `github.contributions` is the first capability |
 | Register a provider, model, MCP server or theme | **No** | HUI owns model routing and themes |
 | Add slash commands, keyboard shortcuts or flags | **No** | The agent layer has PI extensions; gateway extensions do not register UI commands |
 | Put secrets in a panel or page | **No** | Page files are served before the `x-hui` gate and are public |
@@ -116,12 +116,12 @@ A “no” above is a core change, not a missing flag:
 
 - **Header, status bar, transcript, Work view or Settings page:** needs a new UI
   contribution point and a versioned component contract.
-- **Sessions, backlog, usage or settings data:** needs the gateway context to
+- **Sessions, usage or settings data:** needs the gateway context to
   grow read (and later write) capabilities, with tests and a schema.
 - **Providers, models, MCP or themes:** HUI owns routing and presentation;
   those need a deliberate product decision.
 
-The page program is porting Contributions, Dashboard and Kanban in that order;
+The page program is porting Contributions and Dashboard in that order;
 the packaged/default/eject machinery is already in place. Until then, a page or
 panel can expose the part of those features that their routes can serve.
 

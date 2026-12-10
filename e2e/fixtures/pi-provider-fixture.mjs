@@ -1566,19 +1566,8 @@ const server = createServer(async (request, response) => {
     return finish(response);
   }
   if (source.includes("Name the Git branch")) {
-    // Utility-model worktree name for the backlog start dialog, deliberately
-    // with a prefix, type word and Jira key that HUI must strip. A task titled
-    // with E2E_HOLD_BRANCH waits for POST /control/release-replay, so a check
-    // can type its own name before this late suggestion arrives.
-    if (source.includes("E2E_HOLD_BRANCH")) {
-      const released = await new Promise((resolve) => {
-        const release = () => { replayWaiters.delete(release); resolve(true); };
-        replayWaiters.add(release);
-        response.once("close", () => { replayWaiters.delete(release); resolve(false); });
-        signalReplayReady();
-      });
-      if (!released) return;
-    }
+    // Utility-model worktree name for a session started in a new worktree, deliberately
+    // with a prefix, type word and Jira key that HUI must strip.
     text(response, "feature/CI-2-fix-rate-limit-jira-proxy");
     return finish(response);
   }

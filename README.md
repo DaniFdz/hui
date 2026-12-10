@@ -40,12 +40,6 @@ offline reading only.
 
 ## See it in action
 
-### Kanban
-
-The Dashboard shows what every session is doing and what needs you first; the board puts the same sessions in their stage. Agents move their own cards, a backlog item starts in its own worktree, and every session gets a task progress card.
-
-https://github.com/user-attachments/assets/259027fe-a5f8-4eb2-927d-208ddb5ca847
-
 ### Composer
 
 Write plain Markdown in the composer and see lists, fences and tables drawn in place; rewrite the draft with the utility model, or hold the microphone and dictate the next sentence.

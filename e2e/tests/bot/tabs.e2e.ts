@@ -12,14 +12,14 @@ test("the Agents | Bots switch swaps the list, keeps the navigation ending with 
     await hui.sessionList();
     const navigation = screen.getByTestId("primary-navigation");
     await expect(navigation).toBeVisible();
-    await expect.poll(() => hui.textOf(navigation)).toBe("Dashboard Contributions Kanban Sessions Usage Settings");
+    await expect.poll(() => hui.textOf(navigation)).toBe("Dashboard Contributions Sessions Usage Settings");
     await expect(screen.getByRole("tab", "Agents")).toHaveAttribute("aria-selected", "true");
 
     // Bots swaps the session list for the roster and keeps the destinations.
     await screen.getByRole("tab", "Bots").tap();
     await expect(screen.getByRole("tab", "Bots")).toHaveAttribute("aria-selected", "true");
     await expect(navigation).toBeVisible();
-    await expect.poll(() => hui.textOf(navigation)).toBe("Dashboard Contributions Kanban Sessions Usage Settings");
+    await expect.poll(() => hui.textOf(navigation)).toBe("Dashboard Contributions Sessions Usage Settings");
     await expect(screen.getByPlaceholder("Search bots")).toBeVisible();
     await expect(screen.getByText("Tab Bot")).toBeVisible();
 

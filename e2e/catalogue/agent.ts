@@ -515,16 +515,6 @@ const cases: UseCase[] = [
     phone: "required",
   },
   {
-    id: "AGENT-051",
-    title: "Add a suggested task to the backlog",
-    behaviour: "Add to backlog (a button of its own without Jira, or under More filing options with Jira) shows Added “<title>” to the Kanban backlog., removes the card, and the board's Backlog then holds it as a Local task with its problem preview and directory.",
-    spec: ["docs/api.md#suggested-tasks", "docs/api.md#post-__huisessionsidsuggestionssidbacklog", "docs/api.md#kanban-backlog", "SPEC.md#kanban"],
-    surfaces: ["route:POST /__hui/sessions/:id/suggestions/:sid/backlog"],
-    journeys: ["task-suggestions", "kanban"],
-    web: "required",
-    phone: "required",
-  },
-  {
     id: "AGENT-052",
     title: "File a suggested task in Jira",
     behaviour: "With Jira connected, Create Jira task opens the Jira dialog linked to the conversation, with the card's title as summary and its Problem and Proposed fix as description. Create shows Created Jira work item <KEY>. and removes the card.",

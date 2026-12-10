@@ -4,7 +4,7 @@
  * the models it can switch to and the one it runs on, its context usage, thinking level, fast and Autonomous modes, with the
  * requests that change them and the once-per-selection model list request; the pending question with the focus it
  * returns to; the live compaction; and the copied-message mark. The shell reads its props and receives the stream's
- * frames that belong to the composer, the backlog and the sidebar.
+ * frames that belong to the composer, the task suggestions and the sidebar.
  */
 import type { LitElement, ReactiveController, ReactiveControllerHost } from "lit";
 import { loadModels, openSession, setSessionAutonomous, setSessionFast, setSessionModel, setSessionThinking, subscribeSession, type AutonomousMode, type RuntimeCompaction, type RuntimeEvent, type RuntimeModel, type RuntimeQuestion, type RuntimeUsage, type SessionConnection, type SessionStatus, type SessionStreamSnapshot, type SessionView, type SubagentTaskView, type TranscriptItem } from "../api/sessions.ts";

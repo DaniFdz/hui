@@ -339,7 +339,7 @@ test("automation receives all sessions and controller state, and navigation star
 /* ── a bot's own work ─────────────────────────────────────────────────────── */
 
 const started = (id: string, status: SessionView["status"]): SessionView => ({
-  id, title: id, group: "g1", cwd: "/work", displayCwd: "/work", tool: "durable", status, stage: "investigation", stageOrigin: "default",
+  id, title: id, group: "g1", cwd: "/work", displayCwd: "/work", tool: "durable", status,
   createdAt: "2026-11-20T09:00:00.000Z", updatedAt: "2026-11-20T09:00:00.000Z", createdBy: { id: BOT.id, handle: BOT.handle, name: BOT.name },
 } as SessionView);
 

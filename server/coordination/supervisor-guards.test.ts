@@ -57,7 +57,6 @@ test("every state that is somebody else's decision leaves the session alone", ()
     [{ archived: true }, "archived"],
     [{ botChat: true }, "bot-chat"],
     [{ subagent: true }, "subagent"],
-    [{ stage: "done" }, "done"],
     [{ goalStatus: "complete" }, "goal-settled"],
     [{ goalStatus: "paused" }, "goal-settled"],
     ...["starting", "running", "reconnecting", "disconnected"].map((status) => [{ status }, "active-turn"] as [Partial<StopFacts>, string]),

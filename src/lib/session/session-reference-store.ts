@@ -8,21 +8,18 @@
  * The index (an id map keyed by lowercase id, plus the sorted lowercase ids a prefix range is found in) is built once per
  * published list, on the first lookup after it, never per message and never per lookup, so a chat with many chips costs
  * one scan per registry change: the list arrives over the session stream and a publish drops the index, so nothing in
- * this path polls. An exact id wins over a prefix two sessions share. The status and stage wording is
- * `lib/session/labels.ts`'s and `lib/kanban.ts`'s; this module owns only resolution.
+ * this path polls. An exact id wins over a prefix two sessions share. The status wording is
+ * `lib/session/labels.ts`'s; this module owns only resolution.
  */
 import type { SessionGroup, SessionStatus } from "../../api/sessions.ts";
-import type { SessionStage } from "../../api/schema/sessions.ts";
-import { isSessionStage, SESSION_STAGE_LABELS } from "../kanban.ts";
 import { sessionStatusLabel } from "./labels.ts";
 
-/** What one resolved `session:<id>` reference shows: the session's title and the status and stage beside it. */
+/** What one resolved `session:<id>` reference shows: the session's title and the status beside it. */
 export type SessionReference = {
   id: string;
   title: string;
   status: SessionStatus;
   worker?: { id: string; name: string };
-  stage?: SessionStage;
   pullRequestCount: number;
 };
 
@@ -59,7 +56,6 @@ function buildIndex(groups: readonly SessionGroup[]): SessionIndex {
         title: session.title,
         status: session.status,
         ...(session.worker ? { worker: { id: session.worker.id, name: session.worker.name } } : {}),
-        ...(isSessionStage(session.stage) ? { stage: session.stage } : {}),
         pullRequestCount: session.pullRequests?.length ?? 0,
       });
     }
@@ -120,13 +116,12 @@ export function sessionReferenceLabel(reference: SessionReference): string {
   return `Open session ${reference.title} (${sessionStatusLabel(reference)})`;
 }
 
-/** The tooltip of a resolved reference: its title, status, stage and pull requests, where it has them. */
+/** The tooltip of a resolved reference: its title, status and pull requests, where it has them. */
 export function sessionReferenceDetail(reference: SessionReference): string {
   const pullRequests = reference.pullRequestCount;
   return [
     reference.title,
     sessionStatusLabel(reference),
-    ...(isSessionStage(reference.stage) ? [SESSION_STAGE_LABELS[reference.stage]] : []),
     ...(pullRequests > 0 ? [`${pullRequests} pull request${pullRequests === 1 ? "" : "s"}`] : []),
   ].join(" · ");
 }

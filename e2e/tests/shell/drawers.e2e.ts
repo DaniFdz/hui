@@ -171,8 +171,8 @@ test("widening the window with either drawer open closes it and leaves the deskt
   await expect(screen.getByRole("button", "Open navigation")).toHaveAttribute("aria-expanded", "false");
   await expect.poll(() => hui.reachable(start)).toBe(true);
   await hui.wideScreen();
-  await screen.getByTestId("nav-item").filter({ hasText: "Kanban" }).tap();
-  await expect(screen.getByTestId("page-title")).toHaveText("Kanban");
+  await screen.getByTestId("nav-item").filter({ hasText: "Usage" }).tap();
+  await expect(screen.getByTestId("page-title")).toHaveText("Usage");
 
   await hui.phoneScreen();
   await hui.open("/settings/appearance");

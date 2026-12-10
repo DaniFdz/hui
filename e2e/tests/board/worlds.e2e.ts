@@ -2,30 +2,28 @@
  * The fixture worlds' capability checks: each world is another disposable gateway started by the checkout's own
  * visual-verification launcher with the flag that seeds it (`world.ts`), which is what the suite's single launcher
  * cannot be reconfigured into per test. Proven here, not in `e2e/tests/**`, because they check what the fixture can
- * drive: a Jira world makes a board card carry its work item's status and the Backlog list the items assigned to me
- * (BOARD-017 and the linked-item clauses of BOARD-002 to BOARD-037), a GitHub world makes the Contributions page read
- * the fake `gh` (BOARD-044 to BOARD-050), and an activity world seeds recorded work at chosen past times, a late-night
- * block included (BOARD-051 to BOARD-062).
+ * drive: a Jira world makes a session's row carry its linked work item's key, status and summary (BOARD-033), a GitHub
+ * world makes the Contributions page read the fake `gh` (BOARD-044 to BOARD-050), and an activity world seeds recorded
+ * work at chosen past times, a late-night block included (BOARD-051 to BOARD-062).
  */
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-test("hui.world('jira') starts a gateway whose Jira is connected, so the Backlog lists the items assigned to me and a card carries its work item's status", { tags: ["BOARD-017"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("hui.world('jira') starts a gateway whose Jira is connected, so a linked session's row carries its work item's key, status and summary", { tags: ["BOARD-033"], platforms: ["web"] }, async ({ screen, hui }) => {
   const world = await hui.world("jira");
   const session = await world.createSession({ title: "Linked to CI-1" });
-  // The dialog's own call: confirm the item is visible, then store the reference.
+  // The dialog's own call: store the reference, then read what Jira answers for it.
   await world.api("POST", `/__hui/sessions/${session.id}/jira/link`, { key: "CI-1" });
+  // The facts come from the fake Jira, not from the key alone: its search finds the work item with its status and summary.
+  const found = await world.api<{ issues: { key: string; summary: string; status?: string }[] }>("GET", "/__hui/jira/issues?query=CI-1");
+  const issue = found.issues.find((candidate) => candidate.key === "CI-1");
+  expect(issue?.summary).toBe("Pipeline reliability");
+  expect(issue?.status).toBe("In Progress");
 
-  await hui.open(`${world.url}/kanban`);
-  const board = screen.getByLabel("Kanban board");
-  // The Backlog half reads the fake Jira's assigned To Do items, not the note that says to connect one.
-  await expect(board.getByRole("button", { name: "Developer tooling polish, Jira work item. Start a session" })).toBeVisible();
-  await expect(board.getByRole("button", { name: "On-call hygiene, Jira work item. Start a session" })).toBeVisible();
-  await expect(screen.getByText("Connect Jira in Settings → Integrations to list the work items assigned to you.")).toBeHidden();
-  // The facts come from Jira too: a key with its status and summary, which is what a card without a connection cannot say.
-  await expect(board.getByRole("link", { name: "Jira CI-1, in progress: Pipeline reliability" })).toBeVisible();
+  await hui.open(`${world.url}/`);
+  await expect(screen.getByRole("link", { name: /^Linked to CI-1, status idle, tool \w+, Jira CI-1, in progress: Pipeline reliability$/u })).toBeVisible();
 });
 
 test("hui.world('github') starts a gateway whose gh is the fixture's, so Contributions reads its accounts and says when none is signed in", { tags: ["BOARD-044"], platforms: ["web"] }, async ({ screen, hui }) => {

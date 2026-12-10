@@ -15,7 +15,7 @@ test("a row's card opens on hover or focus with the age, workspace, paused plan 
   await expect(screen.getByTestId("run-status-trigger")).toHaveAccessibleName(/1 of 2 steps done/u);
 
   await hui.open("/");
-  const row = screen.getByRole("link", { name: /^Preview me, status idle, tool durable, stage investigation$/u });
+  const row = screen.getByRole("link", { name: /^Preview me, status idle, tool durable$/u });
   const plan = screen.getByLabel("Verify presentation, paused");
   const notes = screen.getByLabel("Agent Notepad");
 

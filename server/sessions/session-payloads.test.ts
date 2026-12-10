@@ -4,9 +4,6 @@ import type { SessionPullRequest } from "../api/github.ts";
 import type { SubagentRecord } from "./sessions.ts";
 
 type LegacySessionStatus = "idle" | "running" | "waiting" | "starting" | "error" | "reconnecting" | "disconnected";
-type LegacySessionStage = "investigation" | "implementation" | "testing" | "done";
-type LegacySessionStageSource = "operator" | "agent" | "pullRequest";
-type LegacySessionStageOrigin = LegacySessionStageSource | "default";
 type LegacyWorktreeProgress = {
   phase: "naming" | "preparing" | "checkout" | "filtering" | "finalizing";
   percent?: number;
@@ -50,8 +47,6 @@ type LegacySessionView = {
   parentId?: string;
   subagent?: Omit<SubagentRecord, "task" | "summary">;
   bot?: { id: string; handle: string; name: string };
-  stage: LegacySessionStage;
-  stageOrigin: LegacySessionStageOrigin;
   createdAt: string;
   updatedAt: string;
 };
@@ -79,12 +74,6 @@ type LegacyTranscriptMetrics = {
 test("the session schemas preserve their existing server types", () => {
   expectTypeOf<LegacySessionStatus>().toMatchTypeOf<Api.SessionStatus>();
   expectTypeOf<Api.SessionStatus>().toMatchTypeOf<LegacySessionStatus>();
-  expectTypeOf<LegacySessionStage>().toMatchTypeOf<Api.SessionStage>();
-  expectTypeOf<Api.SessionStage>().toMatchTypeOf<LegacySessionStage>();
-  expectTypeOf<LegacySessionStageSource>().toMatchTypeOf<Api.SessionStageSource>();
-  expectTypeOf<Api.SessionStageSource>().toMatchTypeOf<LegacySessionStageSource>();
-  expectTypeOf<LegacySessionStageOrigin>().toMatchTypeOf<Api.SessionStageOrigin>();
-  expectTypeOf<Api.SessionStageOrigin>().toMatchTypeOf<LegacySessionStageOrigin>();
   expectTypeOf<LegacyWorktreeProgress>().toMatchTypeOf<Api.WorktreeProgress>();
   expectTypeOf<Api.WorktreeProgress>().toMatchTypeOf<LegacyWorktreeProgress>();
   expectTypeOf<SubagentRecord>().toMatchTypeOf<Api.SessionSubagent>();
