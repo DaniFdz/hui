@@ -36,7 +36,7 @@ test("the Dashboard is in the sidebar with the other destinations, by click and 
   await expect(navigation.getByText("Dashboard")).toBeVisible();
   await navigation.getByText("Dashboard").tap();
   await expect(dashboard).toBeVisible();
-  await expect(screen.getByText("The sessions in flight and the resource use of the machines that run them.")).toBeVisible();
+  await expect(screen.getByTestId("page-title")).toHaveText("Dashboard");
 
   await hui.open("/usage");
   await hui.open("/dashboard");
@@ -135,6 +135,19 @@ test("Dashboard queues a parked session and a running one in three lanes, and ch
   await expect(screen.getByTestId("transcript").getByText("Replay prefix —", { exact: false })).toBeVisible();
   await hui.provider.release();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+
+  // Back on the Dashboard, the parked row archives itself from its head, and the archived session the page counts
+  // ends in a button that opens them in Sessions.
+  await hui.open("/dashboard");
+  const parked = row(screen, "Dashboard parked");
+  await expect(parked).toBeVisible();
+  await parked.getByRole("button", "Archive Dashboard parked").tap();
+  await expect(lane(screen, "ready").getByText("Dashboard parked")).toHaveCount(0);
+  await screen.getByRole("button", "Dismiss archive notification").tap();
+  const archived = screen.getByTestId("dashboard-archived");
+  await expect(archived).toContainText("1 archived session kept on disk.");
+  await archived.getByRole("button", "Recover in Sessions").tap();
+  await expect(screen.getByTestId("page-title")).toHaveText("Sessions");
 });
 
 test("a decision is answered on the board, from the options its card draws", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -275,12 +288,29 @@ test("a crashed runtime waits in Needs you with no Resume, and its row opens the
   const crashed = row(screen, "Dashboard crashed");
   await expect(crashed).toContainText("The last run failed.");
   await expect(crashed.getByRole("button", "Resume")).toHaveCount(0);
-  await expect(crashed.getByRole("link", "Open Dashboard crashed", { exact: true })).toBeVisible();
+  // The row's title is its one way into the session: no lane draws a plain Open beside it any more.
+  await expect(crashed.getByRole("link", "Dashboard crashed", { exact: true })).toBeVisible();
+  await expect(crashed.getByRole("button", "Open Dashboard crashed")).toHaveCount(0);
   await expect(lane(screen, "ready").getByText("Dashboard crashed")).toHaveCount(0);
   await expect.poll(async () => (await listed(hui, session.id))?.status, { timeout: 30_000 }).toBe("error");
 
+  // The head's own toggle opens that session's status in place, and folds it again.
+  const toggle = crashed.getByRole("button", "Status of Dashboard crashed");
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const detail = crashed.getByTestId("dashboard-detail");
+  await expect(detail).toBeVisible();
+  // The panel opens with the session's own status word and the reason it stopped, not the facts list it used to dump:
+  // this run wrote no plan, so a status line and the failure are all it has to say.
+  await expect(detail).toContainText("Error");
+  await expect(detail.getByTestId("dashboard-detail-failure")).toBeVisible();
+  await expect(detail).not.toContainText("Last change");
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(crashed.getByTestId("dashboard-detail")).toHaveCount(0);
+
   // Opening it is the retry: the session is back in front of the operator, ready for its next message.
-  await crashed.getByRole("link", "Open Dashboard crashed", { exact: true }).tap();
+  await crashed.getByRole("link", "Dashboard crashed", { exact: true }).tap();
   if (desktop) await expect(screen.getByTestId("session-title", { visible: true })).toHaveText("Dashboard crashed");
   await expect(screen.getByLabel("Message")).toBeEnabled();
 });

@@ -12,11 +12,12 @@
  * and a dismissal read the board again at once instead of waiting for the next poll.
  *
  * The session counts and lanes come from the session list the app already holds, narrowed by the filters the operator
- * sets, which survive leaving the page and back. It also answers a waiting session and resumes a stopped one, one
- * action at a time per session, keeping the last action's error until the operator dismisses it or the next action
- * starts. A successful action keeps its session blocked until the session list shows the change it asked for, because
- * the row that was clicked lives until the next list frame; a failure frees it at once. The session list itself still
- * arrives on the app's own stream.
+ * sets, which survive leaving the page and back. So do the rows the operator opened: a row's own status stays open when
+ * they leave the Dashboard and come back, unlike a lane, which folds once the page is gone. It also answers a waiting
+ * session and resumes a stopped one, one action at a time per session, keeping the last action's error until the
+ * operator dismisses it or the next action starts. A successful action keeps its session blocked until the session list
+ * shows the change it asked for, because the row that was clicked lives until the next list frame; a failure frees it at
+ * once. The session list itself still arrives on the app's own stream.
  */
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 import { answerAsk, dismissAsk, fetchCoordination } from "../api/coordination.ts";
@@ -82,6 +83,9 @@ export class DashboardController implements ReactiveController {
   chartHover: number | null = null;
   /** Expanded lane keys; a lane stays open only while it has more than `DASHBOARD_ROWS` rows. */
   expandedLists: ReadonlySet<string> = new Set();
+  /** Session ids whose row shows its own status. It survives leaving the page and back, so a row the operator opened is
+   * still open when they return. */
+  expandedRows: ReadonlySet<string> = new Set();
   /** What narrows the lanes; it survives leaving the page and back, and a reload clears it. */
   filters: SessionFilters = EMPTY_FILTERS;
   /** Sessions with an action in flight, so a second click asks the gateway nothing. A session stays here after a
@@ -241,6 +245,14 @@ export class DashboardController implements ReactiveController {
     const next = new Set(this.expandedLists);
     if (!next.delete(key)) next.add(key);
     this.expandedLists = next;
+    this.#host.requestUpdate();
+  };
+
+  /** Opens or folds one session row's own status. Nothing else folds it, and leaving the page keeps it as it is. */
+  toggleRow = (id: string): void => {
+    const next = new Set(this.expandedRows);
+    if (!next.delete(id)) next.add(id);
+    this.expandedRows = next;
     this.#host.requestUpdate();
   };
 

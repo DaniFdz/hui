@@ -340,6 +340,19 @@ test("a filter narrows the lanes the page folds", () => {
   assert.deepEqual([...controller.expandedLists], ["needs-you"], "a lane that grows again starts folded");
 });
 
+test("a row opens on its own toggle and keeps a sibling row as it was", () => {
+  const { controller, host } = setup();
+  assert.deepEqual([...controller.expandedRows], [], "the page opens with every row folded");
+  controller.toggleRow("runner");
+  assert.deepEqual([...controller.expandedRows], ["runner"], "a row opens on its own");
+  assert.equal(host.updates, 1, "the page redraws with the row open");
+  controller.toggleRow("planner");
+  assert.deepEqual([...controller.expandedRows], ["runner", "planner"], "a second row opens beside the first");
+  controller.toggleRow("runner");
+  assert.deepEqual([...controller.expandedRows], ["planner"], "the same toggle folds it again, and the sibling stays open");
+  assert.equal(host.updates, 3);
+});
+
 test("filters merge into what is set, and clearing restores every dimension", () => {
   const { controller, host } = setup();
   assert.equal(controller.filters, EMPTY_FILTERS, "the page opens unfiltered");
