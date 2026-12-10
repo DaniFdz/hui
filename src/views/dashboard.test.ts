@@ -392,7 +392,8 @@ test("each question of a card names itself to a reader, and its own field draws 
       `the words box of ${index} names its label and its question`);
     // A question that offers options draws the fieldset whose legend names its own question beside the visible words.
     if (index < 2) {
-      assert.match(drawn, new RegExp(`dashboard-ask__legend">Your answer<span class="sr-only">: ${name.replaceAll(/[?.]/gu, "\\$&")}<`, "u"),
+      // A literal, never a pattern built from the question's words: a question may hold any punctuation.
+      assert.ok(drawn.includes(`dashboard-ask__legend">Your answer<span class="sr-only">: ${name}<`),
         `the fieldset of ${index} names its own question`);
     }
   }
