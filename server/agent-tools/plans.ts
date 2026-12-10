@@ -17,18 +17,20 @@ import type { CoordinationStore } from "../coordination/store.ts";
 /** A plan is Markdown a person reads: bounded, so one card cannot fill the coordination file. */
 export const PLAN_LIMITS = { title: 200, summary: 2_000, plan: 32 * 1_024, risks: 20, files: 40, dependsOn: 40 } as const;
 
-/** The three answers a plan card offers, the handoff first because it is the one that moves the work. */
+/** The three answers a plan card offers, the handoff first because it is the one that hands the driving over. Neither
+ * answer hides the work from the group's chief: both leave a row with the plan on the board, and its `driver` says who
+ * keeps it moving. */
 export const PLAN_OPTIONS: readonly AskOption[] = [
   {
     id: "approve-handoff",
-    label: "Approve & hand off to Chief",
-    description: "Promote this session to an Autonomous lead under the group Chief + Supervisor.",
+    label: "Approve & let the Chief drive",
+    description: "Starts it as an Autonomous plan-first lead: HUI's supervisor continues it when it stops, and the Chief reads it as its own.",
     recommended: true,
   },
   {
     id: "approve",
-    label: "Approve, keep mine",
-    description: "Start implementing without Chief handoff.",
+    label: "Approve, I'll drive it",
+    description: "Starts the work in this chat. The Chief still sees the row on the board; nothing resumes it when it stops.",
   },
   {
     id: "changes",
@@ -128,6 +130,7 @@ function baseRow(session: PlanSession, at: string, state: CoordinationSessionRow
     supervisorAttempts: 0,
     supervisorBudget: 0,
     autoAnsweredCount: 0,
+    driver: session.autonomousMode === "off" ? "operator" : "supervisor",
     updatedAt: session.updatedAt ?? at,
   };
 }

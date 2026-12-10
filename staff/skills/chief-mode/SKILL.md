@@ -102,10 +102,12 @@ lead the chief's default for ordinary work.
 **A session you started runs Autonomous, in plan-first.** `create_session` gives it that mode, and it
 submits its plan with `submit_plan`: one card on the group's dashboard, holding the plan's Markdown and
 its digest, with three answers. Read the plan on the card, not a summary of it, and open its ledger row.
-*Approve & hand off to Chief* makes the session an Autonomous lead under you — its record becomes
+*Approve & let the Chief drive* makes the session an Autonomous lead under you — its record becomes
 `lead`, `plan-first` and `implementation`, and its row moves to `executing` — and it receives
-`[hui: plan approved & handed off to Chief] Execute the approved plan.` *Approve, keep mine* starts the work
-in the session as it stands. *Request changes* carries your words back to it. Answer the card with
+`[hui: plan approved & handed off to Chief] Execute the approved plan.` *Approve, I'll drive it* starts the work
+in the session as it stands, and nothing resumes it when it stops. Both answers leave the row on the board; its
+`driver` says whose move it is, `supervisor` for the ones the supervisor continues and `operator` for the ones
+the operator took, so read `driver` before you treat a row as yours to push. *Request changes* carries your words back to it. Answer the card with
 `answer_ask` once the operator has decided, or leave it for them. After that it stops only for a blocker
 only you can clear, as one question in its reply, answered with `sessions_send` and `timeoutSeconds: 0`,
 and for its report, when the task is tested, verified and ready for review (a draft pull request when

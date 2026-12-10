@@ -18,7 +18,7 @@ export type CoordinationCounts = { "needsYou": number; "openPlans": number; "ope
 
 export type CoordinationError = { "error": string; };
 
-export type CoordinationSessionRow = { "sessionId": string; "title": string; "group": string; "state": CoordinationSessionState; "planSummary"?: string; "planDigest"?: string; "branch"?: string; "prLabel"?: string; "prUrl"?: string; "dependsOn": Array<string>; "files": Array<string>; "contractRev": number; "appliedRev": number; "supervisorAttempts": number; "supervisorBudget": number; "autoAnsweredCount": number; "lastSupervisorNote"?: string; "totalContinuations"?: number; "noProgressStreak"?: number; "lastFingerprint"?: string; "lastArtifactHash"?: string; "paused"?: boolean; "updatedAt": string; };
+export type CoordinationSessionRow = { "sessionId": string; "title": string; "group": string; "state": CoordinationSessionState; "planSummary"?: string; "planDigest"?: string; "branch"?: string; "prLabel"?: string; "prUrl"?: string; "dependsOn": Array<string>; "files": Array<string>; "contractRev": number; "appliedRev": number; "supervisorAttempts": number; "supervisorBudget": number; "autoAnsweredCount": number; "lastSupervisorNote"?: string; "totalContinuations"?: number; "noProgressStreak"?: number; "lastFingerprint"?: string; "lastArtifactHash"?: string; "paused"?: boolean; "driver": ("supervisor") | ("operator"); "updatedAt": string; };
 
 export type CoordinationSessionState = ("planning") | ("executing") | ("blocked") | ("ready") | ("merged");
 

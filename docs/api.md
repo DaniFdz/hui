@@ -1628,6 +1628,12 @@ records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`,
 `totalContinuations`, `noProgressStreak`, `lastFingerprint`, `lastArtifactHash`, `autoAnsweredCount`, `paused` and
 `lastSupervisorNote` — is merged from `coordination.json` and kept when the derivation changes.
 
+Every row also states **who keeps it moving**, in `driver`: `supervisor` for a session that runs Autonomous, which HUI's
+supervisor continues when it stops (and `paused` says when it has stopped doing so), and `operator` for every other
+session, which waits for them. It is derived from the session's own record on every read, never stored as a decision, so
+a chief reading `read_coordination` or its `## Coordination` brief sees a session the operator approved and kept beside
+one that was handed off, and can tell whose move each one is.
+
 **An ask** (`DurableAsk`) is one thing the operator must decide. Its `id` is also the pending question's id when the ask
 came from a live `ask_user_question` or `secret_request` card, so answering it in the chat and answering it on the board
 settle one card: a card the chat no longer shows marks its ask `delivered`. `state` is `open`, `answered` (committed and

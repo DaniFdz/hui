@@ -66,6 +66,10 @@ test("plan-first raises one card with the plan, its digest, the handoff recommen
   assert.equal(card.freeText, true);
   assert.deepEqual(card.options, PLAN_OPTIONS.map((option) => ({ ...option })));
   assert.equal(card.options.find((option) => option.recommended)?.id, "approve-handoff");
+  // Neither answer implies the chief is out of the loop: both name who keeps the work moving.
+  assert.equal(card.options.find((option) => option.id === "approve")?.label, "Approve, I'll drive it");
+  assert.match(card.options.find((option) => option.id === "approve")?.description ?? "", /Chief still sees the row/u);
+  assert.match(card.options.find((option) => option.id === "approve-handoff")?.description ?? "", /supervisor continues it/u);
   assert.equal(card.why, "Risks: two parsers at once");
   assert.deepEqual(card.evidence, [{ label: "Files this plan touches", detail: "server/parse.ts" }]);
 

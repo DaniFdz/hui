@@ -827,6 +827,7 @@ function coordinationBaseRow(record: SessionRecord, state: CoordinationSessionRo
     supervisorAttempts: 0,
     supervisorBudget: 0,
     autoAnsweredCount: 0,
+    driver: record.autonomous ? "supervisor" : "operator",
     updatedAt: record.updatedAt,
   };
 }

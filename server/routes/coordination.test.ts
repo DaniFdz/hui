@@ -61,7 +61,7 @@ function harness(options: {
 /** One session's row as the supervisor would leave it. */
 const row = (sessionId: string, extra: Partial<CoordinationSessionRow> = {}): CoordinationSessionRow => ({
   sessionId, title: "Shared status", group: "hui", state: "executing", dependsOn: [], files: [], contractRev: 0,
-  appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 5, autoAnsweredCount: 0, updatedAt: "2026-05-01T09:00:00.000Z", ...extra,
+  appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 5, autoAnsweredCount: 0, driver: "operator", updatedAt: "2026-05-01T09:00:00.000Z", ...extra,
 });
 
 const ask = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({

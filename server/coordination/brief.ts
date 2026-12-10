@@ -41,10 +41,12 @@ const oneLine = (text: string, maximum: number): string => {
 /** Whether an ask still wants the operator: raised and unanswered, or answered and not delivered yet. */
 const needsOperator = (state: string) => state === "open" || state === "answered";
 
-/** One session's row, with what it waits on and what it has not applied. */
-function rowLine(row: CoordinationSessionRow, revisions: readonly { seq: number; statement: string }[]): string {
+/** One session's row, with what it waits on, who keeps it moving and what it has not applied. `driver` is said only in the
+ * chief's lines: a session reading its own row does not need to be told whose it is. */
+function rowLine(row: CoordinationSessionRow, revisions: readonly { seq: number; statement: string }[], driver = false): string {
   const parts = [`- ${STATE_WORD[row.state]}: ${oneLine(row.title, 80)}`];
   if (row.planSummary) parts.push(`plan: ${oneLine(row.planSummary, 120)}`);
+  if (driver) parts.push(row.driver === "supervisor" ? (row.paused ? "supervisor · paused" : "supervisor") : "you drive it");
   if (row.prUrl) parts.push(row.prUrl.replace(/^https:\/\/github\.com\//u, ""));
   if (row.dependsOn.length) parts.push(`after ${row.dependsOn.length} session${row.dependsOn.length === 1 ? "" : "s"}`);
   if (row.files.length) parts.push(`${row.files.length} file${row.files.length === 1 ? "" : "s"} reserved`);
@@ -64,7 +66,8 @@ function chiefLines(snapshot: CoordinationSnapshot, group: string): string[] {
   }, {});
   const total = Object.entries(counts).map(([state, count]) => `${count} ${state}`).join(", ");
   lines.push(`Group «${group}», requirement revision r${summary.revision}: ${summary.sessions.length ? total : "no sessions"}.`);
-  for (const row of summary.sessions) lines.push(rowLine(row, summary.revisions));
+  // A handed-off row and a kept one both sit here; `driver` is what says whose move each is.
+  for (const row of summary.sessions) lines.push(rowLine(row, summary.revisions, true));
   const waiting = snapshot.asks.filter((ask) => ask.group === group && needsOperator(ask.state));
   if (waiting.length) {
     lines.push(`Needs you (${waiting.length}): ${waiting.map((ask) => `${KIND_WORD[ask.kind]} "${oneLine(ask.title, 60)}"`).join("; ")}.`);
