@@ -2000,7 +2000,9 @@ a newline instead of sending unfinished code; on the block's empty last line it 
 block for a paragraph below it, closing an open fence on that line first. On a list item
 Enter and Shift+Enter both continue the list with the same marker, and an ordered item's
 number is one higher; on an item holding no text either key drops the marker and leaves the
-blank line that ends the list. Shift+Enter adds a line inside a quote, and an empty quote line
+blank line that ends the list, and Backspace or Delete on such an item leaves the list in that one
+press. Enter on a table row adds a row with the same number of cells, and a row holding no text
+ends the table the same way. Shift+Enter adds a line inside a quote, and an empty quote line
 becomes the blank line that ends the quote. The prose typed next is its own paragraph, not the
 block's lazy continuation.
 Cmd/Ctrl+Enter always sends or queues from anywhere, and touch devices or the

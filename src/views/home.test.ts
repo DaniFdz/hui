@@ -1738,6 +1738,22 @@ test("a file alone is a prompt: the send button opens for it and the stop button
   assert.equal(sendButton(streamingEmpty), undefined, "the stop button replaces the busy session's Send");
 });
 
+test("the attachment rail draws one chip and one remove target per attached file", async () => {
+  const files = [
+    { kind: "file" as const, name: "notes.txt", mimeType: "text/plain", dataBase64: "" },
+    { kind: "file" as const, name: "brief.pdf", mimeType: "application/pdf", dataBase64: "" },
+  ];
+  const html = await renderWorkerSession("idle", { draft: "", attachments: files });
+  assert.match(html, /<ul class="chat-attachments-preview" aria-label="Attached files"/u, "the rail is the list of attached files");
+  const rail = html.slice(html.indexOf('class="chat-attachments-preview"'));
+  const list = rail.slice(0, rail.indexOf("</ul>"));
+  assert.equal(list.match(/<li class="chat-attachment-thumb/gu)?.length, 2, "one chip per attachment");
+  assert.equal(list.match(/class="chat-attachment-remove"/gu)?.length, 2, "one remove button per chip");
+  for (const file of files) assert.match(list, new RegExp(`aria-label=Remove ${file.name.replace(".", "\\.")}`, "u"), "each chip names the file it removes");
+  const names = [...list.matchAll(/class="chat-attachment-file__name">([^<]*)</gu)].map((match) => match[1]);
+  assert.deepEqual(names, files.map((file) => file.name), "each chip shows its file's name");
+});
+
 test("the composer's bottom bar holds attach, the context ring, the microphone and one primary slot, and nothing else", async () => {
   const html = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", dictation: dictationProps().props });
   const footer = html.slice(html.indexOf('class="agent-chat__composer-footer"'), html.indexOf("</form>"));
@@ -2127,6 +2143,101 @@ test("subagent and watcher cards blur nothing behind them, so a long chat keeps 
   const cardRules = styles.match(/(?<=^|[{}])[^{}]*\.chat-subagents[^{}]*\{[^}]*\}/gu) ?? [];
   assert.ok(cardRules.length > 0);
   for (const rule of cardRules) assert.doesNotMatch(rule, /backdrop-filter/u, rule.trim());
+});
+
+test("the attachment rail is as wide as the composer, so overflowing chips are clipped at the card's own edge", () => {
+  const styles = readStyles("../styles/openclaw-chat.css").replace(/\/\*[\s\S]*?\*\//gu, "");
+  const rulesFor = (selector: string) => styles.match(new RegExp(`(?<=^|[{}])[^{}]*${selector}[^{}]*\\{[^}]*\\}`, "gu")) ?? [];
+  // Every declaration of one property, in source order, so the last one is the value the cascade ends on.
+  const declared = (rules: readonly string[], property: string) => rules.flatMap((rule) =>
+    [...rule.matchAll(new RegExp(`(?<![-\\w])${property}\\s*:\\s*([^;]+)`, "gu"))].map((match) => match[1]!.trim()));
+  const named = (rules: readonly string[], selector: string) => rules.filter((rule) => rule.slice(0, rule.indexOf("{")).trim() === selector);
+  const railRules = rulesFor("\\.chat-attachments-preview");
+  // The cascade holds the pinned sheet's rail rule and its phone block, then HUI's adaptation in `openclaw-chat.css`, so a
+  // guard that read only the first would stay green while a later rule widened the rail again.
+  assert.ok(railRules.length > 1, `every rule for the rail, not only the first: found ${railRules.length}`);
+  // The rail is a scrollport, so the width the cascade ends on is where its overflowing chips are clipped: a box wider
+  // than the composer paints them over the card's border.
+  assert.equal(declared(railRules, "width").at(-1), "100%", "the rail ends up exactly as wide as the composer");
+  assert.equal(declared(railRules, "margin-inline-end").at(-1), "0", "and no negative inline margin pulls its edge back out");
+  assert.ok(declared(railRules, "width").includes("calc(100% + var(--chat-attachment-hit-slop))"),
+    "the pinned sheet keeps widening the rail, so HUI's own rule is what contains it and the snapshot stays verbatim");
+  assert.ok(declared(railRules, "overflow-x").includes("auto"), "the box that clips its overflow is the one that scrolls it");
+  // The trailing padding is what keeps the 44x44 remove target's 18px overhang inside the rail's own border.
+  assert.ok(railRules.some((rule) => /padding-inline:[^;]*var\(--chat-composer-editor-inset-inline\)\s*\+\s*var\(--chat-attachment-hit-slop\)/u.test(rule)),
+    "the sheet's trailing padding keeps the remove target inside the rail's edge");
+  // The sheet pads the composer card's inline end to cancel that overhang: HUI's landscape override drops the padding it
+  // no longer needs, and keeps the room the remove target's upward overhang takes.
+  const card = ".agent-chat__input:has(.chat-attachments-preview)";
+  const cardRules = named(rulesFor("\\.agent-chat__input:has\\(\\.chat-attachments-preview\\)"), card);
+  assert.deepEqual(declared(cardRules, "padding-inline-end"), ["var(--chat-attachment-hit-slop)", "0"],
+    "the sheet still pads the card's inline end, and the override after it drops that padding alone");
+  assert.deepEqual(declared(cardRules, "padding-block-start"), ["var(--chat-attachment-hit-slop)"],
+    "the block-start padding the rail's upward overhang needs is untouched");
+  const dropped = /\.agent-chat__input:has\(\.chat-attachments-preview\)\s*\{[^}]*padding-inline-end:\s*0;[^}]*\}/u.exec(styles);
+  assert.ok(dropped, "the landscape override drops the card's inline-end padding");
+  const media = styles.lastIndexOf("@media", dropped.index);
+  assert.equal(styles.slice(media, styles.indexOf("{", media)).trim(),
+    "@media (max-width: 932px) and (max-height: 500px) and (orientation: landscape)", "and it lives in the query the sheet's padding lives in");
+  // The sheet fades exactly the editor's inline inset, which is narrower than one chip gap, so a chip boundary landing on
+  // the clip edge leaves the band painting the gap: the rail looks finished while chips sit hidden past the edge. HUI
+  // declares its own trailing band and keeps the sheet's mask shapes, widening it where a phone rail shows only about two
+  // chips. Both widths are multiples of the same token, so this guard compares the multipliers rather than one hardcoded
+  // pixel value, and it reads every band the sheet declares rather than only the one the cascade ends on.
+  const insetBlockTimes = (value: string | undefined) => value === undefined ? Number.NaN
+    : Number(new RegExp("^calc\\(var\\(--chat-composer-editor-inset-block\\)\\s*\\*\\s*(\\d+(?:\\.\\d+)?)\\)$", "u").exec(value)?.[1]);
+  const gapTimes = insetBlockTimes(declared(railRules, "gap").at(0));
+  assert.ok(Number.isFinite(gapTimes), `the sheet's chip gap is a multiple of the block inset: ${declared(railRules, "gap").join(", ")}`);
+  // Every band in the sheet, each with the media query it sits in (empty at the top level): a phone band and the desktop
+  // one are both read off the stylesheet's own text, and neither number is written here.
+  const bands: { fade: string; times: number; media: string }[] = [];
+  const open: { depth: number; query: string }[] = [];
+  let depth = 0;
+  const declarations = /@media([^{]*)\{|([{}])|(?<![-\w])--chat-attachment-fade\s*:\s*([^;}]+)/gu;
+  for (const match of styles.matchAll(declarations)) {
+    const [, query, brace, value] = match;
+    if (query !== undefined) { depth += 1; open.push({ depth, query: `@media${query}`.replace(/\s+/gu, " ").trim() }); }
+    else if (brace === "{") depth += 1;
+    else if (brace === "}") { depth -= 1; while (open.at(-1) && open.at(-1)!.depth > depth) open.pop(); }
+    else if (value !== undefined) {
+      const fade = value.trim();
+      bands.push({ fade, times: insetBlockTimes(fade), media: open.at(-1)?.query ?? "" });
+    }
+  }
+  assert.ok(bands.length > 1, `every band the sheet declares, not only the first: found ${bands.length}`);
+  for (const band of bands) {
+    assert.ok(Number.isFinite(band.times), `HUI's band is a multiple of the block inset: ${band.media} ${band.fade}`);
+    assert.ok(band.times > gapTimes,
+      `the band (${band.times}x the block inset${band.media ? ` in ${band.media}` : ""}) crosses a chip, not only the gap (${gapTimes}x)`);
+  }
+  const base = bands.filter((band) => band.media === "");
+  const narrow = bands.filter((band) => band.media.includes("max-width: 768px"));
+  assert.equal(base.length, 1, `one band for the desktop rail: ${base.map((band) => band.fade).join(", ")}`);
+  assert.equal(narrow.length, 1, `and one the phone override declares: ${narrow.map((band) => band.media).join(", ")}`);
+  assert.ok(narrow[0]!.times > base[0]!.times,
+    `the band a phone gets (${narrow[0]!.times}x the block inset) is wider than the desktop one (${base[0]!.times}x)`);
+  // One selector per mask state, read off the cascade so the pinned sheet's rule and HUI's override both show up.
+  const masksFor = (atStart: string, atEnd: string) => {
+    const selector = `.chat-attachments-preview[data-scrollable="true"][data-at-start="${atStart}"][data-at-end="${atEnd}"]`;
+    return declared(named(rulesFor(selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")), selector), "mask-image")
+      .map((value) => value.replace(/\s+/gu, " ").trim());
+  };
+  const band = "black calc(100% - var(--chat-attachment-fade)), transparent 100%";
+  const offStart = masksFor("true", "false");
+  assert.equal(offStart.length, 2, "the sheet's start-only fade, then HUI's override of it");
+  assert.ok(offStart[0]!.includes("black calc(100% - var(--chat-composer-editor-inset-inline)), transparent 100%"),
+    `the sheet still fades only its own inset: ${offStart[0]}`);
+  assert.ok(offStart[1]!.includes(band), `the override widens the trailing stop alone: ${offStart[1]}`);
+  assert.ok(offStart[1]!.startsWith("linear-gradient(to right, black 0, "), `and keeps the shape: ${offStart[1]}`);
+  const twoSided = masksFor("false", "false");
+  assert.equal(twoSided.length, 2, "the sheet's two-sided fade, then HUI's override of it");
+  assert.ok(twoSided[1]!.includes("transparent 0, black var(--chat-composer-editor-inset-inline)"),
+    `the leading fade stays the sheet's: ${twoSided[1]}`);
+  assert.ok(twoSided[1]!.includes(band), `and only the trailing stop is HUI's band: ${twoSided[1]}`);
+  const atEnd = masksFor("false", "true");
+  assert.deepEqual(atEnd.length, 1, "the leading-only fade stays the sheet's rule, so HUI cannot drift from it");
+  assert.ok(atEnd[0]!.includes("black 100%") && !atEnd[0]!.includes("chat-attachment-fade"),
+    `an at-end rail fades nothing at its trailing edge: ${atEnd[0]}`);
 });
 
 test("the goal sits in the Run status popover with its status, objective and controls", async () => {
