@@ -7,12 +7,17 @@
  * session it belongs to, its group, its pull request and how long it has waited lead it; the question follows; *Context*
  * opens what the operator needs to decide (what it blocks, what they asked for, why it is asked, its evidence, and the
  * whole plan when there is one); and its options are radio cards with the recommended one marked, a box for the
- * operator's own words and one **Send Answer** that stays disabled until there is something to send. A question that
- * asks yes or no has those two buttons instead. **Open session** keeps its link into the chat, and **Dismiss** puts aside
- * a card that is not a live question. A stopped session no card speaks for keeps its **Resume** here, with the
- * provider's own reason. An *In flight* row adds what the status board knows: whether it is planning or executing, how
- * many contract revisions it still owes, how the supervisor spent its budget and what it depends on. A *Ready &
- * Parked* row says what it waits for — an unread answer, or nothing.
+ * operator's own words and one **Send Answer** that stays disabled until there is something to send. A live questionnaire
+ * steps through its questions as the chat's own card does: *Step n of m* with a segmented progress bar, one question's
+ * block at a time with its own options, its own words box and its own header, and **Back** and **Next** under it, with
+ * **Send Answer** on the last question sending every answer together. A question that offers one answer takes it one
+ * way, a pick or the operator's own words, and each question's fieldset and words box name the question they answer, so
+ * two questions of one card never read alike to a reader; a slider's number carries the range, step and unit it was
+ * asked with, and a long text its prompt. A question that asks yes or no has those two buttons instead. **Open session**
+ * keeps its link into the chat, and **Dismiss** puts aside a card that is not a live question. A stopped session no card
+ * speaks for keeps its **Resume** here, with the provider's own reason. An *In flight* row adds what the status board
+ * knows: whether it is planning or executing, how many contract revisions it still owes, how the supervisor spent its
+ * budget and what it depends on. A *Ready & Parked* row says what it waits for — an unread answer, or nothing.
  *
  * A session row's title is the one way into its session: no lane draws an **Open** link beside it. The head's own
  * toggle opens that session's status in place, in the shape the chat's Run status popover uses rather than a dump of the
@@ -38,8 +43,10 @@ import type { HuiTab } from "../components/ui-sdk/tabs.ts";
 import "../components/ui-sdk/tabs.ts";
 import { goalStatusLabel } from "../lib/chat/run-status.ts";
 import {
-  DASHBOARD_ROWS, DASHBOARD_STATUS_LABELS, coordinationRowBySession, filterOptions, pendingRevisions, summarizeSessions,
-  type DashboardRow, type FilterOption, type FilterOptions, type SessionFilters, type SessionLane, type SessionLaneKey, type SessionSummary,
+  DASHBOARD_ROWS, DASHBOARD_STATUS_LABELS, askCardQuestions, askDrafts, askQuestionAnswered, askStep, coordinationRowBySession, filterOptions,
+  pendingRevisions, summarizeSessions,
+  type AskCardQuestion, type AskDraft, type DashboardRow, type FilterOption, type FilterOptions, type SessionFilters, type SessionLane,
+  type SessionLaneKey, type SessionSummary,
 } from "../lib/dashboard.ts";
 import { formatChangePercent, formatMetricValue, goalMeasure } from "../lib/goal-attempts.ts";
 import { icons } from "../lib/icons.ts";
@@ -146,19 +153,23 @@ export type DashboardProps = {
   expandedRows: ReadonlySet<string>;
   /** Ask ids whose context block is open. */
   expandedAskIds: ReadonlySet<string>;
-  /** The option picked on each ask. */
-  selectedOptionByAsk: ReadonlyMap<string, string>;
-  /** The operator's own words on each ask. */
-  customTextByAsk: ReadonlyMap<string, string>;
+  /** What the operator picked and typed on each card, one draft per question it draws. */
+  askDraftsByAsk: ReadonlyMap<string, readonly AskDraft[]>;
+  /** Which of its questions each card is showing, by ask id: a live questionnaire draws one question at a time. */
+  askStepByAsk: ReadonlyMap<string, number>;
+  /** Why the last attempt to send a card asked nothing, by ask id. */
+  askErrorByAsk: ReadonlyMap<string, string>;
   now: number;
   onTab: (tab: DashboardTab) => void;
   onRetry: () => void;
   onToggleList: (key: string) => void;
   onToggleRow: (id: string) => void;
   onToggleAskContext: (id: string) => void;
-  onSelectAskOption: (id: string, optionId: string) => void;
-  onAskText: (id: string, text: string) => void;
+  onSelectAskOption: (id: string, questionIndex: number, optionId: string) => void;
+  onAskText: (id: string, questionIndex: number, text: string) => void;
   onAnswerAsk: (ask: DurableAsk, confirmed?: boolean) => void;
+  /** Steps a card to one of its questions. */
+  onAskStep: (id: string, step: number) => void;
   onDismissAsk: (ask: DurableAsk) => void;
   onFilters: (patch: Partial<SessionFilters>) => void;
   onClearFilters: () => void;
@@ -638,25 +649,27 @@ function contextLine(label: string, value: string) {
   return html`<div class="dashboard-ask__context-line"><span class="dashboard-ask__context-label">${label}</span><p class="dashboard-ask__context-value">${value}</p></div>`;
 }
 
-/** The options an ask offers as radio cards, the recommended one marked. A card is a thumb-sized target at a phone's
- * width: the whole row is the control. */
-function askOptions(ask: DurableAsk, props: DashboardProps) {
-  const selected = props.selectedOptionByAsk.get(ask.id);
+/** One question's name, as a screen reader reads it: its header when it has one, then the question it asks. */
+const questionName = (question: AskCardQuestion): string => [question.header.trim(), question.question].filter(Boolean).join(": ");
+
+/** The element a question's own controls name themselves by: its head, drawn once per question of a card. */
+const questionHeadId = (ask: DurableAsk, index: number) => `dashboard-ask-${ask.id}-question-${index}`;
+
+/** The id of the visible words of one question's box, which the box names itself by beside its head. */
+const answerLabelId = (ask: DurableAsk, index: number) => `dashboard-ask-${ask.id}-words-${index}`;
+
+/** The options one question offers as radio cards — or check cards, for a question that takes several — with the
+ * recommended one marked. A card is a thumb-sized target at a phone's width: the whole row is the control. Two
+ * questions of one card never read alike: the fieldset's legend names the question it belongs to. */
+function askOptions(ask: DurableAsk, question: AskCardQuestion, draft: AskDraft, index: number, count: number, props: DashboardProps) {
+  if (!question.options.length) return nothing;
   const busy = props.busyAskIds.has(ask.id);
-  if (!ask.options.length) {
-    // A question that offers no option and takes no words asks yes or no, which is what a runtime's own confirm does.
-    if (ask.freeText) return nothing;
-    return html`<fieldset class="dashboard-ask__choices dashboard-ask__choices--confirm"><legend class="dashboard-ask__legend">Your answer</legend>
-      <div class="dashboard-ask__confirm">
-        <button class="btn btn--sm dashboard-ask__confirm-yes" type="button" ?disabled=${busy} @click=${() => props.onAnswerAsk(ask, true)}>${busy ? "Sending…" : "Yes"}</button>
-        <button class="btn btn--sm dashboard-ask__confirm-no" type="button" ?disabled=${busy} @click=${() => props.onAnswerAsk(ask, false)}>No</button>
-      </div>
-    </fieldset>`;
-  }
-  return html`<fieldset class="dashboard-ask__choices"><legend class="dashboard-ask__legend">Your answer</legend>
-    ${ask.options.map((option) => html`<label class="dashboard-option ${option.id === selected ? "dashboard-option--selected" : ""}">
-      <input type="radio" name=${`ask-${ask.id}-option`} value=${option.id} .checked=${option.id === selected}
-        ?disabled=${busy} @change=${() => props.onSelectAskOption(ask.id, option.id)} />
+  // Every question keeps its own radio group, and the one question of an ordinary ask keeps the name it always had.
+  const name = `ask-${ask.id}-option${count > 1 ? `-${index}` : ""}`;
+  return html`<fieldset class="dashboard-ask__choices"><legend class="dashboard-ask__legend">Your answer<span class="sr-only">: ${questionName(question)}</span></legend>
+    ${question.options.map((option) => html`<label class="dashboard-option ${draft.selected.includes(option.id) ? "dashboard-option--selected" : ""}">
+      <input type=${question.multiSelect ? "checkbox" : "radio"} name=${name} value=${option.id}
+        .checked=${draft.selected.includes(option.id)} ?disabled=${busy} @change=${() => props.onSelectAskOption(ask.id, index, option.id)} />
       <span class="dashboard-option__body">
         <span class="dashboard-option__line"><span class="dashboard-option__label">${option.label}</span>${option.recommended ? html`<span class="dashboard-option__badge">Recommended</span>` : nothing}</span>
         ${option.description ? html`<span class="dashboard-option__description">${option.description}</span>` : nothing}
@@ -666,15 +679,84 @@ function askOptions(ask: DurableAsk, props: DashboardProps) {
   </fieldset>`;
 }
 
-/** The box for the operator's own words, which a question that takes them always offers beside its options. */
-function askTextInput(ask: DurableAsk, props: DashboardProps) {
-  if (!ask.freeText) return nothing;
+/** Whether one question takes the operator's own words beside its options: every question that is not a choice of
+ * options does, and an options question does when the ask takes free text at all. */
+const takesWords = (ask: DurableAsk, question: AskCardQuestion) => question.input !== "options" || ask.freeText;
+
+/** What the words box calls itself where the operator reads it: a question that offers options says its words are the
+ * way round them, one that offers none says the words are the answer, and a slider's number names the unit it counts in
+ * because a bare number cannot. */
+function wordsLabel(question: AskCardQuestion): string {
+  const label = question.options.length ? "Or answer in your own words" : "Your answer";
+  return question.unit ? `${label} (${question.unit})` : label;
+}
+
+/** The box for the operator's own words on one question, which every question that takes them always offers beside its
+ * options. A slider's answer is a number, so its box takes one from the range and step the question was asked with; a
+ * long text's box says what to write in it. Neither takes more than the runtime records. */
+function askTextInput(ask: DurableAsk, question: AskCardQuestion, draft: AskDraft, index: number, props: DashboardProps) {
+  if (!takesWords(ask, question)) return nothing;
   const busy = props.busyAskIds.has(ask.id);
+  const labelId = answerLabelId(ask, index);
+  const value = live(draft.text);
+  const onInput = (event: Event) => props.onAskText(ask.id, index, (event.target as HTMLInputElement).value);
+  const field = question.input === "slider"
+    ? html`<input type=number autocomplete="off" maxlength="4000" .value=${value} ?disabled=${busy} @input=${onInput}
+        aria-labelledby=${`${labelId} ${questionHeadId(ask, index)}`}
+        min=${question.min ?? nothing} max=${question.max ?? nothing} step=${question.step ?? nothing} />`
+    : html`<input type=text autocomplete="off" maxlength="4000" .value=${value} ?disabled=${busy} @input=${onInput}
+        aria-labelledby=${`${labelId} ${questionHeadId(ask, index)}`}
+        placeholder=${question.placeholder ?? nothing} />`;
   return html`<label class="dashboard-ask__text">
-    <span class="dashboard-ask__text-label">Or answer in your own words</span>
-    <input type="text" autocomplete="off" .value=${live(props.customTextByAsk.get(ask.id) ?? "")} ?disabled=${busy}
-      @input=${(event: Event) => props.onAskText(ask.id, (event.target as HTMLInputElement).value)} />
+    <span class="dashboard-ask__text-label" id=${labelId}>${wordsLabel(question)}</span>
+    ${field}
   </label>`;
+}
+
+/** One question's own words on a card: its header when it has one, and the question it asks, under one id that its own
+ * fieldset and its own words box name themselves by, so a reader is told which question a control answers. */
+function askQuestionHead(ask: DurableAsk, question: AskCardQuestion, index: number) {
+  const header = question.header.trim();
+  return html`<div class="dashboard-ask__question-head" id=${questionHeadId(ask, index)}>${header ? html`<p class="dashboard-ask__question-header">${header}</p>` : nothing}
+    <p class="dashboard-ask__question">${question.question}</p></div>`;
+}
+
+/** One question of a card that draws several: its header, its question, its own options and its own words box, kept
+ * together so the answer to one question never reads as the answer to the next. */
+function askQuestionBlock(ask: DurableAsk, question: AskCardQuestion, draft: AskDraft, index: number, count: number, props: DashboardProps) {
+  return html`<div class="dashboard-ask__question-block">
+    ${askQuestionHead(ask, question, index)}
+    ${askOptions(ask, question, draft, index, count, props)}
+    ${askTextInput(ask, question, draft, index, props)}
+  </div>`;
+}
+
+/**
+ * Where a card is among its questions, drawn above the one question it shows: *Step n of m* and one segment per
+ * question, the ones already passed done, the one showing current and the rest still to come. A card with one question is
+ * never on a step, so it draws none of this.
+ */
+function askStepper(step: number, count: number) {
+  return html`<div class="dashboard-ask__stepper" data-testid="dashboard-ask-stepper">
+    <p class="dashboard-ask__step-label">STEP ${step + 1} OF ${count}</p>
+    <div class="dashboard-ask__progress" role="progressbar" aria-label=${`Step ${step + 1} of ${count}`}
+      aria-valuemin="1" aria-valuemax=${count} aria-valuenow=${step + 1}>
+      ${Array.from({ length: count }, (_, index) => html`<span class="dashboard-ask__segment"
+        data-state=${index < step ? "done" : index === step ? "current" : "todo"}></span>`)}
+    </div>
+  </div>`;
+}
+
+/** The two buttons a question that asks yes or no takes, which is what a runtime's own confirm is: it offers no option
+ * and takes no words, so there is nothing left to send. */
+function askConfirm(ask: DurableAsk, props: DashboardProps) {
+  const busy = props.busyAskIds.has(ask.id);
+  return html`<fieldset class="dashboard-ask__choices dashboard-ask__choices--confirm"><legend class="dashboard-ask__legend">Your answer</legend>
+    <div class="dashboard-ask__confirm">
+      <button class="btn btn--sm dashboard-ask__confirm-yes" type="button" ?disabled=${busy} @click=${() => props.onAnswerAsk(ask, true)}>${busy ? "Sending…" : "Yes"}</button>
+      <button class="btn btn--sm dashboard-ask__confirm-no" type="button" ?disabled=${busy} @click=${() => props.onAnswerAsk(ask, false)}>No</button>
+    </div>
+  </fieldset>`;
 }
 
 /** One decision waiting on the operator, answered where it is written. */
@@ -682,8 +764,19 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
   const busy = props.busyAskIds.has(ask.id);
   const expanded = props.expandedAskIds.has(ask.id);
   const focused = props.focusedAskId === ask.id;
-  const confirm = ask.options.length === 0 && !ask.freeText;
-  const canSend = Boolean(props.selectedOptionByAsk.get(ask.id) || (props.customTextByAsk.get(ask.id) ?? "").trim());
+  const questions = askCardQuestions(ask);
+  const drafts = askDrafts(ask, props.askDraftsByAsk);
+  // A question that offers no option and takes no words asks yes or no, which is what a runtime's own confirm does.
+  const confirm = !ask.questions?.length && ask.options.length === 0 && !ask.freeText;
+  const canSend = questions.some((question, index) => askQuestionAnswered(question, drafts[index]));
+  // One question draws the card it always drew; several are stepped through, the chat's own card's way, so the card
+  // shows one question at a time and sends every answer together from the last one.
+  const several = questions.length > 1;
+  const step = askStep(ask, props.askStepByAsk);
+  const last = step === questions.length - 1;
+  // A question still blank anywhere holds the card back, so its complaint names the first of them even when the card is
+  // not on that question: **Next** walks past it, **Send Answer** says which one it waits on.
+  const askError = props.askErrorByAsk.get(ask.id) ?? "";
   const contextId = `dashboard-ask-context-${ask.id}`;
   // A card the board raised from a live question often has nothing but its question: the panel says so rather than
   // drawing an empty box, and the toggle still opens it.
@@ -706,7 +799,7 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
         @click=${() => props.onToggleAskContext(ask.id)}>${expanded ? "Hide context" : "Context"}</button>
     </div>
     ${ask.title.trim() && ask.title.trim() !== ask.question.trim() ? html`<p class="dashboard-ask__title">${ask.title}</p>` : nothing}
-    <p class="dashboard-ask__question">${ask.question}</p>
+    ${several ? nothing : askQuestionHead(ask, questions[0]!, 0)}
     ${ask.answerText && !expanded ? html`<p class="dashboard-ask__answered">Answered “${ask.answerText}” and not delivered yet.</p>` : nothing}
     ${expanded ? html`<div class="dashboard-ask__context" id=${contextId}>
       ${hasContext ? nothing : html`<p class="dashboard-ask__context-value">Nothing else is recorded on this card yet.</p>`}
@@ -718,15 +811,20 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
         : chip("evidence", evidence.label, undefined, evidence.detail))}</p></div>` : nothing}
       ${ask.planMarkdown ? html`<div class="dashboard-ask__context-line"><span class="dashboard-ask__context-label">Plan</span><pre class="dashboard-ask__plan" data-testid="dashboard-ask-plan" tabindex="0">${ask.planMarkdown}</pre></div>` : nothing}
     </div>` : nothing}
-    ${askOptions(ask, props)}
-    ${askTextInput(ask, props)}
+    ${confirm ? askConfirm(ask, props) : several
+      ? html`${askStepper(step, questions.length)}${askQuestionBlock(ask, questions[step]!, drafts[step]!, step, questions.length, props)}`
+      : html`${askOptions(ask, questions[0]!, drafts[0]!, 0, questions.length, props)}${askTextInput(ask, questions[0]!, drafts[0]!, 0, props)}`}
     <div class="dashboard-ask__actions">
-      ${confirm ? nothing : html`<button class="btn btn--sm dashboard-ask__send" type="button" ?disabled=${!canSend || busy}
-        @click=${() => props.onAnswerAsk(ask)}>${busy ? "Sending…" : "Send Answer"}</button>`}
+      ${confirm ? nothing : html`
+        ${step > 0 ? html`<button class="btn btn--sm dashboard-ask__back" type="button" @click=${() => props.onAskStep(ask.id, step - 1)}>Back</button>` : nothing}
+        ${several && !last ? html`<button class="btn btn--sm dashboard-ask__next" type="button" @click=${() => props.onAskStep(ask.id, step + 1)}>Next <span class="dashboard-ask__arrow" aria-hidden="true">→</span></button>` : nothing}
+        ${last ? html`<button class="btn btn--sm dashboard-ask__send" type="button" ?disabled=${!canSend || busy}
+          @click=${() => props.onAnswerAsk(ask)}>${busy ? "Sending…" : "Send Answer"}</button>` : nothing}`}
       ${sessionAnchor(ask.sessionId, "dashboard-action dashboard-action--link", "Open session", props, `Open ${ask.sessionTitle}`)}
       ${DISMISSIBLE_KINDS.has(ask.kind) ? html`<button class="btn btn--sm dashboard-ask__dismiss" type="button" ?disabled=${busy}
         @click=${() => props.onDismissAsk(ask)}>Dismiss</button>` : nothing}
     </div>
+    ${askError ? html`<p class="dashboard-ask__error" role="alert">${askError}</p>` : nothing}
     ${ask.deliveryError ? html`<p class="dashboard-ask__error" role="alert">${ask.deliveryError}</p>` : nothing}
     ${ask.state === "answered" ? html`<p class="dashboard-ask__note">Your answer is recorded. It reached no session yet, so the card stays.</p>` : nothing}
   </li>`;

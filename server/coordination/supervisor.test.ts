@@ -218,6 +218,49 @@ test("a question that is the operator's own is never answered, and never continu
   assert.equal((await h.store.read()).asks.find((each) => each.id === "q1")!.state, "open", "it stays on the dashboard");
 });
 
+test("a questionnaire only the operator can fill in is never answered, while a one-question card of options still is", async () => {
+  const h = harness({
+    records: [record("s1"), record("s2"), record("s3")],
+    statuses: { s1: "waiting", s2: "waiting", s3: "waiting" },
+    questions: {
+      // Two questions: the gateway's own answer carries one entry, and the session's `parseAnswers` wants one per
+      // question, so answering it would write that refusal onto the operator's own card.
+      s1: [{ id: "q1", method: "questionnaire", title: "Scope", questions: [
+        { header: "Scope", question: "How far should this go?", options: ["The store only", "The board too"] },
+        { header: "Naming", question: "What should the flag be called?", options: ["--dry-run", "--plan-only"] },
+      ] }],
+      // One question: exactly what HUI answers itself today.
+      s2: [{ id: "q2", method: "questionnaire", title: "Which database?", questions: [{ header: "Database", question: "Which one?", options: ["Postgres", "SQLite"] }] }],
+      // One question that offers nothing to pick, a slider or a long text: the gateway's answer names an option, so the
+      // session would refuse it onto the operator's card just as it would the two-question one.
+      s3: [{ id: "q3", method: "questionnaire", title: "Lanes", questions: [{ header: "Lanes", question: "How many lanes should the queue draw?", options: [] }] }],
+    },
+    question: () => ({ verdict: "answer_technical", rationale: "the tests use one file", optionId: "1" }),
+  });
+  const card = (id: string, sessionId: string, title: string) => ({
+    id, sessionId, sessionTitle: `Session ${sessionId}`, group: "hui", kind: "question" as const, title,
+    question: title, options: [], freeText: true, evidence: [], state: "open" as const, createdAt: TIME, questionId: id,
+  });
+  await h.store.raiseAsk(card("q1", "s1", "Scope"));
+  await h.store.raiseAsk(card("q2", "s2", "Which database?"));
+  await h.store.raiseAsk(card("q3", "s3", "Lanes"));
+
+  const steps = new Map((await h.supervisor.scan()).steps.map((step) => [step.sessionId, step.action === "skipped" ? step.skip : step.action]));
+  assert.equal(steps.get("s1"), "hard-question", "the operator's card is left where they already look");
+  assert.equal(steps.get("s2"), "answered", "a one-question questionnaire of options is still HUI's to answer");
+  assert.equal(steps.get("s3"), "hard-question", "and so is one question nothing can be picked for");
+  assert.deepEqual(h.answered, [{ id: "s2", questionId: "q2", body: { answers: [{ selected: ["SQLite"] }] } }], "nothing is answered for the cards that are not HUI's");
+  assert.deepEqual(h.judgedQuestions, [{ title: "Which database?" }], "and no model is asked about it either");
+  const asks = (await h.store.read()).asks;
+  const left = asks.find((each) => each.id === "q1")!;
+  assert.equal(left.state, "open", "it stays on the dashboard for the operator");
+  assert.equal(left.deliveryError, undefined, "and nothing is written onto it");
+  const unanswered = asks.find((each) => each.id === "q3")!;
+  assert.equal(unanswered.state, "open", "a question with nothing to pick waits for the operator too");
+  assert.equal(unanswered.deliveryError, undefined, "with no refused answer written onto it");
+  assert.equal(asks.find((each) => each.id === "q2")!.state, "delivered");
+});
+
 test("an operator-only stop raises one card and stops driving the session", async () => {
   const h = harness({
     records: [record("s1")],

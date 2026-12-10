@@ -61,24 +61,31 @@ test("an answer is committed before delivery, repeated by its request id, and re
   const store = new CoordinationStore({ file, now: at("2026-02-01T10:00:00.000Z") });
   await store.raiseAsk(ask("a1", { planDigest: "digest-1", planMarkdown: "# Plan" }));
 
-  const answered = await store.recordAnswer("a1", { optionId: "approve", requestId: "r1", expectedPlanDigest: "digest-1" });
+  const answers = [{ selected: ["Yes"] }];
+  const answered = await store.recordAnswer("a1", { optionId: "approve", requestId: "r1", expectedPlanDigest: "digest-1", answers });
   assert.equal(answered.state, "answered");
   assert.equal(answered.answeredAt, "2026-02-01T10:00:00.000Z");
   assert.equal(answered.answerOptionId, "approve");
   assert.equal(answered.requestId, "r1");
+  assert.deepEqual(answered.answerAnswers, answers, "a questionnaire's per-question answer is kept with the card");
 
   // A resend of the same request is the first outcome, never a second answer.
   assert.deepEqual(await store.recordAnswer("a1", { optionId: "reject", requestId: "r1" }), answered);
-  // The same choice from another request is the same answer.
-  assert.equal((await store.recordAnswer("a1", { optionId: "approve", requestId: "r2" })).requestId, "r1");
+  // The same choice from another request is the same answer, its per-question answers included.
+  assert.equal((await store.recordAnswer("a1", { optionId: "approve", requestId: "r2", answers })).requestId, "r1");
 
-  await assert.rejects(() => store.recordAnswer("a1", { optionId: "reject", requestId: "r3" }), CoordinationConflictError);
-  await assert.rejects(() => store.recordAnswer("nope", { requestId: "r4" }), CoordinationNotFoundError);
+  // Another answer to the same questions is a different answer.
+  await assert.rejects(
+    () => store.recordAnswer("a1", { optionId: "approve", requestId: "r3", answers: [{ selected: ["No"] }] }),
+    CoordinationConflictError,
+  );
+  await assert.rejects(() => store.recordAnswer("a1", { optionId: "reject", requestId: "r4" }), CoordinationConflictError);
+  await assert.rejects(() => store.recordAnswer("nope", { requestId: "r5" }), CoordinationNotFoundError);
 
   const stale = new CoordinationStore({ file });
-  await stale.recordAnswer("a1", { optionId: "approve", requestId: "r5" });
+  await stale.recordAnswer("a1", { optionId: "approve", requestId: "r6", answers });
   await assert.rejects(
-    () => new CoordinationStore({ file }).recordAnswer("a1", { optionId: "approve", requestId: "r6", expectedPlanDigest: "digest-2" }),
+    () => new CoordinationStore({ file }).recordAnswer("a1", { optionId: "approve", requestId: "r7", expectedPlanDigest: "digest-2" }),
     /The plan changed since this card was drawn/u,
   );
 });
@@ -87,15 +94,16 @@ test("a delivery that failed leaves the card answerable again; a delivered one i
   const file = temporary();
   const store = new CoordinationStore({ file, now: at("2026-03-01T10:00:00.000Z") });
   await store.raiseAsk(ask("a1", { planDigest: "d1" }));
-  await store.recordAnswer("a1", { optionId: "approve", requestId: "r1" });
+  await store.recordAnswer("a1", { optionId: "approve", requestId: "r1", answers: [{ selected: ["Postgres"] }] });
   const failed = await store.markDeliveryError("a1", "The session is disconnected.");
   assert.equal(failed.state, "answered");
   assert.equal(failed.deliveryError, "The session is disconnected.");
 
-  // The first choice never reached the session, so a corrected one replaces it.
+  // The first choice never reached the session, so a corrected one replaces it, per-question answer included.
   const corrected = await store.recordAnswer("a1", { optionId: "reject", requestId: "r2" });
   assert.equal(corrected.answerOptionId, "reject");
   assert.equal(corrected.deliveryError, undefined, "answering again clears the old failure");
+  assert.equal(corrected.answerAnswers, undefined, "and the answer it no longer stands behind");
 
   const delivered = await store.markDelivered("a1");
   assert.equal(delivered.state, "delivered");

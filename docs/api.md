@@ -1637,14 +1637,20 @@ one that was handed off, and can tell whose move each one is.
 **An ask** (`DurableAsk`) is one thing the operator must decide. Its `id` is also the pending question's id when the ask
 came from a live `ask_user_question` or `secret_request` card, so answering it in the chat and answering it on the board
 settle one card: a card the chat no longer shows marks its ask `delivered`. `state` is `open`, `answered` (committed and
-not yet delivered), `delivered`, `dismissed` or `expired`.
+not yet delivered), `delivered`, `dismissed` or `expired`. An ask mirrored from a questionnaire carries every question the
+card draws in `questions` — each with its own `header`, `question`, `input`, `multiSelect` and `options`, plus the `min`,
+`max`, `step` and `unit` a `slider` question takes its number within and the `placeholder` a `text` question puts in its
+field — while its own `question`, `options` and `freeText` stay the first question's, which the lane row and every other
+ask kind read. An answered ask keeps the per-question answer it committed in `answerAnswers`, so a card whose delivery
+failed draws the operator's answer back.
 
 An answer is **committed before it is delivered**. A session that still holds the pending question settles it in
 process; any other (a gateway that restarted, a plan nobody is blocked on, an escalated ask) receives one prompt,
 `[hui: answer <askId>] <title>`, followed by the answer. A delivery that fails leaves the ask `answered` with
 `deliveryError`, so the card stays on the board and the operator may answer it again with another choice. A repeated
-`requestId` is answered with the first outcome and never delivers twice; a different answer to a delivered ask, or an
-answer whose `expectedPlanDigest` is not the plan on the card, is refused with 409.
+`requestId` is answered with the first outcome and never records a second answer; once that answer reached the session
+nothing is delivered again, and one whose delivery failed is tried once more. A different answer to a delivered ask, or
+an answer whose `expectedPlanDigest` is not the plan on the card, is refused with 409.
 
 ### `GET /__hui/coordination`
 
@@ -1661,9 +1667,15 @@ that still want the operator come first, newest first within each half. Other me
 
 Answers one ask. The body is `{ requestId, optionId?, text?, answers?, confirmed?, expectedPlanDigest? }`:
 `requestId` is required and makes a resend idempotent, `optionId` names one of the ask's `options`, `text` is the
-operator's own words, `answers` carries a questionnaire's per-question answers, and `confirmed` answers a yes-or-no.
+operator's own words, `answers` is an `AskAnswer[]` with one entry per question the card draws — `selected` labels and
+`custom` words, index-aligned with the ask's `questions` — and `confirmed` answers a yes-or-no. For a live questionnaire
+`answers` is what the session receives: it is forwarded entry for entry to the session's own question route, and
+`optionId` and `text` only shape the card's own answer text when no `answers` were sent. The session refuses an answer
+whose entries do not match its questions (`Answer each question, or cancel.`), which leaves the ask `answered` with
+that `deliveryError` rather than answering half a questionnaire.
 It answers `{ ask }` with the ask as it stands, `404` for an unknown ask, `409` for a stale plan or a second different
-answer, and `400` for a body with nothing to answer with.
+answer, and `400` for a body with nothing to answer with or for an `answers` that is not a list of `{ selected?,
+custom? }` entries, with a message naming the entry at fault.
 
 A `kind: "plan"` ask is what `submit_plan` raised, and it offers `approve` and `reject` plus the box for anything
 else the operator wants to say. Answering `approve` moves the session's row to `executing` before the message reaches
@@ -1731,7 +1743,9 @@ pass per stopped session, in three tiers:
 A **hard-blocked** ask is never answered and never continued past: a `secret` question, a `plan`, anything about a
 merge, deploy, delete, force-push, publish, production, credentials, billing, `DROP TABLE` or `rm -rf`, and a product
 or UX decision ("`ux`", "`ui preference`", "`product decision`", "`which design`", "`which approach do you
-prefer`", "`owner approval`"). Those stay on `/dashboard` for the operator, always.
+prefer`", "`owner approval`"). Those stay on `/dashboard` for the operator, always. So does a questionnaire of more than
+one question: HUI's own answer carries one entry where the session wants one per question, so that card is the
+operator's alone and the session waits with it open.
 
 The supervisor stops driving a session whose continuations run out: two in a row that changed nothing
 (`noProgressStreak`), five without finishing the work (`supervisorAttempts`), or twenty over its whole life

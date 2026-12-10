@@ -1,6 +1,8 @@
 /** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */
 
-export type AskAnswerRequest = { "optionId"?: string; "text"?: string; "answers"?: Array<Record<string, unknown>>; "confirmed"?: boolean; "expectedPlanDigest"?: string; "requestId": string; };
+export type AskAnswer = { "selected"?: Array<string>; "custom"?: string; } & Record<string, unknown>;
+
+export type AskAnswerRequest = { "optionId"?: string; "text"?: string; "answers"?: Array<AskAnswer>; "confirmed"?: boolean; "expectedPlanDigest"?: string; "requestId": string; };
 
 export type AskAnswerResponse = { "ask": DurableAsk; };
 
@@ -11,6 +13,8 @@ export type AskKind = ("question") | ("plan") | ("secret") | ("decision") | ("st
 export type AskListResponse = { "revision": number; "asks": Array<DurableAsk>; "counts": CoordinationCounts; };
 
 export type AskOption = { "id": string; "label": string; "description"?: string; "consequence"?: string; "recommended"?: boolean; };
+
+export type AskQuestion = { "header": string; "question": string; "input": ("options") | ("slider") | ("text"); "multiSelect"?: boolean; "options": Array<AskOption>; "min"?: number; "max"?: number; "step"?: number; "unit"?: string; "placeholder"?: string; };
 
 export type AskState = ("open") | ("answered") | ("delivered") | ("dismissed") | ("expired");
 
@@ -24,7 +28,7 @@ export type CoordinationSessionState = ("planning") | ("executing") | ("blocked"
 
 export type CoordinationSnapshot = { "revision": number; "groups": Array<GroupCoordinationSummary>; "asks": Array<DurableAsk>; "counts": CoordinationCounts; };
 
-export type DurableAsk = { "id": string; "sessionId": string; "sessionTitle": string; "group": string; "kind": AskKind; "title": string; "question": string; "why"?: string; "blocks"?: string; "originRequest"?: string; "planMarkdown"?: string; "planDigest"?: string; "questionId"?: string; "prLabel"?: string; "prUrl"?: string; "options": Array<AskOption>; "freeText": boolean; "evidence": Array<AskEvidence>; "state": AskState; "createdAt": string; "answeredAt"?: string; "deliveredAt"?: string; "answeredBy"?: string; "requestId"?: string; "answerText"?: string; "answerOptionId"?: string; "deliveryError"?: string; "fingerprint"?: string; };
+export type DurableAsk = { "id": string; "sessionId": string; "sessionTitle": string; "group": string; "kind": AskKind; "title": string; "question": string; "why"?: string; "blocks"?: string; "originRequest"?: string; "planMarkdown"?: string; "planDigest"?: string; "questionId"?: string; "prLabel"?: string; "prUrl"?: string; "options": Array<AskOption>; "questions"?: Array<AskQuestion>; "freeText": boolean; "evidence": Array<AskEvidence>; "state": AskState; "createdAt": string; "answeredAt"?: string; "deliveredAt"?: string; "answeredBy"?: string; "requestId"?: string; "answerText"?: string; "answerOptionId"?: string; "answerAnswers"?: Array<AskAnswer>; "deliveryError"?: string; "fingerprint"?: string; };
 
 export type GroupCoordinationSummary = { "group": string; "revision": number; "sessions": Array<CoordinationSessionRow>; "revisions": Array<RequirementRevision>; "openAsks": number; };
 

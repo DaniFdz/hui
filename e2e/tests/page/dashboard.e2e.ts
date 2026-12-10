@@ -26,6 +26,10 @@ const listed = async (hui: Hui, id: string) =>
 const transcriptOf = async (hui: Hui, id: string) =>
   (await hui.api<Opened>("POST", `/__hui/sessions/${id}/open`)).snapshot.transcript;
 
+/** The board's cards for one session, for what a card's own words cannot prove: what the gateway holds of it. */
+const asksOf = async (hui: Hui, id: string) =>
+  (await hui.api<{ asks: { sessionId: string; state: string; answerAnswers?: unknown }[] }>("GET", "/__hui/asks")).asks.filter((ask) => ask.sessionId === id);
+
 test("the Dashboard is in the sidebar with the other destinations, by click and by address", { tags: ["PAGE-044"], platforms: ["web"] }, async ({ screen, hui }) => {
   const navigation = screen.getByTestId("primary-navigation");
   const dashboard = screen.getByTestId("dashboard");
@@ -196,7 +200,7 @@ test("a decision is answered on the board, from the options its card draws", { t
   // A questionnaire lists its first question's options here too, and the operator can also answer in their own words.
   const questionnaire = card(screen, "Which scope should the queue answer?");
   await expect(questionnaire.getByRole("radio", /Every lane/u)).toBeVisible();
-  await questionnaire.getByLabel("Or answer in your own words").fill("Every lane, and the parked ones too.");
+  await questionnaire.getByRole("textbox", /Or answer in your own words/u).fill("Every lane, and the parked ones too.");
   await questionnaire.getByRole("button", "Send Answer").tap();
   await expect(screen.getByTestId("dashboard-ask")).toHaveCount(0);
   await expect(needs).toHaveCount(0, { timeout: 30_000 });
@@ -208,6 +212,101 @@ test("a decision is answered on the board, from the options its card draws", { t
   await expect.poll(async () => (await listed(hui, typed.id))?.status).toBe("idle");
   const typedTranscript = JSON.stringify(await transcriptOf(hui, typed.id));
   expect(typedTranscript).toContain("Every lane, and the parked ones too.");
+});
+
+test("a questionnaire card steps through its questions and answers them together, naming the blank one", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const session = await hui.createSession({ title: "Two questions asked" });
+  await writeFile(join(hui.workspace, "ask-queue-two.json"), JSON.stringify({ questions: [
+    { header: "Scope", question: "Which scope should the queue answer?", options: [
+      { label: "One lane", description: "Only the lane that waits." },
+      { label: "Every lane", description: "The whole queue." },
+    ] },
+    { header: "Cadence", question: "How often should the queue redraw?", options: [
+      { label: "Every minute", description: "Follow each change as it lands." },
+      { label: "Every fifteen minutes", description: "Read the queue in batches." },
+    ] },
+  ] }));
+  await hui.prompt(session, "E2E_ASK_USER:queue-two");
+
+  // A live questionnaire is stepped through one question at a time, as the chat's own card is: the card says which step
+  // it is on, draws a progress bar with one segment per question, and draws only the question that step asks.
+  await hui.open("/dashboard");
+  const needs = lane(screen, "needs-you");
+  const questionnaire = card(screen, "Two questions asked");
+  await expect(questionnaire).toHaveCount(1);
+  await expect(questionnaire.getByTestId("dashboard-ask-stepper")).toContainText("STEP 1 OF 2");
+  await expect(questionnaire.getByText("Which scope should the queue answer?")).toHaveCount(1);
+  await expect(questionnaire.getByText("How often should the queue redraw?")).toHaveCount(0);
+  const firstBar = questionnaire.getByRole("progressbar", { name: "Step 1 of 2" });
+  await expect(firstBar).toHaveAttribute("aria-valuemin", "1");
+  await expect(firstBar).toHaveAttribute("aria-valuemax", "2");
+  await expect(firstBar).toHaveAttribute("aria-valuenow", "1");
+  // The question showing keeps its own option set and its own box for words, named by the question it answers.
+  // A string name matches the whole accessible name, so each option is found by the label the card draws first.
+  const scope = questionnaire.getByRole("group", /Your answer.*Which scope should the queue answer\?/u);
+  await expect(questionnaire.getByRole("group")).toHaveCount(1);
+  await expect(scope.getByRole("radio")).toHaveCount(2);
+  await expect(scope.getByRole("radio", "One lane", { exact: false })).toBeVisible();
+  await expect(scope.getByRole("radio", "Every lane", { exact: false })).toBeVisible();
+  await expect(questionnaire.getByRole("textbox", /Or answer in your own words.*Which scope should the queue answer\?/u)).toHaveCount(1);
+  // The first step has nothing behind it and nothing to send: Next moves on and never waits for an answer.
+  await expect(questionnaire.getByRole("button", "Back")).toHaveCount(0);
+  await expect(questionnaire.getByRole("button", "Send Answer")).toHaveCount(0);
+
+  // Next shows the second question alone, under a full bar, with Back and the card's one Send Answer.
+  await questionnaire.getByRole("button", "Next").tap();
+  await expect(questionnaire.getByTestId("dashboard-ask-stepper")).toContainText("STEP 2 OF 2");
+  await expect(questionnaire.getByText("How often should the queue redraw?")).toHaveCount(1);
+  await expect(questionnaire.getByText("Which scope should the queue answer?")).toHaveCount(0);
+  await expect(questionnaire.getByRole("progressbar", { name: "Step 2 of 2" })).toHaveAttribute("aria-valuenow", "2");
+  await expect(questionnaire.getByRole("group")).toHaveCount(1);
+  const cadence = questionnaire.getByRole("group", /Your answer.*How often should the queue redraw\?/u);
+  await expect(cadence.getByRole("radio")).toHaveCount(2);
+  await expect(cadence.getByRole("radio", "Every fifteen minutes", { exact: false })).toBeVisible();
+  await expect(questionnaire.getByRole("radio", "One lane", { exact: false })).toHaveCount(0);
+  const send = questionnaire.getByRole("button", "Send Answer");
+  await expect(send).toBeDisabled();
+  await expect(questionnaire.getByRole("button", "Next")).toHaveCount(0);
+
+  // Back returns to the question before it, and the pick the operator makes there stays on it when they come back to the
+  // last question: the card keeps every answer whichever step it was given on.
+  await questionnaire.getByRole("button", "Back").tap();
+  await expect(questionnaire.getByTestId("dashboard-ask-stepper")).toContainText("STEP 1 OF 2");
+  await expect(scope.getByRole("radio", "One lane", { exact: false })).toBeVisible();
+  await expect(scope.getByRole("radio", "Every lane", { exact: false })).toBeChecked({ checked: false });
+  await scope.getByRole("radio", "Every lane", { exact: false }).tap();
+  await expect(scope.getByRole("radio", "Every lane", { exact: false })).toBeChecked();
+
+  // Pressing Send Answer on the last question while the one behind it is still blank asks the gateway for nothing: the
+  // card names that question, stays as it was, and the board still holds the ask open with no answer on it.
+  const answerPost = await hui.intercept("POST", /\/__hui\/asks\/[^/]+\/answer$/u);
+  await questionnaire.getByRole("button", "Next").tap();
+  await expect(questionnaire.getByRole("progressbar", { name: "Step 2 of 2" })).toBeVisible();
+  await expect(send).toBeEnabled();
+  await send.tap();
+  await expect(questionnaire.getByRole("alert")).toHaveText("Answer “Cadence”, or cancel.");
+  // A card that posted would say Sending… until its answer settled; this one is still ready to send.
+  await expect(send).toBeEnabled();
+  expect(answerPost.count()).toBe(0);
+  const refused = (await asksOf(hui, session.id))[0];
+  expect(refused?.state).toBe("open");
+  expect(refused?.answerAnswers).toBeUndefined();
+
+  // Both questions answered, the one send posts one answer entry per question and the card leaves Needs you.
+  await cadence.getByRole("radio", "Every fifteen minutes", { exact: false }).tap();
+  await send.tap();
+  await answerPost.arrived();
+  expect(JSON.parse(answerPost.request().body)).toMatchObject({ answers: [{ selected: ["Every lane"] }, { selected: ["Every fifteen minutes"] }] });
+  await answerPost.deliver();
+  await expect(needs.getByTestId("dashboard-ask")).toHaveCount(0);
+  await expect(needs).toHaveCount(0, { timeout: 30_000 });
+
+  // What was answered reached the session, which settled and lists each question with the answer the operator picked.
+  await expect.poll(async () => (await listed(hui, session.id))?.status, { timeout: 30_000 }).toBe("idle");
+  const transcript = await transcriptOf(hui, session.id);
+  const answered = transcript.filter((entry) => entry.role === "assistant" && entry.text?.includes("User has answered your questions")).at(-1)?.text ?? "";
+  expect(answered).toContain(`"Which scope should the queue answer?"="Every lane"`);
+  expect(answered).toContain(`"How often should the queue redraw?"="Every fifteen minutes"`);
 });
 
 test("a link names one decision, and the page opens its card marked", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {

@@ -2,15 +2,17 @@
  * The Dashboard's projection: which of the three lanes a session lands in and which its card speaks for, an ask read as
  * the row it is (its group and its text, and nothing a status or worker filter may narrow), lane order and order
  * inside each lane, what is not a session in flight (archived, subagents), each filter dimension, the choices the
- * operator can pick them from, the board's rows by session, and the revisions a session still owes.
+ * operator can pick them from, the board's rows by session, the revisions a session still owes, and what one card draws
+ * and answers question by question.
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import type { CoordinationSessionRow, CoordinationSnapshot, DurableAsk } from "../api/schema/coordination.ts";
+import type { AskQuestion, CoordinationSessionRow, CoordinationSnapshot, DurableAsk } from "../api/schema/coordination.ts";
 import type { SessionGroup, SessionView } from "../api/schema/sessions.ts";
 import {
-  EMPTY_FILTERS, LOCAL_WORKER, askMatchesFilters, askNeedsOperator, coordinationRowBySession, filterOptions, laneOf,
-  matchesFilters, pendingRevisions, summarizeSessions,
+  EMPTY_FILTERS, LOCAL_WORKER, askAnswerEntries, askCardQuestions, askDrafts, askMatchesFilters, askNeedsOperator,
+  askQuestionAnswered, askStep, coordinationRowBySession, filterOptions, laneOf, matchesFilters, pendingRevisions, storedAskDrafts,
+  summarizeSessions, unansweredAskQuestion,
   type DashboardRow, type SessionFilters, type SessionLaneKey, type SessionSummary,
 } from "./dashboard.ts";
 
@@ -185,6 +187,16 @@ test("an ask carries a group and text, and no status or worker a filter may narr
   assert.equal(askMatchesFilters(asks[0]!, { ...EMPTY_FILTERS, query: "session of plan" }), true, "and the session it belongs to");
   assert.equal(askMatchesFilters(asks[0]!, { ...EMPTY_FILTERS, query: "elsewhere" }), false);
 
+  // A questionnaire draws every question it asks, so every one of them is the card's own words.
+  const questionnaire = ask("two", { title: "Scope", question: "Which scope?", options: [{ id: "0", label: "One lane" }], questions: [
+    { header: "Scope", question: "Which scope should the queue answer?", input: "options", options: [{ id: "0", label: "One lane" }] },
+    { header: "Cadence", question: "How often should the queue redraw?", input: "options", options: [{ id: "0", label: "Every fifteen minutes" }] },
+  ] });
+  for (const query of ["cadence", "fifteen", "how often", "scope"]) {
+    assert.equal(askMatchesFilters(questionnaire, { ...EMPTY_FILTERS, query }), true, `a card is found by ${query}, one of its later questions`);
+  }
+  assert.equal(askMatchesFilters(questionnaire, { ...EMPTY_FILTERS, query: "elsewhere" }), false);
+
   const summary = summarizeSessions(listed(session("run", { status: "running" })), { ...EMPTY_FILTERS, status: "running" }, asks);
   assert.deepEqual(ids(summary.lanes.flatMap((entry) => entry.rows)), ["run"], "the ask is filtered out of the lane with it");
   assert.equal(summary.asks, 0);
@@ -324,4 +336,145 @@ test("the revisions a session still owes are what its contract moved past what i
   assert.equal(pendingRevisions(row("a", { contractRev: 5, appliedRev: 2 })), 3);
   assert.equal(pendingRevisions(row("a", { contractRev: 4, appliedRev: 4 })), 0);
   assert.equal(pendingRevisions(row("a", { contractRev: 1, appliedRev: 4 })), 0, "a session ahead of its group owes nothing");
+});
+
+/** Two questions a live questionnaire asks, each with its own options and its own way of taking an answer. */
+const questionnaire: AskQuestion[] = [
+  { header: "Storage", question: "Which store should the queue use?", input: "options", options: [{ id: "0", label: "Postgres" }, { id: "1", label: "SQLite" }] },
+  { header: "Naming", question: "What should the queue be called?", input: "text", options: [] },
+];
+
+test("a card draws every question a questionnaire carries, and the one question any other ask is", () => {
+  const drawn = askCardQuestions(ask("q", { questions: questionnaire }));
+  assert.deepEqual(drawn, [
+    { header: "Storage", question: "Which store should the queue use?", input: "options", multiSelect: false, options: [{ id: "0", label: "Postgres" }, { id: "1", label: "SQLite" }] },
+    { header: "Naming", question: "What should the queue be called?", input: "text", multiSelect: false, options: [] },
+  ], "each question keeps its own header, words, input and options");
+
+  assert.deepEqual(askCardQuestions(ask("plain", { question: "Ship it?", options: [{ id: "go", label: "Go" }] })), [
+    { header: "", question: "Ship it?", input: "options", multiSelect: false, options: [{ id: "go", label: "Go" }] },
+  ], "an ask that is not a questionnaire is the one question it always was");
+  assert.deepEqual(askCardQuestions(ask("multi", { questions: [{ ...questionnaire[0]!, multiSelect: true }] })).map((question) => question.multiSelect),
+    [true], "a question that takes several says so, and one that does not takes one");
+});
+
+test("a card's drafts are index-aligned with its questions, and a question nobody touched is empty", () => {
+  const two = ask("q", { questions: questionnaire });
+  assert.deepEqual(askDrafts(two, new Map()), [{ selected: [], text: "" }, { selected: [], text: "" }], "every question is drawn with a draft");
+  assert.deepEqual(askDrafts(two, new Map([["q", [{ selected: ["1"], text: "now" }]]])),
+    [{ selected: ["1"], text: "now" }, { selected: [], text: "" }], "a question the operator has not reached is padded, never dropped");
+  assert.deepEqual(askDrafts(two, new Map([["q", [{ selected: ["1"], text: "" }, { selected: [], text: "aurora" }, { selected: [], text: "extra" }]]])),
+    [{ selected: ["1"], text: "" }, { selected: [], text: "aurora" }], "a draft past the last question is not drawn");
+});
+
+test("a card is on the question the operator stepped it to, held inside the questions it draws", () => {
+  const two = ask("q", { questions: questionnaire });
+  assert.equal(askStep(two, new Map()), 0, "a card nobody stepped is on its first question");
+  assert.equal(askStep(two, new Map([["q", 1]])), 1, "and one stepped reads its own step");
+  assert.equal(askStep(two, new Map([["q", 7]])), 1, "a step past the last question is held on it");
+  assert.equal(askStep(two, new Map([["q", -2]])), 0, "and one before the first on it");
+  assert.equal(askStep(two, new Map([["q", Number.NaN]])), 0, "a step that is no number opens on the first question");
+  // A board that drops a question never leaves the card past its last one, and a card with one question is always on it.
+  assert.equal(askStep(ask("q", { questions: [questionnaire[1]!] }), new Map([["q", 1]])), 0, "a card that now asks one question opens on it");
+  assert.equal(askStep(ask("plain"), new Map([["plain", 3]])), 0, "and so does an ask that is not a questionnaire");
+  assert.equal(askStep(ask("other"), new Map([["q", 1]])), 0, "another card's step is not this card's");
+});
+
+test("a question holds an answer once its own input has one", () => {
+  const options = askCardQuestions(ask("o"))[0]!;
+  assert.equal(askQuestionAnswered(options, undefined), false, "no draft is no answer");
+  assert.equal(askQuestionAnswered(options, { selected: [], text: "" }), false);
+  assert.equal(askQuestionAnswered(options, { selected: ["go"], text: "" }), true, "a pick answers a question of options");
+  assert.equal(askQuestionAnswered(options, { selected: [], text: "ship it" }), true, "and so do words of its own");
+  assert.equal(askQuestionAnswered(options, { selected: [], text: "   " }), false, "whitespace is not words");
+
+  const text = { header: "", question: "Name it?", input: "text" as const, multiSelect: false, options: [] };
+  assert.equal(askQuestionAnswered(text, { selected: [], text: "" }), false, "a question of words takes words, and nothing else");
+  assert.equal(askQuestionAnswered(text, { selected: ["0"], text: "" }), false);
+  assert.equal(askQuestionAnswered(text, { selected: [], text: "aurora" }), true);
+
+  const slider = { header: "", question: "How many?", input: "slider" as const, multiSelect: false, options: [] };
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "4" }), true, "a slider takes a number");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "four" }), false, "and a word that is not one is no answer");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "" }), false, "a number nobody typed answers nothing");
+});
+
+test("a slider answers only with a number its own range takes, on one of its own steps", () => {
+  const slider = askCardQuestions(ask("s", {
+    question: "How many lanes?",
+    questions: [{ header: "Lanes", question: "How many lanes?", input: "slider", options: [], min: 1, max: 9, step: 2, unit: "lanes" }],
+  }))[0]!;
+  assert.deepEqual([slider.min, slider.max, slider.step, slider.unit], [1, 9, 2, "lanes"], "the card is handed the range it checked");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "5" }), true, "a number inside the range and on a step is the answer");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "1" }), true, "the range's own ends are inside it");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "9" }), true);
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "0" }), false, "below the range is no answer");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "11" }), false, "above the range is none either");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "4" }), false, "and a number between two steps is not one");
+  assert.equal(askQuestionAnswered(slider, { selected: [], text: "four" }), false);
+
+  // The waiting question names the slider, so the card says which one it needs rather than posting what the session refuses.
+  const card = ask("s", {
+    question: "How many lanes?",
+    questions: [{ header: "Lanes", question: "How many lanes?", input: "slider", options: [], min: 1, max: 9, step: 1 }],
+  });
+  assert.equal(unansweredAskQuestion(card, new Map([["s", [{ selected: [], text: "12" }]]]))?.header, "Lanes", "a number the session would refuse leaves the question waiting");
+  assert.equal(unansweredAskQuestion(card, new Map([["s", [{ selected: [], text: "6" }]]])), undefined);
+});
+
+test("the first question still waiting is the one the card names, in the order it draws them", () => {
+  const two = ask("q", { questions: questionnaire });
+  assert.deepEqual(unansweredAskQuestion(two, new Map()), askCardQuestions(two)[0], "an untouched card waits on its first question");
+  assert.equal(unansweredAskQuestion(two, new Map([["q", [{ selected: ["0"], text: "" }]]]))?.header, "Naming",
+    "the first question answered leaves the next one waiting");
+  assert.equal(unansweredAskQuestion(two, new Map([["q", [{ selected: ["0"], text: "" }, { selected: [], text: "aurora" }]]])), undefined,
+    "every question answered leaves nothing waiting");
+});
+
+test("an answer carries one entry per question, in order, with the labels the card offered", () => {
+  const two = ask("q", { questions: questionnaire });
+  assert.deepEqual(askAnswerEntries(two, new Map()), [{ selected: [] }, { selected: [] }],
+    "a question left blank is an empty entry, because the session reads answers by position");
+  assert.deepEqual(askAnswerEntries(two, new Map([["q", [{ selected: ["1"], text: "" }, { selected: [], text: "  aurora  " }]]])),
+    [{ selected: ["SQLite"] }, { selected: [], custom: "aurora" }], "an option id is sent as its label, and words trimmed");
+  assert.deepEqual(askAnswerEntries(two, new Map([["q", [{ selected: ["gone"], text: "" }]]])), [{ selected: [] }, { selected: [] }],
+    "a label the question no longer offers is not sent");
+  const plain = ask("plain", { question: "Ship it?", options: [{ id: "go", label: "Go" }] });
+  assert.deepEqual(askAnswerEntries(plain, new Map([["plain", [{ selected: ["go"], text: "" }]]])), [{ selected: ["Go"] }],
+    "the one question of any other ask is answered the same way");
+});
+
+test("what the gateway already recorded is drawn back as drafts, matched to the option ids the card draws", () => {
+  const two = ask("q", {
+    state: "answered",
+    questions: questionnaire,
+    answerAnswers: [{ selected: ["SQLite"] }, { selected: [], custom: "aurora" }],
+    deliveryError: "That session is still starting.",
+  });
+  assert.deepEqual(storedAskDrafts(two), [{ selected: ["1"], text: "" }, { selected: [], text: "aurora" }],
+    "a committed answer comes back as the options it picked and the words it typed");
+
+  const option = ask("a1", { state: "answered", answerText: "Behind a flag", answerOptionId: "flag", options: [{ id: "flag", label: "Behind a flag" }] });
+  assert.deepEqual(storedAskDrafts(option), [{ selected: ["flag"], text: "" }],
+    "an answer HUI recorded as one option draws that option back, not the label it repeats as the answer's words");
+
+  const written = ask("a2", { state: "answered", answerText: "behind a flag", freeText: true });
+  assert.deepEqual(storedAskDrafts(written), [{ selected: [], text: "behind a flag" }], "words alone come back as words");
+
+  // A card answered before HUI kept one entry per question recorded its words after the option's own label, so what
+  // follows that label is what the operator typed and the box draws it back rather than dropping it on a reload.
+  const both = ask("a5", {
+    state: "answered", answerText: "Behind a flag\n\nand keep the old branch", answerOptionId: "flag",
+    options: [{ id: "flag", label: "Behind a flag" }],
+  });
+  assert.deepEqual(storedAskDrafts(both), [{ selected: ["flag"], text: "and keep the old branch" }],
+    "an option and the words typed beside it both come back");
+  assert.deepEqual(storedAskDrafts({ ...both, answerText: "Behind a flag" }), [{ selected: ["flag"], text: "" }],
+    "a text no longer than the label is the label alone, and leaves no words");
+  assert.deepEqual(storedAskDrafts({ ...both, answerText: "behind a flag\n\nand keep the old branch" }), [{ selected: ["flag"], text: "" }],
+    "and the words are only found behind the label the option actually repeats");
+
+  assert.equal(storedAskDrafts(ask("a3")), undefined, "an ask nobody answered records no draft");
+  assert.deepEqual(storedAskDrafts(ask("a4", { state: "delivered", answerAnswers: [{ selected: ["Postgres"] }], questions: questionnaire, answerText: "Postgres" }))
+    ?.map((draft) => draft.selected), [["0"], []], "an answer for one question leaves the others empty");
 });

@@ -9,7 +9,8 @@ import { AskAnswerResponse, AskListResponse, CoordinationError, CoordinationSnap
 import type { RouteRequest } from "../http/route.ts";
 import { expectSchema } from "../test-support/api-schema.ts";
 import type { CoordinationSessionRow } from "../api/coordination.ts";
-import type { CoordinationSessionFacts, PendingQuestion } from "../coordination/projection.ts";
+import { liveAsk, type CoordinationSessionFacts, type PendingQuestion } from "../coordination/projection.ts";
+import { Questionnaires } from "../agent-tools/questionnaires.ts";
 import { CoordinationConflictError, CoordinationNotFoundError, CoordinationStore } from "../coordination/store.ts";
 import { createCoordinationRoutes } from "./coordination.ts";
 
@@ -33,6 +34,8 @@ function harness(options: {
   questions?: Record<string, PendingQuestion[]>;
   prompt?: (sessionId: string, prompt: string) => Promise<unknown>;
   supervised?: (sessionId: string, action: string) => Promise<CoordinationSessionRow>;
+  /** What the session's own question route does with the body it is handed: its checks, and its refusals. */
+  answerQuestion?: (sessionId: string, questionId: string, body: Record<string, unknown>) => Promise<void>;
 } = {}) {
   const store = newStore();
   const answered: Answered[] = [];
@@ -43,7 +46,10 @@ function harness(options: {
     store,
     readSessions: async () => sessions,
     questions: (sessionId) => options.questions?.[sessionId] ?? [],
-    answerQuestion: async (sessionId, questionId, body) => { answered.push({ sessionId, questionId, body }); },
+    answerQuestion: async (sessionId, questionId, body) => {
+      answered.push({ sessionId, questionId, body });
+      if (options.answerQuestion) await options.answerQuestion(sessionId, questionId, body);
+    },
     prompt: async (sessionId, prompt) => {
       prompted.push({ sessionId, prompt });
       if (options.prompt) await options.prompt(sessionId, prompt);
@@ -70,6 +76,26 @@ const ask = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
   freeText: true, evidence: [{ label: "3 tests pass" }], state: "open", createdAt: "2026-05-01T08:00:00.000Z",
   planMarkdown: "# Plan", planDigest: "digest-1", ...extra,
 });
+
+/** The session facts a live card is raised for, as the registry holds them. */
+const FACTS: CoordinationSessionFacts = { id: "s1", title: "Shared status", group: "hui", updatedAt: "2026-05-01T08:00:00.000Z" };
+
+/** A two-question questionnaire, as `ask_user_question` raises one. */
+const SCOPE: PendingQuestion = {
+  id: "q1", method: "questionnaire", title: "Scope",
+  questions: [
+    { header: "Scope", question: "How far should this go?", input: "options", multiSelect: false, options: [
+      { label: "The store only", description: "Ship the file, leave the board alone" }, { label: "The board too" },
+    ] },
+    { header: "Naming", question: "What should the flag be called?", input: "options", multiSelect: false, options: [
+      { label: "--dry-run" }, { label: "--plan-only" },
+    ] },
+  ],
+};
+
+/** The live card as the gateway raises it into the store (`services.ts`), so the ask the board draws is the one it drew. */
+const raiseLive = (store: CoordinationStore, question: PendingQuestion = SCOPE) =>
+  store.raiseAsk(liveAsk(FACTS, question, new Date("2026-05-01T08:00:00.000Z")));
 
 test("the board publishes its groups, its asks and its counts", async () => {
   const { handle, store } = harness();
@@ -106,11 +132,106 @@ test("answering a live question settles it in-process and marks the ask delivere
   const settled = (response!.body as { ask: DurableAsk }).ask;
   assert.equal(settled.state, "delivered");
   assert.equal(settled.deliveredAt, "2026-05-01T09:00:00.000Z");
+  assert.deepEqual(settled.answerAnswers, [{ selected: ["Postgres"] }], "the answer the card sent is kept with the card");
 
   // A resend of the same request is answered with the first outcome and delivers nothing again.
   const resent = await handle(request("POST", "/__hui/asks/q1/answer", { answers: [{ selected: ["Postgres"] }], requestId: "r1" }));
   assert.deepEqual((resent!.body as { ask: DurableAsk }).ask.state, "delivered");
   assert.equal(answered.length, 1);
+
+  // A different answer to a delivered card is refused, and the questionnaire's own answer is part of what differs.
+  const conflicting = await handle(request("POST", "/__hui/asks/q1/answer", { answers: [{ selected: ["SQLite"] }], requestId: "r2" }));
+  assert.equal(conflicting?.status, 409);
+  assert.match((conflicting!.body as { error: string }).error, /different answer/u);
+  assert.equal(answered.length, 1, "a refused answer delivers nothing");
+});
+
+test("a card draws every question of its questionnaire, and the answer it sends carries one entry per question", async () => {
+  const { handle, store, answered } = harness({ questions: { s1: [SCOPE] } });
+  await raiseLive(store);
+
+  const listed = await handle(request("GET", "/__hui/asks"));
+  const card = (listed!.body as { asks: DurableAsk[] }).asks[0]!;
+  assert.deepEqual(card.questions, [
+    { header: "Scope", question: "How far should this go?", input: "options", options: [
+      { id: "0", label: "The store only", description: "Ship the file, leave the board alone" }, { id: "1", label: "The board too" },
+    ] },
+    { header: "Naming", question: "What should the flag be called?", input: "options", options: [
+      { id: "0", label: "--dry-run" }, { id: "1", label: "--plan-only" },
+    ] },
+  ], "the card draws both questions, each with its own options");
+  assert.deepEqual(card.options.map((option) => option.label), ["The store only", "The board too"], "the ask's own options stay the first question's");
+
+  // The answer a card composes from what it draws: one entry per question, the labels from that question's own options.
+  const answers = card.questions!.map((each) => ({ selected: [each.options[0]!.label] }));
+  const response = await handle(request("POST", "/__hui/asks/q1/answer", { answers, requestId: "r1" }));
+  assert.equal(response?.status, 200);
+  const settled = (response!.body as { ask: DurableAsk }).ask;
+  assert.equal(settled.state, "delivered");
+  assert.equal(answered.length, 1);
+  const delivered = answered[0]!.body["answers"] as Array<{ selected: string[] }>;
+  assert.equal(delivered.length, 2, "the session is handed one answer per question it asked");
+  assert.deepEqual(delivered, [{ selected: ["The store only"] }, { selected: ["--dry-run"] }]);
+  assert.equal(settled.deliveryError, undefined);
+  assert.deepEqual(settled.answerAnswers, answers, "the answer is kept with the card, so a failed delivery can draw it back");
+});
+
+test("an answer whose entries do not match the questions is refused by the session, not papered over", async () => {
+  const { handle, store, answered } = harness({
+    questions: { s1: [SCOPE] },
+    // The session's own check (`server/agent-tools/questionnaires.ts`, `parseAnswers`): one entry per question.
+    answerQuestion: async (_sessionId, _questionId, body) => {
+      const answers = body["answers"];
+      if (!Array.isArray(answers) || answers.length !== SCOPE.questions!.length) throw new Error("Answer each question, or cancel.");
+    },
+  });
+  await raiseLive(store);
+
+  // A browser that drew one question sends one entry: the route forwards it as it is, so the session refuses it.
+  const posted = [{ selected: ["The store only"] }];
+  const response = await handle(request("POST", "/__hui/asks/q1/answer", { answers: posted, requestId: "r1" }));
+  assert.equal(response?.status, 200);
+  const refused = (response!.body as { ask: DurableAsk }).ask;
+  assert.equal(refused.state, "answered", "the decision is committed, the card stays on the board");
+  assert.equal(refused.deliveryError, "Answer each question, or cancel.");
+  assert.equal((answered[0]!.body["answers"] as unknown[]).length, 1, "the route neither pads nor drops an entry");
+  assert.deepEqual((await store.read()).asks[0]!.answerAnswers, posted, "what was committed is what the card would draw back");
+});
+
+test("the body a card composes is the one the session's own parser accepts", async () => {
+  // The live tool call, exactly as `ask_user_question` makes it: one options question and one that takes typed words.
+  const questionnaires = new Questionnaires();
+  const settled = questionnaires.request("s1", { questions: [
+    { header: "Scope", question: "How far should this go?", options: [{ label: "The store only" }, { label: "The board too" }] },
+    { header: "Naming", question: "What should the flag be called?", input: "text", placeholder: "A short name" },
+  ] });
+  const live = questionnaires.questions("s1");
+  assert.equal(live.length, 1, "the call is waiting on its card");
+  const { handle, store } = harness({
+    questions: { s1: live },
+    // The session's own question route: the real `Questionnaires.answer`, which is the real `parseAnswers`.
+    answerQuestion: async (sessionId, questionId, body) => {
+      assert.equal(questionnaires.answer(sessionId, questionId, body), true, "the session holds this question");
+    },
+  });
+  await raiseLive(store, live[0]!);
+
+  const card = ((await handle(request("GET", "/__hui/asks")))!.body as { asks: DurableAsk[] }).asks[0]!;
+  assert.deepEqual(card.questions?.map((each) => [each.header, each.input]), [["Scope", "options"], ["Naming", "text"]]);
+  assert.equal(card.questions?.[1]?.placeholder, "A short name", "the text question carries what its field holds out for");
+
+  // The body a card composes from what it draws: the label the operator saw, and the words they typed.
+  const answers = card.questions!.map((each) => (each.input === "text" ? { selected: [], custom: "aurora" } : { selected: [each.options[0]!.label] }));
+  assert.deepEqual(answers, [{ selected: ["The store only"] }, { selected: [], custom: "aurora" }]);
+  const response = await handle(request("POST", `/__hui/asks/${card.id}/answer`, { answers, requestId: "r1" }));
+  assert.equal(response?.status, 200);
+  assert.equal((response!.body as { ask: DurableAsk }).ask.state, "delivered", "the session took the answer as it was sent");
+
+  const result = await settled;
+  assert.equal(result.cancelled, false, "the questionnaire settles answered, never cancelled");
+  assert.deepEqual(result.answers.map((answer) => answer.header), ["Scope", "Naming"], "the session receives one answer per question it asked");
+  assert.deepEqual(result.answers.map((answer) => answer.selected), [["The store only"], ["aurora"]]);
+  assert.deepEqual((await store.read()).asks[0]!.answerAnswers, answers, "what the card sent is what it keeps");
 });
 
 test("a question the session no longer holds is delivered as one prompt naming the ask", async () => {
@@ -173,6 +294,33 @@ test("an answer needs a request id and something to answer with", async () => {
   const unreadable = await handle({ ...request("POST", "/__hui/asks/a1/answer"), json: async () => { throw new Error("bad json"); } });
   assert.equal(unreadable?.status, 400);
   assert.equal((await handle(request("GET", "/__hui/asks/a1/answer")))?.status, 405);
+});
+
+test("a malformed questionnaire answer is refused before anything is committed", async () => {
+  const { handle, store } = harness({ questions: { s1: [SCOPE] } });
+  await raiseLive(store);
+  const malformed: Array<[unknown, RegExp]> = [
+    ["nonsense", /answers must be an array/u],
+    [["nonsense"], /answers\[0\] must be an object/u],
+    [[{ selected: "The store only" }], /answers\[0\]\.selected must be a list/u],
+    [[{ selected: [7] }], /answers\[0\]\.selected must be a list/u],
+    [[{ selected: [], custom: 7 }], /answers\[0\]\.custom must be text/u],
+  ];
+  for (const [answers, expected] of malformed) {
+    const response = await handle(request("POST", "/__hui/asks/q1/answer", { answers, requestId: "r1" }));
+    assert.equal(response?.status, 400, JSON.stringify(answers));
+    expectSchema(CoordinationError, response?.body);
+    assert.match((response!.body as { error: string }).error, expected, JSON.stringify(answers));
+  }
+  const untouched = (await store.read()).asks[0]!;
+  assert.equal(untouched.state, "open", "a refused body commits nothing");
+  assert.equal(untouched.requestId, undefined);
+  assert.equal(untouched.answerAnswers, undefined);
+
+  // The same body with the entries a card really sends is taken.
+  const valid = await handle(request("POST", "/__hui/asks/q1/answer", { answers: [{ selected: ["The store only"], custom: "a note" }, { selected: [] }], requestId: "r1" }));
+  assert.equal(valid?.status, 200);
+  assert.equal((valid!.body as { ask: DurableAsk }).ask.state, "delivered");
 });
 
 test("dismissing takes a card off the board once", async () => {

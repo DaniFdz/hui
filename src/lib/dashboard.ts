@@ -19,8 +19,13 @@
  * session is doing, what it depends on, how many contract revisions it still owes, and how the supervisor spent its
  * budget. A row that names a session the registry no longer lists is the caller's to ignore. Subagents count on their
  * parent and archived sessions are not sessions here.
+ *
+ * One decision's card is read here too, so the controller and the view agree on what it draws: the questions it answers
+ * (`askCardQuestions`), the drafts index-aligned with them (`askDrafts`), which one of them the card is showing
+ * (`askStep`), whether each of them is answered yet (`askQuestionAnswered`, `unansweredAskQuestion`), what sending the
+ * card would answer (`askAnswerEntries`), and what the gateway already holds as answered (`storedAskDrafts`).
  */
-import type { CoordinationSessionRow, CoordinationSnapshot, DurableAsk } from "../api/schema/coordination.ts";
+import type { AskAnswer, AskOption, CoordinationSessionRow, CoordinationSnapshot, DurableAsk } from "../api/schema/coordination.ts";
 import type { SessionGroup, SessionStatus, SessionView } from "../api/schema/sessions.ts";
 import { sessionGroupLabel } from "./session/sessions.ts";
 
@@ -100,9 +105,14 @@ export type SessionSummary = {
 };
 
 const sessionText = (session: SessionView) => `${session.title} ${session.displayCwd} ${session.group}`;
-/** What an ask's text query reads: the card's own words, the session it belongs to and its group. */
-const askText = (ask: DurableAsk) =>
-  `${ask.title} ${ask.question} ${ask.sessionTitle} ${ask.group} ${ask.options.map((option) => option.label).join(" ")}`;
+/** What an ask's text query reads: the card's own words on every question it draws, the session it belongs to and its
+ * group. A questionnaire's later questions are as much the card's words as its first one's. */
+const askText = (ask: DurableAsk) => `${ask.title} ${ask.question} ${ask.sessionTitle} ${ask.group} ${askQuestionsText(ask)}`;
+
+/** Every question's header, question and option labels, as one line the query reads. */
+const askQuestionsText = (ask: DurableAsk) => askCardQuestions(ask)
+  .flatMap((question) => [question.header, question.question, ...question.options.map((option) => option.label)])
+  .join(" ");
 
 const readTime = (value: string): number | undefined => {
   const time = Date.parse(value);
@@ -280,4 +290,162 @@ export function coordinationRowBySession(snapshot: CoordinationSnapshot | undefi
 /** How many of a group's requirement revisions a session has not taken on yet, which is what its `Δ` chip says. */
 export function pendingRevisions(row: CoordinationSessionRow): number {
   return Math.max(0, row.contractRev - row.appliedRev);
+}
+
+/** One question a card draws: its own words, how it takes an answer, the options it offers, and what its own field needs
+ * to draw and to check what it is given — a slider's range, step and unit, and a long text's placeholder. */
+export type AskCardQuestion = {
+  header: string;
+  question: string;
+  input: "options" | "slider" | "text";
+  multiSelect: boolean;
+  options: readonly AskOption[];
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  placeholder?: string;
+};
+
+/** What the operator put on one question so far: the option ids it picked and the words it typed. */
+export type AskDraft = { selected: readonly string[]; text: string };
+
+const emptyDraft = (): AskDraft => ({ selected: [], text: "" });
+
+/**
+ * The questions a card draws, in the order it draws them: every question a live questionnaire carries, or the one
+ * question every other ask kind is — its own text and its own options, which the projection kept for it.
+ */
+export function askCardQuestions(ask: DurableAsk): AskCardQuestion[] {
+  const questions = ask.questions ?? [];
+  if (questions.length) {
+    return questions.map((question) => ({
+      header: question.header,
+      question: question.question,
+      input: question.input,
+      multiSelect: question.multiSelect === true,
+      options: question.options,
+      // A slider's own range and the unit it counts in, and a long text's prompt: each field draws what it was given.
+      ...(question.min === undefined ? {} : { min: question.min }),
+      ...(question.max === undefined ? {} : { max: question.max }),
+      ...(question.step === undefined ? {} : { step: question.step }),
+      ...(question.unit === undefined ? {} : { unit: question.unit }),
+      ...(question.placeholder === undefined ? {} : { placeholder: question.placeholder }),
+    }));
+  }
+  return [{ header: "", question: ask.question, input: "options", multiSelect: false, options: ask.options }];
+}
+
+/**
+ * Which of its questions a card is showing: the step the operator last moved it to, held inside the questions the card
+ * draws, so a board that drops a question never leaves the card past its last one. A card nobody stepped is on its
+ * first question, which is also what a card with one question always shows.
+ */
+export function askStep(ask: DurableAsk, steps: ReadonlyMap<string, number>): number {
+  const count = askCardQuestions(ask).length;
+  const held = steps.get(ask.id);
+  if (held === undefined || !Number.isFinite(held)) return 0;
+  return Math.min(Math.max(0, Math.trunc(held)), count - 1);
+}
+
+/** What the operator has on each question of one card, index-aligned with `askCardQuestions`: a question it has not
+ * touched yet is an empty draft, so the view never draws a hole where a question should be. */
+export function askDrafts(ask: DurableAsk, drafts: ReadonlyMap<string, readonly AskDraft[]>): AskDraft[] {
+  const held = drafts.get(ask.id) ?? [];
+  return askCardQuestions(ask).map((_, index) => held[index] ?? emptyDraft());
+}
+
+/** Whether one question holds an answer: a pick or words for an options question, words for a text one, and words that
+ * are a number its own range takes for a slider. */
+export function askQuestionAnswered(question: AskCardQuestion, draft: AskDraft | undefined): boolean {
+  if (!draft) return false;
+  const words = draft.text.trim();
+  switch (question.input) {
+    case "options": return draft.selected.length > 0 || words.length > 0;
+    case "text": return words.length > 0;
+    case "slider": return words.length > 0 && sliderTakes(question, Number(words));
+  }
+}
+
+/**
+ * Whether a number is one the question's own range takes: inside it, and on one of its steps. This is the check the
+ * session makes before it answers (`questionnaires.ts`'s own bounds, with the same tolerance), so a number it would
+ * refuse is one the card does not count as an answer — the card names that question instead of committing a refusal. A
+ * card handed no range checks none: its question said nothing to check.
+ */
+function sliderTakes(question: AskCardQuestion, value: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  if (question.min !== undefined && value < question.min) return false;
+  if (question.max !== undefined && value > question.max) return false;
+  if (question.step === undefined) return true;
+  if (!(question.step > 0)) return false;
+  const min = question.min ?? 0;
+  return Math.abs(Math.round((value - min) / question.step) * question.step + min - value) <= 1e-9;
+}
+
+/** The first question of a card that is still waiting for the operator, in the order the card draws them: what a card
+ * with one question filled in and another blank names instead of sending a half answer. */
+export function unansweredAskQuestion(
+  ask: DurableAsk,
+  drafts: ReadonlyMap<string, readonly AskDraft[]>,
+): AskCardQuestion | undefined {
+  const held = askDrafts(ask, drafts);
+  return askCardQuestions(ask).find((question, index) => !askQuestionAnswered(question, held[index]));
+}
+
+/** What sending a card would answer: one entry per question it draws, in that order, each with the labels it picked and
+ * the words typed for it. A question left blank is an empty entry, because the session reads answers by position. */
+export function askAnswerEntries(ask: DurableAsk, drafts: ReadonlyMap<string, readonly AskDraft[]>): AskAnswer[] {
+  const held = askDrafts(ask, drafts);
+  return askCardQuestions(ask).map((question, index) => {
+    const draft = held[index] ?? emptyDraft();
+    const words = draft.text.trim();
+    return {
+      // The answer names the label the operator saw, never the id this browser happens to hold.
+      selected: draft.selected.flatMap((id) => {
+        const option = question.options.find((each) => each.id === id);
+        return option ? [option.label] : [];
+      }),
+      ...(words ? { custom: words } : {}),
+    };
+  });
+}
+
+/** What the gateway already holds as answered on this card, as drafts index-aligned with `askCardQuestions`, so a reload
+ * or a redraw draws the operator's answer back as picked; `undefined` when the ask holds no answer at all. A card
+ * answered before HUI kept one entry per question holds a single option, and one answer in its own words: `answerText`
+ * repeats that option's label first, so the words beyond it are what the operator typed. */
+export function storedAskDrafts(ask: DurableAsk): AskDraft[] | undefined {
+  const questions = askCardQuestions(ask);
+  const answers = ask.answerAnswers ?? [];
+  if (answers.length) {
+    return questions.map((question, index) => {
+      const answer = answers[index];
+      return {
+        // The committed answer carries labels, so each one is matched back to the option it names.
+        selected: (answer?.selected ?? []).flatMap((label) => {
+          const option = question.options.find((each) => each.label === label);
+          return option ? [option.id] : [];
+        }),
+        text: answer?.custom ?? "",
+      };
+    });
+  }
+  const option = ask.answerOptionId === undefined
+    ? undefined
+    : ask.options.find((each) => each.id === ask.answerOptionId);
+  const recorded = ask.answerText ?? "";
+  const words = option ? wordsBeyondLabel(recorded, option.label) : recorded;
+  if (!option && !words) return undefined;
+  return questions.map((_, index) => index === 0
+    ? { selected: option ? [option.id] : [], text: words }
+    : emptyDraft());
+}
+
+/** The words an answer typed beside the option it picked: the recorded text repeats that option's label first, separated
+ * from the operator's own words by a blank line, so what follows the label is theirs. A text no longer than the label
+ * is the label alone, and leaves no words. */
+function wordsBeyondLabel(answerText: string, label: string): string {
+  const prefix = `${label}\n\n`;
+  return answerText.length > prefix.length && answerText.startsWith(prefix) ? answerText.slice(prefix.length) : "";
 }

@@ -7,8 +7,8 @@
  * chat somebody is typing in) is proved here without a registry, a runtime or a model.
  *
  * The rule the tier protects: a hard-blocked question (a credential, a plan, a merge, a deploy, a product decision)
- * never leaves `/dashboard`. The gateway answers a technical question itself; it never decides one that belongs to
- * the operator.
+ * never leaves `/dashboard`, and neither does a questionnaire only the operator can fill in. The gateway answers a
+ * technical question itself; it never decides one that belongs to the operator.
  */
 import type { SessionGoalStatus, SessionStatus } from "../api/sessions.ts";
 import { interruptedRunPrompt } from "../sessions/interrupted-run.ts";
@@ -71,6 +71,20 @@ export function isHardBlockedQuestion(question: GuardQuestion): boolean {
   if (question.kind !== undefined && HARD_ASK_KINDS.has(question.kind)) return true;
   const text = questionText(question);
   return HARD_QUESTION_WORDS.test(text) || PREFERENCE_WORDS.test(text);
+}
+
+/**
+ * Whether this question is a card only the operator fills in: a questionnaire with more than one question, or one whose
+ * question offers no option to pick — a slider's number or a long text. The gateway composes one answer entry for a
+ * questionnaire it answers itself, and that answer names an option, so the session's `parseAnswers` wants one entry per
+ * question and a slider's or a text's own answer where there is no option: its own attempt would be refused after the
+ * fact, and that refusal is written onto the operator's open card. It is the operator's from the start, so it is left
+ * where they already look, like a hard-blocked question.
+ */
+export function isOperatorOnlyQuestion(question: GuardQuestion): boolean {
+  const questions = question.questions ?? [];
+  if (questions.length > 1) return true;
+  return questions.length === 1 && (questions[0]!.options ?? []).length === 0;
 }
 
 /** Why the supervisor leaves a session alone; every one of them is a decision somebody else already made. */
@@ -171,7 +185,10 @@ export function classifyStop(facts: StopFacts, now = Date.now()): StopDecision {
   if (facts.composerDraftAt !== undefined && now - facts.composerDraftAt < COMPOSER_DRAFT_TTL_MS) return skip("composer-draft");
   if (facts.lastOperatorAt !== undefined && now - facts.lastOperatorAt < OPERATOR_COOLDOWN_MS) return skip("operator-cooldown");
 
-  // A technical question first: it is why the session stopped, and answering it is what moves the work.
+  // A technical question first: it is why the session stopped, and answering it is what moves the work. A card only the
+  // operator fills in is theirs, so the session waits exactly where a hard-blocked one leaves it rather than having the
+  // gateway's answer refused onto that card.
+  if (facts.question && isOperatorOnlyQuestion(facts.question)) return skip("hard-question");
   if (facts.question && !isHardBlockedQuestion(facts.question)) return { kind: "triage-question", question: facts.question };
 
   if (facts.noProgressStreak >= NO_PROGRESS_ESCALATE_STREAK) {

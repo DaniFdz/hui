@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import type { CoordinationSessionRow, DurableAsk, RequirementRevision } from "../api/coordination.ts";
+import type { AskAnswer, CoordinationSessionRow, DurableAsk, RequirementRevision } from "../api/coordination.ts";
 import { CONFIG_DIR } from "../paths.ts";
 
 export const COORDINATION_FILE = join(CONFIG_DIR, "coordination.json");
@@ -52,6 +52,8 @@ export type AnswerInput = {
   requestId: string;
   expectedPlanDigest?: string;
   answeredBy?: string;
+  /** A questionnaire's per-question answers, one entry per question the card drew. */
+  answers?: AskAnswer[];
 };
 
 const emptyState = (): CoordinationState => ({ version: COORDINATION_STORE_VERSION, revision: 0, groups: {}, asks: [] });
@@ -109,7 +111,9 @@ function capped(asks: readonly DurableAsk[]): DurableAsk[] {
   return asks.filter((each) => keep.has(each));
 }
 
-const answerChoice = (ask: DurableAsk): string => JSON.stringify([ask.answerOptionId ?? "", ask.answerText ?? ""]);
+/** What one answer says, so a resend of the same choice is recognised and a different one is refused. */
+const answerChoice = (ask: Pick<DurableAsk, "answerOptionId" | "answerText" | "answerAnswers">): string =>
+  JSON.stringify([ask.answerOptionId ?? "", ask.answerText ?? "", ask.answerAnswers ?? null]);
 
 export class CoordinationStore {
   readonly #file: string;
@@ -165,7 +169,7 @@ export class CoordinationStore {
       if (answer.expectedPlanDigest !== undefined && ask.planDigest !== undefined && answer.expectedPlanDigest !== ask.planDigest) {
         throw new CoordinationConflictError("The plan changed since this card was drawn: read the new one before answering.");
       }
-      const choice = JSON.stringify([answer.optionId ?? "", answer.text ?? ""]);
+      const choice = JSON.stringify([answer.optionId ?? "", answer.text ?? "", answer.answers ?? null]);
       // A resend of the same request is the same answer, and so is the same choice again: neither conflicts with itself.
       if (ask.requestId === answer.requestId) return ask;
       if (ask.state === "delivered" || ask.state === "answered") {
@@ -180,6 +184,8 @@ export class CoordinationStore {
       ask.requestId = answer.requestId;
       ask.answerOptionId = answer.optionId;
       ask.answerText = answer.text;
+      if (answer.answers) ask.answerAnswers = answer.answers;
+      else delete ask.answerAnswers;
       ask.answeredBy = answer.answeredBy;
       delete ask.deliveryError;
       return ask;

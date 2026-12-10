@@ -178,6 +178,21 @@
         }
       }
     },
+    "AskAnswer": {
+      "type": "object",
+      "properties": {
+        "selected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "custom": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
     "AskAnswerRequest": {
       "type": "object",
       "required": [
@@ -193,9 +208,7 @@
         "answers": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": true
+            "$ref": "#/$defs/AskAnswer"
           }
         },
         "confirmed": {
@@ -316,6 +329,63 @@
         },
         "recommended": {
           "type": "boolean"
+        }
+      }
+    },
+    "AskQuestion": {
+      "type": "object",
+      "required": [
+        "header",
+        "question",
+        "input",
+        "options"
+      ],
+      "properties": {
+        "header": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "input": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "options"
+            },
+            {
+              "type": "string",
+              "const": "slider"
+            },
+            {
+              "type": "string",
+              "const": "text"
+            }
+          ]
+        },
+        "multiSelect": {
+          "type": "boolean"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AskOption"
+          }
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "placeholder": {
+          "type": "string"
         }
       }
     },
@@ -6151,6 +6221,12 @@
             "$ref": "#/$defs/AskOption"
           }
         },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AskQuestion"
+          }
+        },
         "freeText": {
           "type": "boolean"
         },
@@ -6183,6 +6259,12 @@
         },
         "answerOptionId": {
           "type": "string"
+        },
+        "answerAnswers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AskAnswer"
+          }
         },
         "deliveryError": {
           "type": "string"
@@ -17123,12 +17205,14 @@
       "PromptImproveResponse"
     ],
     "coordination": [
+      "AskAnswer",
       "AskAnswerRequest",
       "AskAnswerResponse",
       "AskEvidence",
       "AskKind",
       "AskListResponse",
       "AskOption",
+      "AskQuestion",
       "AskState",
       "CoordinationCounts",
       "CoordinationError",

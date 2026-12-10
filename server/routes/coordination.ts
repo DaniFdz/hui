@@ -10,8 +10,8 @@
  * pause it, resume it, or continue it now.
  */
 import {
-  AskAnswerResponse, AskListResponse, CoordinationError, CoordinationSnapshot, type AskAnswerRequest, type DurableAsk,
-  type CoordinationSessionRow, type SupervisorAction, SupervisorControlResponse,
+  AskAnswerResponse, AskListResponse, CoordinationError, CoordinationSnapshot, type AskAnswer, type AskAnswerRequest,
+  type AskQuestion, type DurableAsk, type CoordinationSessionRow, type SupervisorAction, SupervisorControlResponse,
 } from "../api/coordination.ts";
 export { routeSchemas } from "../api/coordination.ts";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
@@ -56,10 +56,22 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
 
 /** The answer in words, for the session that receives it and for the card that stays on the board. */
 function answerText(ask: DurableAsk, request: AskAnswerRequest): string {
+  // A questionnaire card answers each question it draws, so the session reads one line per question with its answer.
+  if (request.answers && ask.questions?.length) return answersText(ask.questions, request.answers);
   const option = request.optionId ? ask.options.find((each) => each.id === request.optionId) : undefined;
   return [option?.label ?? text(request.optionId), text(request.text), typeof request.confirmed === "boolean" ? (request.confirmed ? "Yes" : "No") : undefined]
     .filter((part): part is string => part !== undefined)
     .join("\n\n");
+}
+
+/** One line per answered question: its header, then the labels it chose and the words typed for it. A question the card
+ * drew and the operator left alone is left out. */
+function answersText(questions: readonly AskQuestion[], answers: readonly AskAnswer[]): string {
+  return questions.flatMap((question, index): string[] => {
+    const answer = answers[index];
+    const parts = [...answer?.selected ?? [], text(answer?.custom) ?? ""].filter((part) => part.length > 0);
+    return parts.length ? [`${question.header}: ${parts.join(", ")}`] : [];
+  }).join("\n");
 }
 
 /**
@@ -79,6 +91,22 @@ function questionBody(ask: DurableAsk, question: PendingQuestion, request: AskAn
   return { value: option?.label ?? text(request.optionId) ?? custom ?? "" };
 }
 
+/** The questionnaire answers a card sends: one entry per question, its `selected` labels and its `custom` words. A
+ * malformed entry is refused here, where the message can name it, rather than committed and refused by the session. */
+function parseAnswersField(raw: unknown): AskAnswer[] | string {
+  if (!Array.isArray(raw)) return "answers must be an array, with one entry per question the card draws.";
+  for (const [index, entry] of raw.entries()) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return `answers[${index}] must be an object.`;
+    const selected = (entry as Record<string, unknown>)["selected"];
+    if (selected !== undefined && (!Array.isArray(selected) || selected.some((label) => typeof label !== "string"))) {
+      return `answers[${index}].selected must be a list of the labels it chose.`;
+    }
+    const custom = (entry as Record<string, unknown>)["custom"];
+    if (custom !== undefined && typeof custom !== "string") return `answers[${index}].custom must be text.`;
+  }
+  return raw as AskAnswer[];
+}
+
 function parseAnswer(body: unknown): AskAnswerRequest | string {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return "An answer is required.";
   const raw = body as Record<string, unknown>;
@@ -87,11 +115,12 @@ function parseAnswer(body: unknown): AskAnswerRequest | string {
   if (raw["optionId"] === undefined && raw["text"] === undefined && raw["answers"] === undefined && raw["confirmed"] === undefined) {
     return "A chosen option, typed text, questionnaire answers or a confirmation is required.";
   }
-  const answers = Array.isArray(raw["answers"]) ? raw["answers"] as Record<string, unknown>[] : undefined;
+  const answers = raw["answers"] === undefined ? undefined : parseAnswersField(raw["answers"]);
+  if (typeof answers === "string") return answers;
   return {
     ...(text(raw["optionId"]) ? { optionId: text(raw["optionId"]) } : {}),
     ...(typeof raw["text"] === "string" ? { text: raw["text"] } : {}),
-    ...(answers ? { answers } : {}),
+    ...(answers === undefined ? {} : { answers }),
     ...(typeof raw["confirmed"] === "boolean" ? { confirmed: raw["confirmed"] } : {}),
     ...(text(raw["expectedPlanDigest"]) ? { expectedPlanDigest: text(raw["expectedPlanDigest"]) } : {}),
     requestId,
@@ -141,6 +170,7 @@ export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
     const committed = await store.recordAnswer(id, {
       ...(request.optionId === undefined ? {} : { optionId: request.optionId }),
       ...(request.expectedPlanDigest === undefined ? {} : { expectedPlanDigest: request.expectedPlanDigest }),
+      ...(request.answers === undefined ? {} : { answers: request.answers }),
       requestId: request.requestId,
       text: answerText(ask, request),
       answeredBy: "operator",

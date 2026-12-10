@@ -7,9 +7,19 @@
  * It also reads the gateway's shared status board on the same cycle and with the same discipline as the machine reads:
  * one read in flight, and a snapshot is assigned only when its `revision` moved, so an idle board redraws nothing. The
  * board's asks are the operator's decisions: the controller owns which ask the page has open (`?ask=<id>` names one), the
- * option and the words typed on each card, and the answers and dismissals it sends. An answer carries one request id per
- * ask and answer, so a resend after a failure is the same decision rather than a second one, and both a settled answer
- * and a dismissal read the board again at once instead of waiting for the next poll.
+ * option and the words typed on each question of each card, and the answers and dismissals it sends. An answer carries
+ * one request id per ask and answer, so a resend after a failure is the same decision rather than a second one, and both
+ * a settled answer and a dismissal read the board again at once instead of waiting for the next poll.
+ *
+ * A card answers every question it draws: a live questionnaire carries one per question, and any other ask is the one
+ * question it always was. A questionnaire is stepped through one question at a time, as the chat's own card is, and the
+ * controller holds the step each card is on beside its drafts, cleared with them once the answer is delivered. A card
+ * that has one of them still blank sends nothing and says which one it waits on, wherever it was stepped to, and a
+ * card the gateway answered but could not deliver keeps its drafts, so the operator retries what they chose. A question
+ * that takes one answer takes it one way, as the chat's own card does: the operator's words give up the option it
+ * picked, and a pick gives up the words, so a live questionnaire never sends two answers to one question while a
+ * question that takes several keeps both. A card the board raised itself keeps its `optionId` and its `text` together,
+ * because that is one answer its own session is told, not two.
  *
  * The session counts and lanes come from the session list the app already holds, narrowed by the filters the operator
  * sets, which survive leaving the page and back. So do the rows the operator opened: a row's own status stays open when
@@ -27,7 +37,10 @@ import type { HostMetrics } from "../api/schema/host.ts";
 import type { SessionGroup, SessionView } from "../api/schema/sessions.ts";
 import { answerQuestion, resumeSession } from "../api/sessions.ts";
 import { loadWorkerMetrics, loadWorkerMetricsHistory, type WorkerMetrics } from "../api/workers.ts";
-import { DASHBOARD_ROWS, EMPTY_FILTERS, askNeedsOperator, summarizeSessions, type SessionFilters } from "../lib/dashboard.ts";
+import {
+  DASHBOARD_ROWS, EMPTY_FILTERS, askAnswerEntries, askCardQuestions, askDrafts, askNeedsOperator, askStep, storedAskDrafts,
+  summarizeSessions, unansweredAskQuestion, type AskDraft, type SessionFilters,
+} from "../lib/dashboard.ts";
 import { CHART_WINDOWS, type ChartMetric, type ChartWindow } from "../lib/metric-chart.ts";
 
 export const DASHBOARD_POLL_MS = 5_000;
@@ -101,10 +114,12 @@ export class DashboardController implements ReactiveController {
   focusedAskId: string | null = null;
   /** Asks whose context block is open. The first open ask opens by itself, and a link names its own. */
   expandedAskIds: ReadonlySet<string> = new Set();
-  /** The option picked on each ask, by ask id. */
-  selectedOptionByAsk: ReadonlyMap<string, string> = new Map();
-  /** The operator's own words on each ask, by ask id. */
-  customTextByAsk: ReadonlyMap<string, string> = new Map();
+  /** What the operator picked and typed on each card, one draft per question it draws, by ask id. */
+  askDraftsByAsk: ReadonlyMap<string, readonly AskDraft[]> = new Map();
+  /** Which of its questions each card is showing, by ask id: a questionnaire draws one question at a time. */
+  askStepByAsk: ReadonlyMap<string, number> = new Map();
+  /** Why the last attempt to send one card asked nothing, by ask id: the question still waiting for its answer. */
+  askErrorByAsk: ReadonlyMap<string, string> = new Map();
   /** Asks with an answer or a dismissal in flight, so a card cannot send twice. */
   busyAskIds: ReadonlySet<string> = new Set();
   readonly #host: Pick<ReactiveControllerHost, "requestUpdate">;
@@ -223,23 +238,77 @@ export class DashboardController implements ReactiveController {
     this.#host.requestUpdate();
   };
 
-  selectAskOption = (id: string, optionId: string): void => {
-    const next = new Map(this.selectedOptionByAsk);
-    if (next.get(id) === optionId) next.delete(id);
-    else next.set(id, optionId);
-    this.selectedOptionByAsk = next;
+  /** Picks one option on one question of a card. A question that takes one option sets it — a radio has no unchecked
+   * state, so clicking it again keeps it — and, where one answer is all the question takes, gives up the words it held;
+   * a question that takes several toggles the option it names and keeps them. */
+  selectAskOption = (id: string, questionIndex: number, optionId: string): void => {
+    const { several, oneAnswer } = this.#questionShape(id, questionIndex);
+    this.#writeDraft(id, questionIndex, (current) => ({
+      ...current,
+      selected: several
+        ? (current.selected.includes(optionId) ? current.selected.filter((each) => each !== optionId) : [...current.selected, optionId])
+        : [optionId],
+      ...(oneAnswer ? { text: "" } : {}),
+    }));
+  };
+
+  /** The operator's own words on one question of a card. The page redraws with them because **Send Answer** turns on
+   * with the first character typed; the field itself is written back with `live`, so the caret stays where it was.
+   * Words on a question that takes one answer replace the option it picked, as the chat's own card does, so the card
+   * never sends two answers to one question; a question that takes several keeps both. */
+  setAskText = (id: string, questionIndex: number, text: string): void => {
+    const { oneAnswer } = this.#questionShape(id, questionIndex);
+    this.#writeDraft(id, questionIndex, (current) => ({ ...current, text, ...(oneAnswer && text.trim() ? { selected: [] } : {}) }));
+  };
+
+  /** Which of its questions one card is showing, held inside the questions it draws: a card nobody stepped is on its
+   * first, and a board that drops a question never leaves the card past its last one. */
+  askStepOf(ask: DurableAsk): number {
+    return askStep(ask, this.askStepByAsk);
+  }
+
+  /** Steps one card to one of its questions. **Next** never waits for an answer, so the operator can walk past a blank
+   * question and come back to it; the card names it when they press **Send Answer**. */
+  setAskStep = (id: string, step: number): void => {
+    const next = new Map(this.askStepByAsk);
+    next.set(id, step);
+    this.askStepByAsk = next;
     this.#host.requestUpdate();
   };
 
-  /** The operator's own words on one card. The page redraws with them because **Send Answer** turns on with the first
-   * character typed; the field itself is written back with `live`, so the caret stays where it was. */
-  setAskText = (id: string, text: string): void => {
-    const next = new Map(this.customTextByAsk);
-    if (text) next.set(id, text);
-    else next.delete(id);
-    this.customTextByAsk = next;
+  /**
+   * What one question of a card holds on its own. A live questionnaire sends one `answers` entry per question, and the
+   * session refuses a question that takes one answer both a pick and words (`"Scope" takes one answer.`), so such a
+   * question holds one or the other. A card the board raised itself sends its `optionId` and its `text` together, which
+   * is the answer its own session is told and its own card records, so it keeps both.
+   */
+  #questionShape(id: string, questionIndex: number): { several: boolean; oneAnswer: boolean } {
+    const ask = this.asks.find((each) => each.id === id);
+    const question = ask ? askCardQuestions(ask)[questionIndex] : undefined;
+    const several = question?.multiSelect === true;
+    return { several, oneAnswer: Boolean(ask?.questions?.length) && !several };
+  }
+
+  /** Writes one question's draft, padding the card's drafts up to it, and clears whatever the card last complained
+   * about: the operator is answering it. */
+  #writeDraft(id: string, questionIndex: number, write: (current: AskDraft) => AskDraft): void {
+    const held = this.askDraftsByAsk.get(id) ?? [];
+    const index = Math.max(0, questionIndex);
+    const drafts = Array.from({ length: Math.max(held.length, index + 1) }, (_, at) => held[at] ?? { selected: [], text: "" });
+    drafts[index] = write(drafts[index]!);
+    this.askDraftsByAsk = new Map(this.askDraftsByAsk).set(id, drafts);
+    this.#setAskError(id, "");
     this.#host.requestUpdate();
-  };
+  }
+
+  /** Keeps a card's own complaint, or clears it, redrawing only when it says something new. */
+  #setAskError(id: string, failure: string): void {
+    if ((this.askErrorByAsk.get(id) ?? "") === failure) return;
+    const next = new Map(this.askErrorByAsk);
+    if (failure) next.set(id, failure);
+    else next.delete(id);
+    this.askErrorByAsk = next;
+  }
 
   toggleList = (key: string): void => {
     const next = new Set(this.expandedLists);
@@ -289,9 +358,20 @@ export class DashboardController implements ReactiveController {
       current === undefined || current.status !== status || current.runFailed !== runFailed);
   };
 
-  /** Answers one ask with what the card holds: the option picked, the operator's own words, or the yes or no a question
-   * that asks one takes. Nothing to answer sends nothing, and a card already sending asks nothing again. */
+  /** Answers one ask with what the card holds: one answer per question it draws, the option picked, the operator's own
+   * words, or the yes or no a question that asks one takes. A question still waiting sends nothing and says which one,
+   * and a card already sending asks nothing again. */
   answerDurableAsk = (ask: DurableAsk, confirmed?: boolean): void => {
+    if (confirmed === undefined) {
+      const missing = unansweredAskQuestion(ask, this.askDraftsByAsk);
+      if (missing) {
+        // The card names the first question that holds it, in its own order, rather than sending half an answer.
+        this.#setAskError(ask.id, `Answer “${missing.header || missing.question}”, or cancel.`);
+        this.#host.requestUpdate();
+        return;
+      }
+      this.#setAskError(ask.id, "");
+    }
     const body = this.#answerBody(ask, confirmed);
     if (!body) return;
     void this.#actOnAsk(ask, () => this.#answerAsk(ask.id, body));
@@ -304,18 +384,22 @@ export class DashboardController implements ReactiveController {
 
   /** What sending this card would ask, or nothing when it holds no answer yet. A crossed `confirmed` is the answer to a
    * question that asks yes or no, which is what a runtime's own confirm question is: it offers no option and takes no
-   * words, so the card's two buttons are its whole answer. */
+   * words, so the card's two buttons are its whole answer. A live questionnaire sends one entry per question it draws,
+   * and every other ask keeps the one option, the words, or the confirmation it always sent. */
   #answerBody(ask: DurableAsk, confirmed?: boolean): AskAnswerRequest | undefined {
     if (confirmed !== undefined) return { requestId: this.#requestId(ask.id, JSON.stringify({ confirmed })), confirmed };
-    const optionId = this.selectedOptionByAsk.get(ask.id);
-    const option = optionId === undefined ? undefined : ask.options.find((choice) => choice.id === optionId);
-    const text = (this.customTextByAsk.get(ask.id) ?? "").trim();
+    const digest = ask.planDigest ? { expectedPlanDigest: ask.planDigest } : {};
+    if (ask.questions?.length) {
+      const answer = { answers: askAnswerEntries(ask, this.askDraftsByAsk), ...digest };
+      return { requestId: this.#requestId(ask.id, JSON.stringify(answer)), ...answer };
+    }
+    const [draft] = askDrafts(ask, this.askDraftsByAsk);
+    const option = ask.options.find((choice) => draft?.selected.includes(choice.id));
+    const text = (draft?.text ?? "").trim();
     const answer: Omit<AskAnswerRequest, "requestId"> = {
       ...(option ? { optionId: option.id } : {}),
-      // A live question that is a questionnaire wants its answer under the question it came from, beside the choice.
-      ...(option && ask.questionId !== undefined ? { answers: [{ selected: [option.label] }] } : {}),
       ...(text ? { text } : {}),
-      ...(ask.planDigest ? { expectedPlanDigest: ask.planDigest } : {}),
+      ...digest,
     };
     if (!option && !text) return undefined;
     return { requestId: this.#requestId(ask.id, JSON.stringify(answer)), ...answer };
@@ -332,14 +416,17 @@ export class DashboardController implements ReactiveController {
   }
 
   /** Sends one ask's answer or dismissal: marks the card busy, then settles it with the request's answer or its error,
-   * reading the board again the moment it settled so the lane shows what the gateway now holds. */
+   * reading the board again the moment it settled so the lane shows what the gateway now holds. A card the gateway has
+   * not delivered the answer to keeps the operator's drafts and the request id it sent, because that decision is still
+   * theirs to retry; a delivered one clears them, since the decision is the gateway's now. */
   async #actOnAsk(ask: DurableAsk, request: () => Promise<AskAnswerResponse>): Promise<void> {
     if (this.busyAskIds.has(ask.id)) return;
     this.busyAskIds = new Set(this.busyAskIds).add(ask.id);
     this.actionError = "";
     this.#host.requestUpdate();
+    let settled: AskAnswerResponse;
     try {
-      await request();
+      settled = await request();
     } catch (error) {
       this.actionError = message(error);
       const free = new Set(this.busyAskIds);
@@ -351,14 +438,16 @@ export class DashboardController implements ReactiveController {
     const free = new Set(this.busyAskIds);
     free.delete(ask.id);
     this.busyAskIds = free;
-    // The decision is the gateway's now: the card's own draft goes with it, and the id it sent is spent.
-    this.#requests.delete(ask.id);
-    const options = new Map(this.selectedOptionByAsk);
-    options.delete(ask.id);
-    this.selectedOptionByAsk = options;
-    const texts = new Map(this.customTextByAsk);
-    texts.delete(ask.id);
-    this.customTextByAsk = texts;
+    if (settled.ask.state === "delivered") {
+      this.#requests.delete(ask.id);
+      const drafts = new Map(this.askDraftsByAsk);
+      drafts.delete(ask.id);
+      this.askDraftsByAsk = drafts;
+      // The card is done with: a later card of the same id opens on its first question, as a new one does.
+      const steps = new Map(this.askStepByAsk);
+      steps.delete(ask.id);
+      this.askStepByAsk = steps;
+    }
     this.#host.requestUpdate();
     this.#refreshBoard();
   }
@@ -583,17 +672,35 @@ export class DashboardController implements ReactiveController {
   }
 
   /** Assigns the board only when its revision moved, and opens the first ask that still wants the operator once, so the
-   * page never shows a decision folded away the moment it arrives. */
+   * page never shows a decision folded away the moment it arrives. Every read also hands back the answer the board says
+   * was given, for a card this page holds no draft for: a reload, or a card whose delivery failed, draws what the
+   * operator chose. A draft the operator already has is never overwritten. */
   #applyBoard(board: CoordinationSnapshot): boolean {
     const changed = Boolean(this.boardError) || board.revision !== this.board?.revision;
     this.boardError = "";
-    if (!changed) return false;
+    const seeded = this.#seedAskDrafts(board.asks);
+    if (!changed) return seeded;
     this.board = board;
     if (!this.#seeded) {
       this.#seeded = true;
       const first = board.asks.find(askNeedsOperator);
       if (first) this.expandedAskIds = new Set(this.expandedAskIds).add(first.id);
     }
+    return true;
+  }
+
+  /** Draws each card's recorded answer back as picked, once: an ask the operator already has a draft for keeps it. */
+  #seedAskDrafts(asks: readonly DurableAsk[]): boolean {
+    let seeded: Map<string, readonly AskDraft[]> | undefined;
+    for (const ask of asks) {
+      if (!askNeedsOperator(ask) || this.askDraftsByAsk.has(ask.id)) continue;
+      const stored = storedAskDrafts(ask);
+      if (!stored) continue;
+      seeded ??= new Map(this.askDraftsByAsk);
+      seeded.set(ask.id, stored);
+    }
+    if (!seeded) return false;
+    this.askDraftsByAsk = seeded;
     return true;
   }
 }

@@ -5703,6 +5703,19 @@ that waits.
   `docs/api.md`. `failure` is absent when nothing names the failure — a cold
   session has no loaded transcript to quote — so the row falls back to *The
   last run failed.*, or *Disconnected* when that is why it stopped.
+- **A card steps through the questions of the questionnaire it answers.** A card
+  mirrored from a live `ask_user_question` shows one question at a time, as the
+  chat's own card does: *Step n of m* and a segment per question above the one
+  showing, that question's header, its own options and its own box for the
+  operator's own words, then **Back** and **Next** under it, and **Send Answer**
+  on the last question answering them together, one entry per question, in the
+  order they were asked. **Next** never waits for an answer, so the operator can
+  walk past a blank question and come back to it. A card with a question still
+  blank sends nothing and names the first of them in the card, *Answer
+  “<header>”, or cancel.*, instead of committing half a decision. A card whose
+  committed answer did not reach its session keeps what the operator picked and
+  typed, and a board read draws a stored answer back as picked, so a reload never
+  loses a decision the gateway holds.
 - **The activity monitor is unchanged** and sits beside the lanes from 1200px
   and below them otherwise.
 
