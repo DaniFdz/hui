@@ -1,6 +1,6 @@
 /**
- * `<hui-dialog>`: the one modal box HUI's action dialogs are drawn in — backlog Start, Fork, and Jira's Create and Link —
- * and the only dialog seam those components use.
+ * `<hui-dialog>`: the one modal box HUI's action dialogs are drawn in — Fork and Jira's Create and Link — and the
+ * only dialog seam those components use.
  *
  * Below the overlay floor in `support.ts` it draws the native `<dialog class="hui-modal-dialog …">` the components have
  * always drawn: `showModal()` promotes it, and the browser owns the top layer, the page's inertness, the focus trap and

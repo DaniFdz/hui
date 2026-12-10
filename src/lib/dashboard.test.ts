@@ -1,6 +1,6 @@
 /**
  * The Dashboard's projection: which of the three lanes a session lands in and which its card speaks for, an ask read as
- * the row it is (its group and its text, and nothing a status, worker or stage filter may narrow), lane order and order
+ * the row it is (its group and its text, and nothing a status or worker filter may narrow), lane order and order
  * inside each lane, what is not a session in flight (archived, subagents), each filter dimension, the choices the
  * operator can pick them from, the board's rows by session, the revisions a session still owes, and what one card draws
  * and answers question by question.
@@ -19,7 +19,7 @@ import {
 function session(id: string, overrides: Partial<SessionView> = {}): SessionView {
   return {
     id, title: `Session ${id}`, group: "", cwd: "/work", displayCwd: "~/work", tool: "pi", status: "idle",
-    stage: "investigation", stageOrigin: "default", createdAt: "2026-10-23T10:00:00Z", updatedAt: "2026-10-23T11:00:00Z",
+    createdAt: "2026-10-23T10:00:00Z", updatedAt: "2026-10-23T11:00:00Z",
     ...overrides,
   };
 }
@@ -57,7 +57,7 @@ test("each session lands in the lane that names what the operator can do, and al
     session("error", { status: "error", updatedAt: "2026-10-23T11:55:00Z" }),
     session("unread", { status: "idle", unread: true }),
     session("running", { status: "running" }),
-    session("shipped", { status: "idle", stage: "done" }),
+    session("shipped", { status: "idle" }),
     session("parked", { status: "idle" }),
   ));
   assert.deepEqual(summary.lanes.map(({ key, label }) => [key, label]), [
@@ -65,7 +65,7 @@ test("each session lands in the lane that names what the operator can do, and al
   ], "lane order and labels are fixed");
   assert.deepEqual(ids(lane(summary, "needs-you")), ["waiting", "failed", "error"], "the longest wait leads the lane");
   assert.deepEqual(ids(lane(summary, "flight")), ["running"]);
-  assert.deepEqual(ids(lane(summary, "ready")), ["unread", "shipped", "parked"], "an unread answer and a finished stage are parked too");
+  assert.deepEqual(ids(lane(summary, "ready")), ["unread", "shipped", "parked"], "an unread answer and a parked session are drawn too");
 
   const empty = summarizeSessions([]);
   assert.deepEqual(empty.lanes.map((entry) => entry.key), ["needs-you", "flight", "ready"]);
@@ -102,16 +102,16 @@ test("an ask leads the lane it is in, and only asks that still want the operator
   assert.equal(summary.asks, 4);
 });
 
-test("a session idle in Done is parked, and an archived session or a subagent is in no lane", () => {
+test("an idle session is parked, and an archived session or a subagent is in no lane", () => {
   const summary = summarizeSessions(listed(
-    session("done", { status: "idle", stage: "done", unread: true }),
+    session("done", { status: "idle", unread: true }),
     session("archived", { status: "waiting", archived: true }),
     session("archived-child", { status: "running", parentId: "archived", archived: true }),
     session("parent", { status: "running" }),
     session("busy-child", { status: "running", parentId: "parent" }),
     session("parked-child", { status: "idle", parentId: "parent" }),
   ));
-  assert.equal(summary.total, 2, "a finished session is still a session in flight");
+  assert.equal(summary.total, 2, "a parked session is still a session in flight");
   assert.deepEqual(ids(lane(summary, "ready")), ["done"]);
   assert.deepEqual(ids(lane(summary, "flight")), ["parent"]);
   assert.deepEqual(ids(lane(summary, "needs-you")), [], "an archived question is not the operator's");
@@ -144,11 +144,11 @@ test("each lane leads with the row to pick up first: longest wait first, newest 
 test("each filter dimension narrows the lanes on its own, and no filter leaves every lane", () => {
   const groups: SessionGroup[] = [
     { label: "Alpha", sessions: [
-      session("alpha-run", { group: "Alpha", status: "running", stage: "implementation", worker: { id: "w1", name: "Workspace One" } }),
-      session("alpha-local", { group: "Alpha", status: "idle", stage: "implementation" }),
+      session("alpha-run", { group: "Alpha", status: "running", worker: { id: "w1", name: "Workspace One" } }),
+      session("alpha-local", { group: "Alpha", status: "idle" }),
     ] },
     { label: "Beta", sessions: [
-      session("beta-error", { group: "Beta", status: "error", stage: "testing", worker: { id: "w2", name: "Workspace Two" } }),
+      session("beta-error", { group: "Beta", status: "error", worker: { id: "w2", name: "Workspace Two" } }),
     ] },
   ];
   assert.deepEqual(matched(groups, {}), ["beta-error", "alpha-run", "alpha-local"], "needs you, then flight, then ready");
@@ -156,9 +156,8 @@ test("each filter dimension narrows the lanes on its own, and no filter leaves e
   assert.deepEqual(matched(groups, { status: "error" }), ["beta-error"]);
   assert.deepEqual(matched(groups, { worker: "w1" }), ["alpha-run"]);
   assert.deepEqual(matched(groups, { worker: LOCAL_WORKER }), ["alpha-local"], "a session with no worker is this gateway's");
-  assert.deepEqual(matched(groups, { stage: "testing" }), ["beta-error"]);
-  assert.deepEqual(matched(groups, { group: "Beta", stage: "testing" }), ["beta-error"]);
-  assert.deepEqual(matched(groups, { group: "Beta", stage: "done" }), [], "one dimension that fails hides the session");
+  assert.deepEqual(matched(groups, { group: "Beta", status: "error" }), ["beta-error"]);
+  assert.deepEqual(matched(groups, { group: "Beta", status: "running" }), [], "one dimension that fails hides the session");
 });
 
 test("the text query reads the title, displayed path and group, trimmed and case-insensitive", () => {
@@ -175,12 +174,12 @@ test("the text query reads the title, displayed path and group, trimmed and case
   assert.equal(matched(groups, { query: "   " }).length, 4, "a blank query is no filter");
 });
 
-test("an ask carries a group and text, and no status, worker or stage a filter may narrow", () => {
+test("an ask carries a group and text, and no status or worker a filter may narrow", () => {
   const asks = [ask("plan", { group: "Alpha", title: "Approve the retry plan", question: "Ship it?", options: [{ id: "yes", label: "Approve" }] })];
   assert.equal(askMatchesFilters(asks[0]!, EMPTY_FILTERS), true);
   assert.equal(askMatchesFilters(asks[0]!, { ...EMPTY_FILTERS, group: "Alpha" }), true);
   assert.equal(askMatchesFilters(asks[0]!, { ...EMPTY_FILTERS, group: "Beta" }), false);
-  for (const filters of [{ status: "running" }, { worker: "w1" }, { stage: "testing" }] as Partial<SessionFilters>[]) {
+  for (const filters of [{ status: "running" }, { worker: "w1" }] as Partial<SessionFilters>[]) {
     assert.equal(askMatchesFilters(asks[0]!, { ...EMPTY_FILTERS, ...filters }), false, `a ${Object.keys(filters)[0]} filter leaves an ask out`);
   }
   assert.equal(askMatchesFilters(asks[0]!, { ...EMPTY_FILTERS, query: " RETRY " }), true, "the query reads the card's own words");
@@ -211,24 +210,23 @@ test("total counts every session in flight while matched and the counts follow t
     session("run", { status: "running" }),
     session("wait", { status: "waiting" }),
     session("idle", { status: "idle" }),
-    session("done", { status: "idle", stage: "done" }),
+    session("done", { status: "idle" }),
   ), { ...EMPTY_FILTERS, status: "waiting" });
   assert.equal(summary.total, 4);
   assert.equal(summary.matched, 1);
   assert.deepEqual(summary.statuses, { waiting: 1, error: 0, disconnected: 0, reconnecting: 0, running: 0, starting: 0, idle: 0 });
-  assert.deepEqual(summary.stages, { investigation: 1, implementation: 0, testing: 0, done: 0 });
   assert.deepEqual(shown(summary), ["wait"]);
 });
 
 test("filter choices count every session in flight and every ask, and leave out a value that never occurs", () => {
   const groups: SessionGroup[] = [
     { label: "Alpha", sessions: [
-      session("alpha-run", { group: "Alpha", status: "running", stage: "implementation", worker: { id: "w", name: "Workspace" } }),
-      session("alpha-test", { group: "Alpha", status: "running", stage: "testing" }),
-      session("beta-error", { group: "Beta", status: "error", stage: "done" }),
+      session("alpha-run", { group: "Alpha", status: "running", worker: { id: "w", name: "Workspace" } }),
+      session("alpha-test", { group: "Alpha", status: "running" }),
+      session("beta-error", { group: "Beta", status: "error" }),
     ] },
     { label: "", sessions: [
-      session("finished", { status: "idle", stage: "done" }),
+      session("finished", { status: "idle" }),
       session("child", { parentId: "alpha-run", status: "running" }),
       session("archived", { status: "waiting", archived: true }),
     ] },
@@ -247,11 +245,6 @@ test("filter choices count every session in flight and every ask, and leave out 
     { value: LOCAL_WORKER, label: "This gateway", count: 3 },
     { value: "w", label: "Workspace", count: 1 },
   ]);
-  assert.deepEqual(options.stages, [
-    { value: "done", label: "Done", count: 2 },
-    { value: "implementation", label: "Implementation", count: 1 },
-    { value: "testing", label: "Testing", count: 1 },
-  ], "counts decide the order, and a tie goes to the label");
 
   const asks = [ask("plan", { group: "Beta" }), ask("settled", { group: "Beta", state: "delivered" })];
   assert.deepEqual(filterOptions(groups, EMPTY_FILTERS, asks).groups, [
@@ -266,10 +259,10 @@ test("filter choices count every session in flight and every ask, and leave out 
 test("a choice is counted with the other filters applied, its own dimension left out", () => {
   const groups: SessionGroup[] = [
     { label: "Alpha", sessions: [
-      session("alpha-run", { group: "Alpha", status: "running", stage: "implementation", worker: { id: "w1", name: "Workspace One" } }),
-      session("alpha-error", { group: "Alpha", status: "error", stage: "implementation", worker: { id: "w2", name: "Workspace Two" } }),
+      session("alpha-run", { group: "Alpha", status: "running", worker: { id: "w1", name: "Workspace One" } }),
+      session("alpha-error", { group: "Alpha", status: "error", worker: { id: "w2", name: "Workspace Two" } }),
     ] },
-    { label: "Beta", sessions: [session("beta-run", { group: "Beta", status: "running", stage: "testing" })] },
+    { label: "Beta", sessions: [session("beta-run", { group: "Beta", status: "running" })] },
   ];
 
   const byGroup = filterOptions(groups, { ...EMPTY_FILTERS, group: "Alpha" });
@@ -281,8 +274,6 @@ test("a choice is counted with the other filters applied, its own dimension left
     { value: "error", label: "Error", count: 1 },
     { value: "running", label: "Running", count: 1 },
   ], "status counts follow the group filter, so a pick shows the rows it promised");
-  assert.deepEqual(byGroup.stages.map(({ value, count }) => [value, count]), [["implementation", 2], ["testing", 0]],
-    "a stage the filtered sessions never reach stays listed, with nothing to show");
   assert.deepEqual(byGroup.workers.map(({ value, count }) => [value, count]), [["w1", 1], ["w2", 1], [LOCAL_WORKER, 0]]);
 
   const searched = filterOptions(groups, { ...EMPTY_FILTERS, query: "  ALPHA " });
@@ -299,9 +290,9 @@ test("a choice is counted with the other filters applied, its own dimension left
     "an ungrouped session offers no group choice: the empty value already means every group");
 });
 
-test("matchesFilters reads only the five dimensions and treats an empty value as no filter", () => {
+test("matchesFilters reads only the four dimensions and treats an empty value as no filter", () => {
   const stuck = session("stuck", {
-    title: "Fix the retry", displayCwd: "~/repo", group: "Alpha", status: "error", stage: "testing",
+    title: "Fix the retry", displayCwd: "~/repo", group: "Alpha", status: "error",
     worker: { id: "w", name: "Workspace" },
   });
   assert.equal(matchesFilters(stuck, EMPTY_FILTERS), true);
@@ -309,8 +300,6 @@ test("matchesFilters reads only the five dimensions and treats an empty value as
   assert.equal(matchesFilters(stuck, { ...EMPTY_FILTERS, group: "Beta" }), false);
   assert.equal(matchesFilters(stuck, { ...EMPTY_FILTERS, status: "error" }), true);
   assert.equal(matchesFilters(stuck, { ...EMPTY_FILTERS, status: "waiting" }), false);
-  assert.equal(matchesFilters(stuck, { ...EMPTY_FILTERS, stage: "testing" }), true);
-  assert.equal(matchesFilters(stuck, { ...EMPTY_FILTERS, stage: "done" }), false);
   assert.equal(matchesFilters(stuck, { ...EMPTY_FILTERS, worker: "w" }), true);
   assert.equal(matchesFilters(stuck, { ...EMPTY_FILTERS, worker: LOCAL_WORKER }), false);
   assert.equal(matchesFilters(stuck, { ...EMPTY_FILTERS, query: " REPO " }), true);

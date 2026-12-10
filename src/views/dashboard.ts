@@ -16,9 +16,9 @@
  * aside a card that is not a live question. A stopped session no card speaks for keeps its **Resume** or its **Open**
  * here, with the provider's own reason. An *In flight* row adds what the status board knows:
  * whether it is planning or executing, how many contract revisions it still owes, how the supervisor spent its budget
- * and what it depends on. A *Ready & Parked* row says what it waits for — an unread answer, a finished stage, or nothing.
+ * and what it depends on. A *Ready & Parked* row says what it waits for — an unread answer, or nothing.
  *
- * The queue narrows by group, status, worker, stage and a text query, a choice's long name shortened there so the count
+ * The queue narrows by group, status, worker and a text query, a choice's long name shortened there so the count
  * beside it stays readable, and it counts what it shows in three cells. The asks narrow by group and text too. One link
  * (`/dashboard?ask=<id>`) opens the Work view with that card's context and marks it. The activity monitor is one chart
  * with a line per selected machine over the last 5, 15 or 30 minutes, a switch for the metric it draws, chips that choose
@@ -29,7 +29,7 @@ import { html, nothing, svg, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import type { AskKind, CoordinationSessionRow, CoordinationSessionState, CoordinationSnapshot, DurableAsk } from "../api/schema/coordination.ts";
 import type { HostMetrics } from "../api/schema/host.ts";
-import type { ProgressCard, SessionGroup, SessionStage, SessionStatus, SessionView } from "../api/schema/sessions.ts";
+import type { ProgressCard, SessionGroup, SessionStatus, SessionView } from "../api/schema/sessions.ts";
 import type { WorkerMetrics } from "../api/workers.ts";
 import type { HuiTab } from "../components/ui-sdk/tabs.ts";
 import "../components/ui-sdk/tabs.ts";
@@ -39,7 +39,6 @@ import {
   type AskCardQuestion, type AskDraft, type DashboardRow, type FilterOption, type FilterOptions, type SessionFilters, type SessionLane,
   type SessionLaneKey, type SessionSummary,
 } from "../lib/dashboard.ts";
-import { isSessionStage, SESSION_STAGE_LABELS } from "../lib/kanban.ts";
 import { relativeTime } from "../lib/message-metadata.ts";
 import { CHART_METRICS, CHART_METRIC_KEYS, CHART_WINDOWS, chartSeries, snapTime, valueAt, type ChartMetric, type ChartWindow } from "../lib/metric-chart.ts";
 import { navigationPath } from "../lib/navigation.ts";
@@ -327,7 +326,7 @@ function activitySection(props: DashboardProps) {
 }
 
 /** Whether any filter narrows the lanes, so the filter bar and its Clear button are worth drawing. */
-const hasFilters = (filters: SessionFilters) => Boolean(filters.group || filters.status || filters.worker || filters.stage || filters.query.trim());
+const hasFilters = (filters: SessionFilters) => Boolean(filters.group || filters.status || filters.worker || filters.query.trim());
 
 /** The dotted line of a row: each part that has something to say, separated by a middle dot. */
 const dotted = (parts: readonly unknown[]) => parts
@@ -462,13 +461,12 @@ function rowReason(lane: SessionLaneKey, session: SessionView): unknown {
   return nothing;
 }
 
-/** The meta line under a session's title: its group, stage, and the verb its lane gives the time it changed. */
+/** The meta line under a session's title: its group, and the verb its lane gives the time it changed. */
 function rowLine(lane: SessionLaneKey, session: SessionView, props: DashboardProps): unknown[] {
   const group = session.group ? sessionGroupLabel(session.group) : nothing;
-  const stage = isSessionStage(session.stage) ? SESSION_STAGE_LABELS[session.stage] : nothing;
-  if (lane === "needs-you") return dotted([group, stage, ago("stopped", session.updatedAt, props.now)]);
-  if (lane === "flight") return dotted([group, stage, timeAgo(session.updatedAt, props.now)]);
-  return dotted([group, isSessionStage(session.stage) ? stage : "Parked", session.unread ? nothing : ago("last answer read", session.updatedAt, props.now)]);
+  if (lane === "needs-you") return dotted([group, ago("stopped", session.updatedAt, props.now)]);
+  if (lane === "flight") return dotted([group, timeAgo(session.updatedAt, props.now)]);
+  return dotted([group, session.unread ? nothing : ago("last answer read", session.updatedAt, props.now)]);
 }
 
 function sessionRow(lane: SessionLane, session: SessionView, props: DashboardProps, summary: SessionSummary, rows: ReadonlyMap<string, CoordinationSessionRow>) {
@@ -658,7 +656,7 @@ function choiceName(label: string): string {
 }
 
 /** One picker's choices: every value with the count it would show, under the one that filters nothing. A real value
- * carries `CHOICE`, because the sentinel is a string a group, worker or stage can have too; the sentinel names no value,
+ * carries `CHOICE`, because the sentinel is a string a group or a worker can have too; the sentinel names no value,
  * so its own label is never shortened. */
 function filterPicker(label: string, all: string, value: string, options: readonly FilterOption[], onChange: (value: string) => void) {
   return renderSettingsPicker(label, value === "" ? ALL : `${CHOICE}${value}`, [
@@ -677,7 +675,6 @@ function filterBar(props: DashboardProps, choices: FilterOptions) {
     <div class="dashboard-filters__field">${filterPicker("Group", "All groups", filters.group, choices.groups, (group) => props.onFilters({ group }))}</div>
     <div class="dashboard-filters__field">${filterPicker("Status", "All statuses", filters.status, choices.statuses, (status) => props.onFilters({ status: status as SessionStatus }))}</div>
     <div class="dashboard-filters__field">${filterPicker("Worker", "Every machine", filters.worker, choices.workers, (worker) => props.onFilters({ worker }))}</div>
-    <div class="dashboard-filters__field">${filterPicker("Stage", "Every stage", filters.stage, choices.stages, (stage) => props.onFilters({ stage: stage as SessionStage }))}</div>
     ${hasFilters(filters) ? html`<button class="btn btn--sm dashboard-filters__clear" type="button" @click=${props.onClearFilters}>Clear</button>` : nothing}
   </div>`;
 }

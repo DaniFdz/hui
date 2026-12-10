@@ -70,7 +70,9 @@ function initializeWatchers(): void {
     });
 }
 
-export type BackendOptions = { automationClock?: Clock };
+/** What a start may be told: the clock the automation store keeps, and whether to seed the bots HUI ships (a
+ * development server and a gateway do; a test or a tool that only needs the routes does not). */
+export type BackendOptions = { automationClock?: Clock; seedDefaults?: boolean };
 
 export async function startBackend(options: BackendOptions = {}): Promise<void> {
   automationClockBinding.bind(options.automationClock);
@@ -143,11 +145,28 @@ export async function startBackend(options: BackendOptions = {}): Promise<void> 
   // sessions no browser has reopened yet, once those sessions have loaded their
   // PI extensions again. Another gateway owning it is reported.
   durableHost().beforeResume = async (conversations) => reopenDurableSessions(conversations, await readRegistry());
-  void durableHost().open().catch((error: unknown) => recordDiagnosticEvent({
+  const opened = durableHost().open();
+  void opened.catch((error: unknown) => recordDiagnosticEvent({
     area: "runtime", level: "warning", action: "durable_open_failed",
     summary: "The Durable session store did not open",
     detail: error instanceof Error ? error.message : String(error),
   }));
+  // HUI's own bots, once per machine: their chat is a Durable conversation, so they
+  // wait for the store. A start that leaves them out (a test, a tool) sets no option.
+  if (options.seedDefaults) {
+    void opened.then(() => bots.seedDefaults()).then((seeded) => {
+      if (seeded.created || seeded.adopted) {
+        recordDiagnosticEvent({
+          area: "session", level: "info", action: "bot_defaults_seeded",
+          summary: `HUI's own bots: ${seeded.created} created, ${seeded.adopted} adopted from a record that was already there`,
+        });
+      }
+    }, (error: unknown) => recordDiagnosticEvent({
+      area: "session", level: "warning", action: "bot_defaults_seed_failed",
+      summary: "HUI's own bots were not created; HUI tries again at its next start",
+      detail: error instanceof Error ? error.message : String(error),
+    }));
+  }
   recoverInterruptedSessions(await readRegistry());
   void resumeSessionsWithFailedRuns(await readRegistry());
   // HUI's supervisor continues an Autonomous session that stopped: no bot turn, no new context. The routines #482 put

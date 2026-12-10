@@ -702,7 +702,7 @@ test("Run status counts live child sessions while closed and draws capped sessio
   const { childSessionsByParent } = await import("../lib/session/sidebar-sessions.ts");
   const childSessions = childSessionsByParent([{ label: "", sessions: Array.from({ length: 10 }, (_, i) => ({
     id: `child-${i}`, title: `Operator child ${i}`, parentId: "s", status: i === 9 ? "running" : "idle",
-    tool: "durable", cwd: "/repo", displayCwd: "", group: "", stage: "investigation", stageOrigin: "default", createdAt: "", updatedAt: "",
+    tool: "durable", cwd: "/repo", displayCwd: "", group: "", createdAt: "", updatedAt: "",
   })) }]).get("s")!;
   const subagents = [{ taskId: "a", sessionId: "helper", parentSessionId: "s", title: "Helper title", status: "running", startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
   const watchers = { expanded: new Set(), pending: new Set(), errors: {}, onExpanded: () => {}, onAction: () => {}, watchers: [{ id: "w", purpose: "Watcher purpose", target: "", outcome: "", command: "true", pid: null, logPath: "", state: "running", startedAt: new Date().toISOString(), lastLine: "" }] };
@@ -728,7 +728,7 @@ test("Run status counts live child sessions while closed and draws capped sessio
   const { mergeChildAndStartedSessions, startedSessionsByBot } = await import("../lib/session/sidebar-sessions.ts");
   const started = startedSessionsByBot([{ label: "", sessions: [{
     id: "bot-started", title: "Bot started session", createdBy: { id: "bot-x", handle: "bot-x", name: "Bot X" },
-    status: "running", tool: "durable", cwd: "/repo", displayCwd: "", group: "", stage: "investigation", stageOrigin: "default", createdAt: "", updatedAt: "2099-01-01T00:00:00Z",
+    status: "running", tool: "durable", cwd: "/repo", displayCwd: "", group: "", createdAt: "", updatedAt: "2099-01-01T00:00:00Z",
   }] }]).get("bot-x") ?? [];
   const merged = mergeChildAndStartedSessions(childSessions, started);
   const openWithStarted = await renderWorkerSession("idle", { childSessions: merged, subagents, watchers, runStatusPanelOpen: true });
@@ -2112,12 +2112,11 @@ test("a suggestion request in flight holds every row's actions, and Copy alone s
   const held = await render("s1");
   for (const control of [
     /class="task-suggestion__start task-suggestion__start--primary task-suggestion__start--run" \?disabled=true/u,
-    /class="task-suggestion__start task-suggestion__start--primary task-suggestion__jira" \?disabled=true/u,
-    /aria-label="More filing options" data-hui-tooltip="More filing options" \?disabled=true/u,
+    /class="task-suggestion__start task-suggestion__jira" \?disabled=true/u,
     /aria-label="More start options" data-hui-tooltip="More start options" \?disabled=true/u,
     /aria-label="Dismiss suggestion" data-hui-tooltip="Dismiss suggestion" \?disabled=true/u,
   ]) assert.match(held, control, control.source);
-  assert.equal(held.split("?disabled=true").length - 1, 5, "no other control of the row is disabled, Copy task included");
+  assert.equal(held.split("?disabled=true").length - 1, 4, "no other control of the row is disabled, Copy task included");
   assert.doesNotMatch(held, /Starting…/u, "the spinner stays on the row whose request is in flight");
   assert.equal((await render("")).split("?disabled=true").length - 1, 0, "a row is live again once no request is pending");
 });

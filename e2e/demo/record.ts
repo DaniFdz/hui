@@ -614,7 +614,7 @@ async function record(scene: Scene, chapter: number, out: string, voice?: Map<st
     };
     const context = { director, api, providerUrl: hui.providerUrl };
     const [width, height] = phone ? [390, 844] : scene.viewport ?? [1440, 810];
-    // View preferences, such as the board's grouping, go into the localStorage HUI reads when it loads: the stage shares its origin.
+    // View preferences a scene opens with go into the localStorage HUI reads when it loads: the stage shares its origin.
     await director.stage(`Object.entries(${JSON.stringify(scene.storage ?? {})}).forEach(([key, value]) => localStorage.setItem(key, value))`);
     await director.stage(`stage.load(${JSON.stringify(new URL(scene.path ?? "/", hui.url).href)}, ${width}, ${height}, ${JSON.stringify(scene.device ?? "desktop")})`);
     await director.waitFor(scene.ready ?? "Settings", 60_000);

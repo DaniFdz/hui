@@ -8,7 +8,6 @@ import { test } from "../../fixtures/hui.ts";
 const DESTINATIONS = [
   ["Dashboard", "The sessions in flight and the resource use of the machines that run them."],
   ["Contributions", "Commits and pull requests of the GitHub accounts signed in to"],
-  ["Kanban", "Backlog items and where each session is in development."],
   ["Sessions", "Active sessions and defaults."],
   ["Usage", "Recorded tokens and PI cost estimates."],
 ] as const;

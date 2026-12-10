@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-const STATE = "Keyed session, status idle, tool durable, stage investigation";
+const STATE = "Keyed session, status idle, tool durable";
 
 test("a session menu's single keys pin, rename, mark unread, delete and archive", { tags: ["SESS-040"], platforms: ["web"] }, async ({ screen, hui }) => {
   const state = (...flags: string[]) => screen.getByRole("link", { name: [STATE, ...flags].join(", ") });

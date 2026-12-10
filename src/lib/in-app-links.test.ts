@@ -135,16 +135,16 @@ test("a link that opens elsewhere or downloads a file keeps the browser's own be
 });
 
 test("a link that names this same tab is navigated in place", () => {
-  assert.deepEqual(linkClickTarget(click(anchorWith({ href: "/kanban", target: "_self" })))?.target, { kind: "kanban" });
+  assert.deepEqual(linkClickTarget(click(anchorWith({ href: "/settings/appearance", target: "_self" })))?.target, { kind: "settings", page: "appearance" });
 });
 
 test("a link that names the current browsing context with an empty target is navigated in place", () => {
   const { root, dispatch } = fakeRoot();
   const { navigated, navigate } = fakeNavigate();
   installInAppLinkNavigation(root, navigate);
-  const event = click(anchorWith({ href: "/kanban", target: "" }));
+  const event = click(anchorWith({ href: "/settings/appearance", target: "" }));
   dispatch(event);
-  assert.deepEqual(navigated, [{ kind: "kanban" }], "target=\"\" is this tab, like _self");
+  assert.deepEqual(navigated, [{ kind: "settings", page: "appearance" }], "target=\"\" is this tab, like _self");
   assert.equal(event.defaultPrevented, true);
 });
 
@@ -227,7 +227,7 @@ test("every in-app route navigates to its own target", () => {
   installInAppLinkNavigation(root, navigate);
   const cases: [string, NavigationTarget][] = [
     ["/bots/b-grace", { kind: "bot", id: "b-grace" }],
-    ["/kanban", { kind: "kanban" }],
+    ["/settings/appearance", { kind: "settings", page: "appearance" }],
     ["/", { kind: "home" }],
     ["/settings/models", { kind: "settings", page: "models" }],
     ["/worktrees", { kind: "settings", page: "worktrees" }],

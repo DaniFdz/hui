@@ -41,7 +41,7 @@ export function renderSidebarSessionOptions(
       </button>
       ${section("Group by", "groupBy", [["custom", "Custom groups"], ["project", "Project"], ["none", "None"]])}
       <div class="session-menu__separator" role="separator"></div>
-      ${section("Sort by", "sortBy", [["created", "Created"], ["updated", "Last updated"], ["title", "Name"], ["stage", "Stage"]])}
+      ${section("Sort by", "sortBy", [["created", "Created"], ["updated", "Last updated"], ["title", "Name"]])}
       <div class="session-menu__separator" role="separator"></div>
       ${section("Status", "status", [["all", "All"], ["running", "Running"], ["starting", "Starting"], ["waiting", "Waiting"], ["idle", "Idle"], ["error", "Error"], ["reconnecting", "Reconnecting"], ["disconnected", "Disconnected"]])}
       <div class="session-menu__separator" role="separator"></div>

@@ -92,7 +92,7 @@ test("a link to another origin is the shell's; HUI's own pages and non-web schem
   const base = "https://gw.test/sessions/abc";
   assert.equal(externalLink("https://example.com/x?y=1", base), "https://example.com/x?y=1");
   assert.equal(externalLink("/settings/appearance", base), undefined);
-  assert.equal(externalLink("https://gw.test/kanban", base), undefined, "the gateway by its full address stays in the page");
+  assert.equal(externalLink("https://gw.test/dashboard", base), undefined, "the gateway by its full address stays in the page");
   // The shell's own link policy opens the mail and dialer apps; a web page cannot, so it must keep the press.
   assert.equal(externalLink("mailto:someone@example.com", base), undefined);
   assert.equal(externalLink("tel:+1234", base), undefined);

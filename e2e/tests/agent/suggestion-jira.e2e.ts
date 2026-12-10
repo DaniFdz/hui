@@ -21,11 +21,11 @@ test("with Jira connected, Create Jira task opens a dialog carrying the suggesti
   await world.prompt(session, suggest(SUGGESTION));
   await expect(row).toBeVisible({ timeout: 120_000 });
 
-  // With Jira the row's primary filing action is Jira, with the backlog behind its own menu, and its actions are drawn
-  // once the folded row is open.
+  // With Jira connected the row files into Jira beside its start actions, and its actions are drawn once the folded
+  // row is open.
   await row.getByText(SUGGESTION.title).tap();
   await expect(row.getByRole("button", "Create Jira task")).toBeVisible();
-  await expect(row.getByRole("button", "More filing options")).toBeVisible();
+  await expect(row.getByRole("button", "More filing options")).toBeHidden();
   await row.getByRole("button", "Create Jira task").tap();
 
   // The dialog is the row's own, linked to the conversation it came from.

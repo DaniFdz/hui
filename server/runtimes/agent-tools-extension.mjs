@@ -1,7 +1,7 @@
 /**
  * HUI's agent tools for PI conversations: shared terminals, ordinary session creation, sibling sessions and
- * subagents, media, secret requests, desktop notifications, task suggestions, the stage, the goal and its attempt
- * log, and watchers. Each tool only declares its schema and forwards the call
+ * subagents, media, secret requests, desktop notifications, task suggestions, the goal and its attempt log, and
+ * watchers. Each tool only declares its schema and forwards the call
  * over HUI's agent bridge; the gateway owns the state and decides what the bound caller may do.
  */
 import { Type } from "typebox";
@@ -398,25 +398,6 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
     }),
     async execute(_toolCallId, params) {
       return output(await invoke("dismiss_task", params));
-    },
-  });
-
-  pi.registerTool({
-    name: "set_stage",
-    label: "Set development stage",
-    description: "Move this conversation's card on the HUI Kanban board to the development stage its work is in: investigation, implementation, testing or done. (The board's Backlog column holds backlog items, never conversations.) If the operator placed the card themselves, their placement wins and the tool reports it.",
-    promptSnippet: "Report this conversation's development stage on the HUI Kanban board",
-    promptGuidelines: [
-      "Call set_stage when the work in this conversation enters a new development stage: investigation while reading code or researching, implementation while changing code, testing while running checks or waiting on review, done once the requested outcome is delivered and verified.",
-      "Report the stage the work is actually in, not the one you plan next. Do not call it again when the stage has not changed.",
-      "Pull requests also advance the card (open → testing, merged → done); an operator placement always wins over both.",
-    ],
-    parameters: Type.Object({
-      stage: Type.Union(["investigation", "implementation", "testing", "done"].map((stage) => Type.Literal(stage))),
-    }),
-    async execute(_toolCallId, params) {
-      const result = await invoke("set_stage", params);
-      return { content: [{ type: "text", text: result?.message ?? "Stage updated." }], details: result };
     },
   });
 

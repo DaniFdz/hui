@@ -5,7 +5,7 @@ import { test } from "../../fixtures/hui.ts";
 test("Create Jira work item… drafts a work item from the session and creates it, keeping the edited fields across a project change, and without a Jira connection it points at Integrations instead", { tags: ["BOARD-035"], platforms: ["web"] }, async ({ screen, hui }) => {
   // Without a Jira connection the dialog cannot create anything and says what to connect.
   await hui.createSession({ title: "No Jira yet" });
-  await hui.open("/kanban");
+  await hui.open("/");
   await hui.sessionList();
   await (await hui.sessionMenu("No Jira yet")).getByText("Create Jira work item…", { visible: true }).tap();
   const unconnected = screen.getByRole("dialog", { name: "Create Jira work item" });

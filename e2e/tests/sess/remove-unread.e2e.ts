@@ -44,8 +44,8 @@ test("Delete… confirms first, Cancel keeps the tree, and Remove from HUI remov
 });
 
 test("a background session that settles stays unread until it is opened, and the menu marks it by hand", { tags: ["SESS-018"] }, async ({ screen, hui }) => {
-  const unread = screen.getByRole("link", { name: "Background work, status idle, tool durable, stage investigation, unread" });
-  const read = screen.getByRole("link", { name: "Background work, status idle, tool durable, stage investigation" });
+  const unread = screen.getByRole("link", { name: "Background work, status idle, tool durable, unread" });
+  const read = screen.getByRole("link", { name: "Background work, status idle, tool durable" });
   const background = await hui.createSession({ title: "Background work" });
   const here = await hui.createSession({ title: "Foreground work" });
 

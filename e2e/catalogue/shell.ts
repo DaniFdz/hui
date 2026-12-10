@@ -13,7 +13,7 @@ const cases: UseCase[] = [
     id: "SHELL-001",
     title: "Open Home",
     behaviour:
-      "Loading `/` shows the sidebar and, in the main area, the new-session form with no session selected. **Primary navigation** lists Contributions, Kanban, Sessions, Usage and Settings in that order, with no Home entry, for the Agents and the Bots lists alike. The sidebar header holds only **Collapse sidebar** beside the Agents and Bots tabs, and the footer below both lists is this page's gateway.",
+      "Loading `/` shows the sidebar and, in the main area, the new-session form with no session selected. **Primary navigation** lists Dashboard, Contributions, Sessions, Usage and Settings in that order, with no Home entry, for the Agents and the Bots lists alike. The sidebar header holds only **Collapse sidebar** beside the Agents and Bots tabs, and the footer below both lists is this page's gateway.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:home"],
     journeys: ["shell-navigation", "sidebar-toolbar"],
@@ -24,9 +24,9 @@ const cases: UseCase[] = [
     id: "SHELL-002",
     title: "Go to a destination from the sidebar",
     behaviour:
-      'Selecting Contributions, Kanban, Sessions or Usage opens `/contributions`, `/kanban`, `/sessions` or `/usage` with that page\'s heading, and the selected item has `aria-current="page"`. Settings opens the Settings page last shown (Appearance at first). Reloading keeps each route.',
+      'Selecting Dashboard, Contributions, Sessions or Usage opens `/dashboard`, `/contributions`, `/sessions` or `/usage` with that page\'s heading, and the selected item has `aria-current="page"`. Settings opens the Settings page last shown (Appearance at first). Reloading keeps each route.',
     spec: [BEHAVIOUR, LAYOUT],
-    surfaces: ["nav:page", "nav:kanban", "nav:settings"],
+    surfaces: ["nav:page", "nav:settings"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],
     web: "required",
     phone: "required",

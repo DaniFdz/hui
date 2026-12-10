@@ -33,7 +33,7 @@ export const EMPTY_WORK_QUEUE: WorkQueue = { rows: [], counts: { "needs-you": 0,
 const LANE_ORDER: Readonly<Record<WorkLane, number>> = { "needs-you": 0, working: 1, recent: 2 };
 
 /**
- * A session's lane, read from its status (never its stage): a question waiting, an error or a lost machine, and a run
+ * A session's lane, read from its status: a question waiting, an error or a lost machine, and a run
  * that failed and left the session idle all need the operator; a turn that is starting, running or reconnecting is
  * work; everything else, a failed worktree creation included, is history.
  */

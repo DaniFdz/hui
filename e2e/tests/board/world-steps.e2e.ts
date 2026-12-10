@@ -10,7 +10,7 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-test("hui.holdTool holds a tool call of a chosen name so its row and the working indicator can be read in flight", { tags: ["BOARD-017"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("hui.holdTool holds a tool call of a chosen name so its row and the working indicator can be read in flight", { tags: ["CHAT-067", "CHAT-075"], platforms: ["web"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
   const idle = screen.getByLabel("Session status: Idle");
   const session = await hui.createSession({ title: "Held tools" });
@@ -38,7 +38,7 @@ test("hui.holdTool holds a tool call of a chosen name so its row and the working
   }
 });
 
-test("hui.openSubagent opens a child's own conversation from the card its parent's chat draws", { tags: ["BOARD-017"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("hui.openSubagent opens a child's own conversation from the card its parent's chat draws", { tags: ["SET-079"], platforms: ["web"] }, async ({ screen, hui }) => {
   const parent = await hui.createSession({ title: "Subagent parent" });
   const child = await hui.createSubagent(parent);
   await hui.open(`/sessions/${parent.id}`);

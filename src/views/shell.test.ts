@@ -114,8 +114,8 @@ test("the primary sidebar lists work destinations, ending with Settings, above t
   const navStart = source.indexOf('<nav class="sidebar-nav"');
   const nav = source.slice(navStart, source.indexOf("</nav>", navStart));
   assert.doesNotMatch(nav, /(?<![A-Z_])NAV\.map|icons\.home/u);
-  // Kanban is a HUI route rendered directly below Contributions.
-  assert.match(nav, /item\.id === "contributions" \? kanbanNavItem\(props\)/u);
+  // Every entry is a catalogue page: nothing splices a route-owned destination in beside them.
+  assert.doesNotMatch(nav, /[a-zA-Z]+NavItem\(/u);
   // Settings is the last destination, below Usage and every extension page, in the list both tabs share.
   assert.ok(nav.indexOf("sidebar-nav__settings") > nav.indexOf("props.extensionPages.map"), "Settings follows the mapped destinations");
   assert.match(nav.slice(nav.indexOf("sidebar-nav__settings")), /props\.onOpenSettings\(\)[\s\S]*>Settings<\/span>/u);
@@ -189,7 +189,7 @@ test("both sidebar lists show the same destinations and Settings", () => {
   for (const tab of ["agents", "bots"] as const) {
     const rendered = sidebar(1, "", tab);
     assert.match(rendered, /data-testid="primary-navigation"/u);
-    for (const label of ["Contributions", "Kanban", "Sessions", "Usage", "Settings"]) {
+    for (const label of ["Contributions", "Sessions", "Usage", "Settings"]) {
       assert.match(rendered, new RegExp(`>${label}<`), `${tab} lists ${label}`);
     }
   }
@@ -985,10 +985,8 @@ test("session link names retain upstream single-line navigation semantics", () =
     ],
   } });
   assert.equal(sessionAccessibleName(row), "Build, status idle, tool pi");
-  assert.equal(sessionAccessibleName({ ...row, stage: "testing" }), "Build, status idle, tool pi, stage testing");
-  assert.equal(sessionAccessibleName({ ...row, stage: "investigation" }), "Build, status idle, tool pi, stage investigation");
-  // A legacy Backlog stage from an older gateway is not a session stage any more.
-  assert.equal(sessionAccessibleName({ ...row, stage: "backlog" as never }), "Build, status idle, tool pi");
+  // The name carries the status and the tool, then only the marks the row adds to it.
+  assert.equal(sessionAccessibleName({ ...row, pinned: true }), "Build, status idle, tool pi, pinned");
 });
 
 function markup(value: unknown): string {

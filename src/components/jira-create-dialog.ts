@@ -15,17 +15,13 @@ import { ensureModal } from "../lib/modal-dialog.ts";
 import "./ui-sdk/dialog.ts";
 import type { SessionView } from "../api/sessions.ts";
 import { taskSuggestionJiraDescription, type TaskSuggestion } from "../lib/task-suggestions.ts";
-import { createBacklogJira, draftBacklogJira, type BacklogItem } from "../api/backlog.ts";
 import { renderPicker } from "../views/settings-picker.ts";
 
-export type JiraCreatedDetail = { key: string; url: string; session?: SessionView; warning?: string; suggestionId?: string; backlogItemId?: string };
+export type JiraCreatedDetail = { key: string; url: string; session?: SessionView; warning?: string; suggestionId?: string };
 
 export class HuiJiraCreateDialog extends LitElement {
-  static override properties = { session: { attribute: false }, suggestion: { attribute: false }, backlogItem: { attribute: false } };
+  static override properties = { session: { attribute: false }, suggestion: { attribute: false } };
   declare session: SessionView | undefined;
-  /** Filing a local backlog task instead of a session: title and problem/fix
-   * prefill the fields and the created key is attached to the task. */
-  declare backlogItem: BacklogItem | undefined;
   /** Filing a suggestion card: title is the summary, problem and proposed fix
    * the description, and the utility model only proposes a parent. Creating
    * resolves the card. */
@@ -57,7 +53,7 @@ export class HuiJiraCreateDialog extends LitElement {
 
   override connectedCallback() {
     super.connectedCallback();
-    const prefill = this.suggestion ?? (this.backlogItem ? { title: this.backlogItem.title, problem: this.backlogItem.problem ?? "", fix: this.backlogItem.fix ?? "" } : undefined);
+    const prefill = this.suggestion;
     if (prefill) {
       this.#fields = { parent: "", summary: prefill.title.slice(0, 255), description: taskSuggestionJiraDescription(prefill) };
       this.#edited = new Set(["summary", "description"]);
@@ -102,8 +98,7 @@ export class HuiJiraCreateDialog extends LitElement {
 
   async #loadDraft(project: string) {
     const session = this.session;
-    const item = this.backlogItem;
-    if (!session && !item) return;
+    if (!session) return;
     const request = ++this.#draftRequest;
     this.#drafting = true;
     this.#error = "";
@@ -113,7 +108,7 @@ export class HuiJiraCreateDialog extends LitElement {
     this.#draft = undefined;
     this.requestUpdate();
     try {
-      const draft = item ? await draftBacklogJira(item.id, project) : await draftJiraWorkItem(session!.id, project, this.suggestion?.id);
+      const draft = await draftJiraWorkItem(session.id, project, this.suggestion?.id);
       if (request !== this.#draftRequest || project !== this.#project) return;
       this.#draft = draft;
       this.#fields = applyJiraDraft(this.#fields, this.#edited, draft);
@@ -140,20 +135,13 @@ export class HuiJiraCreateDialog extends LitElement {
   #submit = async (event: Event) => {
     event.preventDefault();
     const session = this.session;
-    const item = this.backlogItem;
-    if ((!session && !item) || this.#creating || !this.#project || !this.#fields.summary.trim()) return;
+    if (!session || this.#creating || !this.#project || !this.#fields.summary.trim()) return;
     this.#creating = true;
     this.#error = "";
     this.requestUpdate();
     try {
-      if (item) {
-        const result = await createBacklogJira(item.id, { project: this.#project, ...this.#fields, assignToMe: this.#assignToMe });
-        this.querySelector("hui-dialog")?.close();
-        this.onCreated({ ...result.issue, ...(result.warning ? { warning: result.warning } : {}), backlogItemId: item.id });
-        return;
-      }
       const suggestionId = this.suggestion?.id;
-      const result = await createJiraWorkItem(session!.id, { project: this.#project, ...this.#fields, assignToMe: this.#assignToMe, ...(suggestionId ? { suggestionId } : {}) });
+      const result = await createJiraWorkItem(session.id, { project: this.#project, ...this.#fields, assignToMe: this.#assignToMe, ...(suggestionId ? { suggestionId } : {}) });
       this.querySelector("hui-dialog")?.close();
       this.onCreated({ ...result.issue, ...(result.session ? { session: result.session } : {}), ...(result.warning ? { warning: result.warning } : {}), ...(suggestionId ? { suggestionId } : {}) });
     } catch (error) {
@@ -242,7 +230,7 @@ export class HuiJiraCreateDialog extends LitElement {
   }
 
   override render() {
-    const subject = this.session?.title ?? this.backlogItem?.title;
+    const subject = this.session?.title;
     if (subject === undefined) return nothing;
     return html`<hui-dialog class="hui-modal-dialog jira-create-dialog" aria-labelledby="jira-create-title"
       @cancel=${(event: Event) => { event.preventDefault(); this.#close(); }}>
@@ -251,7 +239,7 @@ export class HuiJiraCreateDialog extends LitElement {
           <span class="jira-create__logo" aria-hidden="true">${brandIcons.jira}</span>
           <div>
             <div class="exec-approval-title" id="jira-create-title">Create Jira work item</div>
-            <div class="exec-approval-sub">${this.backlogItem ? html`From the backlog task “${subject}”.` : this.suggestion ? html`From a suggested task · linked to “${subject}”.` : html`Linked to “${subject}”.`}</div>
+            <div class="exec-approval-sub">${this.suggestion ? html`From a suggested task · linked to “${subject}”.` : html`Linked to “${subject}”.`}</div>
           </div>
           <button type="button" class="btn btn--icon jira-create__close" aria-label="Close" @click=${this.#close}>×</button>
         </div>

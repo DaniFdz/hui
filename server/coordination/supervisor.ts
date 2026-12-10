@@ -90,7 +90,6 @@ export type SupervisorDigest = {
   title: string;
   group: string;
   status: SessionStatus;
-  stage?: string;
   goal?: string;
   /** HUI's progress card: its summary and the steps it lists, in its own order. */
   progress?: { summary?: string; steps: readonly string[] };
@@ -116,7 +115,7 @@ const firstLine = (text: string | undefined, max: number): string | undefined =>
 export function supervisorDigestText(digest: SupervisorDigest): string {
   const lines = [
     `Session: ${digest.title} (${digest.group})`,
-    `Status: ${digest.status}${digest.stage ? `; stage: ${digest.stage}` : ""}`,
+    `Status: ${digest.status}`,
   ];
   if (digest.goal) lines.push(`Goal: ${digest.goal}`.slice(0, 600));
   if (digest.progress?.summary) lines.push(`Progress: ${digest.progress.summary}`.slice(0, 600));
@@ -224,7 +223,6 @@ function rowBase(record: SessionRecord, now: number): CoordinationSessionRow {
 /** A stop's fingerprint: what the last verdict was about. A run that says the same thing again is never re-judged. */
 function stopFingerprint(input: {
   status: SessionStatus;
-  stage?: string;
   goalStatus?: string;
   lastReply?: string;
   questionIds: readonly string[];
@@ -304,7 +302,6 @@ export function createSupervisor(deps: SupervisorDeps) {
       title: record.title,
       group: record.group,
       status: deps.status(record.id),
-      ...(record.stage ? { stage: record.stage } : {}),
       ...(record.goal?.objective ? { goal: record.goal.objective } : {}),
       ...(record.progress
         ? {
@@ -359,7 +356,6 @@ export function createSupervisor(deps: SupervisorDeps) {
     const queued = 0;
     const fingerprint = stopFingerprint({
       status,
-      ...(record.stage ? { stage: record.stage } : {}),
       ...(record.goal?.status ? { goalStatus: record.goal.status } : {}),
       ...(lastReply ? { lastReply } : {}),
       questionIds: questions.map((question) => question.id),
@@ -372,7 +368,6 @@ export function createSupervisor(deps: SupervisorDeps) {
       subagent: record.parentId !== undefined,
       planning: row?.state === "planning",
       paused: row?.paused === true,
-      ...(record.stage ? { stage: record.stage } : {}),
       ...(record.goal?.status ? { goalStatus: record.goal.status } : {}),
       status,
       queued,
@@ -563,8 +558,8 @@ export function createSupervisor(deps: SupervisorDeps) {
   /**
    * A started gateway: every Autonomous session HUI may drive is opened once, so a run this machine lost mid-turn is
    * recovered even when nobody has that chat in front of them, and then one sweep runs. A session on a worker is left
-   * to that machine, one whose group sets Supervisor Off is left to the operator, and one the supervisor paused waits
-   * for the operator.
+   * to that machine, one whose group sets Supervisor Off is left to the operator, and one the operator paused — the
+   * session's own goal, or the supervisor's row — waits for the operator.
    */
   async function boot(): Promise<SupervisorOutcome> {
     const state = await deps.store.read();
@@ -573,8 +568,9 @@ export function createSupervisor(deps: SupervisorDeps) {
     const modes = await modesFor(records.map((record) => record.group), settings);
     const started: string[] = [];
     for (const record of records) {
-      if (record.stage === "done") continue;
       if ((modes.get(record.group) ?? supervisorMode(settings)) === "off") continue;
+      // A settled goal is finished work: nothing to recover, so its runtime is not started.
+      if (record.goal?.status === "complete" || record.goal?.status === "paused") continue;
       if (storedRow(state, record)?.paused === true) continue;
       if (deps.isLive(record.id)) continue;
       if (deps.ensure(record)) started.push(record.id);

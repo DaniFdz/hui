@@ -68,11 +68,15 @@ function ready(child: ChildProcess, timeoutMs = 180_000): { receipt: Promise<Rec
   let errors = "";
   child.stderr?.on("data", (chunk) => { errors += chunk; });
   const receipt = new Promise<Receipt>((resolve, reject) => {
+    // The receipt is one line, and a chunk can hold only part of it: whole lines are read as they arrive and the rest
+    // waits for the next chunk, so a long receipt (a shared checkout's `git status`) is never parsed half-read.
     let output = "";
     const timer = setTimeout(() => done(new Error(`the world's launcher printed no receipt within ${Math.round(timeoutMs / 1000)} s: ${errors.trim().slice(-2_000)}`)), timeoutMs);
     const onData = (chunk: Buffer) => {
       output += chunk.toString("utf8");
-      const line = output.split("\n").find((candidate) => candidate.startsWith("{"));
+      const lines = output.split("\n");
+      output = lines.pop() ?? "";
+      const line = lines.find((candidate) => candidate.startsWith("{"));
       if (line === undefined) return;
       try {
         done(undefined, JSON.parse(line) as Receipt);

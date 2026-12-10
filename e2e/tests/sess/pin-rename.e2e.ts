@@ -14,9 +14,9 @@ test("the wide layout's row Pin session button pins a session and its Unpin sess
   await pin.focus();
   await expect(pin).toBeFocused();
   await pin.tap();
-  await expect(screen.getByRole("link", { name: "Zulu pin, status idle, tool durable, stage investigation, pinned" })).toBeVisible();
+  await expect(screen.getByRole("link", { name: "Zulu pin, status idle, tool durable, pinned" })).toBeVisible();
   await zuluRow.getByRole("button", "Unpin session").tap();
-  await expect(screen.getByRole("link", { name: "Zulu pin, status idle, tool durable, stage investigation" })).toBeVisible();
+  await expect(screen.getByRole("link", { name: "Zulu pin, status idle, tool durable" })).toBeVisible();
 });
 
 test("the session menu's Pin session keeps a row first in every sort with a Pinned chip on the Sessions page across a reload, and Unpin session puts it back", { tags: ["SESS-031"] }, async ({ screen, hui }) => {
@@ -37,32 +37,30 @@ test("the session menu's Pin session keeps a row first in every sort with a Pinn
   await hui.sessionList();
   await hui.sessionMenu("Zulu menu");
   await screen.getByText("Pin session", { visible: true }).tap();
-  await expect(screen.getByRole("link", { name: "Zulu menu, status idle, tool durable, stage investigation, pinned" })).toBeVisible();
+  await expect(screen.getByRole("link", { name: "Zulu menu, status idle, tool durable, pinned" })).toBeVisible();
   await expect.poll(order).toEqual(["Zulu menu", "Alpha menu", "Mike menu"]);
   await sortBy("Created");
   await expect.poll(order).toEqual(["Zulu menu", "Mike menu", "Alpha menu"]);
-  for (const choice of ["Stage", "Last updated"]) {
-    await sortBy(choice);
-    await expect.poll(async () => (await order())[0]).toBe("Zulu menu");
-  }
+  await sortBy("Last updated");
+  await expect.poll(async () => (await order())[0]).toBe("Zulu menu");
   await hui.open("/sessions");
   await expect(screen.getByText("Pinned", { exact: true, visible: true })).toBeVisible();
   await hui.reload();
   await expect(screen.getByText("Pinned", { exact: true, visible: true })).toBeVisible();
   await hui.open("/");
   await hui.sessionList();
-  await expect(screen.getByRole("link", { name: "Zulu menu, status idle, tool durable, stage investigation, pinned" })).toBeVisible();
+  await expect(screen.getByRole("link", { name: "Zulu menu, status idle, tool durable, pinned" })).toBeVisible();
   await sortBy("Created");
   await hui.sessionList();
   await hui.sessionMenu("Zulu menu");
   await screen.getByText("Unpin session", { visible: true }).tap();
-  await expect(screen.getByRole("link", { name: "Zulu menu, status idle, tool durable, stage investigation" })).toBeVisible();
+  await expect(screen.getByRole("link", { name: "Zulu menu, status idle, tool durable" })).toBeVisible();
   await expect.poll(order).toEqual(["Mike menu", "Alpha menu", "Zulu menu"]);
 });
 
 test("Rename… opens the session's title as a Session name field that saves on leaving it, cancels an empty name and keeps the title across a reload", { tags: ["SESS-032"] }, async ({ screen, hui }) => {
   const name = screen.getByLabel("Session name");
-  const row = (title: string) => screen.getByRole("link", { name: `${title}, status idle, tool durable, stage investigation` });
+  const row = (title: string) => screen.getByRole("link", { name: `${title}, status idle, tool durable` });
   const rename = async (title: string) => {
     await hui.sessionList();
     await hui.sessionMenu(title);
@@ -101,7 +99,7 @@ test("Rename… opens the session's title as a Session name field that saves on 
 
 test("the Session name field saves on Enter and cancels on Escape or an empty name", { tags: ["SESS-032"], platforms: ["web"] }, async ({ screen, hui }) => {
   const name = screen.getByLabel("Session name");
-  const row = (title: string) => screen.getByRole("link", { name: `${title}, status idle, tool durable, stage investigation` });
+  const row = (title: string) => screen.getByRole("link", { name: `${title}, status idle, tool durable` });
   const rename = async (title: string) => {
     await hui.sessionList();
     await hui.sessionMenu(title);

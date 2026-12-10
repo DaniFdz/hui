@@ -105,7 +105,6 @@ test("a session that is not Autonomous raises the card that hands its planning o
   assert.equal(result.status, "awaiting-approval");
   const card = (await store.read()).asks[0] as DurableAsk;
   assert.equal(card.kind, "plan");
-  assert.equal(card.stage, "planning");
   assert.equal((await store.read()).groups["hui"]!.rows["s1"]!.state, "planning");
 });
 

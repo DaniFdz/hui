@@ -26,8 +26,8 @@ test("a linked session's Jira mark takes its status category's colour, its row n
   await world.api("POST", `/__hui/sessions/${flaky.id}/jira/link`, { key: "CI-1" });
 
   await hui.open(`${world.url}/`);
-  const single = screen.getByRole("link", { name: /^Docs cleanup, status idle, tool \w+, stage investigation, Jira CI-1, in progress: Pipeline reliability$/u });
-  const linked = screen.getByRole("link", { name: /^Flaky CI retries, status idle, tool \w+, stage investigation, Jira CI-1, in progress: Pipeline reliability, 1 more linked$/u });
+  const single = screen.getByRole("link", { name: /^Docs cleanup, status idle, tool \w+, Jira CI-1, in progress: Pipeline reliability$/u });
+  const linked = screen.getByRole("link", { name: /^Flaky CI retries, status idle, tool \w+, Jira CI-1, in progress: Pipeline reliability, 1 more linked$/u });
   await expect(single).toBeVisible();
   await expect(linked).toBeVisible();
 

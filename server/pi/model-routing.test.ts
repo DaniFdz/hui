@@ -119,7 +119,7 @@ test("suggested branch names drop the prefix, type words, Jira keys and chatter"
   assert.equal(normalizeSuggestedBranchName("feature/rate-limit-jira-proxy", { prefix }), "rate-limit-jira-proxy");
   assert.equal(normalizeSuggestedBranchName("Branch name: `fix/CI-2-Rate limit Jira proxy`", { prefix, jiraKey: "CI-2" }), "rate-limit-jira-proxy");
   assert.equal(normalizeSuggestedBranchName("\"bugfix-oauth-callback\"\nThis name describes the fix.", { prefix }), "oauth-callback");
-  assert.equal(normalizeSuggestedBranchName("chore feature document backlog file", { prefix: "developer/" }), "document-backlog-file");
+  assert.equal(normalizeSuggestedBranchName("chore feature document release notes", { prefix: "developer/" }), "document-release-notes");
   assert.equal(normalizeSuggestedBranchName("developer-tidy-logs", { prefix: "developer/" }), "tidy-logs");
   assert.equal(normalizeSuggestedBranchName("Fixture response.", { prefix }), "fixture-response");
   assert.equal(normalizeSuggestedBranchName("feature/fix", { prefix }), "");
@@ -127,44 +127,9 @@ test("suggested branch names drop the prefix, type words, Jira keys and chatter"
   assert.equal(long, "one-two-three-four-five");
   assert.ok(normalizeSuggestedBranchName("x".repeat(90), { prefix }).length <= 40);
   assert.equal(fallbackBranchName("Fix: add rate limiting to the Jira proxy"), "add-rate-limiting-jira");
-  assert.equal(fallbackBranchName("CI-2 Document the backlog file", "CI-2"), "document-backlog-file");
+  assert.equal(fallbackBranchName("CI-2 Document the release notes", "CI-2"), "document-release-notes");
   assert.equal(fallbackBranchName("¿Qué pasa?"), "que-pasa");
   assert.equal(fallbackBranchName("!!!"), "session");
-});
-
-test("worktree name suggestion uses the utility model with bounded task context", async () => {
-  const { suggestWorktreeName } = await import("./model-routing.ts");
-  const settings = { ...DEFAULT_SETTINGS, branchPrefix: "feature/", models: { ...DEFAULT_SETTINGS.models, utility: "fast/tiny" } };
-  const item = {
-    title: "Add rate limiting to the Jira proxy",
-    jira: { key: "CI-2", url: "https://acme.test/browse/CI-2", summary: "Rate limit Jira", description: "d".repeat(10_000) },
-  };
-  let seen = { model: "", prompt: "", cwd: "", timeoutMs: 0 };
-  const result = await suggestWorktreeName({
-    cwd: "/repo",
-    item,
-    settings,
-    run: async (options) => { seen = { model: options.model, prompt: options.prompt, cwd: options.cwd, timeoutMs: options.timeoutMs ?? 0 }; return "feature/CI-2-throttle-jira-proxy"; },
-  });
-  assert.deepEqual(result, { name: "throttle-jira-proxy", source: "model" });
-  assert.equal(seen.model, "fast/tiny");
-  assert.equal(seen.cwd, "/repo");
-  assert.equal(seen.timeoutMs, 20_000);
-  assert.match(seen.prompt, /prefix "feature\/"/u);
-  assert.match(seen.prompt, /Title: Add rate limiting to the Jira proxy/u);
-  assert.match(seen.prompt, /Jira summary: Rate limit Jira/u);
-  assert.match(seen.prompt, /feature, fix, bugfix/u);
-  assert.ok(seen.prompt.length < 5_000, "task context is bounded");
-
-  const fallback = { name: "add-rate-limiting-jira", source: "fallback" };
-  let called = false;
-  assert.deepEqual(await suggestWorktreeName({
-    cwd: "/repo", item, settings: { ...settings, models: { ...settings.models, utility: "" } },
-    run: async () => { called = true; return "unused"; },
-  }), fallback);
-  assert.equal(called, false, "no utility model means no model call");
-  assert.deepEqual(await suggestWorktreeName({ cwd: "/repo", item, settings, run: async () => { throw new Error("down"); } }), fallback);
-  assert.deepEqual(await suggestWorktreeName({ cwd: "/repo", item, settings, run: async () => "feature/fix" }), fallback);
 });
 
 test("a side question without any configured model asks for a utility model", async () => {

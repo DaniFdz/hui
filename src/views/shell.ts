@@ -11,8 +11,6 @@ import { normalizeCustomSessionIcon, SESSION_ICONS, sessionGroupLabel, sessionMo
 import { subagentElapsed, subagentVisualState } from "../lib/subagent-activity.ts";
 import { customGroupOrder, sessionTreeRows, sidebarSessionGroups, type SidebarSessionGroup, type SidebarSessionOptions, type SidebarSessionTreeRow } from "../lib/session/sidebar-sessions.ts";
 import { renderSidebarSessionOptions } from "./sidebar-session-options.ts";
-import { kanbanIcon } from "./kanban.ts";
-import { isSessionStage } from "../lib/kanban.ts";
 import { treeExpandedChanges, treeExpandedIds, treeOpenedId, treeRowKey, treeRowPress } from "../components/ui-sdk/tree.ts";
 export { filterSessionGroups } from "../lib/session/sidebar-sessions.ts";
 import type { HuiPage } from "../lib/pages.ts";
@@ -115,7 +113,7 @@ export function unbindDrawerMedia(drawer: HTMLElement) {
   drawerMediaListeners.delete(drawer);
 }
 
-export type NavId = "home" | "surface" | "kanban" | "bot";
+export type NavId = "home" | "surface" | "bot";
 export type GroupMenuAction = "defaults" | "rename" | "new" | "delete" | "chief";
 export type SessionCopyAction = "link" | "markdown" | "id" | "jira";
 export type SessionOpenAction = "tab" | "window" | "editor" | "jira";
@@ -177,7 +175,6 @@ export type ShellProps = {
   /** Which group menu is open. Empty means none. */
   groupMenuFor: string;
   onSelectView: (id: NavId) => void;
-  onOpenKanban: () => void;
   onOpenPage: (page: HuiPage) => void;
   onSelectSession: (session: SessionView) => void;
   /** Opens a bot's chat: a row's face and a chat header's "Started by" chip lead to the bot that started the session. */
@@ -419,18 +416,14 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
   // The Jira mark sits in the leading status column, aligned with child
   // status glyphs. Live status (attention, running, child result) takes the
   // column while it applies; the Jira mark outranks a custom icon.
-  // Every session sits in a work stage (Investigation first); a legacy or
-  // missing stage from an older gateway draws no bar.
-  const stage = isSessionStage(session.stage) ? session.stage : undefined;
   const showJiraLead = Boolean(session.jiraIssues?.length) && !attention && !busy
     && !(depth > 0 && session.subagent);
   return html`
     <div
-      class="session-row-wrap session-row-host sidebar-recent-session sidebar-recent-session--single-line ${depth > 0 ? "sidebar-recent-session--child" : ""} ${selected ? "sidebar-recent-session--active" : ""} ${splitOpen ? "sidebar-recent-session--split" : ""} ${session.pinned ? "session-row-host--pinned" : ""} ${session.unread ? "sidebar-recent-session--unread" : ""} ${stage ? "sidebar-recent-session--staged" : ""} ${session.status === "running" ? "session-row-host--running" : ""} ${hasDraft ? "sidebar-recent-session--has-draft" : ""} ${session.status === "error" ? "sidebar-recent-session--attention-danger" : ""} ${dragging ? "sidebar-recent-session--dragging" : ""} ${props.sessionMovePendingId === session.id ? "sidebar-recent-session--moving" : ""}"
+      class="session-row-wrap session-row-host sidebar-recent-session sidebar-recent-session--single-line ${depth > 0 ? "sidebar-recent-session--child" : ""} ${selected ? "sidebar-recent-session--active" : ""} ${splitOpen ? "sidebar-recent-session--split" : ""} ${session.pinned ? "session-row-host--pinned" : ""} ${session.unread ? "sidebar-recent-session--unread" : ""} ${session.status === "running" ? "session-row-host--running" : ""} ${hasDraft ? "sidebar-recent-session--has-draft" : ""} ${session.status === "error" ? "sidebar-recent-session--attention-danger" : ""} ${dragging ? "sidebar-recent-session--dragging" : ""} ${props.sessionMovePendingId === session.id ? "sidebar-recent-session--moving" : ""}"
       data-testid="session-row"
       data-session-id=${session.id}
       data-session-key=${session.id}
-      data-session-stage=${stage ?? nothing}
       data-session-depth=${depth}
       style=${depth > 0 ? `--session-tree-depth:${Math.min(depth, 3)}` : nothing}
       .draggable=${canDrag}
@@ -582,7 +575,7 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
 }
 
 /** One root tree's rows, nested: the root is the item, and the rows below it at the next depth are its group. */
-function sessionTreeItems(rows: readonly SidebarSessionTreeRow[], props: ShellProps, root?: { className: string; stage: string | undefined }): TemplateResult | typeof nothing {
+function sessionTreeItems(rows: readonly SidebarSessionTreeRow[], props: ShellProps, root?: { className: string }): TemplateResult | typeof nothing {
   const [first, ...rest] = rows;
   if (!first) return nothing;
   const children: SidebarSessionTreeRow[][] = [];
@@ -591,9 +584,9 @@ function sessionTreeItems(rows: readonly SidebarSessionTreeRow[], props: ShellPr
     else children.at(-1)!.push(row);
   }
   // The selected session's open tree draws the one panel around its whole subtree, on the item that spans it, so the
-  // long stage bar and the panel stay the same shape they had on the wrapper.
+  // panel stays the shape it had on the wrapper.
   return html`<ui-tree-item value=${first.session.id} ?branch=${first.hasChildren}
-    class=${root?.className || nothing} data-session-stage=${root?.stage ?? nothing}>
+    class=${root?.className || nothing}>
     ${sessionRow(first.session, first.session.id === props.selectedSessionId, props, first.depth, first.hasChildren, first.collapsed)}
     ${!first.collapsed && children.length ? html`<ui-tree-group>${children.map((child) => sessionTreeItems(child, props))}</ui-tree-group>` : nothing}
   </ui-tree-item>`;
@@ -625,7 +618,7 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, chiefs: Rea
         for (const id of treeExpandedChanges(treeExpandedIds(event), expanded)) props.onToggleSessionTree(id);
       }}>${trees.map((tree) => sessionTreeItems(tree, props,
         tree.length > 1 && tree.some(({ session }) => session.id === props.selectedSessionId)
-          ? { className: "session-tree session-tree--active", stage: isSessionStage(tree[0]!.session.stage) ? tree[0]!.session.stage : undefined }
+          ? { className: "session-tree session-tree--active" }
           : undefined))}</ui-tree>`;
   };
   if (group.kind === "none") {
@@ -827,27 +820,6 @@ function renderImportNote(props: ShellProps) {
   </p>`;
 }
 
-/** Kanban is a HUI-owned route, not an OpenClaw catalogue page; it sits
- * directly below Contributions. */
-function kanbanNavItem(props: ShellProps) {
-  const active = props.view === "kanban";
-  return html`<a
-    href=${navigationPath({ kind: "kanban" })}
-    class="nav-item sidebar-nav__item ${active ? "nav-item--active" : ""}"
-    data-testid="nav-item"
-    aria-current=${active ? "page" : "false"}
-    @click=${(event: MouseEvent) => {
-      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      closeContainingDrawer(event, false, true);
-      props.onOpenKanban();
-    }}
-  >
-    <span class="nav-item__icon" aria-hidden="true">${kanbanIcon}</span>
-    <span class="nav-item__text">Kanban</span>
-  </a>`;
-}
-
 /** "Agents | Bots" as WAI-ARIA tabs with automatic activation. Agents keeps the
  * `sessions` id that browsers already remember. */
 function renderSidebarTabs(bots: ShellBotsProps) {
@@ -1028,7 +1000,7 @@ export function renderSidebar(props: ShellProps) {
                   ${item.id === "dashboard" && (props.dashboardNeedsCount ?? 0) > 0
                     ? html`<span class="settings-count nav-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
                     : nothing}
-                </a>${item.id === "contributions" ? kanbanNavItem(props) : nothing}` : nothing;
+                </a>` : nothing;
             })}
             ${props.extensionPages.map((page) => html`<a
               href=${navigationPath({ kind: "extension-page", id: page.id })}

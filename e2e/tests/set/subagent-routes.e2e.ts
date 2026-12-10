@@ -176,7 +176,7 @@ test("a routed spawn uses its model and thinking; invalid routes create no child
   } });
   const session = await hui.createSession({ title: "Route parent" });
   const transcript = screen.getByTestId("transcript");
-  const sessions = screen.getByLabel(/, tool durable, stage investigation/u);
+  const sessions = screen.getByLabel(/, tool durable/u);
   const expand = screen.getByRole("button", "Expand subagents of Route parent");
   const send = async (input: Record<string, unknown>) => {
     await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
@@ -217,7 +217,7 @@ test("a route without a model runs its child on the caller's model and thinking"
     routes: [{ name: "inherit", description: "Runs on the caller's model." }],
   } });
   const session = await hui.createSession({ title: "Inherit parent" });
-  const sessions = screen.getByLabel(/, tool durable, stage investigation/u);
+  const sessions = screen.getByLabel(/, tool durable/u);
   await hui.open(`/sessions/${session.id}`);
   await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: High$/u, { visible: true })).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();

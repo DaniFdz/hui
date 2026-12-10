@@ -1348,7 +1348,7 @@ test("a live turn's clock exists only while its chat is on screen, and returns o
   }) as typeof setInterval;
   let redraws = 0;
   app.requestUpdate = () => { redraws += 1; };
-  // The route the shell is drawing: Bots, Kanban, Sessions and Settings own no chat, so they own no clock.
+  // The route the shell is drawing: Bots, Sessions and Settings own no chat, so they own no clock.
   const nav = app as unknown as { view: string };
   try {
     app.firstUpdated();

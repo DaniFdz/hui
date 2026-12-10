@@ -5,13 +5,13 @@
  * a failure stays here and Cancel changes nothing.
  */
 import { LitElement, html, nothing } from "lit";
-import { fallbackBranchName } from "../lib/backlog-start.ts";
+import { fallbackBranchName } from "../lib/branch-names.ts";
 import { icons } from "../lib/icons.ts";
 import { ensureModal } from "../lib/modal-dialog.ts";
 import "./ui-sdk/dialog.ts";
 import { forkSession, loadGitCheckout, type GitCheckoutInfo, type SessionView } from "../api/sessions.ts";
-// The radio cards and hints are the backlog Start dialog's.
-import "../styles/kanban.css";
+// The radio cards and hints are the shared checkout/worktree form's.
+import "../styles/checkout-start.css";
 
 export type ForkTarget = { session: SessionView; entryId: string };
 type Mode = "checkout" | "worktree";
@@ -94,40 +94,40 @@ export class HuiForkDialog extends LitElement {
 
   #renderChoice(session: SessionView, checkout: GitCheckoutInfo) {
     const branch = checkout.headBranch || "HEAD";
-    return html`<fieldset class="backlog-start__checkout">
+    return html`<fieldset class="checkout-start__checkout">
       <legend>The fork works in</legend>
-      <label class="backlog-start__radio">
+      <label class="checkout-start__radio">
         <input type="radio" name="fork-checkout" value="worktree" .checked=${this.#mode === "worktree"} ?disabled=${this.#forking}
           @change=${() => { this.#mode = "worktree"; this.requestUpdate(); }} />
-        <span class="backlog-start__radio-icon" aria-hidden="true">${icons.gitBranch}</span>
+        <span class="checkout-start__radio-icon" aria-hidden="true">${icons.gitBranch}</span>
         <span><strong>New worktree</strong><small>Separate checkout from ${branch}</small></span>
       </label>
-      <label class="backlog-start__radio">
+      <label class="checkout-start__radio">
         <input type="radio" name="fork-checkout" value="checkout" .checked=${this.#mode === "checkout"} ?disabled=${this.#forking}
           @change=${() => { this.#mode = "checkout"; this.requestUpdate(); }} />
-        <span class="backlog-start__radio-icon" aria-hidden="true">${icons.folder}</span>
+        <span class="checkout-start__radio-icon" aria-hidden="true">${icons.folder}</span>
         <span><strong>Same checkout</strong><small>${branch} · shared with “${session.title}”</small></span>
       </label>
     </fieldset>
-    ${this.#mode === "worktree" ? this.#renderWorktree(session) : html`<p class="backlog-start__hint">Both sessions edit the same files.</p>`}`;
+    ${this.#mode === "worktree" ? this.#renderWorktree(session) : html`<p class="checkout-start__hint">Both sessions edit the same files.</p>`}`;
   }
 
   #renderWorktree(session: SessionView) {
     const suggested = forkBranchName(session.title);
     const name = this.#name.trim() || suggested;
-    return html`<label class="field backlog-start__field">
+    return html`<label class="field checkout-start__field">
       <span>Branch suffix</span>
       <input class="input" name="branchName" autocomplete="off" spellcheck="false" placeholder=${suggested}
         .value=${this.#name} ?disabled=${this.#forking}
         @input=${(event: InputEvent) => { this.#name = (event.currentTarget as HTMLInputElement).value; this.requestUpdate(); }} />
-      <small class="backlog-start__hint">Creates branch <code>${this.branchPrefix}${name}</code> from the current commit.
+      <small class="checkout-start__hint">Creates branch <code>${this.branchPrefix}${name}</code> from the current commit.
         Uncommitted changes stay in the original checkout.</small>
     </label>`;
   }
 
   #renderBody(session: SessionView) {
-    if (this.#inspecting) return html`<p class="backlog-start__note" role="status">${orbit} Inspecting the checkout…</p>`;
-    if (!this.#checkout?.available) return html`<p class="backlog-start__note">Not a Git repository; the fork works in the same folder.</p>`;
+    if (this.#inspecting) return html`<p class="checkout-start__note" role="status">${orbit} Inspecting the checkout…</p>`;
+    if (!this.#checkout?.available) return html`<p class="checkout-start__note">Not a Git repository; the fork works in the same folder.</p>`;
     return this.#renderChoice(session, this.#checkout);
   }
 
@@ -137,14 +137,14 @@ export class HuiForkDialog extends LitElement {
     const worktree = this.#canWorktree && this.#mode === "worktree";
     // Escape is refused while the fork runs, as the Cancel button is disabled: the dialog's own `cancel` guard below the
     // SDK's overlay floor, said the way the SDK box reads it.
-    return html`<hui-dialog class="hui-modal-dialog group-action-dialog backlog-start-dialog fork-dialog" aria-labelledby="fork-dialog-title"
+    return html`<hui-dialog class="hui-modal-dialog group-action-dialog checkout-start-dialog fork-dialog" aria-labelledby="fork-dialog-title"
       dismissible=${this.#forking ? "false" : nothing}
       @cancel=${(event: Event) => { event.preventDefault(); this.#close(); }}>
-      <form class="exec-approval-card backlog-start" @submit=${this.#submit}>
+      <form class="exec-approval-card checkout-start" @submit=${this.#submit}>
         <div class="exec-approval-title" id="fork-dialog-title">Fork from here</div>
         <div class="exec-approval-sub">A new session with the history up to this reply. “${session.title}” stays as it is.</div>
         ${this.#renderBody(session)}
-        ${this.#forking ? html`<p class="backlog-start__note" role="status">${orbit} ${worktree ? "Creating the worktree and forking…" : "Forking…"}</p>` : nothing}
+        ${this.#forking ? html`<p class="checkout-start__note" role="status">${orbit} ${worktree ? "Creating the worktree and forking…" : "Forking…"}</p>` : nothing}
         ${this.#error ? html`<p class="group-action-dialog__error" role="alert">${this.#error}</p>` : nothing}
         <div class="exec-approval-actions">
           <button type="submit" class="btn primary" ?disabled=${this.#forking || this.#inspecting}>${this.#forking ? "Forking…" : "Fork"}</button>

@@ -165,7 +165,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-017",
     title: "Keep bot chats out of the session lists",
-    behaviour: "A bot's chat and the subagents it spawns never appear in the Sessions list, its search, Kanban, the Sessions page, the command palette or session pickers. Automations labels a bot's routine \"Bot · <name>\" with its schedule worded as the bot's panel words it.",
+    behaviour: "A bot's chat and the subagents it spawns never appear in the Sessions list, its search, the Sessions page, the command palette or session pickers. Automations labels a bot's routine \"Bot · <name>\" with its schedule worded as the bot's panel words it.",
     spec: ["SPEC.md#bots"],
     surfaces: [],
     journeys: ["bots"],
@@ -781,6 +781,16 @@ const cases: UseCase[] = [
     journeys: ["bots"],
     web: "required",
     phone: "required",
+  },
+  {
+    id: "BOT-082",
+    title: "Find the bot HUI ships and let it make another bot",
+    behaviour: "A gateway that has never run already has HUI's bot maker: the roster shows Steve, Bot maker, with his face, and his chat opens like any bot's. Asked there to make a bot, he calls bot_admin, his transcript shows what it answered, and the bot he made (Ada, @ada) is at GET /__hui/bots and in the roster with the title and soul he gave it. bot_admin is always on in his own catalog, and the bot he made has it in neither alwaysOn, tools nor disabledTools.",
+    spec: ["SPEC.md#hui-ships-one-bot-steve-the-bot-maker", "docs/api.md#huis-own-bots", "docs/api.md#the-bot-makers-bot_admin-tool", "docs/api.md#get-__huibots", "docs/api.md#post-__huibots", "docs/api.md#get-__huibotsidcatalog"],
+    surfaces: ["tool:bot_admin", "route:GET /__hui/bots", "route:POST /__hui/bots", "route:GET /__hui/bots/:id/catalog"],
+    journeys: ["bots"],
+    web: "required",
+    phone: { excluded: "bot_admin is the gateway's own tool; what it changes is read on the bot screens (BOT-008, BOT-032), so the phone has no separate surface for it.", decision: "SPEC.md#hui-ships-one-bot-steve-the-bot-maker" },
   },
 ];
 

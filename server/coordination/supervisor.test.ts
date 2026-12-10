@@ -26,6 +26,11 @@ const record = (id: string, extra: Partial<SessionRecord> = {}): SessionRecord =
   autonomous: true, ...extra,
 });
 
+/** A goal its session finished: the one fact that settles a session now that the board's stage is gone. */
+const finishedGoal: SessionRecord["goal"] = {
+  objective: "Fix the login bug", status: "complete", createdAt: TIME, updatedAt: TIME, continuations: 1,
+};
+
 let counter = 0;
 
 type HarnessOptions = {
@@ -337,20 +342,21 @@ test("rules only never asks a model, and a gateway with no utility model asks no
   assert.equal(groupAuto.asked.length, 1);
 });
 
-test("a session a bot started, a child, an archived one and one that is done are never touched", async () => {
+test("a session a bot started, a child, an archived one and one whose goal is finished are never touched", async () => {
   const h = harness({
     records: [
       record("bot-chat", { bot: "chief-of-staff-hui" }),
       record("child", { parentId: "s1" }),
       record("archived", { archived: true }),
-      record("done", { stage: "done" }),
+      record("done", { goal: finishedGoal }),
+      record("paused-goal", { goal: { ...finishedGoal, status: "paused" } }),
       record("operator", { autonomous: false }),
       record("worker", { worker: "mac-mini" }),
     ],
   });
   const outcome = await h.supervisor.scan();
-  // Only the session whose own stage says it is done is looked at, and its own stop settles it.
-  assert.deepEqual(outcome.steps.map((step) => [step.sessionId, step.action === "skipped" ? step.skip : step.action]), [["done", "done"]]);
+  // Only the sessions whose own goal is settled are looked at, and its own stop settles each.
+  assert.deepEqual(outcome.steps.map((step) => [step.sessionId, step.action === "skipped" ? step.skip : step.action]), [["done", "goal-settled"], ["paused-goal", "goal-settled"]]);
   assert.equal(h.prompted.length, 0);
   assert.equal(h.asked.length, 0);
   assert.deepEqual(h.booted, []);
@@ -360,7 +366,7 @@ test("a gateway starting opens every Autonomous session it may drive, once each"
   const h = harness({
     records: [
       record("cold"), record("live"), record("paused"), record("worker", { worker: "mac-mini" }),
-      record("done", { stage: "done" }), record("child", { parentId: "cold" }),
+      record("done", { goal: finishedGoal }), record("child", { parentId: "cold" }),
     ],
     isLive: (id) => id === "live",
   });
@@ -420,7 +426,7 @@ test("a run end judges that one session, and at most four sessions are judged at
 test("the digest is compact: the goal, the card's steps, the group, the git facts and a bounded reply", async () => {
   const long = "x".repeat(4_000);
   const digest = supervisorDigestText({
-    title: "Fix the login bug", group: "hui", status: "idle", stage: "implementation",
+    title: "Fix the login bug", group: "hui", status: "idle",
     goal: "Make the login form accept a recovery code",
     progress: { summary: "The form accepts a recovery code.", steps: ["completed: the form", "in_progress: the check"] },
     groupRows: ["Other work — executing"],
@@ -429,7 +435,7 @@ test("the digest is compact: the goal, the card's steps, the group, the git fact
     pullRequest: "#12",
     reason: "the last run failed",
   });
-  assert.match(digest, /^Session: Fix the login bug \(hui\)\nStatus: idle; stage: implementation$/mu);
+  assert.match(digest, /^Session: Fix the login bug \(hui\)\nStatus: idle$/mu);
   assert.match(digest, /Goal: Make the login form accept a recovery code/u);
   assert.match(digest, /Progress: The form accepts a recovery code\./u);
   assert.match(digest, /Plan:\n- completed: the form\n- in_progress: the check/u);

@@ -47,7 +47,10 @@ export function watcherTargetLabel(target: string): string {
 function stateText(watcher: Watcher): string {
   const at = watcher.state === "running" ? watcher.startedAt : watcher.endedAt;
   const time = at ? relativeTime(at) : "";
-  return time ? `${watcherStateLabel(watcher)} · ${time}` : watcherStateLabel(watcher);
+  // A running watcher HUI cannot check says so on its row, so an unproven process
+  // never passes for a confirmed one.
+  const label = watcher.state === "running" && watcher.liveness === "unconfirmed" ? "Running · unconfirmed" : watcherStateLabel(watcher);
+  return time ? `${label} · ${time}` : label;
 }
 
 function renderDetails(props: WatcherActivityProps, watcher: Watcher) {

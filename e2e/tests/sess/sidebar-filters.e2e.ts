@@ -58,15 +58,14 @@ test("Search sessions filters by title, directory and group, opens collapsed gro
   await expect(search).toBeFocused();
 });
 
-test("Sort by orders rows by Created, Last updated, Name or Stage with pinned first, survives a reload and leaves the registry alone", { tags: ["SESS-020"] }, async ({ screen, hui }) => {
+test("Sort by orders rows by Created, Last updated or Name with pinned first, survives a reload and leaves the registry alone", { tags: ["SESS-020"] }, async ({ screen, hui }) => {
   const title = /^(Alpha|Bravo|Charlie|Delta|Echo) sort/u;
   const order = async () => (await screen.getByLabel(new RegExp(`${title.source}, status`, "u")).allTextContents()).map((text) => title.exec(text)?.[0]);
   const registry = async () => (await hui.api<{ groups: { label: string; sessions: { id: string }[] }[] }>("GET", "/__hui/sessions"))
     .groups.map(({ label, sessions }) => [label, sessions.map(({ id }) => id)]);
   const bravo = await hui.createSession({ title: "Bravo sort" });
-  await hui.api("PATCH", `/__hui/sessions/${bravo.id}`, { stage: "testing" });
   const charlie = await hui.createSession({ title: "Charlie sort" });
-  await hui.api("PATCH", `/__hui/sessions/${charlie.id}`, { stage: "done", pinned: true });
+  await hui.api("PATCH", `/__hui/sessions/${charlie.id}`, { pinned: true });
   await hui.createSession({ title: "Alpha sort" });
   await hui.createSession({ title: "Delta sort" });
   await hui.createSession({ title: "Echo sort" });
@@ -74,12 +73,10 @@ test("Sort by orders rows by Created, Last updated, Name or Stage with pinned fi
 
   await hui.open("/");
   await hui.sessionList();
-  await expect(screen.getByRole("link", { name: /^Bravo sort, status idle, tool durable, stage testing/u })).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Bravo sort, status idle, tool durable/u })).toBeVisible();
   const before = await registry();
   await expect.poll(order).toEqual(["Charlie sort", "Bravo sort", "Echo sort", "Delta sort", "Alpha sort"]);
   await choose(screen, "Created");
-  await expect.poll(order).toEqual(["Charlie sort", "Echo sort", "Delta sort", "Alpha sort", "Bravo sort"]);
-  await choose(screen, "Stage");
   await expect.poll(order).toEqual(["Charlie sort", "Echo sort", "Delta sort", "Alpha sort", "Bravo sort"]);
   await choose(screen, "Last updated");
   await expect.poll(order).toEqual(["Charlie sort", "Bravo sort", "Echo sort", "Delta sort", "Alpha sort"]);
@@ -89,7 +86,7 @@ test("Sort by orders rows by Created, Last updated, Name or Stage with pinned fi
   await hui.reload();
   // A reload closes a phone's drawer, so the list has to be opened again before its rows are read.
   await hui.sessionList();
-  await expect(screen.getByRole("link", { name: /^Bravo sort, status idle, tool durable, stage testing/u })).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Bravo sort, status idle, tool durable/u })).toBeVisible();
   await expect.poll(order).toEqual(["Charlie sort", "Alpha sort", "Bravo sort", "Delta sort", "Echo sort"]);
   expect(await registry()).toEqual(before);
 });
@@ -154,7 +151,7 @@ test("Status shows only sessions in that live status, announces when none match 
   await expect(empty).toBeVisible();
   await hui.prompt(busy, "E2E_REPLAY");
   await hui.provider.held();
-  await expect(screen.getByRole("link", { name: "Busy one, status running, tool durable, stage investigation" })).toBeVisible();
+  await expect(screen.getByRole("link", { name: "Busy one, status running, tool durable" })).toBeVisible();
 
   await choose(screen, "Running");
   await expect(row("Busy one")).toBeVisible();
@@ -177,5 +174,5 @@ test("Status shows only sessions in that live status, announces when none match 
   await choose(screen, "When filtering");
   await expect(empty).toBeVisible();
   await hui.provider.release();
-  await expect(screen.getByRole("link", { name: /^Busy one, status idle, tool durable, stage investigation/u })).toBeVisible();
+  await expect(screen.getByRole("link", { name: /^Busy one, status idle, tool durable/u })).toBeVisible();
 });

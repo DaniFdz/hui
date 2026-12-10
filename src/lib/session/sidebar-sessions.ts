@@ -4,14 +4,13 @@
  * registry's groups and order are changed only through its API. Run status's own Sessions section also merges in
  * what a bot's chat started through `create_session`, by the same projection discipline.
  */
-import { DEFAULT_SESSION_STAGE, isSessionStage, stageRank } from "../kanban.ts";
 import type { SessionGroup, SessionStatus, SessionView } from "../../api/sessions.ts";
 import { sessionGroupLabel } from "./sessions.ts";
 import { sessionTreeIds } from "./tree.ts";
 
 export type SidebarSessionOptions = {
   groupBy: "custom" | "project" | "none";
-  sortBy: "updated" | "created" | "title" | "stage";
+  sortBy: "updated" | "created" | "title";
   status: "all" | SessionStatus;
   hideEmpty: "filtering" | "always" | "never";
 };
@@ -27,7 +26,7 @@ export function normalizeSidebarSessionOptions(value: unknown): SidebarSessionOp
   const raw = value && typeof value === "object" ? value as Record<string, unknown> : {};
   return {
     groupBy: raw["groupBy"] === "project" || raw["groupBy"] === "none" ? raw["groupBy"] : "custom",
-    sortBy: raw["sortBy"] === "created" || raw["sortBy"] === "title" || raw["sortBy"] === "stage" ? raw["sortBy"] : "updated",
+    sortBy: raw["sortBy"] === "created" || raw["sortBy"] === "title" ? raw["sortBy"] : "updated",
     status: (["idle", "running", "waiting", "starting", "error", "reconnecting", "disconnected"] as const).find((status) => status === raw["status"]) ?? "all",
     hideEmpty: raw["hideEmpty"] === "always" || raw["hideEmpty"] === "never" ? raw["hideEmpty"] : "filtering",
   };
@@ -178,14 +177,6 @@ export function filterSessionGroups(groups: readonly SessionGroup[], search: str
 
 function compareSessions(a: SessionView, b: SessionView, sortBy: SidebarSessionOptions["sortBy"]): number {
   if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-  // Stage follows the board, Investigation to Done (Backlog never holds a
-  // session; an unknown or legacy stage counts as Investigation); recency
-  // breaks ties.
-  if (sortBy === "stage") {
-    const stage = (session: SessionView) => isSessionStage(session.stage) ? session.stage : DEFAULT_SESSION_STAGE;
-    const rank = stageRank(stage(a)) - stageRank(stage(b));
-    if (rank) return rank;
-  }
   const order = sortBy === "title"
     ? a.title.localeCompare(b.title)
     : (sortBy === "created" ? b.createdAt.localeCompare(a.createdAt) : b.updatedAt.localeCompare(a.updatedAt));

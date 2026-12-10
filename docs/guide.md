@@ -839,6 +839,17 @@ compacted or cleared; while the compactor is summarizing, `hui bot chat` says
 "Summarizing memory…", and the turn itself never waits for it. `hui bot memory` shows MEMORY.md, `hui bot user` USER.md,
 and `hui bot history` the chat's own history (`--zoom`, `--html`).
 
+**Steve, the bot maker.** A gateway that has never run starts with one bot of
+HUI's own: **Steve** (`@steve`), *Bot maker*, in the roster like every other
+bot. Tag him with `@steve` and ask for a bot: he asks what it should do, makes
+it and writes its SOUL.md, and changes an existing bot's name, profile, soul,
+tools or skills later. His chat is the only one offered `bot_admin`, and it
+changes a bot on your own message alone: a routine's, a trigger's or another
+bot's turn never can. He keeps his own look and SOUL.md as any bot does; his
+tools and skills are yours to set in Settings → Bots. HUI seeds him once, on a
+machine that has never run: archive or delete him and he stays gone, and the
+**+** still makes bots without him.
+
 ### The Bots tab
 
 An **Agents | Bots** switch tops the sidebar. **Agents** is the usual sidebar;
@@ -893,10 +904,10 @@ the same on every screen.
 ### Creating and editing
 
 Setting a bot up works like [Grok Bot](https://docs.x.ai/grok-bot/bots): there
-is no form. The **+** above the roster (or **New bot** in an empty roster)
-creates a bot at once and opens its chat (with a remote worker, + asks where:
-[Bots on a worker](#bots-on-a-worker)). It is called *New Bot* until you tell
-it its name: its first message greets you and asks what to call it, and it
+is no form. The **+** above the roster (or **New bot**, which an empty roster
+shows) creates a bot at once and opens its chat (with a remote worker, + asks
+where: [Bots on a worker](#bots-on-a-worker)). It is called *New Bot* until you
+tell it its name: its first message greets you and asks what to call it, and it
 renames itself when you answer ([below](#soul-and-the-first-conversation)).
 Everything else starts on the defaults: the model and thinking level a new
 session gets, Settings' utility model, Settings' call voice, *Auto* for
@@ -1400,7 +1411,7 @@ URL it always had.
   at a bound that says so (or what `gh` couldn't read).
 - **Its own place.** The listener keeps track of what it already read. While
   the trigger is off or its bot archived, HUI answers 409 and keeps nothing, so the listener sends those events again later; `"catchUp": true`
-  delivers a backlog as one message.
+  delivers everything it missed as one message.
 - **On your tailnet.** The URL answers only this machine and your tailnet;
   exposing it to the internet with Tailscale Funnel is up to you, and then its
   token is all that guards it. A bot on a worker reports to that machine's own
@@ -1559,9 +1570,9 @@ Call, and closes when the call ends.
 
 ### Importing and exporting
 
-**+ → Import bot…** makes a bot from another platform's template (also from the
-empty roster). Pick a file or a folder, paste a Grok Bot marketplace link, or
-paste text. HUI reads:
+**+ → Import bot…** makes a bot from another platform's template (an empty
+roster offers it beside **New bot**). Pick a file or a folder, paste a Grok Bot
+marketplace link, or paste text. HUI reads:
 
 - **Grok Bot** marketplace links (`https://x.ai/bot/marketplace/bots/…`): its name,
   instructions, memories, skills, routines and integrations. HUI fetches the page
@@ -2193,6 +2204,21 @@ session in its own directory, and signing in again in Settings → Integrations 
 Datadog fixes it. There is no `--fix` for it, since the sign-in runs in a
 browser. Until each org is signed in again, the check fails and `hui doctor`
 exits with status 1.
+
+### Kanban
+
+HUI no longer has a Kanban board, so nothing reads the backlog file it kept or the
+development stage it stored on a session. `hui doctor` lists a
+`~/.config/hui/backlog.json` left behind, with how many local tasks it holds, and
+every session record that still carries a stage field (`stage`, `stageSource` or
+`stagePullRequests`), naming the first two sessions. `--fix` deletes the file and
+rewrites `sessions.json` without those fields, keeping every other field as it
+was; it keeps no copy, because there is no backlog to restore the tasks into, and
+the board's grouping of Jira work items goes with the file. Jira itself is
+untouched: the connection, the work items a session created or linked, and their
+cards all stay. A `backlog.json` that can't be read may still hold tasks and notes
+of your own, so the check reports it and leaves it for you to inspect and remove;
+until then it exits 1.
 
 ### Appearance in `settings.json`
 

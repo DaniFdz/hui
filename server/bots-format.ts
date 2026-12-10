@@ -143,6 +143,12 @@ export type BotRecord = {
    */
   disabledTools?: string[];
   disabledSkills?: BotSkillRef[];
+  /**
+   * HUI's own mark on a bot HUI ships (`bots/defaults.ts`): that bot's key. Never in a view and never set by a request;
+   * `bot-defaults.json` beside `bots.json` remembers that it was seeded once, so archiving or deleting it never brings
+   * it back.
+   */
+  shipped?: string;
   /** HUI session record of its chat. */
   sessionId: string;
   createdAt: string;

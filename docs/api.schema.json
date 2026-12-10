@@ -950,247 +950,6 @@
         }
       ]
     },
-    "BacklogBranchNameRequest": {
-      "type": "object",
-      "required": [
-        "cwd"
-      ],
-      "properties": {
-        "cwd": {
-          "type": "string"
-        }
-      }
-    },
-    "BacklogError": {
-      "type": "object",
-      "required": [
-        "error"
-      ],
-      "properties": {
-        "error": {
-          "type": "string"
-        }
-      }
-    },
-    "BacklogGroupRequest": {
-      "type": "object",
-      "required": [
-        "group"
-      ],
-      "properties": {
-        "group": {
-          "type": "string"
-        }
-      }
-    },
-    "BacklogItem": {
-      "type": "object",
-      "required": [
-        "id",
-        "kind",
-        "title",
-        "group"
-      ],
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "kind": {
-          "$ref": "#/$defs/BacklogItemKind"
-        },
-        "title": {
-          "type": "string"
-        },
-        "group": {
-          "type": "string"
-        },
-        "cwd": {
-          "type": "string"
-        },
-        "problem": {
-          "type": "string"
-        },
-        "fix": {
-          "type": "string"
-        },
-        "createdAt": {
-          "type": "string"
-        },
-        "jira": {
-          "$ref": "#/$defs/SessionJiraIssue"
-        }
-      }
-    },
-    "BacklogItemKind": {
-      "anyOf": [
-        {
-          "type": "string",
-          "const": "jira"
-        },
-        {
-          "type": "string",
-          "const": "local"
-        }
-      ]
-    },
-    "BacklogJiraCreateRequest": {
-      "type": "object",
-      "required": [
-        "project",
-        "parent",
-        "summary",
-        "description"
-      ],
-      "properties": {
-        "project": {
-          "type": "string"
-        },
-        "parent": {
-          "type": "string"
-        },
-        "summary": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "assignToMe": {
-          "type": "boolean"
-        }
-      }
-    },
-    "BacklogJiraDraftRequest": {
-      "type": "object",
-      "properties": {
-        "project": {
-          "type": "string"
-        }
-      }
-    },
-    "BacklogJiraResponse": {
-      "type": "object",
-      "required": [
-        "issue",
-        "backlog"
-      ],
-      "properties": {
-        "issue": {
-          "$ref": "#/$defs/JiraIssueRef"
-        },
-        "backlog": {
-          "$ref": "#/$defs/BacklogView"
-        },
-        "warning": {
-          "type": "string"
-        }
-      }
-    },
-    "BacklogJiraState": {
-      "anyOf": [
-        {
-          "type": "object",
-          "required": [
-            "status"
-          ],
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "ok"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
-            "status"
-          ],
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "unconfigured"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
-            "status",
-            "message"
-          ],
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "unavailable"
-            },
-            "message": {
-              "type": "string"
-            }
-          }
-        }
-      ]
-    },
-    "BacklogStartInput": {
-      "type": "object",
-      "required": [
-        "cwd",
-        "worktree",
-        "stage",
-        "group"
-      ],
-      "properties": {
-        "cwd": {
-          "type": "string"
-        },
-        "worktree": {
-          "type": "boolean"
-        },
-        "branchName": {
-          "type": "string"
-        },
-        "baseRef": {
-          "type": "string"
-        },
-        "stage": {
-          "$ref": "#/$defs/SessionStage"
-        },
-        "group": {
-          "type": "string"
-        }
-      }
-    },
-    "BacklogStartResponse": {
-      "type": "object",
-      "required": [
-        "session",
-        "backlog"
-      ],
-      "properties": {
-        "session": {
-          "$ref": "#/$defs/SessionView"
-        },
-        "backlog": {
-          "$ref": "#/$defs/BacklogView"
-        }
-      }
-    },
-    "BacklogView": {
-      "type": "object",
-      "required": [
-        "items",
-        "jira"
-      ],
-      "properties": {
-        "items": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/BacklogItem"
-          }
-        },
-        "jira": {
-          "$ref": "#/$defs/BacklogJiraState"
-        }
-      }
-    },
     "BotAccessRequest": {
       "type": "object",
       "required": [
@@ -6435,9 +6194,6 @@
           "type": "string"
         },
         "questionId": {
-          "type": "string"
-        },
-        "stage": {
           "type": "string"
         },
         "prLabel": {
@@ -12241,53 +11997,6 @@
         }
       }
     },
-    "SessionStage": {
-      "anyOf": [
-        {
-          "type": "string",
-          "const": "investigation"
-        },
-        {
-          "type": "string",
-          "const": "implementation"
-        },
-        {
-          "type": "string",
-          "const": "testing"
-        },
-        {
-          "type": "string",
-          "const": "done"
-        }
-      ]
-    },
-    "SessionStageOrigin": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/SessionStageSource"
-        },
-        {
-          "type": "string",
-          "const": "default"
-        }
-      ]
-    },
-    "SessionStageSource": {
-      "anyOf": [
-        {
-          "type": "string",
-          "const": "operator"
-        },
-        {
-          "type": "string",
-          "const": "agent"
-        },
-        {
-          "type": "string",
-          "const": "pullRequest"
-        }
-      ]
-    },
     "SessionStatus": {
       "anyOf": [
         {
@@ -12796,8 +12505,6 @@
         "displayCwd",
         "tool",
         "status",
-        "stage",
-        "stageOrigin",
         "createdAt",
         "updatedAt"
       ],
@@ -13009,12 +12716,6 @@
               "type": "string"
             }
           }
-        },
-        "stage": {
-          "$ref": "#/$defs/SessionStage"
-        },
-        "stageOrigin": {
-          "$ref": "#/$defs/SessionStageOrigin"
         },
         "autonomousMode": {
           "$ref": "#/$defs/AutonomousMode"
@@ -13538,30 +13239,6 @@
         }
       }
     },
-    "SuggestedBranchName": {
-      "type": "object",
-      "required": [
-        "name",
-        "source"
-      ],
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "source": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "model"
-            },
-            {
-              "type": "string",
-              "const": "fallback"
-            }
-          ]
-        }
-      }
-    },
     "SupervisorAction": {
       "anyOf": [
         {
@@ -13643,24 +13320,6 @@
         },
         "createdAt": {
           "type": "string"
-        }
-      }
-    },
-    "TaskSuggestionBacklogResponse": {
-      "type": "object",
-      "required": [
-        "taskId",
-        "suggestions"
-      ],
-      "properties": {
-        "taskId": {
-          "type": "string"
-        },
-        "suggestions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TaskSuggestion"
-          }
         }
       }
     },
@@ -16206,6 +15865,10 @@
         "lastLine": {
           "type": "string"
         },
+        "liveness": {
+          "type": "string",
+          "const": "unconfirmed"
+        },
         "keepRunning": {
           "type": "boolean",
           "const": true
@@ -17128,9 +16791,6 @@
       "SessionQueueRequest",
       "SessionResponse",
       "SessionSearchResult",
-      "SessionStage",
-      "SessionStageOrigin",
-      "SessionStageSource",
       "SessionStatus",
       "SessionStatusStreamFrame",
       "SessionStatusUpdate",
@@ -17347,24 +17007,8 @@
       "BotTriggersList",
       "TriggerMatch"
     ],
-    "backlog": [
-      "BacklogBranchNameRequest",
-      "BacklogError",
-      "BacklogGroupRequest",
-      "BacklogItem",
-      "BacklogItemKind",
-      "BacklogJiraCreateRequest",
-      "BacklogJiraDraftRequest",
-      "BacklogJiraResponse",
-      "BacklogJiraState",
-      "BacklogStartInput",
-      "BacklogStartResponse",
-      "BacklogView",
-      "SuggestedBranchName"
-    ],
     "task-suggestions": [
       "TaskSuggestion",
-      "TaskSuggestionBacklogResponse",
       "TaskSuggestionError",
       "TaskSuggestionStartMode",
       "TaskSuggestionStartRequest",
@@ -17658,80 +17302,6 @@
       "path": "/__hui/automation/tasks/:id/run",
       "response": {
         "$ref": "#/$defs/AutomationRunResponse"
-      }
-    },
-    {
-      "method": "GET",
-      "path": "/__hui/backlog",
-      "response": {
-        "$ref": "#/$defs/BacklogView"
-      }
-    },
-    {
-      "method": "DELETE",
-      "path": "/__hui/backlog/items/:id",
-      "response": {
-        "$ref": "#/$defs/BacklogView"
-      }
-    },
-    {
-      "method": "PATCH",
-      "path": "/__hui/backlog/items/:id",
-      "request": {
-        "$ref": "#/$defs/BacklogGroupRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/BacklogView"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/backlog/items/:id/branch-name",
-      "request": {
-        "$ref": "#/$defs/BacklogBranchNameRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/SuggestedBranchName"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/backlog/items/:id/jira",
-      "request": {
-        "$ref": "#/$defs/BacklogJiraCreateRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/BacklogJiraResponse"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/backlog/items/:id/jira/draft",
-      "request": {
-        "$ref": "#/$defs/BacklogJiraDraftRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/JiraDraftResponse"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/backlog/items/:id/jira/link",
-      "request": {
-        "$ref": "#/$defs/JiraLinkRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/BacklogJiraResponse"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/backlog/items/:id/start",
-      "request": {
-        "$ref": "#/$defs/BacklogStartInput"
-      },
-      "response": {
-        "$ref": "#/$defs/BacklogStartResponse"
       }
     },
     {
@@ -19112,13 +18682,6 @@
       "path": "/__hui/sessions/:id/suggestions/:sid",
       "response": {
         "$ref": "#/$defs/TaskSuggestionsResponse"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/sessions/:id/suggestions/:sid/backlog",
-      "response": {
-        "$ref": "#/$defs/TaskSuggestionBacklogResponse"
       }
     },
     {

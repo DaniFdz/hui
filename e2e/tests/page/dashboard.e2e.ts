@@ -71,7 +71,7 @@ test("Dashboard queues a parked session and a running one in three lanes, and ch
   await expect(screen.getByTestId("dashboard-tab-count")).toHaveCount(0);
   await expect(screen.getByTestId("nav-dashboard-count")).toHaveCount(0);
 
-  // A session at work moves to In flight, with its stage and what it is doing.
+  // A session at work moves to In flight, with what it is doing.
   await hui.open(`/sessions/${session.id}`);
   await screen.getByLabel("Message").fill("E2E_REPLAY");
   await screen.getByRole("button", "Send message").tap();
@@ -79,7 +79,6 @@ test("Dashboard queues a parked session and a running one in three lanes, and ch
   await hui.open("/dashboard");
   await expect(lane(screen, "flight").getByText("Dashboard running")).toBeVisible();
   await expect(lane(screen, "flight")).toContainText("Running");
-  await expect(lane(screen, "flight")).toContainText("Investigation");
   // Every row says when it changed, the ones in flight included.
   await expect(row(screen, "Dashboard running")).toContainText(/just now|[0-9]+m ago/u);
   await expect(lane(screen, "ready").getByText("Dashboard running")).toHaveCount(0);
@@ -188,7 +187,7 @@ test("a decision is answered on the board, from the options its card draws", { t
   // A questionnaire lists its first question's options here too, and the operator can also answer in their own words.
   const questionnaire = card(screen, "Which scope should the queue answer?");
   await expect(questionnaire.getByRole("radio", /Every lane/u)).toBeVisible();
-  await questionnaire.getByRole("textbox", /Or answer in your own words/u).fill("Every lane, and the backlog too.");
+  await questionnaire.getByRole("textbox", /Or answer in your own words/u).fill("Every lane, and the parked ones too.");
   await questionnaire.getByRole("button", "Send Answer").tap();
   await expect(screen.getByTestId("dashboard-ask")).toHaveCount(0);
   await expect(needs).toHaveCount(0, { timeout: 30_000 });
@@ -199,7 +198,7 @@ test("a decision is answered on the board, from the options its card draws", { t
   await expect.poll(async () => (await listed(hui, confirmation.id))?.status).toBe("idle");
   await expect.poll(async () => (await listed(hui, typed.id))?.status).toBe("idle");
   const typedTranscript = JSON.stringify(await transcriptOf(hui, typed.id));
-  expect(typedTranscript).toContain("Every lane, and the backlog too.");
+  expect(typedTranscript).toContain("Every lane, and the parked ones too.");
 });
 
 test("a questionnaire card draws every question it asks and answers them together, naming the blank one", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -363,8 +362,7 @@ test("a crashed runtime waits in Needs you with no Resume, and its row opens the
 
 test("the filters narrow every lane together, the counts follow them, and a reload clears them", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
   const running = await hui.createSession({ title: "Alpha queue", group: "Atlas" });
-  const parked = await hui.createSession({ title: "Beta queue" });
-  await hui.api("PATCH", `/__hui/sessions/${parked.id}`, { stage: "testing" });
+  await hui.createSession({ title: "Beta queue" });
   await hui.prompt(running, "E2E_REPLAY");
   await hui.provider.held();
 
@@ -383,13 +381,13 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   await expect(row(screen, "Beta queue")).toHaveCount(0);
   await expect(filters.getByRole("button", "Clear", { exact: true })).toBeVisible();
 
-  // The pickers combine with the search: Alpha is in Investigation, so Testing has nothing left to show under it.
-  const stages = screen.getByRole("listbox", "Stage");
+  // The pickers combine with the search: under it Alpha is the only session left and it runs, so Idle has nothing
+  // left to show.
   const groups = screen.getByRole("listbox", "Group");
   const statuses = screen.getByRole("listbox", "Status");
   const workers = screen.getByRole("listbox", "Worker");
-  await hui.picker(filters, "Stage: Every stage").tap();
-  await stages.getByText("Testing (0)", { exact: true }).tap();
+  await hui.picker(filters, "Status: All statuses").tap();
+  await statuses.getByText("Idle (0)", { exact: true }).tap();
   await expect(count).toContainText("0 of 2 sessions");
   await expect(screen.getByTestId("dashboard-empty")).toContainText("No sessions match these filters.");
   await screen.getByTestId("dashboard-empty").getByRole("button", "Clear filters").tap();
@@ -424,8 +422,8 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   // In the app, not by address: a load would clear the state this step is about. A phone's destinations are behind
   // its drawer, which sessionList opens; on a wide screen the call does nothing.
   await hui.sessionList();
-  await screen.getByTestId("primary-navigation").getByText("Kanban").tap();
-  await expect(screen.getByTestId("page-title")).toHaveText("Kanban");
+  await screen.getByTestId("primary-navigation").getByText("Contributions").tap();
+  await expect(screen.getByTestId("page-title")).toHaveText("Contributions");
   await hui.sessionList();
   await screen.getByTestId("primary-navigation").getByText("Dashboard").tap();
   await expect(count).toContainText("1 of 2 sessions");

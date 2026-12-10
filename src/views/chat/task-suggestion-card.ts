@@ -1,9 +1,11 @@
 /** Suggested tasks as folded rows at the live edge of the transcript: one
  * disclosure per `suggest_task`, oldest first, expanded in place. HUI rows
  * describe a problem and, when known, a proposed fix instead of an instruction
- * prompt. Actions: start it in a new session, file it as a Jira work item or
- * save it to the Kanban backlog (the only filing action while Jira is not
- * connected), copy or dismiss. A folded row draws no problem or fix, and only
+ * prompt. Actions: start it (a new session by default, or a worktree or this
+ * session from the menu), file it as a Jira work item when Jira is connected,
+ * copy or dismiss. Start is the row's one action when there is no Jira, so it
+ * keeps the primary slot and the filing button sits beside it as the secondary
+ * one. A folded row draws no problem or fix, and only
  * an opened row renders their Markdown. Its summary line ellipsizes the title,
  * so the opened body repeats it whole. One request at a time: while one is in
  * flight every row's mutating control is disabled, and Copy alone stays live. */
@@ -25,13 +27,13 @@ export type TaskSuggestionCardProps = {
   jiraConfigured: boolean;
   onToggle: (suggestion: TaskSuggestion, expanded: boolean) => void;
   onStart: (suggestion: TaskSuggestion, mode: TaskSuggestionStartMode) => void;
+  /** Jira connected: the row also files the task as a Jira work item.
+   * Otherwise Start is the only action the row offers. */
   onCreateJira: (suggestion: TaskSuggestion) => void;
-  onAddToBacklog: (suggestion: TaskSuggestion) => void;
   onCopy: (suggestion: TaskSuggestion) => void;
   onDismiss: (suggestion: TaskSuggestion) => void;
 };
 
-const backlogIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M8 7v7M12 7v4M16 7v9"></path></svg>`;
 const playIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 4 13 8-13 8Z"></path></svg>`;
 
 /** The opened row: where the work would run, the problem and fix, and the
@@ -62,22 +64,9 @@ function renderBody(props: TaskSuggestionCardProps, suggestion: TaskSuggestion) 
         : html`<p class="task-suggestion__unknown">Not known yet.</p>`}
     </div>
     <div class="task-suggestion__actions">
-      ${props.jiraConfigured ? html`<span class="task-suggestion__start-group task-suggestion__file-group">
-        <button type="button" class="task-suggestion__start task-suggestion__start--primary task-suggestion__jira" ?disabled=${held} @click=${() => props.onCreateJira(suggestion)}>
-          <span class="task-suggestion__jira-icon" aria-hidden="true">${brandIcons.jira}</span>Create Jira task
-        </button>
-        <hui-menu class="session-menu task-suggestion__start-menu task-suggestion__file-menu" placement="top-end" distance="4" @wa-select=${(event: CustomEvent<{ item: HTMLElement }>) => {
-          const action = event.detail.item.getAttribute("value");
-          if (action === "jira") queueMicrotask(() => props.onCreateJira(suggestion));
-          else if (action === "backlog") queueMicrotask(() => props.onAddToBacklog(suggestion));
-        }}>
-          <button slot="trigger" type="button" class="task-suggestion__start task-suggestion__jira task-suggestion__start--options" aria-label="More filing options" data-hui-tooltip="More filing options" ?disabled=${held}>${icons.chevronDown}</button>
-          <hui-menu-item value="jira" class="session-menu__item"><span class="session-menu__text">Create Jira task</span></hui-menu-item>
-          <hui-menu-item value="backlog" class="session-menu__item"><span class="session-menu__text">Add to backlog</span></hui-menu-item>
-        </hui-menu>
-      </span>` : html`<button type="button" class="task-suggestion__start task-suggestion__jira task-suggestion__backlog" ?disabled=${held} @click=${() => props.onAddToBacklog(suggestion)}>
-        ${backlogIcon}Add to backlog
-      </button>`}
+      ${props.jiraConfigured ? html`<button type="button" class="task-suggestion__start task-suggestion__jira" ?disabled=${held} @click=${() => props.onCreateJira(suggestion)}>
+        <span class="task-suggestion__jira-icon" aria-hidden="true">${brandIcons.jira}</span>Create Jira task
+      </button>` : nothing}
       <span class="task-suggestion__start-group">
         <button type="button" class="task-suggestion__start task-suggestion__start--primary task-suggestion__start--run" ?disabled=${held} @click=${() => props.onStart(suggestion, "session")}>
           ${busy ? html`<span class="hui-orbit" aria-hidden="true"><i></i><i></i><i></i></span>Starting…` : html`${playIcon}Start in a new session`}

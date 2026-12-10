@@ -7,7 +7,7 @@ test("a session's draft and attachment stay with it across switching and a reloa
   // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
   const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const attached = screen.getByRole("button", "Remove notes.txt", { visible: true });
-  const row = (title: string, draft: boolean) => screen.getByRole("link", { name: new RegExp(`^${title}, status idle, .*stage investigation${draft ? ", draft" : ""}$`, "u") });
+  const row = (title: string, draft: boolean) => screen.getByRole("link", { name: new RegExp(`^${title}, status idle, tool durable${draft ? ", draft" : ""}(, open in split pane)?$`, "u") });
 
   const one = await hui.createSession({ title: "Draft one" });
   await hui.createSession({ title: "Draft two" });

@@ -38,6 +38,8 @@ import { Type } from "typebox";
 import { BOT_FACE_COLORS, BOT_FACE_EARS, BOT_FACE_SHAPES, BOT_FILE_LIMITS, BOT_FILE_NAMES, BOT_KICKOFF_MARKER, BOT_LIMITS, NEW_BOT_NAME, type BotAccess, type BotFile, type BotSkillRef } from "../bots-format.ts";
 import { botTurnOrigin, type BotTurnOrigin } from "../runtimes/turn-origins.ts";
 import { TRIGGERS_TOOL, TRIGGERS_TOOL_CONTRIBUTION, triggersTool } from "./durable-triggers.ts";
+import { BOT_ADMIN_CONTRIBUTION, botAdminTool } from "./durable-admin.ts";
+import { BOT_ADMIN_TOOL } from "./admin.ts";
 
 export type { BotAccess, BotSkillRef } from "../bots-format.ts";
 
@@ -79,6 +81,7 @@ export const BOT_TOOL_CONTRIBUTIONS: Record<string, { snippet: string; guideline
   [UPDATE_MEMORY_TOOL]: { snippet: "Replace your whole MEMORY.md: what you chose to keep", guidelines: [] },
   [SET_PROFILE_TOOL]: { snippet: "Change your own name, title or look in HUI, as the operator says", guidelines: [] },
   [TRIGGERS_TOOL]: TRIGGERS_TOOL_CONTRIBUTION,
+  [BOT_ADMIN_TOOL]: BOT_ADMIN_CONTRIBUTION,
 };
 
 /** The bot whose chat this conversation is; undefined for every other conversation. */
@@ -166,8 +169,9 @@ export type BotsExtensionOptions = {
   section(botId: string | undefined, conversationId: ConversationId): Promise<string | undefined>;
   /** This host's SOUL.md resolver; undefined (a host that has none yet) leaves the `soul` section out. */
   home(): BotHomeHost | undefined;
-  /** More tools only bots' chats get, after `set_profile`: `request_access` and `load_skill` (`durable-access.ts`) and
-   * `routines` (`durable-routines.ts`). */
+  /** More tools only bots' chats get, after `set_profile`: `request_access` and `load_skill` (`durable-access.ts`), then
+   * `routines` (`durable-routines.ts`), `triggers` (`durable-triggers.ts`) and `bot_admin` (`durable-admin.ts`, offered
+   * only to HUI's bot maker). */
   tools?: readonly ToolRegistration[];
   /** More sections, inert outside bots' chats, between `bots` and `soul` (`bot_access`). */
   sections?: readonly PromptSection[];
@@ -511,7 +515,12 @@ export function huiBotsExtensions(options: BotsExtensionOptions): { section: Ext
     }),
     tools: defineExtension({
       name: "hui-bots-tools",
-      tools: [messageBot, writeSoul, updateUser, updateMemory, setProfile, triggersTool({ invoke: options.invoke, isBot: async (reader, id, context) => Boolean(await conversationBot(reader, id, context)) }), ...options.tools ?? []],
+      tools: [
+        messageBot, writeSoul, updateUser, updateMemory, setProfile,
+        triggersTool({ invoke: options.invoke, isBot: async (reader, id, context) => Boolean(await conversationBot(reader, id, context)) }),
+        botAdminTool({ invoke: options.invoke, isBot: async (reader, id, context) => Boolean(await conversationBot(reader, id, context)) }),
+        ...options.tools ?? [],
+      ],
     }),
     tag: defineExtension({ name: "hui-bot-tag", tools: [messageBot] }),
   };

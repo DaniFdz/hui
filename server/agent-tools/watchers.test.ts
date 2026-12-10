@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { test, type TestContext } from "vitest";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -27,8 +28,30 @@ async function waitFor(check: () => boolean, timeoutMs = 8_000): Promise<void> {
   assert.fail("condition was not reached before the timeout");
 }
 
-/** The processes of one group, with the command each runs. */
+/** One process's /proc files, or nothing when it exited while they were read: a
+ * group whose members come and go is exactly what these tests watch. */
+function procFiles(pid: number): { stat: string; cmdline: string } | undefined {
+  try {
+    return { stat: readFileSync(`/proc/${pid}/stat`, "utf8"), cmdline: readFileSync(`/proc/${pid}/cmdline`, "utf8") };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The processes of one group, with the command each runs. Linux says so in /proc,
+ * which a Nix-style PATH cannot take away; other machines ask `ps`. */
 function groupMembers(pgid: number): Array<{ pid: number; command: string }> {
+  if (existsSync("/proc/self/stat")) {
+    return readdirSync("/proc").flatMap((name) => {
+      const pid = Number(name);
+      if (!Number.isSafeInteger(pid) || pid <= 0) return [];
+      const files = procFiles(pid);
+      if (!files) return [];
+      // The fields count from the last ")" because `comm` may hold its own.
+      if (Number(files.stat.replace(/^[^]*?\)\s*/u, "").split(/\s+/u)[2]) !== pgid) return [];
+      return [{ pid, command: files.cmdline.replaceAll("\0", " ").trim() }];
+    });
+  }
   return execFileSync("ps", ["-A", "-o", "pid=,pgid=,command="], { encoding: "utf8" }).split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line);
     return match && Number(match[2]) === pgid ? [{ pid: Number(match[1]), command: match[3]! }] : [];
@@ -184,20 +207,19 @@ test("a live PID the kernel gave to another process is dead, not running", async
   assert.equal((await service.stop("alpha", "reused")).state, "dead");
 });
 
-test("a liveness check that cannot answer reads dead, not running", async (t) => {
-  const { service } = await fixture(t, { launch: () => 424_242, ownsProcess: async () => undefined, signalGroup: () => {}, settleMs: 0 });
-  const watcher = await service.start("alpha", { purpose: "Unprovable", command: "sleep 30" });
-  assert.equal(watcher.state, "dead");
-  // With nothing proven gone, a restart would run the command a second time.
-  await assert.rejects(service.restart("alpha", watcher.id), /cannot prove/u);
-});
-
-test("a stop ends the processes of a watcher whose liveness HUI could not prove", async (t) => {
+test("a liveness check that cannot answer keeps the watcher running and says so, and a stop still ends it", async (t) => {
   const { service } = await fixture(t, { ownsProcess: async () => undefined, settleMs: 0 });
-  const watcher = await service.start("alpha", { purpose: "Unprovable but alive", command: "sleep 30" });
+  const watcher = await service.start("alpha", { purpose: "Unprovable", command: "sleep 30" });
   const pid = watcher.pid!;
-  assert.equal(watcher.state, "dead");
-  assert.equal((await service.stop("alpha", watcher.id)).state, "stopped");
+  // The wait is not over: nothing proved the process gone, so the card says what HUI could not confirm.
+  assert.equal(watcher.state, "running");
+  assert.equal(watcher.liveness, "unconfirmed");
+  assert.equal(watcher.endedAt, undefined);
+  // With nothing proven gone, a restart would run the command a second time.
+  await assert.rejects(service.restart("alpha", watcher.id), /Stop the watcher before restarting it/u);
+  const stopped = await service.stop("alpha", watcher.id);
+  assert.equal(stopped.state, "stopped");
+  assert.equal(stopped.liveness, undefined, "a settled watcher carries no running claim to qualify");
   await waitFor(() => !processGroupAlive(pid));
 });
 
@@ -223,11 +245,38 @@ test("an unanswered liveness check does not run a keep-running watcher's command
   });
   t.onTestFinished(async () => { await service.dispose(); await rm(dir, { recursive: true, force: true }); });
   await service.initialize();
-  assert.equal(service.list("alpha")[0]?.state, "dead");
+  assert.equal(service.list("alpha")[0]?.state, "running");
+  assert.equal(service.list("alpha")[0]?.liveness, "unconfirmed");
   // Several polls later nothing has started a second copy of the command: every poll asks the liveness check again,
   // so twenty of its questions are the window the old 200 ms delay stood for.
   await waitFor(() => checks >= 20);
   assert.deepEqual(launched, []);
+});
+
+test.skipIf(process.platform !== "linux")("liveness needs no tool from PATH: a ps-less machine keeps a live watcher running and calls a gone one dead", async (t) => {
+  // A Nix-style PATH can carry no `ps` at all; /proc is what answers instead.
+  const bin = await mkdtemp(join(tmpdir(), "hui-watchers-pathless-"));
+  const sleep = execFileSync("/bin/sh", ["-c", "command -v sleep"], { encoding: "utf8" }).trim();
+  await symlink(sleep, join(bin, "sleep"));
+  const before = process.env["PATH"];
+  const restore = () => { if (before === undefined) delete process.env["PATH"]; else process.env["PATH"] = before; };
+  process.env["PATH"] = bin;
+  t.onTestFinished(async () => { restore(); await rm(bin, { recursive: true, force: true }); });
+  const { service } = await fixture(t, { settleMs: 0 });
+  const watcher = await service.start("alpha", { purpose: "Wait without ps", command: "printf 'waiting\\n'; sleep 30" });
+  const pid = watcher.pid!;
+  t.onTestFinished(() => { try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ } });
+  // The shell that just started is proven by its own command line, with no tool to ask.
+  assert.equal(watcher.state, "running");
+  assert.equal(watcher.liveness, undefined);
+  // A poll answered the same way rather than falling back on the launch itself.
+  await waitFor(() => service.list("alpha")[0]?.lastLine === "waiting");
+  assert.equal(service.list("alpha")[0]?.state, "running");
+  assert.equal(service.list("alpha")[0]?.liveness, undefined);
+  // Killed with no exit status, the same check says the process is not there.
+  process.kill(-pid, "SIGKILL");
+  await waitFor(() => service.list("alpha")[0]?.state === "dead");
+  assert.equal(service.list("alpha")[0]?.liveness, undefined, "a proven death is not an unconfirmed one");
 });
 
 test("initialize tells each session about its watchers once the registry is read", async (t) => {

@@ -10,7 +10,7 @@ import type {
   AskQuestion, CoordinationCounts, CoordinationSessionRow, CoordinationSessionState, CoordinationSnapshot,
   DurableAsk, GroupCoordinationSummary,
 } from "../api/coordination.ts";
-import type { SessionStage } from "../api/sessions.ts";
+import type { SessionGoal } from "../api/sessions.ts";
 import type { CoordinationState } from "./store.ts";
 
 /** The session facts a row is built from: the registry record's own fields, and the two live ones a list shows. */
@@ -18,7 +18,6 @@ export type CoordinationSessionFacts = {
   id: string;
   title: string;
   group: string;
-  stage?: SessionStage;
   autonomous?: boolean;
   archived?: boolean;
   parentId?: string;
@@ -27,6 +26,9 @@ export type CoordinationSessionFacts = {
   runFailedAt?: string;
   /** The request that started the work, which a card shows as "You asked". */
   initialPrompt?: string;
+  /** The objective the session pursues: its own status is the settled signal for finished work, so a completed goal
+   * is what makes a session ready to merge. */
+  goal?: SessionGoal;
   /** The progress card HUI's utility model last wrote: its markdown and its steps say what the session waits on. */
   progress?: { markdown: string; steps: readonly { step: string; status: "pending" | "in_progress" | "completed" }[] };
   updatedAt?: string;
@@ -156,16 +158,19 @@ const needsOperator = (ask: DurableAsk) => ask.state === "open" || ask.state ===
 
 /** What one session is doing. The operator's board says what cannot move without them first (a blocked row) and what is
  * finished; otherwise a state a chief or the gateway wrote stands, because switching Autonomous mode on or approving a
- * plan moves the row before anything else knows it changed. A row nobody stated is derived: autonomous work executes and
- * everything else plans. */
+ * plan moves the row before anything else knows it changed. A row nobody stated is derived: a completed goal is finished
+ * work waiting on its merge, autonomous work executes and everything else plans. */
 function coordinationState(
   facts: CoordinationSessionFacts,
   stored: CoordinationSessionRow | undefined,
   blocked: boolean,
 ): CoordinationSessionState {
   if (blocked) return "blocked";
-  if (stored?.state === "merged") return "merged";
-  if (facts.stage === "done") return "ready";
+  if (stored?.state === "merged" || stored?.state === "ready") return stored.state;
+  // The session's own goal is the settled signal: a completed goal is finished work awaiting its merge, and a stored
+  // row that still says it is executing or planning is what the removal left behind. A paused goal is the supervisor's
+  // to settle, not the board's, so it is left out here.
+  if (facts.goal?.status === "complete") return "ready";
   if (stored?.state === "executing" || stored?.state === "planning") return stored.state;
   return facts.autonomous ? "executing" : "planning";
 }

@@ -29,8 +29,6 @@ function savedSession(value: unknown): SessionView | undefined {
     || typeof createdAt !== "string" || typeof updatedAt !== "string") return undefined;
   const session: SessionView = {
     id, title, group, cwd, displayCwd, tool, createdAt, updatedAt, status: "disconnected",
-    stage: value.stage === "implementation" || value.stage === "testing" || value.stage === "done" ? value.stage : "investigation",
-    stageOrigin: "default",
     ...(typeof value.icon === "string" ? { icon: value.icon } : {}),
     ...(typeof value.model === "string" ? { model: value.model } : {}),
     ...(typeof value.thinking === "string" ? { thinking: value.thinking } : {}),

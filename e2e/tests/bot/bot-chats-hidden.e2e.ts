@@ -1,5 +1,5 @@
 /** A bot's chat, and the subagents it spawns, stay out of every session list — the sidebar and its search, the Sessions
- * page, the command palette, the Kanban board and the scheduler's own session picker — while Automations labels the bot's
+ * page, the command palette and the scheduler's own session picker — while Automations labels the bot's
  * routine as its panel words it (BOT-017). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
@@ -8,7 +8,7 @@ type Listed = { groups: { label: string; sessions: { id: string; title: string; 
 
 const listed = async (hui: Hui) => (await hui.api<Listed>("GET", "/__hui/sessions")).groups.flatMap((group) => group.sessions);
 
-test("a bot's chat and the subagents it spawns never appear in a session list, its search, the Kanban board, the palette or the scheduler's session picker, while Automations labels its routine as its panel does", { tags: ["BOT-017"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a bot's chat and the subagents it spawns never appear in a session list, its search, the palette or the scheduler's session picker, while Automations labels its routine as its panel does", { tags: ["BOT-017"], platforms: ["web"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string; name: string; handle: string; sessionId: string } }>("POST", "/__hui/bots", { name: "Quiet moon", soul: "# Who I am\nA terse fixture bot.\n" })).bot;
   const chat = (await listed(hui)).find((session) => session.id === bot.sessionId)!;
   await hui.api("POST", "/__hui/automation/tasks", {
@@ -60,18 +60,6 @@ test("a bot's chat and the subagents it spawns never appear in a session list, i
   await expect(results.getByText("Chats", { exact: true })).toBeVisible();
   await expect(results.getByText(control, { exact: true })).toBeVisible();
   await input.press("Escape");
-
-  // The Kanban board draws the operator's session and neither of the bot's, with every session shown.
-  await hui.open("/kanban");
-  const board = screen.getByLabel("Kanban board");
-  await expect(board.getByText(control)).toBeVisible();
-  await expect(board.getByText(chat.title)).toBeHidden();
-  await expect(board.getByText(child.title)).toBeHidden();
-  await screen.getByRole("button", "Board options").tap();
-  await screen.getByLabel("Board options").first().getByText("All", { visible: true }).tap();
-  await expect(board.getByText(control)).toBeVisible();
-  await expect(board.getByText(chat.title)).toBeHidden();
-  await expect(board.getByText(child.title)).toBeHidden();
 
   // The scheduler's session picker offers the operator's session, never a bot chat.
   await hui.open("/settings/automation");

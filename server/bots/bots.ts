@@ -165,6 +165,7 @@ export function parseBotRecord(raw: unknown): BotRecord | undefined {
   const disabledTools = storedTools(raw["disabledTools"]);
   const disabledSkills = storedSkills(raw["disabledSkills"]);
   const worker = ID.test(str(raw["worker"])) ? str(raw["worker"]) : undefined;
+  const shipped = storedShipped(raw["shipped"]);
   return {
     id, handle, name,
     ...(title ? { title } : {}),
@@ -184,8 +185,15 @@ export function parseBotRecord(raw: unknown): BotRecord | undefined {
     ...(raw["split"] === true ? { split: true } : {}),
     ...(disabledTools.length ? { disabledTools } : {}),
     ...(disabledSkills.length ? { disabledSkills } : {}),
+    ...(shipped ? { shipped } : {}),
     sessionId, createdAt, updatedAt,
   };
+}
+
+/** HUI's mark on a bot it ships (`defaults.ts`): its key, as a record keeps it; anything else is nothing. */
+function storedShipped(raw: unknown): string | undefined {
+  const value = str(raw).trim();
+  return value && value.length <= 100 && !CONTROL.test(value) ? value : undefined;
 }
 
 /** The `instructions` a record from before SOUL.md still carries, or undefined. */
@@ -369,6 +377,10 @@ function body(value: unknown, what: string): Record<string, unknown> {
   // A client from before SOUL.md: say where the persona went instead of only refusing the field.
   if ("instructions" in value) {
     throw new BotInputError("Bots have no instructions any more: a bot's persona is its SOUL.md, which it writes in its first conversation. Send soul when creating it, or PUT /__hui/bots/:id/soul.");
+  }
+  // HUI marks the bots it ships itself; no request sets or changes that mark.
+  if ("shipped" in value) {
+    throw new BotInputError("shipped marks the bots HUI ships itself, and only HUI sets it. Send the other fields instead.");
   }
   const unknown = Object.keys(value).filter((key) => !INPUT_KEYS.has(key));
   if (unknown.length) throw new BotInputError(`Unknown bot field${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")}.`);

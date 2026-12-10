@@ -67,6 +67,16 @@ test("an opened dead row explains itself and offers Restart and Dismiss", () => 
   assert.doesNotMatch(dead, />Stop</u);
 });
 
+test("a running watcher HUI could not check says so on its row and in its details", () => {
+  const unconfirmed: Watcher = { ...running, liveness: "unconfirmed" };
+  assert.match(render([unconfirmed]), /Running · unconfirmed · /u);
+  assert.doesNotMatch(render([running]), /unconfirmed/u, "a confirmed watcher claims nothing it did not check");
+  const opened = render([unconfirmed], { expanded: new Set(["watcher:w1"]) });
+  assert.match(opened, /could not confirm this process is still alive, so the wait keeps running/u);
+  assert.match(opened, />Stop</u, "the wait is still running, so it can still be stopped");
+  assert.doesNotMatch(opened, /recorded no exit status/u);
+});
+
 test("every watcher keeps its own row, and none means nothing", () => {
   const rows = render([running, { ...running, id: "w2", purpose: "Post /merge", state: "done" }]);
   assert.equal(rows.match(/class="chat-watcher"/gu)?.length, 2);

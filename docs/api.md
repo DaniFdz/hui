@@ -237,7 +237,7 @@ refused. ntfy stays the fallback for a browser that cannot subscribe.
 
 The standalone production gateway and Vite development plugin share the same
 `/__hui/` middleware. Production serves compiled `dist/` assets with GET/HEAD,
-safe route fallbacks (single-segment page routes such as `/skills` or `/kanban`,
+safe route fallbacks (single-segment page routes such as `/skills` or `/activity`,
 plus `/sessions/…`, `/bots/…` and `/settings/…` deep links) and realpath containment; it never serves source files or
 escaping symlinks. Text files of at least 1 KiB (scripts, styles, HTML, JSON,
 SVG) are sent with `Content-Encoding: br`, or `gzip` when that is all the
@@ -1061,7 +1061,7 @@ level the New Session form is seeded with: one of PI's levels from `off` through
 `max`, or `""` (the default) to follow PI's own `defaultThinkingLevel`. A level
 the chosen model does not offer is fitted to its closest supported one. HUI's
 `ultra` is a session's own delegation mode, never a saved default. A session
-started without a level (a suggestion or backlog item) takes this default; one
+started without a level (a suggestion) takes this default; one
 that names a level, as the New Session form always does, keeps that instead.
 
 The same block carries `routes`: the named models a `sessions_spawn` call can pass
@@ -1366,9 +1366,9 @@ describes the folder the session will actually work in; an unreachable worker
 answers unavailable rather than this machine's view. The base ref
 prefers the locally recorded `origin/HEAD` (using the remote-tracking ref when no
 local branch exists), then local `main`/`master`, then the current branch or `HEAD`.
-The backlog dialog uses one shared searchable Branch picker in both checkout
-modes and accepts custom branch/commit refs. Both modes initially select this
-default base ref.
+New Session uses one shared searchable Branch picker in both checkout modes and
+accepts custom branch/commit refs. Both modes initially select this default
+base ref.
 Discovery never fetches or mutates a remote or checkout. Failure to enumerate
 refs keeps worktree creation available and marks suggestions unavailable; in
 that case the base falls back to `origin/HEAD`’s target, the current branch or `HEAD`.
@@ -1412,15 +1412,10 @@ type SessionView = {
                         // create_session; absent on a bot's own chat and on sessions created before it was recorded
   pullRequests?: SessionPullRequest[]; // oldest first, at most 20
   jiraIssues?: SessionJiraIssue[];     // oldest first, at most 20
-  stage: SessionStage;                 // effective Kanban column
-  stageOrigin: "operator" | "agent" | "pullRequest" | "default";
   goal?: SessionGoal;                  // the objective this conversation pursues, if any
   createdAt: string;
   updatedAt: string;
 };
-
-type SessionStage = "investigation" | "implementation" | "testing" | "done";
-// The board's first column, "backlog", holds backlog items, never sessions.
 
 type SessionGoal = {
   objective: string;
@@ -1615,31 +1610,6 @@ nothing open and refreshes the history itself when it ends.
 Durable sessions follow Durable's compaction semantics; see
 [Durable runtime binding](#durable-runtime-binding).
 
-## Session stages
-
-Every session has a development stage shown as its Kanban column. Sessions
-never sit in the Backlog column, which holds [backlog items](#kanban-backlog).
-The effective `stage` in a view is resolved by `effectiveSessionStage`
-(`server/sessions/session-stages.ts`) with this precedence:
-
-1. An **operator** placement (`PATCH … { stage }`) wins until the operator
-   sends `stage: null`. Neither the agent nor pull requests can move it.
-2. Otherwise the stored **agent** stage (from `set_stage`) or previously
-   persisted pull-request stage.
-3. **Pull-request** evidence from the session's transcript advances — never
-   regresses — that stage: any open or draft PR proves `testing`; otherwise a
-   merged PR proves `done`. Closed-unmerged and unconfirmed PRs prove nothing.
-   PRs that already existed at the last explicit placement (operator or agent)
-   are recorded in `stagePullRequests` and ignored, so a PR merged in an earlier
-   iteration does not drag new work back to Done.
-4. With nothing stored, `investigation` (`stageOrigin: "default"`). A legacy
-   stored `backlog` is dropped when the registry is read, so it resolves the
-   same way.
-
-Pull-request facts are only visible while a transcript is loaded, so the
-session list persists an inferred advance as `stageSource: "pullRequest"`.
-Only a changed stage writes; polling an unchanged board stays read-only.
-
 ## Shared status board
 
 One board for the whole gateway: every session a group works on, what it is doing, and every decision waiting on the
@@ -1647,11 +1617,13 @@ operator. The gateway owns it (`server/coordination/`), so an ask outlives a bro
 a gateway restart. Nothing here is written into `sessions.json`.
 
 **A session row** is derived, never stored as such: each non-archived, non-subagent, non-bot session in the registry
-gets one. Its `state` is `blocked` while an open ask or a failed run waits on the operator, `merged` when a chief
-recorded the merge, `ready` when the session's stage is `done`, then the `planning` or `executing` state a chief or
-the gateway last wrote for it (switching Autonomous mode on writes `executing`, off writes `planning`, and an approved
-plan handoff writes `executing`), and `executing` when it is autonomous and nothing was written yet, `planning`
-otherwise. What a chief or HUI's supervisor records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`,
+gets one. Its `state` is `blocked` while an open ask or a failed run waits on the operator. Otherwise the state the
+shared status store already holds for it stands — `merged` when a chief recorded the merge, `ready` as a board recorded
+it, `planning` or `executing` as a chief or the gateway last wrote it (switching Autonomous mode on writes `executing`,
+off writes `planning`, and an approved plan handoff writes `executing`) — and a row nothing wrote is `executing` when the
+session is autonomous and `planning` otherwise. A session's goal status is the only fact that settles it: `complete` and
+`paused` are finished work, and nothing else derives a settled state for the row. What a chief or HUI's supervisor
+records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`,
 `planSummary`, `planDigest`, `branch`, `prLabel`, `prUrl`, `supervisorAttempts`, `supervisorBudget`,
 `totalContinuations`, `noProgressStreak`, `lastFingerprint`, `lastArtifactHash`, `autoAnsweredCount`, `paused` and
 `lastSupervisorNote` — is merged from `coordination.json` and kept when the derivation changes.
@@ -1700,8 +1672,8 @@ answer, and `400` for a body with nothing to answer with or for an `answers` tha
 custom? }` entries, with a message naming the entry at fault.
 
 A `kind: "plan"` ask is what `submit_plan` raised. Answering it `approve-handoff` changes what the session is before
-the message reaches it: its record becomes `lead: true`, `autonomous: true`, `autonomousMode: "plan-first"` and stage
-`implementation`, its row moves to `executing`, and it receives
+the message reaches it: its record becomes `lead: true`, `autonomous: true` and `autonomousMode: "plan-first"`, its
+row moves to `executing`, and it receives
 `[hui: plan approved & handed off to Chief] Execute the approved plan.`. Answering `approve` keeps the session as it
 is, moves its row to `executing` and delivers `[hui: plan approved] Execute the approved plan.`. A write that fails
 while doing either leaves the card `answered` with `deliveryError`, so the operator can answer it again.
@@ -1741,8 +1713,8 @@ HUI continues an Autonomous session that stopped, with nobody watching, and writ
 pass per stopped session, in three tiers:
 
 1. **The rules, for free.** HUI leaves the session alone when it is not Autonomous, a bot's chat, a subagent, archived,
-   `planning`, `paused`, its stage is `done`, its goal is `complete` or `paused`, a turn is going
-   (`starting`, `running`, `reconnecting`, `disconnected`), a watcher or a subagent still works, a hard-blocked ask is
+   `planning`, `paused`, its goal `complete` or `paused` — a settled goal is the only fact that settles a session — a
+   turn is going (`starting`, `running`, `reconnecting`, `disconnected`), a watcher or a subagent still works, a hard-blocked ask is
    open, a screen reported an unsent composer draft in the last 10 minutes (the gateway sees no draft of its own), the
    last prompt this gateway handed the session is less than 60 seconds old, or the stop's own fingerprint is the one it
    last acted on. A run HUI lost
@@ -1794,14 +1766,12 @@ an unknown session, and 409 for one that does not run Autonomous.
 | `parentId`, `subagent` | HUI | Optional additive lineage/task state for `sessions_spawn`; PI still owns the child transcript |
 | `bot` | HUI | Optional id of the bot whose forever chat this record is (see [Bots](#bots)); set at creation, never changed. No registry version bump. The bot registry decides: a record whose bot is gone is an ordinary session |
 | `createdByBot` | HUI | Optional id of the bot (bots.json) that started this session with `create_session`, shown as `createdBy` in views. Written only there, additive with no registry version bump; a session created before the field existed, and a bot's own chat, have none, and one whose bot is gone is an ordinary session. A `lead` session with no `createdByBot` (one that predates the field) is credited by reading its first prompt's `[from @handle] ` bot tag instead, derived at read time from the transcript it already keeps, never written back. |
-| `stage`, `stageSource`, `stagePullRequests` | HUI | Optional Kanban stage and who placed it (`operator`, `agent`, `pullRequest`); absent means Investigation. A session started from a backlog item is created with an operator placement in the target column. See [Session stages](#session-stages). `stagePullRequests` is server-only and never returned in views. |
 | `goal` | HUI | Optional objective the conversation pursues: objective, status, timestamps, a note and how many automatic turns it spent. Only the operator starts, pauses, resumes and clears it (`POST …/goal`, `/goal`); the agent may only report `complete` or `blocked` through `update_goal`. The goal also carries the metric its runs measure and an append-only log of measured attempts, written only by the agent's `record_goal_attempt` and never by a browser route, bounded to the baseline plus the newest 49. Both are dropped with the goal and replaced when a new goal starts, so no registry version bump is needed. |
 | `progress` | HUI | Optional Task progress card `{ markdown, steps }` that HUI's utility model last wrote. Additive, so existing registries need no migration; absent means no card yet. See [Task progress](#task-progress). |
 | `piSessionFile` | Runtime identity, HUI pointer | PI: learned from `get_state`, then stored by HUI for `--session` resume. Durable: `durable:<conversationId>`, replaced by a rewind's fork; a fork's session starts on its copy |
 | messages and tool results | PI | PI's JSONL only; never copied into `sessions.json` |
 | `status` | HUI process | Derived live state; never persisted |
 | `~/.config/hui/bots.json` | HUI | Bots, separate from `sessions.json`: `{ version: 1, bots: BotRecord[] }`, mode 0600. Serialized mutations, atomic rename. A record that does not validate is skipped, reported once in Logs and written back untouched; a file with a newer `version` or invalid JSON is refused and never overwritten. See [Bots](#bots). |
-| `~/.config/hui/backlog.json` | HUI | Kanban backlog, separate from `sessions.json`: `{ version: 1, tasks: BacklogLocalTask[], jira: { [KEY]: { group } } }`. A task is `{ id, title, problem, fix, cwd?, group, createdAt, jira?: { key, url } }`. Per Jira key only non-default HUI metadata (its group) is stored, never Jira facts. Serialized mutations, atomic rename; a file with a newer `version` or invalid JSON is refused and never overwritten. See [Kanban backlog](#kanban-backlog). |
 | `~/.config/hui/datadog.json` | HUI | Datadog orgs for link previews: `{ version: 1, orgs: [{ name, site }] }`, mode 0600, atomic rename. Names and sites only; pup keeps the tokens. A file HUI cannot read, or with another `version`, is reported and never overwritten. See [Datadog orgs](#datadog-orgs). |
 | `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. The supervisor's counters sit in each session's row. See [Shared status board](#shared-status-board) and [The supervisor](#the-supervisor); `hui doctor` reports and, under `--fix`, expires asks whose session is gone or archived, drops a watch on a session that no longer exists and removes the `Heartbeat` routines a previous build gave chiefs. |
 
@@ -1827,7 +1797,6 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 | `sessions_history` | Return at most 100 recent structured entries from a visible session; tool entries are opt-in and the UTF-8 serialized result is capped at 80 KiB. A single entry larger than the cap becomes an explicit omission error entry |
 | `sessions_send` | Prompt or queue a message to a visible session; `timeoutSeconds: 0` is fire-and-forget, otherwise waits up to 120 seconds for the correlated reply |
 | `subagents` | List visible spawned tasks, steer a running child, or cancel an active child |
-| `set_stage` `{ stage }` | Set the caller's own Kanban stage: `investigation`, `implementation`, `testing` or `done` (Backlog holds backlog items, never conversations, and is rejected). Refused (reported, not thrown) while an operator placement stands. See [Session stages](#session-stages) |
 | `record_goal_attempt` `{ hypothesis, value?, decision, metric?, note?, commit? }` | Append one measured attempt to the caller's own goal, and return it with the run number the log gave it. The first call is the baseline and must carry `metric` `{ label, unit?, direction: "lower" \| "higher" }`; that metric is fixed from then on. Every later call records one hypothesis with the value it measured — required on every decision except `running` — and a `decision` of `baseline`, `kept`, `reverted`, `discarded` or `running`. Refused with text naming what to correct, never thrown: no goal, a complete goal, an empty hypothesis, an unknown decision, a non-finite value, a settled attempt without a value, a second baseline, a settled attempt before the baseline, a metric on a later call, and text over its bound (hypothesis 200 characters, note 200, commit 40, metric label 80, unit 8). A paused or blocked goal still accepts attempts, and each recorded one advances the goal's `updatedAt`. Append only: nothing edits, deletes or reorders an attempt, and the log keeps the baseline plus the newest 49, numbering each run in sequence so the baseline stays run 1 |
 
 The tools do not use `/__hui/` browser routes. Each PI child inherits an
@@ -2369,6 +2338,7 @@ type BotRecord = {
   archived?: boolean;
   disabledTools?: string[];    // tools the operator turned off in its chat; absent: none (below)
   disabledSkills?: BotSkillRef[]; // skills turned off; absent: none
+  shipped?: string;            // HUI's own mark on a bot it ships (`defaults.ts`): that bot's key. Internal: never in `BotView`, never set by a request (below)
   sessionId: string;           // HUI session record of the chat
   createdAt: string;
   updatedAt: string;
@@ -2576,6 +2546,78 @@ Bots have no switch: their routes, calls and chats are always there. A
 top-level `bots` object (`bots.showTab`, older still). Nothing reads either key,
 and the next settings save drops them. Session views keep naming a bot's chat
 (`bot`), so the browser keeps it out of every session list.
+
+### HUI's own bots
+
+HUI ships one bot of its own, **Steve** (`@steve`, *Bot maker*,
+`SHIPPED_BOTS` in `server/bots/defaults.ts`). It is an ordinary bot of the
+operator's once it exists: same record, same routes, same chat, and the operator
+renames, hides, archives or deletes it like any other. A bot record it made
+carries `shipped: "steve"`; that mark is internal to `bots.json`, is never in
+`BotView`, and no request can set it (`POST /__hui/bots` answers 400 to
+`shipped`, and the create path that writes it is the gateway's own).
+
+Seeding runs at a gateway's start, after the Durable store opens, and once per
+key:
+
+```
+<CONFIG_DIR>/bot-defaults.json
+{ "version": 1, "seeded": { "steve": { "at": "2026-11-04T09:00:00.000Z", "botId": "…", "handle": "steve" } } }
+```
+
+- **Once, ever.** A key the marker holds is never created again: archiving or
+deleting Steve does not resurrect him, and `hui doctor` does not put him back.
+  A record that already carries its mark while the marker lost it (a crash
+  between the create and its marker write) is adopted into the marker instead of
+  being created a second time.
+- **A unique handle.** "Steve" becomes `steve`; when the operator already had a
+  `@steve`, the new bot gets `steve-2` (`-3`… on collision, as any derived handle
+  does), the marker remembers the handle it got, and the start reports that it
+  was renamed.
+- **A marker it cannot use is left alone.** An unreadable, invalid or
+  newer-version `bot-defaults.json` skips that boot's seeding and is never
+  overwritten, so a newer HUI's marker survives a downgrade and an unknown key is
+  kept as it is. Keys this HUI does not know are kept too.
+- **Not a template.** A bot carrying `shipped` is refused by
+  `POST /__hui/bots/:id/export/review` and `/export` with 409: its instructions
+  rely on HUI's own capabilities, which a new owner's HUI may not have.
+
+### The bot maker's `bot_admin` tool
+
+`bot_admin` is the one tool that makes and changes bots, and only HUI's bot maker
+has it: a bot's chat is offered it while its record carries `shipped: "steve"`
+and it is not archived, and no other bot's chat ever is. It is one of a bot's
+own tools (`BOT_OWN_TOOLS`), so it is never a switch, and its catalog shows it
+under `alwaysOn` for Steve alone. The rules live in `server/bots/admin.ts` and
+the tool in `server/bots/durable-admin.ts`, which reaches them through HUI's
+agent-tool bridge as the calling chat's session, so they are the same on this
+gateway and on a worker's host.
+
+| `action` | What it does | Arguments |
+| --- | --- | --- |
+| `list` | Every bot, archived ones included, with its handle, name, title and what is off in its chat | `includeArchived` |
+| `show` | One bot as stored: profile, model and thinking, directory and worker, what is off, its SOUL.md and BOOTSTRAP.md | `bot` |
+| `create` | A new bot, with the SOUL.md it starts from when one is given | `name`, and any of `handle`, `title`, `description`, `tagging`, `soul`, `bootstrap`, `emoji`, `shape`, `ears`, `color`, `model`, `thinking`, `cwd`, `disabledTools`, `disabledSkills` |
+| `edit` | Its profile | `bot`, and any of `name`, `handle`, `title`, `description`, `tagging`, `emoji`, `shape`, `ears`, `color`, `model`, `thinking`, `hidden`, `cwd` |
+| `write` | Replaces `SOUL.md` or `BOOTSTRAP.md` whole (`""` removes it) | `bot`, `file` (`soul` or `bootstrap`), `text` |
+| `tools`, `skills` | Turns what its chat offers on (`on`) and off (`off`) by name | `bot`, `on`, `off` |
+| `archive`, `restore` | The reversible off switch | `bot` |
+
+- **The operator's own turns.** Every action that changes something (`create`,
+  `edit`, `write`, `tools`, `skills`, `archive`, `restore`) needs the operator's
+  turn, or HUI's kickoff: a turn a routine, a trigger, another bot, a session or
+  an import started is refused, naming what started it, as `set_profile` and
+  `write_soul` are. `list` and `show` change nothing and read in any turn.
+- **Never itself.** `bot_admin` does not change the bot calling it: Steve edits
+  himself with `set_profile` and `write_soul`, and the operator sets his own
+  tools and skills in Settings → Bots. USER.md and MEMORY.md are the bot's own
+  and are not writable here.
+- **No permanent delete.** `action: "delete"` is refused, with where the real
+  delete lives (Settings → Bots). Archive is the tool's way to retire a bot.
+- **Every field is checked.** A field given to the wrong action, an unknown
+  field, an unknown bot, a taken handle or a name that is not a tool its chat
+  offers is a refusal the model reads and takes to the operator, never a silent
+  no-op.
 
 ### Routes
 
@@ -3991,7 +4033,7 @@ worktree session is named before Git starts, because its branch depends on it.
 When `worktree` is true and `branchName` is absent, HUI also names the branch
 itself. With an `initialPrompt`, the same utility call (or a branch-only call
 when `title` was supplied) returns a 2–4 word kebab-case description,
-normalized like the backlog branch-name suggestion (prefix, path segments,
+normalized like the branch names New Session makes (prefix, path segments,
 quotes and leading type words such as `feature`/`fix` removed, at most 40
 characters). Without a prompt, without a utility model, on failure or on an
 empty answer, the branch uses the first meaningful words of the operator
@@ -4025,9 +4067,9 @@ uses the matching subdirectory in that checkout. If session persistence fails, H
 rolls back only the branch and worktree created by this request, there. Deleting
 the session preserves both.
 
-The backlog start dialog defaults to Branch as soon as repository inspection
-completes. Both modes share a ref picker initialized to `defaultBranch`; switching
-modes preserves the ref. Only Worktree asks for and submits `branchName`.
+New Session starts in Branch unless its group selects a mode. Both modes share
+a ref picker initialized to `defaultBranch`; switching modes preserves the ref.
+Only Worktree asks for and submits `branchName`.
 
 `branchName` is an optional human-entered suffix; when absent it is generated as
 described above. HUI normalizes it and applies the configured branch prefix.
@@ -4432,13 +4474,8 @@ the gateway.
 Rename or regroup. Body carries only what changes:
 
 ```json
-{ "title": "new name", "group": "my-sessions", "pinned": true, "archived": false, "unread": true, "icon": "🚀", "stage": "testing" }
+{ "title": "new name", "group": "my-sessions", "pinned": true, "archived": false, "unread": true, "icon": "🚀" }
 ```
-
-`stage` is an operator placement and must be one of the four session stages, or
-`null` to clear it and hand the column back to the agent and pull-request
-signals (starting again from Investigation). `backlog` is a 400 ("Sessions
-cannot be moved to Backlog"), as is any other value.
 
 Title is trimmed and must be 1–200 characters. Group is trimmed and limited to
 200 characters; `pinned`, `archived` and `unread` must be booleans. `icon` is
@@ -4706,7 +4743,7 @@ exists removes it. Remote workers refuse worktrees (400). The new record takes t
 source's `cwd` (or the worktree), `worker`,
 `group`, `tool`, `model` and `thinking`, is titled `<title> (fork)` and
 carries none of its organizer fields (`pinned`, `unread`, `icon`,
-`jiraIssues`, `stage`). The copy keeps the Durable agent as of the fork entry
+`jiraIssues`). The copy keeps the Durable agent as of the fork entry
 and carries its documents, so a copy of a conversation with OptChat keeps it (a bot's chat itself answers 409, below). Without a worktree no Git state changes.
 A malformed body, an entry
 that is unknown or still waiting on its tool calls, or a session whose runtime
@@ -6281,10 +6318,6 @@ scoped to the owning session; unknown session or card → 404):
 
 Dismisses the card, returns `{ suggestions }`
 
-### `POST /__hui/sessions/:id/suggestions/:sid/backlog`
-
-Saves the card as a local [backlog](#kanban-backlog) task (title, problem, fix, `cwd`, group OTHER), removes the card and returns `{ taskId, suggestions }`. Refused while the card is starting
-
 ### `POST /__hui/sessions/:id/suggestions/:sid/start`
 
 Body: `{ mode? }`.
@@ -6292,12 +6325,11 @@ Body: `{ mode? }`.
 `mode` is `session` (default), `worktree` or `current`, matching OpenClaw's start menu. `session` creates a session in the card's `cwd` with its title, the source session's group and runtime; `worktree` does the same through *Create in workspace* (requires a Git checkout; the branch uses the configured prefix); `current` sends the card to the recording session itself (prompt when idle, otherwise steer, falling back to a queued follow-up) and returns that session. A new session waits up to 30 seconds for the runtime to be idle, prompts it with `# <title>`, `## Problem` and `## Proposed fix` sections (an unknown fix asks the session to confirm the root cause before changing code), then removes the card and returns `{ session, suggestions }`. A concurrent start or agent dismissal is refused while one is in flight. On failure the card stays pending; a session that was already created is kept, not deleted
 
 
-The card shows **Create Jira task** with a ▾ menu (Create Jira task, Add to
-backlog) while Jira is connected, and a single **Add to backlog** otherwise.
-The Jira routes accept `suggestionId` to file a card as a work item; the
-dialog prefills summary from `title` and description from `## Problem` plus,
-when known, `## Proposed fix` (the local `cwd` is not sent), and the
-utility model only proposes a parent.
+The card shows **Create Jira task** while Jira is connected; without one it
+offers only Start, Copy and Dismiss. The Jira routes accept `suggestionId` to
+file a card as a work item; the dialog prefills summary from `title` and
+description from `## Problem` plus, when known, `## Proposed fix` (the local
+`cwd` is not sent), and the utility model only proposes a parent.
 
 ### Background watchers
 
@@ -6352,18 +6384,21 @@ Removes a settled watcher, its log and its exit record; returns `{ watchers }`
 
 The session snapshot/SSE `snapshot` event carries an optional `watchers: Watcher[]`
 (omitted when empty). The view is `{ id, purpose, target, outcome, command,
-logPath, state, pid, exitCode?, startedAt, endedAt?, lastLine, keepRunning? }`;
-`state` is `running`, `done`, `failed`, `stopped` or `dead`. The registry is
+logPath, state, pid, exitCode?, startedAt, endedAt?, lastLine, liveness?,
+keepRunning? }`; `state` is `running`, `done`, `failed`, `stopped` or `dead`, and
+`liveness: "unconfirmed"` qualifies a running one. The registry is
 `~/.config/hui/watchers.json` (records carry `keepRunning: true` when set);
 logs and exit records live under `~/.config/hui/watchers/`. State is derived on
 read and on the gateway's poll, which re-emits the session snapshot when a
-watcher's state or latest log line changes. `running` means HUI can prove its
-shell is the recorded PID — `ps` reports the watcher's own script in that
-process's command line — or that process is gone and a process of its group
-whose age matches still runs. A check that cannot answer, or a PID the kernel
-gave to another process, reads `dead`; only the seconds right after `start` or
-`restart` count as proof by themselves. `stop` still ends what a failed check
-could not rule out, and `restart` refuses while death is unproven.
+watcher's state, latest log line or liveness changes. `running` means HUI can
+prove its shell is the recorded PID — its command line, which `/proc/<pid>/cmdline`
+supplies on Linux and `ps` on macOS, names the watcher's own script — or that the
+process is gone and a process of its group whose start time matches still runs.
+A PID the kernel gave to another process reads `dead`; a check that cannot answer
+keeps the watcher `running` with `liveness: "unconfirmed"`, because no answer is
+not a death. Only the seconds right after `start` or `restart` count as proof by
+themselves. `stop` still ends what a failed check could not rule out, and
+`restart` refuses while death is unproven.
 A `keepRunning` watcher read `dead` on a poll, the first of which runs ten
 seconds after the gateway starts, starts again in place with a new PID and
 start time once its death is proven, then its log gets `[HUI] Started again at
@@ -6450,79 +6485,6 @@ a single-select question) is refused with a 400 and leaves the card open. A
 bot's chat reports it as `BotQuestion { method: "questionnaire", title,
 options: ["<header>: <question>", …] }`; `hui bot chat` sends only `/cancel`
 for it and asks for the answers in HUI.
-
-### Kanban backlog
-
-The Kanban Backlog column lists backlog items, not sessions:
-
-```ts
-type BacklogItem = {
-  id: string;               // "jira:<KEY>" or "local:<uuid>"
-  kind: "jira" | "local";
-  title: string;
-  group: string;            // HUI-owned; "" is OTHER
-  cwd?: string;             // local tasks
-  problem?: string; fix?: string; createdAt?: string; // local tasks
-  jira?: SessionJiraIssue;  // the item itself, or a key attached to a local task
-};
-type BacklogView = {
-  items: BacklogItem[];     // local tasks newest first, then Jira in Jira's order
-  jira: { status: "ok" } | { status: "unconfigured" } | { status: "unavailable"; message: string };
-};
-```
-
-Jira items come from `assignee = currentUser() AND statusCategory = "To Do"
-ORDER BY updated DESC` (100 results, summary/status/type/description) on the
-connected site, cached for 60 seconds (failures 15 seconds, in-flight requests
-shared). Keys linked to any session (registry `jiraIssues` or a creation in a
-loaded transcript) or attached to a local task are skipped. An unconfigured or
-failing Jira yields local items plus the `jira` state; it is never an error
-response. All routes require `x-hui`; unknown items are 404.
-
-### `GET /__hui/backlog`
-
-`BacklogView`; `refresh=1` bypasses the Jira cache
-
-### `PATCH /__hui/backlog/items/:id`
-
-Body: `{ group }`.
-
-Changes only the item's group (a Jira item must still be listed) and returns the `BacklogView`
-
-### `DELETE /__hui/backlog/items/:id`
-
-Removes a local task, returns the `BacklogView`. Jira items cannot be deleted (405)
-
-### `POST /__hui/backlog/items/:id/start`
-
-Body: `{ cwd, worktree, branchName?, baseRef?, stage, group }`.
-
-`stage` is a session stage (not `backlog`). Creates a session through the same path as `POST /__hui/sessions` (title = item title, runtime PI, optional worktree/base ref) with an operator placement in `stage`, waits up to 30 seconds for the runtime, prompts it with `# KEY: summary`, the Jira link and `## Description` (Jira) or `# title`, `## Problem`, `## Proposed fix` (local), then links the Jira key to the session and removes a local task. Returns `{ session, backlog }`. A concurrent start of the same item is refused; on failure the item stays and a created session is kept
-
-### `POST /__hui/backlog/items/:id/branch-name`
-
-Body: `{ cwd }`.
-
-Suggests the part of a new worktree branch after the configured `branchPrefix` and returns `{ name, source }`. `cwd` must be an existing directory (resolved like the start route; 400 otherwise). With a utility model (`settings.models.utility`, 20-second timeout) the task's title, Jira summary and description or problem and fix (at most 4,000 characters) become a 2–4 word kebab-case description; the answer is normalized (prefix, path segments, Jira keys, quotes and leading type words such as `feature`/`fix`/`chore` removed, at most 40 characters) and `source` is `model`. Without a utility model, on failure or an empty answer, `source` is `fallback` and `name` is the title's first meaningful words. Creates nothing
-
-### `POST /__hui/backlog/items/:id/jira/draft`
-
-Body: `{ project? }`.
-
-Parent candidates and a draft from the task's problem and fix, like the session draft route
-
-### `POST /__hui/backlog/items/:id/jira`
-
-Body: `{ project, parent, summary, description, assignToMe? }`.
-
-Creates and assigns a work item like the session route, attaches its key to the task and returns `{ issue, backlog, warning? }`
-
-### `POST /__hui/backlog/items/:id/jira/link`
-
-Body: `{ key }`.
-
-Verifies the item with Jira, attaches it to the task and returns `{ issue, backlog }`. A task already holding a key is a 400
-
 
 ### Task progress
 

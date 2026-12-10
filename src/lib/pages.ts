@@ -1,6 +1,6 @@
 /**
- * Catalog of HUI's routed pages, each served at `/<id>` with its label, area and summary. Sessions, Settings
- * and the Kanban board are routed separately in `navigation.ts`.
+ * Catalog of HUI's routed pages, each served at `/<id>` with its label, area and summary. Sessions and Settings
+ * are routed separately in `navigation.ts`.
  */
 
 export type HuiPage = {
@@ -11,7 +11,7 @@ export type HuiPage = {
 };
 
 /** Routed HUI pages. Each one is served at `/<id>` and has a real renderer;
- * sessions, Settings and the Kanban board have their own routes. */
+ * sessions and Settings have their own routes. */
 const PAGE_ROWS = [
   ["about", "About", "System", "Version, runtime, licenses and diagnostic links."],
   ["activity", "Activity", "Operations", "Gateway activity and recent operational events."],

@@ -2,7 +2,7 @@
  * HUI's fixture for the shared e2e suite: the disposable gateway each target runs against (restartable against the same
  * state and port), setup and cleanup through its API, the deterministic provider's address and barriers, gateway
  * requests a test holds, rejects, answers or delivers while dropping the answer, disposable chiefs and Git repositories, cleanup
- * of the backlog tasks a test created, searches of the gateway's state and secret directories, and every step whose
+ * of the sessions, tasks and bots a test created, searches of the gateway's state and secret directories, and every step whose
  * gesture or reading would differ per platform, kept in one table per target that the web fills: opening, reloading
  * and clearing the app, taps, holds (one kept open until a test lets go), drags held mid-way, context menus, a message's actions (a hover reveals its
  * footer), switches (a Web Awesome switch draws its track over its input, so the web taps the point), attachments,
@@ -773,8 +773,6 @@ function huiTest(offline: boolean) {
     // Archived bots count too: a test that archives one leaves it behind for the cleanup to remove.
     const botIds = async () => [...(await api<{ bots: { id: string }[] }>("GET", "/__hui/bots")).bots,
       ...(await api<{ bots: { id: string }[] }>("GET", "/__hui/bots?archived=1")).bots].map((bot) => bot.id);
-    const backlogTaskIds = async () => (await api<{ items: { id: string; kind: string }[] }>("GET", "/__hui/backlog")).items
-      .filter((item) => item.kind === "local").map((item) => item.id);
     const prompt = async (session: { id: string }, text: string) => {
       const state = async () => (await sessions()).find(({ id }) => id === session.id);
       // A stored row reports idle before its runtime exists, and a prompt then is refused as still starting, so the
@@ -825,7 +823,6 @@ function huiTest(offline: boolean) {
     const existingGroups = new Set((await groups()).map((group) => group.label));
     const existingTasks = new Set(await taskIds());
     const existingBots = new Set(await botIds());
-    const existingBacklogTasks = new Set(await backlogTaskIds());
     const workerIds = async () => (await api<{ workers: { id: string }[] }>("GET", "/__hui/workers")).workers.map((worker) => worker.id);
     const existingWorkers = new Set(await workerIds());
     const workerHomes: string[] = [];
@@ -1848,9 +1845,6 @@ function huiTest(offline: boolean) {
     }
     for (const id of await botIds()) {
       if (!existingBots.has(id)) await api("DELETE", `/__hui/bots/${id}?permanent=1`);
-    }
-    for (const id of await backlogTaskIds()) {
-      if (!existingBacklogTasks.has(id)) await api("DELETE", `/__hui/backlog/items/${encodeURIComponent(id)}`);
     }
     for (const id of await sessionIds()) {
       if (existing.has(id)) continue;

@@ -196,7 +196,6 @@ export class Plans {
       ...(session.initialPrompt ? { originRequest: session.initialPrompt.split("\n")[0]!.slice(0, 200) } : {}),
       planMarkdown: plan,
       planDigest: digest,
-      ...(session.autonomousMode === "off" ? { stage: "planning" } : {}),
       options: PLAN_OPTIONS.map((option) => ({ ...option })),
       freeText: true,
       evidence: files.length ? [{ label: "Files this plan touches", detail: files.join(", ") }] : [],

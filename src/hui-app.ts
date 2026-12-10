@@ -1,7 +1,8 @@
 /**
  * The root application element, also reused as the embedded chat pane inside splits and bot views. As the shell it
  * owns the route and the layout, hands each feature's state to its controller in `controllers/` (the open
- * conversation, the composer, sessions, bots, the backlog, settings, automation, updates, launch and the work layout)
+ * conversation, the composer, sessions, bots, task suggestions and their Jira dialogs, settings, automation,
+ * updates, launch and the work layout)
  * and passes props to the view render functions. It also owns the page's one notice: its own `ToastSurface` is created
  * lazily and drawn here, every embedded pane is handed this app's port (`paneToast`) so a pane's note, archive and
  * action outcome wait in the same slot, a hidden pane keeps its chat note and shows it when its pane is visible again
@@ -53,7 +54,9 @@ import { isListFilterShortcut } from "./components/list-filter.ts";
 import { withLiveChats, withoutBotSessions, type BotView } from "./lib/bots/bots.ts";
 import { createStaffChief } from "./api/staff.ts";
 import { isBotSettingsShortcut, type BotPanelView, type SidebarTab } from "./lib/bots/roster.ts";
-import { BacklogController } from "./controllers/backlog-controller.ts";
+import { JiraDialogsController } from "./controllers/jira-dialogs-controller.ts";
+import { SuggestionController } from "./controllers/suggestion-controller.ts";
+import { WatcherController } from "./controllers/watcher-controller.ts";
 import { LaunchController } from "./controllers/launch-controller.ts";
 import { SessionsController } from "./controllers/sessions-controller.ts";
 import { ConversationController } from "./controllers/conversation-controller.ts";
@@ -103,11 +106,6 @@ import "./components/contributions.ts";
 import "./components/usage.ts";
 import { renderPanelPicker, type PanelSelectorProps } from "./views/panel-selector.ts";
 import { dedicatedPageRenderer, type DedicatedPageProps } from "./views/pages.ts";
-import { renderKanbanPage } from "./views/kanban.ts";
-import type { KanbanMove } from "./lib/kanban.ts";
-import { DEFAULT_SESSION_STAGE, SESSION_STAGE_LABELS } from "./lib/kanban.ts";
-import type { SessionStage } from "./api/schema/sessions.ts";
-import type { SessionCardAction } from "./views/kanban.ts";
 import { VoiceController } from "./controllers/voice-controller.ts";
 import { DictationController } from "./controllers/dictation-controller.ts";
 import { getTranscriptionStatus, postTranscription } from "./api/transcriptions.ts";
@@ -229,14 +227,16 @@ export class HuiApp extends HuiElement {
     paneCreating: () => Boolean(this.paneCreating),
     paneCreationFailed: () => Boolean(this.paneCreationError),
     resetSession: () => {
-      this.backlog.clearSession();
+      this.suggestions.clearSession();
+      this.watchers.clearSession();
       this.showNote("");
       this.composer.resetCommands();
     },
     connectionLost: () => this.composer.resetCommands(),
     adoptSnapshot: (snapshot) => {
       this.composer.adoptSnapshot(snapshot);
-      this.backlog.adoptSnapshot(snapshot.suggestions, snapshot.watchers);
+      this.suggestions.adoptSnapshot(snapshot.suggestions);
+      this.watchers.adoptSnapshot(snapshot.watchers);
     },
     adoptEvent: (event) => this.adoptRunEvent(event),
     statusChanged: (id, status, interrupted) => this.followConversationStatus(id, status, interrupted),
@@ -261,18 +261,25 @@ export class HuiApp extends HuiElement {
   /** The `hui://` address a `?open=app` link offers the desktop app, until the banner is dismissed. */
   @state() private appLink: string | undefined;
   @state() private appLinkDismissed = false;
-  @state() private kanbanMovePendingId = "";
   @state() private draggingSessionId = "";
   @state() private sessionDropTarget = "";
   @state() private sessionMovePendingId = "";
-  private readonly backlog = new BacklogController(this, {
+  private readonly jiraDialogs = new JiraDialogsController(this, {
     notify: (message, failed) => this.sessions.notify(message, failed),
-    showNote: (message, level) => this.showNote(message, level),
     refreshSessions: () => this.refreshSessions(true),
-    paneRegistryChanged: () => void this.onPaneRegistryChange?.(),
+    suggestionFiled: (suggestionId) => this.suggestions.resolved(suggestionId),
+  });
+  private readonly suggestions = new SuggestionController(this, {
     selected: () => this.conversation.selected,
     selectSession: (session) => this.selectSession(session),
-    kanbanOpen: () => this.view === "kanban",
+    refreshSessions: () => this.refreshSessions(true),
+    paneRegistryChanged: () => void this.onPaneRegistryChange?.(),
+    showNote: (message, level) => this.showNote(message, level),
+    openJiraCreate: (session, suggestion) => this.jiraDialogs.openCreate(session, suggestion),
+  });
+  private readonly watchers = new WatcherController(this, {
+    selected: () => this.conversation.selected,
+    showNote: (message, level) => this.showNote(message, level),
   });
   @state() private draggingGroup = "";
   @state() private groupDropTarget: GroupDropTarget | undefined;
@@ -730,7 +737,7 @@ export class HuiApp extends HuiElement {
   private liveClockPoll?: number;
 
   /** Starts the activity clock's once-a-second redraw with a turn on screen and stops it the moment the turn settles or
-   * the operator leaves the chat: Bots, Kanban, Sessions and Settings draw no clock, so they start none. */
+   * the operator leaves the chat: Bots, Sessions and Settings draw no clock, so they start none. */
   private syncLiveClock(): void {
     if (this.view === "home" && this.conversation.streaming) {
       if (this.liveClockPoll !== undefined) return;
@@ -867,7 +874,7 @@ export class HuiApp extends HuiElement {
       const listed = selected && this.listedSession(selected.id);
       // The stream clears an interruption when a run starts; the gateway clears
       // it when a reattached remote run turns out to have finished.
-      // The list is the registry's word on everything HUI writes outside a run (title, goal, stage), so a field it
+      // The list is the registry's word on everything HUI writes outside a run (title, goal), so a field it
       // no longer has is gone here too; only this pane's live status and interruption stay its own.
       if (listed) this.conversation.select({ ...listed, status: selected.status, interrupted: selected.interrupted && listed.interrupted });
       const shellStatus = selected && this.paneGroups.flatMap((group) => group.sessions).find((session) => session.id === selected.id)?.status;
@@ -892,7 +899,7 @@ export class HuiApp extends HuiElement {
     // Check after pane synchronization: removing its last goal/plan also removes the surface without a hide event.
     // Restoring a child later must start closed, not inherit the removed surface's lazy rows.
     if (this.runStatusOpenFor && !this.conversation.selected?.goal && !this.conversation.selected?.progress
-      && !this.childSessions.length && !this.backlog.watchers.length
+      && !this.childSessions.length && !this.watchers.items.length
       && !latestSubagentBatch(this.conversation.subagents, Date.now()).length) this.runStatusOpenFor = "";
   }
 
@@ -944,8 +951,6 @@ export class HuiApp extends HuiElement {
     }
     const sessionsDeleteDialog = this.sessions.deleteConfirm ? this.renderRoot.querySelector?.(".sessions-delete-dialog") : null;
     if (sessionsDeleteDialog instanceof HTMLDialogElement) ensureModal(sessionsDeleteDialog);
-    const backlogRemoveDialog = this.backlog.removing ? this.renderRoot.querySelector?.(".backlog-remove-dialog") : null;
-    if (backlogRemoveDialog instanceof HTMLDialogElement) ensureModal(backlogRemoveDialog);
     const deleteDialog = this.deletingFor ? this.renderRoot.querySelector?.(".delete-session-dialog") : null;
     if (deleteDialog instanceof HTMLDialogElement) {
       ensureModal(deleteDialog);
@@ -1122,16 +1127,6 @@ export class HuiApp extends HuiElement {
       this.setSidebarTab("bots");
       this.ensureBots();
       this.syncBotPanelData();
-      return;
-    }
-    if (target.kind === "kanban") {
-      this.conversation.suspend();
-      this.resetSessionEphemeral();
-      this.pendingSessionId = "";
-      this.activePage = undefined;
-      this.view = "kanban";
-      void this.refreshSessions(true);
-      void this.backlog.refresh();
       return;
     }
     if (target.kind === "extension-page") {
@@ -1408,33 +1403,32 @@ export class HuiApp extends HuiElement {
 
   private openJiraCreate = (session: SessionView) => {
     this.menuFor = "";
-    this.backlog.openJiraCreate(session);
+    this.jiraDialogs.openCreate(session);
   };
 
   private openJiraLink = (session: SessionView) => {
     this.menuFor = "";
-    this.backlog.openJiraLink(session);
+    this.jiraDialogs.openLink(session);
   };
 
   private renderJiraLinkDialog() {
-    if (!this.backlog.jiraLinkSession && !this.backlog.jiraLinkBacklogItem) return null;
+    if (!this.jiraDialogs.link) return null;
     return html`<hui-jira-link-dialog
-      .session=${this.backlog.jiraLinkSession}
-      .backlogItem=${this.backlog.jiraLinkBacklogItem}
-      .onClose=${this.backlog.closeJiraLink}
-      .onLinked=${this.backlog.jiraLinked}
+      .session=${this.jiraDialogs.link}
+      .onClose=${this.jiraDialogs.closeLink}
+      .onLinked=${this.jiraDialogs.linked}
       .onOpenSettings=${() => this.openSurfaceSettings("integrations")}
     ></hui-jira-link-dialog>`;
   }
 
   private renderJiraCreateDialog() {
-    if (!this.backlog.jiraCreateSession && !this.backlog.jiraCreateBacklogItem) return null;
+    const create = this.jiraDialogs.create;
+    if (!create) return null;
     return html`<hui-jira-create-dialog
-      .session=${this.backlog.jiraCreateSession}
-      .backlogItem=${this.backlog.jiraCreateBacklogItem}
-      .suggestion=${this.backlog.jiraCreateSuggestion}
-      .onClose=${this.backlog.closeJiraCreate}
-      .onCreated=${this.backlog.jiraCreated}
+      .session=${create.session}
+      .suggestion=${create.suggestion}
+      .onClose=${this.jiraDialogs.closeCreate}
+      .onCreated=${this.jiraDialogs.created}
       .onOpenSettings=${() => this.openSurfaceSettings("integrations")}
     ></hui-jira-create-dialog>`;
   }
@@ -1471,77 +1465,6 @@ export class HuiApp extends HuiElement {
       .finally(() => {
         this.sessionMovePendingId = "";
       });
-  };
-
-  /** Operator stage placement from the Kanban board. Nothing moves until the
-   * server confirms; the refreshed registry is the only source of the column. */
-  private moveKanbanSession = (session: SessionView, move: KanbanMove) => {
-    if (this.kanbanMovePendingId || (move.stage === undefined && move.group === undefined)) return;
-    const target = (stage: SessionStage | null | undefined, group: string | undefined) => [
-      ...(group !== undefined ? [sessionGroupLabel(group)] : []),
-      ...(stage ? [SESSION_STAGE_LABELS[stage]] : []),
-    ].join(" · ");
-    this.kanbanMovePendingId = session.id;
-    this.sessions.notify(move.stage === null ? `Handing ${session.title} back to the agent…` : `Moving ${session.title} to ${target(move.stage, move.group)}…`);
-    // One PATCH, so a stage and group change land together or not at all.
-    void renameSession(session.id, move)
-      .then((updated) => {
-        const label = SESSION_STAGE_LABELS[updated.stage ?? DEFAULT_SESSION_STAGE];
-        this.sessions.notify(move.stage === null
-          ? `${updated.title} follows its agent again (${label}).`
-          : `Moved ${updated.title} to ${target(move.stage ? updated.stage : undefined, move.group !== undefined ? updated.group : undefined)}.`);
-        if (this.conversation.selected?.id === updated.id) this.conversation.select({ ...this.conversation.selected, group: updated.group, stage: updated.stage, stageOrigin: updated.stageOrigin });
-        return this.refreshSessions(true);
-      })
-      .catch((error: unknown) => {
-        this.sessions.notify(error instanceof Error ? error.message : "Could not move that session.", true);
-      })
-      .finally(() => {
-        this.kanbanMovePendingId = "";
-        // Keep focus on the moved card so keyboard moves can continue.
-        void this.updateComplete.then(() => {
-          this.renderRoot.querySelector<HTMLElement>(`.kanban-card[data-session-id="${CSS.escape(session.id)}"] .kanban-card__title`)?.focus();
-        });
-      });
-  };
-
-  private renderBacklogStartDialog() {
-    if (!this.backlog.starting) return null;
-    return html`<hui-backlog-start-dialog
-      .item=${this.backlog.starting.item}
-      .target=${this.backlog.starting.target}
-      .branchPrefix=${this.control.settings.branchPrefix}
-      .onClose=${this.backlog.closeStart}
-      .onStarted=${this.backlog.started}
-    ></hui-backlog-start-dialog>`;
-  }
-
-  private renderBacklogRemoveDialog() {
-    const item = this.backlog.removing;
-    if (!item) return null;
-    const close = this.backlog.cancelRemove;
-    return html`<dialog class="hui-modal-dialog group-action-dialog backlog-remove-dialog" aria-labelledby="backlog-remove-title"
-      @cancel=${(event: Event) => { event.preventDefault(); close(); }}>
-      <form class="exec-approval-card" method="dialog" @submit=${this.backlog.confirmRemove}>
-        <div class="exec-approval-title" id="backlog-remove-title">Remove “${item.title}” from the backlog?</div>
-        <div class="exec-approval-sub">The local task and its problem and fix notes are deleted. ${item.jira ? `The linked Jira work item ${item.jira.key} is not changed.` : ""}</div>
-        <div class="exec-approval-actions">
-          <button type="submit" class="btn danger" ?disabled=${Boolean(this.backlog.pendingId)}>${this.backlog.pendingId ? "Removing…" : "Remove"}</button>
-          <button type="button" class="btn" @click=${close}>Cancel</button>
-        </div>
-      </form>
-    </dialog>`;
-  }
-
-  private kanbanSessionAction = (session: SessionView, action: SessionCardAction) => {
-    if (action === "open:jira") this.openSessionElsewhere(session, "jira");
-    else if (action === "copy:jira") {
-      const url = session.jiraIssues?.at(-1)?.url;
-      void (url ? writeClipboardText(url) : Promise.resolve(false)).then((copied) => {
-        this.sessions.notify(copied ? "Jira link copied." : "Could not copy to the clipboard.", !copied);
-      });
-    } else if (action === "jira:create") this.openJiraCreate(session);
-    else this.openJiraLink(session);
   };
 
   /** Reorders custom groups. OTHER as the target means "move to the end",
@@ -1984,7 +1907,7 @@ export class HuiApp extends HuiElement {
 
   private toggleWatcher = (watcher: Watcher, open: boolean) => {
     this.setActivityExpanded(`watcher:${watcher.id}`, open);
-    this.backlog.toggleWatcherLog(watcher, open);
+    this.watchers.toggleLog(watcher, open);
   };
 
   private setActivityExpanded = (id: string, expanded: boolean) => {
@@ -2320,7 +2243,8 @@ export class HuiApp extends HuiElement {
   private clearSessionState() {
     this.conversation.clear();
     this.composer.clearSession();
-    this.backlog.clearSession();
+    this.suggestions.clearSession();
+    this.watchers.clearSession();
     const empty = emptySessionPresentation();
     this.showNote(empty.note, empty.noteLevel);
     this.continuing = false;
@@ -3592,27 +3516,26 @@ export class HuiApp extends HuiElement {
         });
       },
       taskSuggestions: {
-        suggestions: this.backlog.taskSuggestions,
-        pendingId: this.backlog.taskSuggestionPendingId,
+        suggestions: this.suggestions.items,
+        pendingId: this.suggestions.pendingId,
         copiedId: suggestionCopyId(this.conversation.copiedId),
         expanded: this.expandedActivityIds,
-        jiraConfigured: this.backlog.jiraConfigured === true,
+        jiraConfigured: this.suggestions.jiraConfigured === true,
         onToggle: (suggestion, open) => this.setActivityExpanded(`suggestion:${suggestion.id}`, open),
-        onStart: this.backlog.startSuggestion,
-        onCreateJira: this.backlog.fileSuggestionInJira,
-        onAddToBacklog: this.backlog.saveSuggestionToBacklog,
+        onStart: this.suggestions.start,
+        onCreateJira: this.suggestions.fileInJira,
         onCopy: (suggestion) => { void this.conversation.copy(taskSuggestionPrompt(suggestion), `suggestion:${suggestion.id}`); },
-        onDismiss: this.backlog.dismissSuggestion,
+        onDismiss: this.suggestions.dismiss,
       },
-      watchers: this.backlog.watchers.length ? {
-        watchers: this.backlog.watchers,
-        pendingId: this.backlog.watcherPendingId,
-        log: this.backlog.watcherLog,
+      watchers: this.watchers.items.length ? {
+        watchers: this.watchers.items,
+        pendingId: this.watchers.pendingId,
+        log: this.watchers.log,
         expanded: this.expandedActivityIds,
         onToggle: this.toggleWatcher,
-        onStop: this.backlog.stopWatcher,
-        onRestart: this.backlog.restartWatcher,
-        onDismiss: this.backlog.dismissWatcher,
+        onStop: this.watchers.stop,
+        onRestart: this.watchers.restart,
+        onDismiss: this.watchers.dismiss,
       } : undefined,
       runError: this.currentRunError(),
       onContinueAfterError: this.continueAfterError,
@@ -3969,7 +3892,6 @@ export class HuiApp extends HuiElement {
       onSessionOptions: this.updateSessionOptions,
       onNewGroup: () => this.openGroupAction("new"),
       onSelectView: this.selectView,
-      onOpenKanban: () => this.navigate({ kind: "kanban" }),
       onOpenPage: this.openPage,
       onSelectSession: this.selectSession,
       onOpenBot: this.openBot,
@@ -4040,8 +3962,6 @@ export class HuiApp extends HuiElement {
       ${this.renderGroupActionDialog()}
       ${this.renderJiraCreateDialog()}
       ${this.renderJiraLinkDialog()}
-      ${this.renderBacklogStartDialog()}
-      ${this.renderBacklogRemoveDialog()}
       ${this.renderForkDialog()}
       ${this.renderBotDialogs()}
       ${this.renderFloatingCallBar()}
@@ -4058,34 +3978,6 @@ export class HuiApp extends HuiElement {
             ? this.renderBotWorkspace()
           : this.view === "surface" && this.activeExtensionPageId
             ? html`<hui-extension-page .extensionId=${this.activeExtensionPageId}></hui-extension-page>`
-          : this.view === "kanban"
-            ? renderKanbanPage({
-                groups: this.listedGroups,
-                loading: this.sessions.loading,
-                error: this.sessions.error,
-                query: this.backlog.query,
-                options: this.backlog.options,
-                movePendingId: this.kanbanMovePendingId,
-                draggingId: this.backlog.draggingId,
-                dropTarget: this.backlog.dropTarget,
-                onQuery: this.backlog.setQuery,
-                onOptions: this.backlog.setOptions,
-                onOpen: this.selectSession,
-                onMove: this.moveKanbanSession,
-                onDragStart: this.backlog.dragStart,
-                onDragEnd: this.backlog.dragEnd,
-                onDragOver: this.backlog.dragOver,
-                onRefresh: () => { void this.refreshSessions(); void this.backlog.refresh(true); },
-                backlog: this.backlog.items,
-                backlogLoading: this.backlog.loading,
-                backlogError: this.backlog.error,
-                backlogJira: this.backlog.jira,
-                backlogPendingId: this.backlog.pendingId,
-                onBacklogGroup: this.backlog.setGroup,
-                onBacklogStart: this.backlog.openStart,
-                onBacklogAction: this.backlog.cardAction,
-                onSessionAction: this.kanbanSessionAction,
-              })
             : this.view === "surface" && this.activePage
               ? dedicatedPageRenderer(this.activePage.id)?.(this.dedicatedPageProps()) ?? (
                   isPiSurface(this.activePage)

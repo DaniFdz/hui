@@ -116,7 +116,7 @@ const NOW = Date.parse("2026-10-23T12:00:00Z");
 function session(id: string, overrides: Partial<SessionView> = {}): SessionView {
   return {
     id, title: `Session ${id}`, group: "", cwd: "/work", displayCwd: "~/work", tool: "pi", status: "idle",
-    stage: "investigation", stageOrigin: "default", createdAt: "2026-10-23T10:00:00Z", updatedAt: "2026-10-23T11:55:00Z",
+    createdAt: "2026-10-23T10:00:00Z", updatedAt: "2026-10-23T11:55:00Z",
     ...overrides,
   };
 }
@@ -277,19 +277,18 @@ test("the work view is three lanes, each holding what the operator can do next",
     session("failed", { status: "idle", runFailed: true, failure: "The key expired." }),
     session("runner", { status: "running" }),
     session("unread", { status: "idle", unread: true }),
-    session("shipped", { status: "idle", stage: "done" }),
     session("parked", { status: "idle" }),
   );
   const markup = page({ groups });
   assert.deepEqual(laneKeys(markup), ["needs-you", "flight", "ready"], "the lanes keep their order");
   assert.deepEqual(rowIds(lane(markup, "needs-you")), ["waiting", "crashed", "failed"], "one lane holds every reason, in the order the registry lists them");
   assert.deepEqual(rowIds(lane(markup, "flight")), ["runner"]);
-  assert.deepEqual(rowIds(lane(markup, "ready")), ["unread", "shipped", "parked"], "an unread answer and a finished stage are parked");
+  assert.deepEqual(rowIds(lane(markup, "ready")), ["unread", "parked"], "an unread answer and a parked session are ready");
   assert.match(lane(markup, "ready"), /Unread answer/u);
   assert.match(lane(markup, "needs-you"), /dashboard-row__failure">The provider answered 500\./u);
   assert.match(lane(markup, "flight"), /dashboard-row__progress">Running/u);
   assert.deepEqual([...markup.matchAll(/data-lane=([\w-]+)>\s*<strong class="dashboard-stat__count">(\d+)/gu)].map((match) => `${match[1]} ${match[2]}`),
-    ["needs-you 3", "flight 1", "ready 3"], "the stat strip counts one cell per lane");
+    ["needs-you 3", "flight 1", "ready 2"], "the stat strip counts one cell per lane");
   assert.equal(markup.match(/class="dashboard-stat"/gu)?.length, 3, "three cells, not five");
 });
 
@@ -616,10 +615,10 @@ test("the stat strip, the count line and the filters narrow together, and a deci
   const patches: Partial<SessionFilters>[] = [];
   const groups: SessionGroup[] = [
     { label: "HUI", sessions: [
-      session("run", { group: "HUI", status: "running", stage: "implementation" }),
-      session("ask", { group: "HUI", status: "waiting", stage: "testing", worker: { id: "w1", name: "Workspace One" } }),
+      session("run", { group: "HUI", status: "running" }),
+      session("ask", { group: "HUI", status: "waiting", worker: { id: "w1", name: "Workspace One" } }),
     ] },
-    { label: "Other", sessions: [session("parked", { group: "Other", status: "idle", stage: "investigation" })] },
+    { label: "Other", sessions: [session("parked", { group: "Other", status: "idle" })] },
   ];
   const asked = ask("plan", { group: "Other", title: "Approve the release" });
   const render = view({ groups, board: board([], [asked]), onFilters: (patch) => patches.push(patch) });
@@ -627,7 +626,7 @@ test("the stat strip, the count line and the filters narrow together, and a deci
   assert.match(markup, /<input type="search" aria-label="Search sessions" placeholder="Search title, project or decision"/u);
   assert.match(markup, /dashboard-count__matched">3 of 3 sessions<\/strong>\s*<span class="dashboard-count__asks">· 1 decision</u);
   const drawn = pickers(render);
-  assert.deepEqual(drawn.map((picker) => [picker.label, picker.value]), [["Group", "all"], ["Status", "all"], ["Worker", "all"], ["Stage", "all"]]);
+  assert.deepEqual(drawn.map((picker) => [picker.label, picker.value]), [["Group", "all"], ["Status", "all"], ["Worker", "all"]]);
   assert.deepEqual(drawn[0]!.options.map(({ value, label }) => ({ value, label })), [
     { value: "all", label: "All groups" },
     { value: "filter:HUI", label: "HUI (2)" },
@@ -636,8 +635,7 @@ test("the stat strip, the count line and the filters narrow together, and a deci
 
   drawn[0]!.onChange("filter:Other");
   drawn[1]!.onChange("all");
-  drawn[3]!.onChange("filter:testing");
-  assert.deepEqual(patches, [{ group: "Other" }, { status: "" }, { stage: "testing" }], "the sentinel filters nothing");
+  assert.deepEqual(patches, [{ group: "Other" }, { status: "" }], "the sentinel filters nothing");
 
   const byGroup = page({ groups, board: board([], [asked]), filters: { ...EMPTY_FILTERS, group: "Other" } });
   assert.deepEqual(cardIds(byGroup), ["plan"], "a decision narrows by its group");
@@ -755,7 +753,7 @@ test("the page draws no native title tooltip, keeping its detail in HUI's own to
   const render = view({ groups, board: board([row("long")], [ask("a1", { options: [{ id: "go", label: "Go" }] })]), metrics: metrics() });
   const markup = text(render) + hostPage({ groups, metrics: metrics() });
   assert.doesNotMatch(markup, /\stitle=/u, "no element the page serializes falls back to the browser's own tooltip");
-  assert.deepEqual(pickers(render).map((picker) => picker.showOptionTooltips), [false, false, false, false],
+  assert.deepEqual(pickers(render).map((picker) => picker.showOptionTooltips), [false, false, false],
     "each filter picker keeps its option values out of a native title, where the serialized markup cannot show it");
   assert.match(workArea(markup), new RegExp(`dashboard-row__title-text">${title}<`, "u"), "a long title keeps its two lines");
   assert.match(workArea(markup), new RegExp(`dashboard-chip--worker[^>]*data-hui-tooltip=${worker}>${worker}<`, "u"),

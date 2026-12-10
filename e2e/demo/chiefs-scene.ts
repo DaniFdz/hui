@@ -200,17 +200,16 @@ async function senderShown(d: Director, contains: string, timeout = 10_000) {
   }
 }
 
-/** Waits for the three children's own stages: Testing for the API, Implementation for the page, Investigation for the
- * tests. Only the first two changed value: the tests child sits in Investigation by default, and only its own
- * `set_stage` says so. A collapsed group hides its rows, so the caller opens it first. */
-async function waitForStages(d: Director, timeout = 180_000) {
-  const stages = ["testing", "implementation", "investigation"];
+/** Waits for what the three children's rows say: the API idle once it reports, the page and the tests still running, each
+ * row drawing its own status. A collapsed group hides its rows, so the caller opens it first. */
+async function waitForStatuses(d: Director, timeout = 180_000) {
+  const rows: [string, string][] = [["Invite API", "idle"], ["Invite page", "running"], ["Invite tests", "running"]];
   const deadline = Date.now() + timeout;
   for (;;) {
-    const shown = await Promise.all(stages.map((stage) => d.find({ css: `[data-session-group="Referrals"] [data-session-stage="${stage}"]` })));
+    const shown = await Promise.all(rows.map(([title, status]) => d.find({ css: `[data-session-group="Referrals"] [data-testid="session-row"] a[data-status="${status}"]`, contains: title })));
     if (shown.every(Boolean)) return;
     await d.stage(`document.getElementById("app").contentDocument?.querySelector('[data-session-group="Referrals"]')?.scrollIntoView({ block: "center" })`);
-    if (Date.now() > deadline) throw new Error(`The Referrals sessions did not reach ${stages.join(", ")}.`);
+    if (Date.now() > deadline) throw new Error(`The Referrals sessions did not read ${rows.map(([title, status]) => `${title} ${status}`).join(", ")}.`);
     await sleep(400);
   }
 }
@@ -269,7 +268,6 @@ export const chiefsScripts: Script[] = [
       { wait: 800, calls: [{ name: "write", input: { path: "src/invites.js", content: INVITES_WITH_LINK } }] },
       { wait: 800, calls: [{ name: "write", input: { path: "test/invites-api.test.js", content: INVITES_API_TEST } }] },
       { wait: 800, calls: [{ name: "bash", input: { command: "node --test", timeout: 60 } }] },
-      { wait: 600, calls: [{ name: "set_stage", input: { stage: "testing" } }] },
       // HUI's supervisor judges a session a chief started the moment it stops, and the clip reads the chief's chat just
       // after its reply: this session keeps working until that beat is over, then gives the reply the clip waits for.
       { wait: 20_000, say: (results) => suitePassed(results)
@@ -280,7 +278,6 @@ export const chiefsScripts: Script[] = [
   {
     when: "Build the invite page",
     turns: [
-      { wait: 800, calls: [{ name: "set_stage", input: { stage: "implementation" } }] },
       // The page is a longer job than the clip: its session is still working when the clip ends, so its stop never
       // reaches the chief's chat while the clip reads it.
       { wait: 180_000, say: "The invite page is next: the code, its link and a copy button on one screen, built in `src/invite-page.js` with the group's short copy." },
@@ -289,7 +286,6 @@ export const chiefsScripts: Script[] = [
   {
     when: "Cover the referral flow",
     turns: [
-      { wait: 800, calls: [{ name: "set_stage", input: { stage: "investigation" } }] },
       // As for the page: still working when the clip ends, so the chief's chat stays its own three-session reply.
       { wait: 180_000, say: "Mapping the referral flow before I write cases: a code for a new order, a reused code, and one that has expired." },
     ],
@@ -425,16 +421,16 @@ export const chiefsScene: Scene = {
     await d.pause(3_500);
     await d.zoom();
 
-    // The child's own report, then the three stages the group holds: the clip skips the work in between.
+    // The child's own report, then the three rows the group holds: the clip skips the work in between.
     await d.cut(async () => {
       await latest(d);
       await d.waitFor({ contains: "so this is ready for review." }, 180_000);
-      // A collapsed group draws no children, so no stage to wait for: open it the way a reader does, once.
+      // A collapsed group draws no children, so no row to wait for: open it the way a reader does, once.
       if (await d.find({ css: '[data-session-group="Referrals"] .session-group__toggle[aria-expanded="false"]' })) {
         await d.click({ css: '[data-session-group="Referrals"] .session-group__toggle' });
         await d.waitFor({ css: '[data-session-group="Referrals"] .session-group__toggle[aria-expanded="true"]' }, 10_000);
       }
-      await waitForStages(d);
+      await waitForStatuses(d);
     });
     await latest(d);
     await centre(d, { contains: "so this is ready for review." });
@@ -442,11 +438,11 @@ export const chiefsScene: Scene = {
     await d.pause(2_400);
     await d.zoom();
 
-    await d.caption("Each session sets its own stage");
+    await d.caption("Each session says what it is doing");
     await d.say("watch");
     await bring(d, '[data-session-group="Referrals"]');
     await d.waitFor({ css: '[data-session-group="Referrals"]' });
-    // The clip closes on the group held at 1.7×, its three sessions and their three stages: only the caption leaves. The
+    // The clip closes on the group held at 1.7×, its three sessions and their three statuses: only the caption leaves. The
     // screencast's 4K frames reach the encode about a second late, so the tail without it holds longer than that and the
     // clip does not end on a caption.
     await d.zoom({ css: '[data-session-group="Referrals"]' }, 1.7);

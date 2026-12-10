@@ -98,7 +98,7 @@ export function createSessionActionRoutes(deps: {
         }
         const openedRecord = await liveSessions.markRead(id);
         // The live record is what its runtime booted with; the registry is what HUI has written since (a title, a
-        // goal, a stage), so opening reads that and lets the runtime answer only for the fields it owns.
+        // goal), so opening reads that and lets the runtime answer only for the fields it owns.
         const persisted = (await readRegistry()).find((each) => each.id === id) ?? openedRecord;
         return reply(SessionOpenResponse, {
           session: toView(persisted, liveSessions.status(id)),

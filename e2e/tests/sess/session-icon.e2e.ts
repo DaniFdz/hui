@@ -3,7 +3,7 @@ import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
 test("Icon sets a preset, a custom emoji or no icon, and the icon survives a reload", { tags: ["SESS-033"] }, async ({ screen, hui }) => {
-  const row = screen.getByRole("link", { name: "Iconic session, status idle, tool durable, stage investigation" });
+  const row = screen.getByRole("link", { name: "Iconic session, status idle, tool durable" });
   const icon = async () => {
     await hui.sessionList();
     await hui.sessionMenu("Iconic session");

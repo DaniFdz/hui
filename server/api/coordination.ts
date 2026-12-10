@@ -80,8 +80,6 @@ export const DurableAsk = Type.Object({
   planDigest: Type.Optional(Type.String()),
   /** The live pending question this ask mirrors, when there is one. */
   questionId: Type.Optional(Type.String()),
-  /** Which phase the card belongs to, when the ask is a plan's approval. */
-  stage: Type.Optional(Type.String()),
   prLabel: Type.Optional(Type.String()),
   prUrl: Type.Optional(Type.String()),
   options: Type.Array(AskOption),

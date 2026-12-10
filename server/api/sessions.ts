@@ -1,4 +1,4 @@
-/** Public session payloads: the `SessionView` wire shape, groups, stages, list updates, questionnaires and metrics. */
+/** Public session payloads: the `SessionView` wire shape, groups, list updates, questionnaires and metrics. */
 import { Type, type Static } from "typebox";
 import { SessionPullRequest } from "./github.ts";
 
@@ -13,17 +13,6 @@ export const SessionJiraIssue = Type.Object({
 }, { $id: "SessionJiraIssue" });
 export type SessionJiraIssue = Static<typeof SessionJiraIssue>;
 
-export const SessionStage = Type.Union([
-  Type.Literal("investigation"), Type.Literal("implementation"), Type.Literal("testing"), Type.Literal("done"),
-], { $id: "SessionStage" });
-export type SessionStage = Static<typeof SessionStage>;
-
-/**
- * How much a Durable session decides on its own. `off` reports to whoever started it and writes no code until the
- * operator asks; `plan-first` submits a plan and stops until it is approved; `full-auto` records the plan and drives the
- * task to a verified draft pull request. `autonomous` is the boolean older records carry, and `plan-first` is what it
- * means (`resolveAutonomousMode`).
- */
 export const AutonomousMode = Type.Union([
   Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"),
 ], { $id: "AutonomousMode" });
@@ -52,14 +41,6 @@ const GROUP_SUPERVISOR_MODES: readonly string[] = ["auto", "rules-only", "off"];
 export function isGroupSupervisorMode(value: unknown): value is GroupSupervisorMode {
   return typeof value === "string" && GROUP_SUPERVISOR_MODES.includes(value);
 }
-
-export const SessionStageSource = Type.Union([
-  Type.Literal("operator"), Type.Literal("agent"), Type.Literal("pullRequest"),
-], { $id: "SessionStageSource" });
-export type SessionStageSource = Static<typeof SessionStageSource>;
-
-export const SessionStageOrigin = Type.Union([SessionStageSource, Type.Literal("default")], { $id: "SessionStageOrigin" });
-export type SessionStageOrigin = Static<typeof SessionStageOrigin>;
 
 export const SessionGoalStatus = Type.Union([
   Type.Literal("active"), Type.Literal("paused"), Type.Literal("blocked"), Type.Literal("complete"),
@@ -194,10 +175,7 @@ export const SessionView = Type.Object({
   parentId: Type.Optional(Type.String()),
   subagent: Type.Optional(SessionSubagent),
   bot: Type.Optional(Type.Object({ id: Type.String(), handle: Type.String(), name: Type.String() })),
-  /** The bot that started this session with `create_session`; absent for a bot's own chat and older records. */
   createdBy: Type.Optional(Type.Object({ id: Type.String(), handle: Type.String(), name: Type.String() })),
-  stage: SessionStage,
-  stageOrigin: SessionStageOrigin,
   /** The mode an Autonomous session runs in; absent on a session that is not one. */
   autonomousMode: Type.Optional(AutonomousMode),
   goal: Type.Optional(SessionGoal),
