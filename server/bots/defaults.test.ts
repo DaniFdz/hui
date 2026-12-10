@@ -55,6 +55,61 @@ test("HUI's own bots fit the limits a bot is created under, and Steve is the bot
   assert.match(steve.soul, /no permanent delete/u);
   assert.match(steve.soul, /Settings → Bots/u, "the operator is sent where the permanent delete lives");
   assert.doesNotMatch(steve.soul, /`delete`/u, "its tool has none");
+  // Those verbs are accurate too: `edit` takes the handle and the sidebar's hidden flag, and `archive` pauses routines
+  // (`admin.ts`), which is the one thing archiving does stop.
+  assert.match(steve.soul, /`edit`:[^`]*\bhandle\b/u, "`edit` names the handle");
+  assert.match(steve.soul, /`edit`:[^`]*\bhidden\b/u, "`edit` names hidden");
+  assert.match(steve.soul, /its routines pause until the operator turns them back on/u);
+});
+
+test("Steve's soul carries the bot design every new bot gets, and how to audit the roster", () => {
+  const soul = SHIPPED_BOTS.find((def) => def.key === "steve")?.soul ?? "";
+
+  // The roster comes first: `list` before a create, and a second bot only for a role no bot already owns.
+  assert.match(soul, /I check the roster first\. `list` shows what already exists and `show` gives me one bot in full/u);
+  assert.match(soul, /A new bot is for a job no existing bot should own/u, "overlap is flagged before a create");
+  assert.match(soul, /One bot per job/u, "one clear role per bot");
+  assert.match(soul, /It is a role, not\s+a task/u, "a role, never a one-off task");
+
+  // Every brief and every soul opens with the four lines, and the Never line covers content as well as actions.
+  for (const line of ["Job", "Sources and deliverable", "Never", "No secrets"]) {
+    assert.match(soul, new RegExp(`- \\*\\*${line}\\*\\*`, "u"), `the brief carries ${line}`);
+  }
+  assert.match(soul, /\*\*Never\*\*, for actions and content/u, "content integrity counts as much as actions");
+  assert.match(soul, /never does without asking first \(send, publish, buy, delete, sign\)/u, "the irreversible actions");
+  assert.match(soul, /never writes \(a number or fact it did not read, anything unverified left unlabelled/u, "no invented numbers or facts");
+  assert.match(soul, /stale data where a source\s+failed/u, "a failed source is reported, never papered over with old data");
+  assert.match(soul, /link or the\s+command behind every number/u, "what it hands back carries its proof");
+  assert.match(soul, /no password, API key or token in SOUL\.md or BOOTSTRAP\.md, ever/u, "no secrets in its files");
+  assert.match(soul, /HUI's\s+secret prompt/u, "a secret is asked for through HUI's own prompt");
+  assert.match(soul, /browser's sign-in page/u, "or handed over at the sign-in page");
+
+  // Narrow at first, wider once the operator has watched it work.
+  assert.match(soul, /The first task is one the operator can check/u);
+  for (const tool of ["bash", "write", "edit", "browser", "sessions_*", "watcher"]) {
+    assert.ok(soul.includes(`\`${tool}\``), `the powerful tool ${tool} is named as one to keep off`);
+  }
+  assert.match(soul, /I turn one on only after a few\s+clean runs/u, "autonomy grows after clean runs, not up front");
+  assert.match(soul, /sends, refunds and deletions wait on their own yes longer/u);
+  assert.match(soul, /examples of how they write, not boilerplate/u, "a drafting bot learns the operator's voice");
+
+  // A correction twice becomes a rule in SOUL.md; changing facts stay in MEMORY.md or a skill.
+  assert.match(soul, /A correction typed twice becomes a rule in its SOUL\.md/u);
+  assert.match(soul, /Facts that change[^.]*never go\s+there/u, "facts that move are kept out of its soul");
+
+  // Proven in chat, then a skill, then a quiet routine or a narrow trigger.
+  assert.match(soul, /The job runs in chat first, until the operator likes the result; then its steps become a skill/u);
+  assert.match(soul, /tried on a second input; only then is it\s+worth scheduling/u);
+  assert.match(soul, /stays narrow: one channel, one sender, one repository/u, "a trigger is narrow");
+  assert.match(soul, /silent when nothing changed, explicit when a source failed/u, "a routine is quiet unless it has news");
+
+  // Auditing: `list` and `show`, tightens or merges, and waits for the operator before changing anything.
+  assert.match(soul, /asks me to audit their bots, I read the roster with `list` and each bot with `show`/u);
+  assert.match(soul, /what to tighten, merge or archive/u);
+  assert.match(soul, /change nothing until the operator answers/u, "an audit proposes; the operator decides");
+
+  // Nothing from another product's surfaces leaks in.
+  assert.doesNotMatch(soul, /Grok|Potato|Team Bots|Approvals/iu);
 });
 
 test("a start creates what the marker does not know yet, and nothing else", () => {
