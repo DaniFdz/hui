@@ -143,6 +143,8 @@ export type ShellProps = {
   view: NavId;
   activePage?: HuiPage;
   pages: readonly HuiPage[];
+  /** How many sessions need the operator now: the count the Dashboard entry carries, and nothing at zero. */
+  needsYou: number;
   selectedSessionId: string;
   splitSessionId: string;
   openSessionIds?: ReadonlySet<string>;
@@ -869,12 +871,15 @@ export function renderSidebar(props: ShellProps) {
           ${botsTab ? nothing : html`<nav class="sidebar-nav" aria-label="Primary navigation" data-testid="primary-navigation">
             ${PRIMARY_NAV.map((item) => {
               const page = props.pages.find((candidate) => candidate.id === item.id);
+              const needsYou = item.id === "dashboard" ? Math.max(0, Math.trunc(props.needsYou)) : 0;
+              const count = needsYou ? `${needsYou} session${needsYou === 1 ? "" : "s"} need${needsYou === 1 ? "s" : ""} you` : "";
               return page ? html`
                 <a
                   href=${navigationPath({ kind: "page", page })}
                   class="nav-item sidebar-nav__item ${props.view === "surface" && props.activePage?.id === page.id ? "nav-item--active" : ""}"
                   data-testid="nav-item"
                   aria-current=${props.view === "surface" && props.activePage?.id === page.id ? "page" : "false"}
+                  aria-label=${count ? `${item.label}, ${count}` : nothing}
                   @click=${(event: MouseEvent) => {
                     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
                     event.preventDefault();
@@ -884,6 +889,7 @@ export function renderSidebar(props: ShellProps) {
                 >
                   <span class="nav-item__icon" aria-hidden="true">${item.icon}</span>
                   <span class="nav-item__text">${item.label}</span>
+                  ${count ? html`<span class="nav-item__count" data-testid="dashboard-needs-you-count" data-hui-tooltip=${count} aria-hidden="true">${needsYou}</span>` : nothing}
                 </a>${item.id === "contributions" ? kanbanNavItem(props) : nothing}` : nothing;
             })}
           </nav>`}

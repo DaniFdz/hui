@@ -471,6 +471,24 @@
   white-space: nowrap;
 }
 
+/* The count of sessions waiting on the operator, at the trailing edge of the Dashboard entry. The sidebar narrows to
+   200px, so the number keeps its room and the label gives up its own with an ellipsis instead. */
+.app-shell .nav-item__count {
+  flex: 0 0 auto;
+  margin-left: auto;
+  min-width: 18px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--warn) 34%, transparent);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+  font-size: calc(11px * var(--control-ui-text-scale));
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  text-align: center;
+}
+
 .app-shell .nav-item__icon svg {
   width: 16px;
   height: 16px;

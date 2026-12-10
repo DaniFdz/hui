@@ -84,6 +84,7 @@ import {
 import { closeModal, ensureModal } from "./lib/modal-dialog.ts";
 import { documentTitle } from "./lib/document-title.ts";
 import { DashboardController, GATEWAY_MACHINE } from "./controllers/dashboard-controller.ts";
+import { needsYou } from "./lib/dashboard.ts";
 import { AutomationController } from "./controllers/automation-controller.ts";
 import { SettingsController } from "./controllers/settings-controller.ts";
 import { UpdateController } from "./controllers/update-controller.ts";
@@ -1881,6 +1882,19 @@ export class HuiApp extends HuiElement {
     return this.listedGroupsCache;
   }
 
+  /** The count the sidebar's Dashboard entry carries: the same sessions the page lists under *Needs you*, read from
+   * the live list once per change of it rather than once per render. */
+  private needsYouSource: readonly SessionGroup[] | undefined;
+  private needsYouCache = 0;
+  private get needsYouCount(): number {
+    const groups = this.listedGroups;
+    if (this.needsYouSource !== groups) {
+      this.needsYouSource = groups;
+      this.needsYouCache = needsYou(groups).length;
+    }
+    return this.needsYouCache;
+  }
+
   private activeBot(): BotView | undefined {
     return this.bots.list.find((bot) => bot.id === this.activeBotId);
   }
@@ -3000,6 +3014,7 @@ export class HuiApp extends HuiElement {
       view: this.view,
       activePage: this.activePage,
       pages: availablePages(this.control.settings.labs),
+      needsYou: this.needsYouCount,
       selectedSessionId: this.view === "bot" ? "" : this.conversation.selected?.id ?? "",
       splitSessionId: "",
       openSessionIds: new Set(this.work.layout && sessionPanes(this.work.layout).length > 1 ? sessionPanes(this.work.layout).map(({ sessionId }) => sessionId) : []),

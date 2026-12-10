@@ -4160,3 +4160,25 @@ web page: the iOS app has no screen for them. Its outcomes are therefore web use
 cases, and PAGE-044 and PAGE-045 are excluded on iOS rather than left on its
 backlog, as the Usage page is. When the iPhone app gets a Dashboard of its own,
 that screen is its own use case with its own shared test.
+
+### The Dashboard entry counts what needs you (2026-12-10)
+
+The owner asked that the Dashboard's status update constantly, so that whatever
+needs them shows on the sidebar, and that neither screen needs a refresh.
+
+The Dashboard page already follows the live session list: with it open, a
+session's status, its stage, its unread mark and a new session all landed with no
+reload. What was missing was the sidebar saying how much waits.
+
+- **The Dashboard entry carries that count.** It is the number of sessions the
+  page lists under *Needs you*, read with the same rule from the same list, so
+  the pill and the page can never disagree. A bot chat, an archived session, a
+  subagent and a session idle in Done are never counted.
+- **It is a pill at the entry's trailing edge**, in the warning colour, with
+  nothing drawn at zero: the entry reads plain *Dashboard* while nothing waits.
+  Its words, *3 sessions need you*, are the link's accessible name and the
+  tooltip its pointer or focus opens.
+- **Both follow the stream.** The count and the page read the session list the
+  app already holds, so a session that starts, stops, changes stage, is marked
+  unread or is created lands on both without a reload. Neither adds a poll: the
+  Dashboard's five-second poll still serves the host and worker metrics alone.

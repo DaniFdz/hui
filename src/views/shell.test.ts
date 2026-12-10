@@ -140,6 +140,29 @@ test("the sidebar lists Dashboard only while Labs → Dashboard is on", () => {
   assert.match(rendered(false), /href=\/usage\b/u, "the other destinations stay");
 });
 
+test("the Dashboard entry counts the sessions that need you, and says nothing at zero", () => {
+  const rendered = (needsYou: number) => markup(renderSidebar({
+    view: "home", pages: availablePages({ ...DEFAULT_SETTINGS.labs, dashboard: true }), needsYou, selectedSessionId: "", splitSessionId: "",
+    groups: [], draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "",
+    importNote: "", importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
+    draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
+    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+  } as unknown as Parameters<typeof renderSidebar>[0]));
+  const entry = (html: string, path: string) => html.match(new RegExp(`<a\\s+href=${path}[\\s\\S]*?</a>`, "u"))?.[0] ?? "";
+  const none = rendered(0);
+  assert.ok(entry(none, "/dashboard"), "the Dashboard entry is drawn");
+  assert.doesNotMatch(entry(none, "/dashboard"), /aria-label=[^\n]*\S/u, "nothing waiting leaves the entry named Dashboard");
+  assert.doesNotMatch(none, /nav-item__count/u, "nothing waiting draws no count");
+  const one = rendered(1);
+  assert.match(entry(one, "/dashboard"), /aria-label=Dashboard, 1 session needs you/u, "the entry names what waits");
+  assert.match(entry(one, "/dashboard"), /class="nav-item__count"[^>]*data-hui-tooltip=1 session needs you[^>]*>1</u);
+  const many = rendered(3);
+  assert.match(entry(many, "/dashboard"), /aria-label=Dashboard, 3 sessions need you/u);
+  assert.match(entry(many, "/dashboard"), />3<\/span>/u);
+  assert.equal(many.split("nav-item__count").length - 1, 1, "only the Dashboard entry carries the count");
+  assert.doesNotMatch(entry(many, "/usage"), /nav-item__count/u, "no other destination is counted");
+});
+
 test("Settings stays available while the Bots list is showing", () => {
   assert.match(sidebar(1), /sidebar-nav__settings[\s\S]*>Settings</u);
   assert.match(sidebar(1, "", "bots"), /sidebar-nav__settings[\s\S]*>Settings</u);

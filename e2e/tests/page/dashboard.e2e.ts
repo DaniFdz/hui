@@ -156,3 +156,33 @@ test("Needs you leads with a question, then an unread answer, then parked work, 
   await expect(needsYou.getByRole("listitem").nth(1)).toContainText("Unread");
   await expect(needsYou.getByRole("listitem").nth(3)).not.toContainText("Unread");
 });
+
+test("The Dashboard entry counts what needs the operator, and both follow a run that settles without a reload", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const settings = await hui.api<Labs>("GET", "/__hui/settings");
+  await hui.api("PUT", "/__hui/settings", { ...settings, labs: { ...settings.labs, dashboard: true } });
+  const navigation = screen.getByTestId("primary-navigation");
+  const count = navigation.getByTestId("dashboard-needs-you-count");
+  const active = screen.getByTestId("dashboard-active-sessions");
+  const needsYou = screen.getByTestId("dashboard-needs-you");
+
+  const session = await hui.createSession({ title: "Dashboard badge" });
+  await hui.open("/dashboard");
+  await expect(count).toHaveText("1");
+  await expect(navigation.getByRole("link", "Dashboard, 1 session needs you")).toBeVisible();
+  await expect(screen.getByTestId("dashboard-summary")).toContainText("1 needs you");
+
+  // A run in flight asks nothing of the operator, so the entry drops its count and the page stops listing the session.
+  await hui.open(`/sessions/${session.id}`);
+  await screen.getByLabel("Message").fill("E2E_REPLAY");
+  await screen.getByRole("button", "Send message").tap();
+  await hui.provider.held();
+  await navigation.getByText("Dashboard").tap();
+  await expect(active).toContainText("Running");
+  await expect(count).toBeHidden();
+
+  // The run settles while the Dashboard stays open: the gateway pushes the new status and neither screen is reloaded.
+  await hui.provider.release();
+  await expect(needsYou.getByText("Dashboard badge")).toBeVisible();
+  await expect(count).toHaveText("1");
+  await expect(screen.getByTestId("dashboard-summary")).toContainText("1 needs you");
+});
