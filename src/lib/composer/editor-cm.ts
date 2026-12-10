@@ -42,6 +42,7 @@ import {
   indentMarkdownLines,
   fenceEnterAt,
   isHttpUrl,
+  leaveListOnDelete,
   wrapSelectionAsLink,
   type TextEdit,
 } from "./markdown-shortcuts.ts";
@@ -433,6 +434,16 @@ class MarkdownComposerEditor implements ComposerEditor {
       }
       // No Markdown block here: the browser moves focus, as it always did.
       return false;
+    }
+
+    // An empty item's own delete leaves the list in one press, instead of deleting characters nobody can see.
+    if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey && !event.ctrlKey && range.empty) {
+      const left = leaveListOnDelete(source, range.head);
+      if (left) {
+        event.preventDefault();
+        this.#applyEdit(left);
+        return true;
+      }
     }
 
     if (event.key !== "Enter" || event.altKey) return false;
