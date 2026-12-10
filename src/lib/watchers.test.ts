@@ -23,6 +23,20 @@ test("watcher state labels and notes distinguish failures and missing processes"
   assert.match(watcherStateNote({ state: "dead" }), /recorded no exit status/u);
 });
 
+test("a running watcher HUI could not check keeps running and says what it could not confirm", () => {
+  assert.match(watcherStateNote({ state: "running", liveness: "unconfirmed" }), /could not confirm this process is still alive/u);
+  assert.equal(watcherStateNote({ state: "running" }), "", "a confirmed running watcher has nothing to explain");
+  assert.equal(watcherStateNote({ state: "stopped", liveness: "unconfirmed" }), "", "only a running watcher can be unconfirmed");
+  const [kept, settled, garbled] = parseWatchers([
+    { id: "a", purpose: "Wait", command: "true", startedAt: "2026-10-02T10:00:00.000Z", state: "running", liveness: "unconfirmed" },
+    { id: "b", purpose: "Settled", command: "true", startedAt: "2026-10-02T10:00:00.000Z", state: "stopped", liveness: "unconfirmed" },
+    { id: "c", purpose: "Unknown word", command: "true", startedAt: "2026-10-02T10:00:00.000Z", state: "running", liveness: "maybe" },
+  ]);
+  assert.equal(kept?.liveness, "unconfirmed");
+  assert.equal(settled?.liveness, "unconfirmed", "the snapshot says it; the note decides when it applies");
+  assert.equal(garbled?.liveness, undefined);
+});
+
 test("a settled watcher's event reads as the wait, how it ended and what it printed, not its instructions", () => {
   assert.deepEqual(parseWatcherEvent([
     "[HUI watcher event]",

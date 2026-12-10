@@ -2507,13 +2507,15 @@ running), the purpose, the latest non-empty log line and a one-word state with
 its time (phones keep only the purpose and state until a row is opened).
 Several watchers collapse into one summary line (*N watchers · M running ·
 purpose*); nothing floats over the conversation. State is derived
-from reality, never guessed: `running` only while HUI can prove its own shell
-still runs the watcher — the recorded PID answers `ps` as `/bin/sh <script HUI
-wrote>`, so a PID the kernel later gave to another process reads dead — or, once
-that shell is gone, while a process that started with it still runs in its
-process group; `done` or `failed` from the recorded exit status, `stopped` after
-an operator stop, and `dead` when none of that is left, when no exit record
-exists, and when the check could not answer at all. Opening a row shows the
+from reality, never guessed: `running` while HUI can prove its own shell
+still runs the watcher — the recorded PID's command line names the script HUI
+wrote, read from `/proc` on Linux and from `ps` on macOS, so a PID the kernel
+later gave to another process reads dead — or, once that shell is gone, while a
+process that started with it still runs in its process group; `done` or `failed`
+from the recorded exit status, `stopped` after an operator stop, and `dead` only
+when none of that is left and no exit record exists. A check HUI cannot make is
+not a death: the watcher keeps reading `running`, marked unconfirmed on its row,
+until a later check answers. Opening a row shows the
 target link, the outcome, start and end times, why a watcher failed or died, a
 bottom-anchored log tail that follows new output, the PID and log path, and
 *Stop* while running or *Restart* and *Dismiss* once settled. The command runs
@@ -2521,6 +2523,38 @@ with the session's own local access; HUI does not sandbox it. The registry
 lives in `~/.config/hui/watchers.json` with one log per watcher under
 `~/.config/hui/watchers/`; deleting a conversation stops and forgets its
 watchers.
+
+### A check HUI cannot make is not a death (2026-12-10)
+
+Watchers on a machine whose PATH carries no `ps` — a Nix-provided gateway, for
+one — read dead seconds after they started, five waits in one day, while their
+shells kept running and logging. The liveness check shells out to `ps` for both
+of its questions and swallowed the failure, so every answer was "no". `pkill`
+is missing from the same PATH, so a stop could not reach them either.
+
+- **The kernel is asked first.** On Linux the recorded PID's identity comes from
+  `/proc/<pid>/cmdline`, and its process group from `/proc/<pid>/stat` (`pgrp`
+  and the start time, calibrated once against this gateway's own start), so no
+  tool on PATH has to exist. `ps` stays the answer on macOS, which has no
+  `/proc`.
+- **No answer ends nothing.** A liveness check that cannot answer keeps the
+  watcher `running` and marks the view `liveness: "unconfirmed"`, which its row
+  reads as *Running · unconfirmed* and its opened details explain. Only a
+  definite "the process is not there" reads `dead`. This supersedes the *No
+  proof, no running* rule of [Running has to be
+  proven](#running-has-to-be-proven-2026-10-27): ending a wait HUI could not
+  check cost the operator the wait itself, and a wait that runs too long is the
+  cheaper mistake.
+- **Stop and restart keep their guards.** *Stop* still ends what the check could
+  not rule out, and `restart` and a `keepRunning` revival are still refused
+  while the death is unproven, so a command never runs twice.
+- **What stays unknown.** A host whose `/proc` cannot be read (`hidepid`, for
+  one) keeps its watchers *Running · unconfirmed* instead of dead, and so does a
+  watcher whose shell is gone while its group cannot be dated. `dead` therefore
+  means the kernel said the process is gone.
+- **Stored data.** No record gains a field: the view gains an optional
+  `liveness: "unconfirmed"`, derived on every refresh, so no `hui doctor` check
+  applies.
 
 ### A settled watcher tells its conversation (2026-10-28)
 
@@ -2575,12 +2609,16 @@ claim instead of losing it.
 - **The shell is identified by its command line.** HUI wrote the script this
   watcher runs, so the recorded PID counts only while `ps` reports that script
   in its command line. A reused PID, or a process HUI cannot inspect, reads
-  `dead`.
+  `dead`. (Where the command line is read from changed in [A check HUI cannot
+  make is not a
+  death](#a-check-hui-cannot-make-is-not-a-death-2026-12-10).)
 - **No proof, no running.** An ownership check that cannot answer reads `dead`
   for that refresh; the poll asks again, and a watcher that is really there
   reads running again once the answer comes back. Only the seconds right after
   `start` (or `restart`) count as proof on their own, because HUI itself just
-  launched the shell.
+  launched the shell. (Superseded by [A check HUI cannot make is not a
+  death](#a-check-hui-cannot-make-is-not-a-death-2026-12-10): a check that
+  cannot answer now reads *Running · unconfirmed*.)
 - **Stopping what cannot be ruled out.** *Stop* still ends a watcher whose
   liveness could not be proven, since its processes may be alive; it terminates
   nothing when the check proves the PID belongs to something else.

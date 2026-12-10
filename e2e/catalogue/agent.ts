@@ -358,7 +358,7 @@ const cases: UseCase[] = [
   {
     id: "AGENT-037",
     title: "Open a watcher's details and log",
-    behaviour: "Opening a row shows the target link, Then: <outcome>, its start and end times, a Watcher log that follows new output (No output yet. when empty), the PID and log path, and why it failed (Exited with status N.) or died. A running watcher offers Stop; a settled one Restart and Dismiss.",
+    behaviour: "Opening a row shows the target link, Then: <outcome>, its start and end times, a Watcher log that follows new output (No output yet. when empty), the PID and log path, and why it failed (Exited with status N.) or died. A running watcher whose process HUI could not check says so instead of claiming it: its row reads Running · unconfirmed · <time> and its opened row explains that HUI could not confirm the process is still alive, so the wait keeps running. A running watcher offers Stop; a settled one Restart and Dismiss.",
     spec: [...WATCHERS, "docs/api.md#get-__huisessionsidwatcherswidlog"],
     surfaces: ["tool:watcher", "route:GET /__hui/sessions/:id/watchers/:wid/log"],
     journeys: ["watchers"],

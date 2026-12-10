@@ -16124,6 +16124,10 @@
         "lastLine": {
           "type": "string"
         },
+        "liveness": {
+          "type": "string",
+          "const": "unconfirmed"
+        },
         "keepRunning": {
           "type": "boolean",
           "const": true
