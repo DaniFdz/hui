@@ -28,6 +28,7 @@ const row = (sessionId: string, extra: Partial<CoordinationSessionRow> = {}): Co
   supervisorAttempts: 0,
   supervisorBudget: 0,
   autoAnsweredCount: 0,
+  driver: "operator",
   updatedAt: "2026-05-01T09:00:00.000Z",
   ...extra,
 });

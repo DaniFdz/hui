@@ -1628,6 +1628,12 @@ records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`,
 `totalContinuations`, `noProgressStreak`, `lastFingerprint`, `lastArtifactHash`, `autoAnsweredCount`, `paused` and
 `lastSupervisorNote` — is merged from `coordination.json` and kept when the derivation changes.
 
+Every row also states **who keeps it moving**, in `driver`: `supervisor` for a session that runs Autonomous, which HUI's
+supervisor continues when it stops (and `paused` says when it has stopped doing so), and `operator` for every other
+session, which waits for them. It is derived from the session's own record on every read, never stored as a decision, so
+a chief reading `read_coordination` or its `## Coordination` brief sees a session the operator approved and kept beside
+one that was handed off, and can tell whose move each one is.
+
 **An ask** (`DurableAsk`) is one thing the operator must decide. Its `id` is also the pending question's id when the ask
 came from a live `ask_user_question` or `secret_request` card, so answering it in the chat and answering it on the board
 settle one card: a card the chat no longer shows marks its ask `delivered`. `state` is `open`, `answered` (committed and
@@ -1659,11 +1665,14 @@ operator's own words, `answers` carries a questionnaire's per-question answers, 
 It answers `{ ask }` with the ask as it stands, `404` for an unknown ask, `409` for a stale plan or a second different
 answer, and `400` for a body with nothing to answer with.
 
-A `kind: "plan"` ask is what `submit_plan` raised. Answering it `approve-handoff` changes what the session is before
-the message reaches it: its record becomes `lead: true`, `autonomous: true` and `autonomousMode: "plan-first"`, its
-row moves to `executing`, and it receives
-`[hui: plan approved & handed off to Chief] Execute the approved plan.`. Answering `approve` keeps the session as it
-is, moves its row to `executing` and delivers `[hui: plan approved] Execute the approved plan.`. A write that fails
+A `kind: "plan"` ask is what `submit_plan` raised, and it offers `approve` and `reject` plus the box for anything
+else the operator wants to say. Answering `approve` moves the session's row to `executing` before the message reaches
+it, then delivers `[hui: plan approved] Execute the approved plan.` with the operator's words under it when they typed
+any. Answering `reject` changes nothing and delivers `[hui: plan rejected] <the operator's words>`, so the session
+reworks the plan. Typing words without choosing an option delivers them as any other answer and starts nothing.
+Autonomy is not part of the answer: the session keeps the mode it was started with, and the row's `driver` reports
+whether HUI's supervisor continues it or the operator does. A card raised before this answer set changed still settles:
+`approve-handoff` is read as `approve` and `changes` as `reject`. A write that fails
 while doing either leaves the card `answered` with `deliveryError`, so the operator can answer it again.
 
 ### `POST /__hui/asks/:id/dismiss`

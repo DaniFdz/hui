@@ -5113,6 +5113,7 @@
         "supervisorAttempts",
         "supervisorBudget",
         "autoAnsweredCount",
+        "driver",
         "updatedAt"
       ],
       "properties": {
@@ -5187,6 +5188,18 @@
         },
         "paused": {
           "type": "boolean"
+        },
+        "driver": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "supervisor"
+            },
+            {
+              "type": "string",
+              "const": "operator"
+            }
+          ]
         },
         "updatedAt": {
           "type": "string"

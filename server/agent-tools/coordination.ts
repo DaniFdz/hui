@@ -79,6 +79,7 @@ function baseRow(session: PlanSession, at: string): CoordinationSessionRow {
     supervisorAttempts: 0,
     supervisorBudget: 0,
     autoAnsweredCount: 0,
+    driver: session.autonomousMode === "off" ? "operator" : "supervisor",
     updatedAt: session.updatedAt ?? at,
   };
 }

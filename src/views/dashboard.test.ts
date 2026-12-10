@@ -169,7 +169,7 @@ function board(rows: CoordinationSessionRow[] = [], asks: DurableAsk[] = []): Co
 function row(sessionId: string, overrides: Partial<CoordinationSessionRow> = {}): CoordinationSessionRow {
   return {
     sessionId, title: `Session ${sessionId}`, group: "hui", state: "executing", dependsOn: [], files: [],
-    contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0,
+    contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 0, autoAnsweredCount: 0, driver: "operator",
     updatedAt: "2026-10-23T11:55:00Z",
     ...overrides,
   };

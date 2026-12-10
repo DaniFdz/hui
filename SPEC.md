@@ -5849,10 +5849,14 @@ that carries only the older boolean reads as Plan-first.
   sessions it builds on and the contract revision it was written against into the session's row on the shared board, and
   returns at once. In Off and Plan-first it raises one `plan` ask the operator can answer after a reload; in Full-auto it
   records the plan and blocks nothing.
-- **An approval can hand the session over.** The card offers *Approve & hand off to Chief* (the recommended answer),
-  *Approve, keep mine* and *Request changes*. The handoff makes the session `lead`, `autonomous` and `plan-first`
-  before it is told, and it then receives one message and carries on as the group Chief's PR lead. Approving without it
-  starts the work in the session as it stands. Nothing is sent into the chief's chat to make either happen.
+- **An approval is yes or no, and the chief sees the session either way.** The card offers *Approve*
+  (the recommended answer) and *Reject*, plus the box for anything else the operator wants to say. Approving starts the
+  work in the session as it stands, and it receives one message and carries on; rejecting sends the plan back with the
+  operator's words and starts nothing. The answer decides nothing about ownership: the session keeps the mode it was
+  started with, so an Autonomous one is still the group's PR lead with HUI's supervisor continuing it, and the others
+  are the operator's to drive. Either way the session keeps its row on the shared board, with the plan, the files it
+  reserved and a `driver` of `supervisor` or `operator`, so the group's chief reads every session in its group,
+  approved or rejected. Nothing is sent into the chief's chat to make either happen.
 - **The method ships with the session.** An Autonomous session loads the staff pack's own skills — `chief-mode`, its
   playbooks and the skills beside them — and follows them inside its own checkout with its own subagents. It never
   creates a session for a phase.

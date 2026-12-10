@@ -17,23 +17,20 @@ import type { CoordinationStore } from "../coordination/store.ts";
 /** A plan is Markdown a person reads: bounded, so one card cannot fill the coordination file. */
 export const PLAN_LIMITS = { title: 200, summary: 2_000, plan: 32 * 1_024, risks: 20, files: 40, dependsOn: 40 } as const;
 
-/** The three answers a plan card offers, the handoff first because it is the one that moves the work. */
+/** The two answers a plan card offers, plus the box for anything else the operator wants to say. Nothing here decides
+ * who owns the work: every answer and every typed word leaves the session's row, with its plan, on the group's board, so
+ * the group's chief reads it either way. */
 export const PLAN_OPTIONS: readonly AskOption[] = [
   {
-    id: "approve-handoff",
-    label: "Approve & hand off to Chief",
-    description: "Promote this session to an Autonomous lead under the group Chief + Supervisor.",
+    id: "approve",
+    label: "Approve",
+    description: "Start the work. The session keeps the mode it was started with, and the Chief reads its row from then on.",
     recommended: true,
   },
   {
-    id: "approve",
-    label: "Approve, keep mine",
-    description: "Start implementing without Chief handoff.",
-  },
-  {
-    id: "changes",
-    label: "Request changes",
-    description: "Send feedback in the text box below.",
+    id: "reject",
+    label: "Reject",
+    description: "Send the plan back. Add your words below and they reach the session with the rejection.",
   },
 ];
 
@@ -128,6 +125,7 @@ function baseRow(session: PlanSession, at: string, state: CoordinationSessionRow
     supervisorAttempts: 0,
     supervisorBudget: 0,
     autoAnsweredCount: 0,
+    driver: session.autonomousMode === "off" ? "operator" : "supervisor",
     updatedAt: session.updatedAt ?? at,
   };
 }

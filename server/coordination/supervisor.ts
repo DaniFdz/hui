@@ -216,6 +216,7 @@ function rowBase(record: SessionRecord, now: number): CoordinationSessionRow {
     supervisorAttempts: 0,
     supervisorBudget: MAX_STALL_CONTINUATIONS,
     autoAnsweredCount: 0,
+    driver: "supervisor",
     updatedAt: new Date(now).toISOString(),
   };
 }
