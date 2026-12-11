@@ -414,7 +414,7 @@ test("a crashed runtime waits in Needs you with no Resume, and its row opens the
   await expect(screen.getByLabel("Message")).toBeEnabled();
 });
 
-test("a decision card leaves Needs you by itself once its session is answered in its own chat", { tags: ["PAGE-048"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a decision card leaves Needs you by itself once its session is answered in its own chat", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Settles itself" });
   await writeFile(join(hui.workspace, "ask-settle.json"), JSON.stringify({ questions: [{
     header: "Scope",

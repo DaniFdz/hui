@@ -5936,22 +5936,27 @@ after the session that asked them had moved on. A card is a claim about a sessio
 state, so the gateway now settles one itself instead of waiting for an answer or a
 dismissal.
 
-- **A card raised from the question a session is showing settles once that session is open
-  in HUI and waits on no question.** HUI sees every pending question of a session it has
-  open, so the mirrored card carrying that question's `questionId` is about a question the
-  session has gone past — among them the card a gateway restart leaves behind, whose
-  question went with the turn it was asked in. A session HUI has not opened keeps its card:
-  its questions are invisible from here. A card the supervisor raised about a stop — its
-  own question one included — settles by the stop rule below instead.
-- **A card about a stop settles once the session's record moved on after the card.** A
-  *Stalled*, *Failed* or *Conflict* card is raised after a stop settled, so any later write
-  to that session's record is the session running again.
-- **The board's own cards get five minutes.** A *Plan*, *Decision* or *Report* card is
-  written by a turn that also writes its session's record, seconds later, so the card
-  settles only on a write more than five minutes after it: the plan a session just
-  submitted stays the operator's to answer.
+- **A card mirrored from a question settles once that session shows no such question.**
+  The card carries that question's `questionId`, and HUI knows every pending question of
+  every session it has open, so a session still showing that id is still waiting on it —
+  and one showing no such id has gone past it, among them the card a gateway restart
+  leaves behind, whose question went with the turn it was asked in. A session HUI has not
+  opened shows no question at all, so its card settles too: its question is on no screen
+  and on no route, and that card is what the board would otherwise hold for good.
+- **Every other card settles once the session's record is written after it.** That is a
+  *Plan*, *Decision* or *Report* card, a *Stalled*, *Failed* or *Conflict* one and the
+  supervisor's own question card: `sessions.json` moves a record's `updatedAt` only when
+  the session is prompted, changes model or ends a compaction — never when a turn raises
+  a card — so any write after the card is the session running again, and the turn that
+  raised it keeps it. No kind gets a grace, because no write the card's own turn makes
+  could settle it.
 - **A card whose session the registry no longer has expires.** Nothing can deliver that
   answer, so it does not sit on the board for good.
+- **An expired card comes back when its ask does.** A plan re-submitted with the same
+  digest, an escalation raised again after `resume` and a question a reconnected runtime
+  republishes all find their card `expired`: raising it again reopens that same card —
+  `open`, timed from now, with no answer left on it — instead of hiding it for good. A
+  card the operator dismissed stays dismissed: putting it aside is their decision.
 - **Settling writes `expired`, never an answer.** The one write moves the board's
   revision, so an open Dashboard drops the card on its next five-second read without a
   reload, and the gateway refuses an answer to an expired card (`409`), as it does for a
@@ -5959,4 +5964,5 @@ dismissal.
 - **Only an open card settles.** An `answered` card is an answer still being delivered, so
   no pass touches it, and a delivered answer stays delivered.
 - **The settlement rides the supervisor's own passes.** It runs before each two-minute
-  sweep and when a session's run ends, and a pass that settles nothing writes nothing.
+  sweep and when a session's run ends, and a pass that settles nothing writes nothing: the
+  board's revision moves only for a card that actually left it.

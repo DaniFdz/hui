@@ -289,7 +289,8 @@ export function createSupervisor(deps: SupervisorDeps) {
   /**
    * The cards whose session has moved on since they were raised, settled so the board stops asking about work that is
    * done. `only` names the one session a run end is about; a sweep settles every session's cards. The state the caller
-   * should go on with comes back: a pass that settles nothing writes nothing and hands back what it read.
+   * should go on with comes back: a pass that settles nothing writes nothing and hands back what it read, and one whose
+   * cards another writer settled first reads the board again rather than handing back the state before that write.
    */
   async function settleStaleAsks(
     state: CoordinationState,
@@ -297,19 +298,24 @@ export function createSupervisor(deps: SupervisorDeps) {
     only?: string,
   ): Promise<CoordinationState> {
     const asks = only === undefined ? state.asks : state.asks.filter((ask) => ask.sessionId === only);
-    // Only the sessions an open card names are asked about: a session with no card costs no status read.
+    // Only the sessions an open card names are asked about: a session with no card, and one whose three cards name it,
+    // costs one read of its own facts.
     const known = new Map(records.map((record) => [record.id, record]));
     const sessions = new Map<string, AskSessionFacts>();
     for (const ask of asks) {
+      if (ask.state !== "open") continue;
       const record = known.get(ask.sessionId);
-      if (ask.state !== "open" || !record) continue;
-      sessions.set(record.id, { status: deps.status(record.id), live: deps.isLive(record.id), updatedAt: record.updatedAt });
+      if (!record || sessions.has(record.id)) continue;
+      sessions.set(record.id, {
+        shownQuestionIds: deps.questions(record.id).map((question) => question.id),
+        updatedAt: record.updatedAt,
+      });
     }
     const stale = staleAskIds(asks, sessions);
     if (stale.length === 0) return state;
     const expired = await deps.store.expireAsks(stale);
     // Not one card settled: another writer settled them all between this pass's read and its write.
-    if (expired.length === 0) return state;
+    if (expired.length === 0) return deps.store.read();
     const settled = asks.filter((ask) => expired.includes(ask.id));
     const kinds = [...new Set(settled.map((ask) => ask.kind))];
     const sessionIds = new Set(settled.map((ask) => ask.sessionId));

@@ -1,70 +1,53 @@
 /**
  * Which cards on the shared status board the session they ask about has moved on from: a card nobody can answer any
- * more, because the work it asked about is done, restarted or gone.
+ * more, because the question it mirrors is gone or the work it asked about ran on without it.
  *
  * Pure on purpose: it reads the asks the store holds and the facts of each session they name, and answers the ids that
  * no longer need the operator, so the rule is proved without a gateway, a store or a session process. Only an `open`
  * card settles: an `answered` one is an answer still being delivered, and no scan may drop it.
  *
- * The four rules, one per kind of card:
+ * The two rules, one per kind of card:
  *
- * - A session the registry no longer has cannot be reached at all, so its card can never be delivered.
- * - A `question` or `secret` card mirrored from a pending question is something the session is showing right now. HUI
- *   sees every pending question of a session it has open, so with nothing waiting there, nothing is waiting on the card
- *   either. A session HUI does not have open keeps its card: its questions are invisible from here.
- * - A `stalled`, `failed` or `conflict` card is raised only after a stop settled, so any later write to the session's
- *   record is that session running again. The supervisor's own question card is a stop card too: it is raised after the
- *   stop settled, so its session reads `idle` rather than waiting on anything, and only a later write settles it.
- * - Every other card — a plan, a decision, a report — gets a grace, because the turn that submits a plan writes the
- *   session's record as it settles, seconds after the card.
+ * - A `question` or `secret` card carrying the `questionId` of the pending question it mirrors settles once that
+ *   session shows no such question. The question list is exact in both directions: a session showing that id waits on
+ *   nothing else, and one showing no such id has gone past it — answered in its chat, dropped with its turn, or gone
+ *   with the gateway that asked it. A session HUI has not opened shows no question at all, so its card settles too: the
+ *   question is on no screen and on no route, and the card is what the board would otherwise hold for good.
+ * - Every other card is about a session that has to write its way past it: a stop's card, the supervisor's own question
+ *   card, a plan, a decision, a report. `sessions.json` moves a record's `updatedAt` only when the session is prompted,
+ *   changes model, or ends a compaction — never when a turn raises a card — so a record written after the card is the
+ *   session running again, and no write at all keeps the card the operator's to read. No grace is needed or wanted: the
+ *   write that would falsely settle a fresh plan card does not exist.
  *
  * A timestamp the two sides cannot be compared through is never a guess: an unparseable date keeps the card.
  */
 import type { DurableAsk } from "../api/coordination.ts";
-import type { SessionStatus } from "../api/sessions.ts";
 
-/** How long a plan, decision or report card waits for the turn that raised it to settle before a later write counts. */
-export const PLAN_GRACE_MS = 5 * 60_000;
-
-/** The cards that can mirror a question the session is showing: HUI knows each pending one of a session it has open. */
+/** The cards that can mirror a question: `kind` plus a `questionId` is what HUI's own question routes write. */
 const QUESTION_KINDS = new Set<DurableAsk["kind"]>(["question", "secret"]);
 
 /**
- * Whether the card mirrors a live pending question, which it does only when it carries that question's own id. A card
- * the supervisor raised is its own: it has no `questionId`, so it is the stop card that follows, not a mirror.
+ * Whether the card mirrors a pending question, which it does only when it carries that question's own id. A card the
+ * supervisor raised is its own: it has no `questionId`, so it is the stop card that follows, not a mirror.
  */
-function mirrorsLiveQuestion(ask: DurableAsk): boolean {
+function mirrorsQuestion(ask: DurableAsk): boolean {
   return QUESTION_KINDS.has(ask.kind) && ask.questionId !== undefined;
 }
 
-/** The cards raised once a stop settled: after that, any write to the session's record is it running again. */
-const SETTLED_STOP_KINDS = new Set<DurableAsk["kind"]>(["stalled", "failed", "conflict"]);
-
-/** What one session the board asks about is doing, as the registry and the gateway state it. */
+/** What one session the board asks about is doing, as the registry and this gateway state it. */
 export type AskSessionFacts = {
-  /** The session's own runtime status: `waiting` is the one that means it shows a question right now. */
-  status: SessionStatus;
-  /** Whether this gateway has the session open, which is the only way its pending questions are visible. */
-  live: boolean;
+  /** The ids of the pending questions the session shows right now: none for a session HUI does not have open. */
+  shownQuestionIds: readonly string[];
   /** The registry record's last write: the session's own sign of having moved on. */
   updatedAt: string;
 };
 
-/** Whether `updatedAt` is later than the card, by at least `grace`. A date that does not parse never moved on. */
-function writtenAfter(card: DurableAsk, updatedAt: string, grace: number): boolean {
+/** Whether the record was written after the card. A date that does not parse never means "moved on". */
+function writtenAfter(card: DurableAsk, updatedAt: string): boolean {
   const raised = Date.parse(card.createdAt);
   const written = Date.parse(updatedAt);
   if (Number.isNaN(raised) || Number.isNaN(written)) return false;
-  return written > raised + grace;
-}
-
-/**
- * The grace a card gets before a later write to its session's record settles it: none for a stop's card, nor for a
- * `question` or `secret` card that mirrors nothing, which is the supervisor's own.
- */
-function graceFor(ask: DurableAsk): number {
-  const stopCard = SETTLED_STOP_KINDS.has(ask.kind) || (QUESTION_KINDS.has(ask.kind) && !mirrorsLiveQuestion(ask));
-  return stopCard ? 0 : PLAN_GRACE_MS;
+  return written > raised;
 }
 
 /**
@@ -75,9 +58,9 @@ export function askMovedOn(ask: DurableAsk, session: AskSessionFacts | undefined
   if (ask.state !== "open") return false;
   // Nothing can deliver a card whose session is gone.
   if (!session) return true;
-  // The card raised from the question the chat shows settles once that session shows no question.
-  if (mirrorsLiveQuestion(ask)) return session.live && session.status !== "waiting";
-  return writtenAfter(ask, session.updatedAt, graceFor(ask));
+  // The card raised from the question the chat shows settles once that session shows no such question.
+  if (mirrorsQuestion(ask)) return !session.shownQuestionIds.includes(ask.questionId!);
+  return writtenAfter(ask, session.updatedAt);
 }
 
 /** Every card that no longer needs the operator, in the order the asks are held. */

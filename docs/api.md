@@ -1638,12 +1638,12 @@ one that was handed off, and can tell whose move each one is.
 came from a live `ask_user_question` or `secret_request` card, so answering it in the chat and answering it on the board
 settle one card: a card the chat no longer shows marks its ask `delivered`. `state` is `open`, `answered` (committed and
 not yet delivered), `delivered`, `dismissed` or `expired`. An `open` ask whose session moved on is `expired` by the
-gateway: the mirrored `question` or `secret` card carrying the question's own `questionId` once the session is open
-in HUI and shows no question, and a card without one on any write to its session's record after it — a `stalled`,
-`failed` or `conflict` card, or the supervisor's own `question` one, with no grace, and a `plan`, `decision` or
-`report` card on a write more than five minutes later. An `answered` ask is never expired this way — its answer is
-still being delivered — and a question card for a session HUI has not opened keeps its card, because a cold
-session's questions are invisible.
+gateway: the mirrored `question` or `secret` card carrying the question's own `questionId` once its session shows no
+such question — a session HUI has not opened shows none, so its card settles too — every card without one on any write
+to its session's record after it (a prompt, a model change or a compaction end, never the turn that raised the card),
+and any card whose session the registry no longer has, which nothing can deliver. An `answered` ask is never expired
+this way — its answer is still being delivered. An ask whose card expired is `open` again, timed from then, when it is
+raised again; one the operator dismissed stays dismissed.
 An ask mirrored from a questionnaire carries every question the card draws in `questions` — each with its own
 `header`, `question`, `input`, `multiSelect` and `options`, plus the `min`, `max`, `step` and `unit` a `slider` question
 takes its number within and the `placeholder` a `text` question puts in its
