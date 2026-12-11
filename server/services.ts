@@ -931,7 +931,7 @@ async function createSessionFromAgent(callerSessionId: string, params: Record<st
   if (!caller) throw new Error("Conversation no longer exists.");
   const owner = caller.bot ? (await bots.list({ archived: "all" })).find(({ id }) => id === caller.bot) : undefined;
   if (!owner || !isChiefBot(owner)) throw new Error("Only a Chief of Staff bot can create an ordinary session. Use sessions_spawn for a fast child.");
-  const ceiling = chiefCeilingRefusal(records, owner.id, Date.now());
+  const ceiling = chiefCeilingRefusal(records, owner.id, Date.now(), (id) => liveSessions.status(id));
   if (ceiling) throw new Error(ceiling);
   const prompt = typeof params["prompt"] === "string" ? params["prompt"].trim() : "";
   if (!prompt) throw new Error("A new session needs its brief: pass it as prompt.");

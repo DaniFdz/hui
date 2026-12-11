@@ -1,62 +1,80 @@
-/** The ceiling on what one Chief of Staff may start: how many of its sessions may stay open, and how many it may start in
- * a rolling hour. Both refusals name the limit and the count, so a chief reads what it hit without asking. */
+/** The ceiling on what one Chief of Staff may start: how many of its sessions may be in flight at once, and how many it
+ * may start in a rolling hour. Both refusals name the limit and the count, so a chief reads what it hit without asking. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import type { SessionGoalStatus } from "../api/sessions.ts";
-import { CHIEF_OPEN_SESSIONS, CHIEF_SESSIONS_PER_HOUR, CHIEF_SESSION_HOUR_MS, chiefCeilingRefusal } from "./chief-ceiling.ts";
+import type { SessionStatus } from "../api/sessions.ts";
+import { CHIEF_SESSIONS_PER_HOUR, CHIEF_SESSION_HOUR_MS, CHIEF_WORKING_SESSIONS, chiefCeilingRefusal } from "./chief-ceiling.ts";
 
 const NOW = Date.parse("2026-03-04T12:00:00.000Z");
 const CHIEF = "chief-1";
+const running = (): SessionStatus => "running";
+const idle = (): SessionStatus => "idle";
 
-/** Sessions started `count` times by a chief, two hours before `NOW` unless the test says otherwise: past the hour, so
- * only the open ceiling counts them. */
-function started(count: number, options: { by?: string; at?: string; archived?: boolean; goal?: SessionGoalStatus } = {}) {
+/** Sessions a chief started, two hours before `NOW` unless a test says otherwise: past the hour, so only the working
+ * ceiling can see them. */
+function started(count: number, options: { by?: string; at?: string; archived?: boolean } = {}) {
   const at = options.at ?? new Date(NOW - 2 * CHIEF_SESSION_HOUR_MS).toISOString();
-  return Array.from({ length: count }, () => ({
+  return Array.from({ length: count }, (_, index) => ({
+    id: `${options.by ?? CHIEF}-${at}-${index}`,
     createdByBot: options.by ?? CHIEF,
     createdAt: at,
     ...(options.archived ? { archived: true as const } : {}),
-    ...(options.goal ? { goal: { objective: "Ship it", status: options.goal, createdAt: at, updatedAt: at, continuations: 0 } } : {}),
   }));
 }
 
-test("a chief's ninth open session is refused, naming the ceiling and the number open", () => {
-  assert.equal(chiefCeilingRefusal(started(CHIEF_OPEN_SESSIONS - 1), CHIEF, NOW), undefined, "the eighth still fits");
-  const refusal = chiefCeilingRefusal(started(CHIEF_OPEN_SESSIONS), CHIEF, NOW);
+test("a chief's ninth working session is refused, naming the ceiling and the number working", () => {
+  assert.equal(chiefCeilingRefusal(started(CHIEF_WORKING_SESSIONS - 1), CHIEF, NOW, running), undefined, "the eighth still fits");
+  const refusal = chiefCeilingRefusal(started(CHIEF_WORKING_SESSIONS), CHIEF, NOW, running);
   assert.ok(refusal, "the ninth is refused");
-  assert.match(refusal, /may have 8 sessions open at once/u);
+  assert.match(refusal, /may have 8 sessions working at once/u);
   assert.match(refusal, /this one has 8\./u);
   assert.match(refusal, /Let one finish, reuse a running one, or wait\./u);
 });
 
+test("a session that has finished its turn frees its place, and one still starting or waiting keeps it", () => {
+  const eight = started(CHIEF_WORKING_SESSIONS);
+  assert.equal(chiefCeilingRefusal(eight, CHIEF, NOW, () => "idle"), undefined, "eight finished sessions hold nothing");
+  assert.ok(chiefCeilingRefusal(eight, CHIEF, NOW, () => "waiting"), "waiting on an answer is still the chief's work");
+  assert.ok(chiefCeilingRefusal(eight, CHIEF, NOW, () => "starting"), "a turn starting holds its place");
+  assert.equal(chiefCeilingRefusal(eight, CHIEF, NOW, () => "reconnecting"), undefined, "a dropped machine holds nothing");
+  assert.equal(chiefCeilingRefusal(eight, CHIEF, NOW, () => "error"), undefined, "a failed session holds nothing");
+  // Seven finished and one running: the place the next call needs is free.
+  const mixed = (id: string): SessionStatus => (id.endsWith("-7") ? "running" : "idle");
+  assert.equal(chiefCeilingRefusal(started(CHIEF_WORKING_SESSIONS), CHIEF, NOW, mixed), undefined);
+});
+
 test("a chief's thirteenth session in an hour is refused, naming the ceiling and the number it started", () => {
   // Finished work, so the hour is the only ceiling either call can hit.
-  const recent = { at: new Date(NOW - 60_000).toISOString(), goal: "complete" as const };
-  assert.equal(chiefCeilingRefusal(started(CHIEF_SESSIONS_PER_HOUR - 1, recent), CHIEF, NOW), undefined, "the twelfth still fits");
-  const refusal = chiefCeilingRefusal(started(CHIEF_SESSIONS_PER_HOUR, recent), CHIEF, NOW);
+  const recent = { at: new Date(NOW - 60_000).toISOString() };
+  assert.equal(chiefCeilingRefusal(started(CHIEF_SESSIONS_PER_HOUR - 1, recent), CHIEF, NOW, idle), undefined, "the twelfth still fits");
+  const refusal = chiefCeilingRefusal(started(CHIEF_SESSIONS_PER_HOUR, recent), CHIEF, NOW, idle);
   assert.ok(refusal, "the thirteenth is refused");
   assert.match(refusal, /may start 12 sessions in an hour/u);
   assert.match(refusal, /started 12 in the last hour/u);
   assert.match(refusal, /Let one finish, reuse a running one, or wait\./u);
 });
 
-test("an archived session and one whose goal is complete free a place, and the hour counts them anyway", () => {
-  const open = [...started(7), ...started(1, { archived: true }), ...started(1, { goal: "complete" })];
-  assert.equal(chiefCeilingRefusal(open, CHIEF, NOW), undefined, "only the seven unfinished, unarchived ones hold a place");
+test("an archived session holds no place, and the hour counts it anyway", () => {
+  const open = [...started(CHIEF_WORKING_SESSIONS - 1), ...started(1, { archived: true })];
+  assert.equal(chiefCeilingRefusal(open, CHIEF, NOW, running), undefined, "the archived one holds no place");
   const recent = new Date(NOW - 60_000).toISOString();
-  const done = [...started(11, { at: recent, goal: "complete" }), ...started(1, { at: recent, goal: "complete", archived: true })];
-  assert.match(chiefCeilingRefusal(done, CHIEF, NOW) ?? "", /started 12 in the last hour/u, "archiving one does not give the hour back");
+  const done = [...started(11, { at: recent }), ...started(1, { at: recent, archived: true })];
+  assert.match(chiefCeilingRefusal(done, CHIEF, NOW, idle) ?? "", /started 12 in the last hour/u, "archiving one does not give the hour back");
 });
 
 test("the hour rolls: a session started before it no longer counts", () => {
   const justOver = new Date(NOW - CHIEF_SESSION_HOUR_MS - 1).toISOString();
-  assert.equal(chiefCeilingRefusal(started(CHIEF_SESSIONS_PER_HOUR, { at: justOver, goal: "complete" }), CHIEF, NOW), undefined);
+  assert.equal(chiefCeilingRefusal(started(CHIEF_SESSIONS_PER_HOUR, { at: justOver }), CHIEF, NOW, idle), undefined);
 });
 
 test("another chief's, a child's and an ordinary session's starts are nobody's here", () => {
   const others = [
-    ...started(CHIEF_OPEN_SESSIONS, { by: "chief-2" }),
-    ...Array.from({ length: CHIEF_OPEN_SESSIONS }, (_, index) => ({ createdAt: new Date(NOW - 60_000).toISOString(), parentId: `child-${index}` })),
+    ...started(CHIEF_WORKING_SESSIONS, { by: "chief-2" }),
+    ...Array.from({ length: CHIEF_WORKING_SESSIONS }, (_, index) => ({
+      id: `child-${index}`,
+      createdAt: new Date(NOW - 60_000).toISOString(),
+      parentId: `parent-${index}`,
+    })),
   ];
-  assert.equal(chiefCeilingRefusal(others, CHIEF, NOW), undefined, "only the sessions this chief started count");
+  assert.equal(chiefCeilingRefusal(others, CHIEF, NOW, running), undefined, "only the sessions this chief started count");
 });
