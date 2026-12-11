@@ -9,7 +9,8 @@ import { invokeHuiBridge } from "./bridge-client.mjs";
 
 // A send may spend 30 seconds booting its target before its own 120-second
 // reply window starts. Keep the transport ceiling above both bounds.
-const invoke = (action, params) => invokeHuiBridge(action, params, { timeoutMs: 160_000 });
+const INVOKE_TIMEOUT_MS = 160_000;
+const invoke = (action, params, signal) => invokeHuiBridge(action, params, { timeoutMs: INVOKE_TIMEOUT_MS, signal });
 
 function output(result) {
   return {
@@ -354,6 +355,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       "Use session_transcript when you need something from before a compaction summary: search with a distinctive phrase (an identifier, a path, a name) rather than trying to read everything, then read the turn whose id the search returned.",
       "It reads only this conversation's transcript, at any point since its last /clear; it can never read another session's history, and another session's turns are not in it.",
       "Search results are newest first and end at the limit; `more: true` says older matching turns exist. A read is capped at 4000 characters and says so with `truncated`.",
+      "`partial: true` says the search stopped at the newest turns it reads without reaching the start of the conversation, so an older turn was not searched at all: narrow the phrase rather than expecting the whole history.",
     ],
     parameters: Type.Object({
       action: Type.Union([Type.Literal("search"), Type.Literal("read")]),
@@ -361,8 +363,9 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, description: "search: how many turns to return, 1-10 (default 5)." })),
       id: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: "read: the id a search returned." })),
     }, { additionalProperties: false }),
-    async execute(_toolCallId, params) {
-      return output(await invoke("session_transcript", params));
+    async execute(_toolCallId, params, signal) {
+      // Stop ends a long transcript scan too: the same transport ceiling, with the call's own abort.
+      return output(await invoke("session_transcript", params, signal));
     },
   });
 

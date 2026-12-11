@@ -77,6 +77,8 @@ test("a turn a compaction dropped is found and read back through session_transcr
   // The excerpt is the dropped turn's own text, so this answer is this conversation's own history and nothing else.
   await expect(found).toContainText(DROPPED);
   await expect(found).toContainText('"more": false');
+  // The scan reached the start of this conversation, so nothing older went unsearched.
+  await expect(found).toContainText('"partial": false');
   const shown = await hui.textOf(found);
   const id = /"id": "([^"]+)"/u.exec(shown)?.[1];
   if (id === undefined) throw new Error(`the search card shows no turn id: ${shown}`);

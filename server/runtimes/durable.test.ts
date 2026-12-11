@@ -2207,8 +2207,10 @@ test("the summary's line reaches session_transcript as the conversation's own HU
 
   const input = { action: "search", query: "COMPACT_THREE" };
   await settledAfter(session, `E2E_CALL:${Buffer.from(JSON.stringify({ name: "session_transcript", input })).toString("base64url")}`);
-  assert.deepEqual(invocations, [{ callerSessionId: "durable-extension-compaction", action: "session_transcript", params: input }],
+  assert.deepEqual(invocations.map(({ callerSessionId, action, params }) => ({ callerSessionId, action, params })), [{ callerSessionId: "durable-extension-compaction", action: "session_transcript", params: input }],
     "the gateway answers as the session the conversation is bound to, with what the model gave");
+  // The call's own abort reaches the handler as well, so a long scan ends with the call it belongs to.
+  assert.ok(invocations[0]?.signal instanceof AbortSignal, "the call's own abort travels with the invocation");
 });
 
 test("a codemode script's calls show on its own tool row, live and once it ends; Settings → Tools → Codemode takes it from open sessions", { timeout: 60_000 }, async (t) => {

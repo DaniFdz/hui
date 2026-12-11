@@ -33,9 +33,11 @@ function summaryText(message: Message): string | undefined {
 }
 
 /** The same message with the line at the end of its summary: only the first text part changes, and every other part
- * and message is left exactly as it was. */
+ * and message is left exactly as it was. A summary that already ends with the line is left as it is, so applying this
+ * to a request twice changes nothing. */
 function withFooter(message: Message): Message | undefined {
-  if (summaryText(message) === undefined) return undefined;
+  const summary = summaryText(message);
+  if (summary === undefined || summary.endsWith(RECALL_FOOTER)) return undefined;
   const content = (message as { content: unknown }).content;
   if (typeof content === "string") return { ...message, content: withRecallFooter(content) } as Message;
   const [first, ...rest] = content as Array<{ type?: unknown; text?: unknown }>;

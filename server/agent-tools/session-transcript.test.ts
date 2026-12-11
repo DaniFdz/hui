@@ -1,9 +1,9 @@
 /**
  * `session_transcript` over a real Durable store: that a conversation finds the turns its compaction dropped as well as
  * the ones the summary kept, that it finds nothing of another conversation and cannot read its ids, that an excerpt
- * stays short and `more` is honest, that a read is capped, and that a missing record and a conversation on a worker are
- * refused. The reader itself is `runtimes/transcript-search.ts`; `runtimes/durable.test.ts` proves the same tool
- * reaches HUI from a Durable session.
+ * stays short and `more` is honest, that a scan stops at its newest turns and says so with `partial`, that a read is
+ * capped, and that a missing record and a conversation on a worker are refused. The reader itself is
+ * `runtimes/transcript-search.ts`; `runtimes/durable.test.ts` proves the same tool reaches HUI from a Durable session.
  */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -23,6 +23,7 @@ const { DurableHost, durableContext } = await import("../runtimes/durable-host.t
 const { createDurableBots } = await import("../bots/durable-access.ts");
 const { normalizeSettings } = await import("../hui-settings.ts");
 const { READ_LIMIT, SEARCH_LIMIT, sessionTranscript, SessionTranscriptError } = await import("./session-transcript.ts");
+const { SCAN_TURNS } = await import("../runtimes/transcript-search.ts");
 type DurableHost = import("../runtimes/durable-host.ts").DurableHost;
 
 const LONG_ANSWER = `LONG_ANSWER ${"the relay log repeats itself. ".repeat(400)}DEEP_MARKER ${"and it goes on. ".repeat(20)}`;
@@ -85,9 +86,12 @@ async function fixture(t: TestContext) {
   const now = new Date().toISOString();
   const record = (id: string, piSessionFile: string, extra: Record<string, unknown> = {}) =>
     ({ id, title: id, tool: "durable", cwd, createdAt: now, updatedAt: now, piSessionFile, ...extra });
-  const write = async (records: Record<string, unknown>[]) => {
+  // The registry grows as a test needs another conversation: a record added later keeps the ones before it.
+  const sessions: Record<string, unknown>[] = [];
+  const write = async (more: Record<string, unknown>[]) => {
+    sessions.push(...more);
     await mkdir(join(root, "config", "hui"), { recursive: true });
-    await writeFile(join(root, "config", "hui", "sessions.json"), JSON.stringify({ version: 2, groups: [], sessions: records }));
+    await writeFile(join(root, "config", "hui", "sessions.json"), JSON.stringify({ version: 2, groups: [], sessions }));
   };
 
   // The caller's own conversation: two turns a compaction drops, the turn it keeps, its summary, a long answer, and six
@@ -114,7 +118,7 @@ async function fixture(t: TestContext) {
   ]);
 
   const call = (callerSessionId: string, params: Record<string, unknown>) => sessionTranscript(callerSessionId, params, { durableHost: () => host });
-  return { host, own, other, call };
+  return { host, own, other, call, conversation, record, write };
 }
 
 const id = (f: Awaited<ReturnType<typeof fixture>>, index: number) => f.own.ids[String(index)]!;
@@ -140,7 +144,7 @@ test("a compacted conversation finds the turns its summary dropped, and the ones
 
 test("it reads only its own conversation: another's phrase is not found and its ids are not readable", { timeout: 30_000 }, async (t) => {
   const f = await fixture(t);
-  assert.deepEqual(await f.call("alpha-chat", { action: "search", query: "OBSIDIAN" }), { query: "OBSIDIAN", matches: [], more: false });
+  assert.deepEqual(await f.call("alpha-chat", { action: "search", query: "OBSIDIAN" }), { query: "OBSIDIAN", matches: [], more: false, partial: false });
   // The other conversation does hold it, so the empty answer is about whose transcript this is.
   const theirs = await f.call("beta-chat", { action: "search", query: "OBSIDIAN" }) as { matches: { id: string; role: string; excerpt: string }[] };
   assert.deepEqual(theirs.matches.map(({ role, excerpt }) => ({ role, excerpt })), [{ role: "user", excerpt: "Only BETA_VAULT mentions the OBSIDIAN code." }]);
@@ -187,6 +191,40 @@ test("an unknown action, a short query and an unknown id are refused", { timeout
   await assert.rejects(f.call("alpha-chat", { action: "read", id: "999999" }), /No turn 999999/u);
   await assert.rejects(f.call("alpha-chat", { action: "read" }), /id must be text/u);
   assert.ok(new SessionTranscriptError("x") instanceof Error);
+});
+
+test("a search reads the newest turns only and says so with `partial`, and a read reaches no further", { timeout: 120_000 }, async (t) => {
+  const f = await fixture(t);
+  // A short conversation is searched whole, so nothing about it is partial.
+  const whole = await f.call("alpha-chat", { action: "search", query: "flux capacitor" }) as { partial: boolean };
+  assert.equal(whole.partial, false, "the scan reached the start of this conversation");
+
+  // A conversation longer than one call reads: its oldest turn is out of reach and its newest three are not.
+  const length = SCAN_TURNS + 5;
+  const long = await f.conversation(Array.from({ length }, (_, index) => (_ids: Record<string, string>): EntryDraft => ({
+    kind: UserEntry.kind,
+    model: [user(index === 0 ? "DEEP_START the very first turn of a long conversation." : index >= length - 3 ? `EDGE_MARKER turn ${index}.` : `turn ${index} of a long conversation.`)],
+  })));
+  await f.write([f.record("long-chat", `durable:${long.id}`)]);
+  const newest = Array.from({ length: 3 }, (_, offset) => long.ids[String(length - 1 - offset)]!);
+
+  // The turn at the very start is behind the bound, so it was not searched at all, and the answer says so.
+  const oldest = await f.call("long-chat", { action: "search", query: "DEEP_START" }) as { matches: unknown[]; more: boolean; partial: boolean };
+  assert.deepEqual(oldest.matches, []);
+  assert.deepEqual([oldest.more, oldest.partial], [false, true], "nothing matched in what was read, and older turns were left unread");
+
+  // The newest turns are still found, and the scan still stopped at the bound: `partial` is about the scan, not a match.
+  const edge = await f.call("long-chat", { action: "search", query: "EDGE_MARKER" }) as { matches: { id: string; role: string }[]; more: boolean; partial: boolean };
+  assert.deepEqual(edge.matches.map(({ id, role }) => ({ id, role })), newest.map((id) => ({ id, role: "user" })), "newest first");
+  assert.deepEqual([edge.more, edge.partial], [false, true]);
+
+  // A read scans the same turns: the id a search could not have returned is not found, the newest ones are.
+  await assert.rejects(f.call("long-chat", { action: "read", id: long.ids["0"] }), /No turn \d+ in this conversation's transcript/u);
+  assert.equal((await f.call("long-chat", { action: "read", id: newest[0]! }) as { text: string }).text, `EDGE_MARKER turn ${length - 1}.`);
+
+  // A call the operator stopped before it read anything is partial too: nothing about the conversation was searched.
+  const stopped = await sessionTranscript("alpha-chat", { action: "search", query: "flux" }, { durableHost: () => f.host, signal: AbortSignal.abort() });
+  assert.deepEqual(stopped, { query: "flux", matches: [], more: false, partial: true });
 });
 
 test("a session still on PI's own file reads where it is stored", { timeout: 30_000 }, async (t) => {

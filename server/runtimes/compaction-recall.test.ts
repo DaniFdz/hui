@@ -1,7 +1,7 @@
 /**
- * The compaction summary's line naming `session_transcript`: that it goes on once, that it reaches only the summary
- * message, and that a request without a summary is left exactly as it was. `server/runtimes/durable.test.ts` proves it
- * on a real compaction request and transcript row.
+ * The compaction summary's line naming `session_transcript`: that it goes on once per summary however many a request
+ * carries, that it reaches only the summary message, and that a request without a summary is left exactly as it was.
+ * `server/runtimes/durable.test.ts` proves it on a real compaction request and transcript row.
  */
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
@@ -40,6 +40,21 @@ test("only the compaction summary gets the line, and every other part and messag
   assert(isDeepStrictEqual(replaced[1], answer), "another message's content is identical, thinking part and all");
   assert(isDeepStrictEqual(replaced[2], after));
   assert.equal(messages[0], summary, "the call does not change the messages it was given");
+});
+
+test("two summaries in one request both get the line once, and a text that only quotes the wrapper is left alone", () => {
+  const first = summaryMessage("First: the API key rotates weekly.");
+  const second = summaryMessage("Second: the deployment window is Thursday.");
+  const quoted = user(`Notes on compaction: ${COMPACTION_SUMMARY_PREFIX}quotes the wrapper mid-way${COMPACTION_SUMMARY_SUFFIX} and then some.`);
+  const replaced = messagesWithRecallFooter([first, quoted, second]);
+  assert.ok(replaced, "both summaries were found");
+  for (const message of [replaced[0], replaced[2]]) {
+    const content = (message?.content as { text: string }[])[0]!.text;
+    assert.ok(content.endsWith(`\n\n${RECALL_FOOTER}`), content.slice(-RECALL_FOOTER.length - 4));
+    assert.equal(content.split(RECALL_FOOTER).length - 1, 1, "once, not twice");
+  }
+  assert.deepEqual(replaced[1], quoted, "a wrapper that is not at the start of the text is no summary");
+  assert.equal(messagesWithRecallFooter(replaced), undefined, "a second application changes nothing");
 });
 
 test("a request with no compaction summary is not replaced", () => {

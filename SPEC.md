@@ -4975,9 +4975,11 @@ recovery in a single SQLite store, `~/.config/hui/durable/harness.sqlite`
 step is checkpointed: after a gateway crash or restart the harness resumes the
 interrupted run by itself. A cut-off model request is sent again. An
 interrupted tool call is rerun only when its tool is marked replay-safe: HUI's
-read-only `sessions_list` and `sessions_history`, OptChat's memory reads, a
-bot's `write_soul`, `set_profile` and `load_skill`, and `request_access`,
-which keeps the operator's answer with the call so it is never asked twice.
+read-only `sessions_list`, `sessions_history`, `session_transcript`,
+`agents_wait` and `read_coordination`, OptChat's memory reads, a bot's
+`write_soul`, `update_user`, `update_memory`, `set_profile` and `load_skill`,
+and `request_access`, which keeps the operator's answer with the call so it is
+never asked twice.
 Every other HUI or coding tool call is reported to the model as interrupted.
 HUI therefore never sends its recovery prompt to a Durable session.
 

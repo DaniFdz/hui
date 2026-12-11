@@ -4,7 +4,8 @@
  * returned. The caller is the HUI session the runtime bound its tool call to, never a tool argument, so a conversation
  * can only read its own history: another session's id, and a conversation on a remote worker (whose store this gateway
  * does not hold), are both refused. Reads go through `runtimes/transcript-search.ts`, which understands a Durable
- * conversation and a PI session file alike.
+ * conversation and a PI session file alike and scans only its newest `SCAN_TURNS` turns, so a search that stopped at
+ * that bound says so with `partial`, and a `read` only finds ids a search could have returned.
  */
 import { durableHost, type DurableHost } from "../runtimes/durable-host.ts";
 import { readTurn, searchTurns } from "../runtimes/transcript-search.ts";
@@ -22,7 +23,7 @@ export class SessionTranscriptError extends Error {
 }
 
 export type SessionTranscriptOptions = {
-  /** The tool call's own abort (Stop), which stops the page reads. */
+  /** The tool call's own abort (Stop): a scan checks it between turns, so a Stop ends a long search or read. */
   signal?: AbortSignal;
   /** Test seams: the conversation registry, and this host's Durable store. */
   readRegistry?: typeof readRegistry;
@@ -68,6 +69,6 @@ export async function sessionTranscript(
     throw new SessionTranscriptError(`limit must be a whole number from 1 to ${SEARCH_LIMIT.max}.`);
   }
   const limit = requested ?? SEARCH_LIMIT.default;
-  const { matches, more } = await searchTurns(host, sessionFile, query, limit, options.signal);
-  return { query, matches, more };
+  const { matches, more, partial } = await searchTurns(host, sessionFile, query, limit, options.signal);
+  return { query, matches, more, partial };
 }
