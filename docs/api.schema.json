@@ -3527,6 +3527,10 @@
         "title": {
           "type": "string"
         },
+        "chief": {
+          "type": "boolean",
+          "const": true
+        },
         "description": {
           "type": "string"
         },

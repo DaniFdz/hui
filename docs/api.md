@@ -1804,7 +1804,7 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 
 | Tool | Contract |
 |---|---|
-| `create_session` | Only a Chief of Staff bot may call this; a normal agent is refused and uses `sessions_spawn`. `{ prompt, cwd?, title?, group?, worker?, worktree?, branchName?, baseRef?, route?, model?, thinking? }`: create an ordinary top-level session in a group, optionally in a new Git worktree and on a worker (its id, its name, or `local` for this machine). The target group's stored New session defaults decide its directory, machine, Git environment (`workspaceMode`) and base ref; the call fills in only what the group leaves unset. A group chief's own group is the default, then the caller's directory, group and worker. The lead starts on a `route`'s model and reasoning level, or on a raw `model` only when HUI's Settings selects it (the primary, the fallback, the utility or a configured route's model; any other raw model is refused, naming the selected ones), else on `settings.models.primary`; its reasoning is the call's own level, then the route's pinned level, then the saved default (`settings.models.thinking`), never the calling chat's model or level, and a call may pass PI's levels through `max` but not Ultra, which is the operator's own per-session choice. A group never lends a session the chief's own bot folder: with neither the group's directory nor one in the call, the call is refused with "This group has no project directory. Set it in the group's New session defaults." The brief is the session's first prompt, tagged from the calling bot like every message a bot sends into a chat; it becomes the PR lead, with HUI's phase protocol, and is not a child, so `sessions_list` and `sessions_history` do not show it |
+| `create_session` | Only a Chief of Staff bot may call this; a normal agent is refused and uses `sessions_spawn`. `{ prompt, cwd?, title?, group?, worker?, worktree?, branchName?, baseRef?, route?, model?, thinking? }`: create an ordinary top-level session in a group, optionally in a new Git worktree and on a worker (its id, its name, or `local` for this machine). The target group's stored New session defaults decide its directory, machine, Git environment (`workspaceMode`) and base ref; the call fills in only what the group leaves unset. A group chief's own group is the default, then the caller's directory, group and worker. The lead starts on a `route`'s model and reasoning level, or on a raw `model` only when HUI's Settings selects it (the primary, the fallback, the utility or a configured route's model; any other raw model is refused, naming the selected ones), else on `settings.models.primary`; its reasoning is the call's own level, then the route's pinned level, then the saved default (`settings.models.thinking`), never the calling chat's model or level, and a call may pass PI's levels through `max` but not Ultra, which is the operator's own per-session choice. A group never lends a session the chief's own bot folder: with neither the group's directory nor one in the call, the call is refused with "This group has no project directory. Set it in the group's New session defaults." The brief is the session's first prompt, tagged from the calling bot like every message a bot sends into a chat; it becomes the PR lead, with HUI's phase protocol, and is not a child, so `sessions_list` and `sessions_history` do not show it. A chief has a ceiling, refused before the session exists: 8 of the sessions it started working at once (starting, running or waiting on an answer) and 12 started in a rolling hour, with the refusal naming the limit and the count |
 | `watch_session` | `{ action: "list" | "add" | "remove", session? }`: list the sessions the caller watches with their status, goal and watchers; add a session in the caller's group; or remove it. A watched session becomes visible to the caller's `sessions_list`, `sessions_history` and `sessions_send`; HUI's supervisor continues an Autonomous one when it stops ([The supervisor](#the-supervisor)), and the caller reads any session's stop through `sessions_history`. An archived session, a bot's chat and a session in another group cannot be watched |
 | `worker_stats` | `{}`: this machine and every configured worker with CPU, memory, disk, GPU, connection state and running session counts, plus the least loaded connected machine within headroom (CPU under 70%, memory under 80%, disk under 85%, fewer running sessions than half its cores). A disconnected or erroring worker has no metrics and is not recommended; when every machine is over a limit the reply carries `leastLoaded` instead; `local` is the gateway's machine |
 | `sessions_spawn` | Persist and start one isolated child session; accepts task, optional label/route or model/thinking, a bounded run timeout and `collect`; a `route` resolves to its model and pinned reasoning level from HUI settings before the child exists, and a route that is unknown, sent together with `model`, or whose model is missing from the caller's available models is rejected before any child is created, naming the route to fix or the configured route names; a raw `model` missing from that catalog names close matches (an unavailable or empty catalog does not block); a child of a group chief's chat takes the group's stored directory as its own and for a `worktree`, and the group's machine (`worker`), refusing like `create_session` when the group names no directory; returns immediately with task and child session ids, plus `queued: true` when a collected child waits for a slot |
@@ -2160,8 +2160,9 @@ not on that worker, and refuses `watcher`, the `GATEWAY_ONLY_TOOLS` of
 conversation's terminals live in the gateway but open that worker's own shell,
 and its browser runs on the host),
 `bot.section {botId}` (`{ section: string | null, chief: boolean }`, the
-`bots` prompt section of a bot whose chat runs on that worker, and whether its
-title makes it a Chief of Staff; any other bot is refused),
+`bots` prompt section of a bot whose chat runs on that worker, and whether it is
+a Chief of Staff by its record or, on a record from before the field, its title;
+any other bot is refused),
 `bot.project {botId}` (`{ cwd: string | null }`, the project directory of that
 Chief of Staff's group, whose context file its chat's prompt carries; any other
 bot is refused, a bot the operator filed under a group is of none, and a bot of
@@ -2340,6 +2341,7 @@ type BotRecord = {
   handle: string;              // unique; lowercase [a-z0-9-], 1–32, no leading/trailing dash; "events" and "import" are reserved
   name: string;                // 1–60, one line
   title?: string;              // role, ≤ 80, one line
+  chief?: true;                // it is a Chief of Staff: written with a chief title and kept across a rename (below)
   description?: string;        // ≤ 500; what it does and when to tag it, as a skill's description (below)
   tagging?: "mention" | "nobody"; // who may tag it (below); absent: anyone
   cwd: string;                 // absolute existing directory (on a worker, a directory there); the persona is not here but SOUL.md (below)
@@ -2416,6 +2418,24 @@ memory to read. `memory.usage` counts the usage returned to the compactor; faile
 or aborted provider attempts may be billed without being counted. PI estimates
 cost from its model pricing, not the provider's bill. Earlier missing usage is
 not recovered; a clear or rewind starts the replacement memory's counter over.
+
+### Chief of Staff
+
+A bot is a Chief of Staff because its record says so. `chief` is written when
+the bot is created with the title `Chief of Staff` or `Chief of Staff · <group>`,
+and when the operator gives it such a title, and it stays when the bot is
+renamed: the role never rides on the words in `title` again. It is what gives
+that chat `create_session`, its group's project directory and machine, and the
+chief an Autonomous session of its group is handed to. A record written before
+the field existed reads from its title instead, so an existing chief keeps
+working; `hui doctor` reports those records and `--fix` writes the field.
+
+What one chief may start is capped: 8 of the sessions it started working at once
+(starting, running, or waiting on an answer) and 12 started in a rolling hour.
+Past either, `create_session` is refused with the limit and the count, and the
+chief lets one finish, reuses a running session or waits. A place frees when that
+session's turn ends, and the hour frees itself as it rolls; archiving a session
+never gives a start back.
 
 ### Prompt files
 
@@ -3508,7 +3528,7 @@ at once after a create or a `PUT`), never a request per list.
 The host's `bots` prompt section comes from this gateway: the host asks it
 (`bot.section`), which answers only for a bot that runs on that worker, so a
 bot on a worker knows the whole roster and `message_bot` crosses both ways. That
-answer also says whether the bot's title makes it a Chief of Staff (`chief`), so
+answer also says whether the bot is a Chief of Staff (`chief`), so
 a chief's chat hosted on a worker carries its `hui_chief` section as a local
 chief's does. A
 session on the worker gets its list of the bots it may tag the same way (`bot.section`
