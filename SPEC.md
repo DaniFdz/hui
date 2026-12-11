@@ -5993,3 +5993,22 @@ This supersedes the title half of the **The title decides, not the pack** bullet
 the role is the record's `chief`, and the title only answers for a record written
 before the field.
 
+### A chief's sessions are capped (2026-12-11)
+
+Nothing capped what one Chief of Staff could start. Its children are capped (8 at
+once, 32 collected running, 50 queued) and its bot-to-bot messages are rate-limited,
+but `create_session` was unbounded: one chief could open any number of PR leads at
+full model cost.
+
+- **Two limits, refused before the session exists.** `create_session` is refused in
+  `server/services.ts`, where the chief is authorised, when the chief already has 8 of
+  its sessions open (not archived, goal not complete) or has started 12 in a rolling
+  hour. `server/sessions/chief-ceiling.ts` holds both numbers and the sentence, and
+  reads the open one first: one already reached is what the chief has to wait out.
+- **A refusal, not a warning.** The message names the limit it hit, the count it
+  reached, and the three ways out: let one finish, reuse a running one, or wait.
+- **Archiving frees a place, not an hour.** A session that is archived or whose goal
+  is complete no longer holds a place, and still counts against the hour: twelve
+  starts are twelve starts.
+- **What it counts.** Only the sessions this chief started (`createdByBot`): its own
+  chat, its children and any other session are nobody's here.

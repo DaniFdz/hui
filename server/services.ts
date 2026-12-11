@@ -32,6 +32,7 @@ import { botHome, localBotFiles, operatorName as soulOperatorName } from "./bots
 import { readStaffPack } from "./staff/pack.ts";
 import { ensureStaff, recordChief, type StaffDeps } from "./staff/service.ts";
 import { LEAD_PROMPT } from "./sessions/lead.ts";
+import { chiefCeilingRefusal } from "./sessions/chief-ceiling.ts";
 import { leadRouting } from "./sessions/session-route.ts";
 import { botTagPrefix, type BotReply, type BotView } from "./bots-format.ts";
 import { PullRequestStatuses } from "./integrations/pull-requests.ts";
@@ -922,12 +923,16 @@ liveSessions.setAbortListener((id) => managedBrowser.closeOwner(id));
 
 /** `create_session`: an ordinary top-level session, not a child. Its target group's New session defaults decide its
  * directory, machine, Git mode and base ref; its model and reasoning come from HUI's Settings — the route the call
- * names, or a raw model Settings selects, else the primary — and never from the caller's own model and thinking. */
+ * names, or a raw model Settings selects, else the primary — and never from the caller's own model and thinking. A chief
+ * that reached its ceiling (`chief-ceiling.ts`) is refused here, before the session exists. */
 async function createSessionFromAgent(callerSessionId: string, params: Record<string, unknown>) {
-  const caller = (await readRegistry()).find(({ id }) => id === callerSessionId);
+  const records = await readRegistry();
+  const caller = records.find(({ id }) => id === callerSessionId);
   if (!caller) throw new Error("Conversation no longer exists.");
   const owner = caller.bot ? (await bots.list({ archived: "all" })).find(({ id }) => id === caller.bot) : undefined;
   if (!owner || !isChiefBot(owner)) throw new Error("Only a Chief of Staff bot can create an ordinary session. Use sessions_spawn for a fast child.");
+  const ceiling = chiefCeilingRefusal(records, owner.id, Date.now());
+  if (ceiling) throw new Error(ceiling);
   const prompt = typeof params["prompt"] === "string" ? params["prompt"].trim() : "";
   if (!prompt) throw new Error("A new session needs its brief: pass it as prompt.");
   if (prompt.length > 20_000) throw new Error("A session prompt must be at most 20000 characters.");
