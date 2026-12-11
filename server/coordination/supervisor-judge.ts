@@ -8,10 +8,13 @@
  * the call's cost does not grow with the conversation.
  *
  * Both answers fail closed. Anything unreadable, timed out or ambiguous becomes the decision that keeps the operator in
- * charge: a stop becomes `ask_operator`, and a question becomes `escalate_dashboard`.
+ * charge: a stop becomes `ask_operator`, and a question becomes `escalate_dashboard`. So does an answer that would take
+ * an action only the operator may take (`OPERATOR_ONLY_CATEGORIES` in `supervisor-guards.ts`), which is the one list
+ * both prompts and that post-check read.
  */
 import type { Settings } from "../api/settings.ts";
 import { runPiUtilityPrompt } from "../runtimes/pi.ts";
+import { OPERATOR_ONLY_CATEGORIES, operatorOnlyCategoriesIn, type OperatorOnlyCategory } from "./supervisor-guards.ts";
 
 /** The model gets 25 s: a supervisor that hangs would hold the session's turn end behind it. */
 export const SUPERVISOR_JUDGE_TIMEOUT_MS = 25_000;
@@ -75,12 +78,16 @@ export type QuestionJudgeRequest = {
   question: { title: string; detail: string; options: readonly { id: string; label: string }[] };
   /** What the session was doing, in the same compact form a stop verdict reads. */
   digest: string;
+  /** The operator-only categories the question's own words hinted at, which an answer has to answer for. */
+  hints: readonly OperatorOnlyCategory[];
 };
 
 export type SupervisorJudge = {
   stop(request: StopJudgeRequest): Promise<StopVerdict>;
   question(request: QuestionJudgeRequest): Promise<QuestionVerdict>;
 };
+
+const OPERATOR_ONLY_ACTIONS = OPERATOR_ONLY_CATEGORIES.map((category) => `- ${category.label}`).join("\n");
 
 const STOP_PROMPT = [
   "You are HUI's supervisor, deciding the next step of one autonomous coding session that has stopped.",
@@ -95,7 +102,9 @@ const STOP_PROMPT = [
   "wait_external: a check, a review or another system is still working; nothing to do and nothing to ask.",
   "ask_operator: only the operator can decide this. Never use it for something you can decide.",
   "done: the work is finished and its report was made.",
-  "Never ask for permission to merge, deploy, publish, delete or spend money: that is ask_operator by definition.",
+  "Only the operator may take any of these actions:",
+  OPERATOR_ONLY_ACTIONS,
+  "A continue never takes one, promises one or asks for permission to: that is ask_operator by definition.",
   "",
   "Digest:",
 ].join("\n");
@@ -107,7 +116,9 @@ const QUESTION_PROMPT = [
   '{"verdict":"answer_technical","rationale":"one line","optionId":"one of the option ids"}',
   '{"verdict":"answer_technical","rationale":"one line","text":"the answer you would type"}',
   '{"verdict":"escalate_dashboard","rationale":"one line"}',
-  "escalate_dashboard: the question is really a product, taste, credential, spend, deploy, merge, publish or delete decision, or the options do not settle it.",
+  "Only the operator may take any of these actions, so an answer never takes one:",
+  OPERATOR_ONLY_ACTIONS,
+  "escalate_dashboard: the question is really one of those, or the options do not settle it.",
   "When unsure, escalate_dashboard.",
   "",
   "Question:",
@@ -131,7 +142,8 @@ const strings = (value: unknown): string[] | undefined => Array.isArray(value)
   ? value.flatMap((item) => string(item) ?? [])
   : undefined;
 
-/** The stop verdict a model's answer states, or the one that keeps the operator in charge. */
+/** The stop verdict a model's answer states, or the one that keeps the operator in charge. A next step that would take an
+ * operator-only action is the operator's card: the gateway never sends that prompt. */
 export function stopVerdictFromAnswer(answer: string): StopVerdict {
   const parsed = firstObject(answer);
   const record = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
@@ -140,7 +152,10 @@ export function stopVerdictFromAnswer(answer: string): StopVerdict {
     case "continue": {
       const nextStep = string(record["nextStep"]);
       // A continuation with nothing to do would be a generic "continue", which this supervisor never sends.
-      return nextStep ? { verdict: "continue", reason, nextStep } : { verdict: "ask_operator", reason: reason || "the supervisor named no next step" };
+      if (!nextStep) return { verdict: "ask_operator", reason: reason || "the supervisor named no next step" };
+      const operatorOnly = operatorOnlyCategoriesIn(nextStep)[0];
+      if (operatorOnly) return { verdict: "ask_operator", reason: `the next step is ${operatorOnly.label}, which only you may decide`, question: nextStep };
+      return { verdict: "continue", reason, nextStep };
     }
     case "wait_external":
       return { verdict: "wait_external", reason: reason || "it waits on something outside HUI" };
@@ -163,7 +178,8 @@ export function stopVerdictFromAnswer(answer: string): StopVerdict {
 
 /**
  * The question verdict an answer states, or `escalate_dashboard`. An `answer_technical` that names neither an option
- * the card draws nor text of its own is an answer nobody can deliver, so it escalates too.
+ * the card draws nor text of its own is an answer nobody can deliver, so it escalates too — and so does text that would
+ * take an operator-only action. An option is the session's own words, and the judge was told which categories applied.
  */
 export function questionVerdictFromAnswer(answer: string, options: readonly { id: string }[] = []): QuestionVerdict {
   const parsed = firstObject(answer);
@@ -177,6 +193,11 @@ export function questionVerdictFromAnswer(answer: string, options: readonly { id
   const chosen = optionId !== undefined && options.some((option) => option.id === optionId) ? optionId : undefined;
   if (chosen === undefined && text === undefined) {
     return { verdict: "escalate_dashboard", rationale: rationale || "the answer named no option the card draws" };
+  }
+  // The text reaches the session beside a chosen option too, so it is read whichever shape the answer took.
+  const operatorOnly = text === undefined ? undefined : operatorOnlyCategoriesIn(text)[0];
+  if (operatorOnly) {
+    return { verdict: "escalate_dashboard", rationale: `${operatorOnly.label} is only yours to decide` };
   }
   return { verdict: "answer_technical", rationale: rationale || "a technical question the gateway can answer", ...(chosen ? { optionId: chosen } : {}), ...(text ? { text } : {}) };
 }
@@ -207,12 +228,15 @@ export function createSupervisorJudge(options: {
     },
     async question(request) {
       const options = request.question.options.map((option) => `- ${option.id}: ${option.label}`).join("\n");
+      const hints = request.hints.length
+        ? `\nYour question's own words hint at: ${request.hints.map((category) => category.label).join("; ")}.\nAnswer only if the result is demonstrably local and recoverable, and say so in your rationale; otherwise escalate_dashboard.`
+        : "";
       let answer: string;
       try {
         answer = await ask({
           model: request.model,
           cwd: request.cwd,
-          prompt: `${QUESTION_PROMPT}\n${request.question.title}\n${request.question.detail}\n${options ? `\nOptions:\n${options}\n` : ""}\nDigest:\n${request.digest}`,
+          prompt: `${QUESTION_PROMPT}\n${request.question.title}\n${request.question.detail}\n${options ? `\nOptions:\n${options}\n` : ""}${hints}\nDigest:\n${request.digest}`,
         });
       } catch (error) {
         return { verdict: "escalate_dashboard", rationale: `the supervisor's check did not answer (${error instanceof Error ? error.message : String(error)})` };

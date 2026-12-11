@@ -9,7 +9,9 @@
  *    word, and the fingerprint of the stop it already acted on.
  * 2. `supervisor-judge.ts` reads a digest (never the transcript) and answers one strict-JSON verdict.
  * 3. This module carries it out: one `[Supervisor]` continuation, one answered technical question, or one durable ask
- *    on `/dashboard` that stops driving the session until the operator looks.
+ *    on `/dashboard` that stops driving the session until the operator looks. A `done` is settled only when the digest
+ *    can point at something the session produced (`unprovenCompletion`); otherwise completion nobody can prove becomes
+ *    that ask, with the reason it is unproven.
  *
  * Every pass also takes back the cards the board no longer needs: one whose session the registry lost, one whose question
  * the session no longer shows, and one the session wrote past while running again (`staleness.ts` states the rule).
@@ -36,10 +38,10 @@ import type { SessionRecord } from "../sessions/sessions.ts";
 import { staleAskIds, type AskSessionFacts } from "./staleness.ts";
 import { CoordinationConflictError, CoordinationNotFoundError, type CoordinationState, type CoordinationStore } from "./store.ts";
 import {
-  classifyStop, isHardBlockedQuestion, progressAfterContinuation, MAX_CONCURRENT_AUTO_TURNS, MAX_STALL_CONTINUATIONS,
-  SUPERVISOR_SWEEP_MS, type EscalationCause, type GuardQuestion, type StopSkip,
+  classifyStop, isAbsoluteQuestion, progressAfterContinuation, MAX_CONCURRENT_AUTO_TURNS, MAX_STALL_CONTINUATIONS,
+  SUPERVISOR_SWEEP_MS, type EscalationCause, type GuardQuestion, type OperatorOnlyCategory, type StopSkip,
 } from "./supervisor-guards.ts";
-import { supervisorJudgeModelFor, supervisorMode, type SupervisorJudge, type SupervisorMode } from "./supervisor-judge.ts";
+import { supervisorJudgeModelFor, supervisorMode, type StopVerdict, type SupervisorJudge, type SupervisorMode } from "./supervisor-judge.ts";
 
 export { MAX_CONCURRENT_AUTO_TURNS, SUPERVISOR_SWEEP_MS };
 
@@ -207,6 +209,20 @@ export function supervisorArtifactHash(input: {
 /** The request id a continuation carries: one per session per stop, so the same stop can never be sent twice. */
 export function supervisorRequestId(sessionId: string, fingerprint: string): string {
   return `supervisor:${sessionId}:${fingerprint}`;
+}
+
+/**
+ * What a `done` verdict has to point at, from the facts the digest already carries: something the session produced that
+ * can be checked. It is undefined when one of them proves the work, and the phrase naming what is missing when none does.
+ * The newest reply is the claim, never the proof, so it is not read here: a stop that points at no branch, no pull
+ * request and no completed step is not finished work, whatever it says.
+ */
+export function unprovenCompletion(digest: SupervisorDigest): string | undefined {
+  const steps = digest.progress?.steps ?? [];
+  if (digest.pullRequest || digest.branch || (steps.length > 0 && steps.every((step) => step.startsWith("completed:")))) {
+    return undefined;
+  }
+  return "it names no branch, no pull request and no completed step";
 }
 
 /** The row HUI writes when no chief ever stated one: the board's own shape, with the supervisor's counters at zero. */
@@ -400,8 +416,8 @@ export function createSupervisor(deps: SupervisorDeps) {
     const status = deps.status(record.id);
     const questions = deps.questions(record.id);
     const lastReply = deps.lastAssistant(record.id);
-    const hardQuestions = state.asks.filter((ask) => ask.sessionId === record.id
-      && (ask.state === "open" || ask.state === "answered") && isHardBlockedQuestion(ask));
+    const absoluteQuestions = state.asks.filter((ask) => ask.sessionId === record.id
+      && (ask.state === "open" || ask.state === "answered") && isAbsoluteQuestion(ask));
     // This contract has no view of HUI's chat queue: a queued message either starts its turn at once or waits behind
     // one, and both read as `running` here long before the next sweep.
     const queued = 0;
@@ -424,7 +440,7 @@ export function createSupervisor(deps: SupervisorDeps) {
       queued,
       runningWatchers: deps.watchers(record.id).filter((watcher) => watcher.state === "running").length,
       workingSubagents: deps.subagents(record.id).filter((child) => WORKING.has(child.status)).length,
-      openHardQuestions: hardQuestions.length,
+      openAbsoluteQuestions: absoluteQuestions.length,
       ...(deps.hasComposerDraft(record.id) ? { composerDraftAt: deps.hasComposerDraft(record.id)!.at } : {}),
       ...(deps.lastOperatorAt(record.id) !== undefined ? { lastOperatorAt: deps.lastOperatorAt(record.id)! } : {}),
       fingerprint,
@@ -438,7 +454,7 @@ export function createSupervisor(deps: SupervisorDeps) {
       retryableFailure: record.runFailedAt !== undefined,
       groupSupervisorOff: mode === "off",
       ...(record.runPrompt ? { resumePrompt: record.runPrompt } : {}),
-      ...(questions.find((question) => !isHardBlockedQuestion(question)) ? { question: questions.find((question) => !isHardBlockedQuestion(question))! } : {}),
+      ...(questions.find((question) => !isAbsoluteQuestion(question)) ? { question: questions.find((question) => !isAbsoluteQuestion(question))! } : {}),
     }, now);
 
     if (decision.kind === "skip") return { sessionId: record.id, action: "skipped", skip: decision.skip };
@@ -455,7 +471,7 @@ export function createSupervisor(deps: SupervisorDeps) {
     if (decision.kind === "triage-question") {
       // Rules only, or no model to ask: the card stays where the operator already looks.
       if (!judgeModel) return { sessionId: record.id, action: "skipped", skip: "hard-question" };
-      return limit(() => answerQuestion(record, row, decision.question, state, judgeModel, now));
+      return limit(() => answerQuestion(record, row, decision.question, decision.hints, state, judgeModel, fingerprint, now));
     }
 
     // A stop: tier 1 reads the digest, and a gateway without a model leaves the session exactly as it is.
@@ -470,30 +486,40 @@ export function createSupervisor(deps: SupervisorDeps) {
         await patch(record, { lastFingerprint: fingerprint, lastSupervisorNote: `[Supervisor] Waiting: ${verdict.reason}` }, now);
         return { sessionId: record.id, action: "waiting", reason: verdict.reason };
       }
-      if (verdict.verdict === "done") {
+      // A `done` nothing in the digest proves is the operator's question, raised exactly as `ask_operator` is.
+      const unproven = verdict.verdict === "done" ? unprovenCompletion(digest) : undefined;
+      const settled: StopVerdict = verdict.verdict === "done" && unproven !== undefined
+        ? {
+          verdict: "ask_operator",
+          reason: `it reports the work is done${digest.goal ? ` ("${digest.goal}")` : ""}, but ${unproven}`,
+          title: `"${record.title}" finished without proof`,
+          question: `It says the work is done${digest.goal ? ` for "${digest.goal}"` : ""}, but ${unproven}. Is it finished, or should it go on?`,
+        }
+        : verdict;
+      if (settled.verdict === "done") {
         await patch(record, {
           paused: true,
           lastFingerprint: fingerprint,
-          lastSupervisorNote: `[Supervisor] Finished: ${verdict.reason}`,
+          lastSupervisorNote: `[Supervisor] Finished: ${settled.reason}`,
         }, now);
-        return { sessionId: record.id, action: "finished", reason: verdict.reason };
+        return { sessionId: record.id, action: "finished", reason: settled.reason };
       }
       await deps.store.raiseAsk(askFor({
         record,
         kind: "question",
-        title: verdict.title ?? `"${record.title}" needs you`,
-        question: verdict.question ?? verdict.reason,
-        why: `HUI's supervisor stopped driving this session because only you can decide this: ${verdict.reason}`,
-        ...(verdict.options ? { options: verdict.options } : {}),
+        title: settled.title ?? `"${record.title}" needs you`,
+        question: settled.question ?? settled.reason,
+        why: `HUI's supervisor stopped driving this session because only you can decide this: ${settled.reason}`,
+        ...(settled.options ? { options: settled.options } : {}),
         fingerprint,
         now,
       }));
       await patch(record, {
         paused: true,
         lastFingerprint: fingerprint,
-        lastSupervisorNote: `[Supervisor] Asked you: ${verdict.reason}`,
+        lastSupervisorNote: `[Supervisor] Asked you: ${settled.reason}`,
       }, now);
-      return { sessionId: record.id, action: "asked", reason: verdict.reason };
+      return { sessionId: record.id, action: "asked", reason: settled.reason };
     });
   }
 
@@ -537,8 +563,10 @@ export function createSupervisor(deps: SupervisorDeps) {
     record: SessionRecord,
     row: CoordinationSessionRow | undefined,
     question: GuardQuestion,
+    hints: readonly OperatorOnlyCategory[],
     state: Awaited<ReturnType<CoordinationStore["read"]>>,
     model: string,
+    fingerprint: string,
     now: number,
   ): Promise<SupervisorStep> {
     const digest = await digestFor(state, record, row, "it stopped on a question");
@@ -550,11 +578,14 @@ export function createSupervisor(deps: SupervisorDeps) {
         detail: question.message ?? question.question ?? "",
         options: questionOptions(question),
       },
+      hints,
       digest: supervisorDigestText(digest),
     });
     const ask = state.asks.find((each) => each.sessionId === record.id && (each.questionId ?? each.id) === question.id);
     if (verdict.verdict === "escalate_dashboard") {
-      await patch(record, { lastSupervisorNote: `[Supervisor] Left a question for you: ${verdict.rationale}` }, now);
+      // The question stays the operator's: the stop it belongs to is recorded, so the same one is not judged again
+      // until the question, the reply or the session's state moves it.
+      await patch(record, { lastFingerprint: fingerprint, lastSupervisorNote: `[Supervisor] Left a question for you: ${verdict.rationale}` }, now);
       return { sessionId: record.id, action: "skipped", skip: "hard-question" };
     }
     const answer = questionOptions(question).find((option) => option.id === verdict.optionId)?.label ?? verdict.text ?? "";
