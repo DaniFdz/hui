@@ -17,14 +17,13 @@ test("With the browser tool off, new and restarted sessions lose it, running one
   await reply(running, "Hello before", "Hello before");
 
   await hui.open("/settings/tools");
-  const off = screen.getByText("Off", { exact: true });
+  const browserCard = screen.getByRole("link", { name: /^Browser: /u });
   await expect(browserTool).toBeChecked();
-  await expect(off).toHaveCount(2);
+  await expect(browserCard).toHaveAccessibleName("Browser: On · headless");
   await expect(screen.getByText("Stopped", { exact: true })).toBeVisible();
   await hui.flip(browserTool);
   await expect(browserTool).toBeChecked({ checked: false });
-  await expect(off).toHaveCount(3);
-  await expect(off.first()).toBeVisible();
+  await expect(browserCard).toHaveAccessibleName("Browser: Off");
   await expect(screen.getByText("Stopped", { exact: true })).toBeHidden();
   await expect(screen.getByRole("button", "Start")).toBeDisabled();
 
@@ -40,7 +39,7 @@ test("With the browser tool off, new and restarted sessions lose it, running one
   await hui.open("/settings/tools");
   await hui.flip(browserTool);
   await expect(browserTool).toBeChecked();
-  await expect(off).toHaveCount(2);
+  await expect(browserCard).toHaveAccessibleName("Browser: On · headless");
   await expect(screen.getByRole("button", "Start")).toBeEnabled();
   await reply(await hui.createSession({ title: "New with browser" }), "E2E_BROWSER", "The headless browser rendered: Hello, HUI agent!", 60_000);
 });

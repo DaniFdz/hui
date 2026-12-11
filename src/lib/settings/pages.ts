@@ -16,6 +16,7 @@ export const SETTINGS_PAGES = [
   { id: "extensions", label: "Extensions", group: "Agents & Tools", icon: "package" },
   { id: "skills", label: "Skills", group: "Agents & Tools", icon: "zap" },
   { id: "tools", label: "Tools", group: "Agents & Tools", icon: "wrench" },
+  { id: "tool-catalog", label: "Tool catalog", group: "Agents & Tools", icon: "fileText" },
   { id: "memory", label: "Memory", group: "Agents & Tools", icon: "book" },
   { id: "automation", label: "Automation", group: "Agents & Tools", icon: "terminal" },
   { id: "security", label: "Privacy & Security", group: "Privacy & Security", icon: "shieldCheck" },

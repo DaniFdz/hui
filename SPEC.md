@@ -5111,12 +5111,17 @@ not a PATH CLI upgrade, must maintain.
 `HUI_PI_CLI` can select an explicit binary. There is no automatic retry or backend
 switch during a turn. Only one runtime may own a session file at a time.
 
-Tools settings is global and does not require a session. It distinguishes shipped
-tools, default activation, configured package sources and the actual registered /
-active tools of an already-running session. Reading the global catalog never
-resolves packages, runs extensions or creates a transcript. Live inspection also
-shows schemas, load diagnostics and the effective prompt; cold inspection does
-not start the session. Terminal-only extension UI is not web UI.
+Tools settings are global and do not require a session; they are two pages.
+**Settings → Tools** holds what HUI's own tools are set to — Browser, Screen,
+Codemode, the notification tool, the question timeout and VS Code — and opens on
+one card per tool carrying the value it is set to now and jumping to that tool's
+section, so the page restates no switch it does not own. **Settings → Tool
+catalog** holds the tools HUI and PI ship grouped by the source that ships them,
+their default activation, the configured package sources and the actual
+registered / active tools of an already-running session. Reading the global
+catalog never resolves packages, runs extensions or creates a transcript. Live
+inspection also shows schemas, load diagnostics and the effective prompt; cold
+inspection does not start the session. Terminal-only extension UI is not web UI.
 
 The SDK uses HUI's base prompt unless PI resolves a user `SYSTEM.md` override.
 PI composes `APPEND_SYSTEM.md`, context files and skills. HUI contributes guidance

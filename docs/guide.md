@@ -1916,6 +1916,34 @@ on; changing a module's code takes effect when the gateway restarts. HUI 0.1.5 h
 no Settings page for extensions yet; the HTTP surface in the [API contract](api.md)
 is the operator interface.
 
+## What tools your sessions have
+
+Every session is offered HUI's own tools — the browser, the screen, codemode, the
+notification tool, question cards and VS Code — plus the tools PI's own packages and
+extensions register. **Settings → Tools** is where you set the ones HUI owns. It opens
+on **At a glance**, one card per tool carrying what that tool is set to right now
+(*On · headless*, *Off*, *15 minutes*, *Automatic*), and flipping a switch changes its
+card. Open a card and the page scrolls to that tool's section with the section's
+heading focused, so a jump lands where you can read it.
+
+**Settings → Tool catalog** lists what sessions get, grouped by the source that ships
+it with a count per group: HUI's own tools, PI's built-in ones and each package or
+extension that adds some, with every row marked *Default* or *Optional*. Below the
+list, **Configured sources** names the global packages and extensions PI will load
+(which may add commands or skills without adding a tool), and **HUI default prompt**
+opens the prompt HUI gives a session, with its revision — PI's `SYSTEM.md` still
+overrides it. **Search tools** keeps the matching rows and hides a source left with
+none, and with it that group's count.
+
+**Inspect** reads one session that is already running. Its choice says *Default
+catalog · no session* until you pick one; then the page lists the tools that session
+holds — **Active** or inactive — with each tool's JSON schema, the errors its
+extensions reported while loading, and its assembled prompt under **Effective session
+prompt**. A session with no running backend has nothing to inspect and says so:
+inspecting never starts a session, and **Refresh tools** reads again after a session
+loads an extension or changes the tools it has active. Reading the catalog itself
+resolves no packages, runs no extension and creates no transcript.
+
 ## Codemode: one script, many tool calls
 
 Sessions can use PI's **codemode** tool: instead of calling tools one at a time,

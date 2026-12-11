@@ -128,8 +128,8 @@ test("every page this file renders opens with its own intro", () => {
   // it. `workers` is the exception while its element splits its own description, and the worktrees page draws its intro
   // from worktrees.ts, which owns that page.
   const pages = [
-    "appearance", "notifications", "connection", "integrations", "tools", "models", "plugins", "skills",
-    "memory", "security", "diagnostics", "extensions", "automation",
+    "appearance", "notifications", "connection", "integrations", "tools", "tool-catalog", "models", "plugins",
+    "skills", "memory", "security", "diagnostics", "extensions", "automation",
   ] as const;
   const loaded = {
     settings: settings(),
