@@ -1764,9 +1764,11 @@ a verdict picks is not itself read: the options are the session's own words, and
 applied. An escalated question is not judged again until its stop moves: the fingerprint is recorded with it.
 
 **Completion has to be provable.** A `done` verdict is settled only when the digest can point at something the session
-produced: a branch, a pull request, a Task progress card whose steps are all completed, or a newest reply. When none of
-them is there, HUI does not record a success: it raises one `question` ask saying what is unproven, sets `paused`, and
-waits for the operator exactly as `ask_operator` does.
+produced and HUI can check: a branch, a pull request, or a Task progress card whose steps are all completed. The newest
+reply is the claim, not the proof, so it does not count. Without one of those three, HUI does not record a success: it
+raises one `question` ask saying what is unproven, sets `paused`, and waits for the operator exactly as `ask_operator`
+does. A session whose work really leaves nothing behind, such as a read-only investigation, records its steps on the
+progress card, or settles through the operator's answer to that card.
 
 The supervisor stops driving a session whose continuations run out: two in a row that changed nothing
 (`noProgressStreak`), five without finishing the work (`supervisorAttempts`), or twenty over its whole life
