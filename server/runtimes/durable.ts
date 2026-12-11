@@ -30,6 +30,7 @@ import { skillBlock, type BotChat, type OfferedTool, type ToolOrigin } from "./d
 import { QuestionBox, type QuestionDraft } from "./question-box.ts";
 import { DurableExtensions, ExtensionMessageEntry, isCustomInput, reportedSessionCost, sessionCostOf, type CustomMessage, type ExtensionSession } from "./durable-extensions.ts";
 import { filterConfiguredModels } from "./pi-models.ts";
+import { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX, withRecallFooter } from "./compaction-recall.ts";
 import { fitThinking, modelControls, piThinking } from "./model-controls.ts";
 import {
   fileFromMessages, imageFromMessages, latestRunUsage, promptPayload, restoreAttachmentNames, toolOutput, transcriptFrom,
@@ -49,9 +50,10 @@ export const DURABLE_VERSION = "1.2.0";
 const REFERENCE_PREFIX = "durable:";
 /** Entries per store read; a read yields to the event loop between pages. */
 const HISTORY_PAGE = 200;
-/** How Durable wraps a summary for the model (`harness/compaction.js`). */
-export const SUMMARY_PREFIX = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
-export const SUMMARY_SUFFIX = "\n</summary>";
+/** How Durable wraps a summary for the model (`harness/compaction.js`); the wrapper is owned by `compaction-recall.ts`,
+ * which also adds the line every summary carries about the turns it replaced. */
+export const SUMMARY_PREFIX = COMPACTION_SUMMARY_PREFIX;
+export const SUMMARY_SUFFIX = COMPACTION_SUMMARY_SUFFIX;
 /** Longest a Stop waits for Durable to report that its run and compactions ended. */
 const QUIET_TIMEOUT_MS = 30_000;
 
@@ -200,12 +202,16 @@ export function textOf(message: Message | undefined): string {
     : "";
 }
 
-/** A compaction entry's summary, without the wrapper the model reads it in. */
+/** A compaction entry's summary as the chat shows it: without the wrapper the model reads it in, and ending with the
+ * line naming `session_transcript`, so the transcript offers what the model was told. The stored entry is never
+ * touched. */
 function compactionSummary(entry: EntryRecord): string {
   const text = textOf(entry.model?.[0]);
-  return text.startsWith(SUMMARY_PREFIX) && text.endsWith(SUMMARY_SUFFIX)
-    ? text.slice(SUMMARY_PREFIX.length, text.length - SUMMARY_SUFFIX.length)
+  if (!text) return text;
+  const inner = text.startsWith(COMPACTION_SUMMARY_PREFIX) && text.endsWith(COMPACTION_SUMMARY_SUFFIX)
+    ? text.slice(COMPACTION_SUMMARY_PREFIX.length, text.length - COMPACTION_SUMMARY_SUFFIX.length)
     : text;
+  return withRecallFooter(inner);
 }
 
 /** Durable leaves aborted and failed answers out of the model context; the transcript still shows them. */

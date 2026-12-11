@@ -5041,7 +5041,10 @@ is never held, the session stays idle and the summary lands at the next
 boundary. A manual one can be cancelled alone, and Stop during a run cancels it
 as `Conversation.abort()` does; a background one keeps running. A rewind forks
 the history as it was, without a summary placed later. The transcript keeps the
-whole history with each summary in place.
+whole history with each summary in place. Each summary ends, in the model's
+request and in the chat alike, with one line naming `session_transcript`, the
+tool that reads the turns that summary replaced; the stored entry keeps the
+model's summary alone.
 
 `HUI_SESSION_RUNTIME=pi` starts new sessions on the PI SDK worker instead.
 Existing sessions keep the runtime they were created with until

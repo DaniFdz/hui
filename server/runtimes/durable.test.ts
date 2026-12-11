@@ -44,6 +44,8 @@ const { contextParts, durableConversationId, durableReference, expandSkill, star
 const { autonomousSection, DurablePrompt, projectContextFile } = await import("./durable-prompt.ts");
 const { importPiSession } = await import("./pi-import.ts");
 const { searchTranscripts } = await import("./transcript-search.ts");
+const { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX, RECALL_FOOTER, withRecallFooter } = await import("./compaction-recall.ts");
+const { CompactionEntry } = await import("@earendil-works/pi-durable");
 const { aggregateUsage } = await import("../observability.ts");
 const { createExtensionsService } = await import("../extensions/service.ts");
 type DurableHost = import("./durable-host.ts").DurableHost;
@@ -886,7 +888,7 @@ test("Durable compaction keeps the whole history and marks where it summarized",
   assert.deepEqual(withoutMetrics(after.slice(0, before.length)), withoutMetrics(before), "no earlier message disappears");
   const marker = after.at(-1);
   assert(marker?.kind === "compaction", JSON.stringify(after.at(-1)));
-  assert.equal(marker.summary, "FIXTURE_SUMMARY", "the summary without Durable's wrapper");
+  assert.equal(marker.summary, withRecallFooter("FIXTURE_SUMMARY"), "the summary without Durable's wrapper, and the line naming session_transcript");
   // Durable's own estimate, as the context meter showed it just before (the fixture reports tiny usage, so the
   // summary plus the kept 2,000-character turn is not smaller than that here).
   assert.equal(marker.tokensBefore, sizeBefore, "the divider shows the size Durable summarized");
@@ -1397,7 +1399,7 @@ test("a PI session moved to Durable keeps its history and spend, and the model r
   ]);
   assert(moved.transcript().some((entry) => entry.kind === "tool" && entry.name === "read"), "the tool call after the summary");
   const divider = moved.transcript().find((entry) => entry.kind === "compaction");
-  assert(divider?.kind === "compaction" && divider.summary === "PI_SUMMARY", JSON.stringify(divider));
+  assert(divider?.kind === "compaction" && divider.summary === withRecallFooter("PI_SUMMARY"), JSON.stringify(divider));
   assert.deepEqual([moved.currentModel()?.id, moved.currentThinking()], ["fixture", "high"]);
 
   await turns(moved, ["AFTER_MOVE next turn"]);
@@ -2101,7 +2103,8 @@ async function compactionFixture(t: TestContext, options: Parameters<typeof fixt
   t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const log = join(dir, "extension.jsonl");
   const f = await fixture(t, { ...options, extensions: { "compaction.js": compactingExtension(log) } });
-  const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-extension-compaction" }, f.host());
+  const durableHost = f.host();
+  const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-extension-compaction" }, durableHost);
   /** Resolves once the extension logged `count` entries of `event`. */
   const loggedAtLeast = async (event: string, count = 1) => {
     for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
@@ -2111,7 +2114,7 @@ async function compactionFixture(t: TestContext, options: Parameters<typeof fixt
     }
     throw new Error(`Expected extension log never arrived: ${JSON.stringify(await extensionLog(log))}`);
   };
-  return { ...f, session, entries: () => extensionLog(log), loggedAtLeast };
+  return { ...f, durableHost, session, entries: () => extensionLog(log), loggedAtLeast };
 }
 
 const outcomes = (entries: Record<string, unknown>[]) => entries.filter((entry) => entry["event"] === "complete" || entry["event"] === "error");
@@ -2164,6 +2167,48 @@ test("clearing the session cancels a pending ctx.compact() once; a later compact
   await loggedAtLeast("complete");
   assert.deepEqual(outcomes(await entries()).map((entry) => `${String(entry["event"])}:${String(entry["tag"])}:${String(entry["message"] ?? "")}`),
     ["error:A:Compaction cancelled", "complete:B:"]);
+});
+
+test("a compacted conversation's next request keeps the tool its summary names, and the placed summary stays as it was", { timeout: 60_000 }, async (t) => {
+  const { session, durableHost, log, entries, loggedAtLeast } = await compactionFixture(t, KEPT_WINDOW);
+  await turns(session, ["E2E_SLOW_COMPACT first turn", LONG_TURN]);
+  await compacted(session, "HOOK:USER_SUMMARY");
+  await loggedAtLeast("session_compact");
+
+  await settledAfter(session, "a turn after the summary");
+  const request = (await providerRequests(log)).filter((entry) => !summarizing(entry)).at(-1) as ProviderRequest & { tools?: { name?: string }[] };
+  assert.ok(request.tools?.some((tool) => tool.name === "session_transcript"), "the summary's own tool is still offered next turn");
+  const messages = request.messages as { content?: { type?: string; text?: string }[] }[];
+  const summaryText = messages.map((message) => message.content?.[0]).find((part) => part?.type === "text" && part.text?.startsWith(COMPACTION_SUMMARY_PREFIX))?.text;
+  assert.ok(summaryText, `the request carries the summary: ${String(request.messages).slice(0, 400)}`);
+  assert.ok(summaryText.endsWith(RECALL_FOOTER), summaryText);
+  assert.equal(summaryText, `${COMPACTION_SUMMARY_PREFIX}USER_SUMMARY${COMPACTION_SUMMARY_SUFFIX}\n\n${RECALL_FOOTER}`, "the model's summary, then the line about what it dropped");
+
+  // What was placed is exactly the model's summary: the line reaches the request and the chat, never the store.
+  const conversationId = durableConversationId(session.sessionFile)!;
+  const conversation = await (await durableHost.open()).conversation(conversationId, durableContext);
+  const rows = (await conversation!.entries({}, 200, undefined, durableContext)).items;
+  const stored = rows.filter((row) => CompactionEntry.is(row));
+  assert.equal(stored.length, 1);
+  const storedText = ((stored[0]!.model?.[0] as { content?: { text?: string }[] } | undefined)?.content ?? [])[0]?.text;
+  assert.equal(storedText, `${COMPACTION_SUMMARY_PREFIX}USER_SUMMARY${COMPACTION_SUMMARY_SUFFIX}`, "no line and nothing cut in the entry the store keeps");
+  const placed = (await entries()).filter((entry) => entry["event"] === "session_compact");
+  assert.deepEqual(placed.map((entry) => entry["summary"]), [`${COMPACTION_SUMMARY_PREFIX}USER_SUMMARY${COMPACTION_SUMMARY_SUFFIX}`],
+    "the extension is told the entry as placed: Durable's wrapper, no line, nothing cut");
+  const divider = session.transcript().find((entry) => entry.kind === "compaction");
+  assert(divider?.kind === "compaction");
+  assert.equal(divider.summary, `USER_SUMMARY\n\n${RECALL_FOOTER}`, "the chat shows the same summary and line the model reads");
+});
+
+test("the summary's line reaches session_transcript as the conversation's own HUI session", { timeout: 60_000 }, async (t) => {
+  const { session, invocations } = await compactionFixture(t, KEPT_WINDOW);
+  await turns(session, ["E2E_SLOW_COMPACT first turn", LONG_TURN]);
+  await compacted(session, "HOOK:USER_SUMMARY");
+
+  const input = { action: "search", query: "COMPACT_THREE" };
+  await settledAfter(session, `E2E_CALL:${Buffer.from(JSON.stringify({ name: "session_transcript", input })).toString("base64url")}`);
+  assert.deepEqual(invocations, [{ callerSessionId: "durable-extension-compaction", action: "session_transcript", params: input }],
+    "the gateway answers as the session the conversation is bound to, with what the model gave");
 });
 
 test("a codemode script's calls show on its own tool row, live and once it ends; Settings → Tools → Codemode takes it from open sessions", { timeout: 60_000 }, async (t) => {
