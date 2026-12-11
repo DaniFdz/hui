@@ -230,6 +230,15 @@ const cases: UseCase[] = [
     web: "required",
     phone: "backlog",
   },
+  {
+    id: "PAGE-048",
+    title: "A decision card leaves Needs you once its session moved on",
+    behaviour: "A decision card leaves the Dashboard's *Needs you* lane by itself once its session no longer waits on that question — answered in the session's own chat, or dropped by a gateway restart that left the card behind — with nothing dismissed, nothing answered on the board and no reload. The card reads the question it asks, the asking session's title as a link into that chat (*Open <title>*), and no **Dismiss**; once it is gone the *Needs you* lane goes with it when nothing else waits there, and the session's row reads in *Ready & Parked*.",
+    spec: ["SPEC.md#a-decision-card-settles-itself-2026-12-11", "docs/api.md#shared-status-board"],
+    surfaces: ["page:dashboard", "route:GET /__hui/coordination"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

@@ -6,6 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, test } from "vitest";
+import type { DurableAsk } from "../api/coordination.ts";
 import type { SessionStatus } from "../api/sessions.ts";
 import { normalizeSettings } from "../hui-settings.ts";
 import { INTERRUPTED_RUN_PROMPT, interruptedRunPrompt } from "../sessions/interrupted-run.ts";
@@ -421,6 +422,79 @@ test("a run end judges that one session, and at most four sessions are judged at
   const single = await h.supervisor.runEnded("s2");
   assert.deepEqual(action(single.steps), ["skipped"], "one session, and only that one");
   assert.equal((await h.supervisor.runEnded("ghost")).steps.length, 0);
+});
+
+test("a sweep takes back the cards their session moved on from, and writes once", async () => {
+  const card = (id: string, sessionId: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
+    id, sessionId, sessionTitle: `Session ${sessionId}`, group: "hui", kind: "question", title: "Which shape?",
+    question: "A list or a board?", options: [], freeText: true, evidence: [], state: "open", createdAt: TIME, ...extra,
+  });
+  const movedOn = new Date(NOW - 60_000).toISOString();
+  // Not drivable, so the sweep's only possible write is the one that settles a card.
+  const h = harness({
+    records: [
+      record("live-idle", { autonomous: false }), record("live-waiting", { autonomous: false }),
+      record("ran-again", { autonomous: false, updatedAt: movedOn }), record("escalated", { autonomous: false }),
+      record("escalated-ran-again", { autonomous: false, updatedAt: movedOn }),
+    ],
+    statuses: {
+      "live-idle": "idle", "live-waiting": "waiting", "ran-again": "idle", escalated: "idle", "escalated-ran-again": "idle",
+    },
+    isLive: (id) => id !== "ran-again",
+  });
+  await h.store.raiseAsk(card("mirrored-question", "live-idle", { questionId: "q-idle" }));
+  await h.store.raiseAsk(card("waiting-question", "live-waiting", { questionId: "q-waiting" }));
+  await h.store.raiseAsk(card("stalled-card", "ran-again", { kind: "stalled" }));
+  // The supervisor's own question card is raised after the stop settled, so its session reads idle: no `questionId`, and
+  // only a later write to the record settles it.
+  await h.store.raiseAsk(card("supervisor:escalated:question:0123456789ab", "escalated"));
+  await h.store.raiseAsk(card("supervisor:escalated-ran-again:question:0123456789ab", "escalated-ran-again"));
+
+  const before = await h.store.revision();
+  assert.deepEqual((await h.supervisor.scan()).steps, [], "no session here is the supervisor's to drive");
+  assert.equal(await h.store.revision(), before + 1, "three settled cards are one store write");
+  const states = new Map((await h.store.read()).asks.map((ask) => [ask.id, ask.state]));
+  assert.equal(states.get("mirrored-question"), "expired", "HUI has the session open and nothing waits on it");
+  assert.equal(states.get("stalled-card"), "expired", "the session's record was written after the card");
+  assert.equal(states.get("waiting-question"), "open", "the session still waits on its own question");
+  assert.equal(states.get("supervisor:escalated:question:0123456789ab"), "open", "a fresh escalation is the operator's to read");
+  assert.equal(states.get("supervisor:escalated-ran-again:question:0123456789ab"), "expired", "the session's record was written after it");
+});
+
+test("a sweep that settles nothing writes nothing, and an answered card is never taken back", async () => {
+  const h = harness({
+    records: [record("s1", { autonomous: false })],
+    statuses: { s1: "idle" },
+    isLive: () => true,
+  });
+  const card = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
+    id, sessionId: "s1", sessionTitle: "Session s1", group: "hui", kind: "question", title: "Which shape?",
+    question: "A list or a board?", options: [], freeText: true, evidence: [], state: "open", createdAt: TIME, ...extra,
+  });
+  await h.store.raiseAsk(card("answered", { state: "answered" }));
+  const before = await h.store.revision();
+  assert.deepEqual((await h.supervisor.scan()).steps, []);
+  assert.equal(await h.store.revision(), before, "an idle board does not redraw");
+  assert.equal((await h.store.read()).asks.find((ask) => ask.id === "answered")!.state, "answered");
+});
+
+test("a run end settles that session's cards seconds later, and nobody else's", async () => {
+  const movedOn = new Date(NOW - 60_000).toISOString();
+  const h = harness({
+    records: [record("s1", { autonomous: false, updatedAt: movedOn }), record("s2", { autonomous: false, updatedAt: movedOn })],
+    statuses: { s1: "idle", s2: "idle" },
+  });
+  const card = (id: string, sessionId: string): DurableAsk => ({
+    id, sessionId, sessionTitle: `Session ${sessionId}`, group: "hui", kind: "stalled", title: "Stalled",
+    question: "What next?", options: [], freeText: true, evidence: [], state: "open", createdAt: TIME,
+  });
+  await h.store.raiseAsk(card("s1-card", "s1"));
+  await h.store.raiseAsk(card("s2-card", "s2"));
+
+  assert.deepEqual((await h.supervisor.runEnded("s1")).steps, []);
+  const states = new Map((await h.store.read()).asks.map((ask) => [ask.id, ask.state]));
+  assert.equal(states.get("s1-card"), "expired");
+  assert.equal(states.get("s2-card"), "open", "a run end is about one session only");
 });
 
 test("the digest is compact: the goal, the card's steps, the group, the git facts and a bounded reply", async () => {

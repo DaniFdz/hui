@@ -1,6 +1,6 @@
 /** The Dashboard is one of HUI's pages: its Work view queues the decisions the sessions in flight wait on, in three
  * lanes whose cards are answered where they are written, and its Host metrics view charts the machines' resource use
- * (PAGE-044, PAGE-045). */
+ * (PAGE-044, PAGE-045, PAGE-048). */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Screen } from "e2e";
@@ -412,6 +412,72 @@ test("a crashed runtime waits in Needs you with no Resume, and its row opens the
   await crashed.getByRole("link", "Dashboard crashed", { exact: true }).tap();
   if (desktop) await expect(screen.getByTestId("session-title", { visible: true })).toHaveText("Dashboard crashed");
   await expect(screen.getByLabel("Message")).toBeEnabled();
+});
+
+test("a decision card leaves Needs you by itself once its session is answered in its own chat", { tags: ["PAGE-048"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const session = await hui.createSession({ title: "Settles itself" });
+  await writeFile(join(hui.workspace, "ask-settle.json"), JSON.stringify({ questions: [{
+    header: "Scope",
+    question: "Which scope should the settled task cover?",
+    options: [{ label: "The page only", description: "Read the page and nothing under it." }, { label: "The page and its route", description: "Read the page and the route that feeds it." }],
+  }] }));
+  await hui.prompt(session, "E2E_ASK_USER:settle");
+
+  // Asking the operator is one card of Needs you, and it is the session's own question: it says who asks, links into
+  // that chat, and offers no Dismiss, because it is no card the board raised.
+  await hui.open("/dashboard");
+  const needs = lane(screen, "needs-you");
+  const settled = card(screen, "Which scope should the settled task cover?");
+  await expect(settled).toHaveCount(1);
+  await expect(settled).toContainText("Settles itself");
+  await expect(settled.getByRole("button", "Dismiss")).toHaveCount(0);
+
+  // The question is answered in the session's own chat, not on the Dashboard.
+  await settled.getByRole("link", "Open Settles itself").tap();
+  const answer = screen.getByTestId("question-card");
+  await expect(answer).toHaveCount(1);
+  await answer.getByTestId("question-option").filter({ hasText: "The page and its route" }).tap();
+  await answer.getByRole("button", "Submit").tap();
+  await expect(answer).toBeHidden();
+  await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+
+  // Back on the Dashboard in the app, with no reload, the card has gone: nobody dismissed it and the board was never
+  // answered, so what took it away is the session no longer waiting. Its row reads as parked work instead.
+  await hui.sessionList();
+  await screen.getByTestId("primary-navigation").getByText("Dashboard").tap();
+  await expect(screen.getByTestId("page-title")).toHaveText("Dashboard");
+  await expect(card(screen, "Which scope should the settled task cover?")).toHaveCount(0);
+  await expect(needs).toHaveCount(0);
+  await expect(lane(screen, "ready")).toContainText("Settles itself");
+  await expect(screen.getByTestId("dashboard-count")).toContainText("1 of 1 session");
+});
+
+test("a card a gateway restart left behind leaves Needs you once its session runs again", { tags: ["PAGE-048"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const session = await hui.createSession({ title: "Left behind" });
+  await writeFile(join(hui.workspace, "ask-left.json"), JSON.stringify({ questions: [{
+    header: "Scope",
+    question: "Which scope should the left-behind task cover?",
+    options: [{ label: "The page only", description: "Read the page and nothing under it." }, { label: "The page and its route", description: "Read the page and the route that feeds it." }],
+  }] }));
+  await hui.prompt(session, "E2E_ASK_USER:left");
+  await hui.open("/dashboard");
+  await expect(card(screen, "Which scope should the left-behind task cover?")).toHaveCount(1);
+
+  // A restart drops the pending card with the turn that showed it, so no chat can answer it any more: the question is
+  // no longer waiting on the session that asked it, and the card settles instead of sitting in the lane.
+  await hui.restartGateway();
+  await hui.open(`/sessions/${session.id}`);
+  await expect(screen.getByTestId("question-card")).toHaveCount(0);
+  await screen.getByLabel("Message").fill("Carry on.");
+  await screen.getByRole("button", "Send message").tap();
+  await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
+  await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+
+  await hui.sessionList();
+  await screen.getByTestId("primary-navigation").getByText("Dashboard").tap();
+  await expect(screen.getByTestId("page-title")).toHaveText("Dashboard");
+  await expect(card(screen, "Which scope should the left-behind task cover?")).toHaveCount(0, { timeout: 30_000 });
+  await expect(lane(screen, "ready")).toContainText("Left behind");
 });
 
 test("the filters narrow every lane together, the counts follow them, and a reload clears them", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {

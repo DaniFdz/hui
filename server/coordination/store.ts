@@ -264,24 +264,44 @@ export class CoordinationStore {
     });
   }
 
-  /** Asks whose session is gone or archived can never be delivered: they expire, and the operator stops seeing them.
-   * Returns the ids it expired. */
+  /**
+   * Cards whose session has moved on, so nothing waits on them any more: they expire, and the operator stops seeing
+   * them. Only an `open` ask at the ids named is touched — an `answered` one is an answer still being delivered — and
+   * the ids it actually expired come back, in the asks' order. Like every other write here it is one write and one
+   * revision bump, and an id that is already settled changes nothing.
+   */
+  async expireAsks(ids: readonly string[]): Promise<string[]> {
+    const named = new Set(ids);
+    return this.#settleExpired((ask) => named.has(ask.id) && ask.state === "open");
+  }
+
+  /**
+   * Asks whose session is gone or archived can never be delivered, so the operator stops seeing them. Returns the ids it
+   * expired. Unlike `expireAsks`, this reaches an `answered` one too: its answer was committed but no session is left to
+   * receive it, and the card would otherwise sit on the board for good.
+   */
   async pruneOrphanedAsks(validSessionIds: ReadonlySet<string>): Promise<string[]> {
-    return this.#update((state) => {
-      const expired: string[] = [];
-      for (const ask of state.asks) {
-        if (ask.state !== "open" && ask.state !== "answered") continue;
-        if (validSessionIds.has(ask.sessionId)) continue;
-        ask.state = "expired";
-        expired.push(ask.id);
-      }
-      return expired;
-    });
+    return this.#settleExpired((ask) => !validSessionIds.has(ask.sessionId)
+      && (ask.state === "open" || ask.state === "answered"));
   }
 
   /** How many times the store has written: a caller reads it to know whether a snapshot it holds is stale. */
   async revision(): Promise<number> {
     return (await this.#load()).revision;
+  }
+
+  /** The one writer for `expired`: every ask a caller says it may settle is marked so, through one write. */
+  #settleExpired(maySettle: (ask: DurableAsk) => boolean): Promise<string[]> {
+    return this.#update((state) => {
+      const expired: string[] = [];
+      for (const ask of state.asks) {
+        if (!maySettle(ask)) continue;
+        ask.state = "expired";
+        expired.push(ask.id);
+      }
+      if (expired.length > 0) state.asks = capped(state.asks);
+      return expired;
+    });
   }
 
   #group(state: CoordinationState, label: string): StoredGroup {

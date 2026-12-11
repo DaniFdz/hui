@@ -1637,9 +1637,16 @@ one that was handed off, and can tell whose move each one is.
 **An ask** (`DurableAsk`) is one thing the operator must decide. Its `id` is also the pending question's id when the ask
 came from a live `ask_user_question` or `secret_request` card, so answering it in the chat and answering it on the board
 settle one card: a card the chat no longer shows marks its ask `delivered`. `state` is `open`, `answered` (committed and
-not yet delivered), `delivered`, `dismissed` or `expired`. An ask mirrored from a questionnaire carries every question the
-card draws in `questions` — each with its own `header`, `question`, `input`, `multiSelect` and `options`, plus the `min`,
-`max`, `step` and `unit` a `slider` question takes its number within and the `placeholder` a `text` question puts in its
+not yet delivered), `delivered`, `dismissed` or `expired`. An `open` ask whose session moved on is `expired` by the
+gateway: the mirrored `question` or `secret` card carrying the question's own `questionId` once the session is open
+in HUI and shows no question, and a card without one on any write to its session's record after it — a `stalled`,
+`failed` or `conflict` card, or the supervisor's own `question` one, with no grace, and a `plan`, `decision` or
+`report` card on a write more than five minutes later. An `answered` ask is never expired this way — its answer is
+still being delivered — and a question card for a session HUI has not opened keeps its card, because a cold
+session's questions are invisible.
+An ask mirrored from a questionnaire carries every question the card draws in `questions` — each with its own
+`header`, `question`, `input`, `multiSelect` and `options`, plus the `min`, `max`, `step` and `unit` a `slider` question
+takes its number within and the `placeholder` a `text` question puts in its
 field — while its own `question`, `options` and `freeText` stay the first question's, which the lane row and every other
 ask kind read. An answered ask keeps the per-question answer it committed in `answerAnswers`, so a card whose delivery
 failed draws the operator's answer back.
@@ -1673,9 +1680,9 @@ operator's own words, `answers` is an `AskAnswer[]` with one entry per question 
 `optionId` and `text` only shape the card's own answer text when no `answers` were sent. The session refuses an answer
 whose entries do not match its questions (`Answer each question, or cancel.`), which leaves the ask `answered` with
 that `deliveryError` rather than answering half a questionnaire.
-It answers `{ ask }` with the ask as it stands, `404` for an unknown ask, `409` for a stale plan or a second different
-answer, and `400` for a body with nothing to answer with or for an `answers` that is not a list of `{ selected?,
-custom? }` entries, with a message naming the entry at fault.
+It answers `{ ask }` with the ask as it stands, `404` for an unknown ask, `409` for a stale plan, a second different
+answer or an ask that expired, and `400` for a body with nothing to answer with or for an `answers` that is not a list of
+`{ selected?, custom? }` entries, with a message naming the entry at fault.
 
 A `kind: "plan"` ask is what `submit_plan` raised, and it offers `approve` and `reject` plus the box for anything
 else the operator wants to say. Answering `approve` moves the session's row to `executing` before the message reaches

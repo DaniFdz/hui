@@ -5928,3 +5928,35 @@ its own session where it stands, and nothing on the page draws a second way in.
 This supersedes the row-action sentence of [Dashboard is a queue of
 decisions](#dashboard-is-a-queue-of-decisions-2026-11-14) that says a row draws
 **Open** beside its option buttons.
+
+### A decision card settles itself (2026-12-11)
+
+The owner reported decision cards sitting in the Dashboard's *Needs you* lane for hours
+after the session that asked them had moved on. A card is a claim about a session's live
+state, so the gateway now settles one itself instead of waiting for an answer or a
+dismissal.
+
+- **A card raised from the question a session is showing settles once that session is open
+  in HUI and waits on no question.** HUI sees every pending question of a session it has
+  open, so the mirrored card carrying that question's `questionId` is about a question the
+  session has gone past — among them the card a gateway restart leaves behind, whose
+  question went with the turn it was asked in. A session HUI has not opened keeps its card:
+  its questions are invisible from here. A card the supervisor raised about a stop — its
+  own question one included — settles by the stop rule below instead.
+- **A card about a stop settles once the session's record moved on after the card.** A
+  *Stalled*, *Failed* or *Conflict* card is raised after a stop settled, so any later write
+  to that session's record is the session running again.
+- **The board's own cards get five minutes.** A *Plan*, *Decision* or *Report* card is
+  written by a turn that also writes its session's record, seconds later, so the card
+  settles only on a write more than five minutes after it: the plan a session just
+  submitted stays the operator's to answer.
+- **A card whose session the registry no longer has expires.** Nothing can deliver that
+  answer, so it does not sit on the board for good.
+- **Settling writes `expired`, never an answer.** The one write moves the board's
+  revision, so an open Dashboard drops the card on its next five-second read without a
+  reload, and the gateway refuses an answer to an expired card (`409`), as it does for a
+  dismissed one.
+- **Only an open card settles.** An `answered` card is an answer still being delivered, so
+  no pass touches it, and a delivered answer stays delivered.
+- **The settlement rides the supervisor's own passes.** It runs before each two-minute
+  sweep and when a session's run ends, and a pass that settles nothing writes nothing.

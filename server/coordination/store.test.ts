@@ -145,6 +145,37 @@ test("a group's rows and its requirement revisions keep their own revision", asy
   assert.equal(state.groups["hui"]?.rows["s1"]?.appliedRev, 2);
 });
 
+test("expiring a batch settles only the open asks it names, once, and reports exactly those", async () => {
+  const file = temporary();
+  const store = new CoordinationStore({ file });
+  await store.raiseAsk(ask("open-1"));
+  await store.raiseAsk(ask("open-2"));
+  await store.raiseAsk(ask("answered"));
+  await store.recordAnswer("answered", { requestId: "r1", text: "yes" });
+  await store.raiseAsk(ask("dismissed"));
+  await store.dismissAsk("dismissed");
+  await store.raiseAsk(ask("named-but-closed", { sessionId: "elsewhere" }));
+  await store.dismissAsk("named-but-closed");
+  await store.raiseAsk(ask("not-named", { sessionId: "elsewhere" }));
+
+  const before = (await store.read()).revision;
+  assert.deepEqual(await store.expireAsks(["open-2", "open-1", "answered", "dismissed", "unknown"]), ["open-1", "open-2"]);
+  assert.equal((await store.read()).revision, before + 1, "one write, one revision bump");
+
+  const states = new Map((await store.read()).asks.map((each) => [each.id, each.state]));
+  assert.equal(states.get("open-1"), "expired");
+  assert.equal(states.get("open-2"), "expired");
+  assert.equal(states.get("answered"), "answered", "an answer still being delivered is never settled");
+  assert.equal(states.get("dismissed"), "dismissed");
+  assert.equal(states.get("named-but-closed"), "dismissed");
+  assert.equal(states.get("not-named"), "open");
+
+  // The same call again settles nothing, and the card that is already expired stays as it is.
+  assert.deepEqual(await store.expireAsks(["open-1", "open-2"]), []);
+  assert.equal((await store.read()).asks.find((each) => each.id === "open-1")!.state, "expired");
+  assert.deepEqual(await store.expireAsks([]), [], "an empty batch settles nothing");
+});
+
 test("pruning expires only the asking cards nothing can deliver, and reports them", async () => {
   const file = temporary();
   const store = new CoordinationStore({ file });
