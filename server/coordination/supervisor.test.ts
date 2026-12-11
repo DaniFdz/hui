@@ -12,8 +12,8 @@ import { normalizeSettings } from "../hui-settings.ts";
 import { INTERRUPTED_RUN_PROMPT, interruptedRunPrompt } from "../sessions/interrupted-run.ts";
 import type { SessionRecord } from "../sessions/sessions.ts";
 import { CoordinationConflictError, CoordinationNotFoundError, CoordinationStore } from "./store.ts";
-import type { GuardQuestion } from "./supervisor-guards.ts";
-import type { QuestionVerdict, StopJudgeRequest, StopVerdict } from "./supervisor-judge.ts";
+import { operatorOnlyHints, type GuardQuestion, type OperatorOnlyCategory } from "./supervisor-guards.ts";
+import { questionVerdictFromAnswer, type QuestionVerdict, type StopJudgeRequest, type StopVerdict } from "./supervisor-judge.ts";
 import { createSupervisor, supervisorArtifactHash, supervisorDigestText, type SupervisorDeps } from "./supervisor.ts";
 
 const root = await mkdtemp(join(tmpdir(), "hui-supervisor-"));
@@ -43,7 +43,10 @@ type HarnessOptions = {
   artifacts?: Record<string, string>;
   settings?: unknown;
   stop?: (request: StopJudgeRequest) => Promise<StopVerdict> | StopVerdict;
-  question?: (request: { question: { title: string; detail: string; options: readonly { id: string; label: string }[] } }) => Promise<QuestionVerdict> | QuestionVerdict;
+  question?: (request: {
+    question: { title: string; detail: string; options: readonly { id: string; label: string }[] };
+    hints: readonly OperatorOnlyCategory[];
+  }) => Promise<QuestionVerdict> | QuestionVerdict;
   answerQuestion?: (id: string, questionId: string, body: Record<string, unknown>) => Promise<void>;
   prompt?: (id: string, text: string) => Promise<void>;
   ensure?: (record: SessionRecord) => boolean;
@@ -286,11 +289,73 @@ test("wait_external and done send nothing and leave a note the dashboard shows",
   assert.equal((await waiting.row("s1"))!.lastSupervisorNote, "[Supervisor] Waiting: the check is still running");
   assert.equal((await waiting.row("s1"))!.paused, undefined);
 
-  const done = harness({ records: [record("s1")], stop: () => ({ verdict: "done", reason: "the report is written" }) });
+  const done = harness({
+    records: [record("s1")],
+    lastAssistant: { s1: "The report is written and the branch is pushed." },
+    stop: () => ({ verdict: "done", reason: "the report is written" }),
+  });
   assert.deepEqual(action((await done.supervisor.scan()).steps), ["finished"]);
   assert.equal(done.prompted.length, 0);
   assert.equal((await done.row("s1"))!.paused, true, "a finished session is not driven again");
   assert.equal((await done.row("s1"))!.lastSupervisorNote, "[Supervisor] Finished: the report is written");
+});
+
+test("a done nothing in the digest proves is the operator's question, never a recorded success", async () => {
+  const goal = { objective: "Fix the login bug", status: "active" as const, createdAt: TIME, updatedAt: TIME, continuations: 0 };
+  const h = harness({ records: [record("s1", { goal })], stop: () => ({ verdict: "done", reason: "the work is finished" }) });
+  assert.deepEqual(action((await h.supervisor.scan()).steps), ["asked"]);
+  assert.equal(h.prompted.length, 0, "nothing is continued past a completion nobody can prove");
+  const asks = await h.store.read().then((state) => state.asks);
+  assert.equal(asks.length, 1);
+  assert.equal(asks[0]!.kind, "question");
+  assert.equal(asks[0]!.title, `"Session s1" finished without proof`);
+  assert.match(asks[0]!.question, /^It says the work is done for "Fix the login bug", but it names no branch, no pull request, no completed step and no last reply\./u);
+  const stored = (await h.row("s1"))!;
+  assert.equal(stored.paused, true, "the session stops being driven until the operator looks");
+  assert.match(stored.lastSupervisorNote ?? "", /^\[Supervisor\] Asked you: it reports the work is done/u);
+
+  // A finished plan is evidence too, and so is a pull request, whatever the reply was.
+  const planned = harness({
+    records: [record("s1", { progress: { markdown: "The form accepts a recovery code.", steps: [{ step: "the form", status: "completed" }] } })],
+    stop: () => ({ verdict: "done", reason: "every step is completed" }),
+  });
+  assert.deepEqual(action((await planned.supervisor.scan()).steps), ["finished"]);
+  const opened = harness({
+    records: [record("s1")],
+    stop: () => ({ verdict: "done", reason: "the pull request is open" }),
+  });
+  await opened.store.patchSessionRow("hui", { sessionId: "s1", title: "Session s1", group: "hui", state: "executing", dependsOn: [], files: [], contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 5, autoAnsweredCount: 0, driver: "supervisor", updatedAt: TIME, prLabel: "#12" }, {});
+  assert.deepEqual(action((await opened.supervisor.scan()).steps), ["finished"]);
+});
+
+test("a question whose words name a merge reaches the judge with that hint, and a landing answer stays the operator's", async () => {
+  const hints: string[][] = [];
+  const landing = { id: "q1", method: "question", title: "Should I land this PR?", options: ["Yes", "No"] };
+  const h = harness({
+    records: [record("s1")],
+    statuses: { s1: "waiting" },
+    questions: { s1: [landing] },
+    question: (request) => {
+      hints.push(request.hints.map((category) => category.id));
+      return questionVerdictFromAnswer('{"verdict":"answer_technical","rationale":"the diff is green","text":"Yes, land it."}', request.question.options);
+    },
+  });
+  await h.store.raiseAsk({
+    id: "q1", sessionId: "s1", sessionTitle: "Session s1", group: "hui", kind: "question", title: landing.title,
+    question: landing.title, options: [{ id: "0", label: "Yes" }, { id: "1", label: "No" }], freeText: true, evidence: [],
+    state: "open", createdAt: TIME, questionId: "q1",
+  });
+  const outcome = await h.supervisor.scan();
+  assert.deepEqual(hints, [["merge"]], "the judge is told what the question's words hinted at");
+  assert.deepEqual(outcome.steps.map((step) => (step.action === "skipped" ? step.skip : step.action)), ["hard-question"]);
+  assert.deepEqual(h.answered, [], "the gateway does not answer it");
+  const ask = (await h.store.read()).asks.find((each) => each.id === "q1")!;
+  assert.equal(ask.state, "open", "the card stays where the operator already looks");
+  assert.equal((await h.row("s1"))!.lastSupervisorNote, "[Supervisor] Left a question for you: merging a change is only yours to decide");
+  assert.deepEqual(operatorOnlyHints(landing).map((category) => category.id), ["merge"]);
+  // The same question is not judged again on the next sweep: it waits for the operator, it does not spend a model call.
+  assert.deepEqual((await h.supervisor.scan()).steps.map((step) => (step.action === "skipped" ? step.skip : step.action)), ["unchanged"]);
+  assert.equal(hints.length, 1);
 });
 
 test("a run HUI lost is resumed mechanically, without a model call", async () => {
