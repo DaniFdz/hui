@@ -137,10 +137,27 @@ export class CoordinationStore {
   }
 
   /** One ask, raised by a chief or mirrored from a live question. An ask already here, by id or by
-   * `(sessionId, kind, fingerprint)`, is answered with that one instead of a second card. */
+   * `(sessionId, kind, fingerprint)`, is answered with that one instead of a second card — except that an `expired`
+   * one reopens: the plan re-submitted with the same digest, the escalation raised again after `resume` and the
+   * question a reconnected runtime republishes all come back as the same card, `open` with a fresh `createdAt` and no
+   * trace of the answer nobody gave. A `dismissed` one stays dismissed: putting a card aside is the operator's. */
   async raiseAsk(ask: DurableAsk): Promise<DurableAsk> {
     return this.#update((state) => {
       const same = state.asks.find((each) => each.id === ask.id);
+      if (same?.state === "expired") {
+        // The card comes back with its id, title, options and the rest; only what settled it is cleared.
+        same.state = "open";
+        same.createdAt = this.#now().toISOString();
+        delete same.answeredAt;
+        delete same.requestId;
+        delete same.answerOptionId;
+        delete same.answerText;
+        delete same.answerAnswers;
+        delete same.answeredBy;
+        delete same.deliveredAt;
+        delete same.deliveryError;
+        return same;
+      }
       if (same) return same;
       if (ask.fingerprint) {
         const echoed = state.asks.find((each) => each.sessionId === ask.sessionId && each.kind === ask.kind
@@ -264,24 +281,51 @@ export class CoordinationStore {
     });
   }
 
-  /** Asks whose session is gone or archived can never be delivered: they expire, and the operator stops seeing them.
-   * Returns the ids it expired. */
+  /**
+   * Cards whose session has moved on, so nothing waits on them any more: they expire, and the operator stops seeing
+   * them. Only an `open` ask at the ids named is touched — an `answered` one is an answer still being delivered — and
+   * the ids it settled in that one write come back, in the asks' order. A call that settles nothing writes nothing, so
+   * an id that is already settled, and an empty batch, leave the revision every open board compares where it was.
+   */
+  async expireAsks(ids: readonly string[]): Promise<string[]> {
+    const named = new Set(ids);
+    return this.#settleExpired((ask) => named.has(ask.id) && ask.state === "open");
+  }
+
+  /**
+   * Asks whose session is gone or archived can never be delivered, so the operator stops seeing them: the ids it
+   * settled in that one write come back, and one it matches nothing for writes nothing. Unlike `expireAsks`, this
+   * reaches an `answered` one too: its answer was committed but no session is left to receive it, and the card would
+   * otherwise sit on the board for good.
+   */
   async pruneOrphanedAsks(validSessionIds: ReadonlySet<string>): Promise<string[]> {
-    return this.#update((state) => {
-      const expired: string[] = [];
-      for (const ask of state.asks) {
-        if (ask.state !== "open" && ask.state !== "answered") continue;
-        if (validSessionIds.has(ask.sessionId)) continue;
-        ask.state = "expired";
-        expired.push(ask.id);
-      }
-      return expired;
-    });
+    return this.#settleExpired((ask) => !validSessionIds.has(ask.sessionId)
+      && (ask.state === "open" || ask.state === "answered"));
   }
 
   /** How many times the store has written: a caller reads it to know whether a snapshot it holds is stale. */
   async revision(): Promise<number> {
     return (await this.#load()).revision;
+  }
+
+  /**
+   * The one writer for `expired`: every ask a caller says it may settle is marked so, through one write. The board is
+   * read first, because a pass over a session that moved on finds nothing to settle most of the time, and a write with
+   * nothing in it would still bump the revision every open Dashboard re-reads the board for.
+   */
+  async #settleExpired(maySettle: (ask: DurableAsk) => boolean): Promise<string[]> {
+    const current = await this.#load();
+    if (!current.asks.some((ask) => maySettle(ask))) return [];
+    return this.#update((state) => {
+      const expired: string[] = [];
+      for (const ask of state.asks) {
+        if (!maySettle(ask)) continue;
+        ask.state = "expired";
+        expired.push(ask.id);
+      }
+      if (expired.length > 0) state.asks = capped(state.asks);
+      return expired;
+    });
   }
 
   #group(state: CoordinationState, label: string): StoredGroup {

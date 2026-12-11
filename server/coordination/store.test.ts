@@ -145,6 +145,69 @@ test("a group's rows and its requirement revisions keep their own revision", asy
   assert.equal(state.groups["hui"]?.rows["s1"]?.appliedRev, 2);
 });
 
+test("an expired card raised again comes back open with a fresh time and no answer on it; a dismissed one stays put", async () => {
+  const file = temporary();
+  let clock = "2026-05-01T09:00:00.000Z";
+  const store = new CoordinationStore({ file, now: () => new Date(clock) });
+  await store.raiseAsk(ask("plan", { sessionId: "gone", kind: "plan", title: "Ship it?", options: [{ id: "approve", label: "Approve" }] }));
+  await store.recordAnswer("plan", { optionId: "approve", requestId: "r1", answers: [{ selected: ["Yes"] }] });
+  // The session left the registry, so its answered card is settled the one way an answer cannot be delivered.
+  assert.deepEqual(await store.pruneOrphanedAsks(new Set()), ["plan"]);
+
+  // The same card comes back: the plan is re-submitted with the same digest, and the operator may answer it now.
+  clock = "2026-05-01T10:00:00.000Z";
+  const reopened = await store.raiseAsk(ask("plan", { sessionId: "gone", kind: "plan", title: "Ship it?" }));
+  assert.equal(reopened.state, "open");
+  assert.equal(reopened.createdAt, "2026-05-01T10:00:00.000Z", "the fresh card is timed from now, so no later write settles it");
+  assert.equal(reopened.title, "Ship it?", "it keeps the card the operator knows");
+  assert.deepEqual(reopened.options, [{ id: "approve", label: "Approve" }]);
+  for (const field of ["answeredAt", "requestId", "answerOptionId", "answerAnswers", "answeredBy", "deliveredAt", "deliveryError"] as const) {
+    assert.equal(reopened[field], undefined, `${field} is gone with the answer nobody gave`);
+  }
+  const answered = await store.recordAnswer("plan", { optionId: "approve", requestId: "r2" });
+  assert.equal(answered.state, "answered", "and it is answerable again");
+
+  // A card the operator put aside is theirs to leave aside: raising it again never reopens it.
+  await store.raiseAsk(ask("dismissed"));
+  await store.dismissAsk("dismissed");
+  assert.equal((await store.raiseAsk(ask("dismissed"))).state, "dismissed");
+  assert.equal((await store.read()).asks.find((each) => each.id === "dismissed")!.state, "dismissed");
+});
+
+test("expiring a batch settles only the open asks it names, once, and reports exactly those", async () => {
+  const file = temporary();
+  const store = new CoordinationStore({ file });
+  await store.raiseAsk(ask("open-1"));
+  await store.raiseAsk(ask("open-2"));
+  await store.raiseAsk(ask("answered"));
+  await store.recordAnswer("answered", { requestId: "r1", text: "yes" });
+  await store.raiseAsk(ask("dismissed"));
+  await store.dismissAsk("dismissed");
+  await store.raiseAsk(ask("named-but-closed", { sessionId: "elsewhere" }));
+  await store.dismissAsk("named-but-closed");
+  await store.raiseAsk(ask("not-named", { sessionId: "elsewhere" }));
+
+  const before = (await store.read()).revision;
+  assert.deepEqual(await store.expireAsks(["open-2", "open-1", "answered", "dismissed", "unknown"]), ["open-1", "open-2"]);
+  assert.equal((await store.read()).revision, before + 1, "one write, one revision bump");
+
+  const states = new Map((await store.read()).asks.map((each) => [each.id, each.state]));
+  assert.equal(states.get("open-1"), "expired");
+  assert.equal(states.get("open-2"), "expired");
+  assert.equal(states.get("answered"), "answered", "an answer still being delivered is never settled");
+  assert.equal(states.get("dismissed"), "dismissed");
+  assert.equal(states.get("named-but-closed"), "dismissed");
+  assert.equal(states.get("not-named"), "open");
+
+  // The same call again settles nothing, and the card that is already expired stays as it is.
+  const settled = (await store.read()).revision;
+  assert.deepEqual(await store.expireAsks(["open-1", "open-2"]), []);
+  assert.equal((await store.read()).revision, settled, "a batch that settles nothing does not write");
+  assert.equal((await store.read()).asks.find((each) => each.id === "open-1")!.state, "expired");
+  assert.deepEqual(await store.expireAsks([]), [], "an empty batch settles nothing");
+  assert.equal((await store.read()).revision, settled, "and writes nothing either");
+});
+
 test("pruning expires only the asking cards nothing can deliver, and reports them", async () => {
   const file = temporary();
   const store = new CoordinationStore({ file });
@@ -161,7 +224,9 @@ test("pruning expires only the asking cards nothing can deliver, and reports the
   assert.equal(states.get("answered-gone"), "expired");
   assert.equal(states.get("kept"), "open");
   assert.equal(states.get("settled"), "dismissed", "a settled card is not touched");
+  const pruned = (await store.read()).revision;
   assert.deepEqual(await store.pruneOrphanedAsks(new Set(["kept"])), [], "a second pass finds nothing");
+  assert.equal((await store.read()).revision, pruned, "and does not write");
 });
 
 test("settled asks are capped while every open and answered one is kept", async () => {
