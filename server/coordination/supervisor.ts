@@ -212,16 +212,17 @@ export function supervisorRequestId(sessionId: string, fingerprint: string): str
 }
 
 /**
- * What a `done` verdict has to point at, from the facts the digest already carries: something the session produced. It is
- * undefined when one of them proves the work, and the phrase naming what is missing when none does — a stop that left no
- * branch, no pull request, no completed step and no reply is not finished work, whatever the verdict says.
+ * What a `done` verdict has to point at, from the facts the digest already carries: something the session produced that
+ * can be checked. It is undefined when one of them proves the work, and the phrase naming what is missing when none does.
+ * The newest reply is the claim, never the proof, so it is not read here: a stop that points at no branch, no pull
+ * request and no completed step is not finished work, whatever it says.
  */
 export function unprovenCompletion(digest: SupervisorDigest): string | undefined {
   const steps = digest.progress?.steps ?? [];
-  if (digest.pullRequest || digest.branch || (steps.length > 0 && steps.every((step) => step.startsWith("completed:"))) || digest.lastReply) {
+  if (digest.pullRequest || digest.branch || (steps.length > 0 && steps.every((step) => step.startsWith("completed:")))) {
     return undefined;
   }
-  return "it names no branch, no pull request, no completed step and no last reply";
+  return "it names no branch, no pull request and no completed step";
 }
 
 /** The row HUI writes when no chief ever stated one: the board's own shape, with the supervisor's counters at zero. */

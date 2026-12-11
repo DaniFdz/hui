@@ -290,8 +290,9 @@ test("wait_external and done send nothing and leave a note the dashboard shows",
   assert.equal((await waiting.row("s1"))!.paused, undefined);
 
   const done = harness({
-    records: [record("s1")],
-    lastAssistant: { s1: "The report is written and the branch is pushed." },
+    records: [record("s1", {
+      progress: { markdown: "The report is written.", steps: [{ step: "write the report", status: "completed" }] },
+    })],
     stop: () => ({ verdict: "done", reason: "the report is written" }),
   });
   assert.deepEqual(action((await done.supervisor.scan()).steps), ["finished"]);
@@ -302,30 +303,40 @@ test("wait_external and done send nothing and leave a note the dashboard shows",
 
 test("a done nothing in the digest proves is the operator's question, never a recorded success", async () => {
   const goal = { objective: "Fix the login bug", status: "active" as const, createdAt: TIME, updatedAt: TIME, continuations: 0 };
-  const h = harness({ records: [record("s1", { goal })], stop: () => ({ verdict: "done", reason: "the work is finished" }) });
+  // A session that says it is done, about work nothing in the digest can point at. The reply is the claim, not the
+  // proof, so this is the case that used to settle as a success.
+  const h = harness({
+    records: [record("s1", { goal })],
+    lastAssistant: { s1: "Everything is finished. The work is done." },
+    stop: () => ({ verdict: "done", reason: "the work is finished" }),
+  });
   assert.deepEqual(action((await h.supervisor.scan()).steps), ["asked"]);
   assert.equal(h.prompted.length, 0, "nothing is continued past a completion nobody can prove");
   const asks = await h.store.read().then((state) => state.asks);
   assert.equal(asks.length, 1);
   assert.equal(asks[0]!.kind, "question");
   assert.equal(asks[0]!.title, `"Session s1" finished without proof`);
-  assert.match(asks[0]!.question, /^It says the work is done for "Fix the login bug", but it names no branch, no pull request, no completed step and no last reply\./u);
+  assert.match(asks[0]!.question, /^It says the work is done for "Fix the login bug", but it names no branch, no pull request and no completed step\./u);
   const stored = (await h.row("s1"))!;
   assert.equal(stored.paused, true, "the session stops being driven until the operator looks");
   assert.match(stored.lastSupervisorNote ?? "", /^\[Supervisor\] Asked you: it reports the work is done/u);
 
-  // A finished plan is evidence too, and so is a pull request, whatever the reply was.
+  // A branch is evidence, a pull request is evidence, and so is a plan whose every step is completed.
+  const row = (values: { branch?: string; prLabel?: string }) => ({
+    sessionId: "s1", title: "Session s1", group: "hui", state: "executing" as const, dependsOn: [] as string[], files: [] as string[],
+    contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 5, autoAnsweredCount: 0, driver: "supervisor" as const,
+    updatedAt: TIME, ...values,
+  });
+  for (const [evidence, values] of [["a branch", { branch: "fix/login" }], ["a pull request", { prLabel: "#12" }]] as const) {
+    const settled = harness({ records: [record("s1")], stop: () => ({ verdict: "done", reason: "the work is finished" }) });
+    await settled.store.patchSessionRow("hui", row(values), {});
+    assert.deepEqual(action((await settled.supervisor.scan()).steps), ["finished"], `${evidence} lets the work settle`);
+  }
   const planned = harness({
     records: [record("s1", { progress: { markdown: "The form accepts a recovery code.", steps: [{ step: "the form", status: "completed" }] } })],
     stop: () => ({ verdict: "done", reason: "every step is completed" }),
   });
   assert.deepEqual(action((await planned.supervisor.scan()).steps), ["finished"]);
-  const opened = harness({
-    records: [record("s1")],
-    stop: () => ({ verdict: "done", reason: "the pull request is open" }),
-  });
-  await opened.store.patchSessionRow("hui", { sessionId: "s1", title: "Session s1", group: "hui", state: "executing", dependsOn: [], files: [], contractRev: 0, appliedRev: 0, supervisorAttempts: 0, supervisorBudget: 5, autoAnsweredCount: 0, driver: "supervisor", updatedAt: TIME, prLabel: "#12" }, {});
-  assert.deepEqual(action((await opened.supervisor.scan()).steps), ["finished"]);
 });
 
 test("a question whose words name a merge reaches the judge with that hint, and a landing answer stays the operator's", async () => {
