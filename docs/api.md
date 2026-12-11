@@ -1730,10 +1730,10 @@ pass per stopped session, in three tiers:
 
 1. **The rules, for free.** HUI leaves the session alone when it is not Autonomous, a bot's chat, a subagent, archived,
    `planning`, `paused`, its goal `complete` or `paused` — a settled goal is the only fact that settles a session — a
-   turn is going (`starting`, `running`, `reconnecting`, `disconnected`), a watcher or a subagent still works, a hard-blocked ask is
-   open, a screen reported an unsent composer draft in the last 10 minutes (the gateway sees no draft of its own), the
-   last prompt this gateway handed the session is less than 60 seconds old, or the stop's own fingerprint is the one it
-   last acted on. A run HUI lost
+   turn is going (`starting`, `running`, `reconnecting`, `disconnected`), a watcher or a subagent still works, an
+   absolute ask (a credential, a plan) is open, a screen reported an unsent composer draft in the last 10 minutes (the
+   gateway sees no draft of its own), the last prompt this gateway handed the session is less than 60 seconds old, or
+   the stop's own fingerprint is the one it last acted on. A run HUI lost
    (`runStartedAt` with no turn going) or one it is retrying after a failure is resumed mechanically, with
    `interruptedRunPrompt`, and no model is asked.
 2. **The judgment.** With Settings → Tools → Supervisor on `auto`, one strict-JSON verdict comes from the `supervisor`
@@ -1747,12 +1747,26 @@ pass per stopped session, in three tiers:
    technical question the session stopped on is answered by HUI itself, through the session's own question route, and
    the card says so with `[Supervisor answered]` and `autoAnsweredCount`.
 
-A **hard-blocked** ask is never answered and never continued past: a `secret` question, a `plan`, anything about a
-merge, deploy, delete, force-push, publish, production, credentials, billing, `DROP TABLE` or `rm -rf`, and a product
-or UX decision ("`ux`", "`ui preference`", "`product decision`", "`which design`", "`which approach do you
-prefer`", "`owner approval`"). Those stay on `/dashboard` for the operator, always. So does a questionnaire of more than
-one question: HUI's own answer carries one entry where the session wants one per question, so that card is the
-operator's alone and the session waits with it open.
+**One action list.** Every action only the operator may take is one entry of `OPERATOR_ONLY_CATEGORIES`
+(`server/coordination/supervisor-guards.ts`): merging a change, deploying, publishing, deleting something shared,
+spending money or billing, handling credentials, touching production, and a product or taste call, each with the words
+that hint at it. Tier 0, both judge prompts and the verdict post-check read that one list, so they cannot drift.
+
+**A hint, not a verdict.** A question the session is stopped on is never decided by its words. A `secret` question and
+a `plan` are absolute: they stay on `/dashboard` for the operator, always. So does a questionnaire of more than one
+question — HUI's own answer carries one entry where the session wants one per question, so that card is the operator's
+alone and the session waits with it open. Every other question goes to the judge, with the categories its own words
+hinted at, and the judge is told to answer only when the result is demonstrably local and recoverable and to escalate
+otherwise. A verdict that would take one of those actions anyway is refused: a `continue` whose next step would take
+one becomes `ask_operator`, and an `answer_technical` whose text would take one becomes `escalate_dashboard`. The check
+reads the words of what the gateway would do, so an answer that merely talks about merging is escalated too; a verdict
+that picks one of the card's own options is the session's own words and is not second-guessed. An escalated question
+is not judged again until its stop moves: the fingerprint is recorded with it.
+
+**Completion has to be provable.** A `done` verdict is settled only when the digest can point at something the session
+produced: a branch, a pull request, a Task progress card whose steps are all completed, or a newest reply. When none of
+them is there, HUI does not record a success: it raises one `question` ask saying what is unproven, sets `paused`, and
+waits for the operator exactly as `ask_operator` does.
 
 The supervisor stops driving a session whose continuations run out: two in a row that changed nothing
 (`noProgressStreak`), five without finishing the work (`supervisorAttempts`), or twenty over its whole life
