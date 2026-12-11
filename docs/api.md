@@ -1759,9 +1759,9 @@ alone and the session waits with it open. Every other question goes to the judge
 hinted at, and the judge is told to answer only when the result is demonstrably local and recoverable and to escalate
 otherwise. A verdict that would take one of those actions anyway is refused: a `continue` whose next step would take
 one becomes `ask_operator`, and an `answer_technical` whose text would take one becomes `escalate_dashboard`. The check
-reads the words of what the gateway would do, so an answer that merely talks about merging is escalated too; a verdict
-that picks one of the card's own options is the session's own words and is not second-guessed. An escalated question
-is not judged again until its stop moves: the fingerprint is recorded with it.
+reads the words of what the gateway would do, so an answer that merely talks about merging is escalated too. An option
+a verdict picks is not itself read: the options are the session's own words, and the judge was told which categories
+applied. An escalated question is not judged again until its stop moves: the fingerprint is recorded with it.
 
 **Completion has to be provable.** A `done` verdict is settled only when the digest can point at something the session
 produced: a branch, a pull request, a Task progress card whose steps are all completed, or a newest reply. When none of

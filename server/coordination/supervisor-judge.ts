@@ -194,8 +194,8 @@ export function questionVerdictFromAnswer(answer: string, options: readonly { id
   if (chosen === undefined && text === undefined) {
     return { verdict: "escalate_dashboard", rationale: rationale || "the answer named no option the card draws" };
   }
-  const delivered = chosen === undefined ? text : undefined;
-  const operatorOnly = delivered === undefined ? undefined : operatorOnlyCategoriesIn(delivered)[0];
+  // The text reaches the session beside a chosen option too, so it is read whichever shape the answer took.
+  const operatorOnly = text === undefined ? undefined : operatorOnlyCategoriesIn(text)[0];
   if (operatorOnly) {
     return { verdict: "escalate_dashboard", rationale: `${operatorOnly.label} is only yours to decide` };
   }

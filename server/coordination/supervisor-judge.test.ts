@@ -127,6 +127,10 @@ test("a verdict that would take an operator-only action is refused, and a techni
     question: "Squash and merge the pull request.",
   });
   assert.equal(questionVerdictFromAnswer('{"verdict":"answer_technical","rationale":"it is simple","text":"Deploy it to production now."}').verdict, "escalate_dashboard");
+  // The text is delivered beside a chosen option too, so it is refused whichever shape the answer took.
+  assert.deepEqual(questionVerdictFromAnswer('{"verdict":"answer_technical","rationale":"either","optionId":"1","text":"then merge it"}', options), {
+    verdict: "escalate_dashboard", rationale: "merging a change is only yours to decide",
+  });
   // An answer the gateway may give stays one.
   assert.deepEqual(questionVerdictFromAnswer('{"verdict":"answer_technical","rationale":"std lib","text":"use node:test"}'), {
     verdict: "answer_technical", rationale: "std lib", text: "use node:test",
