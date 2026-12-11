@@ -30,13 +30,14 @@ async function bots(file: string): Promise<readonly StaffBot[]> {
   try {
     const parsed = JSON.parse(await readFile(file, "utf8")) as { bots?: unknown };
     return (Array.isArray(parsed.bots) ? parsed.bots : []).flatMap((raw) => {
-      const record = raw as { id?: unknown; name?: unknown; title?: unknown; group?: unknown; worker?: unknown };
+      const record = raw as { id?: unknown; name?: unknown; title?: unknown; chief?: unknown; group?: unknown; worker?: unknown };
       // The same shape the registry accepts: a record it would refuse is not one whose skills can be read.
       if (typeof record.id !== "string" || !BOT_ID.test(record.id)) return [];
       return [{
         id: record.id,
         name: typeof record.name === "string" ? record.name : record.id,
         ...(typeof record.title === "string" ? { title: record.title } : {}),
+        ...(record.chief === true ? { chief: true as const } : {}),
         ...(typeof record.group === "string" ? { group: record.group } : {}),
         ...(typeof record.worker === "string" ? { worker: record.worker } : {}),
       }];

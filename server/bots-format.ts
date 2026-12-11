@@ -106,6 +106,8 @@ export type BotRecord = {
   name: string;
   /** Its role, one line. */
   title?: string;
+  /** It is a Chief of Staff (`chief-title.ts`): written with a chief title, and kept when the bot is renamed. */
+  chief?: true;
   /** What it does and when to tag it, as a skill's description: what agents and other bots read to decide. */
   description?: string;
   /** The custom session group this bot is the chief of, by label; absent for a bot that belongs to no group. */
