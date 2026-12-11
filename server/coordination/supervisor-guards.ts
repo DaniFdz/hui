@@ -6,9 +6,10 @@
  * the supervisor out of a session (the operator's own, a question, a running watcher, a plan awaiting approval, a
  * chat somebody is typing in) is proved here without a registry, a runtime or a model.
  *
- * The rule the tier protects: a hard-blocked question (a credential, a plan, a merge, a deploy, a product decision)
- * never leaves `/dashboard`, and neither does a questionnaire only the operator can fill in. The gateway answers a
- * technical question itself; it never decides one that belongs to the operator.
+ * The rule the tier protects: a credential and a plan never leave `/dashboard`, and neither does a questionnaire only the
+ * operator can fill in. An operator-only word (a merge, a deploy, a delete, a product call) is not a verdict here: it is
+ * a hint this tier hands to tier 1, which has to say what it decided about it. The gateway answers a technical question
+ * itself; it never decides one that belongs to the operator.
  */
 import type { SessionGoalStatus, SessionStatus } from "../api/sessions.ts";
 import { interruptedRunPrompt } from "../sessions/interrupted-run.ts";
@@ -31,10 +32,36 @@ export const COMPOSER_DRAFT_TTL_MS = 10 * 60_000;
 const HARD_QUESTION_METHODS = new Set(["secret"]);
 /** Ask kinds that are the operator's alone, whatever their words: a credential and a plan awaiting approval. */
 const HARD_ASK_KINDS = new Set(["secret", "plan"]);
-/** Words that put a decision out of the gateway's reach, whatever a session calls it. */
-const HARD_QUESTION_WORDS = /\b(?:merge|deploy|delete|force[- ]?push|publish|production|credentials?|billing|drop\s+table|rm\s+-rf)\b/iu;
-/** Indicators that the decision is the operator's taste or product call, not a technical one. */
-const PREFERENCE_WORDS = /\b(?:ux|ui\s+preference|product\s+decision|which\s+design|which\s+approach\s+do\s+you\s+prefer|owner\s+approval)\b/iu;
+
+/**
+ * One action only the operator may take, whatever a session calls it: the id a verdict names it by, the label both judge
+ * prompts show and the words that hint at it. Tier 0 reads this list to say what a question looks like, the prompts in
+ * `supervisor-judge.ts` read it to say what the gateway may never do, and that module's post-check reads it to refuse a
+ * verdict that would take one anyway. One list, so the three cannot disagree.
+ */
+export type OperatorOnlyCategory = {
+  id: string;
+  /** The action, as both a prompt line and the reason a refused verdict carries. */
+  label: string;
+  words: RegExp;
+};
+
+export const OPERATOR_ONLY_CATEGORIES: readonly OperatorOnlyCategory[] = [
+  { id: "merge", label: "merging a change", words: /\bmerg(?:e|es|ed|ing)\b|\bland\s+(?:this|it|the)\b/iu },
+  { id: "deploy", label: "deploying", words: /\bdeploy(?:s|ed|ing|ment)?\b|\broll(?:ing|ed)?\s*out\b/iu },
+  { id: "publish", label: "publishing", words: /\bpublish(?:es|ed|ing)?\b|\bmake\s+(?:it|this)\s+public\b/iu },
+  { id: "delete", label: "deleting something shared", words: /\bdelet(?:e|es|ed|ing)\b|\bforce[- ]?push(?:es|ed|ing)?\b|\bdrop\s+table\b|\brm\s+-rf\b|\breset\s+--hard\b/iu },
+  { id: "money", label: "spending money or billing", words: /\bspen[dt](?:s|ing)?\b|\bpay(?:s|ing|ments?)?\b|\bbuy(?:s|ing)?\b|\bpurchas(?:e|es|ed|ing)\b|\bbill(?:s|ed|ing)?\b|\binvoic(?:e|es|ed|ing)\b/iu },
+  { id: "credentials", label: "handling credentials", words: /\bcredentials?\b|\bapi\s+keys?\b|\bpasswords?\b|\bsecret\s+keys?\b|\baccess\s+tokens?\b/iu },
+  { id: "production", label: "touching production", words: /\bproduction\b|\bprod\b|\blive\s+environment\b/iu },
+  { id: "taste", label: "a product or taste call", words: /\bux\b|\bui\s+preference\b|\bproduct\s+(?:decision|call)\b|\bwhich\s+design\b|\bwhich\s+approach\s+do\s+you\s+prefer\b|\bowner\s+approval\b/iu },
+];
+
+/** The operator-only actions a piece of text reaches for. A mention is enough: the gateway reads words, not intentions,
+ * and a verdict that talks about a merge is one the operator settles. */
+export function operatorOnlyCategoriesIn(text: string): readonly OperatorOnlyCategory[] {
+  return OPERATOR_ONLY_CATEGORIES.filter((category) => category.words.test(text));
+}
 
 /** A pending question as the gateway holds it, `live-sessions`' own cards and a runtime's alike. */
 export type GuardQuestion = {
@@ -62,15 +89,17 @@ function questionText(question: GuardQuestion): string {
 }
 
 /**
- * Whether this question is the operator's and nobody else's: a credential, a plan's approval, anything irreversible or
- * outward-facing, and the taste or product calls a session may never make for them. A hard-blocked question is never
- * answered by the gateway, never continued past, and always stays on `/dashboard`.
+ * Whether the gateway may not answer this question at all, whatever its words: a credential's method, and a credential's
+ * or a plan's kind. This is the only absolute rule tier 0 keeps.
  */
-export function isHardBlockedQuestion(question: GuardQuestion): boolean {
+export function isAbsoluteQuestion(question: GuardQuestion): boolean {
   if (question.method !== undefined && HARD_QUESTION_METHODS.has(question.method)) return true;
-  if (question.kind !== undefined && HARD_ASK_KINDS.has(question.kind)) return true;
-  const text = questionText(question);
-  return HARD_QUESTION_WORDS.test(text) || PREFERENCE_WORDS.test(text);
+  return question.kind !== undefined && HARD_ASK_KINDS.has(question.kind);
+}
+
+/** The operator-only categories a question's own words hint at, which tier 1 is told about instead of being spared. */
+export function operatorOnlyHints(question: GuardQuestion): readonly OperatorOnlyCategory[] {
+  return operatorOnlyCategoriesIn(questionText(question));
 }
 
 /**
@@ -79,7 +108,7 @@ export function isHardBlockedQuestion(question: GuardQuestion): boolean {
  * questionnaire it answers itself, and that answer names an option, so the session's `parseAnswers` wants one entry per
  * question and a slider's or a text's own answer where there is no option: its own attempt would be refused after the
  * fact, and that refusal is written onto the operator's open card. It is the operator's from the start, so it is left
- * where they already look, like a hard-blocked question.
+ * where they already look, as a credential's or a plan's card does.
  */
 export function isOperatorOnlyQuestion(question: GuardQuestion): boolean {
   const questions = question.questions ?? [];
@@ -99,8 +128,9 @@ export type StopSkip =
 export type StopDecision =
   /** Nothing to do, and why: the reason names the one fact that settled it. */
   | { kind: "skip"; skip: StopSkip }
-  /** A technical question waits for an answer the gateway may give itself (tier 1 confirms). */
-  | { kind: "triage-question"; question: GuardQuestion }
+  /** A technical question waits for an answer the gateway may give itself (tier 1 confirms, and answers for the
+   * operator-only categories its words hinted at). */
+  | { kind: "triage-question"; question: GuardQuestion; hints: readonly OperatorOnlyCategory[] }
   /** The session ran out of room: the operator has to look before it goes on. */
   | { kind: "escalate"; cause: EscalationCause; reason: string }
   /** A run HUI lost or had to retry: resume it mechanically, with no model in the loop. */
@@ -127,8 +157,9 @@ export type StopFacts = {
   queued: number;
   runningWatchers: number;
   workingSubagents: number;
-  /** What the supervisor's own asks say: a hard-blocked question keeps it away until the operator answers. */
-  openHardQuestions: number;
+  /** What the supervisor's own asks say: a credential or a plan awaiting approval keeps it away until the operator
+   * answers. Every other question is tier 1's to weigh, with the categories its words hinted at. */
+  openAbsoluteQuestions: number;
   /** When the operator last typed an unsent draft in this session's composer, if one is still there. */
   composerDraftAt?: number;
   /** When the operator last spoke in this session, from its transcript. */
@@ -181,15 +212,19 @@ export function classifyStop(facts: StopFacts, now = Date.now()): StopDecision {
   if (facts.queued > 0) return skip("queued");
   if (facts.runningWatchers > 0) return skip("watcher-running");
   if (facts.workingSubagents > 0) return skip("subagent-working");
-  if (facts.openHardQuestions > 0) return skip("hard-question");
+  if (facts.openAbsoluteQuestions > 0) return skip("hard-question");
   if (facts.composerDraftAt !== undefined && now - facts.composerDraftAt < COMPOSER_DRAFT_TTL_MS) return skip("composer-draft");
   if (facts.lastOperatorAt !== undefined && now - facts.lastOperatorAt < OPERATOR_COOLDOWN_MS) return skip("operator-cooldown");
 
   // A technical question first: it is why the session stopped, and answering it is what moves the work. A card only the
-  // operator fills in is theirs, so the session waits exactly where a hard-blocked one leaves it rather than having the
+  // operator fills in is theirs, so the session waits exactly where a credential's or a plan's does rather than having the
   // gateway's answer refused onto that card.
   if (facts.question && isOperatorOnlyQuestion(facts.question)) return skip("hard-question");
-  if (facts.question && !isHardBlockedQuestion(facts.question)) return { kind: "triage-question", question: facts.question };
+  if (facts.question && !isAbsoluteQuestion(facts.question)) {
+    // The question the last verdict was about is not judged again: the operator has it, and it costs no second call.
+    if (facts.lastFingerprint !== undefined && facts.lastFingerprint === facts.fingerprint) return skip("unchanged");
+    return { kind: "triage-question", question: facts.question, hints: operatorOnlyHints(facts.question) };
+  }
 
   if (facts.noProgressStreak >= NO_PROGRESS_ESCALATE_STREAK) {
     return { kind: "escalate", cause: "no-progress", reason: `${facts.noProgressStreak} continuations in a row changed nothing` };

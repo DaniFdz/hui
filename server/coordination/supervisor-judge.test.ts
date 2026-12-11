@@ -1,8 +1,10 @@
 /** HUI's supervisor, tier 1: which model answers, and the two strict verdicts — including everything unreadable,
- * timed out or ambiguous, which is the decision that keeps the operator in charge. */
+ * timed out, ambiguous or about to take an action only the operator may take, which is the decision that keeps the
+ * operator in charge. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { DEFAULT_SETTINGS, normalizeSettings } from "../hui-settings.ts";
+import { OPERATOR_ONLY_CATEGORIES, operatorOnlyHints } from "./supervisor-guards.ts";
 import {
   SUPERVISOR_JUDGE_TIMEOUT_MS, createSupervisorJudge, questionVerdictFromAnswer, stopVerdictFromAnswer,
   supervisorJudgeModel, supervisorMode,
@@ -89,7 +91,7 @@ test("a judge that cannot answer fails closed, and one that answers is read stri
   const stop = await failing.stop({ model: "fixture/mini", cwd: "/tmp", digest: "x" });
   assert.equal(stop.verdict, "ask_operator");
   assert.match((stop as { reason: string }).reason, /did not answer/u);
-  const question = await failing.question({ model: "fixture/mini", cwd: "/tmp", question: { title: "Which?", detail: "", options: [{ id: "0", label: "A" }] }, digest: "x" });
+  const question = await failing.question({ model: "fixture/mini", cwd: "/tmp", question: { title: "Which?", detail: "", options: [{ id: "0", label: "A" }] }, hints: [], digest: "x" });
   assert.equal(question.verdict, "escalate_dashboard");
 });
 
@@ -102,7 +104,7 @@ test("a question prompt carries the options by id, so a verdict can name one", a
     },
   });
   const verdict = await judge.question({
-    model: "fixture/mini", cwd: "/tmp", digest: "Session: Add a cache",
+    model: "fixture/mini", cwd: "/tmp", digest: "Session: Add a cache", hints: [],
     question: { title: "Which database?", detail: "The tests use one file.", options: [{ id: "0", label: "Postgres" }, { id: "1", label: "SQLite" }] },
   });
   assert.deepEqual(verdict, { verdict: "answer_technical", rationale: "sqlite is enough", optionId: "1" });
@@ -110,4 +112,48 @@ test("a question prompt carries the options by id, so a verdict can name one", a
   assert.match(prompt, /The tests use one file\./u);
   assert.match(prompt, /- 0: Postgres\n- 1: SQLite/u);
   assert.match(prompt, /Digest:\nSession: Add a cache$/u);
+});
+
+test("a verdict that would take an operator-only action is refused, and a technical one is not", () => {
+  // The question's own words name no category: "land" is the merge, and the gateway never answers a merge.
+  const options = [{ id: "0" }, { id: "1" }];
+  assert.deepEqual(questionVerdictFromAnswer('{"verdict":"answer_technical","rationale":"the diff is green","text":"Yes, land it."}', options), {
+    verdict: "escalate_dashboard", rationale: "merging a change is only yours to decide",
+  });
+  // A next step that takes one is the operator's card: that prompt is never sent.
+  assert.deepEqual(stopVerdictFromAnswer('{"verdict":"continue","reason":"the diff is green","nextStep":"Squash and merge the pull request."}'), {
+    verdict: "ask_operator",
+    reason: "the next step is merging a change, which only you may decide",
+    question: "Squash and merge the pull request.",
+  });
+  assert.equal(questionVerdictFromAnswer('{"verdict":"answer_technical","rationale":"it is simple","text":"Deploy it to production now."}').verdict, "escalate_dashboard");
+  // An answer the gateway may give stays one.
+  assert.deepEqual(questionVerdictFromAnswer('{"verdict":"answer_technical","rationale":"std lib","text":"use node:test"}'), {
+    verdict: "answer_technical", rationale: "std lib", text: "use node:test",
+  });
+});
+
+test("both prompts state the operator-only actions from the one list, and a question's hints reach its prompt", async () => {
+  const prompts: string[] = [];
+  const judge = createSupervisorJudge({
+    run: async (options) => {
+      prompts.push(options.prompt);
+      return prompts.length === 1
+        ? '{"verdict":"wait_external","reason":"a check is running"}'
+        : '{"verdict":"escalate_dashboard","rationale":"not mine"}';
+    },
+  });
+  await judge.stop({ model: "fixture/mini", cwd: "/tmp", digest: "Session: Session s1 (hui)" });
+  await judge.question({
+    model: "fixture/mini", cwd: "/tmp", digest: "Session: Session s1 (hui)",
+    question: { title: "Should I land this PR?", detail: "", options: [{ id: "0", label: "Yes" }, { id: "1", label: "No" }] },
+    hints: operatorOnlyHints({ id: "q", method: "question", title: "Should I land this PR?" }),
+  });
+  for (const category of OPERATOR_ONLY_CATEGORIES) {
+    assert.match(prompts[0]!, new RegExp(`^- ${category.label}$`, "mu"), `the stop prompt names ${category.id}`);
+    assert.match(prompts[1]!, new RegExp(`^- ${category.label}$`, "mu"), `the question prompt names ${category.id}`);
+  }
+  assert.match(prompts[1]!, /hint at: merging a change\./u);
+  assert.match(prompts[1]!, /demonstrably local and recoverable/u);
+  assert.doesNotMatch(prompts[0]!, /hint at:/u, "a stop has no question to hint at");
 });
