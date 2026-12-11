@@ -14,18 +14,24 @@
  * It also keeps the mark of the bots HUI ships (`bots/defaults.ts`): `bot-defaults.json` remembers that Steve was seeded,
  * and his record carries `shipped`. An older HUI that rewrote `bots.json` could have dropped that field, which would
  * leave HUI's own bot looking like one the operator made (and exportable); `--fix` puts it back.
+ *
+ * A bot's chief of staff role used to be read from its title alone, and is stored as `chief` now (`chief-title.ts`): a bot
+ * whose title marks it a chief and whose record does not say so is one rename away from losing its powers, so the check
+ * reports it and `--fix` adopts it. Nothing reads it differently in the meantime: the title still answers while the field
+ * is absent, so a bot is never a chief one run and not the next.
  */
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { BOT_FILE_LIMITS, BOT_FILE_NAMES } from "../server/bots-format.ts";
 import { BOTS_DIR, BOTS_FILE } from "../server/bots/bots.ts";
+import { isChiefTitle } from "../server/bots/chief-title.ts";
 import { DefaultBotsStore, type DefaultBotSeed } from "../server/bots/defaults.ts";
 import { readHomeFile, writeHomeFile } from "../server/bots/durable.ts";
 import { splitKnownSection } from "../server/bots/templates/mapping.ts";
 import type { DoctorCheck, DoctorItem, DoctorResult } from "./doctor-types.ts";
 
-type StoredBot = { id: string; handle: string; name: string; worker?: string; archived?: true; split?: true; shipped?: string };
+type StoredBot = { id: string; handle: string; name: string; title?: string; chief?: true; worker?: string; archived?: true; split?: true; shipped?: string };
 
 export type BotsDoctorOptions = {
   /** `bots.json`: the registry the gateway writes. */
@@ -49,10 +55,12 @@ async function readBots(file: string): Promise<{ bots: StoredBot[]; problem?: st
     const parsed = JSON.parse(source) as { bots?: unknown };
     const bots = (Array.isArray(parsed.bots) ? parsed.bots : []).flatMap((raw): StoredBot[] => {
       if (typeof raw !== "object" || raw === null) return [];
-      const { id, handle, name, worker, archived, split, shipped } = raw as Record<string, unknown>;
+      const { id, handle, name, title, chief, worker, archived, split, shipped } = raw as Record<string, unknown>;
       if (typeof id !== "string" || typeof handle !== "string" || typeof name !== "string") return [];
       return [{
         id, handle, name,
+        ...(typeof title === "string" && title.trim() ? { title } : {}),
+        ...(chief === true ? { chief: true as const } : {}),
         ...(typeof worker === "string" && worker ? { worker } : {}),
         ...(archived === true ? { archived: true as const } : {}),
         ...(split === true ? { split: true as const } : {}),
@@ -89,6 +97,8 @@ export function createBotsCheck(options: BotsDoctorOptions = {}): DoctorCheck {
     result: DoctorResult;
     /** The bots whose mark `--fix` restores. */
     restores: Array<{ bot: StoredBot; key: string }>;
+    /** The chief-titled bots whose record `--fix` marks a chief. */
+    adopts: StoredBot[];
     /** The bots whose SOUL.md still holds a memory section. */
     sections: StoredBot[];
   };
@@ -97,13 +107,21 @@ export function createBotsCheck(options: BotsDoctorOptions = {}): DoctorCheck {
     const { bots, problem } = await readBots(file);
     if (problem) {
       const result: DoctorResult = { id: "bots", title: "Bot files", status: "issue", summary: "bots.json could not be read", items: [], notes: [problem] };
-      return { result, restores: [], sections: [] };
+      return { result, restores: [], adopts: [], sections: [] };
     }
     const restores = lostMarks(bots, await seeded());
-    const items: DoctorItem[] = restores.map(({ bot, key }) => ({
-      id: bot.id, label: `@${bot.handle}`, status: "issue",
-      detail: `bot-defaults.json seeded it as HUI's own @${key}, but its record no longer says so: --fix restores the mark`,
-    }));
+    // A chief by title and not by record: one rename from losing the role `chief-title.ts` reads.
+    const adopts = bots.filter((bot) => !bot.chief && isChiefTitle(bot.title));
+    const items: DoctorItem[] = [
+      ...restores.map(({ bot, key }) => ({
+        id: bot.id, label: `@${bot.handle}`, status: "issue" as const,
+        detail: `bot-defaults.json seeded it as HUI's own @${key}, but its record no longer says so: --fix restores the mark`,
+      })),
+      ...adopts.map((bot) => ({
+        id: `chief:${bot.id}`, label: `@${bot.handle}`, status: "issue" as const,
+        detail: `its title says it is a chief of staff and its record does not, so a rename would take its powers: --fix marks it chief`,
+      })),
+    ];
     const sections: StoredBot[] = [];
     for (const bot of bots) {
       const exempt = bot.split || bot.archived;
@@ -121,11 +139,13 @@ export function createBotsCheck(options: BotsDoctorOptions = {}): DoctorCheck {
         items.push({ id: bot.id, label: `@${bot.handle}`, status: "blocked", detail: `its SOUL.md is from before the split: run hui bot split ${bot.handle} to have it sort its own files` });
       }
     }
-    const issues = items.filter((item) => item.status === "issue").length - restores.length;
-    const splits = items.length - issues - restores.length;
+    const marked = restores.length + adopts.length;
+    const issues = items.filter((item) => item.status === "issue").length - marked;
+    const splits = items.length - issues - marked;
     const count = (bots: number, verb: string) => `${bots} bot${bots === 1 ? "" : "s"} ${verb}${bots === 1 ? "s" : ""}`;
     return {
       restores,
+      adopts,
       sections,
       result: {
         id: "bots",
@@ -133,9 +153,10 @@ export function createBotsCheck(options: BotsDoctorOptions = {}): DoctorCheck {
         status: items.length ? "issue" : "ok",
         summary: [
           ...(restores.length ? [`${restores.length} bot${restores.length === 1 ? "" : "s"} HUI ships lost ${restores.length === 1 ? "its" : "their"} mark`] : []),
+          ...(adopts.length ? [`${adopts.length} bot${adopts.length === 1 ? "" : "s"} marked a chief by title only`] : []),
           ...(issues ? [`${count(issues, "keep")} a memory section in SOUL.md`] : []),
           ...(splits ? [`${count(splits, "need")} hui bot split`] : []),
-        ].join("; ") || "No bot keeps a memory section in SOUL.md or needs hui bot split",
+        ].join("; ") || "No bot keeps a memory section in SOUL.md, is a chief by title alone, or needs hui bot split",
         items,
         notes: ["A bot's split needs judgement: hui bot split <bot> sends it the three files, what belongs in each, and asks it to sort its own."],
       },
@@ -146,14 +167,18 @@ export function createBotsCheck(options: BotsDoctorOptions = {}): DoctorCheck {
     return inspectAll().then((inspection) => inspection.result);
   }
 
-  /** Puts the mark back on the records `bot-defaults.json` seeded, and changes nothing else. */
-  async function restoreMarks(restores: ReadonlyArray<{ bot: StoredBot; key: string }>): Promise<void> {
+  /** Puts the marks back on the records `bot-defaults.json` seeded, and marks the bots a chief title already made chiefs,
+   * and changes nothing else. */
+  async function restoreMarks(restores: ReadonlyArray<{ bot: StoredBot; key: string }>, adopts: readonly StoredBot[]): Promise<void> {
     const parsed = JSON.parse(await readFile(file, "utf8")) as { bots?: unknown };
     const keys = new Map(restores.map(({ bot, key }) => [bot.id, key]));
+    const chiefs = new Set(adopts.map((bot) => bot.id));
     const bots = (Array.isArray(parsed.bots) ? parsed.bots : []).map((raw) => {
       if (typeof raw !== "object" || raw === null) return raw;
-      const key = keys.get(String((raw as Record<string, unknown>)["id"]));
-      return key === undefined ? raw : { ...raw, shipped: key };
+      const id = String((raw as Record<string, unknown>)["id"]);
+      const key = keys.get(id);
+      const next = key === undefined ? raw : { ...(raw as Record<string, unknown>), shipped: key };
+      return chiefs.has(id) ? { ...(next as Record<string, unknown>), chief: true } : next;
     });
     // A temporary file and a rename, owner-only: the registry's own write, done by doctor while the gateway is stopped.
     const temporary = `${file}.${process.pid}-doctor.tmp`;
@@ -170,14 +195,18 @@ export function createBotsCheck(options: BotsDoctorOptions = {}): DoctorCheck {
     const before = await inspectAll();
     const done: DoctorItem[] = [];
     let moved = false;
-    if (before.restores.length) {
+    if (before.restores.length || before.adopts.length) {
       try {
-        await restoreMarks(before.restores);
+        await restoreMarks(before.restores, before.adopts);
         for (const { bot, key } of before.restores) {
           done.push({ id: bot.id, label: `@${bot.handle}`, status: "fixed", detail: `restored HUI's mark that it ships this bot (@${key})` });
         }
+        for (const bot of before.adopts) {
+          done.push({ id: `chief:${bot.id}`, label: `@${bot.handle}`, status: "fixed", detail: "marked it a chief of staff, as its title says" });
+        }
       } catch (error) {
         for (const { bot } of before.restores) done.push({ id: bot.id, label: `@${bot.handle}`, status: "failed", detail: error instanceof Error ? error.message : String(error) });
+        for (const bot of before.adopts) done.push({ id: `chief:${bot.id}`, label: `@${bot.handle}`, status: "failed", detail: error instanceof Error ? error.message : String(error) });
       }
     }
     const { bots } = await readBots(file);

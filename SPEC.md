@@ -5966,3 +5966,30 @@ dismissal.
 - **The settlement rides the supervisor's own passes.** It runs before each two-minute
   sweep and when a session's run ends, and a pass that settles nothing writes nothing: the
   board's revision moves only for a card that actually left it.
+
+### A chief is a chief because its record says so (2026-12-11)
+
+A bot could only be a Chief of Staff because its title read `Chief of Staff` or
+`Chief of Staff · <group>`, and that title alone unlocked the delegation powers: its
+chat's `create_session`, its group's project directory and machine, and the chief an
+Autonomous session of its group is handed to. Renaming the bot took every one of them
+with no warning, and nothing noticed.
+
+- **The role is stored.** A bot record carries `chief: true`, written when the bot is
+  created with a chief title and when the operator gives it one, and kept when it is
+  renamed afterwards. `isChiefBot` (`server/bots/chief-title.ts`) reads the field first
+  and the title second, so a record written before it is still a chief and no migration
+  is needed to stay correct; both the record and `BotView` carry the field, and the
+  browser draws nothing from it.
+- **Nothing else reads the title for chiefhood.** The `create_session` gate, a chief's
+  group project, the chief an Autonomous session gets, the folder check, and the staff
+  pack all ask the record through `isChiefBot`.
+- **`hui doctor` adopts the records it finds.** A chief-titled bot whose record does not
+  say so is reported, and `--fix` writes the field, which is the migration path for the
+  records written before it. Nothing demotes a chief yet: renaming one leaves it one.
+
+This supersedes the title half of the **The title decides, not the pack** bullet of
+[A chief's routing rule is always on the wire](#a-chiefs-routing-rule-is-always-on-the-wire-2026-11-19):
+the role is the record's `chief`, and the title only answers for a record written
+before the field.
+

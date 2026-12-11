@@ -213,8 +213,8 @@ export class WorkerHost {
   #nextStep = 0;
   #secretFiles = new SecretFiles();
   #bots: ReturnType<typeof hostBots>;
-  /** Each bot's chat here and whether its title makes it a chief, as its gateway last said (`bot.section`): a chief's
-   * prompt carries `hui_chief`, an ordinary bot's none. */
+  /** Each bot's chat here and whether its gateway says it is a chief, as that gateway last said (`bot.section`): a
+   * chief's prompt carries `hui_chief`, an ordinary bot's none. */
   #chiefs = new Map<string, boolean>();
   /** This machine's browser for its sessions, with a profile of its own: no page, cookie or login here is the
    * gateway's, whose browser serves the sessions on that machine. Stopped when the last tab closes, as there. */
@@ -695,7 +695,7 @@ export class WorkerHost {
       const reply = await peer.request<{ section?: unknown; name?: unknown; chief?: unknown }>("bot.section", { botId }, BOT_SECTION_TIMEOUT_MS).catch(() => undefined);
       // Its name with it: the soul section asks a bot still called "New Bot" for a real one.
       if (typeof reply?.name === "string") this.#bots.named(botId, reply.name);
-      // Its title too, which decides whether its prompt carries `hui_chief`.
+      // Whether it is a chief too, which decides whether its prompt carries `hui_chief`.
       if (typeof reply?.chief === "boolean") this.#chiefs.set(botId, reply.chief);
       if (typeof reply?.section === "string") return reply.section;
     }

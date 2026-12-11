@@ -110,7 +110,7 @@ import { createCoordinationRoutes } from "./routes/coordination.ts";
 import { createSupervisor, supervisorArtifactHash, type SupervisorOutcome } from "./coordination/supervisor.ts";
 import { createSupervisorJudge } from "./coordination/supervisor-judge.ts";
 import { summarizeWorkerStats } from "./agent-tools/worker-stats.ts";
-import { isChiefTitle, chiefGroupLabel } from "./bots/chief-title.ts";
+import { isChiefBot, chiefGroupLabel } from "./bots/chief-title.ts";
 import { terminals, TerminalError } from "./terminals/terminals.ts";
 import { createSessionListHub } from "./sessions/list.ts";
 import { createFileRoutes } from "./routes/files.ts";
@@ -312,6 +312,7 @@ async function staffDeps(): Promise<StaffDeps> {
       id: bot.id,
       name: bot.name,
       ...(bot.title ? { title: bot.title } : {}),
+      ...(bot.chief ? { chief: true as const } : {}),
       ...(bot.group ? { group: bot.group } : {}),
       ...(bot.worker ? { worker: bot.worker } : {}),
     })),
@@ -926,7 +927,7 @@ async function createSessionFromAgent(callerSessionId: string, params: Record<st
   const caller = (await readRegistry()).find(({ id }) => id === callerSessionId);
   if (!caller) throw new Error("Conversation no longer exists.");
   const owner = caller.bot ? (await bots.list({ archived: "all" })).find(({ id }) => id === caller.bot) : undefined;
-  if (!owner || !isChiefTitle(owner.title)) throw new Error("Only a Chief of Staff bot can create an ordinary session. Use sessions_spawn for a fast child.");
+  if (!owner || !isChiefBot(owner)) throw new Error("Only a Chief of Staff bot can create an ordinary session. Use sessions_spawn for a fast child.");
   const prompt = typeof params["prompt"] === "string" ? params["prompt"].trim() : "";
   if (!prompt) throw new Error("A new session needs its brief: pass it as prompt.");
   if (prompt.length > 20_000) throw new Error("A session prompt must be at most 20000 characters.");

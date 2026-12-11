@@ -12,7 +12,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function fixture(bots: { id: string; handle: string; worker?: string; split?: true; archived?: true }[], souls: Record<string, string> = {}) {
+async function fixture(bots: { id: string; handle: string; title?: string; chief?: true; worker?: string; split?: true; archived?: true }[], souls: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), "hui-doctor-bots-"));
   dirs.push(root);
   const file = join(root, "bots.json");
@@ -23,7 +23,7 @@ async function fixture(bots: { id: string; handle: string; worker?: string; spli
     await mkdir(join(homes, bot.id), { recursive: true, mode: 0o700 });
     await writeFile(join(homes, bot.id, "SOUL.md"), souls[bot.id]!);
   }
-  return { check: createBotsCheck({ file, dir: homes }), homes };
+  return { check: createBotsCheck({ file, dir: homes }), homes, file };
 }
 
 test("a soul with an old memory section is an issue; a single-file soul and a worker bot are named with the command that splits them", async () => {
@@ -158,6 +158,40 @@ test("a marker for a bot that still carries its mark, or whose record is gone, i
   assert.deepEqual((await (await shippedFixture([{ id: "s1", handle: "steve" }], { version: 1, seeded: { scout: { at: "" } } })).check.inspect()).items, [], "a marker with no bot id says nothing");
   const broken = await shippedFixture([{ id: "s1", handle: "steve" }], "{ not json");
   assert.deepEqual([(await broken.check.inspect()).status, (await broken.check.inspect()).items], ["ok", []], "a marker HUI leaves alone is not doctor's to report");
+});
+
+test("a chief by its title alone is reported, and --fix marks its record chief and changes nothing else", async () => {
+  const { check, file } = await fixture([
+    { id: "c1", handle: "chief", title: "Chief of Staff" },
+    { id: "c2", handle: "helper", title: "Release helper" },
+    { id: "c3", handle: "marked", title: "Chief of Staff · Payments", chief: true },
+  ]);
+  const before = await check.inspect();
+  assert.deepEqual([before.status, before.items.map((item) => [item.id, item.label, item.status])], ["issue", [["chief:c1", "@chief", "issue"]]], "only the record a rename would cost its powers");
+  assert.match(before.items[0]!.detail ?? "", /a rename would take its powers: --fix marks it chief/u);
+  assert.equal(before.summary, "1 bot marked a chief by title only");
+
+  assert.ok(check.fix);
+  const fixed = await check.fix();
+  assert.deepEqual([fixed.status, fixed.items.map((item) => [item.id, item.status])], ["fixed", [["chief:c1", "fixed"]]]);
+  const written = JSON.parse(await readFile(file, "utf8")) as { version: number; bots: Array<Record<string, unknown>> };
+  assert.deepEqual(written.bots.map((bot) => [bot["id"], bot["chief"], bot["title"], bot["cwd"]]), [
+    ["c1", true, "Chief of Staff", join(file, "..", "bots", "c1")],
+    ["c2", undefined, "Release helper", join(file, "..", "bots", "c2")],
+    ["c3", true, "Chief of Staff · Payments", join(file, "..", "bots", "c3")],
+  ], "the chief is marked and every other field is left as it was");
+  assert.deepEqual((await check.inspect()).items, [], "nothing left to adopt");
+});
+
+test("a chief by its title alone that also keeps a memory section is fixed twice in one --fix, each report its own", async () => {
+  const { check } = await fixture([{ id: "c1", handle: "chief", title: "Chief of Staff", split: true }], { c1: "I am the chief.\n\n## What you already know\n\n- Madrid" });
+  const before = await check.inspect();
+  assert.deepEqual(before.items.map((item) => [item.id, item.status]), [["chief:c1", "issue"], ["c1", "issue"]]);
+  assert.ok(check.fix);
+  const fixed = await check.fix();
+  assert.deepEqual(fixed.items.map((item) => [item.id, item.status]), [["chief:c1", "fixed"], ["c1", "fixed"]]);
+  assert.match(fixed.items[0]!.detail ?? "", /marked it a chief of staff/u);
+  assert.match(fixed.items[1]!.detail ?? "", /moved its "What you already know" section to MEMORY\.md/u, "the memory section keeps its own report");
 });
 
 test("a bot that lost its mark and keeps a memory section is fixed twice, in one --fix", async () => {

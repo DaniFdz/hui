@@ -169,6 +169,7 @@ export function parseBotRecord(raw: unknown): BotRecord | undefined {
   return {
     id, handle, name,
     ...(title ? { title } : {}),
+    ...(raw["chief"] === true ? { chief: true as const } : {}),
     ...(description ? { description } : {}),
     ...(group ? { group } : {}),
     ...(tagging ? { tagging } : {}),

@@ -189,6 +189,16 @@ test("a group's bot that is not a chief is never adopted", async () => {
   assert.deepEqual(h.own.get("bot-9")!.map((skill) => skill.name), ["chief-mode"], "nothing else is written there");
 });
 
+test("a chief renamed away from its title is still the pack's, because its record says it is one", async () => {
+  const h = await harness();
+  await ensureStaff(h.deps);
+  // Renamed after the pack went in: nothing in its title marks a chief any more.
+  h.registry.push({ id: "chief-7", name: "Releases", title: "Release helper", group: "releases", chief: true });
+  h.own.set("chief-7", skillsOf(pack(1, "Route the work, v1.")).map((skill) => ({ ...skill })));
+  const outcome = await ensureStaff(h.deps);
+  assert.equal(outcome.bots.find((bot) => bot.botId === "chief-7")?.adopted, true, "a chief by its record keeps the pack");
+});
+
 test("a skill the chief lacks is installed by the adoption, and one it never had stays absent", async () => {
   const h = await harness();
   await ensureStaff(h.deps);

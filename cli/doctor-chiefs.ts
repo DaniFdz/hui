@@ -12,7 +12,7 @@ import { copyFile, mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 import { BOTS_DIR, BOTS_FILE, BotRegistry, parseBotRecord } from "../server/bots/bots.ts";
-import { isChiefTitle } from "../server/bots/chief-title.ts";
+import { isChiefBot } from "../server/bots/chief-title.ts";
 import { backupRegistry, readRegistry, updateRegistry, type SessionRecord } from "../server/sessions/sessions.ts";
 import type { BotRecord } from "../server/bots-format.ts";
 import type { DoctorCheck, DoctorItem, DoctorResult } from "./doctor-types.ts";
@@ -85,7 +85,7 @@ export function createChiefsCheck(options: ChiefsDoctorOptions = {}): DoctorChec
     if (problem) {
       return { id: ID, title: TITLE, status: "issue", summary: "bots.json could not be read", items: [], notes: [problem] };
     }
-    const chiefs = bots.filter((bot) => isChiefTitle(bot.title));
+    const chiefs = bots.filter((bot) => isChiefBot(bot));
     const remote = chiefs.filter((bot) => bot.worker);
     const local = chiefs.filter((bot) => !bot.worker);
     const items: DoctorItem[] = [];
