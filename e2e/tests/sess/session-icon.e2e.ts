@@ -50,7 +50,8 @@ test("the Icon panel's grid and custom emoji entry stay inside a phone screen", 
     }).toBe(true);
   };
   await hui.open(`/sessions/${session.id}`);
-  await screen.getByRole("button", "Open navigation").tap();
+  // `sessionList` is the one step that opens the navigation a phone keeps in a drawer: the shell draws a second
+  // "Open navigation" of its own, so a test's own press names a button that may never be on screen.
   await hui.sessionList();
   await hui.sessionMenu("Phone icon");
   await screen.getByText("Icon", { exact: true, visible: true }).tap();
