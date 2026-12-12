@@ -1,0 +1,77 @@
+/**
+ * The Tools and Tool catalog pages take their spacing from the Settings shell: the section elements pass their
+ * sections through so the shell spaces every one of them the same, a shipped or live tool row is a settings row with
+ * the contract's 16px inset and 48px height, and the catalog's controls use the shared control height. Scans the
+ * stylesheets the way scripts/settings-patterns.test.mjs scans the markup, so a page-local padding cannot come back.
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "vitest";
+
+const tools = readFileSync(new URL("./tools.css", import.meta.url), "utf8");
+const settings = readFileSync(new URL("./openclaw-reference/settings.css", import.meta.url), "utf8");
+
+/** The declarations of the first rule whose selector line matches, or "" when the sheet has no such rule. */
+function declarations(sheet: string, selector: RegExp): string {
+  const match = new RegExp(`(?:^|\\n)\\s*${selector.source}\\s*\\{([^}]*)\\}`, "u").exec(sheet);
+  return match?.[1] ?? "";
+}
+
+/** The declarations of a selector inside the phone block, which re-states layout the wide sheet already gives. */
+function phoneDeclarations(sheet: string, selector: RegExp): string {
+  const start = sheet.indexOf("@media (max-width: 720px)");
+  assert.ok(start >= 0, "the phone block is still there");
+  const end = sheet.indexOf("\n}\n", start);
+  const block = sheet.slice(start, end === -1 ? undefined : end);
+  const match = new RegExp(`\\n\\s*${selector.source}\\s*\\{([^}]*)\\}`, "u").exec(block);
+  return match?.[1] ?? "";
+}
+
+test("every section on Settings → Tools takes the shell's separation", () => {
+  // The shell separates sections by --space-8 and, with a page intro, adds the difference back between two sections.
+  // The browser, VS Code and dictation elements draw sections too, so the same rule must name them; a margin of their
+  // own put 20px gaps beside 40px ones on Settings → Tools.
+  assert.match(declarations(settings, /\.settings-page/u), /gap:\s*var\(--space-8\)/u, "the shell separates sections by --space-8");
+  const separation = declarations(
+    tools,
+    /\.settings-page:has\(> \.settings-page__intro\) > :is\(\.settings-section, hui-browser-settings, hui-vscode-settings, hui-dictation-settings\) \+ :is\(\.settings-section, hui-browser-settings, hui-vscode-settings, hui-dictation-settings\)/u,
+  );
+  assert.match(separation, /margin-top:\s*calc\(var\(--space-8\) - var\(--space-5\)\)/u, "a section-bearing host is spaced like a section");
+  for (const host of ["hui-browser-settings", "hui-vscode-settings", "hui-dictation-settings"]) {
+    assert.doesNotMatch(tools, new RegExp(`${host}\\s*\\{[^}]*margin:`, "u"), `${host} sets no margin of its own`);
+    assert.doesNotMatch(tools, new RegExp(`${host} \\.settings-section\\s*\\{[^}]*margin:`, "u"), `${host} keeps the shell's rhythm for its own section`);
+  }
+});
+
+test("a shipped tool row is a settings row", () => {
+  const row = declarations(settings, /\.settings-row/u);
+  assert.match(row, /padding:\s*var\(--space-3\) var\(--space-4\)/u, "the contract insets a row by 12px and 16px");
+  assert.match(row, /min-height:\s*48px/u, "the contract gives a row a 48px minimum height");
+  const own = declarations(tools, /\.tool-catalog__row/u);
+  assert.doesNotMatch(own, /padding|min-height/u, "the shipped-tool row adds no padding or height of its own");
+});
+
+test("a live tool row is as tall and inset as any other settings row", () => {
+  const summary = declarations(tools, /\.tools-definition summary/u);
+  assert.match(summary, /min-height:\s*48px/u, "a live row keeps the row's 48px minimum height");
+  assert.match(summary, /padding:\s*var\(--space-3\) var\(--space-4\)/u, "a live row keeps the row's 12px and 16px inset");
+  assert.doesNotMatch(declarations(tools, /\.tools-definition/u), /padding/u, "the disclosure adds no padding around its row");
+});
+
+test("a prompt is spaced by the stack it sits in", () => {
+  // Inside the inspection the section's own gap spaces it; in the catalog the stack's gap does. A margin of its own
+  // added 20px on top of either and made the last block sit further from the one above it.
+  assert.doesNotMatch(declarations(tools, /\.tools-prompt/u), /margin/u, "a prompt adds no margin of its own");
+});
+
+test("the inspection's controls keep the shared control height", () => {
+  // The shell sizes a control at 32px wide-screen and 44px on a phone; a page-local 40px was neither.
+  assert.doesNotMatch(tools, /\.tools-inspect[^{]*\{[^}]*min-height:\s*40px/u, "no page-local control height");
+});
+
+test("the phone overview stays inside the section's one surface", () => {
+  const grid = phoneDeclarations(tools, /\.tools-overview/u);
+  assert.doesNotMatch(grid, /border:|background:/u, "the overview draws no second card inside its section");
+  const card = phoneDeclarations(tools, /\.tools-overview__card/u);
+  assert.match(card, /padding:\s*var\(--space-3\) var\(--space-4\)/u, "an overview row is inset like every other row");
+});
