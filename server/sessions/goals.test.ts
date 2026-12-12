@@ -83,6 +83,17 @@ describe("goals", () => {
     expect(state.record.goal).toMatchObject({ status: "complete", continuations: 0 });
   });
 
+  it("a resume at the cap opens another window of automatic turns", async () => {
+    const { state, updater } = registry(goal({ continuations: MAX_GOAL_CONTINUATIONS }));
+    expect(await claimGoalContinuation("s1", NOW, updater, async () => [state.record])).toBeUndefined();
+    expect(state.record.goal).toMatchObject({ status: "paused", continuations: MAX_GOAL_CONTINUATIONS });
+
+    await changeSessionGoal("s1", { action: "resume" }, NOW, updater);
+    expect(state.record.goal).toMatchObject({ status: "active", continuations: 0, note: undefined });
+    expect(await claimGoalContinuation("s1", NOW, updater, async () => [state.record])).toBe(GOAL_CONTINUE_PROMPT);
+    expect(state.record.goal).toMatchObject({ status: "active", continuations: 1 });
+  });
+
   it("carries the objective into the prompt only while the goal is active", () => {
     expect(goalPromptSection(goal({ objective: "get CI green on PR 12345" }))).toContain("get CI green on PR 12345");
     expect(goalPromptSection(goal({ status: "paused" }))).toBeUndefined();

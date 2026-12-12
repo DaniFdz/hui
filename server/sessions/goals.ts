@@ -97,7 +97,8 @@ export async function changeSessionGoal(
     }
     if (action === "resume") {
       if (goal.status !== "paused" && goal.status !== "blocked") throw new GoalError("Only a paused or blocked goal can be resumed.");
-      const next = transition(goal, "active", now);
+      // A resume opens another window: without this the goal stays at the cap and the next claim pauses it again.
+      const next = transition({ ...goal, continuations: 0 }, "active", now);
       change = { goal: next, resumed: true };
       return records.map((each) => (each.id === id ? { ...each, goal: next } : each));
     }

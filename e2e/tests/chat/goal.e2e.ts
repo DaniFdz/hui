@@ -1,5 +1,5 @@
 /** A goal is one objective a conversation keeps pursuing: /goal starts it, HUI continues it after a clean turn until
- * the goal pauses itself, and the pill pauses and clears it (CHAT-073). */
+ * the goal pauses itself, resuming starts another window, and the pill pauses and clears it (CHAT-073). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -50,5 +50,13 @@ test("a goal starts from /goal, continues by itself, and pauses and clears from 
   await send.tap();
   await expect(transcript.getByText("get the tests green")).toBeVisible();
   await expect(transcript.getByText("Continue the goal", { exact: false }).first()).toBeVisible();
+  await expect(screen.getByText("Goal paused", { exact: true })).toBeVisible();
+
+  // A goal the operator resumes after the cap keeps working by itself again: the resume turn alone is not enough,
+  // another window of automatic turns follows it before the goal pauses once more.
+  const continuations = transcript.getByText("Continue the goal", { exact: false });
+  const beforeResume = await continuations.count();
+  await screen.getByRole("button", "Resume goal").tap();
+  await expect.poll(() => continuations.count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(beforeResume + 2);
   await expect(screen.getByText("Goal paused", { exact: true })).toBeVisible();
 });

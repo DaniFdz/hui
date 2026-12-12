@@ -3535,8 +3535,9 @@ Starts, pauses, resumes or clears the conversation's goal and returns
 
 `start` replaces any existing goal and sends the objective as the goal's first
 turn, so it needs an idle session on this gateway (`409` while a turn is
-running). `resume` flips the status back to `active` and, when the session is
-idle, queues HUI's continuation turn. `pause` and `clear` never start work.
+running). `resume` flips the status back to `active`, opens another window of ten
+automatic turns, and, when the session is idle, queues HUI's continuation turn.
+`pause` and `clear` never start work.
 Pausing a goal that is not active, resuming one that is neither paused nor
 blocked, and changing a goal on a worker's session are `400`.
 
