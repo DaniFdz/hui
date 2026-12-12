@@ -21,7 +21,7 @@ test("With the browser tool off, new and restarted sessions lose it, running one
   await expect(browserTool).toBeChecked();
   await expect(browserCard).toHaveAccessibleName("Browser: On · headless");
   await expect(screen.getByText("Stopped", { exact: true })).toBeVisible();
-  await hui.flip(browserTool);
+  await browserTool.press("Space");
   await expect(browserTool).toBeChecked({ checked: false });
   await expect(browserCard).toHaveAccessibleName("Browser: Off");
   await expect(screen.getByText("Stopped", { exact: true })).toBeHidden();
@@ -37,7 +37,7 @@ test("With the browser tool off, new and restarted sessions lose it, running one
   await expect(transcript.getByText(unavailable)).toBeVisible();
 
   await hui.open("/settings/tools");
-  await hui.flip(browserTool);
+  await browserTool.press("Space");
   await expect(browserTool).toBeChecked();
   await expect(browserCard).toHaveAccessibleName("Browser: On · headless");
   await expect(screen.getByRole("button", "Start")).toBeEnabled();
@@ -87,10 +87,10 @@ test("Settings → Tools opens on one card per tool, a card follows its switch a
 
   const codemode = page.getByRole("switch", "Codemode tool");
   await expect(codemode).toBeChecked();
-  await hui.flip(codemode);
+  await codemode.press("Space");
   await expect(codemode).toBeChecked({ checked: false });
   await expect(card("Codemode: Off")).toBeVisible();
-  await hui.flip(codemode);
+  await codemode.press("Space");
   await expect(codemode).toBeChecked();
   await expect(card("Codemode: On")).toBeVisible();
 
