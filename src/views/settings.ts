@@ -28,6 +28,9 @@ import { icons } from "../lib/icons.ts";
 import { resizeSidebarWithKeys, sidebarWidth, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, startSidebarResize } from "../lib/sidebar-width.ts";
 import { hasOpenWebAwesomePopup } from "../lib/web-awesome.ts";
 import { renderListFilter } from "../components/list-filter.ts";
+import { cardGridStyle } from "../lib/card-grid.ts";
+import { focusSettingsSectionHeading, scrollSettingsSection } from "../lib/settings-section-scroll.ts";
+import { questionTimeoutLabel, toolOverviewCards, type ToolOverviewCard } from "../lib/settings/tool-catalog.ts";
 // The custom accent swatch: HUI's control, the SDK's colour picker once it loads (src/components/ui-sdk/color-field.ts).
 import "../components/ui-sdk/color-field.ts";
 import {
@@ -663,13 +666,64 @@ function renderIntegrationsPage() {
   `;
 }
 
+/** A card's dot, in the tones the shared status element already knows. */
+function overviewTone(card: ToolOverviewCard): SettingsTone {
+  return card.tone === "ok" ? "ok" : card.tone === "accent" ? "accent" : "muted";
+}
+
+/**
+ * The Tools page opens on what each of HUI's tools is set to, one card per tool, so the page reads before it is
+ * scrolled. Each card is a link to the section that changes it and carries the value its switch writes; both come
+ * from the same saved settings, so a card cannot say something its section does not.
+ */
+function renderToolsOverview(props: SettingsProps) {
+  const cards = toolOverviewCards(props.settings);
+  return renderSettingsSection({
+    section: "overview",
+    heading: "At a glance",
+    description: html`What each of HUI's tools is set to right now. Open a card to jump to its settings; what sessions actually get is in the <a class="tools-inline-link" href="/settings/tool-catalog" @click=${(event: Event) => {
+      event.preventDefault();
+      props.onSelectPage("tool-catalog");
+    }}>Tool catalog</a>.`,
+    body: html`<div class="tools-overview hui-card-grid" style=${cardGridStyle(cards.length)}>${cards.map((card) => html`
+      <a
+        class="tools-overview__card"
+        href=${"#" + card.section}
+        data-tone=${card.tone}
+        data-settings-section-link=${card.section}
+        aria-label=${`${card.title}: ${card.value}`}
+        @click=${(event: Event) => jumpToSettingsSection(event, card.section)}
+      >
+        <span class="tools-overview__card-head">
+          <span class="tools-overview__card-title">${card.title}</span>
+          <span class="tools-overview__card-jump" aria-hidden="true">${icons.chevronDown}</span>
+        </span>
+        ${renderSettingsStatus({ tone: overviewTone(card), label: card.value, role: "note" })}
+        <span class="tools-overview__card-note">${card.note}</span>
+      </a>`)}</div>`,
+  });
+}
+
+/**
+ * An overview card jumps to its section and leaves focus on that section's heading, so the jump reaches a screen
+ * reader too. The section is kept in place while content above it loads (settings-section-scroll.ts).
+ */
+function jumpToSettingsSection(event: Event, section: string) {
+  if (!(event.currentTarget instanceof HTMLElement)) return;
+  event.preventDefault();
+  focusSettingsSectionHeading(document, section);
+  scrollSettingsSection(document, section);
+}
+
 function renderToolsPage(props: SettingsProps) {
   return html`
-    ${renderSettingsIntro("HUI owns the tools, the managed browser, the VS Code server and the default prompt. Inspect the shipped catalog without opening a session, or inspect an already-running session.")}
+    ${renderSettingsIntro("HUI's own tools: the managed browser, the screen, codemode, desktop notifications and question cards, and the VS Code server. Each section says what it is set to.")}
+    ${renderToolsOverview(props)}
     <hui-browser-settings .settings=${props.settings.browser} .onChange=${props.onChangeBrowser}></hui-browser-settings>
     ${renderSettingsSection({
       section: "screen",
       heading: "Screen",
+      actions: renderSettingsStatus({ tone: props.settings.screen.enabled ? "ok" : "muted", label: props.settings.screen.enabled ? "On" : "Off" }),
       description: "Agents can look at this gateway's own desktop, read-only, the machine their commands run on. Nothing is stored and nothing can be clicked.",
       body: renderSettingsRow({
         title: "Screen tool",
@@ -680,6 +734,7 @@ function renderToolsPage(props: SettingsProps) {
     ${renderSettingsSection({
       section: "codemode",
       heading: "Codemode",
+      actions: renderSettingsStatus({ tone: props.settings.codemode.enabled ? "ok" : "muted", label: props.settings.codemode.enabled ? "On" : "Off" }),
       description: "Agents can write one JavaScript script that calls their other tools, several at once, and get back only what the script prints. The chat shows each script as one card with the calls it made.",
       body: renderSettingsRow({
         title: "Codemode tool",
@@ -688,7 +743,9 @@ function renderToolsPage(props: SettingsProps) {
       }),
     })}
     ${renderSettingsSection({
+      section: "notifications",
       heading: "Notifications",
+      actions: renderSettingsStatus({ tone: props.settings.notifications.tool ? "ok" : "muted", label: props.settings.notifications.tool ? "On" : "Off" }),
       description: "Agents can send you a desktop notification that opens their chat, through the HUI app on macOS.",
       body: renderSettingsRow({
         title: "Notification tool",
@@ -697,7 +754,9 @@ function renderToolsPage(props: SettingsProps) {
       }),
     })}
     ${renderSettingsSection({
+      section: "questions",
       heading: "Questions",
+      actions: renderSettingsStatus({ tone: props.settings.questions.timeoutMinutes > 0 ? "accent" : "muted", label: questionTimeoutLabel(props.settings.questions.timeoutMinutes) }),
       description: "When an agent asks you questions in a card and you are away, it can go on without your answer.",
       body: renderSettingsRow({
         title: "Question timeout",
@@ -727,6 +786,13 @@ function renderToolsPage(props: SettingsProps) {
     })}
     <hui-dictation-settings .settings=${props.settings.dictation} .onChange=${props.onChangeDictation}></hui-dictation-settings>
     <hui-vscode-settings .settings=${props.settings.vscode} .onChange=${props.onChangeVscode}></hui-vscode-settings>
+`;
+}
+
+/** The Tool catalog: what sessions get and what one running session has loaded, with no settings of its own. */
+function renderToolCatalogPage(props: SettingsProps) {
+  return html`
+    ${renderSettingsIntro("The tools HUI and PI ship, the PI sources configured on this machine, and HUI's default prompt. Inspect a running session for its live tools and assembled prompt.")}
     ${renderListFilter("Search tools")}
     <hui-tools-settings .sessions=${props.sessions.filter((session) => !session.bot)}></hui-tools-settings>`;
 }
@@ -1391,7 +1457,7 @@ function renderSecurityPage(props: SettingsProps) {
     }) : nothing}`;
 }
 
-const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "models" | "automation" | "security" | "worktrees" | "workers" | "extensions">, string> = {
+const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "tool-catalog" | "models" | "automation" | "security" | "worktrees" | "workers" | "extensions">, string> = {
   connection: "HUI server, local PI runtime, reconnect behaviour and health.",
   integrations: "Connections to external services such as Jira and GitHub.",
   plugins: "Packages, extensions, permissions and provider adapters.",
@@ -1421,6 +1487,29 @@ function renderPendingSettingsPage(page: keyof typeof SETTINGS_SUMMARIES) {
       `,
     })}
   `;
+}
+
+/** One case per settings page, so a page is a line here instead of another level of ternary. */
+function renderSettingsPageBody(props: SettingsProps) {
+  switch (props.page) {
+    case "appearance": return renderAppearancePage(props);
+    case "notifications": return renderNotificationsPage(props);
+    case "skills": return renderSkillsPage(props);
+    case "tools": return renderToolsPage(props);
+    case "tool-catalog": return renderToolCatalogPage(props);
+    case "models": return renderModelsPage(props);
+    case "connection": return renderConnectionPage(props);
+    case "integrations": return renderIntegrationsPage();
+    case "workers": return html`<hui-workers-settings></hui-workers-settings>`;
+    case "plugins": return renderPluginsPage(props);
+    case "extensions": return html`${renderSettingsIntro(SETTINGS_COPY.intros.extensions)}<hui-extensions-settings .panelAvailable=${props.canOpenExtensionPanel}></hui-extensions-settings>`;
+    case "memory": return renderMemoryPage(props);
+    case "automation": return renderAutomationPage(props);
+    case "diagnostics": return renderDiagnosticsPage(props);
+    case "security": return renderSecurityPage(props);
+    case "worktrees": return renderWorktreesSettingsPage(props);
+    default: return renderPendingSettingsPage(props.page);
+  }
 }
 
 export function renderSettingsPage(props: SettingsProps) {
@@ -1532,37 +1621,7 @@ export function renderSettingsPage(props: SettingsProps) {
       </header>
       <div class="settings-workspace"><div class="settings-workspace__body">
         <div class="settings-page ${["plugins", "extensions", "skills", "automation", "worktrees", "workers"].includes(props.page) ? "settings-page--wide" : ""}" data-testid="settings-page">
-          ${props.page === "appearance"
-            ? renderAppearancePage(props)
-            : props.page === "notifications"
-            ? renderNotificationsPage(props)
-            : props.page === "skills"
-              ? renderSkillsPage(props)
-              : props.page === "tools"
-                ? renderToolsPage(props)
-                : props.page === "models"
-                  ? renderModelsPage(props)
-                  : props.page === "connection"
-                    ? renderConnectionPage(props)
-                    : props.page === "integrations"
-                    ? renderIntegrationsPage()
-                    : props.page === "workers"
-                    ? html`<hui-workers-settings></hui-workers-settings>`
-                    : props.page === "plugins"
-                      ? renderPluginsPage(props)
-                      : props.page === "extensions"
-                        ? html`${renderSettingsIntro(SETTINGS_COPY.intros.extensions)}<hui-extensions-settings .panelAvailable=${props.canOpenExtensionPanel}></hui-extensions-settings>`
-                      : props.page === "memory"
-                        ? renderMemoryPage(props)
-                        : props.page === "automation"
-                          ? renderAutomationPage(props)
-                          : props.page === "diagnostics"
-                            ? renderDiagnosticsPage(props)
-                            : props.page === "security"
-                                ? renderSecurityPage(props)
-                              : props.page === "worktrees"
-                                ? renderWorktreesSettingsPage(props)
-                          : renderPendingSettingsPage(props.page)}
+          ${renderSettingsPageBody(props)}
         </div>
       </div>
       </div>

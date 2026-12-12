@@ -1,27 +1,106 @@
 hui-tools-settings { display: block; min-width: 0; }
-hui-tools-settings .settings-section { margin: 28px 0; }
+/* The Browser, VS Code and dictation elements each draw one Settings section in a box of their own. They count as
+ * sections for the shell's rhythm below, and they carry no margin of their own, so every gap on Settings → Tools is
+ * the shell's 40px: a host's own 28px margin sat beside the page's 20px gap and read as 20px next to 40px. */
+hui-browser-settings,
+hui-vscode-settings,
+hui-dictation-settings { display: block; min-width: 0; }
+/* The shell separates sections by --space-8, and with a page intro at its tighter --space-5 it adds the difference
+ * back between two sections. A section-bearing host is a section here, so the same rule spaces it. */
+.settings-page:has(> .settings-page__intro) > :is(.settings-section, hui-browser-settings, hui-vscode-settings, hui-dictation-settings) + :is(.settings-section, hui-browser-settings, hui-vscode-settings, hui-dictation-settings) {
+  margin-top: calc(var(--space-8) - var(--space-5));
+}
+
+/* An intro's cross-link to the other tool page. */
+.tools-inline-link { text-decoration: underline; text-underline-offset: 2px; }
+
+/* ── Settings → Tools: "At a glance", one card per built-in tool ── */
+.tools-overview { gap: var(--space-3); }
+.tools-overview__card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  min-height: 96px;
+  /* A whole card is the link, so the target is far larger than the 40px a control needs. */
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+.tools-overview__card:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.tools-overview__card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.tools-overview__card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.tools-overview__card-title {
+  min-width: 0;
+  font-size: var(--control-ui-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--muted-strong);
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+.tools-overview__card-jump { display: inline-flex; flex: 0 0 auto; color: var(--muted); }
+.tools-overview__card-jump svg { width: 14px; height: 14px; }
+.tools-overview__card .settings-status { margin-top: var(--space-2); font-size: var(--control-ui-text-md); font-weight: 600; color: var(--text-strong); white-space: normal; overflow-wrap: anywhere; }
+.tools-overview__card[data-tone="off"] .settings-status { color: var(--muted); }
+.tools-overview__card-note { font-size: var(--control-ui-text-xs); line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+
+/* On a phone the cards become one compact list: six stacked cards would push the first control a screen down, and a
+ * row of label and state is the layout the rest of Settings uses. */
+@media (max-width: 720px) {
+  .tools-overview { gap: 0; }
+  .tools-overview__card { flex-direction: row; align-items: center; gap: var(--space-3); min-height: 48px; padding: var(--space-3) var(--space-4); border: 0; border-radius: 0; background: transparent; }
+  .tools-overview__card + .tools-overview__card { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+  .tools-overview__card:hover { background: var(--bg-hover); }
+  .tools-overview__card-head { flex: 1 1 auto; }
+  .tools-overview__card-jump { display: none; }
+  .tools-overview__card .settings-status { flex: 0 0 auto; margin-top: 0; font-size: var(--control-ui-text-sm); }
+  .tools-overview__card-note { display: none; }
+}
+
+/* ── Settings → Tool catalog: the shipped tools, grouped by the source that ships them ── */
+hui-tools-settings .tool-catalog { display: flex; flex-direction: column; gap: var(--space-8); min-width: 0; }
+hui-tools-settings .settings-section { margin: 0; }
+.tool-catalog__source { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.tool-catalog__source-heading { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 0; font-size: var(--control-ui-text-xs); font-weight: 600; letter-spacing: 0.06em; color: var(--muted-strong); text-transform: uppercase; }
+.tool-catalog__count { padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elevated); font: 500 11px/1.6 var(--mono); letter-spacing: 0; color: var(--muted); }
+/* A count describes the whole source, so a search hides it rather than contradict the rows it left showing. */
+.settings-page[data-filtering] .tool-catalog__count,
+.settings-page[data-filtering] .tool-catalog__total { display: none; }
+/* A shipped tool row is a settings row: no inset or height of its own, so the contract's 12px/16px and 48px apply. */
+
+/* The live inspection is a different job from the catalog under it, so its group carries the accent and it sits right
+ * under the search field: choosing a session never means scrolling past the whole catalog. */
+.tools-inspect .settings-group { border-color: color-mix(in srgb, var(--accent) 32%, var(--border)); }
+/* The Refresh button and the session picker keep the shared control height, 32px here and 44px on a phone. */
 /* A section a Settings link scrolls to (lib/settings-section-scroll.ts) stops short of the top edge. */
 [data-settings-section] { scroll-margin-top: var(--space-6); }
-.tools-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 24px; }
-.tools-toolbar select { flex: 1; min-width: 0; max-width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--bg); font: inherit; }
-.tools-definition { padding: 14px 16px; border-bottom: 1px solid var(--border); }
-.tools-definition:last-child { border-bottom: none; }
-.tools-definition summary { cursor: pointer; overflow-wrap: anywhere; }
-.tools-definition summary span { float: right; font-size: 12px; color: var(--muted); }
+.tools-definition { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+/* The summary is the row: same 12px/16px inset and 48px minimum height as any other settings row, so the list keeps
+ * one pitch. The schema below it lines up with the row's text. */
+.tools-definition summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 48px; padding: var(--space-3) var(--space-4); cursor: pointer; overflow-wrap: anywhere; }
+.tools-definition__name { font-family: var(--mono); font-size: var(--control-ui-text-sm); font-weight: 600; overflow-wrap: anywhere; }
+.tools-definition__meta { font-size: var(--control-ui-text-xs); color: var(--muted); overflow-wrap: anywhere; }
+.tools-definition__flag { margin-left: auto; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; line-height: 1.6; color: var(--muted); }
+.tools-definition__flag[data-active="true"] { color: var(--text); border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
+.tools-definition[open] summary { margin-bottom: var(--space-2); }
 .tools-definition p, .tools-prompt p { font-size: 13px; color: var(--muted); line-height: 1.6; }
-.tools-prompt { margin: 20px 0; }
+.tools-definition p { margin: 0 0 var(--space-2); padding-inline: var(--space-4); }
+.tools-definition pre { margin-inline: var(--space-4); }
+/* A prompt sits in its section or in the catalog's stack: those gaps space it, so it adds no margin of its own. */
 .tools-prompt summary { cursor: pointer; font-weight: 600; }
 .tools-prompt pre, .tools-definition pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 440px; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 6px; font: 12px/1.6 var(--mono); }
 .tools-error { color: var(--danger); overflow-wrap: anywhere; }
-@media (max-width: 560px) {
-  .tools-toolbar label { width: 100%; }
-  .tools-definition summary span { float: none; display: block; margin: 4px 0 0 18px; }
+@media (max-width: 640px) {
+  .tools-definition__flag { margin-left: 0; }
   hui-tools-settings .settings-row__title { overflow-wrap: anywhere; }
 }
 
 /* Settings → Tools → Browser */
-hui-browser-settings { display: block; min-width: 0; }
-hui-browser-settings .settings-section { margin: 28px 0; }
 .browser-settings__path { font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
 .browser-settings__problem { color: var(--danger); }
 .browser-settings__subheading { margin: 20px 0 8px; font-size: var(--control-ui-text-xs); font-weight: 600; letter-spacing: 0.06em; color: var(--muted-strong); text-transform: uppercase; }

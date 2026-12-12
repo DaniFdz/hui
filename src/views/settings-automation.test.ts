@@ -231,7 +231,7 @@ test("the automation region renders real controls instead of a pending placehold
   const automation = readFileSync(new URL("./settings-automation.ts", import.meta.url), "utf8");
 
   // The page no longer injects its section helper: the region draws its own sections through the layout vocabulary.
-  assert.match(settings, /props\.page === "automation"\s*\?\s*renderAutomationPage\(props\)/u);
+  assert.match(settings, /case "automation": return renderAutomationPage\(props\);/u);
   assert.doesNotMatch(settings, /renderAutomationPage\(props, renderSection\)/u);
   assert.doesNotMatch(automation, /SectionRenderer/u);
   // Every piece of the anatomy comes from the module: the section, the row, the form, the state, the field, the switch.
@@ -248,7 +248,7 @@ test("the automation region renders real controls instead of a pending placehold
   assert.doesNotMatch(automation, /<wa-(?:select|option)\b/u);
   // Dropping it from the pending summaries is what stops the placeholder copy.
   assert.doesNotMatch(settings, /automation: "Scheduled jobs/);
-  assert.match(settings, /Exclude<SettingsPage, "appearance" \| "notifications" \| "skills" \| "tools" \| "models" \| "automation" \| "security" \| "worktrees" \| "workers" \| "extensions">/);
+  assert.match(settings, /Exclude<SettingsPage, "appearance" \| "notifications" \| "skills" \| "tools" \| "tool-catalog" \| "models" \| "automation" \| "security" \| "worktrees" \| "workers" \| "extensions">/);
 });
 
 test("the automation form's choices are the shared picker, never a Web Awesome select", () => {
