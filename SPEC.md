@@ -6030,9 +6030,10 @@ answering: the number was prose, so the Dashboard was one screen and the pull re
 card now links the pull requests the session that asked it created.
 
 - **The link is that session's own record.** HUI learns which pull requests a session created from
-  its transcript — a tool call that ran `gh pr create` and printed a GitHub pull request URL — so a
-  card links only what its session opened. A number the question names that the session never opened
-  stays prose, and the card invents no link from the words alone.
+  its transcript — a tool call that ran `gh pr create`, or that called a dedicated create-pull-request
+  tool, and printed a GitHub pull request URL — so a card links only what its session opened. A number
+  the question names that the session never opened stays prose, and the card invents no link from the
+  words alone.
 - **A chip in the head, a link where the question says it.** Each of those pull requests is a chip in
   the card's head beside the session's title and group, reading its number and GitHub's state word
   once GitHub answered, and a `#<n>` the question itself names that is one of them is a link in the

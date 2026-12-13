@@ -383,19 +383,25 @@ test("a decision about a pull request links it, in the card's head and where the
   for (const link of links) {
     assert.match(link, /target="_blank"/u, "the pull request opens in another tab, never in the card");
     assert.match(link, /rel="noreferrer noopener"/u);
-    assert.match(link, /aria-label=Pull request acme\/web#663, draft: Split settings and tools tools/u, "each link says which pull request it opens");
+    assert.match(link, /data-hui-tooltip=Pull request acme\/web#663, draft: Split settings and tools tools/u, "a pointer learns which pull request each of them opens");
   }
   const head = links.find((link) => link.includes("dashboard-chip dashboard-chip--pr"));
   assert.ok(head, "the head carries one chip per pull request the session opened");
+  // A name that begins with the words the chip draws keeps voice control and label-in-name checks agreeing with it.
+  assert.match(head, /aria-label=#663 Draft, Pull request acme\/web#663, draft: Split settings and tools tools/u,
+    "the chip's name is the words it draws first, then the whole reference");
   assert.match(head, /data-tone=draft/u, "the chip carries the state the gateway read, as a session row's chip does");
-  assert.match(head, /data-hui-tooltip=Pull request acme\/web#663, draft: Split settings and tools tools/u);
   assert.match(drawn, /data-tone=draft[^>]*>#663 Draft</u, "the chip says the number and its state");
   assert.equal(drawn.match(/dashboard-chip dashboard-chip--pr/gu)?.length, 1, "one chip, because the session opened one pull request");
   const inline = links.find((link) => link.includes("dashboard-ask__link"));
   assert.ok(inline, "the question's own number is a link");
+  assert.doesNotMatch(inline, /aria-label/u, "the link is named by the number the question reads, so the question's own name reads as the sentence it was asked with");
   assert.match(drawn, /dashboard-ask__link[^>]*>#663<\/a>/u, "the link is the number the question reads");
   assert.match(drawn, /dashboard-ask__question">PR <a class="dashboard-ask__link" href=https:\/\/github\.com\/acme\/web\/pull\/663[^>]*>#663<\/a> is open, draft and mergeable\. How should I proceed\?</u,
     "the question's other words are still drawn around its link");
+  assert.equal(stripTags(drawn.match(/dashboard-ask__question">([\s\S]*?)<\/p>/u)?.[1] ?? ""),
+    "PR #663 is open, draft and mergeable. How should I proceed?",
+    "with its markup gone the question reads the same sentence, so linking its number leaves what a reader hears untouched");
 });
 
 test("a card links only the pull requests its own session opened", () => {

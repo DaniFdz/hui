@@ -425,11 +425,13 @@ function sessionChips(lane: SessionLaneKey, session: SessionView, summary: Sessi
 }
 
 /** A link to one pull request a session opened: its number, the state when the gateway read one, and the whole
- * reference in HUI's tooltip and a screen reader's name, as a session row's chip says it. */
+ * reference in HUI's tooltip. Its name starts with the words it draws and only then says which pull request that is, so
+ * voice control and a label-in-name check find the chip's own text at the start of the name it announces. */
 function pullRequestChip(pullRequest: SessionPullRequest) {
   const label = pullRequestAccessibleLabel(pullRequest);
+  const visible = `#${pullRequest.number}${pullRequest.state ? ` ${pullRequestStateLabel(pullRequest.state)}` : ""}`;
   return html`<a class="dashboard-chip dashboard-chip--pr" href=${pullRequest.url} target="_blank" rel="noreferrer noopener"
-    data-tone=${pullRequest.state ?? "unknown"} aria-label=${label} data-hui-tooltip=${label}>#${pullRequest.number}${pullRequest.state ? ` ${pullRequestStateLabel(pullRequest.state)}` : ""}</a>`;
+    data-tone=${pullRequest.state ?? "unknown"} aria-label=${`${visible}, ${label}`} data-hui-tooltip=${label}>${visible}</a>`;
 }
 
 /** What the status board adds to a row at work: the state it is in, the contract revisions it still owes, the
@@ -737,14 +739,16 @@ function askTextInput(ask: DurableAsk, question: AskCardQuestion, draft: AskDraf
 
 /** One question's own words on a card: its header when it has one, and the question it asks, under one id that its own
  * fieldset and its own words box name themselves by, so a reader is told which question a control answers. A number the
- * question names that the session opened is a link to that pull request, and the words around it are drawn as they were. */
+ * question names that the session opened is a link to that pull request, named by the number the sentence says — the
+ * whole reference rides its tooltip, so the question still reads as the words it was asked with — and the words around
+ * it are drawn as they were. */
 function askQuestionHead(ask: DurableAsk, question: AskCardQuestion, index: number, pullRequests: readonly SessionPullRequest[]) {
   const header = question.header.trim();
   return html`<div class="dashboard-ask__question-head" id=${questionHeadId(ask, index)}>${header ? html`<p class="dashboard-ask__question-header">${header}</p>` : nothing}
     <p class="dashboard-ask__question">${pullRequestMentions(question.question, pullRequests).map((mention) => "text" in mention
       ? mention.text
       : html`<a class="dashboard-ask__link" href=${mention.pullRequest.url} target="_blank" rel="noreferrer noopener"
-        aria-label=${pullRequestAccessibleLabel(mention.pullRequest)}>#${mention.pullRequest.number}</a>`)}</p></div>`;
+        data-hui-tooltip=${pullRequestAccessibleLabel(mention.pullRequest)}>#${mention.pullRequest.number}</a>`)}</p></div>`;
 }
 
 /** One question of a card that draws several: its header, its question, its own options and its own words box, kept

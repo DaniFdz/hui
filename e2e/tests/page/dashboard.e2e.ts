@@ -235,17 +235,22 @@ test("a decision about a pull request links it, in the card's head and where the
   const decision = card(screen, "How should I proceed?");
   await expect(decision).toHaveCount(1);
   await expect(decision).toContainText("Ask about a pull request");
-  const mentions = decision.getByRole("link", { name: /acme\/web#7/u });
-  await expect(mentions).toHaveCount(2);
-  for (const mention of await mentions.all()) {
+  // Two ways to that pull request and no more: the chip, named by the words it draws and then by the whole reference,
+  // and the question's own #7, named by the number the sentence says.
+  await expect(decision.getByRole("link", { name: /#7/u })).toHaveCount(2);
+  const headChip = decision.getByRole("link", { name: /^#7, Pull request acme\/web#7, status unavailable$/u });
+  const questionMention = decision.getByRole("link", { name: "#7" });
+  await expect(headChip).toHaveCount(1);
+  await expect(questionMention).toHaveCount(1);
+  for (const mention of [headChip, questionMention]) {
     await expect(mention).toBeVisible();
     await expect(mention).toHaveAttribute("href", "https://github.com/acme/web/pull/7");
     // The link opens GitHub in a new tab and leaves the Dashboard where it was.
     await expect(mention).toHaveAttribute("target", "_blank");
+    await expect(mention).toHaveAttribute("rel", "noreferrer noopener");
   }
   // One of them is the head's chip, above the question, and the other sits in the question itself, below it.
-  const [headChip, questionMention] = await mentions.all();
-  expect((await headChip!.boundingBox())!.y).toBeLessThan((await questionMention!.boundingBox())!.y);
+  expect((await headChip.boundingBox())!.y).toBeLessThan((await questionMention.boundingBox())!.y);
 
   // A number that session never opened stays the prose it was: the card invents no link from the words alone.
   await expect(decision.getByRole("link", { name: /#99/u })).toHaveCount(0);

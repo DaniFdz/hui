@@ -26,7 +26,32 @@ test("a question's words split around the pull request they name by number", () 
 test("a number that only starts with one of the session's is not linked", () => {
   assert.deepEqual(pullRequestMentions("PR #70 is open", [pr(7)]), [{ text: "PR #70 is open" }],
     "#70 is another pull request, so the #7 inside it names nothing of this session's");
+  assert.deepEqual(pullRequestMentions("Colour #1a2b3c, then PR #7", [pr(1), pr(7)]),
+    [{ text: "Colour #1a2b3c, then PR " }, { pullRequest: pr(7) }],
+    "#1a2b3c is a colour, so the #1 inside it names no pull request, and the #7 after it still links");
+  assert.deepEqual(pullRequestMentions("#7a and #7_1", [pr(7)]), [{ text: "#7a and #7_1" }],
+    "a letter or an underscore after the digits makes the number the start of a longer word");
   assert.deepEqual(pullRequestMentions("#7", [pr(7)]), [{ pullRequest: pr(7) }], "the number itself still links");
+});
+
+test("a number the question writes with leading zeros stays its own words", () => {
+  assert.deepEqual(pullRequestMentions("PR #007 is open", [pr(7)]), [{ text: "PR #007 is open" }],
+    "a link reading #7 would change the number the question wrote, so it stays text");
+  assert.deepEqual(pullRequestMentions("PR #7 is open", [pr(7)]), [{ text: "PR " }, { pullRequest: pr(7) }, { text: " is open" }],
+    "the number's own plain writing links");
+});
+
+test("punctuation after a number ends the mention, never the link", () => {
+  assert.deepEqual(pullRequestMentions("#7, #7. #7? #7)", [pr(7)]), [
+    { pullRequest: pr(7) },
+    { text: ", " },
+    { pullRequest: pr(7) },
+    { text: ". " },
+    { pullRequest: pr(7) },
+    { text: "? " },
+    { pullRequest: pr(7) },
+    { text: ")" },
+  ]);
 });
 
 test("a number no pull request of the session names stays the question's own words", () => {
