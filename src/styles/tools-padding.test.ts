@@ -64,6 +64,28 @@ test("a prompt is spaced by the stack it sits in", () => {
   assert.doesNotMatch(declarations(tools, /\.tools-prompt/u), /margin/u, "a prompt adds no margin of its own");
 });
 
+test("a section's status stays on its heading's line on a phone", () => {
+  // The shell stacks a header's actions under its copy at 640px, which is right for a button and wrong for the status
+  // the Browser and VS Code sections report: it left the status alone below the description, far from its heading.
+  const phone = phoneDeclarations(tools, /\.settings-section__header:has\(\.settings-section__copy\):has\(> \.settings-section__actions > \.settings-status\)/u);
+  assert.match(phone, /flex-direction:\s*row/u, "a status-only header keeps the heading's line");
+});
+
+test("no rule insets one side of a row", () => {
+  // A row's 16px left and right inset come from the shell's .settings-row. A page-local one-sided padding or margin
+  // would move the control away from the edge its text starts at, which is what made the shots look uneven.
+  for (const match of tools.matchAll(/([^{}]+)\{([^}]*)\}/gu)) {
+    const selector = match[1] ?? "";
+    const body = match[2] ?? "";
+    if (!/row|control|flag|tag/u.test(selector)) continue;
+    for (const declaration of body.split(";").map((part) => part.trim())) {
+      if (!/^(?:padding|margin)-(?:left|right):/u.test(declaration)) continue;
+      // Pushing a control to the row's right edge with auto is alignment, not an inset.
+      assert.match(declaration, /^margin-(?:left|right):\s*auto$/u, `${selector.trim()} insets one side: ${declaration}`);
+    }
+  }
+});
+
 test("the inspection's controls keep the shared control height", () => {
   // The shell sizes a control at 32px wide-screen and 44px on a phone; a page-local 40px was neither.
   assert.doesNotMatch(tools, /\.tools-inspect[^{]*\{[^}]*min-height:\s*40px/u, "no page-local control height");

@@ -60,6 +60,17 @@ hui-dictation-settings { display: block; min-width: 0; }
   .tools-overview__card-jump { display: none; }
   .tools-overview__card .settings-status { flex: 0 0 auto; margin-top: 0; font-size: var(--control-ui-text-sm); }
   .tools-overview__card-note { display: none; }
+  /* The Browser and VS Code sections report a status beside their heading. On a phone the shell stacks a header's
+   * actions under its copy because they are usually buttons; a status belongs to the heading it reports on, so it
+   * keeps that line here instead of sitting alone below the description. */
+  .settings-section__header:has(.settings-section__copy):has(> .settings-section__actions > .settings-status) {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  /* The shell aligns a stacked header's actions to its foot; on the heading's line the status belongs at its start. */
+  .settings-section__header:has(.settings-section__copy) .settings-section__actions:has(> .settings-status) {
+    align-self: flex-start;
+  }
 }
 
 /* ── Settings → Tool catalog: the shipped tools, grouped by the source that ships them ── */
