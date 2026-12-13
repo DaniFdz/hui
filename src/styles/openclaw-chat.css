@@ -2578,25 +2578,55 @@ own toggle still closes it. */
 }
 
 /* HUI draws a queued message's attachments above its text, so the operator sees what will be sent without opening it.
-   The pinned sheet has no chip for a queue row. The group spans the copy's width and clips, and each name truncates,
-   so a long or numerous set never widens or wraps the row: it stays one compact row at phone widths. */
+   The pinned sheet has no chip for a queue row. The group spans the copy's width, keeps one chip line and scrolls it, so
+   a long or numerous set never widens or wraps the row: it stays one compact row at phone widths, and the chips keep the
+   width that makes their names readable instead of shrinking to their icons. CHAT-014's rail machinery measures it as a
+   scrollport, and the masks below say which edge hides more chips. */
 .chat-queue__attachments {
+  /* The fade band: a few pixels of this 10px chip line, enough to dissolve a name's trailing letters and no more. */
+  --chat-queue-attachment-fade: 12px;
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   grid-column: 1 / -1;
   gap: 4px;
+  box-sizing: border-box;
   min-width: 0;
-  overflow: hidden;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+
+.chat-queue__attachments::-webkit-scrollbar {
+  display: none;
+}
+
+/* The band is wider than half a chip at this 10px size, so a chip landing on the clip edge always fades part of its
+   name: the operator reads that more chips sit past the edge instead of a row that looks finished. */
+.chat-queue__attachments[data-scrollable="true"][data-at-start="true"][data-at-end="false"] {
+  mask-image: linear-gradient(to right, black 0, black calc(100% - var(--chat-queue-attachment-fade)), transparent 100%);
+}
+
+.chat-queue__attachments[data-scrollable="true"][data-at-start="false"][data-at-end="false"] {
+  mask-image: linear-gradient(to right, transparent 0, black var(--chat-queue-attachment-fade), black calc(100% - var(--chat-queue-attachment-fade)), transparent 100%);
+}
+
+/* Scrolled to its end, the rail fades the chips it scrolled past on the leading side, the composer rail's third shape. */
+.chat-queue__attachments[data-scrollable="true"][data-at-start="false"][data-at-end="true"] {
+  mask-image: linear-gradient(to right, transparent 0, black var(--chat-queue-attachment-fade), black 100%);
 }
 
 .chat-queue__attachment {
   display: inline-flex;
   align-items: center;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   gap: 4px;
   box-sizing: border-box;
   min-width: 0;
-  max-width: 100%;
+  /* Bounded so one long name cannot fill the line and hide every chip after it; its own ellipsis does the rest. */
+  max-width: 14ch;
   padding: 1px 6px 1px 4px;
   border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--text) 7%, transparent);

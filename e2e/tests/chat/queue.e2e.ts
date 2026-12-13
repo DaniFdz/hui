@@ -96,11 +96,12 @@ test("A follow-up queued while a run is busy draws its attachments on its row an
   await screen.getByText("Enqueue").tap();
 
   // The row the operator reads before the run ends: one Attachments group, a chip per file, then the text and its badge.
+  // Each chip is named by its file and its kind, so `getByLabel` needs the whole name.
   const chips = queue.getByLabel("Attachments");
   await expect(chips).toBeVisible();
   await expect(chips.getByRole("listitem")).toHaveCount(2);
-  await expect(queue.getByLabel("shot.png")).toBeVisible();
-  await expect(queue.getByLabel(pdf.name)).toBeVisible();
+  await expect(queue.getByLabel("shot.png, image")).toBeVisible();
+  await expect(queue.getByLabel(`${pdf.name}, file`)).toBeVisible();
   await expect.poll(() => hui.textOf(queue)).toMatch(new RegExp(`^\\s*shot\\.png\\s*${escapeRegExp(pdf.name)}\\s*Ship the queued files\\s*Follow up`, "u"));
   await expect(rail.getByRole("button", "Remove shot.png")).toBeHidden();
   await expect(transcript.getByText("Ship the queued files")).toBeHidden();

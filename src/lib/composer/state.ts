@@ -26,8 +26,9 @@ export interface QueueRow {
   text: string;
   label: "Steer" | "Follow up";
   editable: boolean;
-  /** What the row shows: the attachments the queued message will send. A steer carries none, because only HUI's own
-   * editable queue keeps them. */
+  /** What the row shows: the attachments HUI's own editable queue keeps for this message. A steer's row draws none
+   * because the runtime reports its steering queue as text alone (`RuntimeQueue.steering`), though steering a queued
+   * message does hand its attachments to the runtime with its text. */
   attachments: readonly QueueAttachmentFact[];
 }
 

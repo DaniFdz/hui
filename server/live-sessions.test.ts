@@ -59,6 +59,7 @@ class FakeSession implements RuntimeSession {
   aborts = 0;
   switched: string[] = [];
   steered: string[] = [];
+  steerAttachments: (readonly PromptAttachment[] | undefined)[] = [];
   followedUp: string[] = [];
   followedUpAttachments: (readonly PromptAttachment[] | undefined)[] = [];
   thinking = "medium";
@@ -99,8 +100,9 @@ class FakeSession implements RuntimeSession {
     this.#streaming = true;
   }
 
-  async steer(text: string): Promise<void> {
+  async steer(text: string, attachments?: readonly PromptAttachment[]): Promise<void> {
     this.steered.push(text);
+    this.steerAttachments.push(attachments);
   }
 
   compactions: (string | undefined)[] = [];
@@ -2727,6 +2729,36 @@ test("HUI-owned follow-ups can be edited, reordered, removed and steered before 
   });
   assert.deepEqual(started[0]?.prompts, ["active turn", "second edited"]);
   assert.equal(manager.snapshot("editable-queue").queue.items, undefined);
+});
+
+test("a queued follow-up keeps its attachments through an edit and hands them to the runtime when steered", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  manager.ensure(recordFor("queued-steer"));
+  await waitForBoot(manager, "queued-steer");
+  const attachments: readonly PromptAttachment[] = [
+    { kind: "image", mimeType: "image/png", dataBase64: "iVBORw0KGgo=", name: "shot.png" },
+    { kind: "file", path: "/tmp/hui/notes.pdf", name: "notes.pdf" },
+  ];
+
+  await manager.prompt("queued-steer", "active turn");
+  await manager.followUp("queued-steer", "look at these", attachments);
+  const queued = manager.snapshot("queued-steer").queue.items?.[0];
+  assert.ok(queued, "the follow-up waits in HUI's own editable queue");
+
+  // Editing changes the text alone: the row keeps the files it will send.
+  manager.editFollowUp("queued-steer", queued.id, "look at these and these");
+  assert.deepEqual(manager.snapshot("queued-steer").queue.items, [{
+    id: queued.id, text: "look at these and these", mode: "followUp",
+    attachments: [{ name: "shot.png", kind: "image", mimeType: "image/png" }, { name: "notes.pdf", kind: "file" }],
+  }]);
+
+  // Steering delivers the edited text together with both attachments, and drains the row.
+  await manager.steerFollowUp("queued-steer", queued.id);
+  assert.deepEqual(started[0]?.steered, ["look at these and these"]);
+  assert.deepEqual(started[0]?.steerAttachments, [attachments], "the steer carries the image's bytes and the file's path");
+  assert.equal(manager.snapshot("queued-steer").queue.items, undefined);
+  manager.disposeAll();
 });
 
 /** A worker connection scripted in memory: a prompt streams on the worker
