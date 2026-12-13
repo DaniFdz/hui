@@ -3403,8 +3403,10 @@ export class ManagedBrowser {
       const y = Math.round(step.y);
       // A pointer already on a pixel does not report moving to it.
       if (x === previous.x && y === previous.y) continue;
+      // The browser derives `movementX`/`movementY` from the position it last saw, which is why a
+      // travel of several steps reports real movement where one jump reported none.
       await instance.connection.send("Input.dispatchMouseEvent", {
-        type: "mouseMoved", x, y, button: "none", buttons: 0, movementX: x - previous.x, movementY: y - previous.y,
+        type: "mouseMoved", x, y, button: "none", buttons: 0,
       }, tab.session);
       previous = { x, y };
       moved = true;
@@ -3414,7 +3416,7 @@ export class ManagedBrowser {
     // still reports the position it settles on.
     if (!moved) {
       await instance.connection.send("Input.dispatchMouseEvent", {
-        type: "mouseMoved", x: point.x, y: point.y, button: "none", buttons: 0, movementX: 0, movementY: 0,
+        type: "mouseMoved", x: point.x, y: point.y, button: "none", buttons: 0,
       }, tab.session);
     }
     tab.cursor = { x: point.x, y: point.y };
