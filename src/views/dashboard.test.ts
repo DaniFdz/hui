@@ -370,6 +370,51 @@ test("a decision is answered on the board, never by sending the operator to the 
   assert.match(opened, /data-testid="dashboard-ask-plan" tabindex="0"># Plan\n\n1\. Retry the loop\n2\. Keep the flag off</u, "the plan is drawn whole, in its own scroll box");
 });
 
+test("a decision about a pull request links it, in the card's head and where the question names it", () => {
+  const opened = { repository: "acme/web", number: 663, url: "https://github.com/acme/web/pull/663", state: "draft" as const, title: "Split settings and tools tools" };
+  const asked = ask("a1", { question: "PR #663 is open, draft and mergeable. How should I proceed?" });
+  // The session is the one waiting on this card, so the board draws the card in its place and not a row beside it.
+  const waiting = { status: "waiting" as const, question: { id: "q", method: "confirm" as const, title: "Continue?" } };
+  const drawn = card(page({ groups: listed(session("runner", { ...waiting, pullRequests: [opened] })), board: board([], [asked]) }), "a1");
+  assert.match(drawn, /dashboard-ask__question-head" id=dashboard-ask-a1-question-0>/u, "the question keeps the id its own controls name it by");
+  // Both ways in point at the pull request the session opened: the chip in the head, and the number the question names.
+  const links = [...drawn.matchAll(/<a [^>]*?href=https:\/\/github\.com\/acme\/web\/pull\/663[^>]*>/gu)].map((match) => match[0]!);
+  assert.equal(links.length, 2, `the card draws the head chip and the question's own link: ${JSON.stringify(links)}`);
+  for (const link of links) {
+    assert.match(link, /target="_blank"/u, "the pull request opens in another tab, never in the card");
+    assert.match(link, /rel="noreferrer noopener"/u);
+    assert.match(link, /aria-label=Pull request acme\/web#663, draft: Split settings and tools tools/u, "each link says which pull request it opens");
+  }
+  const head = links.find((link) => link.includes("dashboard-chip dashboard-chip--pr"));
+  assert.ok(head, "the head carries one chip per pull request the session opened");
+  assert.match(head, /data-tone=draft/u, "the chip carries the state the gateway read, as a session row's chip does");
+  assert.match(head, /data-hui-tooltip=Pull request acme\/web#663, draft: Split settings and tools tools/u);
+  assert.match(drawn, /data-tone=draft[^>]*>#663 Draft</u, "the chip says the number and its state");
+  assert.equal(drawn.match(/dashboard-chip dashboard-chip--pr/gu)?.length, 1, "one chip, because the session opened one pull request");
+  const inline = links.find((link) => link.includes("dashboard-ask__link"));
+  assert.ok(inline, "the question's own number is a link");
+  assert.match(drawn, /dashboard-ask__link[^>]*>#663<\/a>/u, "the link is the number the question reads");
+  assert.match(drawn, /dashboard-ask__question">PR <a class="dashboard-ask__link" href=https:\/\/github\.com\/acme\/web\/pull\/663[^>]*>#663<\/a> is open, draft and mergeable\. How should I proceed\?</u,
+    "the question's other words are still drawn around its link");
+});
+
+test("a card links only the pull requests its own session opened", () => {
+  const waiting = { status: "waiting" as const, question: { id: "q", method: "confirm" as const, title: "Continue?" } };
+  const bare = card(page({ groups: listed(session("runner", waiting)), board: board([], [ask("a1", { question: "PR #663 is open. How should I proceed?" })]) }), "a1");
+  assert.doesNotMatch(bare, /dashboard-chip--pr/u, "a session that opened no pull request draws no chip");
+  assert.doesNotMatch(bare, /dashboard-ask__link/u, "and the number its question names stays the question's own words");
+  assert.match(bare, /dashboard-ask__question">PR #663 is open\. How should I proceed\?</u);
+
+  const own = card(page({
+    groups: listed(session("runner", { ...waiting, pullRequests: [{ repository: "acme/web", number: 663, url: "https://github.com/acme/web/pull/663", state: "draft" }] })),
+    board: board([], [ask("a1", { prLabel: "#41 open", prUrl: "https://github.com/o/r/pull/41" })]),
+  }), "a1");
+  assert.equal(own.match(/dashboard-chip dashboard-chip--pr/gu)?.length, 1, "the record the card carries is the one chip it draws");
+  assert.match(own, /class="dashboard-chip dashboard-chip--pr" href=https:\/\/github\.com\/o\/r\/pull\/41[^>]*>#41 open</u);
+  assert.doesNotMatch(own, /acme\/web/u, "none of the session's pull requests is drawn beside it");
+  assert.doesNotMatch(own, /dashboard-ask__link/u, "and a question that names no number links none");
+});
+
 test("the options are radio cards, the recommended one marked, and Send Answer waits for a choice or words", () => {
   const asked = ask("a1", {
     options: [
