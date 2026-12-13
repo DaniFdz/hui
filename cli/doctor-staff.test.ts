@@ -30,7 +30,7 @@ const own = (name: string) => ({ name: shipped(name).name, text: shipped(name).t
  * and the hashes HUI recorded for them. `soul` is the text it holds now (the shipped one by default, `null` for a chief
  * with no SOUL.md at all) and `installedSoul` the one HUI installed when it recorded the bot, so a test can tell an edit
  * from an older pack's text. */
-async function fixture(chiefs: { id: string; name: string; skills: string[]; recorded: boolean; edited?: { skill: string; text: string }; soul?: string | null; installedSoul?: string }[]) {
+async function fixture(chiefs: { id: string; name: string; skills: string[]; recorded: boolean; title?: string; chief?: true; edited?: { skill: string; text: string }; soul?: string | null; installedSoul?: string }[]) {
   const dir = await mkdtemp(join(root, "case-"));
   const botsFile = join(dir, "bots.json");
   const stateFile = join(dir, "staff.json");
@@ -52,7 +52,7 @@ async function fixture(chiefs: { id: string; name: string; skills: string[]; rec
     for (const skill of held) for (const file of packFilePaths([shipped(skill.name)])) hashes[file.path] = hashText(file.text);
     bots[chief.id] = { packVersion: pack.version, installedAt: "2026-11-06T10:00:00.000Z", files: hashes, soul: soulHash(chief.installedSoul ?? soulFile ?? pack.soul) };
   }
-  await writeFile(botsFile, JSON.stringify({ version: 1, bots: chiefs.map((chief) => ({ id: chief.id, name: chief.name, title: `Chief of Staff · ${chief.name}`, group: chief.name, cwd: join(botsDir, chief.id), createdAt: "", updatedAt: "" })) }));
+  await writeFile(botsFile, JSON.stringify({ version: 1, bots: chiefs.map((chief) => ({ id: chief.id, name: chief.name, title: chief.title ?? `Chief of Staff · ${chief.name}`, ...(chief.chief ? { chief: true } : {}), group: chief.name, cwd: join(botsDir, chief.id), createdAt: "", updatedAt: "" })) }));
   await writeFile(stateFile, JSON.stringify({ version: 2, seededAt: "2026-11-06T10:00:00.000Z", botId: "seeded-chief", bots }));
   return { check: createStaffCheck({ stateFile, botsFile, botsDir }), skills, files, botsDir, stateFile };
 }
@@ -114,6 +114,12 @@ test("a chief HUI never recorded is adopted: what matches the pack is recorded, 
 
   const after = await check.fix!();
   assert.deepEqual(after.items, [{ id: "kept:chief-1:chief-mode", label: "Research Bot: skills/chief-mode", status: "blocked", detail: "differs from the shipped text, and HUI has no record of installing it here: delete its folder to take the shipped text, or keep your version" }], "a repeat run adds nothing");
+});
+
+test("a chief renamed away from its title is still the pack's, because its record says it is one", async () => {
+  const ids = pack.skills.map((skill) => skill.name);
+  const { check } = await fixture([{ id: "chief-1", name: "Releases", title: "Release helper", chief: true, skills: ids.slice(0, 1), recorded: false }]);
+  assert.match((await check.inspect()).notes.join(" "), /Releases got the pack before HUI recorded each chief/u, "its title no longer decides");
 });
 
 test("a skill the pack no longer ships is reported, and a deleted seeded chief is an opt-out", async () => {

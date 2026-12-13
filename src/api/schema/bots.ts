@@ -83,7 +83,7 @@ export type BotToolGroup = "files" | "shell" | "hui" | "extension" | "bots";
 
 export type BotUsageResponse = { "usage": UsageTotals; };
 
-export type BotView = { "id": string; "handle": string; "name": string; "title"?: string; "description"?: string; "group"?: string; "tagging"?: "mention" | "nobody"; "cwd": string; "model"?: string; "thinking"?: string; "memoryModel"?: string; "memoryThinking"?: string; "avatar"?: BotAvatar; "voice"?: BotVoice; "hidden"?: boolean; "archived"?: boolean; "disabledTools"?: Array<string>; "disabledSkills"?: Array<BotSkillRef>; "sessionId": string; "createdAt": string; "updatedAt": string; "worker"?: { "id": string; "name": string; }; "status": BotSessionStatus; "soul": boolean; "lastMessage"?: BotLastMessage; "unread": boolean; "memory"?: BotMemoryStatus; "routines": number; };
+export type BotView = { "id": string; "handle": string; "name": string; "title"?: string; "chief"?: true; "description"?: string; "group"?: string; "tagging"?: "mention" | "nobody"; "cwd": string; "model"?: string; "thinking"?: string; "memoryModel"?: string; "memoryThinking"?: string; "avatar"?: BotAvatar; "voice"?: BotVoice; "hidden"?: boolean; "archived"?: boolean; "disabledTools"?: Array<string>; "disabledSkills"?: Array<BotSkillRef>; "sessionId": string; "createdAt": string; "updatedAt": string; "worker"?: { "id": string; "name": string; }; "status": BotSessionStatus; "soul": boolean; "lastMessage"?: BotLastMessage; "unread": boolean; "memory"?: BotMemoryStatus; "routines": number; };
 
 export type BotVoice = { "language"?: VoiceLanguage; "live"?: GptLiveVoice; };
 

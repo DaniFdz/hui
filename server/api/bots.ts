@@ -72,6 +72,7 @@ export const BotView = Type.Object({
   handle: Type.String(),
   name: Type.String(),
   title: Type.Optional(Type.String()),
+  chief: Type.Optional(Type.Literal(true)),
   description: Type.Optional(Type.String()),
   group: Type.Optional(Type.String()),
   tagging: Type.Optional(StoredTagging),
