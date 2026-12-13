@@ -52,7 +52,7 @@ hui-dictation-settings { display: block; min-width: 0; }
 /* On a phone the cards become one compact list: six stacked cards would push the first control a screen down, and a
  * row of label and state is the layout the rest of Settings uses. */
 @media (max-width: 720px) {
-  .tools-overview { gap: 0; }
+  .tools-overview { gap: 0; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: var(--radius-lg); background: var(--card); overflow: hidden; }
   .tools-overview__card { flex-direction: row; align-items: center; gap: var(--space-3); min-height: 48px; padding: var(--space-3) var(--space-4); border: 0; border-radius: 0; background: transparent; }
   .tools-overview__card + .tools-overview__card { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
   .tools-overview__card:hover { background: var(--bg-hover); }

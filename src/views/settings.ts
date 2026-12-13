@@ -685,6 +685,10 @@ function renderToolsOverview(props: SettingsProps) {
       event.preventDefault();
       props.onSelectPage("tool-catalog");
     }}>Tool catalog</a>.`,
+    // Each card is its own surface on a wide screen and the list is the surface on a phone: a card around the cards
+    // would put their text one border deeper than every row on the page.
+    card: "none",
+    reason: "the overview's cards are the surfaces, and its phone list is one",
     body: html`<div class="tools-overview hui-card-grid" style=${cardGridStyle(cards.length)}>${cards.map((card) => html`
       <a
         class="tools-overview__card"

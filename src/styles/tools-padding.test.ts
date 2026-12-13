@@ -10,6 +10,7 @@ import { test } from "vitest";
 
 const tools = readFileSync(new URL("./tools.css", import.meta.url), "utf8");
 const settings = readFileSync(new URL("./openclaw-reference/settings.css", import.meta.url), "utf8");
+const settingsPage = readFileSync(new URL("../views/settings.ts", import.meta.url), "utf8");
 
 /** The declarations of the first rule whose selector line matches, or "" when the sheet has no such rule. */
 function declarations(sheet: string, selector: RegExp): string {
@@ -91,9 +92,25 @@ test("the inspection's controls keep the shared control height", () => {
   assert.doesNotMatch(tools, /\.tools-inspect[^{]*\{[^}]*min-height:\s*40px/u, "no page-local control height");
 });
 
-test("the phone overview stays inside the section's one surface", () => {
-  const grid = phoneDeclarations(tools, /\.tools-overview/u);
-  assert.doesNotMatch(grid, /border:|background:/u, "the overview draws no second card inside its section");
+test("At a glance declines the section card the layout module offers", () => {
+  // The cards are the surfaces; the section therefore passes card: "none" with its reason, which the layout module
+  // requires. Inside a card the overview's text sat one border deeper than the rows below it.
+  assert.match(
+    settingsPage,
+    /section: "overview",[\s\S]{0,1200}?card: "none",\s*\n\s*reason: "/u,
+    "At a glance draws no card around its cards",
+  );
+});
+
+test("the overview draws exactly one surface", () => {
+  // The section declines its own card (each card is a surface wide, the list is one on a phone), so the wide grid
+  // draws no box of its own and the phone list draws the one the section would otherwise have drawn. A card around
+  // the cards put their text one border deeper than every row on the page.
+  const wide = declarations(tools, /\.tools-overview/u);
+  assert.doesNotMatch(wide, /border:|background:/u, "the wide grid draws no surface of its own");
+  const phone = phoneDeclarations(tools, /\.tools-overview/u);
+  assert.match(phone, /border:\s*1px solid/u, "the phone list draws the section's one surface");
+  assert.match(phone, /background:\s*var\(--card\)/u, "the phone list draws the section's one surface");
   const card = phoneDeclarations(tools, /\.tools-overview__card/u);
   assert.match(card, /padding:\s*var\(--space-3\) var\(--space-4\)/u, "an overview row is inset like every other row");
 });
