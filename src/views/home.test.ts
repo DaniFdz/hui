@@ -265,6 +265,9 @@ test("the queued row's chips are one scrollable rail, so every name stays readab
   assert.equal(mask("false", "false"),
     "linear-gradient(to right, transparent 0, black var(--chat-queue-attachment-fade), black calc(100% - var(--chat-queue-attachment-fade)), transparent 100%)",
     "and once the operator has scrolled past the first chips, both edges do");
+  assert.equal(mask("false", "true"),
+    "linear-gradient(to right, transparent 0, black var(--chat-queue-attachment-fade), black 100%)",
+    "scrolled to the end, the leading edge fades the chips it scrolled past");
 });
 
 test("the composer routes Enter shortcuts through explicit steer and queue modes", () => {
