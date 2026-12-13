@@ -1494,7 +1494,24 @@ type TranscriptEntry =
   | { kind: "tool"; id: string; name: string; args?: unknown; output?: string; failed?: boolean }
   | { kind: "error"; message: string };
 
-type RuntimeQueue = { steering: readonly string[]; followUp: readonly string[] };
+type RuntimeQueue = {
+  steering: readonly string[];
+  followUp: readonly string[];
+  // HUI's own editable follow-ups in the order they will be sent: the rows the
+  // browser can edit, move, remove or steer. Absent when none waits.
+  items?: readonly QueuedMessage[];
+};
+// One queued follow-up as its row draws it. `attachments` are facts, never
+// bytes or paths: a queue_update goes out on every queue change, so an image
+// carries its MIME type but no dataBase64, and a file its name but no path.
+// A runtime's own queue (`steering`, `followUp`) carries no attachments.
+type QueuedMessage = {
+  id: string;
+  text: string;
+  mode: "followUp";
+  attachments?: readonly QueuedAttachment[];
+};
+type QueuedAttachment = { name: string; kind: "image" | "file"; mimeType?: string };
 type RuntimeModel = {
   provider: string; id: string; name: string; contextWindow?: number; maxTokens?: number;
   // The reasoning levels PI sends this model, cheapest first (PI's
@@ -4345,7 +4362,12 @@ Returns `{ ok: true }` after the operation, or the existing 400 or 409 error.
 ### `POST /__hui/sessions/:id/follow-up`
 
 Uses the prompt body and attachment rules. Queues work for after the current
-agent run has completely settled.
+agent run has completely settled. A queued message keeps its attachments and
+sends them with its text when HUI hands it to the runtime, so `event:
+queue_update` and the snapshot's `queue.items` carry each one's name and kind
+(`QueuedAttachment`) for the row to draw as a chip; the image's bytes and the
+file's path stay in the gateway. Editing a queued row changes only its text, and
+steering it delivers its attachments too.
 
 ### `POST /__hui/sessions/:id/goal`
 

@@ -157,6 +157,50 @@ test("the queue offers sending its steers now, only while one is queued", async 
   assert.doesNotMatch(pi, /chat-queue__send-now/u);
 });
 
+test("a queued row draws one chip per attachment, and none when its message carries no file", async () => {
+  const withFiles = await renderWorkerSession("running", {
+    streaming: true,
+    queue: {
+      steering: [], followUp: ["look at these"],
+      items: [{
+        id: "q1", text: "look at these", mode: "followUp",
+        attachments: [{ name: "shot.png", kind: "image", mimeType: "image/png" }, { name: "notes.pdf", kind: "file" }],
+      }],
+    },
+  });
+  assert.match(withFiles, /class="chat-queue__attachments" role="list" aria-label="Attachments"/u);
+  // Each chip is one listitem named by its file, its icon hidden from that name; an image and a file draw different icons.
+  const chips = [...withFiles.matchAll(/class="chat-queue__attachment" role="listitem" aria-label=(\S+) title=(\S+)>(.*?)<span class="chat-queue__attachment-name">([^<]+)<\/span>/gu)]
+    .map(([, label, title, icon, name]) => ({ label, title, icon, name }));
+  assert.deepEqual(chips.map(({ label, title, name }) => ({ label, title, name })), [
+    { label: "shot.png", title: "shot.png", name: "shot.png" },
+    { label: "notes.pdf", title: "notes.pdf", name: "notes.pdf" },
+  ]);
+  assert.notEqual(chips[0]?.icon, chips[1]?.icon, "an image and a file draw their own icon");
+  // The message's own text keeps its place beside the chips' group.
+  assert.ok(withFiles.includes('class="chat-queue__text" title=look at these>look at these</span>'), "the text is drawn after the chips");
+
+  // Editing the text still shows what the row will send: the chips stay above the editor.
+  const editing = await renderWorkerSession("running", {
+    streaming: true,
+    queueEditingId: "q1",
+    queueEditingText: "look at these",
+    queue: {
+      steering: [], followUp: ["look at these"],
+      items: [{
+        id: "q1", text: "look at these", mode: "followUp",
+        attachments: [{ name: "shot.png", kind: "image" }],
+      }],
+    },
+  });
+  assert.match(editing, /class="chat-queue__attachments" role="list" aria-label="Attachments"/u, "the editor still shows the attachments");
+  assert.match(editing, /aria-label="Edit queued message"/u);
+
+  const without = await renderWorkerSession("running", { streaming: true, queue: { steering: [], followUp: ["later"] } });
+  assert.match(without, /class="chat-queue__item/u, "the row itself is drawn");
+  assert.doesNotMatch(without, /chat-queue__attachment/u, "a message with no attachment draws no chip");
+});
+
 test("the composer routes Enter shortcuts through explicit steer and queue modes", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
   const editor = readFileSync(new URL("../lib/composer/editor.ts", import.meta.url), "utf8");

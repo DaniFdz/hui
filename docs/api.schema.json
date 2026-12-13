@@ -10072,6 +10072,33 @@
         }
       }
     },
+    "QueuedAttachment": {
+      "type": "object",
+      "required": [
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "image"
+            },
+            {
+              "type": "string",
+              "const": "file"
+            }
+          ]
+        },
+        "mimeType": {
+          "type": "string"
+        }
+      }
+    },
     "QueuedMessage": {
       "type": "object",
       "required": [
@@ -10089,6 +10116,12 @@
         "mode": {
           "type": "string",
           "const": "followUp"
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuedAttachment"
+          }
         }
       }
     },
@@ -16817,6 +16850,7 @@
     "session-events": [
       "CompactionReason",
       "ContextUsagePart",
+      "QueuedAttachment",
       "QueuedMessage",
       "RuntimeCommand",
       "RuntimeCompaction",

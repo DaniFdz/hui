@@ -1190,6 +1190,20 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "CHAT-103",
+    title: "Queue a follow-up with attachments",
+    behaviour:
+      'A message queued while a run is busy keeps what the operator attached: its Follow up row draws them above the text as one "Attachments" group, a chip per file named by the file — the image as "shot.png" and the PDF under its own name — so the operator reads what the queued message will send before the run ends. Once the run settles the queued message is sent with its image and file, and its turn shows them like any other prompt: the image as a thumbnail and the file as its card with Open <name>. The session then returns to Idle and the queue is gone.',
+    spec: [
+      "SPEC.md#live-chat-projection",
+      "docs/api.md#post-__huisessionsidfollow-up",
+    ],
+    surfaces: ["route:POST /__hui/sessions/:id/follow-up"],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

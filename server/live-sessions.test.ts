@@ -60,6 +60,7 @@ class FakeSession implements RuntimeSession {
   switched: string[] = [];
   steered: string[] = [];
   followedUp: string[] = [];
+  followedUpAttachments: (readonly PromptAttachment[] | undefined)[] = [];
   thinking = "medium";
   questionResponses: Array<{ id: string; response?: RuntimeQuestionResponse; cancelled?: true }> = [];
   queue: RuntimeQueue = { steering: [], followUp: [] };
@@ -112,8 +113,9 @@ class FakeSession implements RuntimeSession {
     this.compactionCancels += 1;
   }
 
-  async followUp(text: string): Promise<void> {
+  async followUp(text: string, attachments?: readonly PromptAttachment[]): Promise<void> {
     this.followedUp.push(text);
+    this.followedUpAttachments.push(attachments);
   }
 
   currentModel(): RuntimeModel | undefined {
@@ -423,6 +425,52 @@ test("a follow-up reports its queue item, which leaves the queue when HUI sends 
   runtime.emit({ type: "settled" });
   assert.equal(await sent, "second", "HUI sends it once the run settles");
   assert.equal(manager.snapshot("queued-id").queue.items, undefined, "and it left the queue");
+  manager.disposeAll();
+});
+
+test("a queued follow-up tells the browser its attachments' names and kinds, never their bytes or paths", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const frames: SessionStreamMessage[] = [];
+  manager.ensure(recordFor("queued-attachments"));
+  await waitForBoot(manager, "queued-attachments");
+  await manager.prompt("queued-attachments", "first");
+  manager.subscribe("queued-attachments", (message) => frames.push(message));
+
+  await manager.followUp("queued-attachments", "look at these", [
+    { kind: "image", mimeType: "image/png", dataBase64: "iVBORw0KGgo=", name: "shot.png" },
+    { kind: "file", path: "/tmp/hui/notes.pdf", name: "notes.pdf" },
+  ]);
+
+  assert.deepEqual(manager.snapshot("queued-attachments").queue.items?.[0]?.attachments, [
+    { name: "shot.png", kind: "image", mimeType: "image/png" },
+    { name: "notes.pdf", kind: "file" },
+  ]);
+  // A queue_update goes out on every queue change, so whatever it carries reaches every open browser.
+  const updates = frames.filter((message) => message.kind === "event" && message.event.type === "queue_update");
+  assert.ok(updates.length > 0, "the queue change is announced");
+  assert.doesNotMatch(JSON.stringify(updates), /iVBORw0KGgo=|dataBase64|\/tmp\/hui/u, "no bytes and no path leave the gateway");
+  manager.disposeAll();
+});
+
+test("the drain hands a queued follow-up's image bytes and file path to the runtime", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  manager.ensure(recordFor("queued-drain"));
+  await waitForBoot(manager, "queued-drain");
+  await manager.prompt("queued-drain", "first");
+  const attachments: readonly PromptAttachment[] = [
+    { kind: "image", mimeType: "image/png", dataBase64: "iVBORw0KGgo=", name: "shot.png" },
+    { kind: "file", path: "/tmp/hui/notes.pdf", name: "notes.pdf" },
+  ];
+  await manager.followUp("queued-drain", "look at these", attachments);
+
+  started[0]!.emit({ type: "settled" });
+  await waitFor("the queued follow-up to reach the runtime", () => (started[0]?.prompts.length ?? 0) >= 2, {
+    state: () => ({ prompts: started[0]?.prompts, queue: manager.snapshot("queued-drain").queue }),
+  });
+  assert.equal(started[0]?.prompts.at(-1), "look at these");
+  assert.deepEqual(started[0]?.attachments.at(-1), attachments, "the image's bytes and the file's path arrive intact");
   manager.disposeAll();
 });
 

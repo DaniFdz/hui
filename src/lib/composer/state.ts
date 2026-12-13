@@ -14,11 +14,21 @@ import type {
 
 export const EMPTY_QUEUE: QueueSnapshot = { steering: [], followUp: [] };
 
+/** One attachment as a queued row draws it: its name and whether it is an image or a file, never an image's bytes or a
+ * file's path. */
+export interface QueueAttachmentFact {
+  name: string;
+  kind: "image" | "file";
+}
+
 export interface QueueRow {
   id: string;
   text: string;
   label: "Steer" | "Follow up";
   editable: boolean;
+  /** What the row shows: the attachments the queued message will send. A steer carries none, because only HUI's own
+   * editable queue keeps them. */
+  attachments: readonly QueueAttachmentFact[];
 }
 
 /** Steers first, then the runtime's follow-ups HUI can't edit, then HUI's editable ones in their order. */
@@ -26,9 +36,12 @@ export function queueRows(queue: QueueSnapshot): QueueRow[] {
   const editable = queue.items ?? [];
   const runtimeFollowUps = queue.followUp.slice(0, Math.max(0, queue.followUp.length - editable.length));
   return [
-    ...queue.steering.map((text) => ({ id: "", text, label: "Steer" as const, editable: false })),
-    ...runtimeFollowUps.map((text) => ({ id: "", text, label: "Follow up" as const, editable: false })),
-    ...editable.map(({ id, text }) => ({ id, text, label: "Follow up" as const, editable: true })),
+    ...queue.steering.map((text) => ({ id: "", text, label: "Steer" as const, editable: false, attachments: [] })),
+    ...runtimeFollowUps.map((text) => ({ id: "", text, label: "Follow up" as const, editable: false, attachments: [] })),
+    ...editable.map(({ id, text, attachments }) => ({
+      id, text, label: "Follow up" as const, editable: true,
+      attachments: (attachments ?? []).map(({ name, kind }) => ({ name, kind })),
+    })),
   ];
 }
 

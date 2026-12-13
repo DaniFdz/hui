@@ -2614,7 +2614,7 @@ function renderQueue(props: HomeProps) {
             <span class="chat-queue__grip-state chat-queue__grip-state--idle" aria-hidden="true">${queueIcon}</span>
             <span class="chat-queue__grip-state chat-queue__grip-state--active" aria-hidden="true">${gripIcon}</span>
           </button>` : html`<span class="chat-queue__leading chat-queue__icon" aria-hidden="true">${queueIcon}</span>`}
-          ${editing ? html`<textarea class="chat-queue__edit-input" rows="1"
+          <div class="chat-queue__copy">${row.attachments.length ? html`<div class="chat-queue__attachments" role="list" aria-label="Attachments">${row.attachments.map((attachment) => html`<span class="chat-queue__attachment" role="listitem" aria-label=${attachment.name} title=${attachment.name}><span class="chat-queue__attachment-icon" aria-hidden="true">${attachment.kind === "image" ? icons.image : icons.fileText}</span><span class="chat-queue__attachment-name">${attachment.name}</span></span>`)}</div>` : nothing}${editing ? html`<textarea class="chat-queue__edit-input" rows="1"
             ${ref((element) => mountEditorAtEnd(element, props.queueEditingText))}
             aria-label="Edit queued message"
             @input=${(event: Event) => props.onQueueEditChange((event.currentTarget as HTMLTextAreaElement).value)}
@@ -2627,7 +2627,7 @@ function renderQueue(props: HomeProps) {
                 event.preventDefault();
                 props.onQueueEditSubmit();
               }
-            }}></textarea>` : html`<div class="chat-queue__copy"><span class="chat-queue__text" title=${row.text}>${row.text}</span><span class="chat-queue__badge">${row.label}</span></div>`}
+            }}></textarea>` : html`<span class="chat-queue__text" title=${row.text}>${row.text}</span><span class="chat-queue__badge">${row.label}</span>`}</div>
           <span class="chat-queue__actions">
             ${row.editable && props.streaming && !compactionBlocks(props.compaction) && !editing ? html`<button class="chat-queue__action chat-queue__steer" type="button" aria-label="Steer queued message" @click=${() => props.onQueueSteer(row.id)}>${icons.arrowUp}<span>Steer</span></button>` : nothing}
             ${editing ? html`<button class="chat-queue__edit-submit" type="button" aria-label="Save queued message" @click=${props.onQueueEditSubmit}>${icons.check}</button><button class="chat-queue__edit-cancel" type="button" aria-label="Cancel edit" @click=${props.onQueueEditCancel}>${icons.close}</button>` : nothing}

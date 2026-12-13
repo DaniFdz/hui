@@ -24,6 +24,7 @@ import type { Watcher } from "../api/watchers.ts";
 import type { SecretQuestion } from "../agent-tools/secret-requests.ts";
 import type { QuestionnairePrompt } from "../agent-tools/questionnaires.ts";
 import type { AutonomousMode, ProgressCard, SessionStatus } from "../api/sessions.ts";
+import type { QueuedAttachment } from "../api/session-events.ts";
 import type { ModelMetric } from "../api/model-metrics.ts";
 
 /** A question HUI itself asks: a `secret_request` or an `ask_user_question` card. */
@@ -169,6 +170,10 @@ function failureDetail(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** HUI's own queued follow-up: what the browser is told about it (`id`, `text`, `mode`), plus the attachments it will
+ * send. Those stay whole here — image bytes and a file's path — and only their facts leave the gateway. */
+type QueuedFollowUp = Omit<QueuedMessage, "attachments"> & { attachments?: readonly PromptAttachment[] };
+
 type Live = {
   record: SessionRecord;
   /** Changes already made to `record` whose registry writes are still queued.
@@ -214,7 +219,7 @@ type Live = {
   queue: RuntimeQueue;
   /** Follow-ups not yet handed to the runtime. Keeping them here is what makes
    * OpenClaw-style edit, remove, and reorder operations truthful. */
-  followUps: Array<QueuedMessage & { attachments?: readonly PromptAttachment[] }>;
+  followUps: QueuedFollowUp[];
   questions: Map<string, RuntimeQuestion>;
   compaction?: RuntimeCompaction;
   lastPrompt?: { text: string; attachments?: readonly PromptAttachment[] };
@@ -256,8 +261,14 @@ type DeletionState = {
   pending: Set<DeleteToken>;
 };
 
-/** Returns entries consumed between two queue snapshots, preserving both
- * order and duplicate messages. Queue values are not globally unique. */
+/** What a browser needs to draw one queued attachment: its name and kind, plus an image's MIME type. An image's bytes
+ * and a file's path stay in the gateway, even though a `queue_update` goes out on every queue change. */
+function queuedAttachment(attachment: PromptAttachment): QueuedAttachment {
+  return attachment.kind === "image"
+    ? { name: attachment.name, kind: "image", mimeType: attachment.mimeType }
+    : { name: attachment.name, kind: "file" };
+}
+
 /** What a message makes redundant in the replay log: a later snapshot holds all of an earlier one, and a tool's
  * update or end carries its whole output and details so far. */
 function replacedBy(message: SessionStreamMessage): ((earlier: SessionStreamMessage) => boolean) | undefined {
@@ -268,6 +279,8 @@ function replacedBy(message: SessionStreamMessage): ((earlier: SessionStreamMess
     && (earlier.event.output === undefined || output !== undefined) && (earlier.event.details === undefined || details !== undefined);
 }
 
+/** Returns entries consumed between two queue snapshots, preserving both
+ * order and duplicate messages. Queue values are not globally unique. */
 function removedQueueEntries(previous: readonly string[], next: readonly string[]): string[] {
   const remaining = [...next];
   const removed: string[] = [];
@@ -2230,7 +2243,12 @@ export class LiveSessions {
       steering: [...live.queue.steering],
       followUp: [...live.queue.followUp, ...live.followUps.map((item) => item.text)],
       ...(live.followUps.length
-        ? { items: live.followUps.map(({ id, text, mode }) => ({ id, text, mode })) }
+        ? {
+          items: live.followUps.map(({ id, text, mode, attachments }) => ({
+            id, text, mode,
+            ...(attachments?.length ? { attachments: attachments.map(queuedAttachment) } : {}),
+          })),
+        }
         : {}),
     };
   }
