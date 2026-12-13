@@ -413,7 +413,6 @@ export class HuiBrowserSettings extends LitElement {
               control: renderSettingsSwitch({ label: "Run headless", checked: settings.headless, onChange: (checked) => void this.#save({ ...settings, headless: checked }) }),
             })}
             ${this.#renderOrigins()}
-            ${this.#renderSecrets()}
             ${renderSettingsRow({
               title: "Mirror browser state",
               description: "A session on a worker starts with the cookies, localStorage and IndexedDB this machine's browser holds, and the worker's own state comes back here. Log in once instead of twice; signing out on one machine does not sign out the other.",
@@ -428,6 +427,7 @@ export class HuiBrowserSettings extends LitElement {
               control: renderSettingsValue(status.profileDir, { mono: true, className: "browser-settings__path" }),
             }) : nothing}`,
         })}
+        ${this.#renderSecrets()}
         ${status && status.tabs.length > 0 ? html`
           <h3 class="browser-settings__subheading">Open tabs · ${status.tabs.length}</h3>
           ${renderSettingsGroup({ className: "browser-settings__tabs", body: status.tabs.map((tab) => this.#renderTab(tab)) })}` : nothing}`,

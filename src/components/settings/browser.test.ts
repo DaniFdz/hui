@@ -20,6 +20,14 @@ function method(start: string, end: string): string {
   return source.slice(from, to);
 }
 
+test("site secrets is its own card, not a card inside the browser card", () => {
+  // Inside the main card its heading sat on the card's border and its card doubled the surface. Every card in the
+  // Browser section is now a sibling of the others, drawn at the section's own indentation.
+  const render = method("override render() {", "if (typeof customElements");
+  assert.match(render, /\n        \$\{this\.#renderSecrets\(\)\}\n/u, "the site-secrets block sits at the section's level");
+  assert.doesNotMatch(render, /\n            \$\{this\.#renderSecrets\(\)\}/u, "and not inside the main card");
+});
+
 test("an empty cookie field is refused with the route's own sentence, and a typed path is trimmed", () => {
   assert.deepEqual(cookieImportPath(""), { error: "Give an absolute path to the cookie file." });
   assert.deepEqual(cookieImportPath("  \n\t "), { error: COOKIE_PATH_SENTENCE }, "whitespace is no path either");

@@ -114,7 +114,9 @@ hui-tools-settings .settings-section { margin: 0; }
 /* Settings → Tools → Browser */
 .browser-settings__path { font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
 .browser-settings__problem { color: var(--danger); }
-.browser-settings__subheading { margin: 20px 0 8px; font-size: var(--control-ui-text-xs); font-weight: 600; letter-spacing: 0.06em; color: var(--muted-strong); text-transform: uppercase; }
+/* A block heading inside the section: the body's own gap already separates it from its card, so it adds only the
+ * space that keeps it nearer its card than the block above it. Its card starts at the section's edge like any other. */
+.browser-settings__subheading { margin: var(--space-2) 0 0; font-size: var(--control-ui-text-xs); font-weight: 600; letter-spacing: 0.06em; color: var(--muted-strong); text-transform: uppercase; }
 .browser-tab { flex-wrap: wrap; }
 .browser-tab > .settings-row__text { flex: 1 1 16rem; min-width: 0; }
 .browser-tab__url { font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }

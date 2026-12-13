@@ -65,6 +65,13 @@ test("a prompt is spaced by the stack it sits in", () => {
   assert.doesNotMatch(declarations(tools, /\.tools-prompt/u), /margin/u, "a prompt adds no margin of its own");
 });
 
+test("a block heading inside a section takes the section's rhythm", () => {
+  // "Site secrets" and "Open tabs" head their own cards inside the Browser section. A 20px/8px margin of their own put
+  // 32px above them and 8 below; the body's gap is the separator, so the heading only nudges itself nearer its card.
+  const heading = declarations(tools, /\.browser-settings__subheading/u);
+  assert.match(heading, /margin:\s*var\(--space-2\) 0 0/u, "a block heading adds one step above and none below");
+});
+
 test("a section's status stays on its heading's line on a phone", () => {
   // The shell stacks a header's actions under its copy at 640px, which is right for a button and wrong for the status
   // the Browser and VS Code sections report: it left the status alone below the description, far from its heading.
