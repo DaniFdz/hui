@@ -30,6 +30,9 @@ const transcriptOf = async (hui: Hui, id: string) =>
 const asksOf = async (hui: Hui, id: string) =>
   (await hui.api<{ asks: { sessionId: string; state: string; answerAnswers?: unknown }[] }>("GET", "/__hui/asks")).asks.filter((ask) => ask.sessionId === id);
 
+/** One tool call the fixture provider makes in an answer, which the session's runtime then runs for real. */
+const call = (name: string, input: unknown) => `E2E_CALL:${Buffer.from(JSON.stringify({ name, input })).toString("base64url")}`;
+
 test("the Dashboard is in the sidebar with the other destinations, by click and by address", { tags: ["PAGE-044"], platforms: ["web"] }, async ({ screen, hui }) => {
   const navigation = screen.getByTestId("primary-navigation");
   const dashboard = screen.getByTestId("dashboard");
@@ -212,6 +215,47 @@ test("a decision is answered on the board, from the options its card draws", { t
   await expect.poll(async () => (await listed(hui, typed.id))?.status).toBe("idle");
   const typedTranscript = JSON.stringify(await transcriptOf(hui, typed.id));
   expect(typedTranscript).toContain("Every lane, and the parked ones too.");
+});
+
+test("a decision about a pull request links it, in the card's head and where the question names it", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const session = await hui.createSession({ title: "Ask about a pull request" });
+  // A session's own transcript is where HUI learns which pull requests it created: the create command it ran, and the URL
+  // that command printed. No GitHub login is configured here, so the gateway knows the reference and no state of it.
+  await hui.prompt(session, call("bash", { command: "echo gh pr create; echo https://github.com/acme/web/pull/7" }));
+  await writeFile(join(hui.workspace, "ask-pull-request.json"), JSON.stringify({ questions: [{
+    header: "Merge",
+    question: "PR #7 is open and mergeable, unlike #99. How should I proceed?",
+    options: [{ label: "Merge it now", description: "Land the pull request straight away." }, { label: "Leave it in draft", description: "Keep it open and unread for now." }],
+  }] }));
+  await hui.prompt(session, "E2E_ASK_USER:pull-request");
+
+  // The card links that pull request in two places: the chip it draws in its head beside the session's title and group,
+  // and the mention the question itself makes, so the operator reads what they decide on without leaving the page.
+  await hui.open("/dashboard");
+  const decision = card(screen, "How should I proceed?");
+  await expect(decision).toHaveCount(1);
+  await expect(decision).toContainText("Ask about a pull request");
+  // Two ways to that pull request and no more: the chip, named by the words it draws and then by the whole reference,
+  // and the question's own #7, named by the number the sentence says.
+  await expect(decision.getByRole("link", { name: /#7/u })).toHaveCount(2);
+  const headChip = decision.getByRole("link", { name: /^#7, Pull request acme\/web#7, status unavailable$/u });
+  const questionMention = decision.getByRole("link", { name: "#7" });
+  await expect(headChip).toHaveCount(1);
+  await expect(questionMention).toHaveCount(1);
+  for (const mention of [headChip, questionMention]) {
+    await expect(mention).toBeVisible();
+    await expect(mention).toHaveAttribute("href", "https://github.com/acme/web/pull/7");
+    // The link opens GitHub in a new tab and leaves the Dashboard where it was.
+    await expect(mention).toHaveAttribute("target", "_blank");
+    await expect(mention).toHaveAttribute("rel", "noreferrer noopener");
+  }
+  // One of them is the head's chip, above the question, and the other sits in the question itself, below it.
+  expect((await headChip.boundingBox())!.y).toBeLessThan((await questionMention.boundingBox())!.y);
+
+  // A number that session never opened stays the prose it was: the card invents no link from the words alone.
+  await expect(decision.getByRole("link", { name: /#99/u })).toHaveCount(0);
+  await expect(decision).toContainText("#99");
+  await expect(decision).toContainText("How should I proceed?");
 });
 
 test("a questionnaire card steps through its questions and answers them together, naming the blank one", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {

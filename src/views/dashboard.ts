@@ -4,7 +4,9 @@
  * beside it. Work owns the whole width while it shows, on a desktop and a phone alike.
  *
  * A *Needs you* card is a decision answered in place, never a link out to the chat that asked: the kind of decision, the
- * session it belongs to, its group, its pull request and how long it has waited lead it; the question follows; *Context*
+ * session it belongs to, its group, its pull request — the record the card carries, or one link per pull request the
+ * session that asked opened — and how long it has waited lead it; the question follows, and a `#<n>` it names that the
+ * session opened is its own link out to read it, so the operator can decide knowing what the pull request holds; *Context*
  * opens what the operator needs to decide (what it blocks, what they asked for, why it is asked, its evidence, and the
  * whole plan when there is one); and its options are radio cards with the recommended one marked, a box for the
  * operator's own words and one **Send Answer** that stays disabled until there is something to send. A live questionnaire
@@ -36,6 +38,7 @@
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import type { AskKind, CoordinationSessionRow, CoordinationSessionState, CoordinationSnapshot, DurableAsk } from "../api/schema/coordination.ts";
+import type { SessionPullRequest } from "../api/schema/github.ts";
 import type { HostMetrics } from "../api/schema/host.ts";
 import type { ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionStatus, SessionView } from "../api/schema/sessions.ts";
 import type { WorkerMetrics } from "../api/workers.ts";
@@ -53,7 +56,7 @@ import { icons } from "../lib/icons.ts";
 import { relativeTime } from "../lib/message-metadata.ts";
 import { CHART_METRICS, CHART_METRIC_KEYS, CHART_WINDOWS, chartSeries, snapTime, valueAt, type ChartMetric, type ChartWindow } from "../lib/metric-chart.ts";
 import { navigationPath } from "../lib/navigation.ts";
-import { pullRequestAccessibleLabel, pullRequestStateLabel } from "../lib/pull-requests.ts";
+import { pullRequestAccessibleLabel, pullRequestMentions, pullRequestStateLabel } from "../lib/pull-requests.ts";
 import { sessionStatusLabel } from "../lib/session/labels.ts";
 import { sessionGroupLabel } from "../lib/session/sessions.ts";
 import { childStatusRank } from "../lib/session/sidebar-sessions.ts";
@@ -421,6 +424,16 @@ function sessionChips(lane: SessionLaneKey, session: SessionView, summary: Sessi
   ].filter((entry) => entry !== nothing);
 }
 
+/** A link to one pull request a session opened: its number, the state when the gateway read one, and the whole
+ * reference in HUI's tooltip. Its name starts with the words it draws and only then says which pull request that is, so
+ * voice control and a label-in-name check find the chip's own text at the start of the name it announces. */
+function pullRequestChip(pullRequest: SessionPullRequest) {
+  const label = pullRequestAccessibleLabel(pullRequest);
+  const visible = `#${pullRequest.number}${pullRequest.state ? ` ${pullRequestStateLabel(pullRequest.state)}` : ""}`;
+  return html`<a class="dashboard-chip dashboard-chip--pr" href=${pullRequest.url} target="_blank" rel="noreferrer noopener"
+    data-tone=${pullRequest.state ?? "unknown"} aria-label=${`${visible}, ${label}`} data-hui-tooltip=${label}>${visible}</a>`;
+}
+
 /** What the status board adds to a row at work: the state it is in, the contract revisions it still owes, the
  * supervisor's budget and what it depends on. A row the board does not hold adds nothing. */
 function coordinationChips(row: CoordinationSessionRow | undefined, rows: ReadonlyMap<string, CoordinationSessionRow>): unknown[] {
@@ -510,6 +523,17 @@ function childIndex(groups: readonly SessionGroup[]): ReadonlyMap<string, readon
 
 /** The index a render with every row folded shares: nothing to look up, so nothing is walked. */
 const NO_CHILDREN: ReadonlyMap<string, readonly SessionView[]> = new Map();
+
+/** Every session by its id, built once per render and only when a lane holds a card: a card names the session that asked
+ * it, and that session's own pull requests are the ones the card may link. */
+function sessionIndex(groups: readonly SessionGroup[]): ReadonlyMap<string, SessionView> {
+  const index = new Map<string, SessionView>();
+  for (const group of groups) for (const session of group.sessions) index.set(session.id, session);
+  return index;
+}
+
+/** The index a render with no card shares, which is every render whose lanes hold no decision. */
+const NO_SESSIONS: ReadonlyMap<string, SessionView> = new Map();
 
 /** The pill's own word, with the failed turn that left the session idle beside it: the panel's first line. */
 function statusWord(session: SessionView) {
@@ -714,18 +738,24 @@ function askTextInput(ask: DurableAsk, question: AskCardQuestion, draft: AskDraf
 }
 
 /** One question's own words on a card: its header when it has one, and the question it asks, under one id that its own
- * fieldset and its own words box name themselves by, so a reader is told which question a control answers. */
-function askQuestionHead(ask: DurableAsk, question: AskCardQuestion, index: number) {
+ * fieldset and its own words box name themselves by, so a reader is told which question a control answers. A number the
+ * question names that the session opened is a link to that pull request, named by the number the sentence says — the
+ * whole reference rides its tooltip, so the question still reads as the words it was asked with — and the words around
+ * it are drawn as they were. */
+function askQuestionHead(ask: DurableAsk, question: AskCardQuestion, index: number, pullRequests: readonly SessionPullRequest[]) {
   const header = question.header.trim();
   return html`<div class="dashboard-ask__question-head" id=${questionHeadId(ask, index)}>${header ? html`<p class="dashboard-ask__question-header">${header}</p>` : nothing}
-    <p class="dashboard-ask__question">${question.question}</p></div>`;
+    <p class="dashboard-ask__question">${pullRequestMentions(question.question, pullRequests).map((mention) => "text" in mention
+      ? mention.text
+      : html`<a class="dashboard-ask__link" href=${mention.pullRequest.url} target="_blank" rel="noreferrer noopener"
+        data-hui-tooltip=${pullRequestAccessibleLabel(mention.pullRequest)}>#${mention.pullRequest.number}</a>`)}</p></div>`;
 }
 
 /** One question of a card that draws several: its header, its question, its own options and its own words box, kept
  * together so the answer to one question never reads as the answer to the next. */
-function askQuestionBlock(ask: DurableAsk, question: AskCardQuestion, draft: AskDraft, index: number, count: number, props: DashboardProps) {
+function askQuestionBlock(ask: DurableAsk, question: AskCardQuestion, draft: AskDraft, index: number, count: number, props: DashboardProps, pullRequests: readonly SessionPullRequest[]) {
   return html`<div class="dashboard-ask__question-block">
-    ${askQuestionHead(ask, question, index)}
+    ${askQuestionHead(ask, question, index, pullRequests)}
     ${askOptions(ask, question, draft, index, count, props)}
     ${askTextInput(ask, question, draft, index, props)}
   </div>`;
@@ -759,8 +789,9 @@ function askConfirm(ask: DurableAsk, props: DashboardProps) {
   </fieldset>`;
 }
 
-/** One decision waiting on the operator, answered where it is written. */
-function askCard(ask: DurableAsk, props: DashboardProps) {
+/** One decision waiting on the operator, answered where it is written. The session that asked it is looked up once, so
+ * the card can link what that session opened: a chip per pull request in its head, and every `#<n>` of its question. */
+function askCard(ask: DurableAsk, props: DashboardProps, sessions: ReadonlyMap<string, SessionView>) {
   const busy = props.busyAskIds.has(ask.id);
   const expanded = props.expandedAskIds.has(ask.id);
   const focused = props.focusedAskId === ask.id;
@@ -782,11 +813,13 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
   // drawing an empty box, and the toggle still opens it.
   const hasContext = Boolean(ask.blocks || ask.originRequest || ask.why || ask.evidence.length || ask.planMarkdown);
   const group = ask.group ? sessionGroupLabel(ask.group) : nothing;
+  // The record a card carries leads, as it always has; a card carrying none links what the session that asked opened.
+  const pullRequests = sessions.get(ask.sessionId)?.pullRequests ?? [];
   const pr = ask.prLabel
     ? ask.prUrl
       ? html`<a class="dashboard-chip dashboard-chip--pr" href=${ask.prUrl} target="_blank" rel="noreferrer noopener">${ask.prLabel}</a>`
       : chip("pr", ask.prLabel)
-    : nothing;
+    : pullRequests.map((pullRequest) => pullRequestChip(pullRequest));
   return html`<li class="dashboard-ask dashboard-ask--${ask.kind} ${focused ? "dashboard-ask--focused" : ""}" data-testid="dashboard-ask"
     data-ask-id=${ask.id} data-kind=${ask.kind} data-focused=${String(focused)}>
     <div class="dashboard-ask__head">
@@ -799,7 +832,7 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
         @click=${() => props.onToggleAskContext(ask.id)}>${expanded ? "Hide context" : "Context"}</button>
     </div>
     ${ask.title.trim() && ask.title.trim() !== ask.question.trim() ? html`<p class="dashboard-ask__title">${ask.title}</p>` : nothing}
-    ${several ? nothing : askQuestionHead(ask, questions[0]!, 0)}
+    ${several ? nothing : askQuestionHead(ask, questions[0]!, 0, pullRequests)}
     ${ask.answerText && !expanded ? html`<p class="dashboard-ask__answered">Answered “${ask.answerText}” and not delivered yet.</p>` : nothing}
     ${expanded ? html`<div class="dashboard-ask__context" id=${contextId}>
       ${hasContext ? nothing : html`<p class="dashboard-ask__context-value">Nothing else is recorded on this card yet.</p>`}
@@ -812,7 +845,7 @@ function askCard(ask: DurableAsk, props: DashboardProps) {
       ${ask.planMarkdown ? html`<div class="dashboard-ask__context-line"><span class="dashboard-ask__context-label">Plan</span><pre class="dashboard-ask__plan" data-testid="dashboard-ask-plan" tabindex="0">${ask.planMarkdown}</pre></div>` : nothing}
     </div>` : nothing}
     ${confirm ? askConfirm(ask, props) : several
-      ? html`${askStepper(step, questions.length)}${askQuestionBlock(ask, questions[step]!, drafts[step]!, step, questions.length, props)}`
+      ? html`${askStepper(step, questions.length)}${askQuestionBlock(ask, questions[step]!, drafts[step]!, step, questions.length, props, pullRequests)}`
       : html`${askOptions(ask, questions[0]!, drafts[0]!, 0, questions.length, props)}${askTextInput(ask, questions[0]!, drafts[0]!, 0, props)}`}
     <div class="dashboard-ask__actions">
       ${confirm ? nothing : html`
@@ -887,12 +920,12 @@ function emptyState(props: DashboardProps, summary: SessionSummary) {
   </div>`;
 }
 
-function laneSection(lane: SessionLane, props: DashboardProps, summary: SessionSummary, rows: ReadonlyMap<string, CoordinationSessionRow>, children: ReadonlyMap<string, readonly SessionView[]>) {
+function laneSection(lane: SessionLane, props: DashboardProps, summary: SessionSummary, rows: ReadonlyMap<string, CoordinationSessionRow>, children: ReadonlyMap<string, readonly SessionView[]>, sessions: ReadonlyMap<string, SessionView>) {
   const id = `dashboard-list-${lane.key}`;
   const focusedBeyond = props.focusedAskId !== null && lane.rows.slice(DASHBOARD_ROWS).some((row) => row.kind === "ask" && row.ask.id === props.focusedAskId);
   const expanded = props.expandedLists.has(lane.key) || focusedBeyond;
   const shown = expanded ? lane.rows : lane.rows.slice(0, DASHBOARD_ROWS);
-  const draw = (row: DashboardRow) => row.kind === "ask" ? askCard(row.ask, props) : sessionRow(lane, row.session, props, summary, rows, children);
+  const draw = (row: DashboardRow) => row.kind === "ask" ? askCard(row.ask, props, sessions) : sessionRow(lane, row.session, props, summary, rows, children);
   return html`<section class="dashboard-lane" data-testid=${`dashboard-lane-${lane.key}`} data-lane=${lane.key}>
     <header class="dashboard-lane__head">
       <h3 class="dashboard-lane__title"><span class="dashboard-lane__dot" aria-hidden="true"></span>${lane.label}</h3>
@@ -912,6 +945,9 @@ function workSection(props: DashboardProps) {
   // The open rows' helpers come from one index, built only while a row is marked open: a folded page walks no session
   // twice, and never once per row.
   const children = props.expandedRows.size ? childIndex(props.groups) : NO_CHILDREN;
+  // A card links the pull requests its own session opened, from one index built only while a lane holds a card: a page
+  // with none walks no session at all.
+  const sessions = summary.lanes.some((lane) => lane.rows.some((row) => row.kind === "ask")) ? sessionIndex(props.groups) : NO_SESSIONS;
   const lanes = summary.lanes.filter((lane) => lane.rows.length);
   const empty = summary.lanes.every((lane) => lane.rows.length === 0)
     ? props.sessionsLoading && summary.total === 0
@@ -934,7 +970,7 @@ function workSection(props: DashboardProps) {
     ${statStrip(summary)}
     ${actionError}
     ${empty}
-    ${lanes.map((lane) => laneSection(lane, props, summary, rows, children))}
+    ${lanes.map((lane) => laneSection(lane, props, summary, rows, children, sessions))}
     ${archivedFooter}
   </section>`;
 }
