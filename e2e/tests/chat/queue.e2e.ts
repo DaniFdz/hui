@@ -1,4 +1,4 @@
-/** While a run is busy, Send steers it and holding Send enqueues follow-ups, which can be edited, removed, reordered and sent now (CHAT-005 to CHAT-008, CHAT-010); Send now sends the steers on at once, ahead of the tool call they wait behind (CHAT-085). */
+/** While a run is busy, Send steers it and holding Send enqueues follow-ups, which can be edited, removed, reordered and sent now (CHAT-005 to CHAT-008, CHAT-010); Send now sends the steers on at once, ahead of the tool call they wait behind (CHAT-085); a queued follow-up carries its attachments on its row and sends them once the run settles (CHAT-104). */
 import { expect, type Screen } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -20,7 +20,10 @@ async function startHeldRun(screen: Screen, hui: Hui, title: string) {
   await chat(screen).message.fill("E2E_REPLAY");
   await screen.getByRole("button", "Send message").tap();
   await hui.provider.held();
+  return session;
 }
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
 async function enqueue(screen: Screen, hui: Hui, text: string) {
   const { message, steer, enqueue: menu, queue } = chat(screen);
@@ -71,6 +74,44 @@ test("Holding Send enqueues follow-ups, which PI takes in order once the run set
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
   await expect.poll(() => hui.textOf(transcript)).toMatch(/E2E_REPLAY first follow-up.*Replay prefix — replay suffix.*Second follow-up.*Fixture response\./su);
   await expect(transcript.getByText("Replay prefix — replay suffix")).toHaveCount(2);
+  await expect(idle).toBeVisible();
+  await expect(queue).toBeHidden();
+});
+
+test("A follow-up queued while a run is busy draws its attachments on its row and sends them once the run settles", { tags: ["CHAT-104"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const { message, steer, queue, transcript, idle } = chat(screen);
+  const rail = screen.getByLabel("Attached files");
+
+  const session = await startHeldRun(screen, hui, "Queue attachments");
+  // The provider fixture answers a `file-only-…` file with its path instead of the reply below, so this name stays plain.
+  const pdf = { name: `queued-${session.id}.pdf`, bytes: 2_048 };
+  await screen.getByLabel("Add attachment").first().tap();
+  await hui.attach(screen.getByLabel("Choose photos"), ["shot.png"]);
+  await hui.attach(screen.getByLabel("Choose files"), [pdf]);
+  await expect(rail.getByRole("button", "Remove shot.png")).toBeVisible();
+  await expect(rail.getByRole("button", `Remove ${pdf.name}`)).toBeVisible();
+
+  await message.fill("Ship the queued files");
+  await hui.hold(steer, screen.getByText("Enqueue"));
+  await screen.getByText("Enqueue").tap();
+
+  // The row the operator reads before the run ends: one Attachments group, a chip per file, then the text and its badge.
+  // Each chip is named by its file and its kind, so `getByLabel` needs the whole name.
+  const chips = queue.getByLabel("Attachments");
+  await expect(chips).toBeVisible();
+  await expect(chips.getByRole("listitem")).toHaveCount(2);
+  await expect(queue.getByLabel("shot.png, image")).toBeVisible();
+  await expect(queue.getByLabel(`${pdf.name}, file`)).toBeVisible();
+  await expect.poll(() => hui.textOf(queue)).toMatch(new RegExp(`^\\s*shot\\.png\\s*${escapeRegExp(pdf.name)}\\s*Ship the queued files\\s*Follow up`, "u"));
+  await expect(rail.getByRole("button", "Remove shot.png")).toBeHidden();
+  await expect(transcript.getByText("Ship the queued files")).toBeHidden();
+
+  // The fixture answers "Attachment received by PI." only when the request body it received holds an image.
+  await hui.provider.release();
+  await expect(transcript.getByText("Attachment received by PI.")).toBeVisible();
+  await expect(transcript.getByLabel("Open shot.png")).toBeVisible();
+  await expect(transcript.getByLabel(`Open ${pdf.name}`)).toBeVisible();
+  await expect(transcript.getByText("Ship the queued files")).toBeVisible();
   await expect(idle).toBeVisible();
   await expect(queue).toBeHidden();
 });

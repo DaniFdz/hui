@@ -72,7 +72,17 @@ export const RuntimeUsage = Type.Object({
 }, { $id: "RuntimeUsage" });
 export type RuntimeUsage = Static<typeof RuntimeUsage>;
 
-export const QueuedMessage = Type.Object({ id: Type.String(), text: Type.String(), mode: Type.Literal("followUp") }, { $id: "QueuedMessage" });
+/** What a queued message carries besides its text: the name and kind of each attachment, so a row can draw it. The
+ * bytes and a file's path stay in the gateway. */
+export const QueuedAttachment = Type.Object({
+  name: Type.String(), kind: Type.Union([Type.Literal("image"), Type.Literal("file")]), mimeType: Type.Optional(Type.String()),
+}, { $id: "QueuedAttachment" });
+export type QueuedAttachment = Static<typeof QueuedAttachment>;
+
+export const QueuedMessage = Type.Object({
+  id: Type.String(), text: Type.String(), mode: Type.Literal("followUp"),
+  attachments: Type.Optional(Type.Immutable(Type.Array(QueuedAttachment))),
+}, { $id: "QueuedMessage" });
 export type QueuedMessage = Static<typeof QueuedMessage>;
 
 export const RuntimeQueue = Type.Object({
