@@ -1769,7 +1769,9 @@ pass per stopped session, in three tiers:
    progress card's steps, the group's other rows, the newest assistant reply (at most 1 200 characters) and the git and
    pull-request facts. It is not a transcript and keeps no memory, so the call's cost does not grow with the
    conversation. `continue` sends one step, `wait_external` records a note, `done` records the report and stops
-   driving the session, and `ask_operator` raises a card and stops too.
+   driving the session, and `ask_operator` raises a card and stops too. A call that came back with nothing — HUI's own
+   25 s timeout, an empty answer or a reasoning-only one — is asked once more with the same digest, because a stalled
+   provider has decided nothing; any other failure, a refusal or a rejected key among them, fails closed at once.
 3. **The work.** A continuation is one prompt prefixed `[Supervisor] `, whose turn is nobody's voice but HUI's: it is
    not the operator's, and a bot's `write_soul`, `update_user`, `update_memory` and `set_profile` refuse it. A
    technical question the session stopped on is answered by HUI itself, through the session's own question route, and

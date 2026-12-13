@@ -161,3 +161,64 @@ test("both prompts state the operator-only actions from the one list, and a ques
   assert.match(prompts[1]!, /demonstrably local and recoverable/u);
   assert.doesNotMatch(prompts[0]!, /hint at:/u, "a stop has no question to hint at");
 });
+
+/** The shape `runPiUtilityPrompt` rejects with when nothing came back and the same request could succeed. */
+const gaveNothing = (message = "The utility model timed out.") => Object.assign(new Error(message), { retryable: true });
+
+test("a judgement that came back with nothing is asked once more before the operator is asked", async () => {
+  const prompts: string[] = [];
+  const judge = createSupervisorJudge({
+    run: async (options) => {
+      prompts.push(options.prompt);
+      if (prompts.length === 1) throw gaveNothing();
+      return '{"verdict":"continue","reason":"one test fails","nextStep":"fix the failing test"}';
+    },
+  });
+  assert.deepEqual(await judge.stop({ model: "fixture/mini", cwd: "/tmp", digest: "Session: Fix the login bug" }), {
+    verdict: "continue", reason: "one test fails", nextStep: "fix the failing test",
+  });
+  assert.equal(prompts.length, 2, "a timed-out judgement gets a second attempt");
+  assert.equal(prompts[0], prompts[1], "the retry sends the same digest");
+
+  const questionPrompts: string[] = [];
+  const questioning = createSupervisorJudge({
+    run: async (options) => {
+      questionPrompts.push(options.prompt);
+      if (questionPrompts.length === 1) throw gaveNothing("The utility model returned no answer after 25s.");
+      return '{"verdict":"answer_technical","rationale":"sqlite is enough","optionId":"1"}';
+    },
+  });
+  const answered = await questioning.question({
+    model: "fixture/mini", cwd: "/tmp", digest: "Session: Add a cache", hints: [],
+    question: { title: "Which database?", detail: "The tests use one file.", options: [{ id: "0", label: "Postgres" }, { id: "1", label: "SQLite" }] },
+  });
+  assert.deepEqual(answered, { verdict: "answer_technical", rationale: "sqlite is enough", optionId: "1" });
+  assert.equal(questionPrompts.length, 2, "the question a session stopped on is retried the same way");
+});
+
+test("a judgement that came back with nothing twice asks the operator, and another failure asks at once", async () => {
+  let attempts = 0;
+  const stalled = createSupervisorJudge({
+    run: async () => {
+      attempts += 1;
+      throw gaveNothing();
+    },
+  });
+  const stop = await stalled.stop({ model: "fixture/mini", cwd: "/tmp", digest: "x" });
+  assert.equal(stop.verdict, "ask_operator", "a provider that stalls twice still keeps the operator in charge");
+  assert.match((stop as { reason: string }).reason, /did not answer \(The utility model timed out\.\)/u);
+  assert.equal(attempts, 2, "two attempts, then the card");
+
+  // A refusal or a rejected key fails the same way however often it is asked, so it is asked once.
+  const refused: string[] = [];
+  const judge = createSupervisorJudge({
+    run: async (options) => {
+      refused.push(options.prompt);
+      throw new Error("401 unauthorized");
+    },
+  });
+  const once = await judge.stop({ model: "fixture/mini", cwd: "/tmp", digest: "x" });
+  assert.equal(once.verdict, "ask_operator");
+  assert.match((once as { reason: string }).reason, /401 unauthorized/u);
+  assert.equal(refused.length, 1, "a failure nothing marks retryable is not asked again");
+});
