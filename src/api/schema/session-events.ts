@@ -9,7 +9,9 @@ export type CompactionReason = ("manual") | ("threshold") | ("overflow");
 
 export type ContextUsagePart = { "id": ("system") | ("tools") | ("conversation") | ("summary") | ("memory"); "tokens": number; "count"?: number; };
 
-export type QueuedMessage = { "id": string; "text": string; "mode": "followUp"; };
+export type QueuedAttachment = { "name": string; "kind": ("image") | ("file"); "mimeType"?: string; };
+
+export type QueuedMessage = { "id": string; "text": string; "mode": "followUp"; "attachments"?: Array<QueuedAttachment>; };
 
 export type RuntimeCommand = { "name": string; "description": string; "source": ("extension") | ("skill") | ("prompt"); };
 

@@ -157,6 +157,119 @@ test("the queue offers sending its steers now, only while one is queued", async 
   assert.doesNotMatch(pi, /chat-queue__send-now/u);
 });
 
+test("a queued row draws one chip per attachment, and none when its message carries no file", async () => {
+  const withFiles = await renderWorkerSession("running", {
+    streaming: true,
+    queue: {
+      steering: [], followUp: ["look at these"],
+      items: [{
+        id: "q1", text: "look at these", mode: "followUp",
+        attachments: [{ name: "shot.png", kind: "image", mimeType: "image/png" }, { name: "notes.pdf", kind: "file" }],
+      }],
+    },
+  });
+  assert.match(withFiles, /class="chat-queue__attachments" role="list" aria-label="Attachments"/u);
+  // Each chip is one listitem named by its file and whether it is an image or a file, so a screen reader hears the kind
+  // the row's icon only shows; `title` stays the bare name. An image and a file draw different icons.
+  const chips = [...withFiles.matchAll(/class="chat-queue__attachment" role="listitem" aria-label=(.+?) title=(\S+)>(.*?)<span class="chat-queue__attachment-name">([^<]+)<\/span>/gu)]
+    .map(([, label, title, icon, name]) => ({ label, title, icon, name }));
+  assert.deepEqual(chips.map(({ label, title, name }) => ({ label, title, name })), [
+    { label: "shot.png, image", title: "shot.png", name: "shot.png" },
+    { label: "notes.pdf, file", title: "notes.pdf", name: "notes.pdf" },
+  ]);
+  assert.notEqual(chips[0]?.icon, chips[1]?.icon, "an image and a file draw their own icon");
+  // The chips' group precedes the message's own text in the copy, so the row reads as the files, then what it says.
+  const chipsAt = withFiles.indexOf('class="chat-queue__attachments"');
+  const textAt = withFiles.indexOf('class="chat-queue__text"');
+  assert.ok(chipsAt >= 0 && textAt > chipsAt, `the text is drawn after the chips: chips ${chipsAt}, text ${textAt}`);
+  assert.ok(withFiles.slice(textAt).startsWith('class="chat-queue__text" title=look at these>look at these</span>'),
+    "and it is the message's own text that follows them");
+
+  // Editing the text still shows what the row will send: the chips stay above the row's own editor.
+  const editing = await renderWorkerSession("running", {
+    streaming: true,
+    queueEditingId: "q1",
+    queueEditingText: "look at these",
+    queue: {
+      steering: [], followUp: ["look at these"],
+      items: [{
+        id: "q1", text: "look at these", mode: "followUp",
+        attachments: [{ name: "shot.png", kind: "image" }],
+      }],
+    },
+  });
+  assert.match(editing, /class="chat-queue__attachments" role="list" aria-label="Attachments"/u, "the editor still shows the attachments");
+  const editorAt = editing.indexOf('<textarea class="chat-queue__edit-input"');
+  assert.ok(editorAt >= 0 && editorAt > editing.indexOf('class="chat-queue__attachments"'),
+    `the row is edited in its own textarea, drawn under the chips: chips ${editing.indexOf('class="chat-queue__attachments"')}, editor ${editorAt}`);
+
+  // A follow-up the runtime holds is reported as text alone, so its row has no chip to draw.
+  const without = await renderWorkerSession("running", { streaming: true, queue: { steering: [], followUp: ["later"] } });
+  assert.match(without, /class="chat-queue__item/u, "the row itself is drawn");
+  assert.doesNotMatch(without, /chat-queue__attachment/u, "a message with no attachment draws no chip");
+  // HUI's own editable queue carries attachments, so its row with none draws no chip either.
+  const editableWithout = await renderWorkerSession("running", {
+    streaming: true,
+    queue: { steering: [], followUp: [], items: [{ id: "q1", text: "no files", mode: "followUp" }] },
+  });
+  assert.ok(editableWithout.includes('<div class="chat-queue__copy"><span class="chat-queue__text" title=no files>no files</span>'),
+    "an editable row with no attachment draws its text and nothing above it");
+  assert.doesNotMatch(editableWithout, /chat-queue__attachment/u, "and no chip");
+});
+
+test("the queued row's chips are one scrollable rail, so every name stays readable and the edge that hides chips fades", async () => {
+  const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
+  const styles = readStyles("../styles/openclaw-chat.css").replace(/\/\*[\s\S]*?\*\//gu, "");
+  /** The declarations of the one rule whose selector is exactly this. */
+  const body = (selector: string) => {
+    const rules = styles.match(new RegExp(`(?<=^|[{}])[^{}]*${selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}[^{}]*\\{[^}]*\\}`, "gu")) ?? [];
+    const rule = rules.find((entry) => entry.slice(0, entry.indexOf("{")).trim() === selector);
+    assert.ok(rule, `the stylesheet declares ${selector}`);
+    return rule.slice(rule.indexOf("{") + 1, rule.lastIndexOf("}"));
+  };
+  // The directive writes these attributes at runtime, so no string test can see them: what is proven here is that the
+  // group is drawn with the one rail observer HUI has, and that the stylesheet answers every state it writes.
+  assert.match(source, /import \{ observeAttachmentRail \} from "\.\.\/lib\/composer\/attachment-rail\.ts"/u);
+  assert.match(source, /class="chat-queue__attachments" role="list" aria-label="Attachments" \$\{observeAttachmentRail\(\)\}/u,
+    "the chip group is the rail the composer's chips are measured by, not a second mechanism");
+
+  const group = body(".chat-queue__attachments");
+  assert.match(group, /flex-wrap:\s*nowrap;/u, "the chips stay on one line, so the row never grows a second");
+  assert.match(group, /overflow-x:\s*auto;/u, "and the chips past the edge are reachable by scrolling");
+  assert.match(group, /overflow-y:\s*hidden;/u, "one chip line, never a taller box");
+  assert.match(group, /overscroll-behavior-inline:\s*contain;/u, "a sideways flick stops at the rail instead of the page");
+  assert.match(group, /scrollbar-width:\s*none;/u, "a 10px chip line draws no scrollbar");
+  assert.match(styles, /\.chat-queue__attachments::-webkit-scrollbar\s*\{\s*display:\s*none;\s*\}/u, "nor in an engine that ignores the above");
+
+  const chip = body(".chat-queue__attachment");
+  assert.match(chip, /flex:\s*0 0 auto;/u, "a chip keeps its width, so its name never shrinks to zero and stays readable");
+  assert.doesNotMatch(chip, /flex:\s*0 1|flex-shrink:\s*[1-9]/u, "nothing lets a chip shrink its name away again");
+  const bound = /max-width:\s*(\d+(?:\.\d+)?)ch;/u.exec(chip)?.[1];
+  assert.ok(bound !== undefined, `one long name is bounded so it cannot fill the line: ${chip}`);
+  assert.ok(Number(bound) >= 8 && Number(bound) <= 20, `a bound that still names a file: ${bound}ch`);
+  const name = body(".chat-queue__attachment-name");
+  assert.match(name, /min-width:\s*0;/u, "a name inside that bound may shrink");
+  assert.match(name, /text-overflow:\s*ellipsis;/u, "and says it was cut instead of hiding its tail");
+
+  const fade = Number(/--chat-queue-attachment-fade:\s*(\d+)px;/u.exec(group)?.[1]);
+  assert.ok(Number.isFinite(fade) && fade > 0 && fade <= 16, `the fade band suits this 10px chip line: ${fade}px`);
+  const mask = (atStart: string, atEnd: string) => {
+    const selector = `.chat-queue__attachments[data-scrollable="true"][data-at-start="${atStart}"][data-at-end="${atEnd}"]`;
+    const value = /mask-image:\s*([^;]+);/u.exec(body(selector))?.[1]?.replace(/\s+/gu, " ").trim();
+    assert.ok(value !== undefined, `${selector} declares a mask`);
+    return value;
+  };
+  assert.equal(mask("true", "false"),
+    "linear-gradient(to right, black 0, black calc(100% - var(--chat-queue-attachment-fade)), transparent 100%)",
+    "at the start with chips past the trailing edge, only that edge fades");
+  assert.equal(mask("false", "false"),
+    "linear-gradient(to right, transparent 0, black var(--chat-queue-attachment-fade), black calc(100% - var(--chat-queue-attachment-fade)), transparent 100%)",
+    "and once the operator has scrolled past the first chips, both edges do");
+  assert.equal(mask("false", "true"),
+    "linear-gradient(to right, transparent 0, black var(--chat-queue-attachment-fade), black 100%)",
+    "scrolled to the end, the leading edge fades the chips it scrolled past");
+});
+
 test("the composer routes Enter shortcuts through explicit steer and queue modes", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
   const editor = readFileSync(new URL("../lib/composer/editor.ts", import.meta.url), "utf8");
