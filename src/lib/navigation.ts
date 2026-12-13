@@ -13,6 +13,7 @@ export const ROUTABLE_SETTINGS_PAGES = [
   "worktrees",
   "models",
   "tools",
+  "tool-catalog",
   "skills",
   "automation",
   "plugins",

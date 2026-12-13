@@ -284,7 +284,7 @@ test("a gateway that stopped answering says so in the footer and keeps Retry con
   vi.unstubAllGlobals();
 });
 
-test("settings navigation contains only the fifteen accepted regions", () => {
+test("settings navigation contains only the sixteen accepted regions", () => {
   assert.deepEqual(
     SETTINGS_PAGES.map((page) => page.id),
     [
@@ -298,6 +298,7 @@ test("settings navigation contains only the fifteen accepted regions", () => {
       "extensions",
       "skills",
       "tools",
+      "tool-catalog",
       "memory",
       "automation",
       "security",
@@ -318,7 +319,7 @@ test("settings search is case-insensitive and also matches group names", () => {
   assert.deepEqual(filterSettingsPages("  MODEL  ").map((page) => page.id), ["models"]);
   assert.deepEqual(
     filterSettingsPages("agents & tools").map((page) => page.id),
-    ["models", "plugins", "extensions", "skills", "tools", "memory", "automation"],
+    ["models", "plugins", "extensions", "skills", "tools", "tool-catalog", "memory", "automation"],
   );
   assert.deepEqual(filterSettingsPages("does not exist"), []);
   assert.equal(filterSettingsPages("").length, SETTINGS_PAGES.length);
@@ -742,7 +743,7 @@ test("accepted settings describe implementation status without reopening product
 test("security renders implemented settings instead of placeholders", () => {
   const source = readFileSync(new URL("./settings.ts", import.meta.url), "utf8");
 
-  assert.match(source, /props\.page === "security"\s*\? renderSecurityPage\(props\)/);
+  assert.match(source, /case "security": return renderSecurityPage\(props\);/);
   assert.doesNotMatch(source, /sessions: "Session defaults/);
   assert.doesNotMatch(source, /security: "Secrets, audit history/);
 });

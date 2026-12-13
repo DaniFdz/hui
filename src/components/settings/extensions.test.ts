@@ -17,7 +17,7 @@ test("Settings lists Extensions under Agents & Tools and routes it", () => {
 test("the page renders the extensions element and the element uses the gateway surface", () => {
   const settings = read("../../views/settings.ts");
   assert.match(settings, /import "\.\.\/components\/settings\/extensions\.ts";/u);
-  assert.match(settings, /props\.page === "extensions"[\s\S]*hui-extensions-settings/u);
+  assert.match(settings, /case "extensions": return html`[\s\S]*hui-extensions-settings/u);
   const element = read("./extensions.ts");
   assert.match(element, /loadExtensions/u);
   assert.match(element, /setExtensionEnabled/u);
