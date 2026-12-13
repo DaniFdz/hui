@@ -5980,6 +5980,38 @@ model-facing text, a PNG image for `screenshot`, and small `details` (`action`,
 tab id/title/URL and outcome flags) in PI's transcript; no route or registry
 format changes.
 
+An antibot challenge is reported, not left to look like an empty page. `open`,
+`navigate`, `back`, `forward` and `reload` judge what they committed
+(`server/browser/antibot.ts`) from the document one `Runtime.evaluate` in
+`server/browser/antibot-probe.ts` reads — its URL, its HTTP status and its
+leading markup, never a navigation of its own — and, when it is a challenge,
+the result carries `Blocked by antibot challenge (<kind>): <what HUI saw>` above
+the page snapshot, after the `Tab …` and `URL:` header lines, followed by
+`Do not reload or retry in a loop; hand off once to the operator or use a
+non-browser source.` and a second line saying to call `handoff` once with one
+sentence for the operator, that HUI's browser keeps the cookies of the challenge
+they clear so later calls pass, and that a second block on the same attempt is
+reported and not retried. `kind` is `cloudflare`, `datadome`,
+`perimeterx`, `google`, `akamai` or `captcha`, and `details.antibot` carries
+`{ kind, signal }`, where `signal` is HUI's own fixed token for what matched
+(`cf-mitigated-header`, `challenge-platform-script`, `just-a-moment-title`,
+`datadome-captcha-host`, `px-captcha`, `google-sorry-url`,
+`akamai-reference-number`, `captcha-widget` and the like) and never page text.
+A live navigation supplies no response headers: CDP reports them only while a
+request log is capturing, and the browser tool reads no log, so on this path
+Cloudflare is recognised from its markup and title — one of its orchestrated
+`/cdn-cgi/challenge-platform/…/orchestrate/…` bundles (not the JS-detections
+script an ordinary page behind it loads), `__cf_chl_opt`, and a `Just a moment…`
+title — and `cf-mitigated-header` is the rule for a caller that supplies recorded
+headers, as `server/browser/antibot.test.ts` does. The generic `captcha` kind counts only on
+a 400–599 response, because a 200 page that draws a reCAPTCHA is a page that
+embeds one — a sign-in or contact form — not a page a challenge replaced; a
+document whose status the caller never learned keeps its widget as ordinary
+markup and reports no block.
+Because the managed browser keeps the cookies a handoff obtains, a later call
+passes without another challenge; nothing else is remembered between calls, so
+each result is judged on what that navigation saw.
+
 An origin allowlist (`browser.allowedOrigins`, empty by default) bounds where a
 tab may go. Patterns are `host`, `host:port`, `http(s)://host[:port]` or
 `*.host` (subdomains only); a bare host accepts either scheme and any port, a
