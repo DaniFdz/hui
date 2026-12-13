@@ -12,8 +12,8 @@ import { browserStatusLabel, browserVersionLabel } from "../../lib/browser-statu
 import { controlBrowser, importBrowserCookies, loadBrowserSecrets, loadBrowserStatus, previewBrowserTab, removeBrowserSecret, saveBrowserSecret } from "../../api/browser.ts";
 import { DEFAULT_BROWSER_SETTINGS, type BrowserSettings } from "../../lib/settings/settings.ts";
 import {
-  renderSettingsGroup, renderSettingsInput, renderSettingsRow, renderSettingsSection, renderSettingsStatus,
-  renderSettingsSwitch, renderSettingsTextarea, renderSettingsValue,
+  renderSettingsForm, renderSettingsGroup, renderSettingsInput, renderSettingsRow, renderSettingsSection,
+  renderSettingsStatus, renderSettingsSwitch, renderSettingsTextarea, renderSettingsValue,
 } from "../../views/settings-layout.ts";
 import { loadViewAssets } from "../../lib/view-assets.ts";
 
@@ -218,9 +218,9 @@ export class HuiBrowserSettings extends LitElement {
       },
       title: "Allowed origins",
       description,
+      stacked: true,
       control: html`${renderSettingsTextarea({
         label: "Allowed origins",
-        className: "browser-settings__origins-input",
         id: "browser-allowed-origins",
         name: "allowedOrigins",
         rows: 4,
@@ -323,8 +323,9 @@ export class HuiBrowserSettings extends LitElement {
   #renderSecrets() {
     const secrets = this.#secrets;
     return html`<h3 class="browser-settings__subheading">Site secrets</h3>
-      ${renderSettingsGroup({
+      ${renderSettingsForm({
         className: "browser-settings__secrets",
+        onSubmit: (event: SubmitEvent) => void this.#addSecret(event),
         body: html`
           ${secrets === undefined
             ? renderSettingsRow({ description: "Loading…" })
@@ -336,21 +337,31 @@ export class HuiBrowserSettings extends LitElement {
                   control: html`<button type="button" class="btn btn--sm" @click=${() => void this.#removeSecret(secret.name)}>Delete ${secret.name}</button>`,
                 }))}
           ${renderSettingsRow({
-            as: "form",
-            className: "browser-settings__secret-form",
-            onSubmit: (event: SubmitEvent) => void this.#addSecret(event),
             title: "Add a site secret",
             description: html`The agent types it into a field whose page is exactly this origin, and its value never appears in the chat, a tool result or a log. Page script on that origin can still read the field once it is filled, so keep the origin allowlist narrow.${this.#secretError ? html`<br /><span class="browser-settings__problem">${this.#secretError}</span>` : nothing}`,
-            controlClassName: "browser-settings__secret-fields",
-            control: html`${keyed(this.#secretForm, html`
-                <label class="browser-settings__label" for="browser-secret-name">Secret name</label>
-                ${renderSettingsInput({ label: "Secret name", id: "browser-secret-name", name: "name", spellcheck: false, autocomplete: "off", placeholder: "github" })}
-                <label class="browser-settings__label" for="browser-secret-origin">Secret origin</label>
-                ${renderSettingsInput({ label: "Secret origin", id: "browser-secret-origin", name: "origin", spellcheck: false, autocomplete: "off", placeholder: "https://github.com" })}
-                <label class="browser-settings__label" for="browser-secret-value">Secret value</label>
-                ${renderSettingsInput({ label: "Secret value", id: "browser-secret-value", name: "value", type: "password", autocomplete: "new-password" })}
-              `)}<button type="submit" class="btn">Add secret</button>`,
-          })}`,
+          })}
+          ${keyed(this.#secretForm, html`
+            ${renderSettingsRow({
+              as: "label",
+              title: "Secret name",
+              description: "The name this list shows.",
+              control: renderSettingsInput({ label: "Secret name", id: "browser-secret-name", name: "name", spellcheck: false, autocomplete: "off", placeholder: "github" }),
+            })}
+            ${renderSettingsRow({
+              as: "label",
+              title: "Secret origin",
+              description: "The exact page origin the field is typed into.",
+              control: renderSettingsInput({ label: "Secret origin", id: "browser-secret-origin", name: "origin", spellcheck: false, autocomplete: "off", placeholder: "https://github.com" }),
+            })}
+            ${renderSettingsRow({
+              as: "label",
+              title: "Secret value",
+              description: "Write-only: saving it never shows it again.",
+              control: renderSettingsInput({ label: "Secret value", id: "browser-secret-value", name: "value", type: "password", autocomplete: "new-password" }),
+            })}
+          `)}
+          ${renderSettingsRow({ control: html`<button type="submit" class="btn">Add secret</button>` })}
+        `,
       })}`;
   }
 

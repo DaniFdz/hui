@@ -28,6 +28,16 @@ test("site secrets is its own card, not a card inside the browser card", () => {
   assert.doesNotMatch(render, /\n            \$\{this\.#renderSecrets\(\)\}/u, "and not inside the main card");
 });
 
+test("the secret fields and the origin allowlist are the shell's own fields", () => {
+  // A field is a settings row: its title on the left, the shell's input on the right. The site-secret form drew a
+  // page-local label column of 340px boxes, and the allowlist a page-local box instead of the shell's textarea.
+  assert.doesNotMatch(source, /browser-settings__(?:label|secret-fields|origins-input)/u, "no page-local field styling");
+  for (const field of ["Secret name", "Secret origin", "Secret value"]) {
+    assert.match(source, new RegExp(`as: "label",\\s*\\n\\s*title: "${field}"`, "u"), `${field} is a label row`);
+  }
+  assert.match(source, /title: "Allowed origins",\s*\n\s*description,\s*\n\s*stacked: true/u, "the allowlist sits in a stacked row");
+});
+
 test("an empty cookie field is refused with the route's own sentence, and a typed path is trimmed", () => {
   assert.deepEqual(cookieImportPath(""), { error: "Give an absolute path to the cookie file." });
   assert.deepEqual(cookieImportPath("  \n\t "), { error: COOKIE_PATH_SENTENCE }, "whitespace is no path either");
