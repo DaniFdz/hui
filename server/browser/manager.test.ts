@@ -90,10 +90,14 @@ test("launch arguments use the DevTools pipe, a dedicated profile and no debuggi
   assert.ok(headless.includes("--headless=new"));
   assert.ok(headless.includes("--use-mock-keychain") && headless.includes("--password-store=basic"));
   assert.ok(!headless.some((argument) => argument.startsWith("--remote-debugging-port")));
+  // `navigator.webdriver` is the first thing a site checks, and the automation flag is what sets it: neither mode
+  // may let the page see it.
+  assert.ok(headless.includes("--disable-blink-features=AutomationControlled"));
   assert.equal(headless.at(-1), "about:blank");
   const windowed = browserLaunchArguments({ profileDir: "/p", headless: false, width: 1280, height: 800, noSandbox: true });
   assert.ok(!windowed.includes("--headless=new"));
   assert.ok(windowed.includes("--no-sandbox"));
+  assert.ok(windowed.includes("--disable-blink-features=AutomationControlled"));
 });
 
 test("settings gate every call and a missing browser is reported, not guessed", async () => {

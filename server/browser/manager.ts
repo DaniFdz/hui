@@ -34,6 +34,7 @@ import type { BrowserStatus, BrowserViewAction, BrowserViewControl, BrowserViewS
 import type { BrowserSettings } from "../hui-settings.ts";
 import { CdpConnection, CdpError, CdpInputTimeoutError, type CdpEvent, type CdpLateSettlement } from "./cdp.ts";
 import { defaultExecutableProbe, resolveBrowserExecutable, type BrowserExecutable, type ExecutableProbe } from "./executable.ts";
+import { deviceMetrics, userAgentOverride, type WindowPlacement } from "./identity.ts";
 import { KeyParseError, parseKey, type KeyStroke } from "./keys.ts";
 import { buildHar, describeEntry, NetworkLog } from "./network.ts";
 import { describeMetrics, describeTimings, formatBytes, navigationFromEntry, type MetricMap, type PaintTiming } from "./performance.ts";
@@ -309,6 +310,9 @@ type Instance = {
   configuredPath: string;
   executable: BrowserExecutable;
   version: string;
+  /** The user agent `Browser.getVersion` reported, kept so a headless tab can be given the one a real Chrome
+   * sends: the headless window's own agent names the automation it runs in. */
+  userAgent: string;
   startedAt: string;
   /** The blank page Chromium opens at launch; closed once an agent tab exists. */
   startup: Set<string>;
@@ -447,6 +451,11 @@ export function browserLaunchArguments(options: {
     "--password-store=basic",
     "--use-mock-keychain",
     `--window-size=${options.width},${options.height}`,
+    // Stop the automation flag reaching the page: `navigator.webdriver` is the
+    // first thing a site checks, and it says nothing about how this window is
+    // driven. Both modes keep it, so a visible window is no more detectable
+    // than a headless one.
+    "--disable-blink-features=AutomationControlled",
     ...(options.headless ? ["--headless=new", "--mute-audio"] : []),
     ...(options.noSandbox ? ["--no-sandbox"] : []),
     "about:blank",
@@ -2049,6 +2058,7 @@ export class ManagedBrowser {
       configuredPath: settings.executablePath,
       executable,
       version: executable.name,
+      userAgent: "",
       startedAt: new Date().toISOString(),
       startup: new Set(),
       startupCleaned: false,
@@ -2068,6 +2078,7 @@ export class ManagedBrowser {
     try {
       const version = await Promise.race([readiness, failed]);
       instance.version = str(version["product"]) || executable.name;
+      instance.userAgent = str(version["userAgent"]);
       await Promise.race([connection.send("Target.setDiscoverTargets", { discover: true }), failed]);
       await connection.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
       const targets = await Promise.race([connection.send("Target.getTargets"), failed]);
@@ -2636,6 +2647,11 @@ export class ManagedBrowser {
     this.#byTarget.set(targetId, tab);
     this.#bySession.set(session, tab);
     try {
+      // A headless window is created without bounds, so a page loading into it
+      // reads `outerWidth === 0`, which no real browser shows. Size it and learn
+      // where it sits before the first document can see any of it.
+      const placement = instance.headless ? await this.#placeWindow(instance, targetId, this.#window) : undefined;
+      const identity = instance.headless ? userAgentOverride({ product: instance.version, userAgent: instance.userAgent }) : undefined;
       const [tree] = await Promise.all([
         connection.send("Page.getFrameTree", {}, session),
         connection.send("Page.enable", {}, session),
@@ -2643,8 +2659,13 @@ export class ManagedBrowser {
         connection.send("Runtime.enable", {}, session),
         connection.send("Log.enable", {}, session),
         // Headless windows include invisible browser chrome; pin the page to
-        // the configured size so layouts and screenshots are predictable.
-        ...(instance.headless ? [connection.send("Emulation.setDeviceMetricsOverride", { ...this.#window, deviceScaleFactor: 1, mobile: false }, session)] : []),
+        // the configured size so layouts and screenshots are predictable, and
+        // to a screen big enough to hold that window.
+        ...(instance.headless ? [connection.send("Emulation.setDeviceMetricsOverride", deviceMetrics(this.#window, placement), session)] : []),
+        // The request header, the client hints and `navigator` have to tell one
+        // story: only the headless window is told otherwise, because the
+        // operator's own Chrome already names itself honestly.
+        ...(identity ? [connection.send("Emulation.setUserAgentOverride", identity, session)] : []),
       ]);
       const frameTree = isRecord(tree["frameTree"]) ? tree["frameTree"] : {};
       const frame = isRecord(frameTree["frame"]) ? frameTree["frame"] : undefined;
@@ -2664,6 +2685,24 @@ export class ManagedBrowser {
     }
     this.#changed(owner);
     return tab;
+  }
+
+  /** A window this browser just created has no bounds yet, and a page that
+   * loads into it reads `outerWidth === 0` and `screenX === 0` on a screen the
+   * window is not on. Give it the size the page is pinned to and read back
+   * where it landed, so the metrics override can sit it there. A browser that
+   * refuses either command keeps whatever it has: an attach never fails over
+   * geometry. */
+  async #placeWindow(instance: Instance, targetId: string, size: { width: number; height: number }): Promise<Partial<WindowPlacement>> {
+    const connection = instance.connection;
+    const opened = await connection.send("Browser.getWindowForTarget", { targetId }).catch((): Record<string, unknown> => ({}));
+    const windowId = num(opened["windowId"]);
+    if (!windowId) return {};
+    await connection.send("Browser.setWindowBounds", { windowId, bounds: { width: size.width, height: size.height } }, undefined, this.#launchTimeoutMs)
+      .catch(() => undefined);
+    const placed = await connection.send("Browser.getWindowBounds", { windowId }).catch((): Record<string, unknown> => ({}));
+    const bounds = isRecord(placed["bounds"]) ? placed["bounds"] : {};
+    return { left: num(bounds["left"]), top: num(bounds["top"]) };
   }
 
   #drop(targetId: string): void {
@@ -2921,7 +2960,13 @@ export class ManagedBrowser {
       try {
         // Headless windows are free: one per tab keeps every conversation's tab
         // visible, so none stops painting (or stalls input) when another opens.
-        const created = await instance.connection.send("Target.createTarget", { url: "about:blank", ...(instance.headless ? { newWindow: true } : {}) });
+        // A window that is born at the configured size reports a real `outerWidth`
+        // to its very first document; one created unsized reports zero until the
+        // browser lays it out, which no real browser ever does.
+        const created = await instance.connection.send("Target.createTarget", {
+          url: "about:blank",
+          ...(instance.headless ? { newWindow: true, ...this.#window } : {}),
+        });
         const tab = await this.#attach(instance, str(created["targetId"]), owner, epoch);
         this.#current.set(owner, tab.id);
         this.#changed(owner);
@@ -3943,17 +3988,21 @@ export class ManagedBrowser {
     const { width, height } = params;
     if (width === undefined && height === undefined) {
       if (instance.headless) {
-        await instance.connection.send("Emulation.setDeviceMetricsOverride", { ...this.#window, deviceScaleFactor: 1, mobile: false }, tab.session);
+        const placement = await this.#placeWindow(instance, tab.targetId, this.#window);
+        await instance.connection.send("Emulation.setDeviceMetricsOverride", deviceMetrics(this.#window, placement), tab.session);
       } else {
         await instance.connection.send("Emulation.clearDeviceMetricsOverride", {}, tab.session);
       }
       await this.#nextFrames(instance, tab);
       return { text: `Restored the default viewport of tab ${tab.id}.`, details: { action: "resize", tab: this.#tabDetails(tab) } };
     }
-    const valid = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 200 && value <= 4_096;
+    const valid = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 200 && value <= 4_096;
     if (!valid(width) || !valid(height)) throw new BrowserToolError("width and height must both be integers from 200 to 4096.");
     await this.#ensureVisible(instance, tab);
-    await instance.connection.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, tab.session);
+    // A resized page sits in a window of its own size: keeping the old bounds
+    // would leave `outerWidth` at the old width and a screen smaller than it.
+    const placement = instance.headless ? await this.#placeWindow(instance, tab.targetId, { width, height }) : undefined;
+    await instance.connection.send("Emulation.setDeviceMetricsOverride", deviceMetrics({ width, height }, placement), tab.session);
     await this.#nextFrames(instance, tab);
     return {
       text: `The viewport of tab ${tab.id} is now ${width}×${height}. Take a new snapshot or screenshot to see the layout.`,
