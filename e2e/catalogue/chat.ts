@@ -441,7 +441,7 @@ const cases: UseCase[] = [
     id: "CHAT-036",
     title: "Compact a session with /compact",
     behaviour:
-      '/compact with optional focus text summarizes older context: a "Context compacted · from N tokens" divider follows the last turn, every earlier turn stays visible above it, and Show summary expands the summary. A Durable session stays Idle throughout; /compact with attachments is refused.',
+      '/compact with optional focus text summarizes older context: a "Context compacted · from N tokens" divider follows the last turn, every earlier turn stays visible above it, and Show summary expands the summary, whose last line names `session_transcript` as the tool that reads the turns the summary replaced. A Durable session stays Idle throughout; /compact with attachments is refused.',
     spec: [
       "SPEC.md#behaviour",
       "SPEC.md#new-sessions-run-on-pi-durable",
@@ -1187,6 +1187,17 @@ const cases: UseCase[] = [
     ],
     surfaces: ["route:POST /__hui/prompt/improve"],
     journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "CHAT-103",
+    title: "Read a turn a compaction dropped",
+    behaviour:
+      'After a compaction summarizes a conversation\'s older turns, the model still reaches them through `session_transcript`. It searches with a phrase, and the chat draws that call on the run\'s own row: opened, the card names the tool, shows the query it sent and answers with `{ "query": …, "matches": [{ "id", "role", "excerpt" }], "more", "partial" }` — matching turns newest first, each with its id, whose words they are, and a short excerpt of its text, `"more": true` when older matches were left out (false here), and `"partial": false` because the scan reached the start of this conversation instead of stopping at its newest 2,000 turns, where older turns would not have been searched at all. Reading one by the id the card showed draws a card whose answer is `{ "id", "role", "text", "truncated" }`: that turn\'s own text, the same id and role, and `"truncated": false` when nothing was cut. The turns a compaction dropped from what the model is given stay readable this way, and every answer is this conversation\'s own: the excerpt is the dropped turn\'s own words, and no other conversation\'s turn is in it.',
+    spec: ["SPEC.md#behaviour", "docs/api.md#pi-session-coordination-tools"],
+    surfaces: ["tool:session_transcript"],
+    journeys: ["compaction-rewind"],
     web: "required",
     phone: "required",
   },
