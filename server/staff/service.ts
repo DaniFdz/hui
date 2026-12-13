@@ -20,7 +20,7 @@ import { CONFIG_DIR } from "../paths.ts";
 import type { Settings } from "../hui-settings.ts";
 import type { BotFiles } from "../bots/service.ts";
 import type { BotSkillFiles, BotOwnSkill } from "../bots/skills.ts";
-import { isChiefTitle } from "../bots/chief-title.ts";
+import { isChiefBot } from "../bots/chief-title.ts";
 import { hashText, packFilePaths, type StaffPack, type StaffRoute } from "./pack.ts";
 
 /** Where HUI records the pack it seeded and what each chief holds, next to `bots.json`. */
@@ -45,6 +45,8 @@ export type StaffBot = {
   id: string;
   name: string;
   title?: string;
+  /** It is a Chief of Staff, as its record marks it (`chief-title.ts`); absent: its title decides. */
+  chief?: true;
   /** The custom session group this bot is the chief of; absent for a bot that belongs to none. */
   group?: string;
   /** The worker its chat and home folder live on; absent: this machine. */
@@ -283,9 +285,9 @@ async function targets(deps: StaffDeps, bots: readonly StaffBot[], state: StaffS
   const kept: { bot: StaffBot; recorded?: StaffBotState; installed: Map<string, string>; soul: string | undefined }[] = [];
   for (const bot of bots) {
     const recorded = state.bots[bot.id];
-    // A chief HUI never recorded needs its title as well as its group: `group` is an ordinary field the operator can set
+    // A chief HUI never recorded needs its group as well as the role: `group` is an ordinary field the operator can set
     // on any bot, and a bot with one copied pack skill must not receive the rest.
-    if (bot.worker || (!recorded && !(bot.group && isChiefTitle(bot.title)))) continue;
+    if (bot.worker || (!recorded && !(bot.group && isChiefBot(bot)))) continue;
     const installed = installedText(await deps.skills.read(bot.id));
     if (recorded || holdsPack(installed, deps.pack)) kept.push({ bot, recorded, installed, soul: await deps.soul.read(bot.id) });
   }
