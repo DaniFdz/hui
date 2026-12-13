@@ -141,12 +141,19 @@
 .dashboard-ask__session:hover { text-decoration: underline; }
 .dashboard-ask__session:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
 .dashboard-ask__group { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A chip that is a link is a way out of the card, so it answers the pointer and the keyboard where a plain chip cannot. */
+a.dashboard-chip:hover { border-color: var(--border-strong); color: var(--text-strong); }
+a.dashboard-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .dashboard-ask time { font-variant-numeric: tabular-nums; }
 .dashboard-ask__context-toggle { min-height: 28px; margin-inline-start: auto; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--accent); font: inherit; font-size: var(--control-ui-text-xs); cursor: pointer; }
 .dashboard-ask__context-toggle:hover { background: var(--bg-hover); }
 .dashboard-ask__context-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .dashboard-ask__title { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 600; }
 .dashboard-ask__question { margin: 0; color: var(--text-strong); font-size: var(--text-base); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+/* A number the question names that its session opened reads as a way to read that pull request before answering. */
+.dashboard-ask__link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.dashboard-ask__link:hover { color: var(--text-strong); }
+.dashboard-ask__link:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
 /* A questionnaire's card draws the question it is on in its own block, so a choice never reads as the answer to the
  * question before or after it. */
 .dashboard-ask__question-block { display: grid; gap: var(--space-2); min-width: 0; }
