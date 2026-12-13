@@ -230,6 +230,15 @@ const cases: UseCase[] = [
     web: "required",
     phone: "backlog",
   },
+  {
+    id: "PAGE-048",
+    title: "A decision card leaves Needs you once its session moved on",
+    behaviour: "A decision card a gateway restart left behind leaves the Dashboard's *Needs you* lane by itself once its session runs again, with nothing dismissed, nothing answered on the board and no reload: the card is gone, and the session's row reads in *Ready & Parked*.",
+    spec: ["SPEC.md#a-decision-card-settles-itself-2026-12-11", "docs/api.md#shared-status-board"],
+    surfaces: ["page:dashboard", "route:GET /__hui/coordination"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

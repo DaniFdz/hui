@@ -11,6 +11,11 @@
  * 3. This module carries it out: one `[Supervisor]` continuation, one answered technical question, or one durable ask
  *    on `/dashboard` that stops driving the session until the operator looks.
  *
+ * Every pass also takes back the cards the board no longer needs: one whose session the registry lost, one whose question
+ * the session no longer shows, and one the session wrote past while running again (`staleness.ts` states the rule).
+ * Settling them is one write through the store, and a pass that settles nothing writes nothing, so an idle board does not
+ * redraw.
+ *
  * A group may answer for its own sessions: `off` leaves every one of them alone, `rules-only` drives them with tier 0
  * alone, and `auto` asks for the judge even where Settings → Tools says rules only. A group that states nothing
  * inherits Settings.
@@ -25,9 +30,11 @@ import { createHash } from "node:crypto";
 import type { CoordinationSessionRow, DurableAsk } from "../api/coordination.ts";
 import type { GroupSupervisorMode, SessionStatus } from "../api/sessions.ts";
 import type { Settings } from "../api/settings.ts";
+import { recordDiagnosticEvent } from "../observability.ts";
 import { SUPERVISOR_PROMPT_PREFIX } from "../runtimes/turn-origins.ts";
 import type { SessionRecord } from "../sessions/sessions.ts";
-import { CoordinationConflictError, CoordinationNotFoundError, type CoordinationStore } from "./store.ts";
+import { staleAskIds, type AskSessionFacts } from "./staleness.ts";
+import { CoordinationConflictError, CoordinationNotFoundError, type CoordinationState, type CoordinationStore } from "./store.ts";
 import {
   classifyStop, isHardBlockedQuestion, progressAfterContinuation, MAX_CONCURRENT_AUTO_TURNS, MAX_STALL_CONTINUATIONS,
   SUPERVISOR_SWEEP_MS, type EscalationCause, type GuardQuestion, type StopSkip,
@@ -277,6 +284,49 @@ export function createSupervisor(deps: SupervisorDeps) {
     const next = previousScan.then(run, run);
     previousScan = next.catch(() => undefined);
     return next;
+  }
+
+  /**
+   * The cards whose session has moved on since they were raised, settled so the board stops asking about work that is
+   * done. `only` names the one session a run end is about; a sweep settles every session's cards. The state the caller
+   * should go on with comes back: a pass that settles nothing writes nothing and hands back what it read, and one whose
+   * cards another writer settled first reads the board again rather than handing back the state before that write.
+   */
+  async function settleStaleAsks(
+    state: CoordinationState,
+    records: readonly SessionRecord[],
+    only?: string,
+  ): Promise<CoordinationState> {
+    const asks = only === undefined ? state.asks : state.asks.filter((ask) => ask.sessionId === only);
+    // Only the sessions an open card names are asked about: a session with no card, and one whose three cards name it,
+    // costs one read of its own facts.
+    const known = new Map(records.map((record) => [record.id, record]));
+    const sessions = new Map<string, AskSessionFacts>();
+    for (const ask of asks) {
+      if (ask.state !== "open") continue;
+      const record = known.get(ask.sessionId);
+      if (!record || sessions.has(record.id)) continue;
+      sessions.set(record.id, {
+        shownQuestionIds: deps.questions(record.id).map((question) => question.id),
+        updatedAt: record.updatedAt,
+      });
+    }
+    const stale = staleAskIds(asks, sessions);
+    if (stale.length === 0) return state;
+    const expired = await deps.store.expireAsks(stale);
+    // Not one card settled: another writer settled them all between this pass's read and its write.
+    if (expired.length === 0) return deps.store.read();
+    const settled = asks.filter((ask) => expired.includes(ask.id));
+    const kinds = [...new Set(settled.map((ask) => ask.kind))];
+    const sessionIds = new Set(settled.map((ask) => ask.sessionId));
+    recordDiagnosticEvent({
+      area: "session",
+      level: "info",
+      action: "coordination_asks_settled",
+      summary: `Settled ${expired.length} dashboard card${expired.length === 1 ? "" : "s"} whose session moved on: ${kinds.join(", ")}`.slice(0, 300),
+      ...(sessionIds.size === 1 ? { sessionId: [...sessionIds][0]! } : {}),
+    });
+    return deps.store.read();
   }
 
   /** One session's row as stored, and its group's other rows for the digest. */
@@ -529,7 +579,9 @@ export function createSupervisor(deps: SupervisorDeps) {
     return chain(async () => {
       const [records, settings] = await Promise.all([deps.records(), deps.settings()]);
       const now = deps.now();
-      const state = await deps.store.read();
+      // Before the steps, so a card this sweep raises is the operator's until the next one: it is never settled on its
+      // way onto the board.
+      const state = await settleStaleAsks(await deps.store.read(), records);
       const drivableRecords = records.filter(drivable);
       const modes = await modesFor(drivableRecords.map((record) => record.group), settings);
       const steps = await Promise.all(drivableRecords
@@ -546,9 +598,12 @@ export function createSupervisor(deps: SupervisorDeps) {
   /** A run ended somewhere: judge that one session, and nothing else. */
   function runEnded(sessionId: string): Promise<SupervisorOutcome> {
     return chain(async () => {
-      const record = (await deps.records()).find((each) => each.id === sessionId);
+      const records = await deps.records();
+      const record = records.find((each) => each.id === sessionId);
+      // A card leaves seconds after its session's run ends, rather than at the next two-minute sweep.
+      const state = await settleStaleAsks(await deps.store.read(), records, sessionId);
       if (!record || !drivable(record)) return { steps: [] };
-      const [settings, state] = await Promise.all([deps.settings(), deps.store.read()]);
+      const settings = await deps.settings();
       const mode = await modeFor(record.group, settings);
       const step0 = await step(record, state, supervisorJudgeModelFor(settings, mode), mode, deps.now())
         .catch((error: unknown): SupervisorStep => ({ sessionId, action: "failed", reason: error instanceof Error ? error.message : String(error) }));
