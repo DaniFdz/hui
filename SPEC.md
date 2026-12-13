@@ -1308,17 +1308,18 @@ are disabled and only http, https, file and about:blank URLs open.
 
 **It does not tell a site that a program drives it.** A headless tab answers with
 the user agent, client hints and window geometry its own Chrome build reports —
-Chromium's headless user agent is replaced, the brands agree with it, the window
-is born at the configured size on a screen big enough to hold it — and it drives
-input the way a person does: a pointer that travels to what it presses, a press
-that lasts, one key event per character typed, and a native `<select>` chosen
-from the keyboard so its `input` and `change` are the browser's own. What reads a
-page — element state, boxes, text, the hit test before a click — runs in an
-isolated world, so a page can neither observe nor break it. A visible window is
-not degraded: it shows what the operator's own Chrome shows and only stops
-reporting the automation flag. This changes nothing about what a page is allowed
-to reach: the browser is still HUI's own, with its own profile, and the origin
-allowlist still bounds where a tab may go.
+Chromium's headless user agent is replaced, the brands agree with it, and the
+window is created at the configured size on a screen big enough to hold it — and
+it drives input the way a person does: a pointer that travels to what it presses,
+a press that lasts, one key event per character of ordinary text, and a native
+`<select>` chosen from the keyboard so its `input` and `change` are the browser's
+own, with the value set directly only where the keyboard cannot land it. What
+reads a page — element state, boxes, text, the hit test before a click — runs in
+an isolated world, so a page can neither observe nor break it. A visible window is
+not degraded: it shows what the operator's own Chrome shows, on the operator's own
+screen, and only stops reporting the automation flag. This changes nothing about
+what a page is allowed to reach: the browser is still HUI's own, with its own
+profile, and the origin allowlist still bounds where a tab may go.
 
 While the agent uses the browser, the chat shows a **live preview** under that
 browser activity: the agent's current tab as it repaints, its title and URL, a

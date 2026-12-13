@@ -23,6 +23,12 @@
  * own words from a page's; `get` and `is` read one property or state without a
  * whole snapshot, and a ref whose node was replaced is re-bound to the one
  * element with the same role and name when that match is unique.
+ *
+ * Every probe HUI runs on a page — element state, geometry, text, the storage it
+ * keeps, the annotation overlay — runs in an isolated world of HUI's own, one per
+ * frame, so a page can neither see what a probe does nor break it by replacing a
+ * prototype of its own. For the same reason `Runtime` is enabled only when a caller
+ * reads the console: what the page logged before that arrives as its replay.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -119,6 +125,12 @@ const MAX_FULL_PAGE = { width: 4_096, height: 8_192 } as const;
 /** Numbers drawn over an annotated screenshot; enough to label a viewport, small enough to read. */
 const MAX_ANNOTATIONS = 40;
 const OBJECT_GROUP = "hui-browser-tool";
+/** HUI's own world in every frame it probes. One fixed name, because the protocol answers a
+ * second request for it in the same document with the same world. */
+const WORLD_NAME = "hui";
+/** What the protocol answers when the handle a probe used outlived its document: the frame
+ * committed a new one, so HUI's world in it has to be created again. */
+const STALE_WORLD = /Cannot find context with specified id|Node with given id does not belong to the document/u;
 /** Chromium needs acknowledgements to deliver further screencast frames. */
 const FRAME_INTERVAL_MS = 100;
 const HANDOFF_FRAME_INTERVAL_MS = 33;
@@ -183,6 +195,13 @@ const RELINKED_NOTE = " (The element was replaced; the ref was re-bound to the o
 
 type ConsoleEntry = { level: string; text: string };
 
+/** A DOM node the protocol was asked to resolve, by either of its handles. */
+type NodeAddress = { nodeId: number } | { backendNodeId: number };
+
+/** Where a probe runs: one frame of one session, and the world HUI owns inside it. A `Tab`
+ * is one; the hidden tab a profile is seeded through brings its own. */
+type ProbeFrame = { session: string; frameId: string; worlds: Map<string, number> };
+
 type Tab = {
   id: string;
   targetId: string;
@@ -215,6 +234,11 @@ type Tab = {
   /** Where this tab's virtual pointer is, so a move starts where the last one
    * ended instead of teleporting to its target. */
   cursor?: { x: number; y: number };
+  /** HUI's own world in each frame of this document, by frame id. It lives and dies
+   * with the tab, so a dropped tab keeps no world of a document that is gone. */
+  worlds: Map<string, number>;
+  /** `Runtime.enable` was sent for this tab, so what its page logs is being recorded. */
+  consoleEnabled?: boolean;
 };
 
 /** Uncertain operator mutations retain exclusive ownership until Chrome answers or the tab is disposed. */
@@ -390,6 +414,11 @@ function num(value: unknown): number {
 
 function clip(value: string, maximum: number): string {
   return value.length > maximum ? `${value.slice(0, maximum - 1)}…` : value;
+}
+
+/** Whether a rejection says the handle a probe used belongs to a document that is gone. */
+function staleWorld(error: unknown): boolean {
+  return error instanceof CdpError && STALE_WORLD.test(error.message);
 }
 
 function delay(ms: number): Promise<void> {
@@ -1300,17 +1329,14 @@ export class ManagedBrowser {
   /** The selection the page holds: a field's selected text, or the document's selection. */
   async #copySelection(instance: Instance, tab: Tab, reply?: (text: string) => void): Promise<void> {
     if (!reply) return;
-    const result = await instance.connection.send("Runtime.evaluate", {
-      expression: `(() => {
-        const element = document.activeElement;
-        if (element && (element.tagName === "INPUT" || element.tagName === "TEXTAREA")
-            && typeof element.selectionStart === "number" && element.selectionStart !== element.selectionEnd) {
-          return element.value.slice(element.selectionStart, element.selectionEnd);
-        }
-        return String(window.getSelection ? window.getSelection().toString() : "");
-      })()`,
-      returnByValue: true,
-    }, tab.session, 5_000).catch(() => undefined);
+    const result = await this.#evaluate(instance, this.#frame(tab), `(() => {
+      const element = document.activeElement;
+      if (element && (element.tagName === "INPUT" || element.tagName === "TEXTAREA")
+          && typeof element.selectionStart === "number" && element.selectionStart !== element.selectionEnd) {
+        return element.value.slice(element.selectionStart, element.selectionEnd);
+      }
+      return String(window.getSelection ? window.getSelection().toString() : "");
+    })()`, { timeoutMs: 5_000 }).catch(() => undefined);
     const value = result && isRecord(result["result"]) ? str(result["result"]["value"]) : "";
     reply(value.slice(0, 64_000));
   }
@@ -1321,15 +1347,12 @@ export class ManagedBrowser {
     const hit = point ? `const hit = document.elementFromPoint(${Math.round(point.x)}, ${Math.round(point.y)});
       const target = hit && (editable(hit) ? hit : hit.closest && hit.closest("input, textarea, [contenteditable=''], [contenteditable='true']"));
       if (editable(target)) { target.focus(); return true; }` : "";
-    const result = await instance.connection.send("Runtime.evaluate", {
-      expression: `(() => {
-        const editable = (element) => !!element && (element.tagName === "INPUT" || element.tagName === "TEXTAREA" || element.isContentEditable === true);
-        if (editable(document.activeElement)) return true;
-        ${hit}
-        return false;
-      })()`,
-      returnByValue: true,
-    }, tab.session, 5_000, { trackSettlement: true });
+    const result = await this.#evaluate(instance, this.#frame(tab), `(() => {
+      const editable = (element) => !!element && (element.tagName === "INPUT" || element.tagName === "TEXTAREA" || element.isContentEditable === true);
+      if (editable(document.activeElement)) return true;
+      ${hit}
+      return false;
+    })()`, { timeoutMs: 5_000, settlement: true });
     return Boolean(result && isRecord(result["result"]) && result["result"]["value"] === true);
   }
 
@@ -1828,7 +1851,7 @@ export class ManagedBrowser {
         404);
     }
     const { target, label } = this.#target(tab, params["ref"]);
-    const objectId = await this.#resolve(instance, tab, target.backendNodeId, label);
+    const objectId = await this.#resolve(instance, tab, { backendNodeId: target.backendNodeId }, label, this.#frame(tab, target.frameId));
     // The field decides where the value goes: its own frame must be the secret's origin.
     const fieldOrigin = await this.#fieldOrigin(instance, tab, target.backendNodeId, target.frameId);
     if (fieldOrigin !== secret.origin) {
@@ -2240,24 +2263,42 @@ export class ManagedBrowser {
     if (!stored || (!stored.localStorage.length && !stored.indexedDB.length)) return;
     let targetId = "";
     try {
-      const created = await instance.connection.send("Target.createTarget", { url: "about:blank", newWindow: true });
+      const created = await instance.connection.send("Target.createTarget", {
+        url: "about:blank",
+        ...(instance.headless ? { newWindow: true, ...this.#window } : {}),
+      });
       targetId = str(created["targetId"]);
       const attached = await instance.connection.send("Target.attachToTarget", { targetId, flatten: true });
       const session = str(attached["sessionId"]);
+      // This hidden tab asks the origin for its own storage, so it says what any
+      // other tab of this browser says: the same agent and the same screen, or the
+      // one visible page would have told the site something its neighbour denies.
+      await instance.connection.send("Page.enable", {}, session).catch(() => undefined);
+      if (instance.headless) {
+        const placement = await this.#placeWindow(instance, targetId, this.#window);
+        const identity = userAgentOverride({ product: instance.version, userAgent: instance.userAgent });
+        await Promise.all([
+          instance.connection.send("Emulation.setDeviceMetricsOverride", deviceMetrics(this.#window, placement), session),
+          ...(identity ? [instance.connection.send("Emulation.setUserAgentOverride", identity, session)] : []),
+        ]);
+      }
+      // This hidden tab is nobody's tab: it gets a world of HUI's own in its own document,
+      // created again whenever the navigation below has replaced the one it cached.
+      const tree = await instance.connection.send("Page.getFrameTree", {}, session);
+      const frameTree = isRecord(tree["frameTree"]) ? tree["frameTree"] : {};
+      const frame = isRecord(frameTree["frame"]) ? frameTree["frame"] : {};
+      const probe: ProbeFrame = { session, frameId: str(frame["id"]), worlds: new Map() };
       await instance.connection.send("Page.navigate", { url: origin }, session, 20_000);
       // Storage belongs to the document's origin: writing before this tab holds that origin writes nowhere.
       for (let attempt = 0; attempt < 100; attempt += 1) {
-        const href = await instance.connection.send("Runtime.evaluate", { expression: "location.href", returnByValue: true }, session, 5_000)
-          .then((result) => str((isRecord(result["result"]) ? result["result"]["value"] : undefined)))
+        const href = await this.#evaluate(instance, probe, "location.href")
+          .then((result) => str(isRecord(result["result"]) ? result["result"]["value"] : undefined))
           .catch(() => "");
         if (isHttpOrigin(href) === origin) break;
         await delay(100);
       }
       const payload = { localStorage: stored.localStorage.map(({ key, value }) => [key, value ?? ""]), indexedDB: stored.indexedDB };
-      await instance.connection.send("Runtime.evaluate", {
-        expression: `(${STATE_SEED})(${JSON.stringify(payload)})`,
-        awaitPromise: true, returnByValue: true,
-      }, session, 20_000);
+      await this.#evaluate(instance, probe, `(${STATE_SEED})(${JSON.stringify(payload)})`, { awaitPromise: true, timeoutMs: 20_000 });
     } catch {
       // A page that refuses storage still browses; this origin is simply not seeded.
     } finally {
@@ -2276,9 +2317,7 @@ export class ManagedBrowser {
     const origins: StoredOrigin[] = [];
     if (origin) {
       try {
-        const result = await instance.connection.send("Runtime.evaluate", {
-          expression: `(${STATE_CAPTURE})()`, awaitPromise: true, returnByValue: true,
-        }, tab.session, 20_000);
+        const result = await this.#evaluate(instance, this.#frame(tab), `(${STATE_CAPTURE})()`, { awaitPromise: true, timeoutMs: 20_000 });
         const value = isRecord(result["result"]) ? result["result"]["value"] : undefined;
         if (isRecord(value)) origins.push(capturedOrigin(origin, at, value));
       } catch {
@@ -2598,6 +2637,9 @@ export class ManagedBrowser {
     switch (event.method) {
       case "Page.frameNavigated": {
         const frame = isRecord(params["frame"]) ? params["frame"] : undefined;
+        // A frame that committed a new document has none of HUI's world left; the next
+        // probe there asks for one again.
+        if (frame) tab.worlds.delete(str(frame["id"]));
         if (!frame || frame["parentId"]) break;
         const landed = str(frame["url"]);
         if (landed && !allowsUrl(this.#origins, landed)) {
@@ -2703,7 +2745,7 @@ export class ManagedBrowser {
     const tab: Tab = {
       id: `t${++this.#nextTab}`, targetId, session, frameId: targetId, owner, title: "", url: "about:blank",
       refs: new SnapshotRefs(), loaderId: "", loaded: [], console: [], dialogs: [], dialogPolicy: undefined,
-      crashed: false, openedAt: Date.now(),
+      crashed: false, openedAt: Date.now(), worlds: new Map(),
     };
     this.#tabs.set(tab.id, tab);
     this.#byTarget.set(targetId, tab);
@@ -2719,7 +2761,8 @@ export class ManagedBrowser {
         connection.send("Page.getFrameTree", {}, session),
         connection.send("Page.enable", {}, session),
         connection.send("Page.setLifecycleEventsEnabled", { enabled: true }, session),
-        connection.send("Runtime.enable", {}, session),
+        // `Runtime` is not enabled here: HUI's probes run in a world of their own, and a
+        // page's console is recorded from the first read of it (see `#recordConsole`).
         connection.send("Log.enable", {}, session),
         // Headless windows include invisible browser chrome; pin the page to
         // the configured size so layouts and screenshots are predictable, and
@@ -3160,7 +3203,7 @@ export class ManagedBrowser {
     if (!target.role || !target.name) return { target, label, relinked: false };
     let attached = false;
     try {
-      const objectId = await this.#resolve(instance, tab, target.backendNodeId, label);
+      const objectId = await this.#resolve(instance, tab, { backendNodeId: target.backendNodeId }, label, this.#frame(tab, target.frameId));
       const state = await this.#call(instance, tab, objectId, ELEMENT_STATE);
       attached = !isRecord(state) || state["connected"] !== false;
     } catch {
@@ -3183,9 +3226,7 @@ export class ManagedBrowser {
     const visible: number[] = [];
     for (const blackendNodeId of candidates) {
       try {
-        const resolved = await instance.connection.send("DOM.resolveNode", { backendNodeId: blackendNodeId, objectGroup: OBJECT_GROUP }, tab.session);
-        const objectId = isRecord(resolved["object"]) ? str(resolved["object"]["objectId"]) : "";
-        if (!objectId) continue;
+        const objectId = await this.#resolve(instance, tab, { backendNodeId: blackendNodeId }, label, this.#frame(tab, target.frameId));
         const state = await this.#call(instance, tab, objectId, ELEMENT_STATE);
         if (isRecord(state) && state["connected"] !== false && state["hidden"] !== true) visible.push(blackendNodeId);
       } catch {
@@ -3204,15 +3245,71 @@ export class ManagedBrowser {
       404);
   }
 
-  async #resolve(instance: Instance, tab: Tab, backendNodeId: number, label: string): Promise<string> {
+  /** A DOM node as a JS object the page can be asked about, resolved inside HUI's world of
+   * the frame it lives in: every object one probe is called on comes from that one world. */
+  async #resolve(instance: Instance, tab: Tab, address: NodeAddress, label: string, frame?: ProbeFrame): Promise<string> {
     try {
-      const resolved = await instance.connection.send("DOM.resolveNode", { backendNodeId, objectGroup: OBJECT_GROUP }, tab.session);
-      const objectId = isRecord(resolved["object"]) ? str(resolved["object"]["objectId"]) : "";
+      const probe = frame ?? await this.#nodeFrame(instance, tab, address);
+      const objectId = await this.#inWorld(instance, probe, async (contextId) => {
+        const resolved = await instance.connection.send("DOM.resolveNode", { ...address, executionContextId: contextId, objectGroup: OBJECT_GROUP }, tab.session);
+        return isRecord(resolved["object"]) ? str(resolved["object"]["objectId"]) : "";
+      });
       if (objectId) return objectId;
     } catch {
       // Reported below.
     }
     throw new BrowserToolError(`${label} is no longer in the page. Take a new snapshot.`, 404);
+  }
+
+  /** A tab's world in its own document, or in the child frame a snapshot inlined it from. */
+  #frame(tab: Tab, frameId?: string): ProbeFrame {
+    return { session: tab.session, frameId: frameId ?? tab.frameId, worlds: tab.worlds };
+  }
+
+  /** The same, for a node addressed by selector or hit test: only the protocol knows which
+   * frame it lives in. */
+  async #nodeFrame(instance: Instance, tab: Tab, address: NodeAddress): Promise<ProbeFrame> {
+    const described = await instance.connection.send("DOM.describeNode", { ...address, depth: 0 }, tab.session);
+    const node = isRecord(described["node"]) ? described["node"] : {};
+    return this.#frame(tab, str(node["frameId"]) || undefined);
+  }
+
+  /** HUI's world in one frame, created on first use. A frame keeps it until it commits a new
+   * document, which `Page.frameNavigated` forgets. */
+  async #world(instance: Instance, probe: ProbeFrame): Promise<number> {
+    const known = probe.worlds.get(probe.frameId);
+    if (known !== undefined) return known;
+    const created = await instance.connection.send("Page.createIsolatedWorld", { frameId: probe.frameId, worldName: WORLD_NAME }, probe.session);
+    const contextId = num(created["executionContextId"]);
+    if (!contextId) throw new BrowserToolError("The browser did not give HUI a world of its own in this page.", 502);
+    probe.worlds.set(probe.frameId, contextId);
+    return contextId;
+  }
+
+  /** Runs one probe inside a frame's own world, and once more in a world created again when
+   * the cached one belongs to a document the frame has already replaced. */
+  async #inWorld<T>(instance: Instance, probe: ProbeFrame, run: (contextId: number) => Promise<T>): Promise<T> {
+    try {
+      return await run(await this.#world(instance, probe));
+    } catch (error) {
+      if (!staleWorld(error)) throw error;
+      probe.worlds.delete(probe.frameId);
+      return run(await this.#world(instance, probe));
+    }
+  }
+
+  /** One expression read in HUI's world of a tab's frame, so a page neither sees the probe nor
+   * can break it. The result is the protocol's own, `exceptionDetails` and all. */
+  async #evaluate(
+    instance: Instance,
+    probe: ProbeFrame,
+    expression: string,
+    options: { awaitPromise?: boolean; timeoutMs?: number; settlement?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.#inWorld(instance, probe, (contextId) => instance.connection.send("Runtime.evaluate", {
+      expression, returnByValue: true, contextId,
+      ...(options.awaitPromise ? { awaitPromise: true } : {}),
+    }, probe.session, options.timeoutMs, options.settlement ? { trackSettlement: true } : undefined));
   }
 
   async #call(instance: Instance, tab: Tab, objectId: string, declaration: string, args: unknown[] = []): Promise<unknown> {
@@ -3250,8 +3347,11 @@ export class ManagedBrowser {
     const quad = await this.#box(instance, tab, target.backendNodeId, label);
     // A person does not land on the exact centre of a target, and a page can
     // tell when a click does; the point is checked for an overlay as it is,
-    // before anything is pressed.
-    const point = landingPoint(quad, Math.random);
+    // before anything is pressed. Rounded here, so the pixel the overlay check
+    // asked about, the pixel the pointer moves to and the pixel it presses on
+    // are one and the same.
+    const landed = landingPoint(quad, Math.random);
+    const point = { x: Math.round(landed.x), y: Math.round(landed.y) };
     // What sits at a page coordinate is the frame element, not the node inside it.
     if (requireHit && !target.frameId) await this.#assertHit(instance, tab, target, label, point.x, point.y);
     return point;
@@ -3270,11 +3370,13 @@ export class ManagedBrowser {
       return;
     }
     if (hitNode === undefined || hitNode === target.backendNodeId) return;
-    const element = await this.#resolve(instance, tab, target.backendNodeId, label);
+    // Both objects of one call have to come from the same world, so the hit node is read in
+    // the target's frame: the overlay check only runs for a target in this document.
+    const frame = this.#frame(tab, target.frameId);
+    const element = await this.#resolve(instance, tab, { backendNodeId: target.backendNodeId }, label, frame);
     let other = "";
     try {
-      const resolved = await instance.connection.send("DOM.resolveNode", { backendNodeId: hitNode, objectGroup: OBJECT_GROUP }, tab.session);
-      other = isRecord(resolved["object"]) ? str(resolved["object"]["objectId"]) : "";
+      other = await this.#resolve(instance, tab, { backendNodeId: hitNode }, label, frame);
     } catch {
       return;
     }
@@ -3295,6 +3397,7 @@ export class ManagedBrowser {
    * a page sees travel instead of a cursor that appears on its target. */
   async #moveTo(instance: Instance, tab: Tab, point: { x: number; y: number }): Promise<void> {
     let previous = tab.cursor ?? await this.#viewportCentre(instance, tab);
+    let moved = false;
     for (const step of cursorPath(previous, point, Math.random)) {
       const x = Math.round(step.x);
       const y = Math.round(step.y);
@@ -3304,8 +3407,17 @@ export class ManagedBrowser {
         type: "mouseMoved", x, y, button: "none", buttons: 0, movementX: x - previous.x, movementY: y - previous.y,
       }, tab.session);
       previous = { x, y };
+      moved = true;
     }
-    tab.cursor = point;
+    // A pointer parked on the target's own pixel would otherwise report a hover
+    // that moved nothing at all, so the last step is repeated: a real pointer
+    // still reports the position it settles on.
+    if (!moved) {
+      await instance.connection.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved", x: point.x, y: point.y, button: "none", buttons: 0, movementX: 0, movementY: 0,
+      }, tab.session);
+    }
+    tab.cursor = { x: point.x, y: point.y };
   }
 
   /** Where the pointer rests before this tab has moved it: the middle of what
@@ -3354,7 +3466,7 @@ export class ManagedBrowser {
     }
     for (const [index, character] of characters.entries()) {
       const stroke = characterStroke(character);
-      if (stroke) await this.#key(instance, tab, { ...stroke, modifiers: 0 });
+      if (stroke) await this.#key(instance, tab, stroke);
       else await instance.connection.send("Input.insertText", { text: character }, tab.session);
       if (index < characters.length - 1) await delay(TYPE_PAUSE_MIN_MS + Math.random() * TYPE_PAUSE_JITTER_MS);
     }
@@ -3384,7 +3496,7 @@ export class ManagedBrowser {
       for (const [index, character] of characters.entries()) {
         const stroke = characterStroke(character);
         if (!stroke) return undefined;
-        await this.#key(instance, tab, { ...stroke, modifiers: 0 });
+        await this.#key(instance, tab, stroke);
         if (index < characters.length - 1) await delay(TYPE_PAUSE_MIN_MS + Math.random() * TYPE_PAUSE_JITTER_MS);
       }
     } else {
@@ -3405,7 +3517,7 @@ export class ManagedBrowser {
    * of a popup), and input sent to it then waits for a frame that never comes.
    * Only a hidden tab is brought to the front; a visible one is left alone. */
   async #ensureVisible(instance: Instance, tab: Tab): Promise<void> {
-    const result = await instance.connection.send("Runtime.evaluate", { expression: "document.visibilityState", returnByValue: true }, tab.session, 5_000)
+    const result = await this.#evaluate(instance, this.#frame(tab), "document.visibilityState", { timeoutMs: 5_000 })
       .catch(() => undefined);
     const state = result && isRecord(result["result"]) ? result["result"]["value"] : undefined;
     if (state !== "visible") await instance.connection.send("Page.bringToFront", {}, tab.session).catch(() => undefined);
@@ -3416,7 +3528,7 @@ export class ManagedBrowser {
     switch (kind) {
       case "click": {
         const { target, label, relinked } = await this.#liveTarget(instance, tab, params["ref"]);
-        const objectId = await this.#resolve(instance, tab, target.backendNodeId, label);
+        const objectId = await this.#resolve(instance, tab, { backendNodeId: target.backendNodeId }, label, this.#frame(tab, target.frameId));
         const state = await this.#call(instance, tab, objectId, ELEMENT_STATE);
         if (isRecord(state) && state["hidden"] === true) throw new BrowserToolError(`${label} is not visible; scroll it into view or take a new snapshot.`, 409);
         if (isRecord(state) && state["disabled"] === true) throw new BrowserToolError(`${label} is disabled; nothing was clicked.`, 409);
@@ -3435,7 +3547,7 @@ export class ManagedBrowser {
         const text = params["text"];
         if (typeof text !== "string" || text.length > 20_000) throw new BrowserToolError("text must be a string of at most 20000 characters.");
         const { target, label, relinked } = await this.#liveTarget(instance, tab, params["ref"]);
-        const objectId = await this.#resolve(instance, tab, target.backendNodeId, label);
+        const objectId = await this.#resolve(instance, tab, { backendNodeId: target.backendNodeId }, label, this.#frame(tab, target.frameId));
         const state = await this.#call(instance, tab, objectId, PREPARE_TYPING, [params["append"] === true]);
         if (state === "not-editable") throw new BrowserToolError(`${label} is not a text field. Click it instead, or type into a textbox ref.`, 409);
         if (state === "read-only") throw new BrowserToolError(`${label} is disabled or read-only.`, 409);
@@ -3469,7 +3581,7 @@ export class ManagedBrowser {
           throw new BrowserToolError("values must list 1 to 20 option values or labels.");
         }
         const { target, label } = await this.#liveTarget(instance, tab, params["ref"]);
-        const objectId = await this.#resolve(instance, tab, target.backendNodeId, label);
+        const objectId = await this.#resolve(instance, tab, { backendNodeId: target.backendNodeId }, label, this.#frame(tab, target.frameId));
         // One option of a single select can be chosen the way a person chooses
         // it, so the page's own `input` and `change` handlers run; anything
         // else is set directly below, as before.
@@ -3503,14 +3615,13 @@ export class ManagedBrowser {
         let label: string;
         if (selector) {
           const nodeId = await this.#elementNode(instance, tab, selector);
-          const resolved = await instance.connection.send("DOM.resolveNode", { nodeId, objectGroup: OBJECT_GROUP }, tab.session);
-          objectId = isRecord(resolved["object"]) ? str(resolved["object"]["objectId"]) : "";
+          objectId = await this.#resolve(instance, tab, { nodeId }, selector).catch(() => "");
           if (!objectId) throw new BrowserToolError(`No element to upload to at ${selector}.`, 404);
           label = selector;
         } else {
           if (params["ref"] === undefined) throw new BrowserToolError("upload needs ref to the file input, or selector when the page hides it.");
           const live = await this.#liveTarget(instance, tab, params["ref"]);
-          objectId = await this.#resolve(instance, tab, live.target.backendNodeId, live.label);
+          objectId = await this.#resolve(instance, tab, { backendNodeId: live.target.backendNodeId }, live.label, this.#frame(tab, live.target.frameId));
           label = live.label;
         }
         const described = await this.#call(instance, tab, objectId, UPLOAD_TARGET);
@@ -3546,10 +3657,9 @@ export class ManagedBrowser {
             deltaX: 0, deltaY: chunk.deltaY,
           }, tab.session);
         }
-        const position = await instance.connection.send("Runtime.evaluate", {
-          expression: "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done([Math.round(scrollY), Math.round(document.documentElement.scrollHeight), innerHeight]))))",
-          awaitPromise: true, returnByValue: true,
-        }, tab.session, 5_000).catch(() => undefined);
+        const position = await this.#evaluate(instance, this.#frame(tab),
+          "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done([Math.round(scrollY), Math.round(document.documentElement.scrollHeight), innerHeight]))))",
+          { awaitPromise: true, timeoutMs: 5_000 }).catch(() => undefined);
         const value = position && isRecord(position["result"]) ? position["result"]["value"] : undefined;
         const [top, height, visible] = Array.isArray(value) ? value.map(num) : [];
         return { text: `Scrolled by ${deltaY} px at the center of the viewport${top !== undefined ? `; the page is at y=${top} of ${height} (${visible} px visible)` : ""}.` };
@@ -3595,7 +3705,7 @@ export class ManagedBrowser {
     for (;;) {
       let met = false;
       try {
-        const result = await instance.connection.send("Runtime.evaluate", { expression, returnByValue: true }, tab.session, 5_000);
+        const result = await this.#evaluate(instance, this.#frame(tab), expression, { timeoutMs: 5_000 });
         if (isRecord(result["exceptionDetails"])) {
           const message = exceptionText(result["exceptionDetails"]);
           if (/selector/iu.test(message)) throw new BrowserToolError(`selector is not valid CSS: ${message}`);
@@ -3705,7 +3815,7 @@ export class ManagedBrowser {
     if (ref === undefined && !selector) throw new BrowserToolError("Needs a ref from the latest snapshot or a CSS selector.");
     if (ref !== undefined) {
       const { target, label } = await this.#liveTarget(instance, tab, ref);
-      return { label, objectId: await this.#resolve(instance, tab, target.backendNodeId, label) };
+      return { label, objectId: await this.#resolve(instance, tab, { backendNodeId: target.backendNodeId }, label, this.#frame(tab, target.frameId)) };
     }
     let nodeId: number;
     try {
@@ -3714,8 +3824,7 @@ export class ManagedBrowser {
       if (error instanceof BrowserToolError && error.status === 404) return { label: selector! };
       throw error;
     }
-    const resolved = await instance.connection.send("DOM.resolveNode", { nodeId, objectGroup: OBJECT_GROUP }, tab.session);
-    const objectId = isRecord(resolved["object"]) ? str(resolved["object"]["objectId"]) : "";
+    const objectId = await this.#resolve(instance, tab, { nodeId }, selector!).catch(() => "");
     if (!objectId) throw new BrowserToolError(`No element matches ${selector}.`, 404);
     return { label: selector!, objectId };
   }
@@ -3729,7 +3838,7 @@ export class ManagedBrowser {
       throw new BrowserToolError(`get needs what: ${GET_WHAT.join(", ")}.`);
     }
     if (what === "title" || what === "url") {
-      const result = await instance.connection.send("Runtime.evaluate", { expression: what === "title" ? "document.title" : "location.href", returnByValue: true }, tab.session);
+      const result = await this.#evaluate(instance, this.#frame(tab), what === "title" ? "document.title" : "location.href");
       await this.#refreshInfo(instance, tab);
       const value = isRecord(result["result"]) ? str(result["result"]["value"]) : "";
       return { text: `${what === "title" ? "Title" : "URL"}: ${value}`, details: { action: "get", what, tab: this.#tabDetails(tab) } };
@@ -3737,7 +3846,7 @@ export class ManagedBrowser {
     if (what === "count") {
       const selector = optionalText(params, "selector", 1_000);
       if (!selector) throw new BrowserToolError("get count needs selector.");
-      const result = await instance.connection.send("Runtime.evaluate", { expression: `document.querySelectorAll(${JSON.stringify(selector)}).length`, returnByValue: true }, tab.session);
+      const result = await this.#evaluate(instance, this.#frame(tab), `document.querySelectorAll(${JSON.stringify(selector)}).length`);
       if (isRecord(result["exceptionDetails"])) throw new BrowserToolError(`selector is not valid CSS: ${exceptionText(result["exceptionDetails"])}`);
       const count = isRecord(result["result"]) ? num(result["result"]["value"]) : 0;
       return { text: `${count} element${count === 1 ? "" : "s"} ${count === 1 ? "matches" : "match"} ${selector}.`, details: { action: "get", what, count, tab: this.#tabDetails(tab) } };
@@ -3836,7 +3945,7 @@ export class ManagedBrowser {
       lines.push("", ...describeCookies(shown, { url: tab.url, now: Date.now() }));
       if (filter && shown.length !== cookies.length) lines.push(`Filtered to "${filter}" from ${cookies.length}.`);
     } else {
-      const result = await instance.connection.send("Runtime.evaluate", { expression: storageScript(what), returnByValue: true }, tab.session, 5_000);
+      const result = await this.#evaluate(instance, this.#frame(tab), storageScript(what), { timeoutMs: 5_000 });
       if (isRecord(result["exceptionDetails"])) throw new BrowserToolError("The page refused a storage read; it may block storage in this context.");
       const value = isRecord(result["result"]) ? result["result"]["value"] : undefined;
       const entries: StorageEntry[] = (Array.isArray(value) ? value : []).flatMap((entry) => {
@@ -3880,7 +3989,7 @@ export class ManagedBrowser {
         details: { action: "performance", operation, tab: this.#tabDetails(tab), nodes: Math.round(metrics["Nodes"] ?? 0), heapBytes: Math.round(metrics["JSHeapUsedSize"] ?? 0) },
       };
     }
-    const result = await instance.connection.send("Runtime.evaluate", { expression: TIMING_SCRIPT, returnByValue: true, awaitPromise: true }, tab.session, 5_000);
+    const result = await this.#evaluate(instance, this.#frame(tab), TIMING_SCRIPT, { awaitPromise: true, timeoutMs: 5_000 });
     if (isRecord(result["exceptionDetails"])) throw new BrowserToolError("The page refused a timing read; try again after it finishes loading.");
     const value = isRecord(result["result"]) && isRecord(result["result"]["value"]) ? result["result"]["value"] : {};
     const navigation = isRecord(value["navigation"]) ? value["navigation"] : undefined;
@@ -4000,7 +4109,7 @@ export class ManagedBrowser {
       ? Math.min(TEXT_MAX_CHARS, Math.max(100, Math.floor(params["maxChars"])))
       : TEXT_DEFAULT_CHARS;
     const expression = `(() => { const selector = ${JSON.stringify(selector ?? null)}; const root = selector ? document.querySelector(selector) : (document.querySelector("article") || document.querySelector("main, [role=main]") || document.body); return root ? { found: true, text: root.innerText || "" } : { found: false, text: "" }; })()`;
-    const result = await instance.connection.send("Runtime.evaluate", { expression, returnByValue: true }, tab.session);
+    const result = await this.#evaluate(instance, this.#frame(tab), expression);
     if (isRecord(result["exceptionDetails"])) throw new BrowserToolError(`selector is not valid CSS: ${exceptionText(result["exceptionDetails"])}`);
     const value = isRecord(result["result"]) && isRecord(result["result"]["value"]) ? result["result"]["value"] : {};
     if (value["found"] !== true) throw new BrowserToolError(`No element matches ${selector}.`, 404);
@@ -4086,7 +4195,7 @@ export class ManagedBrowser {
       const marker = pageNonce();
       annotated = { marker, count: boxes.length };
       if (boxes.length) {
-        await connection.send("Runtime.evaluate", { expression: annotationScript(marker, boxes), returnByValue: true }, tab.session, 5_000);
+        await this.#evaluate(instance, this.#frame(tab), annotationScript(marker, boxes), { timeoutMs: 5_000 });
       }
     }
     // The overlay stays until every capture of this call is done, so a JPEG
@@ -4101,9 +4210,9 @@ export class ManagedBrowser {
       if (bytes.length > MAX_IMAGE_BYTES) image = { data: await capture("jpeg"), mimeType: "image/jpeg" };
     } finally {
       if (annotated) {
-        await connection.send("Runtime.evaluate", {
-          expression: `document.querySelector(${JSON.stringify(`[data-hui-annotations="${annotated.marker}"]`)})?.remove()`,
-        }, tab.session, 2_000).catch(() => undefined);
+        await this.#evaluate(instance, this.#frame(tab),
+          `document.querySelector(${JSON.stringify(`[data-hui-annotations="${annotated.marker}"]`)})?.remove()`,
+          { timeoutMs: 2_000 }).catch(() => undefined);
       }
     }
     if (savePath) {
@@ -4128,8 +4237,23 @@ export class ManagedBrowser {
     };
   }
 
-  #console(owner: string, params: Record<string, unknown>): BrowserToolResult {
+  /** Starts recording a tab's console the first time a caller reads it. `Runtime.enable`
+   * replays what the page logged before this, and one more command awaited on the same
+   * session is what proves that replay was dispatched; a tab that went away answers with
+   * what HUI already holds instead of failing the read. */
+  async #recordConsole(instance: Instance, tab: Tab): Promise<void> {
+    if (tab.consoleEnabled) return;
+    await instance.connection.send("Runtime.enable", {}, tab.session);
+    // Marked before the flush below: a flush that could not land must not enable this tab
+    // again, which would replay every entry it already recorded.
+    tab.consoleEnabled = true;
+    await this.#evaluate(instance, this.#frame(tab), "1");
+  }
+
+  async #console(owner: string, params: Record<string, unknown>): Promise<BrowserToolResult> {
     const tab = this.#tabFor(owner, params["tabId"]);
+    const instance = this.#instance;
+    if (instance) await this.#recordConsole(instance, tab).catch(() => undefined);
     const errorsOnly = params["errorsOnly"] === true;
     const entries = tab.console.filter((entry) => !errorsOnly || entry.level === "error" || entry.level === "warning" || entry.level === "assert");
     const recent = entries.slice(-50);
@@ -4147,10 +4271,9 @@ export class ManagedBrowser {
   /** Resolves after the page has laid out and painted twice, so the next
    * snapshot or screenshot reflects a change that applies on the next frame. */
   async #nextFrames(instance: Instance, tab: Tab): Promise<void> {
-    await instance.connection.send("Runtime.evaluate", {
-      expression: "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
-      awaitPromise: true, returnByValue: true,
-    }, tab.session, 5_000).catch(() => undefined);
+    await this.#evaluate(instance, this.#frame(tab),
+      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+      { awaitPromise: true, timeoutMs: 5_000 }).catch(() => undefined);
   }
 
   async #resize(owner: string, params: Record<string, unknown>): Promise<BrowserToolResult> {
@@ -4172,8 +4295,13 @@ export class ManagedBrowser {
     await this.#ensureVisible(instance, tab);
     // A resized page sits in a window of its own size: keeping the old bounds
     // would leave `outerWidth` at the old width and a screen smaller than it.
+    // Only a headless window is placed and given a screen of its own; a visible
+    // one is the operator's, on their real screen, so its resize changes the
+    // page and nothing else.
     const placement = instance.headless ? await this.#placeWindow(instance, tab.targetId, { width, height }) : undefined;
-    await instance.connection.send("Emulation.setDeviceMetricsOverride", deviceMetrics({ width, height }, placement), tab.session);
+    await instance.connection.send("Emulation.setDeviceMetricsOverride", instance.headless
+      ? deviceMetrics({ width, height }, placement)
+      : { width, height, deviceScaleFactor: 1, mobile: false }, tab.session);
     await this.#nextFrames(instance, tab);
     return {
       text: `The viewport of tab ${tab.id} is now ${width}×${height}. Take a new snapshot or screenshot to see the layout.`,

@@ -92,6 +92,9 @@ export function parseKey(input: string): KeyStroke {
 
 /** The punctuation of a US keyboard, unshifted and shifted: both forms share the
  * key's `code` and its legacy `keyCode`, which is what a page reads. */
+/** The punctuation a US layout reaches with Shift held. */
+const SHIFTED_PUNCTUATION = /[_+{}|:"<>?~]/u;
+
 const PUNCTUATION: Record<string, [code: string, keyCode: number]> = {
   "-": ["Minus", 189], "_": ["Minus", 189],
   "=": ["Equal", 187], "+": ["Equal", 187],
@@ -113,20 +116,25 @@ const DIGIT_ROW: Record<string, string> = {
   "^": "Digit6", "&": "Digit7", "*": "Digit8", "(": "Digit9", ")": "Digit0",
 };
 
-/** The `{ key, code, keyCode, text }` Chrome on a US layout reports for one
- * printable ASCII character, or undefined for anything a key does not produce
- * (non-ASCII text, control characters, emoji and whole strings). */
-export function characterStroke(character: string): Omit<KeyStroke, "modifiers"> | undefined {
+/** CDP's Shift bit: held for every character a US layout reaches with Shift. */
+const SHIFT = 8;
+
+/** The `{ key, code, keyCode, text, modifiers }` Chrome on a US layout reports for
+ * one printable ASCII character, or undefined for anything a key does not produce
+ * (non-ASCII text, control characters, emoji and whole strings). A capital and a
+ * shifted symbol are typed with Shift held, as a person types them: a page that
+ * sees `key: "H"` without `shiftKey` has seen a keyboard that cannot exist. */
+export function characterStroke(character: string): KeyStroke | undefined {
   if ([...character].length !== 1) return undefined;
   if (/^[a-z]$/iu.test(character)) {
     const upper = character.toUpperCase();
-    return { key: character, code: `Key${upper}`, keyCode: upper.charCodeAt(0), text: character };
+    return { key: character, code: `Key${upper}`, keyCode: upper.charCodeAt(0), text: character, modifiers: character === upper ? SHIFT : 0 };
   }
-  if (/^[0-9]$/u.test(character)) return { key: character, code: `Digit${character}`, keyCode: character.charCodeAt(0), text: character };
-  if (character === " ") return { key: " ", code: "Space", keyCode: 32, text: " " };
+  if (/^[0-9]$/u.test(character)) return { key: character, code: `Digit${character}`, keyCode: character.charCodeAt(0), text: character, modifiers: 0 };
+  if (character === " ") return { key: " ", code: "Space", keyCode: 32, text: " ", modifiers: 0 };
   const shiftedDigit = DIGIT_ROW[character];
-  if (shiftedDigit) return { key: character, code: shiftedDigit, keyCode: Number(shiftedDigit.slice("Digit".length)) + 48, text: character };
+  if (shiftedDigit) return { key: character, code: shiftedDigit, keyCode: Number(shiftedDigit.slice("Digit".length)) + 48, text: character, modifiers: SHIFT };
   const punctuation = PUNCTUATION[character];
-  if (punctuation) return { key: character, code: punctuation[0], keyCode: punctuation[1], text: character };
+  if (punctuation) return { key: character, code: punctuation[0], keyCode: punctuation[1], text: character, modifiers: SHIFTED_PUNCTUATION.test(character) ? SHIFT : 0 };
   return undefined;
 }

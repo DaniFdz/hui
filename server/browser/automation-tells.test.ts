@@ -103,11 +103,11 @@ const PAGE = `<!doctype html>
     mirror();
   }, true);
   addEventListener('keydown', function (event) {
-    window.__log.keys.push([event.type, event.key, event.code, event.isTrusted]);
+    window.__log.keys.push([event.type, event.key, event.code, event.isTrusted, event.shiftKey]);
     mirror();
   }, true);
   addEventListener('keyup', function (event) {
-    window.__log.keys.push([event.type, event.key, event.code, event.isTrusted]);
+    window.__log.keys.push([event.type, event.key, event.code, event.isTrusted, event.shiftKey]);
     mirror();
   }, true);
   addEventListener('input', function (event) {
@@ -401,6 +401,14 @@ test("the managed browser gives a page no sign that an automation client drives 
   check(keys.length >= 14, `key events for "Hello 3": expected at least 14 (a keydown and a keyup per character), got ${keys.length}`);
   const untrustedKeys = keys.filter((entry) => entry[3] !== true);
   check(keys.length > 0 && untrustedKeys.length === 0, `key isTrusted: expected every key entry trusted, got ${untrustedKeys.length} untrusted of ${keys.length}`);
+  // A capital is Shift's own doing: a page that sees `key: "H"` without `shiftKey` has seen a
+  // keyboard no person owns, so the modifier has to agree with the character on every key event.
+  const shifted = new Map<string, boolean | undefined>();
+  for (const entry of keys) shifted.set(textOf(entry[1]), entry[4] === true);
+  check(shifted.get("H") === true, `shift for "H": expected shiftKey true, got ${JSON.stringify(shifted.get("H"))}`);
+  for (const plain of ["e", "l", "o", " ", "3"]) {
+    check(shifted.get(plain) === false, `shift for ${JSON.stringify(plain)}: expected shiftKey false, got ${JSON.stringify(shifted.get(plain))}`);
+  }
   const inputs = listOf(log["inputs"]).map(tupleOf);
   const untrustedInputs = inputs.filter((entry) => entry[1] !== true);
   check(inputs.length > 0 && untrustedInputs.length === 0, `input isTrusted: expected every input entry trusted, got ${untrustedInputs.length} untrusted of ${JSON.stringify(inputs)}`);
