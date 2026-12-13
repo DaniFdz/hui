@@ -83,6 +83,7 @@ import {
 import { registerAgentToolHandler } from "./agent-tools/bridge.ts";
 import { SubagentService } from "./agent-tools/subagents.ts";
 import { presentMediaForSession } from "./agent-tools/presented-media.ts";
+import { sessionTranscript } from "./agent-tools/session-transcript.ts";
 import { deliverDesktopNotification, notificationChatLink, notifyUser } from "./agent-tools/notifications.ts";
 import { createNotificationDelivery, notificationPushMessage, partialPushRecord } from "./notifications/delivery.ts";
 import { ntfyConfigured, ntfyMessage, publishNtfy } from "./notifications/ntfy.ts";
@@ -1164,6 +1165,11 @@ registerAgentToolHandler(async (invocation) => {
     const caller = (await readRegistry()).find(({ id }) => id === invocation.callerSessionId);
     if (!caller) throw new BrowserToolError("Conversation no longer exists.", 404);
     return managedBrowser.tool(caller.id, invocation.params, { cwd: resolveWorkingDirectory(caller.cwd) });
+  }
+  if (invocation.action === "session_transcript") {
+    // The caller is the HUI session the runtime bound this conversation to, never a tool argument: a conversation reads
+    // only its own transcript.
+    return sessionTranscript(invocation.callerSessionId, invocation.params, { signal: invocation.signal });
   }
   return invocation.action === "present_media"
     ? presentMediaForSession(invocation.callerSessionId, invocation.params)

@@ -4975,9 +4975,11 @@ recovery in a single SQLite store, `~/.config/hui/durable/harness.sqlite`
 step is checkpointed: after a gateway crash or restart the harness resumes the
 interrupted run by itself. A cut-off model request is sent again. An
 interrupted tool call is rerun only when its tool is marked replay-safe: HUI's
-read-only `sessions_list` and `sessions_history`, OptChat's memory reads, a
-bot's `write_soul`, `set_profile` and `load_skill`, and `request_access`,
-which keeps the operator's answer with the call so it is never asked twice.
+read-only `sessions_list`, `sessions_history`, `session_transcript`,
+`agents_wait` and `read_coordination`, OptChat's memory reads, a bot's
+`write_soul`, `update_user`, `update_memory`, `set_profile` and `load_skill`,
+and `request_access`, which keeps the operator's answer with the call so it is
+never asked twice.
 Every other HUI or coding tool call is reported to the model as interrupted.
 HUI therefore never sends its recovery prompt to a Durable session.
 
@@ -5041,7 +5043,10 @@ is never held, the session stays idle and the summary lands at the next
 boundary. A manual one can be cancelled alone, and Stop during a run cancels it
 as `Conversation.abort()` does; a background one keeps running. A rewind forks
 the history as it was, without a summary placed later. The transcript keeps the
-whole history with each summary in place.
+whole history with each summary in place. Each summary ends, in the model's
+request and in the chat alike, with one line naming `session_transcript`, the
+tool that reads the turns that summary replaced; the stored entry keeps the
+model's summary alone.
 
 `HUI_SESSION_RUNTIME=pi` starts new sessions on the PI SDK worker instead.
 Existing sessions keep the runtime they were created with until
@@ -5111,12 +5116,17 @@ not a PATH CLI upgrade, must maintain.
 `HUI_PI_CLI` can select an explicit binary. There is no automatic retry or backend
 switch during a turn. Only one runtime may own a session file at a time.
 
-Tools settings is global and does not require a session. It distinguishes shipped
-tools, default activation, configured package sources and the actual registered /
-active tools of an already-running session. Reading the global catalog never
-resolves packages, runs extensions or creates a transcript. Live inspection also
-shows schemas, load diagnostics and the effective prompt; cold inspection does
-not start the session. Terminal-only extension UI is not web UI.
+Tools settings are global and do not require a session; they are two pages.
+**Settings → Tools** holds what HUI's own tools are set to — Browser, Screen,
+Codemode, the notification tool, the question timeout and VS Code — and opens on
+one card per tool carrying the value it is set to now and jumping to that tool's
+section, so the page restates no switch it does not own. **Settings → Tool
+catalog** holds the tools HUI and PI ship grouped by the source that ships them,
+their default activation, the configured package sources and the actual
+registered / active tools of an already-running session. Reading the global
+catalog never resolves packages, runs extensions or creates a transcript. Live
+inspection also shows schemas, load diagnostics and the effective prompt; cold
+inspection does not start the session. Terminal-only extension UI is not web UI.
 
 The SDK uses HUI's base prompt unless PI resolves a user `SYSTEM.md` override.
 PI composes `APPEND_SYSTEM.md`, context files and skills. HUI contributes guidance

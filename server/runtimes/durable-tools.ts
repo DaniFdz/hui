@@ -15,7 +15,7 @@ type ConversationInvoker = (conversationId: ConversationId, action: string, para
 /** HUI tools an interrupted call may simply run again after a crash: they only read (`agents_wait` marks what it
  * returns as delivered, which a rerun returns again). Every other HUI action can have taken effect (a spawned child, a
  * typed terminal line), so it is not replayed: the model is told the call was interrupted and decides what to do. */
-const READ_ONLY = new Set(["sessions_list", "sessions_history", "agents_wait", "read_coordination"]);
+const READ_ONLY = new Set(["sessions_list", "sessions_history", "session_transcript", "agents_wait", "read_coordination"]);
 
 export function replayPolicy(name: string): "safe" | "unsafe" {
   return READ_ONLY.has(name) ? "safe" : "unsafe";

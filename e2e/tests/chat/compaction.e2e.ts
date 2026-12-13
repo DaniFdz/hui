@@ -1,10 +1,12 @@
 /**
  * /compact and Compact now summarize a Durable session beside the conversation, which stays Idle (CHAT-036, CHAT-039),
+ * the summary it shows ending with the line naming `session_transcript`, the tool that reads the turns it replaced,
  * and CHAT-039 reads the meter's Session total as the ledger of model calls does: none recorded yet on a fresh session,
  * the calls a streaming run already committed, and the whole conversation once it settles.
  */
 import { expect, type Screen } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
+import { RECALL_LINE, summaryNotice } from "./compaction-summary.ts";
 
 const LONG = `COMPACT_THREE ${"kept ".repeat(400)}`;
 
@@ -55,6 +57,9 @@ test("/compact with focus text adds a Context compacted divider after the last t
   await expect(transcript.getByText("FIXTURE_SUMMARY")).toBeHidden();
   await transcript.getByText("Show summary").tap();
   await expect(transcript.getByText("FIXTURE_SUMMARY")).toBeVisible();
+  // The summary ends with the line naming the tool that reads the turns it replaced.
+  await expect(summaryNotice(transcript).getByText(RECALL_LINE)).toBeVisible();
+  await expect.poll(async () => (await hui.textOf(summaryNotice(transcript))).trimEnd().endsWith(RECALL_LINE)).toBe(true);
 });
 
 test("The context ring opens Context usage with occupancy over the estimate of what it carries, the latest run's tokens, cost and Compact now, disabled while busy and absent in a bot's chat; with nothing new to summarize a Compaction failed divider stays until the next turn", { tags: ["CHAT-039"], platforms: ["web"] }, async ({ screen, hui }) => {

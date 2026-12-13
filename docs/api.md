@@ -499,7 +499,14 @@ PI's. `/compact [focus]` and **Compact now** start its compaction task
 threshold, and after a context overflow, always keeping `keepRecentTokens`
 verbatim. A summary at the conversation's thinking level may use the model's
 whole output cap, not Durable's `0.8 × reserveTokens`: adaptive and
-effort-based models spend their thinking from that cap too.
+effort-based models spend their thinking from that cap too. Every summary ends,
+both in the model's request and in the `compaction` entry the transcript shows,
+with one line naming the `session_transcript` tool, which reads the turns that
+summary dropped; the stored `CompactionEntry` keeps the model's summary alone.
+The line is unconditional: a conversation on a worker, and a bot's chat that
+turned the tool off, still carry it — a call on a worker answers with the host
+that holds the store instead, and a turned-off tool is offered again with
+`request_access`.
 
 - Only a blocking compaction (the threshold one above the line, or an overflow
   one) holds anything: its own run waits for the summary, and input meanwhile
@@ -1751,10 +1758,10 @@ pass per stopped session, in three tiers:
 
 1. **The rules, for free.** HUI leaves the session alone when it is not Autonomous, a bot's chat, a subagent, archived,
    `planning`, `paused`, its goal `complete` or `paused` — a settled goal is the only fact that settles a session — a
-   turn is going (`starting`, `running`, `reconnecting`, `disconnected`), a watcher or a subagent still works, a hard-blocked ask is
-   open, a screen reported an unsent composer draft in the last 10 minutes (the gateway sees no draft of its own), the
-   last prompt this gateway handed the session is less than 60 seconds old, or the stop's own fingerprint is the one it
-   last acted on. A run HUI lost
+   turn is going (`starting`, `running`, `reconnecting`, `disconnected`), a watcher or a subagent still works, an
+   absolute ask (a credential, a plan) is open, a screen reported an unsent composer draft in the last 10 minutes (the
+   gateway sees no draft of its own), the last prompt this gateway handed the session is less than 60 seconds old, or
+   the stop's own fingerprint is the one it last acted on. A run HUI lost
    (`runStartedAt` with no turn going) or one it is retrying after a failure is resumed mechanically, with
    `interruptedRunPrompt`, and no model is asked.
 2. **The judgment.** With Settings → Tools → Supervisor on `auto`, one strict-JSON verdict comes from the `supervisor`
@@ -1768,12 +1775,28 @@ pass per stopped session, in three tiers:
    technical question the session stopped on is answered by HUI itself, through the session's own question route, and
    the card says so with `[Supervisor answered]` and `autoAnsweredCount`.
 
-A **hard-blocked** ask is never answered and never continued past: a `secret` question, a `plan`, anything about a
-merge, deploy, delete, force-push, publish, production, credentials, billing, `DROP TABLE` or `rm -rf`, and a product
-or UX decision ("`ux`", "`ui preference`", "`product decision`", "`which design`", "`which approach do you
-prefer`", "`owner approval`"). Those stay on `/dashboard` for the operator, always. So does a questionnaire of more than
-one question: HUI's own answer carries one entry where the session wants one per question, so that card is the
-operator's alone and the session waits with it open.
+**One action list.** Every action only the operator may take is one entry of `OPERATOR_ONLY_CATEGORIES`
+(`server/coordination/supervisor-guards.ts`): merging a change, deploying, publishing, deleting something shared,
+spending money or billing, handling credentials, touching production, and a product or taste call, each with the words
+that hint at it. Tier 0, both judge prompts and the verdict post-check read that one list, so they cannot drift.
+
+**A hint, not a verdict.** A question the session is stopped on is never decided by its words. A `secret` question and
+a `plan` are absolute: they stay on `/dashboard` for the operator, always. So does a questionnaire of more than one
+question — HUI's own answer carries one entry where the session wants one per question, so that card is the operator's
+alone and the session waits with it open. Every other question goes to the judge, with the categories its own words
+hinted at, and the judge is told to answer only when the result is demonstrably local and recoverable and to escalate
+otherwise. A verdict that would take one of those actions anyway is refused: a `continue` whose next step would take
+one becomes `ask_operator`, and an `answer_technical` whose text would take one becomes `escalate_dashboard`. The check
+reads the words of what the gateway would do, so an answer that merely talks about merging is escalated too. An option
+a verdict picks is not itself read: the options are the session's own words, and the judge was told which categories
+applied. An escalated question is not judged again until its stop moves: the fingerprint is recorded with it.
+
+**Completion has to be provable.** A `done` verdict is settled only when the digest can point at something the session
+produced and HUI can check: a branch, a pull request, or a Task progress card whose steps are all completed. The newest
+reply is the claim, not the proof, so it does not count. Without one of those three, HUI does not record a success: it
+raises one `question` ask saying what is unproven, sets `paused`, and waits for the operator exactly as `ask_operator`
+does. A session whose work really leaves nothing behind, such as a read-only investigation, records its steps on the
+progress card, or settles through the operator's answer to that card.
 
 The supervisor stops driving a session whose continuations run out: two in a row that changed nothing
 (`noProgressStreak`), five without finishing the work (`supervisorAttempts`), or twenty over its whole life
@@ -1832,6 +1855,7 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 | `agents_wait` | `{ ids, timeoutSeconds? }`: 1-100 task (or child session) ids of the caller's own children; any other id rejects the call. Resolves when all have finished, at the timeout (default 600, 1-3600 s), or as soon as a message is steered to the caller (once per change of its steering queue in a tool round), with `{ completed: [{ taskId, sessionKey, label, status, result?, error? }], pending: [taskId], interrupted?: string }`; `interrupted` says a steered message ended the wait while tasks were pending. An abort rejects it. Returned results count as delivered. Replayed after a Durable crash |
 | `sessions_list` | Return metadata for at most 100 sessions in the caller's parent/child tree |
 | `sessions_history` | Return at most 100 recent structured entries from a visible session; tool entries are opt-in and the UTF-8 serialized result is capped at 80 KiB. A single entry larger than the cap becomes an explicit omission error entry |
+| `session_transcript` | Read the caller's **own** transcript, including the turns a compaction dropped from the summary the model was given. `{ action: "search", query, limit? }` returns `{ query, matches: [{ id, role: "user" \| "assistant", excerpt }], more, partial }`: matching turns newest first, `query` 2-200 characters (trimmed), `limit` 1-10 with 5 by default, an excerpt of about 160 characters around the match with the `…` convention, `more: true` when at least one older matching turn exists beyond the ones returned, and `partial: true` when the scan stopped at the newest 2,000 turns without reaching the conversation's start (or the call was aborted first), so older turns were not searched at all; `more` and `partial` are independent, and a search that returned its `limit` before either bound covered what it was asked for. `{ action: "read", id }` returns `{ id, role, text, truncated }`: that turn's text capped at 4,000 characters, `truncated: true` when it was cut. It reads the transcript of the caller's own registry record, a Durable conversation or a PI session file, at any point since the conversation's latest `/clear`; the caller is the HUI session the runtime bound the call to, never an argument, so another session's turns are never in it and its ids are unknown to it. A `read` scans the same newest 2,000 turns, so it finds only ids a search could have returned. A session imported from PI keeps the context edits its transcript recorded: a turn PI hid from the chat is still in the stored history and still findable here, as the Sessions page search has always read it. An unknown action, a query under 2 characters or over 200, a `limit` outside 1-10, an unknown id, a caller with no registry record, and a session on a remote worker ("This conversation runs on <machine>; its transcript cannot be read here.") are errors the model reads. The summary's line naming the tool is unconditional — a conversation on a worker, or a bot's chat that turned the tool off, still carries it — and this call is where a worker conversation says why it cannot answer here, while a turned-off tool is offered again with `request_access`. Replayed after a Durable crash |
 | `sessions_send` | Prompt or queue a message to a visible session; `timeoutSeconds: 0` is fire-and-forget, otherwise waits up to 120 seconds for the correlated reply |
 | `subagents` | List visible spawned tasks, steer a running child, or cancel an active child |
 | `record_goal_attempt` `{ hypothesis, value?, decision, metric?, note?, commit? }` | Append one measured attempt to the caller's own goal, and return it with the run number the log gave it. The first call is the baseline and must carry `metric` `{ label, unit?, direction: "lower" \| "higher" }`; that metric is fixed from then on. Every later call records one hypothesis with the value it measured — required on every decision except `running` — and a `decision` of `baseline`, `kept`, `reverted`, `discarded` or `running`. Refused with text naming what to correct, never thrown: no goal, a complete goal, an empty hypothesis, an unknown decision, a non-finite value, a settled attempt without a value, a second baseline, a settled attempt before the baseline, a metric on a later call, and text over its bound (hypothesis 200 characters, note 200, commit 40, metric label 80, unit 8). A paused or blocked goal still accepts attempts, and each recorded one advances the goal's `updatedAt`. Append only: nothing edits, deletes or reorders an attempt, and the log keeps the baseline plus the newest 49, numbering each run in sequence so the baseline stays run 1 |

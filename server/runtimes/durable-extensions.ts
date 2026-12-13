@@ -7,7 +7,9 @@
  * runs them through PI's own `ExtensionRunner`. The runner's actions and
  * context are bound to the Durable conversation: the session's tools and hooks
  * form one Durable extension (`pi:<HUI session>`), lifecycle events come from
- * the session's event stream, and dialogs become HUI questions. Extension code
+ * the session's event stream, and dialogs become HUI questions. The extension
+ * hook that shapes each model request also carries HUI's own line about the
+ * turns a compaction summary replaced (`compaction-recall.ts`). Extension code
  * runs in the gateway process.
  */
 import { randomUUID } from "node:crypto";
@@ -29,6 +31,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { AgentEvent } from "./durable-events.ts";
 import { safeSourceLabel } from "../pi/source-label.ts";
+import { messagesWithRecallFooter } from "./compaction-recall.ts";
 import { createPolicySettingsManager } from "./resource-policy.ts";
 import type { RuntimeCommand, RuntimeEvent, RuntimeQuestion, RuntimeQuestionResponse, RuntimeUsage } from "./types.ts";
 
@@ -677,10 +680,16 @@ export class DurableExtensions {
       }),
       hook(GenerationTask, {
         beforeRequest: async (request) => {
-          if (!this.#runner.hasHandlers("context") && !this.#runner.hasHandlers("context_with_system")) return undefined;
+          // The extensions' context handlers decide what this request carries; the compaction summary's line about the
+          // turns it dropped is HUI's own and goes on whatever they leave.
+          const handled = this.#runner.hasHandlers("context") || this.#runner.hasHandlers("context_with_system");
           // Handlers see custom messages as PI's `custom` role; the request carries them as user messages.
-          const result = convertToLlm(await this.#runner.emitContext(request.messages.map(asPi) as never));
-          return isDeepStrictEqual(result, request.messages) ? undefined : { messages: result };
+          const messages = handled
+            ? convertToLlm(await this.#runner.emitContext(request.messages.map(asPi) as never)) as Message[]
+            : request.messages;
+          const withFooter = messagesWithRecallFooter(messages);
+          if (withFooter) return { messages: withFooter };
+          return handled && !isDeepStrictEqual(messages, request.messages) ? { messages } : undefined;
         },
       }),
       hook(CompactionTask, {

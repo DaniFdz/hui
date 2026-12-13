@@ -1,4 +1,4 @@
-/** While a run is busy, Send steers it and holding Send enqueues follow-ups, which can be edited, removed, reordered and sent now (CHAT-005 to CHAT-008, CHAT-010); Send now sends the steers on at once, ahead of the tool call they wait behind (CHAT-085); a queued follow-up carries its attachments on its row and sends them once the run settles (CHAT-103). */
+/** While a run is busy, Send steers it and holding Send enqueues follow-ups, which can be edited, removed, reordered and sent now (CHAT-005 to CHAT-008, CHAT-010); Send now sends the steers on at once, ahead of the tool call they wait behind (CHAT-085); a queued follow-up carries its attachments on its row and sends them once the run settles (CHAT-104). */
 import { expect, type Screen } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -78,7 +78,7 @@ test("Holding Send enqueues follow-ups, which PI takes in order once the run set
   await expect(queue).toBeHidden();
 });
 
-test("A follow-up queued while a run is busy draws its attachments on its row and sends them once the run settles", { tags: ["CHAT-103"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("A follow-up queued while a run is busy draws its attachments on its row and sends them once the run settles", { tags: ["CHAT-104"], platforms: ["web"] }, async ({ screen, hui }) => {
   const { message, steer, queue, transcript, idle } = chat(screen);
   const rail = screen.getByLabel("Attached files");
 
