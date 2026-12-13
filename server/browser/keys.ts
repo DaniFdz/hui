@@ -2,6 +2,10 @@
  * Agent-friendly key names ("Enter", "Shift+Tab", "Control+A", "a") mapped to
  * CDP `Input.dispatchKeyEvent` fields. Only keys a page can observe through
  * ordinary keyboard events are supported; browser shortcuts are not.
+ *
+ * `characterStroke` answers the other question: what Chrome on a US layout
+ * reports for one character of text, so text can be typed as the keys a person
+ * presses instead of pasted in.
  */
 
 export type KeyStroke = {
@@ -84,4 +88,45 @@ export function parseKey(input: string): KeyStroke {
     ...(text ? { text } : {}),
     modifiers,
   };
+}
+
+/** The punctuation of a US keyboard, unshifted and shifted: both forms share the
+ * key's `code` and its legacy `keyCode`, which is what a page reads. */
+const PUNCTUATION: Record<string, [code: string, keyCode: number]> = {
+  "-": ["Minus", 189], "_": ["Minus", 189],
+  "=": ["Equal", 187], "+": ["Equal", 187],
+  "[": ["BracketLeft", 219], "{": ["BracketLeft", 219],
+  "]": ["BracketRight", 221], "}": ["BracketRight", 221],
+  "\\": ["Backslash", 220], "|": ["Backslash", 220],
+  ";": ["Semicolon", 186], ":": ["Semicolon", 186],
+  "'": ["Quote", 222], "\"": ["Quote", 222],
+  ",": ["Comma", 188], "<": ["Comma", 188],
+  ".": ["Period", 190], ">": ["Period", 190],
+  "/": ["Slash", 191], "?": ["Slash", 191],
+  "`": ["Backquote", 192], "~": ["Backquote", 192],
+};
+
+/** The digit row: `1` and `!` are the same physical key, so they share `code`
+ * and `keyCode` (49 for `!`, but 48 for `)`). */
+const DIGIT_ROW: Record<string, string> = {
+  "!": "Digit1", "@": "Digit2", "#": "Digit3", "$": "Digit4", "%": "Digit5",
+  "^": "Digit6", "&": "Digit7", "*": "Digit8", "(": "Digit9", ")": "Digit0",
+};
+
+/** The `{ key, code, keyCode, text }` Chrome on a US layout reports for one
+ * printable ASCII character, or undefined for anything a key does not produce
+ * (non-ASCII text, control characters, emoji and whole strings). */
+export function characterStroke(character: string): Omit<KeyStroke, "modifiers"> | undefined {
+  if ([...character].length !== 1) return undefined;
+  if (/^[a-z]$/iu.test(character)) {
+    const upper = character.toUpperCase();
+    return { key: character, code: `Key${upper}`, keyCode: upper.charCodeAt(0), text: character };
+  }
+  if (/^[0-9]$/u.test(character)) return { key: character, code: `Digit${character}`, keyCode: character.charCodeAt(0), text: character };
+  if (character === " ") return { key: " ", code: "Space", keyCode: 32, text: " " };
+  const shiftedDigit = DIGIT_ROW[character];
+  if (shiftedDigit) return { key: character, code: shiftedDigit, keyCode: Number(shiftedDigit.slice("Digit".length)) + 48, text: character };
+  const punctuation = PUNCTUATION[character];
+  if (punctuation) return { key: character, code: punctuation[0], keyCode: punctuation[1], text: character };
+  return undefined;
 }

@@ -281,7 +281,11 @@ test("the managed browser gives a page no sign that an automation client drives 
   // reused tab as much as in a window created per document (measured 3 of 14
   // runs, and 1 of 5). No launch switch or emulation payload removes it, so what
   // a page is asked for is the value it sees once its window has settled.
+  // The fixture writes that window after its load event, so the read waits for
+  // it rather than racing it.
+  await attempt("wait for the settled window", { action: "act", kind: "wait", text: '"settled":true', timeoutMs: 30_000 });
   const settled = readJson(await readText("text", "#settled", 4_000));
+  assert.ok(settled, "the fixture never published the window it settled into");
   assert.ok(settled["settled"] === true, "the fixture never published the window it settled into");
 
   // ── Identity ─────────────────────────────────────────────────────────────

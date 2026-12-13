@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { KeyParseError, parseKey } from "./keys.ts";
+import { KeyParseError, characterStroke, parseKey } from "./keys.ts";
 
 test("named keys, characters and modifiers map to CDP key events", () => {
   assert.deepEqual(parseKey("Enter"), { key: "Enter", code: "Enter", keyCode: 13, text: "\r", modifiers: 0 });
@@ -19,4 +19,27 @@ test("unknown keys and modifiers are rejected with guidance", () => {
   assert.throws(() => parseKey("Hyper+a"), /Unknown modifier "Hyper"/u);
   assert.throws(() => parseKey("Enterprise"), /Unknown key "Enterprise"/u);
   assert.throws(() => parseKey("x".repeat(41)), KeyParseError);
+});
+
+test("a printable character names the key a US layout presses for it", () => {
+  assert.deepEqual(characterStroke("a"), { key: "a", code: "KeyA", keyCode: 65, text: "a" });
+  assert.deepEqual(characterStroke("H"), { key: "H", code: "KeyH", keyCode: 72, text: "H" });
+  assert.deepEqual(characterStroke("7"), { key: "7", code: "Digit7", keyCode: 55, text: "7" });
+  assert.deepEqual(characterStroke(" "), { key: " ", code: "Space", keyCode: 32, text: " " });
+  // Shifted punctuation keeps the code and keyCode of the key it sits on.
+  assert.deepEqual(characterStroke("!"), { key: "!", code: "Digit1", keyCode: 49, text: "!" });
+  assert.deepEqual(characterStroke("("), { key: "(", code: "Digit9", keyCode: 57, text: "(" });
+  assert.deepEqual(characterStroke(")"), { key: ")", code: "Digit0", keyCode: 48, text: ")" });
+  assert.deepEqual(characterStroke("?"), { key: "?", code: "Slash", keyCode: 191, text: "?" });
+  assert.deepEqual(characterStroke("_"), { key: "_", code: "Minus", keyCode: 189, text: "_" });
+  assert.deepEqual(characterStroke("\\"), { key: "\\", code: "Backslash", keyCode: 220, text: "\\" });
+  assert.deepEqual(characterStroke("\""), { key: "\"", code: "Quote", keyCode: 222, text: "\"" });
+});
+
+test("a character no key produces has no stroke", () => {
+  assert.equal(characterStroke("é"), undefined);
+  assert.equal(characterStroke("😀"), undefined);
+  assert.equal(characterStroke("\n"), undefined);
+  assert.equal(characterStroke("ab"), undefined);
+  assert.equal(characterStroke(""), undefined);
 });

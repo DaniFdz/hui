@@ -35,9 +35,10 @@ import type { BrowserSettings } from "../hui-settings.ts";
 import { CdpConnection, CdpError, CdpInputTimeoutError, type CdpEvent, type CdpLateSettlement } from "./cdp.ts";
 import { defaultExecutableProbe, resolveBrowserExecutable, type BrowserExecutable, type ExecutableProbe } from "./executable.ts";
 import { deviceMetrics, userAgentOverride, type WindowPlacement } from "./identity.ts";
-import { KeyParseError, parseKey, type KeyStroke } from "./keys.ts";
+import { KeyParseError, characterStroke, parseKey, type KeyStroke } from "./keys.ts";
 import { buildHar, describeEntry, NetworkLog } from "./network.ts";
 import { describeMetrics, describeTimings, formatBytes, navigationFromEntry, type MetricMap, type PaintTiming } from "./performance.ts";
+import { cursorPath, landingPoint, pressDwell, scrollChunks } from "./pointer.ts";
 import { describeCookies, describeStorage, matching, type CookieInfo, type StorageEntry } from "./storage.ts";
 import { allowsUrl, blockedOriginMessage } from "./origins.ts";
 import type { SiteSecret, SiteSecretView } from "./secrets.ts";
@@ -211,6 +212,9 @@ type Tab = {
   metricsEnabled?: boolean;
   /** `Network.enable` was sent for cookie reads (capture has its own log). */
   cookiesEnabled?: boolean;
+  /** Where this tab's virtual pointer is, so a move starts where the last one
+   * ended instead of teleporting to its target. */
+  cursor?: { x: number; y: number };
 };
 
 /** Uncertain operator mutations retain exclusive ownership until Chrome answers or the tab is disposed. */
@@ -841,6 +845,14 @@ const UPLOAD_TARGET = String.raw`function () {
 const UPLOAD_FILES = String.raw`function () {
   return Array.from(this.files ?? [], (file) => file.name);
 }`;
+/** Text typed as individual keys while the caller asked for at most this many
+ * code points; longer text arrives in one insertion, because a dispatch per
+ * character costs more than a page can tell apart. */
+const TYPE_AS_KEYS = 200;
+/** The pause between two typed characters: a person's fingers are not a loop. */
+const TYPE_PAUSE_MIN_MS = 4;
+const TYPE_PAUSE_JITTER_MS = 10;
+
 const PREPARE_TYPING = String.raw`function (append) {
   let element = this;
   if (element instanceof HTMLLabelElement && element.control) element = element.control;
@@ -884,6 +896,56 @@ const SELECT_OPTIONS = String.raw`function (values) {
   this.dispatchEvent(new Event("change", { bubbles: true }));
   return { selected: Array.from(this.selectedOptions).map((option) => option.label || option.value) };
 }`;
+
+/** What a native select holds, as the page sees it: enough to plan a selection
+ * from the keyboard, and to check afterwards that it landed where it should. */
+const SELECT_STATE = String.raw`function () {
+  if (!(this instanceof HTMLSelectElement)) return null;
+  return {
+    multiple: this.multiple,
+    disabled: this.disabled,
+    value: this.value,
+    selected: Array.from(this.selectedOptions, (option) => option.label || option.value),
+    options: Array.from(this.options, (option, index) => ({
+      index, value: option.value, label: option.label || option.value, text: (option.textContent || "").trim(), disabled: option.disabled,
+    })),
+  };
+}`;
+
+/** One option of a native select, as `SELECT_STATE` reads it. */
+type SelectOptionState = { index: number; value: string; label: string; text: string; disabled: boolean };
+
+/** A native select's shape and current selection, as `SELECT_STATE` reads it. */
+type SelectState = { multiple: boolean; disabled: boolean; value: string; selected: string[]; options: SelectOptionState[] };
+
+function selectStateOf(value: unknown): SelectState | undefined {
+  if (!isRecord(value) || !Array.isArray(value["options"])) return undefined;
+  return {
+    multiple: value["multiple"] === true,
+    disabled: value["disabled"] === true,
+    value: str(value["value"]),
+    selected: (Array.isArray(value["selected"]) ? value["selected"] : []).map(str),
+    options: value["options"].filter(isRecord).flatMap((option) => typeof option["index"] === "number" ? [{
+      index: option["index"], value: str(option["value"]), label: str(option["label"]), text: str(option["text"]), disabled: option["disabled"] === true,
+    }] : []),
+  };
+}
+
+/** The shortest leading text that only this option's label matches: what a
+ * person types to jump to it. Undefined when another option shares the start of
+ * the label (no prefix can name this one alone), or when a character of it is
+ * not one a key produces, so it cannot be typed at all. */
+function uniquePrefix(options: readonly SelectOptionState[], label: string): string | undefined {
+  const wanted = label.toLowerCase();
+  for (let length = 1; length <= wanted.length; length += 1) {
+    const typed = wanted.slice(0, length);
+    const matches = options.filter((option) => (option.label || option.value).toLowerCase().startsWith(typed));
+    if (matches.length !== 1) continue;
+    const prefix = label.slice(0, length);
+    return [...prefix].every((character) => characterStroke(character)) ? prefix : undefined;
+  }
+  return undefined;
+}
 
 export class ManagedBrowser {
   readonly #profileDir: string;
@@ -2647,9 +2709,10 @@ export class ManagedBrowser {
     this.#byTarget.set(targetId, tab);
     this.#bySession.set(session, tab);
     try {
-      // A headless window is created without bounds, so a page loading into it
-      // reads `outerWidth === 0`, which no real browser shows. Size it and learn
-      // where it sits before the first document can see any of it.
+      // A headless window is sized and placed before any document the caller
+      // asks for: its bounds are what the page's `screenX`/`screenY` and its
+      // outer size come from, and a window nobody placed reports the screen's
+      // own corner. See `#placeWindow` for the browser that refuses.
       const placement = instance.headless ? await this.#placeWindow(instance, targetId, this.#window) : undefined;
       const identity = instance.headless ? userAgentOverride({ product: instance.version, userAgent: instance.userAgent }) : undefined;
       const [tree] = await Promise.all([
@@ -2687,12 +2750,12 @@ export class ManagedBrowser {
     return tab;
   }
 
-  /** A window this browser just created has no bounds yet, and a page that
-   * loads into it reads `outerWidth === 0` and `screenX === 0` on a screen the
-   * window is not on. Give it the size the page is pinned to and read back
-   * where it landed, so the metrics override can sit it there. A browser that
-   * refuses either command keeps whatever it has: an attach never fails over
-   * geometry. */
+  /** A window this browser just created is not laid out yet: a page in it reads
+   * `screenX === 0` and `screenY === 0`, the screen's own corner, whatever corner
+   * the window really sits at. Give it the size the page is pinned to and read
+   * back where it landed, so the metrics override can sit the page there. A
+   * browser that refuses either command keeps whatever it has: an attach never
+   * fails over geometry. */
   async #placeWindow(instance: Instance, targetId: string, size: { width: number; height: number }): Promise<Partial<WindowPlacement>> {
     const connection = instance.connection;
     const opened = await connection.send("Browser.getWindowForTarget", { targetId }).catch((): Record<string, unknown> => ({}));
@@ -3185,11 +3248,13 @@ export class ManagedBrowser {
 
   async #point(instance: Instance, tab: Tab, target: SnapshotTarget, label: string, requireHit: boolean): Promise<{ x: number; y: number }> {
     const quad = await this.#box(instance, tab, target.backendNodeId, label);
-    const x = ((quad[0] ?? 0) + (quad[2] ?? 0) + (quad[4] ?? 0) + (quad[6] ?? 0)) / 4;
-    const y = ((quad[1] ?? 0) + (quad[3] ?? 0) + (quad[5] ?? 0) + (quad[7] ?? 0)) / 4;
+    // A person does not land on the exact centre of a target, and a page can
+    // tell when a click does; the point is checked for an overlay as it is,
+    // before anything is pressed.
+    const point = landingPoint(quad, Math.random);
     // What sits at a page coordinate is the frame element, not the node inside it.
-    if (requireHit && !target.frameId) await this.#assertHit(instance, tab, target, label, x, y);
-    return { x, y };
+    if (requireHit && !target.frameId) await this.#assertHit(instance, tab, target, label, point.x, point.y);
+    return point;
   }
 
   /** A real mouse click lands on whatever is on top; refuse to click an
@@ -3224,11 +3289,40 @@ export class ManagedBrowser {
     }
   }
 
+  /** Moves this tab's pointer to `point` the way a hand does: several eased
+   * `mouseMoved` events that carry their own movement, starting wherever the
+   * last move left the pointer (the centre of the viewport the first time), so
+   * a page sees travel instead of a cursor that appears on its target. */
+  async #moveTo(instance: Instance, tab: Tab, point: { x: number; y: number }): Promise<void> {
+    let previous = tab.cursor ?? await this.#viewportCentre(instance, tab);
+    for (const step of cursorPath(previous, point, Math.random)) {
+      const x = Math.round(step.x);
+      const y = Math.round(step.y);
+      // A pointer already on a pixel does not report moving to it.
+      if (x === previous.x && y === previous.y) continue;
+      await instance.connection.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved", x, y, button: "none", buttons: 0, movementX: x - previous.x, movementY: y - previous.y,
+      }, tab.session);
+      previous = { x, y };
+    }
+    tab.cursor = point;
+  }
+
+  /** Where the pointer rests before this tab has moved it: the middle of what
+   * the page shows, not a corner nobody would leave it in. */
+  async #viewportCentre(instance: Instance, tab: Tab): Promise<{ x: number; y: number }> {
+    const metrics = await instance.connection.send("Page.getLayoutMetrics", {}, tab.session).catch(() => undefined);
+    const viewport = metrics && isRecord(metrics["cssVisualViewport"]) ? metrics["cssVisualViewport"] : {};
+    return { x: Math.round((num(viewport["clientWidth"]) || this.#window.width) / 2), y: Math.round((num(viewport["clientHeight"]) || this.#window.height) / 2) };
+  }
+
+  /** Presses and releases at `point`: a click a person made holds the button for
+   * a moment, and a double click sends two of them. */
   async #mouse(instance: Instance, tab: Tab, point: { x: number; y: number }, clicks: number): Promise<void> {
     const send = (params: Record<string, unknown>) => instance.connection.send("Input.dispatchMouseEvent", { ...point, ...params }, tab.session);
-    await send({ type: "mouseMoved", button: "none", buttons: 0 });
     for (let count = 1; count <= clicks; count += 1) {
       await send({ type: "mousePressed", button: "left", buttons: 1, clickCount: count });
+      await delay(pressDwell(Math.random));
       await send({ type: "mouseReleased", button: "left", buttons: 0, clickCount: count });
     }
   }
@@ -3244,6 +3338,67 @@ export class ManagedBrowser {
       ...(stroke.text ? { text: stroke.text, unmodifiedText: stroke.text } : {}),
     }, tab.session);
     await instance.connection.send("Input.dispatchKeyEvent", { type: "keyUp", ...base }, tab.session);
+  }
+
+  /** Types text as keys, one per character and with a person's pause between
+   * them, so a page's `keydown`, `keyup` and `input` handlers all run and see
+   * trusted events. Text of no key at all (non-ASCII, IME output) is inserted as
+   * that character instead, and a long text arrives in one insertion: the cost
+   * of a dispatch per character stops paying for itself past a couple of
+   * hundred of them. */
+  async #typeText(instance: Instance, tab: Tab, text: string): Promise<void> {
+    const characters = [...text];
+    if (characters.length > TYPE_AS_KEYS) {
+      await instance.connection.send("Input.insertText", { text }, tab.session);
+      return;
+    }
+    for (const [index, character] of characters.entries()) {
+      const stroke = characterStroke(character);
+      if (stroke) await this.#key(instance, tab, { ...stroke, modifiers: 0 });
+      else await instance.connection.send("Input.insertText", { text: character }, tab.session);
+      if (index < characters.length - 1) await delay(TYPE_PAUSE_MIN_MS + Math.random() * TYPE_PAUSE_JITTER_MS);
+    }
+  }
+
+  /** Chooses one option of a single select from the keyboard: type the shortest
+   * prefix of its label no other option starts with, or walk to it from Home or
+   * End with the shorter run of arrow keys. The page then sees trusted `input`
+   * and `change` events, and its own `change` handler runs. Returns the labels
+   * the page settles on, or undefined when it did not land on the requested
+   * option, so the caller sets it directly instead of leaving a wrong value. */
+  async #selectFromKeyboard(instance: Instance, tab: Tab, target: SnapshotTarget, objectId: string, state: SelectState, value: string): Promise<string[] | undefined> {
+    const option = state.options.find((candidate) => candidate.value === value || candidate.label === value || candidate.text === value);
+    if (!option || state.disabled) return undefined;
+    const chosen = option.label || option.value;
+    const selectable = state.options.filter((candidate) => !candidate.disabled);
+    const position = selectable.findIndex((candidate) => candidate.index === option.index);
+    const typed = uniquePrefix(selectable, chosen);
+    if (!typed && position < 0) return undefined;
+    try {
+      await instance.connection.send("DOM.focus", { backendNodeId: target.backendNodeId }, tab.session);
+    } catch {
+      return undefined;
+    }
+    if (typed) {
+      const characters = [...typed];
+      for (const [index, character] of characters.entries()) {
+        const stroke = characterStroke(character);
+        if (!stroke) return undefined;
+        await this.#key(instance, tab, { ...stroke, modifiers: 0 });
+        if (index < characters.length - 1) await delay(TYPE_PAUSE_MIN_MS + Math.random() * TYPE_PAUSE_JITTER_MS);
+      }
+    } else {
+      // Home selects the first option and End the last, so reach the chosen
+      // option from whichever end needs fewer presses.
+      const fromEnd = selectable.length - 1 - position;
+      const stop = fromEnd < position ? "End" : "Home";
+      const presses = stop === "End" ? fromEnd : position;
+      await this.#key(instance, tab, parseKey(stop));
+      for (let press = 0; press < presses; press += 1) await this.#key(instance, tab, parseKey(stop === "End" ? "ArrowUp" : "ArrowDown"));
+    }
+    const after = selectStateOf(await this.#call(instance, tab, objectId, SELECT_STATE));
+    if (!after || after.value !== option.value) return undefined;
+    return after.selected.length ? after.selected : [chosen];
   }
 
   /** Chromium stops producing frames for a hidden tab (for example the opener
@@ -3266,13 +3421,14 @@ export class ManagedBrowser {
         if (isRecord(state) && state["hidden"] === true) throw new BrowserToolError(`${label} is not visible; scroll it into view or take a new snapshot.`, 409);
         if (isRecord(state) && state["disabled"] === true) throw new BrowserToolError(`${label} is disabled; nothing was clicked.`, 409);
         const point = await this.#point(instance, tab, target, label, true);
+        await this.#moveTo(instance, tab, point);
         await this.#mouse(instance, tab, point, params["double"] === true ? 2 : 1);
         return { text: `${params["double"] === true ? "Double-clicked" : "Clicked"} ${label}.${relinked ? RELINKED_NOTE : ""}`, point };
       }
       case "hover": {
         const { target, label, relinked } = await this.#liveTarget(instance, tab, params["ref"]);
         const point = await this.#point(instance, tab, target, label, false);
-        await instance.connection.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, button: "none", buttons: 0 }, tab.session);
+        await this.#moveTo(instance, tab, point);
         return { text: `Hovered ${label}.${relinked ? RELINKED_NOTE : ""}`, point };
       }
       case "type": {
@@ -3283,7 +3439,7 @@ export class ManagedBrowser {
         const state = await this.#call(instance, tab, objectId, PREPARE_TYPING, [params["append"] === true]);
         if (state === "not-editable") throw new BrowserToolError(`${label} is not a text field. Click it instead, or type into a textbox ref.`, 409);
         if (state === "read-only") throw new BrowserToolError(`${label} is disabled or read-only.`, 409);
-        if (text) await instance.connection.send("Input.insertText", { text }, tab.session);
+        if (text) await this.#typeText(instance, tab, text);
         if (params["submit"] === true) await this.#key(instance, tab, parseKey("Enter"));
         return { text: `Typed ${[...text].length} character${[...text].length === 1 ? "" : "s"} into ${label}${params["submit"] === true ? " and pressed Enter" : ""}.${relinked ? RELINKED_NOTE : ""}` };
       }
@@ -3314,6 +3470,16 @@ export class ManagedBrowser {
         }
         const { target, label } = await this.#liveTarget(instance, tab, params["ref"]);
         const objectId = await this.#resolve(instance, tab, target.backendNodeId, label);
+        // One option of a single select can be chosen the way a person chooses
+        // it, so the page's own `input` and `change` handlers run; anything
+        // else is set directly below, as before.
+        if (values.length === 1) {
+          const shape = selectStateOf(await this.#call(instance, tab, objectId, SELECT_STATE));
+          if (shape && !shape.multiple) {
+            const driven = await this.#selectFromKeyboard(instance, tab, target, objectId, shape, String(values[0]));
+            if (driven) return { text: `Selected ${driven.join(", ")} in ${label}.` };
+          }
+        }
         const result = await this.#call(instance, tab, objectId, SELECT_OPTIONS, [values]);
         if (isRecord(result) && result["error"] === "not-select") throw new BrowserToolError(`${label} is not a native select. Click it and then click the option instead.`, 409);
         if (isRecord(result) && result["error"] === "no-match") {
@@ -3372,9 +3538,14 @@ export class ManagedBrowser {
         if (typeof deltaY !== "number" || !Number.isFinite(deltaY) || Math.abs(deltaY) > 20_000) throw new BrowserToolError("deltaY must be a number of pixels between -20000 and 20000.");
         const metrics = await instance.connection.send("Page.getLayoutMetrics", {}, tab.session);
         const viewport = isRecord(metrics["cssVisualViewport"]) ? metrics["cssVisualViewport"] : {};
-        await instance.connection.send("Input.dispatchMouseEvent", {
-          type: "mouseWheel", x: num(viewport["clientWidth"]) / 2, y: num(viewport["clientHeight"]) / 2, deltaX: 0, deltaY,
-        }, tab.session);
+        // A wheel gesture arrives as several ticks from slightly different
+        // points near the middle of the page, not one jump from its exact centre.
+        for (const chunk of scrollChunks(deltaY, Math.random)) {
+          await instance.connection.send("Input.dispatchMouseEvent", {
+            type: "mouseWheel", x: Math.round(num(viewport["clientWidth"]) / 2) + chunk.offsetX, y: Math.round(num(viewport["clientHeight"]) / 2) + chunk.offsetY,
+            deltaX: 0, deltaY: chunk.deltaY,
+          }, tab.session);
+        }
         const position = await instance.connection.send("Runtime.evaluate", {
           expression: "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done([Math.round(scrollY), Math.round(document.documentElement.scrollHeight), innerHeight]))))",
           awaitPromise: true, returnByValue: true,
