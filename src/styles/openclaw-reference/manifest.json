@@ -27,8 +27,8 @@
     {
       "file": "base.css",
       "source": "ui/src/styles/base.css",
-      "kind": "verbatim",
-      "sha256": "fa8ced2ada608efe523e1154aaf15b4fc57d04cc5c8aec2f7ac263e63e36cd63",
+      "kind": "excerpt",
+      "sha256": "6a1424cbc90b23df259996cea802ab420af1143b9b5563b72f5f69fd478a9d37",
       "sourceSha256": "fa8ced2ada608efe523e1154aaf15b4fc57d04cc5c8aec2f7ac263e63e36cd63"
     },
     {
@@ -209,8 +209,8 @@
     {
       "file": "select-picker.css",
       "source": "ui/src/styles/select-picker.css",
-      "kind": "verbatim",
-      "sha256": "a8439e4a4a25f8e62b5487686a2743c1c1519b9e72afd2a5e024afdd2cefb082",
+      "kind": "excerpt",
+      "sha256": "9e5cc50b7dd07f835a89f450747fbcc04226cb61d7911b0fbaea4060098b1d9e",
       "sourceSha256": "a8439e4a4a25f8e62b5487686a2743c1c1519b9e72afd2a5e024afdd2cefb082"
     },
     {

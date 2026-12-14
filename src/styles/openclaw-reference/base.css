@@ -778,10 +778,19 @@ html.theme-transition::view-transition-old(theme) {
   z-index: 1;
 }
 
+/* The group's own animation is what ends the whole transition in Chromium; naming one duration for both keeps the
+   circular reveal from being clipped at the group's 0.25s default. */
+html.theme-transition::view-transition-group(theme),
+html.theme-transition::view-transition-new(theme) {
+  animation-duration: var(--duration-slow);
+}
+
 html.theme-transition::view-transition-new(theme) {
   mix-blend-mode: normal;
   z-index: 2;
-  animation: theme-circle-transition 0.4s var(--ease-out) forwards;
+  animation-name: theme-circle-transition;
+  animation-timing-function: var(--ease-out);
+  animation-fill-mode: forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
