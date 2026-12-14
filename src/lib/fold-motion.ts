@@ -18,11 +18,7 @@ function reducedMotion(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-/**
- * Takes over the click that would close `details`, when there is motion to close it with: the native toggle is
- * cancelled, the body plays out and the fold itself closes once the animation lands. `true` says the click was taken
- * over; `false` leaves it to the browser, which closes without motion.
- */
+/** `true` says the click was taken over; `false` leaves it to the browser, which closes without motion. */
 export function foldClosed(details: HTMLDetailsElement | null, event: Event): boolean {
   const body = details ? [...details.children].find((child) => child.tagName !== "SUMMARY") : undefined;
   if (!details || !body) return false;
