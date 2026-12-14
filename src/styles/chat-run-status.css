@@ -576,27 +576,6 @@
   max-height: 24dvh;
 }
 
-.chat-run-status__plan {
-  display: grid;
-  gap: 8px;
-}
-
-.chat-run-status__recompute {
-  flex: none;
-  min-height: 24px;
-  padding: 2px 5px;
-  font-size: 11px;
-}
-
-.chat-run-status__plan-current {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .chat-run-status__chevron {
   display: inline-flex;
   color: var(--muted);
@@ -610,77 +589,6 @@
 
 .chat-run-status__success[open] > .chat-run-status__section-head .chat-run-status__chevron svg {
   transform: rotate(180deg);
-}
-
-.chat-run-status__steps {
-  display: grid;
-  gap: 7px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.chat-run-status__step {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.chat-run-status__step[data-status="in_progress"] {
-  color: var(--text);
-}
-
-.chat-run-status__step-mark {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 13px;
-  height: 16px;
-  color: var(--muted);
-}
-
-.chat-run-status__step-mark > svg {
-  width: 12px;
-  height: 12px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 2px;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.chat-run-status__step[data-status="completed"] .chat-run-status__step-mark {
-  color: var(--ok);
-}
-
-.chat-run-status__step[data-status="in_progress"] .chat-run-status__step-mark {
-  color: var(--accent);
-}
-
-.chat-run-status__step-mark > .session-run-spinner {
-  width: 12px;
-  height: 12px;
-}
-
-.chat-run-status__plan-note {
-  margin-top: 9px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border);
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.chat-run-status__plan-note > :is(p, ul, ol):first-child {
-  margin-top: 0;
-}
-
-.chat-run-status__plan-note > :is(p, ul, ol):last-child {
-  margin-bottom: 0;
 }
 
 .chat-run-status__markers {

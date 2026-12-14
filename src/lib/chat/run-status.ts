@@ -211,6 +211,20 @@ function currentStep(steps: readonly ProgressStep[]): ProgressStep | undefined {
     ?? steps.at(-1);
 }
 
+/** The phase the Agent Plan card draws: the session's run in hand, a finished plan, or a plan waiting for the next turn. */
+export type ProgressPhase = "draft" | "running" | "done";
+
+/** A plan is running while its session runs, done once every step is done, and otherwise paused between turns. */
+export function progressPhase(plan: Pick<RunStatusPlan, "allComplete">, running: boolean): ProgressPhase {
+  if (running) return "running";
+  return plan.allComplete ? "done" : "draft";
+}
+
+/** The word the card's status tray prints before its done-of-total count. */
+export function progressPhaseLabel(phase: ProgressPhase): string {
+  return phase === "running" ? "Running" : phase === "done" ? "Done" : "Paused";
+}
+
 /** The latest batch of helpers, counted the way the old Parallel tasks card counted it: a cancelled or timed-out
  * helper is in the failed-or-stopped bucket, and only a completed one counts as done. */
 function helperSummary(tasks: readonly SubagentTaskView[]): RunStatusHelpers | undefined {

@@ -26,11 +26,11 @@ import type { SessionGoal, SessionView, SubagentTaskView } from "../../api/sessi
 import { compactRelativeTime } from "../../lib/bots/roster.ts";
 import { prefersReducedMotion } from "../../lib/motion.ts";
 import { mountEditorAtEnd } from "../../lib/composer/textarea.ts";
-import { markdownBlocks } from "../../lib/markdown/blocks.ts";
 import { formatChangePercent, formatMetricValue, formatSignedValue, goalMeasure } from "../../lib/goal-attempts.ts";
 import {
   goalSectionStatus,
   goalStatusLabel,
+  progressPhase,
   runStatus,
   runStatusHeadCopyTiming,
   runStatusMorphBoxes,
@@ -48,10 +48,10 @@ import {
   type RunStatusSessionRow,
   type RunStatusTone,
 } from "../../lib/chat/run-status.ts";
-import { renderMarkdown } from "../../lib/markdown/markdown.ts";
 import { relativeTime } from "../../lib/message-metadata.ts";
 import { subagentElapsed, subagentVisualState, type SubagentVisualState } from "../../lib/subagent-activity.ts";
 import { icons } from "../../lib/icons.ts";
+import { renderAgentPlan } from "./agent-plan.ts";
 import { renderWatcherRows, type WatcherActivityProps } from "./watcher-activity.ts";
 
 /** The goal editor's transient state: whether the objective is being retyped and why a save was refused. */
@@ -255,27 +255,26 @@ function renderChildSessions(props: RunStatusProps, model: RunStatusModel) {
   </section>`;
 }
 
-function renderPlan(props: RunStatusProps, model: RunStatusModel, id: string) {
+function renderPlan(props: RunStatusProps, model: RunStatusModel) {
   const plan = model.plan;
   if (!plan) return nothing;
-  const body = html`
-    ${plan.steps.length > 0 ? html`<div class="chat-run-status__steps-region" role="region" aria-label="Task progress steps" data-testid="task-progress-steps"><ol class="chat-run-status__steps">${plan.steps.map((step) => html`<li class="chat-run-status__step" data-status=${step.status} data-testid="task-progress-step">
-      <span class="chat-run-status__step-mark" aria-hidden="true">${step.status === "completed" ? icons.check : step.status === "in_progress" ? html`<span class="session-run-spinner"></span>` : icons.circle}</span>
-      <span>${step.step}</span>
-    </li>`)}</ol></div>` : nothing}
-    ${plan.markdown ? html`<div class="chat-run-status__plan-note" ${markdownBlocks()}>${renderMarkdown(plan.markdown)}</div>` : nothing}`;
+  // A waiting session is streaming too, and it is not working: the tray keeps Paused while the operator answers.
+  const running = props.session.status === "running";
   return html`<section class="chat-run-status__section chat-run-status__plan" data-testid="task-progress" aria-label="Task progress">
-    <div class="chat-run-status__section-head">
-      <span class="chat-run-status__section-title" id=${`${id}-plan-title`}>Plan</span>
-      ${plan.current ? html`<span class="chat-run-status__plan-current">${plan.current.step}</span>` : nothing}
-      <span class="chat-run-status__meta">${plan.done} of ${plan.total}</span>
-      <button type="button" class="btn btn--ghost chat-run-status__recompute"
-        data-hui-tooltip="Ask HUI to recompute the plan from what is actually done and running"
-        ?disabled=${props.progressRefresh.pending || !props.connectionLive || props.loading || !["idle", "running"].includes(props.session.status)}
-        @click=${props.onRecomputeProgress}>${props.progressRefresh.pending ? "Recomputing…" : "Recompute"}</button>
-    </div>
-    ${props.progressRefresh.error ? html`<p class="chat-run-status__note" role="alert">Could not recompute the plan: ${props.progressRefresh.error}</p>` : nothing}
-    ${body}
+    ${renderAgentPlan({
+      title: props.session.title,
+      summary: plan.markdown,
+      steps: plan.steps,
+      phase: progressPhase(plan, running),
+      done: plan.done,
+      total: plan.total,
+      recompute: {
+        pending: props.progressRefresh.pending,
+        disabled: props.progressRefresh.pending || !props.connectionLive || props.loading || !["idle", "running"].includes(props.session.status),
+        error: props.progressRefresh.error,
+        onRecompute: props.onRecomputeProgress,
+      },
+    })}
   </section>`;
 }
 
@@ -852,7 +851,7 @@ export function renderRunStatusSections(props: RunStatusProps) {
   if (!model.goal && !model.plan && !model.helpers && !props.watchers?.watchers.length) return nothing;
   return html`<div class="bot-run-status" data-testid="bot-run-status">
     ${renderGoal(props, model, props.id, true)}
-    ${renderPlan(props, model, props.id)}
+    ${renderPlan(props, model)}
     ${renderHelpers(props, model, props.id)}
     ${renderWatchers(props)}
   </div>`;
@@ -932,7 +931,7 @@ export function renderRunStatus(props: RunStatusProps) {
         </header>
         <div class="chat-run-status__body">
           ${renderGoal(props, model, panelId)}
-          ${renderPlan(props, model, panelId)}
+          ${renderPlan(props, model)}
           ${renderHelpers(props, model, panelId)}
           ${renderChildSessions(props, model)}
           ${renderWatchers(props)}

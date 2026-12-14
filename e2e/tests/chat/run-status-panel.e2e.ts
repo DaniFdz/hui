@@ -251,10 +251,12 @@ test("Run status stays shut through a run until the operator opens it, and then 
   // box's right edge. No word floats alone at the right, and no second title line is added above or below it.
   const headMark = await hui.rect(HEAD_MARK);
   const headWord = await hui.rect(HEAD_LABEL);
-  const rowTitle = await hui.rect(SECTION_TITLE);
+  // A plain section row starts with its own title; the Plan section is the Agent Plan card, whose outer border starts on
+  // that same left padding (its own head is inset inside the card).
+  const rowTitle = await hui.rect(SECTION_TITLE) ?? await hui.rect(`${PANEL} .agent-plan__card`);
   const closeChevron = await hui.rect(CLOSE);
   expect(headMark, "the head draws its mark").not.toBeNull();
-  expect(rowTitle, "a section row draws its title").not.toBeNull();
+  expect(rowTitle, "a section row draws its title or card edge").not.toBeNull();
   expect(closeChevron, "the close sits in the head").not.toBeNull();
   expect(Math.abs((headMark?.x ?? 0) - (rowTitle?.x ?? 0)), "the head's mark sits on the rows' own left padding").toBeLessThanOrEqual(1);
   expect((headWord?.x ?? 0) - (headMark?.x ?? 0), "the word follows its mark inside the card").toBeGreaterThan(4);

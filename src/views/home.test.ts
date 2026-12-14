@@ -661,8 +661,9 @@ test("the phone's composer row keeps each filled control's own ink", () => {
 test("Task progress lives in the Run status popover and never draws in the transcript", async () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
   const view = readFileSync(new URL("./chat/run-status.ts", import.meta.url), "utf8");
+  const planView = readFileSync(new URL("./chat/agent-plan.ts", import.meta.url), "utf8");
   assert.match(view, /data-testid="task-progress"/);
-  assert.match(view, /role="region" aria-label="Task progress steps"/);
+  assert.match(planView, /role="region" aria-label="Task progress steps"/);
   // Calls an older transcript still holds are never drawn as activity.
   assert.match(source, /item\.name !== "progress_card"/);
 
@@ -723,6 +724,17 @@ test("Task progress lives in the Run status popover and never draws in the trans
   assert.match(html, /Check the build/u);
   assert.match(html, /1 of 2/u);
   assert.match(html, /Wiring the card\./u);
+  // The affectUI Agent Plan-style card: eyebrow, title, marker rail with a spinner on the step in hand and a drawn
+  // check on the completed one, and the running status tray carrying done-of-total.
+  assert.match(html, /class="agent-plan" data-phase=running/u);
+  assert.match(html, /class="agent-plan__state-label">Plan · 2 steps</u);
+  assert.match(html, /class="agent-plan__title" dir="auto">Build</u);
+  assert.match(html, /class="agent-plan__summary"/u);
+  assert.match(html, /data-status=completed[^>]*>.*?agent-plan__draw/u);
+  assert.match(html, /data-status=in_progress[^>]*aria-current=step[^>]*>.*?agent-plan__spinner/u);
+  assert.match(html, /class="agent-plan__status" role="status" aria-live="polite" aria-atomic="true"/u);
+  assert.match(html, /class="agent-plan__status-label">Running · <span class="agent-plan__count">1 of 2<\/span>/u);
+  assert.match(html, /class="agent-plan__rail" aria-hidden="true"/u);
   assert.doesNotMatch(html, /session-progress-card/u, "the old composer card is gone");
   assert.doesNotMatch(await renderWorkerSession("idle"), /chat-run-status__trigger/u, "nothing to report, nothing drawn");
 });
@@ -738,8 +750,22 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   assert.doesNotMatch(html, /side task active|1 active/u);
   assert.match(html, /<section class="chat-run-status__section chat-run-status__plan" data-testid="task-progress"/u);
   assert.doesNotMatch(html, /<details class="chat-run-status__plan"/u);
+  const paused = await renderWorkerSession("idle", { session });
+  assert.match(paused, /class="agent-plan" data-phase=draft/u);
+  assert.match(paused, /class="agent-plan__status-label">Paused · <span class="agent-plan__count">0 of 1<\/span>/u);
+  assert.match(paused, /data-status=in_progress[^>]*>.*?agent-plan__spinner/u);
+  const pending = await renderWorkerSession("idle", { session: { ...session, progress: { markdown: "", steps: [{ step: "Wait", status: "pending" }] } } });
+  assert.match(pending, /class="agent-plan__num">1<\/span>/u);
+  const notes = await renderWorkerSession("idle", { session: { ...session, progress: { markdown: "Only notes", steps: [] } } });
+  assert.match(notes, /class="agent-plan__state-label">Plan<\/span>/u);
+  assert.match(notes, /Only notes/u);
+  assert.doesNotMatch(notes, /data-testid="task-progress-steps"/u, "a notes-only card has no invented steps");
+  assert.doesNotMatch(notes, /class="agent-plan__status"/u, "and no invented status tray or count");
+  assert.match(notes, />Recompute<\/button>/u);
   const done = await renderWorkerSession("idle", { session: { ...session, progress: { markdown: "Done", steps: [{ step: "Verify", status: "completed" }] } } });
   assert.match(done, /data-testid="task-progress-steps"/u, "completed steps stay visible");
+  assert.match(done, /class="agent-plan" data-phase=done/u);
+  assert.match(done, /class="agent-plan__status-label">Done · <span class="agent-plan__count">1 of 1<\/span>/u);
   assert.doesNotMatch(done, /<details class="chat-run-status__plan"/u);
   assert.match(await renderWorkerSession("idle", { subagents }), /class="chat-run-status__activity-dot"/u, "live work needs no plan");
   assert.doesNotMatch(await renderWorkerSession("idle", { session, subagents: [] }), /class="chat-run-status__activity-dot"/u);
@@ -932,6 +958,8 @@ test("Plan recompute exposes pending, connection and failure without discarding 
   assert.match(offline, /\?disabled=true[^>]*>Recompute</u);
   const waiting = await renderWorkerSession("waiting", { session: { ...session, status: "waiting" } });
   assert.match(waiting, /\?disabled=true[^>]*>Recompute</u, "the button agrees with the controller's status guard");
+  assert.match(waiting, /class="agent-plan" data-phase=draft/u, "waiting for an answer is not work in hand");
+  assert.match(waiting, /class="agent-plan__status-label">Paused · <span class="agent-plan__count">0 of 1<\/span>/u);
   const failed = await renderWorkerSession("idle", { session, progressRefresh: { pending: false, error: "utility unavailable" } });
   assert.match(failed, /role="alert">Could not recompute the plan: utility unavailable</u);
   assert.match(failed, /Keep this card/u);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { ProgressCard, SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
 import { FINISHED_BATCH_VISIBLE_MS } from "../subagent-activity.ts";
-import { goalSectionStatus, goalStatusLabel, runStatus, runStatusHeadCopyTiming, runStatusIndicator, runStatusMorphBoxes, runStatusMorphPhase, runStatusMorphTiming, runStatusPanelChosen, runStatusPanelOpen, runStatusSessions, runStatusTriggerPainted, type RunStatusPanelState } from "./run-status.ts";
+import { goalSectionStatus, goalStatusLabel, progressPhase, progressPhaseLabel, runStatus, runStatusHeadCopyTiming, runStatusIndicator, runStatusMorphBoxes, runStatusMorphPhase, runStatusMorphTiming, runStatusPanelChosen, runStatusPanelOpen, runStatusSessions, runStatusTriggerPainted, type RunStatusPanelState } from "./run-status.ts";
 
 const now = Date.parse("2026-11-14T12:00:00.000Z");
 const startedAt = new Date(now - 60_000).toISOString();
@@ -31,6 +31,14 @@ const task = (taskId: string, status: SubagentTaskView["status"], extra: Partial
   startedAt,
   updatedAt: endedAt,
   ...extra,
+});
+
+test("a plan reads as running, done or paused from its session and steps", () => {
+  assert.equal(progressPhase({ allComplete: false }, true), "running", "a running session carries the running phase");
+  assert.equal(progressPhase({ allComplete: true }, true), "running", "the phase follows the session while it still runs");
+  assert.equal(progressPhase({ allComplete: true }, false), "done");
+  assert.equal(progressPhase({ allComplete: false }, false), "draft", "an unfinished plan at rest waits for the next turn");
+  assert.deepEqual(["draft", "running", "done"].map((phase) => progressPhaseLabel(phase as Parameters<typeof progressPhaseLabel>[0])), ["Paused", "Running", "Done"]);
 });
 
 test("a conversation with nothing to report draws no trigger", () => {
