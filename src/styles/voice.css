@@ -1,6 +1,6 @@
 /* Calls with bots: the call cards in the chat, the bot panel's Call,
- * and the call view with its minimized bar. Built on the shared tokens and the
- * chat classes; only what calls add is here. */
+ * and the call view with its two voice lanes and its minimized bar. Built on the
+ * shared tokens and the chat classes; only what calls add is here. */
 
 /* ── a GPT-Live call's record, in the chat: one card ── */
 .chat-call-card {
@@ -39,6 +39,8 @@
 /* ── the call view, over the bot's chat ── */
 .bot-workspace__chat { position: relative; flex-direction: column; }
 .bot-workspace__chat > .bot-workspace__pane { flex: 1 1 auto; min-height: 0; }
+/* The bot's color tints the page, as Dots' call screen takes its dot's; the call itself is one card, so a phone
+   scrolls it when it outgrows the screen and the lanes keep their width. */
 .bot-call {
   position: absolute;
   inset: 0;
@@ -46,83 +48,83 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
   padding: max(16px, var(--safe-area-top, 0px)) 20px max(20px, var(--safe-area-bottom, 0px));
   overflow-y: auto;
-  /* The bot's color tints the call, as Dots' call screen takes its dot's. */
   background:
     radial-gradient(120% 70% at 50% 0%, color-mix(in srgb, var(--bot-color, var(--accent)) 18%, transparent), transparent 70%),
     var(--bg);
   color: var(--text);
 }
-.bot-call__header { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 720px; }
-.bot-call__badge { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-sm, 13px); }
-.bot-call__badge svg { width: 14px; height: 14px; }
-.bot-call__timer { margin-inline-start: auto; font-variant-numeric: tabular-nums; font-size: var(--text-base, 14px); color: var(--text); }
-.bot-call__minimize svg { width: 16px; height: 16px; }
-.bot-call__stage { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: clamp(8px, 6vh, 48px); text-align: center; }
-.bot-call__orb {
+/* Auto margins center the card in a tall pane and give way to scrolling in a short one. */
+.bot-call__card {
   display: grid;
-  place-items: center;
-  width: 132px;
-  height: 132px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 30%, transparent);
-  transition: box-shadow var(--duration-normal, 200ms) var(--ease-out), background var(--duration-normal, 200ms) var(--ease-out);
-}
-.bot-call__orb .bot-avatar--xl .bot-avatar__glyph { font-size: 30px; }
-.bot-call__orb .bot-avatar--xl.bot-avatar--emoji .bot-avatar__glyph { font-size: 40px; }
-.bot-call__orb[data-phase="listening"] { animation: voice-breathe 3.2s var(--ease-in-out) infinite; }
-.bot-call__orb[data-phase="hearing"] { box-shadow: 0 0 0 10px color-mix(in srgb, var(--info, var(--accent)) 28%, transparent); }
-.bot-call__orb[data-phase="transcribing"],
-.bot-call__orb[data-phase="thinking"] { animation: voice-think 1.4s var(--ease-in-out) infinite; }
-.bot-call__orb[data-phase="speaking"] { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); animation: voice-speak 0.9s var(--ease-in-out) infinite; }
-.bot-call__orb[data-phase="failed"] { background: color-mix(in srgb, var(--danger) 12%, var(--panel)); }
-/* A face is the call's whole stage: no disc and no rings, its body and eyes show the phase. */
-.bot-call__orb.bot-call__orb--face[data-phase] { width: auto; height: auto; background: none; box-shadow: none; animation: none; }
-@keyframes voice-breathe { 50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 14%, transparent); } }
-@keyframes voice-think { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--muted) 22%, transparent); } }
-@keyframes voice-speak { 50% { box-shadow: 0 0 0 14px color-mix(in srgb, var(--ok) 22%, transparent); } }
-.bot-call__name { margin: 4px 0 0; font-size: var(--text-xl, 22px); font-weight: 600; }
-.bot-call__status { margin: 0; min-height: 1.4em; color: var(--muted); font-size: var(--text-base, 14px); }
-.bot-call__captions { display: grid; gap: 10px; width: 100%; max-width: 640px; }
-.bot-call__caption {
-  display: grid;
-  gap: 4px;
-  padding: 10px 14px;
+  gap: 14px;
+  width: min(560px, 100%);
+  margin-block: auto;
+  padding: 16px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-lg, 14px);
   background: var(--card, var(--panel));
+  box-shadow: var(--shadow-md, 0 8px 28px rgb(0 0 0 / 0.16));
 }
-.bot-call__caption--bot { border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
+.bot-call__header { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bot-call__mark { display: inline-flex; flex: 0 0 auto; }
+.bot-call__title { margin: 0; flex: 0 0 auto; font-size: var(--text-lg, 17px); font-weight: 600; color: var(--text-strong); }
+.bot-call__subtitle { min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--text-sm, 13px); text-overflow: ellipsis; white-space: nowrap; }
+.bot-call__timer { margin-inline-start: auto; flex: 0 0 auto; color: var(--muted); font-size: var(--text-sm, 13px); font-variant-numeric: tabular-nums; }
+.bot-call__minimize svg { width: 16px; height: 16px; }
+.bot-call__turn { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--text-sm, 13px); font-weight: 600; }
+/* The status carries the phase in its color; its words never change with the color. */
+.bot-call__status {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-hover, var(--panel-hover));
+  color: var(--muted);
+  font-size: var(--font-size-xs, 12px);
+  font-weight: 600;
+}
+.bot-call__status[data-phase="listening"] { background: color-mix(in srgb, var(--info) 14%, transparent); color: var(--info); }
+.bot-call__status[data-phase="hearing"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.bot-call__status[data-phase="thinking"] { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.bot-call__status[data-phase="speaking"] { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.bot-call__status[data-phase="failed"] { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+/* The latest exchange: what you said, then what the bot says back. */
+.bot-call__lines { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.bot-call__line { display: grid; gap: 2px; }
 .bot-call__speaker { color: var(--muted); font-size: var(--font-size-xs, 12px); font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
-.bot-call__line { margin: 0; max-height: 9.6em; overflow-y: auto; line-height: 1.6; overflow-wrap: anywhere; }
-.bot-call__line[data-empty="true"] { color: var(--muted); }
-.bot-call__notice, .bot-call__error { margin: 0; max-width: 640px; font-size: var(--text-sm, 13px); text-align: center; overflow-wrap: anywhere; }
+.bot-call__said { margin: 0; max-height: 5.6em; overflow-y: auto; font-size: var(--text-base, 14px); line-height: 1.5; overflow-wrap: anywhere; }
+.bot-call__said[data-empty="true"] { color: var(--muted); }
+/* The two voices as waves, with the pause the call measured between them. */
+hui-call-lanes { display: block; }
+.call-lanes { display: grid; gap: 6px; }
+.call-lanes__lane { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 10px; }
+.call-lanes__name { overflow: hidden; color: var(--muted); font-size: var(--font-size-xs, 12px); text-overflow: ellipsis; white-space: nowrap; }
+.call-lanes__wave { display: flex; align-items: center; gap: 2px; height: 22px; overflow: hidden; }
+.call-lanes__wave span { flex: 1 1 0; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--text) 40%, transparent); }
+.call-lanes__lane[data-lane="voice"] .call-lanes__wave span { background: color-mix(in srgb, var(--bot-color, var(--accent)) 80%, transparent); }
+.call-lanes__pause { display: flex; align-items: center; gap: 8px; padding-inline-start: 56px; color: var(--muted); font-size: var(--font-size-xs, 12px); font-variant-numeric: tabular-nums; }
+.call-lanes__pause::before, .call-lanes__pause::after { content: ""; flex: 0 1 18px; height: 1px; background: var(--border); }
+.call-lanes__pause::after { flex: 1 1 auto; }
+.bot-call__latency { display: flex; align-items: baseline; gap: 6px; margin: 0; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--font-size-xs, 12px); }
+.bot-call__latency-value { color: var(--text-strong); font-size: var(--text-lg, 18px); font-weight: 600; font-variant-numeric: tabular-nums; }
+.bot-call__latency-median { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.bot-call__notice, .bot-call__error { margin: 0; font-size: var(--text-sm, 13px); overflow-wrap: anywhere; }
 .bot-call__notice { color: var(--warn, var(--muted)); }
 .bot-call__error { color: var(--danger); }
-/* Sticky so Mute, Speaker and Hang up stay in view when the captions outgrow the view (a long reply, a phone in
- * landscape); the band fades into the page over the text scrolling under it. */
 .bot-call__controls {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 14px;
-  width: 100%;
-  margin-top: auto;
-  padding: 8px 0 2px;
-  background: linear-gradient(to bottom, transparent, var(--bg) 14px);
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 .bot-call__control {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  min-width: 72px;
+  min-width: 64px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -135,7 +137,7 @@
   box-sizing: content-box;
   width: 22px;
   height: 22px;
-  padding: 16px;
+  padding: 14px;
   border-radius: 50%;
   background: var(--panel-strong, var(--panel));
   border: 1px solid var(--border);
@@ -237,25 +239,24 @@
 .bot-call-bar__button--hangup { background: var(--danger); color: var(--destructive-foreground, #fff); }
 
 @media (max-width: 640px) {
-  .bot-call { gap: 12px; padding-inline: 14px; }
-  .bot-call__orb { width: 112px; height: 112px; }
-  .bot-call__orb.bot-call__orb--face hui-bot-face { --bot-face-size: 148px; }
+  .bot-call { padding-inline: 14px; }
+  .bot-call__card { gap: 12px; padding: 14px; }
   .bot-call__controls { gap: 8px; }
-  .bot-call__control { min-width: 64px; }
   .bot-call-bar { margin-inline: 8px; }
 }
-/* Short screens (a phone in landscape): a smaller avatar and tighter spacing leave room for the captions. */
+/* Narrow phones: the subtitle steps aside so the bot's name and the timer keep their room. */
+@media (max-width: 380px) {
+  .bot-call__subtitle { display: none; }
+  .call-lanes__lane { grid-template-columns: 34px minmax(0, 1fr); gap: 8px; }
+  .call-lanes__pause { padding-inline-start: 42px; }
+}
+/* Short screens (a phone in landscape): tighter spacing keeps the exchange and the lanes in view. */
 @media (max-height: 520px) {
-  .bot-call { gap: 8px; padding-top: max(10px, var(--safe-area-top, 0px)); }
-  .bot-call__stage { gap: 4px; margin-top: 0; }
-  .bot-call__orb { width: 64px; height: 64px; }
-  .bot-call__orb .bot-avatar--xl.bot-avatar--emoji { width: 44px; height: 44px; }
-  .bot-call__orb .bot-avatar--xl .bot-avatar__glyph { font-size: 20px; }
-  .bot-call__orb .bot-avatar--xl.bot-avatar--emoji .bot-avatar__glyph { font-size: 26px; }
-  .bot-call__orb.bot-call__orb--face hui-bot-face { --bot-face-size: 84px; }
-  .bot-call__name { margin: 0; font-size: var(--text-lg, 18px); }
-  .bot-call__control svg { padding: 12px; }
+  .bot-call { padding-top: max(10px, var(--safe-area-top, 0px)); }
+  .bot-call__card { gap: 10px; }
+  .bot-call__said { max-height: 3.2em; }
+  .bot-call__control svg { padding: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .bot-call__orb, .bot-call-bar__pulse, .bot-call-toggle--active svg { animation: none; }
+  .bot-call-bar__pulse, .bot-call-toggle--active svg { animation: none; }
 }

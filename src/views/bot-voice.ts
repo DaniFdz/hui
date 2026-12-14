@@ -9,10 +9,11 @@ import { html, nothing, svg, type SVGTemplateResult, type TemplateResult } from 
 import { botLook, type BotView } from "../lib/bots/bots.ts";
 import { callStatusLabel, newestCaption, type CallView } from "../lib/voice/live-call.ts";
 import { gptLiveVoiceLabel, isGptLiveVoice } from "../lib/voice/calls.ts";
-import { formatCallTime } from "../lib/voice/voice.ts";
+import { formatCallTime, formatPause, medianPause } from "../lib/voice/voice.ts";
 import { renderBotAvatar } from "./bots.ts";
 import { callFaceState } from "../lib/bots/face.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import "../components/call-lanes.ts";
 
 loadViewAssets(() => import("../styles/voice.css"));
 
@@ -51,8 +52,9 @@ export type CallViewProps = {
   now: number;
   /** The bot is building memory summaries ("Summarizing memory…"). */
   summarizing: boolean;
-  /** The audio level (0–1) the face follows: the microphone while it listens, the bot's voice while it speaks. */
-  level?: () => number | undefined;
+  /** The caller's and the bot's levels (0–1) now, read by the lanes on every tick, never rendered. */
+  micLevel: () => number;
+  voiceLevel: () => number;
   onToggleMic: () => void;
   onToggleSpeaker: () => void;
   onMinimize: () => void;
@@ -76,40 +78,55 @@ export function renderCallView(props: CallViewProps) {
   const failed = state.phase === "failed";
   const time = elapsed(props);
   const look = botLook(bot);
-  // The call takes the bot's color, as Dots' call screen does; a face's eyes follow the pointer anywhere in it.
-  return html`<section class="bot-call" data-phase=${state.phase} role="region" aria-label=${`Call with ${bot.name}`} style=${`--bot-color: ${look.color}`} data-face-stage
+  const face = callFaceState(state, props.summarizing);
+  const median = medianPause(state.pauses);
+  // The call takes the bot's color, as Dots' call screen does.
+  return html`<section class="bot-call" data-phase=${state.phase} role="region" aria-label=${`Call with ${bot.name}`} style=${`--bot-color: ${look.color}`}
     @keydown=${(event: KeyboardEvent) => {
       if (event.key !== "Escape" || failed || event.defaultPrevented) return;
       event.preventDefault();
       props.onMinimize();
     }}>
-    <header class="bot-call__header">
-      <span class="bot-call__badge">${voiceIcons.phone}<span>Voice call</span></span>
-      <time class="bot-call__timer" role="timer" aria-label=${`Call time ${time}`}>${time}</time>
-      ${failed ? nothing : html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-call__minimize" aria-label="Minimize the call" title="Minimize" @click=${props.onMinimize}>${voiceIcons.minimize}</button>`}
-    </header>
-    <div class="bot-call__stage">
-      <div class="bot-call__orb ${look.kind === "face" ? "bot-call__orb--face" : ""}" data-phase=${state.phase}>${renderBotAvatar(bot, "xl", { state: callFaceState(state, props.summarizing), ...(props.level ? { level: props.level } : {}) })}</div>
-      <h2 class="bot-call__name">${bot.name}</h2>
-      <p class="bot-call__status" role="status" aria-live="polite">${callStatusLabel(state, props.summarizing, bot.name)}</p>
+    <div class="bot-call__card">
+      <header class="bot-call__header">
+        <span class="bot-call__mark">${renderBotAvatar(bot, "sm", { state: face })}</span>
+        <h2 class="bot-call__title">${bot.name}</h2>
+        ${bot.title ? html`<span class="bot-call__subtitle">${bot.title}</span>` : nothing}
+        <time class="bot-call__timer" role="timer" aria-label=${`Call time ${time}`}>${time}</time>
+        ${failed ? nothing : html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-call__minimize" aria-label="Minimize the call" title="Minimize" @click=${props.onMinimize}>${voiceIcons.minimize}</button>`}
+      </header>
+      <p class="bot-call__turn">
+        <span class="bot-call__status" role="status" aria-live="polite" data-phase=${state.phase}>${callStatusLabel(state, props.summarizing, bot.name)}</span>
+        <span>${state.turn ? `Turn ${state.turn}` : "Voice call"}</span>
+      </p>
+      <ol class="bot-call__lines">
+        <li class="bot-call__line">
+          <span class="bot-call__speaker">You</span>
+          <p class="bot-call__said" data-empty=${String(!state.you)}>${state.you || "Talk whenever you like; you can interrupt."}</p>
+        </li>
+        <li class="bot-call__line" aria-live="polite">
+          <span class="bot-call__speaker">${bot.name}</span>
+          <p class="bot-call__said" data-empty=${String(!state.bot)}>${state.bot || "…"}</p>
+        </li>
+      </ol>
+      <hui-call-lanes .micLabel=${"You"} .voiceLabel=${bot.name} .pause=${state.pauseMs === undefined ? "" : formatPause(state.pauseMs)} .mic=${props.micLevel} .voice=${props.voiceLevel}></hui-call-lanes>
+      ${state.pauseMs === undefined ? nothing : html`<p class="bot-call__latency">
+        <span class="bot-call__latency-value">${formatPause(state.pauseMs)}</span>
+        <span class="bot-call__latency-label">voice to voice</span>
+        ${median === undefined ? nothing : html`<span class="bot-call__latency-median">P50 ${formatPause(median)}</span>`}
+      </p>`}
+      ${state.notice && !failed ? html`<p class="bot-call__notice" role="status">${state.notice}</p>` : nothing}
+      ${failed ? html`<p class="bot-call__error" role="alert">${state.error}</p>` : nothing}
+      <div class="bot-call__controls" role="toolbar" aria-label="Call controls">
+        ${failed ? html`<button type="button" class="btn bot-call__close" @click=${props.onClose}>Back to the chat</button>` : html`
+          <button type="button" class="bot-call__control" aria-pressed=${String(state.micMuted)} aria-label="Mute microphone" @click=${props.onToggleMic}>
+            ${state.micMuted ? voiceIcons.micOff : voiceIcons.mic}<span>${state.micMuted ? "Muted" : "Mute"}</span></button>
+          <button type="button" class="bot-call__control" aria-pressed=${String(state.speakerMuted)} aria-label="Mute speaker" @click=${props.onToggleSpeaker}>
+            ${state.speakerMuted ? voiceIcons.volumeOff : voiceIcons.volume}<span>${state.speakerMuted ? "Speaker off" : "Speaker"}</span></button>
+          <button type="button" class="bot-call__control bot-call__control--hangup" aria-label="Hang up" @click=${props.onHangUp}>${voiceIcons.phoneOff}<span>Hang up</span></button>`}
+      </div>
+      <p class="bot-call__privacy">${privacyLine(props)}</p>
     </div>
-    <div class="bot-call__captions">
-      <div class="bot-call__caption bot-call__caption--you"><span class="bot-call__speaker">You</span>
-        <p class="bot-call__line" data-empty=${String(!state.you)}>${state.you || "Talk whenever you like; you can interrupt."}</p></div>
-      <div class="bot-call__caption bot-call__caption--bot" aria-live="polite"><span class="bot-call__speaker">${bot.name}</span>
-        <p class="bot-call__line" data-empty=${String(!state.bot)}>${state.bot || "…"}</p></div>
-    </div>
-    ${state.notice && !failed ? html`<p class="bot-call__notice" role="status">${state.notice}</p>` : nothing}
-    ${failed ? html`<p class="bot-call__error" role="alert">${state.error}</p>` : nothing}
-    <div class="bot-call__controls" role="toolbar" aria-label="Call controls">
-      ${failed ? html`<button type="button" class="btn bot-call__close" @click=${props.onClose}>Back to the chat</button>` : html`
-        <button type="button" class="bot-call__control" aria-pressed=${String(state.micMuted)} aria-label="Mute microphone" @click=${props.onToggleMic}>
-          ${state.micMuted ? voiceIcons.micOff : voiceIcons.mic}<span>${state.micMuted ? "Muted" : "Mute"}</span></button>
-        <button type="button" class="bot-call__control" aria-pressed=${String(state.speakerMuted)} aria-label="Mute speaker" @click=${props.onToggleSpeaker}>
-          ${state.speakerMuted ? voiceIcons.volumeOff : voiceIcons.volume}<span>${state.speakerMuted ? "Speaker off" : "Speaker"}</span></button>
-        <button type="button" class="bot-call__control bot-call__control--hangup" aria-label="Hang up" @click=${props.onHangUp}>${voiceIcons.phoneOff}<span>Hang up</span></button>`}
-    </div>
-    <p class="bot-call__privacy">${privacyLine(props)}</p>
   </section>`;
 }
 

@@ -9,7 +9,9 @@
  * GPT-Live hears while it speaks and handles interruptions itself: the call
  * adds no barge-in of its own. Speaking follows the bot's audio as it plays
  * (the remote stream's level), hearing the microphone's level and the user's
- * turns as GPT-Live reports them. Every finished turn becomes a line of the
+ * turns as GPT-Live reports them. The same samples measure the pause between the
+ * user's last word and the bot's first, which the call view shows. Every
+ * finished turn becomes a line of the
  * bot's chat, in the order the turns began; a task GPT-Live delegates goes to
  * the gateway as a bot turn, after the line of the request that asked for it,
  * and its reply comes back on the speakable channel.
@@ -27,7 +29,7 @@ import type { GptLiveVoice } from "../../api/schema/bots.ts";
 export type CallPhase = "connecting" | "listening" | "hearing" | "thinking" | "speaking" | "ended" | "failed";
 
 /** What the call view, its minimized bar and the bot's face read of a call. */
-export type CallView = Pick<LiveCallState, "phase" | "startedAt" | "endedAt" | "micMuted" | "speakerMuted" | "you" | "bot" | "voice" | "tool" | "delegating" | "notice" | "error">;
+export type CallView = Pick<LiveCallState, "phase" | "startedAt" | "endedAt" | "micMuted" | "speakerMuted" | "you" | "bot" | "voice" | "tool" | "delegating" | "notice" | "error" | "turn" | "pauseMs" | "pauses">;
 
 /** The call's status line, in its view and its bar. */
 export function callStatusLabel(state: Pick<CallView, "phase" | "micMuted" | "tool" | "delegating">, summarizing = false, botName = ""): string {
@@ -210,6 +212,10 @@ export const VOICE_GATE = { on: 0.4, off: 0.3, holdMs: 500 } as const;
 export const GREETING_FALLBACK_MS = 8_000;
 /** The microphone: a quiet room stays under it, speech near the microphone goes well over. */
 export const MIC_GATE = { on: 0.55, off: 0.4, holdMs: 700 } as const;
+/** Longer than this between your last word and the bot's first is not a reply to it: the exchange had ended. */
+export const PAUSE_LIMIT_MS = 10_000;
+/** Pauses the call keeps for its median. */
+export const PAUSE_SAMPLES = 20;
 
 /* ── the state machine ────────────────────────────────────────────────── */
 
@@ -236,6 +242,12 @@ export type LiveCallState = {
   /** Captions: the user's current or last turn, and the bot's. */
   you: string;
   bot: string;
+  /** The number of the caller's turn: how many of theirs have started. */
+  turn: number;
+  /** Your last word to the bot's first on the latest reply, in ms. */
+  pauseMs?: number;
+  /** The pauses measured on this call, oldest first, at most the last `PAUSE_SAMPLES`. */
+  pauses: number[];
   voice?: GptLiveVoice;
   /** The latest problem the call survived. */
   notice?: string;
@@ -249,6 +261,7 @@ export type LiveCallEvent =
   | { type: "closed"; reason: string }
   | { type: "turn"; role: "user" | "assistant"; text: string; done: boolean }
   | { type: "typed"; text: string }
+  | { type: "pause"; ms: number }
   | { type: "mic-activity"; active: boolean }
   | { type: "bot-audio"; active: boolean }
   | { type: "delegation"; running: boolean }
@@ -262,7 +275,7 @@ export type LiveCallEvent =
 export function initialLiveCallState(now: number): LiveCallState {
   return {
     phase: "connecting", startedAt: now, connected: false, micMuted: false, speakerMuted: false,
-    micActive: false, userTurn: false, botAudio: false, delegating: 0, tasks: 0, you: "", bot: "",
+    micActive: false, userTurn: false, botAudio: false, delegating: 0, tasks: 0, you: "", bot: "", turn: 0, pauses: [],
   };
 }
 
@@ -309,10 +322,15 @@ export function reduceLiveCall(state: LiveCallState, event: LiveCallEvent, now: 
     case "turn":
       if (event.role === "user") {
         next.you = event.text.trim() || next.you;
+        if (!state.userTurn && !event.done) next.turn = state.turn + 1;
         next.userTurn = !event.done;
       } else {
         next.bot = event.text.trim() || next.bot;
       }
+      break;
+    case "pause":
+      next.pauseMs = event.ms;
+      next.pauses = [...state.pauses, event.ms].slice(-PAUSE_SAMPLES);
       break;
     case "mic-activity":
       next.micActive = event.active;
@@ -499,6 +517,8 @@ export class LiveCall {
   /** The ringback tone's stop, while it plays. */
   #ring: (() => void) | undefined;
   #turnWaiters = new Map<string, () => void>();
+  /** The last sample at which the microphone heard speech while the bot was quiet: where a pause is measured from. */
+  #lastSpeechAt: number | undefined;
   /** The task the latest progress note belongs to, and when the last one went. */
   #activeDelegation: string | undefined;
   /** Typed turns recorded so far: their ids in the transcript. */
@@ -786,11 +806,19 @@ export class LiveCall {
     if (terminal(this.#state.phase)) return;
     const now = this.#platform.now();
     if (!this.#state.micMuted) {
-      const mic = this.#micGate.update(this.#microphone?.level() ?? 0, now);
-      if (mic !== undefined) this.#dispatch({ type: "mic-activity", active: mic });
+      const mic = this.#microphone?.level() ?? 0;
+      const active = this.#micGate.update(mic, now);
+      if (active !== undefined) this.#dispatch({ type: "mic-activity", active });
+      // The bot's own voice reaches the microphone too; only speech over its quiet counts as the caller's.
+      if (mic >= MIC_GATE.off && !this.#voiceGate.active) this.#lastSpeechAt = now;
     }
     const voice = this.#voiceGate.update(this.#connection?.level() ?? 0, now);
     if (voice !== undefined) this.#dispatch({ type: "bot-audio", active: voice });
+    if (voice === true && this.#lastSpeechAt !== undefined) {
+      const pause = now - this.#lastSpeechAt;
+      this.#lastSpeechAt = undefined;
+      if (pause <= PAUSE_LIMIT_MS) this.#dispatch({ type: "pause", ms: pause });
+    }
   }
 
   #send(events: readonly object[]): void {
@@ -821,6 +849,7 @@ export class LiveCall {
   #finish(leaving: boolean, sessionGone = false): void {
     if (this.#ended) return;
     this.#ended = true;
+    this.#lastSpeechAt = undefined;
     for (const stop of this.#stops.splice(0)) stop();
     for (const waiter of [...this.#turnWaiters.values()]) waiter();
     const connection = this.#connection;

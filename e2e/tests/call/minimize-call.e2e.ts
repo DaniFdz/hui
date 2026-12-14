@@ -29,6 +29,7 @@ test("Minimize the call leaves a bar with the bot's face, name, status and timer
   const smaller = async (size: string) => (await hui.faces()).filter((face) => face.size === size).length;
   try {
     await hui.open(`/bots/${bot.id}`);
+    const pageFaces = await smaller("sm");
     // The fake microphone answers, so the call opens and waits on the gateway instead of failing on the microphone.
     await hui.allowMedia();
     // The call's timer is read on the app's own clock, so both sides of a minute are asserted instead of waited out.
@@ -39,17 +40,18 @@ test("Minimize the call leaves a bar with the bot's face, name, status and timer
     const view = screen.getByLabel("Call with Juno");
     await expect(view).toBeVisible();
     await start.arrived();
-    // The call's own face is on its stage, at the size only the call view draws.
-    await expect.poll(async () => await smaller("xl")).toBe(1);
+    // The card carries the bot's face as its mark, small: one more small face than the page had, and no large one.
+    await expect.poll(async () => await smaller("sm")).toBe(pageFaces + 1);
+    await expect.poll(async () => await smaller("xl")).toBe(0);
     const smallFaces = await smaller("sm");
 
     await view.getByRole("button", "Minimize the call").tap();
     const bar = screen.getByLabel("Call with Juno, minimized");
     await expect(bar).toBeVisible();
     await expect(view).toHaveCount(0);
-    // The bar carries the bot's face — the call's own gone, one small one added — and its name, status and timer.
+    // The bar carries the bot's face in place of the card's mark — one small face either way — and its name, status and timer.
     await expect.poll(async () => await smaller("xl")).toBe(0);
-    await expect.poll(async () => await smaller("sm")).toBe(smallFaces + 1);
+    await expect.poll(async () => await smaller("sm")).toBe(smallFaces);
     await expect(bar.getByText("Juno")).toBeVisible();
     await expect(bar.getByText("Connecting…")).toBeVisible();
     await expect(bar.getByText("0:00", { exact: true })).toBeVisible();
