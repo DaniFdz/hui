@@ -91,3 +91,19 @@ export function applyThemeMode(mode: ThemeMode, variant: ThemeVariant): void {
     void shell.setStatusBar({ dark: resolved === "dark" });
   }
 }
+
+/** Reveals a recolour with base.css's circular theme transition. The browser
+ * snapshots the page around the callback, so the change has to happen inside it. */
+export function applyWithViewTransition(update: () => void): void {
+  if (typeof document.startViewTransition !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    update();
+    return;
+  }
+  const classes = document.documentElement.classList;
+  classes.add("theme-transition");
+  const transition = document.startViewTransition(update);
+  // Skipping the reveal (a second change mid-transition) rejects `ready`, and nothing else would catch it.
+  void transition.ready.catch(() => {});
+  const clear = () => classes.remove("theme-transition");
+  void transition.finished.then(clear, clear);
+}
