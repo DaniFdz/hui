@@ -8,9 +8,9 @@
 import { html, nothing } from "lit";
 import { HuiElement } from "../lit/hui-element.ts";
 
-/** Bars per lane and how often one is added: 28 bars at 90 ms is the last two and a half seconds. */
-export const LANE_BARS = 28;
-export const LANE_TICK_MS = 90;
+/** Bars per lane and how often one is added: 44 bars at 60 ms is the last two and a half seconds. */
+export const LANE_BARS = 44;
+export const LANE_TICK_MS = 60;
 /** A silent bar still draws, so a quiet lane reads as a lane. */
 const FLOOR_PX = 2;
 const CEILING_PX = 22;

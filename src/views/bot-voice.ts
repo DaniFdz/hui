@@ -96,8 +96,8 @@ export function renderCallView(props: CallViewProps) {
         ${failed ? nothing : html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-call__minimize" aria-label="Minimize the call" title="Minimize" @click=${props.onMinimize}>${voiceIcons.minimize}</button>`}
       </header>
       <p class="bot-call__turn">
-        <span class="bot-call__status" role="status" aria-live="polite" data-phase=${state.phase}>${callStatusLabel(state, props.summarizing, bot.name)}</span>
         <span>${state.turn ? `Turn ${state.turn}` : "Voice call"}</span>
+        <span class="bot-call__status" role="status" aria-live="polite" data-phase=${state.phase}>${callStatusLabel(state, props.summarizing, bot.name)}</span>
       </p>
       <ol class="bot-call__lines">
         <li class="bot-call__line">

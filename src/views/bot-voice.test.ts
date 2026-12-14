@@ -158,7 +158,7 @@ test("the card heads the bot's call with its mark and name, counts the caller's 
   // Before a turn: the row says what this is, both sides' hints stand, and nothing has been measured.
   const quiet = card(call.state);
   assert.match(quiet, /<h2 class="bot-call__title">Juno<\/h2>/u, "the bot's name is the card's heading");
-  assert.match(quiet, /<p class="bot-call__turn">\s*<span class="bot-call__status"[^>]*>Listening<\/span>\s*<span>Voice call<\/span>/u);
+  assert.match(quiet, /<p class="bot-call__turn">\s*<span>Voice call<\/span>\s*<span class="bot-call__status"[^>]*>Listening<\/span>/u);
   assert.match(quiet, /role="status"[^>]*>Listening</u, "the status stays in text");
   assert.match(quiet, /aria-label="?Call time 1:15/u);
   assert.match(quiet, /Talk whenever you like; you can interrupt\./u);

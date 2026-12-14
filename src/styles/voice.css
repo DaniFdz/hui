@@ -99,8 +99,8 @@ hui-call-lanes { display: block; }
 .call-lanes { display: grid; gap: 6px; }
 .call-lanes__lane { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 10px; }
 .call-lanes__name { overflow: hidden; color: var(--muted); font-size: var(--font-size-xs, 12px); text-overflow: ellipsis; white-space: nowrap; }
-.call-lanes__wave { display: flex; align-items: center; gap: 2px; height: 22px; overflow: hidden; }
-.call-lanes__wave span { flex: 1 1 0; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--text) 40%, transparent); }
+.call-lanes__wave { display: flex; align-items: center; justify-content: space-between; gap: 2px; height: 22px; overflow: hidden; }
+.call-lanes__wave span { flex: 0 0 3px; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--text) 40%, transparent); }
 .call-lanes__lane[data-lane="voice"] .call-lanes__wave span { background: color-mix(in srgb, var(--bot-color, var(--accent)) 80%, transparent); }
 .call-lanes__pause { display: flex; align-items: center; gap: 8px; padding-inline-start: 56px; color: var(--muted); font-size: var(--font-size-xs, 12px); font-variant-numeric: tabular-nums; }
 .call-lanes__pause::before, .call-lanes__pause::after { content: ""; flex: 0 1 18px; height: 1px; background: var(--border); }
