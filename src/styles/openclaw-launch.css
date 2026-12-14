@@ -5,6 +5,28 @@
 .new-session-page__directory-picker > input { width: 100%; min-width: 0; }
 .new-session-page__group-picker { position: relative; min-width: 0; }
 .new-session-page__group-value { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The phone's chips drop their gap, which leaves a chip of two parts reading as one word. */
+@media (max-width: 768px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape) {
+  .new-session-page__triggers .new-session-page__group-label { margin-inline-end: 4px; }
+  .new-session-page__triggers .new-session-page__trigger-chevron { margin-inline-start: 4px; }
+  .new-session-page__autonomy-switch { align-self: start; }
+}
+/* New Session's Autonomy mode is a quiet switch on the form itself: the three modes side by side, so the one the session
+   will start on is read at a glance and changed with one click. The pressed option takes --card over the track's --bg,
+   which base.css raises it above the page in both themes. Only the two Autonomous modes carry a dot, accent for
+   Plan-first and warning for Full-auto, the pair the reasoning panel gives them. */
+.new-session-page__autonomy-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); }
+.new-session-page__autonomy-option { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 22px; padding: 0 9px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 550; white-space: nowrap; cursor: pointer; }
+.new-session-page__autonomy-option:hover:not(:disabled) { color: var(--text-strong); }
+.new-session-page__autonomy-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.new-session-page__autonomy-option:disabled { opacity: 0.55; cursor: default; }
+.new-session-page__autonomy-option[aria-pressed="true"] { border-color: var(--border-strong); background: var(--card); color: var(--text-strong); font-weight: 600; }
+.new-session-page__autonomy-option[aria-pressed="true"][data-autonomy-option="full-auto"] { color: var(--warn); }
+.new-session-page__autonomy-dot { flex: none; width: 6px; height: 6px; border-radius: 999px; background: var(--accent); }
+.new-session-page__autonomy-option[data-autonomy-option="full-auto"] .new-session-page__autonomy-dot { background: var(--warn); }
+@media (max-width: 560px) {
+  .new-session-page__autonomy-option { min-height: 28px; padding: 0 11px; font-size: 12.5px; }
+}
 .new-session-page__directory-menu, .new-session-page__group-menu { position: absolute; z-index: 100; top: calc(100% + 6px); left: 0; width: max-content; min-width: 180px; max-width: min(380px, calc(100vw - 24px)); max-height: min(280px, 42vh); padding: var(--menu-padding); overflow: auto; border: 1px solid var(--overlay-border); border-radius: var(--menu-radius); background: var(--bg-elevated); box-shadow: var(--overlay-shadow); }
 /* Completion is a top-layer anchored popup, never dialog flow: closing it on blur must not move a pressed control. */
 .new-session-page__directory-picker > wa-popup::part(popup) { z-index: 100; max-width: calc(100vw - 24px); }

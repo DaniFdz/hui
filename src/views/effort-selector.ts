@@ -13,8 +13,9 @@ import type { AutonomousMode } from "../api/schema/sessions.ts";
 import "../components/ui-sdk/slider.ts";
 
 /** The three Autonomous modes, in the order the control draws them and named as the operator reads them: nothing is
- * hidden behind a second click, and `Off` is a real choice rather than an absence. */
-const AUTONOMY_CHOICES = [
+ * hidden behind a second click, and `Off` is a real choice rather than an absence. This one list names them for the
+ * panel and for New Session's own chip, so the two controls can never call a mode two things. */
+export const AUTONOMY_CHOICES = [
   ["off", "Off"], ["plan-first", "Plan-first"], ["full-auto", "Full-auto"],
 ] as const satisfies readonly (readonly [AutonomousMode, string])[];
 
@@ -285,7 +286,7 @@ export function renderEffortPanelBody(options: EffortPanelOptions) {
         <span class="chat-controls__effort-heading">Autonomy</span>
         <div class="chat-controls__speed-options" role="radiogroup" aria-label="Autonomy">
           ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" role="radio"
-            class="chat-controls__speed-option" aria-checked=${String(autonomy.mode === value)} ?disabled=${options.disabled || autonomy.disabled}
+            class="chat-controls__speed-option" data-autonomy-option=${value} aria-checked=${String(autonomy.mode === value)} ?disabled=${options.disabled || autonomy.disabled}
             @click=${() => { if (autonomy.mode !== value) autonomy.onSelect(value); }}>${text}</button>`)}
         </div>
       </div>` : nothing}

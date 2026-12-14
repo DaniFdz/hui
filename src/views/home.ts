@@ -55,7 +55,7 @@ import { markdownToSlack, slackToMarkdown } from "../lib/composer/slack-markdown
 import { micIcon } from "../lib/dictation/icon.ts";
 import { renderRewriteDraftButton, renderRewriteNotice, type PromptRewriteProps } from "../components/rewrite-draft-button.ts";
 import { huiIcons, icons } from "../lib/icons.ts";
-import { effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, type EffortPanelOptions } from "./effort-selector.ts";
+import { AUTONOMY_CHOICES, effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, type EffortPanelOptions } from "./effort-selector.ts";
 import { dismissRunStatusPanel, renderRunStatus, type GoalPanelState } from "./chat/run-status.ts";
 import { forkPoint } from "../lib/fork-point.ts";
 import { renderAgentMarkdown, renderMarkdown } from "../lib/markdown/markdown.ts";
@@ -665,6 +665,17 @@ function renderWorkerPicker(props: HomeProps) {
   </details>`;
 }
 
+/** The mode this session will start on, drawn as one quiet switch on the form itself: the three modes sit side by side,
+ * so the operator reads the choice without opening the model chip and changes it with one click rather than a menu. */
+function renderAutonomySwitch(props: HomeProps) {
+  const mode = props.launchAutonomous;
+  return html`<div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">
+    ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" class="new-session-page__autonomy-option" data-autonomy-option=${value}
+      aria-pressed=${String(mode === value)} ?disabled=${props.launching}
+      @click=${() => { if (mode !== value) props.onSelectLaunchAutonomous(value); }}>${mode === value && value !== "off" ? html`<span class="new-session-page__autonomy-dot" aria-hidden="true"></span>` : nothing}${text}</button>`)}
+  </div>`;
+}
+
 function renderCheckoutPicker(props: HomeProps) {
   const checkout = props.gitCheckout;
   if (!checkout?.available) return nothing;
@@ -861,6 +872,7 @@ function renderLaunchForm(props: HomeProps) {
             </div>
           </details>
           <input id="launch-group" name="group" type="hidden" .value=${initialGroup} />
+          ${renderAutonomySwitch(props)}
           ${renderCheckoutPicker(props)}
         </div>
         <div class="agent-chat__composer-shell new-session-page__composer" data-testid="new-session-composer-shell">
