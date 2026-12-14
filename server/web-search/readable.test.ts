@@ -321,3 +321,21 @@ test("a raw-text element ends only at its own closing tag, never at a longer nam
   assert.equal(page.markdown, "Body.");
   assert.ok(!page.markdown.includes("leaked"));
 });
+
+test("only an address a reader can follow becomes a link; any other scheme stays the page's words", () => {
+  const page = extractReadable(
+    `<body><main><p><a href="javascript:alert(1)">Click</a> and <a href="data:text/html,<b>x</b>">Data</a> and <a href="https://example.com/ok">Okay</a> and <a href="mailto:a@example.com">Mail</a>.</p></main></body>`,
+    URL,
+  );
+  assert.equal(page.markdown, "Click and Data and [Okay](https://example.com/ok) and [Mail](mailto:a@example.com).");
+  assert.ok(!page.markdown.includes("javascript:"), "a javascript: target never reaches the Markdown");
+  assert.ok(!page.markdown.includes("data:text/html"), "a data: target never reaches the Markdown");
+});
+
+test("a table cell's own backslashes are doubled before its pipes are escaped", () => {
+  const page = extractReadable(
+    `<body><main><table><tr><th>Path</th><th>Note</th></tr><tr><td>C:\\Users\\x</td><td>a | b</td></tr></table></main></body>`,
+    URL,
+  );
+  assert.equal(page.markdown, ["| Path | Note |", "| --- | --- |", "| C:\\\\Users\\\\x | a \\| b |"].join("\n"));
+});

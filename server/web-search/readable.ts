@@ -417,14 +417,19 @@ class Run {
   }
 }
 
+/** The schemes a reader can follow. An address with any other — `javascript:`, `data:`, `vbscript:`, `file:` — is
+ * page text: the link's words stay and its target is dropped, since HUI cannot promise a reader lands anywhere safe.
+ * An allowlist, not a list of refusals: a scheme nobody has thought of yet is refused by being absent. */
+const FOLLOWABLE = new Set(["http:", "https:", "mailto:"]);
+
 /** An `href` or `src` resolved against the page, or null when it is not an address a reader can follow. */
 function absoluteUrl(raw: string | undefined, base: string): string | null {
   if (raw === undefined) return null;
   const href = raw.trim();
   if (href === "" || href.startsWith("#")) return null;
-  if (href.toLowerCase().startsWith("javascript:")) return null;
   try {
-    return new URL(href, base === "" ? undefined : base).toString();
+    const resolved = new URL(href, base === "" ? undefined : base);
+    return FOLLOWABLE.has(resolved.protocol) ? resolved.toString() : null;
   } catch {
     return null;
   }
@@ -606,7 +611,9 @@ class Markdown {
   endCell(): void {
     const table = this.table;
     if (table === null || table.cell === null) return;
-    const cell = collapse(table.cell.text).replace(/\|/gu, "\\|");
+    // A cell's own backslashes are doubled before its pipes are escaped: escaping only the pipe would let text
+    // ending in a backslash swallow the separator the reader needs to see the column boundary.
+    const cell = collapse(table.cell.text).replace(/\\/gu, "\\\\").replace(/\|/gu, "\\|");
     table.row ??= [];
     table.row.push(cell);
     table.cell = null;

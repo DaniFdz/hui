@@ -189,7 +189,7 @@ test("a redirect over a real socket is reported, framed and cached under the add
   assert.deepEqual(seen, ["/r", "/real"], "the hop was followed by hand");
   assert.equal(read.details["url"], `${origin}/r`);
   assert.equal(read.details["finalUrl"], `${origin}/real`, "the address that served the page");
-  assert.match(read.text, new RegExp(`^web_fetch: ${origin.replace(/\./gu, "\\.")}/real \\(`, "mu"));
+  assert(read.text.startsWith(`web_fetch: ${origin}/real (`), "HUI's own line names the address that served the page");
   // The marker names the host that served the page, with its port, and never the address that was asked for.
   assert.match(read.text, new RegExp(`^--- HUI_PAGE_CONTENT nonce=[0-9a-f]{16} origin=page\\.test:${address.port} ---$`, "mu"));
 
