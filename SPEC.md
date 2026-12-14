@@ -5892,8 +5892,9 @@ the session that records its plan and carries on. The record keeps `autonomous: 
 that carries only the older boolean reads as Plan-first.
 
 - **A new session starts where Settings says.** Settings → Tools → Supervisor gains **How new sessions start**,
-  `sessions.autonomousDefault`: Plan-first unless the operator saves Full-auto. Off is never a default, only a choice on
-  the form, so a session nobody chose a mode for still asks before it writes code.
+  `sessions.autonomousDefault`: Off unless the operator saves Plan-first or Full-auto, so an untouched HUI never supervises
+  a session nobody made Autonomous. Its own rule is
+  [Off is the default a new session starts on](#off-is-the-default-a-new-session-starts-on-2026-12-14).
 - **The plan is a card, not a stopping reply.** `submit_plan` writes the plan, its digest, the files it reserves, the
   sessions it builds on and the contract revision it was written against into the session's row on the shared board, and
   returns at once. In Off and Plan-first it raises one `plan` ask the operator can answer after a reload; in Full-auto it
@@ -6085,3 +6086,18 @@ chip's popover, so the form looked the same whichever mode it was about to start
   is not a button that looks like the others.
 - **The switch stays quiet.** Its untouched options are muted text in a plain track, and only the pressed one is a raised
   pill, so the three choices sit beside the other picks rather than above them.
+
+### Off is the default a new session starts on (2026-12-14)
+
+The owner asked that an HUI nobody has touched never supervise a session: Plan-first was the default, so New Session
+opened on a mode the operator never chose, and HUI's supervisor went on driving a session nobody had made Autonomous.
+The default is now **Off**.
+
+- **Three choices, Off first.** Settings → Tools → Supervisor → **How new sessions start** offers the same three modes
+  the session's own form does: Off, Plan-first and Full-auto, and New Session opens on whichever one is saved. Off has
+  no supervisor behind it, Plan-first submits a plan and stops for approval, and Full-auto records the plan and carries
+  on to a draft pull request.
+- **A saved choice is kept.** A gateway whose settings name Plan-first or Full-auto keeps it, so the change takes
+  nothing away from an operator who chose one. Only a value never saved, or one HUI does not know, falls to Off.
+- **A group's own Default autonomy still wins.** A group that states one starts its sessions in it, Off included, and
+  **Use global default** is the choice that follows Settings.

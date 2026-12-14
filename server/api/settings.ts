@@ -58,10 +58,11 @@ export type DictationSettings = Static<typeof DictationSettings>;
 export const SupervisorMode = Type.Union([Type.Literal("auto"), Type.Literal("rules-only")], { $id: "SupervisorMode" });
 export type SupervisorMode = Static<typeof SupervisorMode>;
 
-/** The mode a new session starts in when nobody picks one: `plan-first` submits a plan and stops for approval, and
- * `full-auto` records the plan and carries on to a draft pull request. `off` is never a default, only a choice. */
+/** The mode a new session starts in when nobody picks one, `off` unless the operator saves another: the operator drives
+ * that session and no supervisor continues it. `plan-first` submits a plan and stops for approval, and `full-auto`
+ * records the plan and carries on to a draft pull request. */
 export const AutonomousDefault = Type.Union([
-  Type.Literal("plan-first"), Type.Literal("full-auto"),
+  Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"),
 ], { $id: "AutonomousDefault" });
 export type AutonomousDefault = Static<typeof AutonomousDefault>;
 

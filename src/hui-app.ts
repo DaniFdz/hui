@@ -3309,7 +3309,7 @@ export class HuiApp extends HuiElement {
         ${renderPicker({ label: "Default autonomy", value: this.groupDefaultAutonomousMode, disabled: this.groupMutationPending,
           options: [
             { value: "", label: "Use global default", description: `New sessions open on Settings' Autonomous default (${globalAuto}).` },
-            { value: "off", label: "Supervised (Off)", description: "Start new sessions in manual planning mode." },
+            { value: "off", label: "Off", description: "You drive those sessions; HUI's supervisor leaves them alone." },
             { value: "plan-first", label: "Plan-first", description: "Submit a plan for approval before implementing." },
             { value: "full-auto", label: "Full-auto", description: "Record the plan and drive the task straight to completion." },
           ],

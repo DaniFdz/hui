@@ -806,8 +806,9 @@ stops watching it, unless the gateway restarted since. HUI's supervisor keeps a
 stalled session moving inside the gateway: it continues one that stopped, answers a
 question that is the session's own, and leaves your decisions on the dashboard.
 New Session opens on Settings → Tools → Supervisor's **How new sessions start**,
-which ships as Plan-first; Full-auto is the other choice there, and Off is always a
-choice on the form.
+which ships as Off, so no supervisor continues a session you did not make Autonomous.
+Plan-first and Full-auto are the other choices there, and the form always offers Off
+too.
 
 ## Bots
 
