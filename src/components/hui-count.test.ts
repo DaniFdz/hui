@@ -76,7 +76,7 @@ test("it formats nothing itself and calls the format the view handed it", () => 
 });
 
 test("the stylesheet keeps the line box of the number it replaces", () => {
-  assert.match(styles, /hui-count \{\s*display: inline;\s*font: inherit;\s*font-variant-numeric: tabular-nums;/u);
+  assert.match(styles, /hui-count \{\s*font-variant-numeric: tabular-nums;/u, "a custom element already inherits the line box and the font");
   assert.doesNotMatch(styles, /min-width/u, "a wide-to-narrow count is the number's own width, never a guessed one");
   assert.doesNotMatch(styles, /backdrop-filter|\banimation\b/u, "the loop is the element's; this sheet draws nothing moving");
 });
