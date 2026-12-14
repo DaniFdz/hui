@@ -6083,8 +6083,8 @@ contract.
 
 | Tool | Contract |
 |---|---|
-| `web_search { queries, category?, site?, lang?, after?, count? }` | `queries` is 1–4 strings of at most 300 characters each. `category` is `general` (the default), `news` or `tech`; `site` keeps one host such as `example.com` and its subdomains, never a pattern; `lang` is two letters, or two and a region such as `en-GB`, and is `en` when unset; `after` is `YYYY-MM-DD`, keeping what is not provably older, so a result no engine dated stays; `count` is 1–20, 8 by default. `details` carries `{ results, engines, skipped, cached }`: each result is `{ title, url, date, snippet, engines }`, fused and deduped, with `date` only when an engine stated one; `engines` are the sources that answered, in the order they were asked; `skipped` is `{ engine, reason }` each; `cached` says the whole answer came from the TTL cache. The text is HUI's own summary line (queries, how many results, from which engines, `(cached)`), the skipped sources with their reasons, then every result between the markers. A value that cannot be what it claims (a fifth query, a 301-character query, `category: "shopping"`, `site: "*.example.com"`, `after: "last week"`) fails the call by the parameter's name, and no engine is asked |
-| `web_fetch { url, find?, count?, maxChars? }` | Reads one `http(s)` URL with the gateway's own HTTP client, no browser, and answers the page's `title`, its `publishedAt` when it states one, and the main content as Markdown within `maxChars` (500–60000, 20000 by default), saying when the page was cut there. `find` (1–200 characters) searches the Markdown of that URL instead and answers `count` (1–10) matching passages, each with its 1-based line number and one line of context on each side; a URL the session has not read is fetched first and then searched. `details` carries `{ url, finalUrl, title, publishedAt, markdownChars, truncated, cached }`, plus `find: { query, total, lines }` for a `find`, and `challenge` or `shell: true` when that was the verdict |
+| `web_search { queries, category?, site?, lang?, after?, count? }` | `queries` is 1–4 strings of at most 300 characters each. `category` is `general` (the default), `news` or `tech`; `site` keeps one host such as `example.com` and its subdomains, never a pattern; `lang` is two letters, or two and a region such as `en-GB`, and is `en` when unset; `after` is `YYYY-MM-DD`, keeping what is not provably older, so a result no engine dated stays; `count` is 1–20, 8 by default. `details` carries `{ results, engines, skipped, cached }`: each result is `{ title, url, date, snippet, engines }`, fused and deduped, with `date` null when no engine stated one; `engines` are the sources that answered, in the order they were asked; `skipped` is `{ engine, reason }` each, for every source that failed in this call or is inside its cooldown, once per source in source order; `cached` says the whole answer came from the TTL cache. The text is HUI's own summary line (queries, how many results, from which engines, `(cached)`), the skipped sources with their reasons, then every result between the markers. A value that cannot be what it claims (a fifth query, a 301-character query, `category: "shopping"`, `site: "*.example.com"`, `after: "last week"`) fails the call by the parameter's name, and no engine is asked |
+| `web_fetch { url, find?, count?, maxChars? }` | Reads one `http(s)` URL with the gateway's own HTTP client, no browser, and answers its `publishedAt` when it states one and the main content as Markdown within `maxChars` (500–60000, 20000 by default), saying when the call was cut there. HUI's own first line names the address that served the page, its publication day, the size of the copy HUI holds and how old that copy is; the page's own `title` is page text, so it travels inside the markers above the Markdown and never on HUI's first line. `find` (1–200 characters) searches the stored copy of that URL instead and answers `count` (1–10) matching passages, each the matching line and the two lines after it, clipped, with its 1-based line number; a URL the session has not read is fetched first and then searched. `details` carries `{ url, finalUrl, title, publishedAt, markdownChars, returnedChars, cut, truncated, cached }` — the address asked for, the address that served the page after any redirect, the page's title, its publication day, the stored copy's length, how many characters this answer returned, whether `maxChars` cut that, whether the stored copy is shorter than the page, and whether the copy came from the page cache — plus `find: { query, total, lines }` for a `find`, and `challenge` or `shell: true` when that was the verdict |
 
 The sources need no key, no account and no configured credential. `general`
 asks Bing's RSS endpoint, Wikipedia's search API and Hacker News' Algolia API;
@@ -6097,18 +6097,27 @@ request carries one HUI user agent, and neither tool sends a cookie: one agent
 reads every page, so no page answers as the person reading the conversation.
 
 **A source that refuses is skipped, not retried in the same call.** An engine
-answering 202, 403 or 429 or serving a challenge page is left alone for 12
-minutes; one that fails twice in a row with a network error or a 5xx is left
-alone for 2 minutes. The call answers from the sources that did answer and
-names each skipped source and the reason, so a short answer says why it is
-short. A repeat of the same search inside 10 minutes is answered from a cache
-of the last 200 searches with `cached: true`, and no engine is asked.
+answering 202, 403 or 429 or serving a challenge page — which an engine may
+serve as a 200 — is left alone for 12 minutes; one that fails twice in a row
+with a network error or a 5xx is left alone for 2 minutes. The call answers
+from the sources that did answer and names each source that failed in this call
+or is inside its cooldown, once, in source order, and why — a hard status, a
+challenge, any other non-2xx, a transport error, or a query the engine's own
+request refused — so a short answer says why it is short; a source still in
+flight when the call's deadline ends is neither an engine of the answer nor a
+failure. A repeat of the same search inside 10 minutes is answered from a cache
+of the last 200 searches with `cached: true`, and no engine is asked; neither an
+answer no source answered nor one in which a source served a challenge page is
+cached.
 
 **Caps on a fetch.** 20 seconds per request, at most 4 MiB read, at most three
 redirects, and `http(s)` only; a document over the byte cap is truncated at the
 cap and reported as truncated. A refusal is a named failure, not a transport
 error: a malformed or non-`http(s)` URL, a non-text content type, a response
-the caps reject and an HTTP error status each say which rule they broke.
+the caps reject and an HTTP error status each say which rule they broke. A
+non-2xx that is no challenge — a plain 403, a 429, a 202 or a 404 — is a named
+`http-status` failure carrying the address that answered and the status, never
+a page.
 
 **The SSRF guard refuses this machine's own addresses.** Every hop, the first
 one included, is resolved and checked before a socket opens, and the address it
@@ -6122,8 +6131,9 @@ never repeats what the target sent.
 **A challenge or a script shell is a verdict.** A page that is an antibot
 challenge, decided by the same detection a browser navigation uses
 (`server/browser/antibot.ts`), or that is a script shell rather than prose
-(almost no prose, and an empty `#root`, `#app`, `__next` or `___gatsby` mount, a
-`<noscript>` that mentions JavaScript, or more scripts than paragraphs) is
+(fewer than 400 characters of prose, and an empty `#root`, `#app`, `__next` or
+`___gatsby` mount, a `<noscript>` that mentions JavaScript, or more than three
+scripts with fewer than three paragraphs) is
 reported as such once, with the `browser` tool named as what reads it. The
 fetch is not retried.
 
@@ -6131,10 +6141,17 @@ fetch is not retried.
 `--- HUI_PAGE_CONTENT nonce=<16 hex> origin=<host> ---` and
 `--- END_HUI_PAGE_CONTENT nonce=<same> ---`, with a nonce minted per result,
 the same framing the `browser` tool uses, so a caller can tell HUI's own words
-from a page's. A `find` answer searches the Markdown of a page the session
-already read, kept per session for the last 8 pages at 512 KB each, so a long
-page never lands whole in the conversation; a copy it answers from says how old
-it is.
+from a page's; `origin` is the host that served the page, and `web-search` for a
+search answer, which mixes engines. A `find` answer searches the Markdown of a
+page the session already read, kept per session for its 8 most recently used
+pages (the least recently used one evicted first), at most 512 000 characters
+of any one page and 1 000 000 characters of a session, holding at most 32
+sessions, so a long page never lands whole in the conversation; a copy it
+answers from says how old it is. The copy
+kept is 512 000 characters whatever `maxChars` returns, since `maxChars` bounds
+only what one call hands back, so a `find` reads past the returned budget; a
+`find` that matches nothing in a copy the cache had to cut says how far the copy
+reached instead of claiming the page lacks the words.
 
 ### Files view API
 

@@ -55,6 +55,7 @@ test("a 200 is read whole, with HUI's own headers and status and headers carried
   });
   const response = await httpRequest({ url: `${origin}/page`, method: "GET", headers: { "accept-language": "es-ES", cookie: "sid=1" } }, { timeoutMs: 5_000, maxBytes: 1_024 });
   assert.equal(response.status, 200);
+  assert.equal(response.url, `${origin}/page`, "the answer names the address that served it");
   assert.equal(response.body, body);
   assert.equal(response.bytes, Buffer.byteLength(body));
   assert.equal(response.announcedBytes, Buffer.byteLength(body));
@@ -154,6 +155,7 @@ test("a redirect is followed by hand, and one past the limit is refused naming t
   });
   const followed = await httpRequest({ url: `${origin}/a`, method: "GET" }, { timeoutMs: 5_000, maxBytes: 1_024, maxRedirects: 1 });
   assert.equal(followed.status, 200);
+  assert.equal(followed.url, `${origin}/b`, "the last hop's address, not the one that was asked for");
   assert.equal(followed.body, "second page");
   assert.deepEqual(seen.map((entry) => entry.url), ["/a", "/b"]);
 
@@ -239,6 +241,52 @@ test("a host HUI cannot reach is a network failure naming the host", async (t) =
     httpRequest({ url: `http://127.0.0.1:${port}/`, method: "GET" }, { timeoutMs: 5_000, maxBytes: 1_024 }),
     (error: unknown) => error instanceof HttpFailure && error.kind === "network" && error.message.includes(`127.0.0.1:${port}`),
   );
+});
+
+test("a lookup that outlasts the request's own deadline is the timeout, and no hop is sent", async (t) => {
+  const { origin, seen } = await serve(t, (_request, response) => {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end("never read");
+  });
+  // A resolver that never answers: the request's deadline is the only thing that can end it.
+  const hung = async (): Promise<{ address: string; family: 4 | 6 }> => await new Promise<never>(() => {});
+
+  await assert.rejects(
+    httpRequest({ url: `${origin}/slow-lookup`, method: "GET" }, { timeoutMs: 40, maxBytes: 1_024, vetted: { lookup: hung } }),
+    (error: unknown) => error instanceof HttpFailure && error.kind === "timeout" && /stopped waiting|slow-lookup|127\.0\.0\.1/u.test(error.message),
+  );
+  // The lookup was the only thing the request was waiting on, so no socket was ever opened for it.
+  assert.deepEqual(seen, []);
+});
+
+test("a request already aborted, or aborted while its hop is resolved, is never sent", async (t) => {
+  const { origin, seen } = await serve(t, (_request, response) => {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end("never read");
+  });
+  const reason = new Error("the operator stopped this");
+
+  const stopped = new AbortController();
+  stopped.abort(reason);
+  assert.equal(
+    await httpRequest({ url: `${origin}/already`, method: "GET" }, { timeoutMs: 30_000, maxBytes: 1_024, signal: stopped.signal }).catch((error: unknown) => error),
+    reason,
+    "an aborted request answers with its own reason",
+  );
+
+  // The guard's check aborts the caller while the hop is being resolved: the hop still has to be dropped.
+  const later = new AbortController();
+  const vetted: NonNullable<HttpOptions["vetted"]> = {
+    lookup: async () => {
+      later.abort(reason);
+      return { address: "127.0.0.1", family: 4 };
+    },
+  };
+  assert.equal(
+    await httpRequest({ url: `${origin}/meanwhile`, method: "GET" }, { timeoutMs: 30_000, maxBytes: 1_024, vetted, signal: later.signal }).catch((error: unknown) => error),
+    reason,
+  );
+  assert.deepEqual(seen, [], "no request reached the server for either of them");
 });
 
 test("the pacer keeps one engine's calls in order and never makes another engine wait", async () => {

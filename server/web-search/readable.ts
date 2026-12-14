@@ -23,7 +23,7 @@
  * title.
  */
 
-import { collapse, decodeEntities } from "./text.ts";
+import { collapse, decodeEntities, fenceFor } from "./text.ts";
 import type { ExtractedPage } from "./types.ts";
 
 /** The characters of HTML this module examines; the rest of a larger document is never read. */
@@ -172,13 +172,18 @@ function readTag(html: string, from: number, limit: number): Tag | null {
   return { name, attrs, selfClosing, end: i };
 }
 
-/** Where a raw-text element's own closing tag starts, or -1 when it never closes. */
+/** Where a raw-text element's own closing tag starts, or -1 when it never closes. A `</scriptx>` is another element's
+ *  close, so the name has to end where the tag's does: `>`, `/`, whitespace or the end of the document. */
 function findCloseTag(html: string, from: number, name: string, limit: number): number {
   let at = from;
   for (;;) {
     const found = html.indexOf("</", at);
     if (found < 0 || found >= limit) return -1;
-    if (html.slice(found + 2, found + 2 + name.length).toLowerCase() === name) return found;
+    const after = found + 2 + name.length;
+    if (html.slice(found + 2, after).toLowerCase() === name) {
+      const next = html.charAt(after);
+      if (next === "" || next === ">" || next === "/" || /\s/u.test(next)) return found;
+    }
     at = found + 2;
   }
 }
@@ -248,11 +253,24 @@ function tokenize(html: string): Token[] {
 
 /**
  * For every open token, the index of the close token that ends it, or the token count when it never closes. One pass
- * with a stack, and a close tag closes the nearest matching open one, so stray and missing tags cost nothing but a walk.
+ * over the tokens with a stack, and a close tag closes the nearest matching open one, so stray and missing tags cost
+ * nothing but the frames they close. The stack position of every open element of a name is kept beside the stack, so a
+ * close tag is one lookup: a close whose name is open nowhere is a lookup that finds nothing, and pairing costs what
+ * the token count says rather than what a document's nesting says.
  */
 function pairTags(tokens: Token[]): Int32Array {
   const ends = new Int32Array(tokens.length).fill(tokens.length);
   const stack: { name: string; index: number }[] = [];
+  /** For each name open on the stack, the stack positions it is open at, lowest first. */
+  const positions = new Map<string, number[]>();
+  const openAt = (name: string): void => {
+    const at = positions.get(name);
+    if (at === undefined) positions.set(name, [stack.length]);
+    else at.push(stack.length);
+  };
+  const closeAt = (name: string): void => {
+    positions.get(name)?.pop();
+  };
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (token === undefined) continue;
@@ -261,18 +279,21 @@ function pairTags(tokens: Token[]): Int32Array {
         ends[i] = i;
         continue;
       }
+      openAt(token.name);
       stack.push({ name: token.name, index: i });
     } else if (token.kind === "close") {
-      for (let depth = stack.length - 1; depth >= 0; depth--) {
-        const frame = stack[depth];
-        if (frame === undefined || frame.name !== token.name) continue;
-        for (let open = stack.length - 1; open >= depth; open--) {
-          const unclosed = stack[open];
-          if (unclosed !== undefined) ends[unclosed.index] = i;
-        }
-        stack.length = depth;
-        break;
+      // The nearest open frame of this name, or nothing at all when the name is not open.
+      const depth = positions.get(token.name)?.pop();
+      if (depth === undefined) continue;
+      // The frame it matches, and every frame left open above it, end at this close.
+      for (let frame = stack.length - 1; frame >= depth; frame--) {
+        const open = stack[frame];
+        if (open === undefined) continue;
+        ends[open.index] = i;
+        // A frame above the match is off the stack now, so its own name loses the position it was open at.
+        if (frame > depth) closeAt(open.name);
       }
+      stack.length = depth;
     }
   }
   return ends;
@@ -312,7 +333,51 @@ function isDropped(token: Token & { kind: "open" }): boolean {
 // ---------------------------------------------------------------------------------------------------------------
 
 type ListFrame = { ordered: boolean; next: number; marker: string };
-type TableState = { rows: string[][]; row: string[] | null; cell: string | null };
+type TableState = { rows: string[][]; row: string[] | null; cell: Run | null };
+
+/**
+ * A line of text being built. It answers the two questions a marker asks of it — is it empty or does it end in a
+ * space, and can a trailing space be taken back — without reading what it holds, and it keeps trailing spaces aside
+ * until something follows them, so a long line of markup costs what its length says instead of the square of it.
+ */
+class Run {
+  private committed = "";
+  private trailing = 0;
+
+  /** The characters written so far. */
+  get text(): string {
+    return this.trailing === 0 ? this.committed : `${this.committed}${" ".repeat(this.trailing)}`;
+  }
+
+  get length(): number {
+    return this.committed.length + this.trailing;
+  }
+
+  /** True while nothing is written or the last character written is a space: a following chunk drops its own lead. */
+  get open(): boolean {
+    return this.committed === "" || this.trailing > 0;
+  }
+
+  append(chunk: string): void {
+    if (chunk === "") return;
+    let end = chunk.length;
+    while (end > 0 && chunk.charCodeAt(end - 1) === 32) end--;
+    if (end > 0) {
+      // The text before the chunk's own trailing spaces joins what is committed, and the spaces held back go first.
+      const body = chunk.slice(0, end);
+      this.committed += this.trailing === 0 ? body : `${" ".repeat(this.trailing)}${body}`;
+      this.trailing = 0;
+    }
+    this.trailing += chunk.length - end;
+  }
+
+  /** One trailing space taken back, and whether there was one to take. */
+  dropSpace(): boolean {
+    if (this.trailing === 0) return false;
+    this.trailing--;
+    return true;
+  }
+}
 
 /** An `href` or `src` resolved against the page, or null when it is not an address a reader can follow. */
 function absoluteUrl(raw: string | undefined, base: string): string | null {
@@ -334,10 +399,10 @@ function absoluteUrl(raw: string | undefined, base: string): string | null {
  */
 class Markdown {
   private readonly lines: string[] = [];
-  private inline = "";
+  private inline = new Run();
   private quote = 0;
   private readonly lists: ListFrame[] = [];
-  private link: { href: string; text: string } | null = null;
+  private link: { href: string; text: Run } | null = null;
   private anchors = 0;
   private pre: string | null = null;
   private table: TableState | null = null;
@@ -373,17 +438,17 @@ class Markdown {
     }
     if (value === "") return;
     if (this.link !== null) {
-      if (this.link.text === "" || this.link.text.endsWith(" ")) value = value.replace(/^ /u, "");
-      this.link.text += value;
+      if (this.link.text.open) value = value.replace(/^ /u, "");
+      this.link.text.append(value);
       return;
     }
     if (this.table !== null && this.table.cell !== null) {
-      if (this.table.cell === "") value = value.replace(/^ /u, "");
-      this.table.cell += value;
+      if (this.table.cell.length === 0) value = value.replace(/^ /u, "");
+      this.table.cell.append(value);
       return;
     }
-    if (this.inline === "" || this.inline.endsWith(" ")) value = value.replace(/^ /u, "");
-    this.inline += value;
+    if (this.inline.open) value = value.replace(/^ /u, "");
+    this.inline.append(value);
   }
 
   /** An inline marker opens just before its text, so a space before it is moved outside it. */
@@ -403,8 +468,8 @@ class Markdown {
 
   /** The current line as one output line, with its blockquote, list and hanging prefixes. Empty stays empty. */
   flush(): void {
-    const text = this.inline.trim();
-    this.inline = "";
+    const text = this.inline.text.trim();
+    this.inline = new Run();
     if (text === "") return;
     const frame = this.lists.at(-1);
     const indent = "  ".repeat(Math.max(0, this.lists.length - 1));
@@ -435,7 +500,7 @@ class Markdown {
   endPre(): void {
     const body = (this.pre ?? "").replace(/^\n/u, "").replace(/\s+$/u, "");
     this.pre = null;
-    const fence = body.includes("```") ? "````" : "```";
+    const fence = fenceFor(body);
     this.blank();
     this.line(fence);
     for (const line of body.split("\n")) this.lines.push(line);
@@ -463,13 +528,13 @@ class Markdown {
   startCell(): void {
     if (this.table === null) return;
     this.table.row ??= [];
-    this.table.cell = "";
+    this.table.cell = new Run();
   }
 
   endCell(): void {
     const table = this.table;
     if (table === null || table.cell === null) return;
-    const cell = collapse(table.cell).replace(/\|/gu, "\\|");
+    const cell = collapse(table.cell.text).replace(/\|/gu, "\\|");
     table.row ??= [];
     table.row.push(cell);
     table.cell = null;
@@ -501,7 +566,7 @@ class Markdown {
     this.anchors++;
     if (this.anchors > 1) return;
     const href = token.attrs["href"]?.trim() ?? "";
-    if (href !== "") this.link = { href, text: "" };
+    if (href !== "") this.link = { href, text: new Run() };
   }
 
   /** A link's text and target as one piece of Markdown; text that already is the address is written as the address. */
@@ -512,7 +577,7 @@ class Markdown {
     const link = this.link;
     this.link = null;
     if (link === null) return;
-    const text = collapse(link.text);
+    const text = collapse(link.text.text);
     const target = absoluteUrl(link.href, this.base);
     if (target === null) {
       if (text !== "") this.write(text);
@@ -604,10 +669,17 @@ class Markdown {
   finish(): string {
     this.flush();
     const out: string[] = [];
-    let fenced = false;
+    // Inside a fenced block the lines are the caller's text, so a blank line there is kept, and only a closing fence at
+    // least as long as the opening one ends it: a body holding ``` does not close the fence the block opened with.
+    let fence: number | null = null;
     for (const line of this.lines) {
-      if (line.startsWith("```")) fenced = !fenced;
-      if (!fenced && line === "" && (out.length === 0 || out.at(-1) === "")) continue;
+      const ticks = /^`{3,}/u.exec(line)?.[0];
+      if (fence === null) {
+        if (ticks !== undefined) fence = ticks.length;
+      } else if (ticks !== undefined && ticks === line && ticks.length >= fence) {
+        fence = null;
+      }
+      if (fence === null && line === "" && (out.length === 0 || out.at(-1) === "")) continue;
       out.push(line);
     }
     while (out.length > 0 && out.at(-1) === "") out.pop();
@@ -616,19 +688,9 @@ class Markdown {
 
   /** A space at the end of the buffer is taken off, and the caller is told it has to be put back after a marker. */
   private trimEnd(): boolean {
-    if (this.link !== null) {
-      if (!this.link.text.endsWith(" ")) return false;
-      this.link.text = this.link.text.slice(0, -1);
-      return true;
-    }
-    if (this.table !== null && this.table.cell !== null) {
-      if (!this.table.cell.endsWith(" ")) return false;
-      this.table.cell = this.table.cell.slice(0, -1);
-      return true;
-    }
-    if (!this.inline.endsWith(" ")) return false;
-    this.inline = this.inline.slice(0, -1);
-    return true;
+    if (this.link !== null) return this.link.text.dropSpace();
+    if (this.table !== null && this.table.cell !== null) return this.table.cell.dropSpace();
+    return this.inline.dropSpace();
   }
 }
 
@@ -968,23 +1030,25 @@ function proseLength(markdown: string): number {
   return length;
 }
 
-/** Whether a mount point holds any visible text; scripts, comments and whitespace are not content. */
+/**
+ * Whether a mount point holds any visible text; scripts, comments and whitespace are not content. One reverse pass
+ * records, for every token, the first token at or after it that is visible text, so each mount element costs one
+ * comparison instead of a scan of its own subtree. `visibleFrom[i]` is tokens.length when nothing from `i` on is text.
+ */
 function hasEmptyMount(tokens: Token[], ends: Int32Array): boolean {
+  const visibleFrom = new Int32Array(tokens.length + 1).fill(tokens.length);
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const token = tokens[i];
+    const visible = token !== undefined && token.kind === "text" && collapse(token.text) !== "";
+    visibleFrom[i] = visible ? i : visibleFrom[i + 1] ?? tokens.length;
+  }
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (token === undefined || token.kind !== "open") continue;
     const id = (token.attrs["id"] ?? "").trim().toLowerCase();
     if (id === "" || !MOUNT_IDS.has(id)) continue;
     const stop = Math.min(ends[i] ?? tokens.length, tokens.length);
-    let content = false;
-    for (let inner = i + 1; inner < stop; inner++) {
-      const child = tokens[inner];
-      if (child !== undefined && child.kind === "text" && collapse(child.text) !== "") {
-        content = true;
-        break;
-      }
-    }
-    if (!content) return true;
+    if ((visibleFrom[i + 1] ?? tokens.length) >= stop) return true;
   }
   return false;
 }

@@ -9,11 +9,11 @@ import { test } from "vitest";
 import { createFetcher, type FetchDeps } from "./fetch.ts";
 import { HttpFailure, type HttpOptions } from "./http.ts";
 import { SsrfError } from "./ssrf.ts";
-import { MAX_MARKDOWN_CHARS, WebFetchError, type HttpRequest, type HttpResponse } from "./types.ts";
+import { PAGE_CACHE_CHARS, WebFetchError, type HttpRequest, type HttpResponse } from "./types.ts";
 
-/** One answer with the fields a test does not set filled in. */
+/** One answer with the fields a test does not set filled in. `url` is empty until the harness fills it from the request. */
 function response(overrides: Partial<HttpResponse> = {}): HttpResponse {
-  return { status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: "", bytes: 0, announcedBytes: undefined, truncated: false, ...overrides };
+  return { status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: "", url: "", bytes: 0, announcedBytes: undefined, truncated: false, ...overrides };
 }
 
 /** A fetcher whose transport answers a fixture and whose guard resolves one public address, unless a test says otherwise. */
@@ -25,7 +25,10 @@ function fetcher(
   const deps: FetchDeps = {
     request: async (request, sent) => {
       seen.push({ request, options: sent });
-      return await answer(request, sent);
+      const answered = await answer(request, sent);
+      // The transport reports the address that served the answer: the one it was asked for, unless a test says a
+      // redirect landed somewhere else.
+      return answered.url === "" ? { ...answered, url: request.url } : answered;
     },
     vet: options.vet ?? (async () => ({ address: "93.184.216.34", family: 4 })),
     now: () => options.now ?? 1_700_000_000_000,
@@ -64,14 +67,14 @@ test("an HTML page becomes Markdown with its title, its publication day and its 
   assert.equal(seen[0]?.options.maxRedirects, 3);
 });
 
-test("a page longer than the Markdown budget is cut there and says so", async () => {
+test("a page longer than the stored copy's cap is cut there and says so", async () => {
   const { fetch } = fetcher(() => response({
-    body: html("<title>Long</title>", `<main><p>${"a".repeat(MAX_MARKDOWN_CHARS + 5_000)}</p></main>`),
+    body: html("<title>Long</title>", `<main><p>${"a".repeat(PAGE_CACHE_CHARS + 5_000)}</p></main>`),
   }));
 
   const { page } = await fetch("https://example.com/long", {});
 
-  assert.equal(page.markdown.length, MAX_MARKDOWN_CHARS);
+  assert.equal(page.markdown.length, PAGE_CACHE_CHARS);
   assert.equal(page.truncated, true);
 });
 
@@ -95,6 +98,27 @@ test("a 404 is an HTTP status failure naming the status", async () => {
   });
 });
 
+test("a 403 that is not a challenge is an HTTP status failure, not a page", async () => {
+  const { fetch } = fetcher(() => response({ status: 403, body: html("<title>Forbidden</title>", "<p>Forbidden</p>") }));
+
+  await assert.rejects(fetch("https://example.com/denied", {}), (error: unknown) => {
+    assert.ok(error instanceof WebFetchError);
+    assert.equal(error.code, "http-status");
+    assert.match(error.message, /403/u);
+    assert.match(error.message, /example\.com\/denied/u);
+    return true;
+  });
+
+  // The same status on a text answer: no challenge detector ever reads it, and it is still not a page.
+  const plain = fetcher(() => response({ status: 429, headers: { "content-type": "text/plain" }, body: "slow down" }));
+  await assert.rejects(plain.fetch("https://example.com/limited", {}), (error: unknown) => {
+    assert.ok(error instanceof WebFetchError);
+    assert.equal(error.code, "http-status");
+    assert.match(error.message, /429/u);
+    return true;
+  });
+});
+
 test("a challenge served as a 403 comes back as a page with the challenge named", async () => {
   const { fetch } = fetcher(() => response({
     status: 403,
@@ -105,6 +129,28 @@ test("a challenge served as a 403 comes back as a page with the challenge named"
 
   assert.equal(page.challenge, "cloudflare");
   assert.equal(page.url, "https://example.com/protected");
+});
+
+test("the address that served the page is the last hop, not the one that was asked for", async () => {
+  const { fetch } = fetcher(() => response({
+    url: "https://mirror.example.com/real",
+    headers: { "content-type": "text/html; charset=utf-8" },
+    body: html("<title>Real</title>", "<main><p>Served from the mirror.</p></main>"),
+  }));
+
+  const { page } = await fetch("https://example.com/start", {});
+
+  assert.equal(page.url, "https://example.com/start", "the address HUI was asked for");
+  assert.equal(page.finalUrl, "https://mirror.example.com/real", "the address that answered");
+});
+
+test("a JSON body holding a backtick run is fenced in one backtick more than the run", async () => {
+  const body = "{\"code\":\"````\"}";
+  const { fetch } = fetcher(() => response({ headers: { "content-type": "application/json" }, body }));
+
+  const { page } = await fetch("https://example.com/data", {});
+
+  assert.equal(page.markdown, `\`\`\`\`\`json\n${body}\n\`\`\`\`\``);
 });
 
 test("a redirect to a blocked address is refused as a blocked address, not as a network error", async () => {

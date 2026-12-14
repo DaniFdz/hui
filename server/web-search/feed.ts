@@ -44,6 +44,9 @@ const ATTRIBUTE = /(?:^|\s)([a-zA-Z:_.-][a-zA-Z0-9:._-]*)\s*=\s*(?:"([^"]*)"|'([
 /** A year, which every parseable date the feeds use has: without one `Date.parse` would happily read `1` as a day. */
 const YEAR = /\d{4}/u;
 
+/** The marker a CDATA section opens with. What sits inside one is text, so no tag written there is markup. */
+const CDATA_OPEN = "<![CDATA[";
+
 /**
  * The items of an RSS or Atom document, in document order, capped at `MAX_ITEMS` and read to `MAX_CHARS`. A malformed or
  * truncated document gives the items before the damage, and never a throw.
@@ -66,12 +69,23 @@ export function rssItems(xml: string): FeedItem[] {
   return items;
 }
 
+/** Where the text after a CDATA section that starts at `at` begins: past its `]]>`, or the end of the document. */
+function afterCdata(text: string, at: number): number {
+  const end = text.indexOf("]]>", at + CDATA_OPEN.length);
+  return end < 0 ? text.length : end + 3;
+}
+
 /** The next `<item>` or `<entry>`, with the bounds of its content; `after` is where the next scan starts. */
 function nextItem(text: string, from: number): { bodyStart: number; bodyEnd: number; after: number } | null {
   let at = from;
   for (;;) {
     const lt = text.indexOf("<", at);
     if (lt < 0) return null;
+    // A CDATA section is text, never markup: an `<item>` written inside one does not open an item.
+    if (text.startsWith(CDATA_OPEN, lt)) {
+      at = afterCdata(text, lt);
+      continue;
+    }
     const name = nameAt(text, lt);
     if (name !== null && ITEM_NAMES.has(name)) {
       const open = text.indexOf(">", lt);
@@ -164,18 +178,28 @@ function nameAt(text: string, lt: number): string | null {
 /** A character a tag or attribute name may hold: `content:encoded` and `atom:link` both appear in real feeds. */
 const NAME_CHAR = /[a-zA-Z0-9:._-]/u;
 
-/** The index of `</name` — the element's own closing tag, folded — at or after `from`, or -1 when there is none. */
+/**
+ * The index of `</name` — the element's own closing tag, folded — at or after `from`, or -1 when there is none. A close
+ * tag written inside a CDATA section is the element's own text and never ends it, and the name has to end where a tag's
+ * does: `>`, `/`, whitespace or the end of the document, so `</itemx>` is another element entirely.
+ */
 function findClose(text: string, name: string, from: number): number {
   let at = from;
+  let cdata = text.indexOf(CDATA_OPEN, at);
   for (;;) {
-    const lt = text.indexOf("</", at);
-    if (lt < 0) return -1;
-    const after = lt + 2 + name.length;
-    if (text.slice(lt + 2, after).toLowerCase() === name) {
-      const next = text.charAt(after);
-      if (next === "" || next === ">" || next === "/" || /\s/u.test(next)) return lt;
+    const close = text.indexOf("</", at);
+    if (cdata >= 0 && (close < 0 || cdata < close)) {
+      at = afterCdata(text, cdata);
+      cdata = text.indexOf(CDATA_OPEN, at);
+      continue;
     }
-    at = lt + 2;
+    if (close < 0) return -1;
+    const after = close + 2 + name.length;
+    if (text.slice(close + 2, after).toLowerCase() === name) {
+      const next = text.charAt(after);
+      if (next === "" || next === ">" || next === "/" || /\s/u.test(next)) return close;
+    }
+    at = close + 2;
   }
 }
 

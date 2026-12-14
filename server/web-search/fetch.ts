@@ -9,17 +9,18 @@
  * own detection (`../browser/antibot.ts`) so `web_fetch` and a browser navigation agree on what a challenge is, and the
  * page's own cache is `pages.ts`'s.
  *
- * One fact is stated here rather than hidden: the transport follows redirects itself and reports the last hop's status,
- * headers and body, not its address, so a page's `finalUrl` is the address that was asked for. Every hop is still
- * resolved and checked, so no redirect reaches a private address.
+ * Two sizes are stated rather than confused: the transport reports the address that served the page, so `finalUrl` is
+ * the last hop and never the address that was asked for, and the copy kept is bounded by the cache's own cap
+ * (`PAGE_CACHE_CHARS`), not by what one call returns (`MAX_MARKDOWN_CHARS`), so a later `find` can read past 60 000
+ * characters.
  */
 import { detectAntibotChallenge } from "../browser/antibot.ts";
 import { canonicalUrl } from "./canonical.ts";
 import { HttpFailure, MAX_REDIRECTS, type HttpOptions } from "./http.ts";
 import { extractReadable } from "./readable.ts";
 import { assertFetchableUrl, SsrfError } from "./ssrf.ts";
-import { clip } from "./text.ts";
-import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, MAX_MARKDOWN_CHARS, WebFetchError, type CachedPage, type HttpRequest, type HttpResponse } from "./types.ts";
+import { clip, fenceFor } from "./text.ts";
+import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, PAGE_CACHE_CHARS, WebFetchError, type CachedPage, type HttpRequest, type HttpResponse } from "./types.ts";
 
 /** The content types that are a document, and therefore Markdown once `readable.ts` has read them. */
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
@@ -73,13 +74,15 @@ export function createFetcher(deps: FetchDeps): (url: string, options: { signal?
     }
 
     const address = canonicalUrl(target.href) || target.href;
+    /** The address the page was served from: the last hop of any redirect, with its own spelling kept canonical. */
+    const served = canonicalUrl(response.url) || response.url || address;
     if ((response.status < 200 || response.status >= 300) && !CHALLENGE_STATUSES.has(response.status)) {
-      throw new WebFetchError("http-status", `HUI fetched ${address} and it answered ${response.status}: there is no page to read.`);
+      throw httpStatus(served, response.status);
     }
 
     const type = mediaType(response.headers["content-type"]);
     if (type !== "" && !HTML_TYPES.has(type) && !TEXT_TYPES.has(type)) {
-      throw new WebFetchError("unsupported-type", `${address} is ${type}, and HUI reads HTML and text pages: open it with the browser tool instead.`);
+      throw new WebFetchError("unsupported-type", `${served} is ${type}, and HUI reads HTML and text pages: open it with the browser tool instead.`);
     }
 
     let title = "";
@@ -89,29 +92,35 @@ export function createFetcher(deps: FetchDeps): (url: string, options: { signal?
     let challenge: string | undefined;
     if (HTML_TYPES.has(type) || type === "") {
       // A document that names no type is read as a page: the alternative is refusing a page a server mislabelled.
-      const readable = extractReadable(response.body, address);
+      const readable = extractReadable(response.body, served);
       title = readable.title;
       publishedAt = readable.publishedAt;
       markdown = readable.markdown;
       shell = readable.looksLikeShell;
       // The body is read even when the answer was a content status: Cloudflare answers 200 with a managed challenge.
-      const detected = detectAntibotChallenge({ url: address, status: response.status, headers: response.headers, html: response.body });
+      const detected = detectAntibotChallenge({ url: served, status: response.status, headers: response.headers, html: response.body });
       if (detected !== null) challenge = detected.kind;
     } else {
       markdown = type === "application/json" ? fenced(response.body) : response.body;
-      title = nameOf(address);
+      title = nameOf(served);
     }
 
-    const cut = markdown.length > MAX_MARKDOWN_CHARS;
+    // A status kept for the challenge check that turned out to be no challenge is an ordinary HTTP failure: a plain
+    // 403 is not a page, and returning its body as content would report a refusal as a read.
+    if (challenge === undefined && (response.status < 200 || response.status >= 300)) throw httpStatus(served, response.status);
+
+    // The copy the cache keeps is the cache's cap, never the call's budget: `find` reads this copy, so cutting it to
+    // `MAX_MARKDOWN_CHARS` here is what would hide the words a long page holds.
+    const cut = markdown.length > PAGE_CACHE_CHARS;
     return {
       page: {
         url: address,
-        finalUrl: address,
+        finalUrl: served,
         title,
         publishedAt,
-        markdown: clip(markdown, MAX_MARKDOWN_CHARS),
-        // The page is longer than what is held either way: the Markdown cap cut it, or the byte cap cut the document it
-        // was read from.
+        markdown: clip(markdown, PAGE_CACHE_CHARS),
+        // The stored copy is shorter than the page either way: the cache's cap cut the Markdown, or the byte cap cut the
+        // document it was read from.
         truncated: cut || response.truncated,
         ...(challenge === undefined ? {} : { challenge }),
         shell,
@@ -119,6 +128,11 @@ export function createFetcher(deps: FetchDeps): (url: string, options: { signal?
       },
     };
   };
+}
+
+/** The one way HUI says an address answered a status that is not a page, naming the address and the status. */
+function httpStatus(address: string, status: number): WebFetchError {
+  return new WebFetchError("http-status", `HUI fetched ${address} and it answered ${status}: there is no page to read.`);
 }
 
 /** The URL a page may be fetched from, with the guard's own refusal stated as a `web_fetch` failure. */
@@ -162,7 +176,7 @@ function mediaType(header: string | undefined): string {
 
 /** A JSON answer as Markdown: one fenced block, in a fence longer than any run of backticks the body already holds. */
 function fenced(body: string): string {
-  const fence = body.includes("```") ? "````" : "```";
+  const fence = fenceFor(body);
   return `${fence}json\n${body.replace(/\s+$/u, "")}\n${fence}`;
 }
 

@@ -208,3 +208,45 @@ test("a document larger than the readable cap is cut at the cap", () => {
   assert.ok(page.markdown.length <= 1_000_000, `markdown was ${page.markdown.length} characters`);
   assert.ok(page.markdown.length > 900_000, "the cap must be the reason it was cut, not an early stop");
 });
+
+test("markup that never balances is paired in linear time, not in the square of its nesting", { timeout: 5_000 }, () => {
+  // A hundred thousand opens and a hundred thousand closes of a name that is open nowhere: the pathological shape that
+  // made pairing walk the whole open stack per close token and block the gateway's event loop for half a minute.
+  const hostile = ("<a>".repeat(125_000) + "</b>".repeat(125_000)).slice(0, 1_000_000);
+  const page = extractReadable(hostile, URL);
+  assert.equal(typeof page.markdown, "string", "the document is read rather than refused");
+
+  // The same shape nested the other way: every close matches the innermost open frame, which is still one pass.
+  const deep = `<body><main><p>${"<div>".repeat(40_000)}deep text${"</div>".repeat(40_000)}</p></main></body>`;
+  const nested = extractReadable(deep, URL);
+  assert.ok(nested.markdown.includes("deep text"));
+});
+
+test("an empty application mount is found in one pass however many of them a document repeats", { timeout: 5_000 }, () => {
+  // Sixty-five thousand mount elements, the last with text in it: deciding each one by scanning its own subtree is the
+  // square of the count. The reverse pass decides all of them at once.
+  const page = extractReadable("<div id=root>".repeat(65_000) + "some text", URL);
+  assert.equal(page.looksLikeShell, false, "the text sits inside every one of the mounts");
+
+  const empty = extractReadable("<div id=root>".repeat(65_000), URL);
+  assert.equal(empty.looksLikeShell, true, "a mount with nothing in it is still an empty mount");
+});
+
+test("a fenced block is fenced in one backtick more than the longest run its body holds", () => {
+  const page = extractReadable(`<body><main><p>Code:</p><pre>line one\n\n\`\`\`\`\nline two</pre></main></body>`, URL);
+
+  // Five backticks: the four-backtick line inside is the block's text and ends nothing, and the blank line inside is
+  // kept because it is the block's text too.
+  assert.equal(page.markdown, ["Code:", "", "`````", "line one", "", "````", "line two", "`````"].join("\n"));
+});
+
+test("a raw-text element ends only at its own closing tag, never at a longer name", () => {
+  // `</scriptx>` is another element's close: reading it as `</script>` left the script's remaining text outside the
+  // element, where the reader took it for the page's prose.
+  const page = extractReadable(
+    `<body><main><script>var a = 1;</scriptx> leaked text </script><p>Body.</p></main></body>`,
+    URL,
+  );
+  assert.equal(page.markdown, "Body.");
+  assert.ok(!page.markdown.includes("leaked"));
+});

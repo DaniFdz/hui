@@ -7,9 +7,11 @@
  * session read and finds passages in them. The shapes and the bounds are `types.ts`'s, and a result's engine ids become
  * names only here, because naming an engine for a person is this module's job.
  *
- * Page-sourced text — a result's title, URL, date, snippet, a page's Markdown, a passage — always travels between
- * `HUI_PAGE_CONTENT` markers carrying a nonce minted for that answer, the same framing the browser tool uses, minted
- * here independently so a page that imitates it can never be mistaken for HUI. HUI's own lines never travel inside them.
+ * Page-sourced text — a result's title, URL, date, snippet, a page's title and Markdown, a passage — always travels
+ * between `HUI_PAGE_CONTENT` markers carrying a nonce minted for that answer, the same framing the browser tool uses,
+ * minted here independently so a page that imitates it can never be mistaken for HUI. HUI's own lines never travel
+ * inside them, and what HUI's own first line states is what HUI computed — the address that served the page, its date,
+ * the sizes of the copy and how old the copy is — never a word a page wrote.
  */
 import { randomBytes } from "node:crypto";
 import { findInPage, type PageStore } from "./pages.ts";
@@ -83,6 +85,8 @@ function writeSearch(request: SearchRequest, outcome: SearchOutcome, label: (id:
   if (outcome.skipped.length > 0) {
     lines.push(`Skipped: ${outcome.skipped.map(({ engine, reason }) => `${label(engine)} (${reason})`).join(", ")}.`);
   }
+  // The marker's origin is a host for a page — the one that served it — and this tool's own name for a mixed answer,
+  // since a fused result is assembled from several sites and belongs to none of them.
   if (found > 0) lines.push(fenced("web-search", outcome.results.map((result, index) => entry(result, index + 1, label)).join("\n")));
   return {
     text: lines.join("\n"),
@@ -117,31 +121,35 @@ function writePage(page: CachedPage, options: { cached: boolean; find: string | 
   }
 
   let shown = "";
-  let details: Record<string, unknown> = {};
+  let found: Record<string, unknown> = {};
   if (find === undefined) {
+    // The stored copy is the cache's; what comes back is this call's budget clipped out of it.
     shown = clip(page.markdown, maxChars);
     if (shown.length < page.markdown.length) {
       lines.push(`The page was cut to ${shown.length} characters: ask for more with maxChars (up to ${MAX_MARKDOWN_CHARS}), or find inside it with find.`);
     }
-    details = { truncated: shown.length < page.markdown.length || page.truncated };
   } else {
     const result = findInPage(page, find, count);
     lines.push(`find "${find}": ${result.passages.length} of ${result.total} passage${result.total === 1 ? "" : "s"}`);
     if (result.total === 0) {
-      lines.push(`No passage of this page holds those words.`);
+      // A `find` reads the copy the cache kept, so when that copy was cut the answer cannot claim the page lacks the
+      // words: it says how far the copy reached instead.
+      lines.push(page.truncated
+        ? `No passage of the copy HUI holds holds those words: the copy is limited to ${page.markdown.length} characters of the page.`
+        : "No passage of this page holds those words.");
     } else {
       if (result.total > result.passages.length) {
         lines.push(`This answer carries ${result.passages.length} of them: ask for more with count (up to ${MAX_PASSAGES} passages).`);
       }
       shown = result.passages.map((passage) => `[line ${passage.line}] ${passage.text}`).join("\n\n");
     }
-    details = {
-      truncated: page.truncated,
-      find: { query: find, total: result.total, lines: result.passages.map((passage) => passage.line) },
-    };
+    found = { find: { query: find, total: result.total, lines: result.passages.map((passage) => passage.line) } };
   }
+  // The page's own title is the page's words, so it goes inside the markers with its text and never on HUI's first line.
+  const title = page.title.trim();
+  const framed = shown === "" ? "" : title === "" ? shown : `title: ${title}\n\n${shown}`;
   // Nothing page-sourced is worth a marker pair, and an empty pair would only be noise.
-  if (shown !== "") lines.push(fenced(originOf(page), shown));
+  if (framed !== "") lines.push(fenced(originOf(page), framed));
 
   return {
     text: lines.join("\n"),
@@ -150,8 +158,14 @@ function writePage(page: CachedPage, options: { cached: boolean; find: string | 
       finalUrl: page.finalUrl,
       title: page.title,
       publishedAt: page.publishedAt,
+      /** The stored copy's length, and how much of the page this answer handed back. */
       markdownChars: page.markdown.length,
-      ...details,
+      returnedChars: shown.length,
+      /** The stored copy was cut, either by the cache's cap or by the byte cap of the download. */
+      truncated: page.truncated,
+      /** What came back is shorter than the stored copy, because the call's `maxChars` cut it. */
+      cut: find === undefined && shown.length < page.markdown.length,
+      ...found,
       cached,
       ...(page.challenge === undefined ? {} : { challenge: page.challenge }),
       ...(page.shell === true ? { shell: true } : {}),
@@ -159,15 +173,17 @@ function writePage(page: CachedPage, options: { cached: boolean; find: string | 
   };
 }
 
-/** HUI's own first line for a page: its title and address, then what the copy is worth. */
+/**
+ * HUI's own first line for a page: facts HUI computed — the address that served it, its publication day, the size of
+ * the copy HUI holds and how old that copy is. The page's title is the page's own words and does not appear here.
+ */
 function headerOf(page: CachedPage, options: { cached: boolean; now: number }): string {
-  const title = page.title.trim() === "" ? page.finalUrl : page.title.trim();
   const facts: string[] = [];
   if (page.publishedAt !== null) facts.push(`published ${page.publishedAt}`);
   facts.push(`${page.markdown.length} characters`);
   // The cache's age is stated rather than implied: a page read five minutes ago is not the page as it is now.
   facts.push(options.cached ? `from the page cache, ${ageOf(options.now - page.fetchedAt)}` : "fetched just now");
-  return `web_fetch: "${title}" — ${page.finalUrl} (${facts.join(", ")})`;
+  return `web_fetch: ${page.finalUrl} (${facts.join(", ")})`;
 }
 
 /** One page's text between HUI's markers, the closing one carrying the same nonce the opening one does. */
@@ -195,12 +211,16 @@ function ageOf(milliseconds: number): string {
   return `${hours} hour${hours === 1 ? "" : "s"} old`;
 }
 
-/** The words a `find` looks for, refused when they cannot be a find: a phrase of 1 to `MAX_FIND_CHARS` characters. */
+/**
+ * The words a `find` looks for, refused when they cannot be a find: a phrase of 1 to `MAX_FIND_CHARS` characters. An
+ * absent `find` is no find at all; a `find` spelled as blanks is refused rather than read as one, because a caller
+ * that asked for a passage must not be handed the whole page instead.
+ */
 function findIn(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string") throw new WebFetchError("bad-url", "find takes the words to look for in the page.");
   const text = value.trim();
-  if (text === "") return undefined;
+  if (text === "") throw new WebFetchError("bad-url", "find needs the words to look for in the page: leave find out to read the whole page.");
   if (text.length > MAX_FIND_CHARS) throw new WebFetchError("bad-url", `find takes at most ${MAX_FIND_CHARS} characters.`);
   return text;
 }

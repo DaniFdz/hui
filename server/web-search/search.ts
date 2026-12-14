@@ -1,6 +1,7 @@
 /**
  * One `web_search` call: the fan-out over the category's sources, one request per query, fused into one answer, with
- * every source that could not be asked named and why, and the whole answer kept for the next identical call.
+ * every source that failed or is being skipped named once and why, in source order, and the whole answer kept for the
+ * next identical call.
  *
  * It owns the orchestration and nothing else: the cache lookup, the per-source cooldown check, the pacing, the parallel
  * requests, the call's deadline and what a failure does to an engine's health. What a source asks and how it reads an
@@ -10,8 +11,11 @@
  *
  * Two rules make a short answer honest. A source is asked at most once per query in a call, so a source that refuses
  * costs the call one answer and not a retry loop. And an answer is cached only when at least one healthy source spoke:
- * an answer every engine refused is not worth repeating for ten minutes.
+ * an answer every engine refused is not worth repeating for ten minutes, and an answer in which any source served a bot
+ * challenge instead of its results is not remembered at all, since the challenge is the one thing a second call must not
+ * be spared.
  */
+import { detectAntibotChallenge } from "../browser/antibot.ts";
 import type { AdapterQuery, SearchSource } from "./adapters.ts";
 import type { Breaker, BreakerSignal } from "./breaker.ts";
 import type { TtlCache } from "./cache.ts";
@@ -70,22 +74,31 @@ export function createSearch(deps: SearchDeps): (request: SearchRequest, signal?
     /** The sources that answered, by id: the answer's `engines` is these ids in the order the sources were asked. */
     const answered = new Set<string>();
     const skipped = new Map<string, string>();
+    /** Each source's place in `sources`, so `skipped` names its sources in that order whatever failed first. */
+    const rank = new Map<string, number>();
+    for (const [index, source] of deps.sources.entries()) if (!rank.has(source.id)) rank.set(source.id, index);
     /** The sources this call asked, in `sources` order, so `engines` is deterministic whatever answers first. */
     const asked: string[] = [];
     // Aborted by the call's deadline or by the caller, so a request nobody waits for any more is dropped.
     const call = new AbortController();
     /** False once the call is finished: a request that lands afterwards must not change an engine's health. */
     let open = true;
+    /** True once any source answered with a bot challenge: such an outcome is never remembered for ten minutes. */
+    let challenged = false;
 
     const noteSkipped = (engine: string, reason: string): void => {
       if (!skipped.has(engine)) skipped.set(engine, reason);
     };
-    /** One failure, then the verdict it produced: an engine is named in `skipped` only when it is now being skipped. */
+    /**
+     * One failure, then the verdict it produced. A source that failed is named once whatever the breaker decided: with
+     * the breaker's own words when it now skips the engine, and with HUI's words for what the call saw when it did not,
+     * so a call that lost a source never answers short in silence.
+     */
     const failed = (engine: string, failure: BreakerSignal): void => {
       if (!open) return;
       deps.breaker.failure(engine, failure, deps.now());
       const verdict = deps.breaker.verdict(engine, deps.now());
-      if (verdict.open) noteSkipped(engine, verdict.reason);
+      noteSkipped(engine, verdict.open ? verdict.reason : failure.reason);
     };
 
     const ask = async (source: SearchSource, query: string): Promise<void> => {
@@ -98,7 +111,8 @@ export function createSearch(deps: SearchDeps): (request: SearchRequest, signal?
           return;
         }
         await deps.pace(source.id, source.pacingMs);
-        const response = await deps.limit(async () => await deps.request(source.request(adapter), {
+        const made = source.request(adapter);
+        const response = await deps.limit(async () => await deps.request(made, {
           timeoutMs: SOURCE_TIMEOUT_MS,
           maxBytes: SOURCE_MAX_BYTES,
           signal: call.signal,
@@ -107,6 +121,16 @@ export function createSearch(deps: SearchDeps): (request: SearchRequest, signal?
         // `202` is a status in the 2xx range and still a refusal, which is why it is checked before the range.
         if (HARD_STATUSES.has(response.status) || response.status < 200 || response.status >= 300) {
           failed(source.id, { status: response.status, reason: `answered ${response.status}` });
+          return;
+        }
+        /**
+         * A challenge is served as a 200 as often as not, so the body is read before the engine is called healthy: a
+         * source that answered with Cloudflare's interception answered HUI nothing, and its hits are not contributed.
+         */
+        const detected = detectAntibotChallenge({ url: made.url, status: response.status, headers: response.headers, html: response.body });
+        if (detected !== null) {
+          challenged = true;
+          failed(source.id, { challenge: true, reason: `answered a ${detected.kind} challenge` });
           return;
         }
         // It answered, so it is healthy however many hits its answer held: an empty feed is a short answer, not a block.
@@ -121,8 +145,12 @@ export function createSearch(deps: SearchDeps): (request: SearchRequest, signal?
       } catch (error) {
         // The call is over, or was aborted: a request HUI stopped waiting for says nothing about the engine.
         if (!open || call.signal.aborted) return;
-        // A query this engine cannot take is not the engine's health: that one query is dropped and the rest is asked.
-        if (error instanceof WebFetchError) return;
+        // A query this engine cannot take is not the engine's health: that one query is dropped and the rest is asked,
+        // and the refusal is HUI's own sentence about the query, so it is named without counting against the engine.
+        if (error instanceof WebFetchError) {
+          noteSkipped(source.id, error.message);
+          return;
+        }
         failed(source.id, { reason: reasonOf(error) });
       }
     };
@@ -164,11 +192,14 @@ export function createSearch(deps: SearchDeps): (request: SearchRequest, signal?
     const outcome: SearchOutcome = {
       results: fuse(hits, { count: request.count, after: request.after, site: request.site }),
       engines: asked.filter((id) => answered.has(id)),
-      skipped: [...skipped].map(([engine, reason]): SkippedSource => ({ engine, reason })),
+      skipped: [...skipped]
+        .map(([engine, reason]): SkippedSource => ({ engine, reason }))
+        .sort((left, right) => (rank.get(left.engine) ?? Number.MAX_SAFE_INTEGER) - (rank.get(right.engine) ?? Number.MAX_SAFE_INTEGER)),
       cached: false,
     };
-    // Only an answer somebody gave is worth repeating: one every engine refused is asked again rather than served.
-    if (outcome.engines.length > 0) deps.cache.set(key, outcome, deps.now());
+    // Only an answer somebody gave is worth repeating, and never one a source answered with a challenge instead of
+    // its results: one every engine refused is asked again rather than served, and a challenged one is asked again too.
+    if (outcome.engines.length > 0 && !challenged) deps.cache.set(key, outcome, deps.now());
     return outcome;
   };
 }

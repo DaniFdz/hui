@@ -1,7 +1,7 @@
 /**
  * The small text work both halves of the toolset need: turning a feed's or a page's escaped characters back into the
- * characters they stand for, folding whitespace, cutting a string at a bound without splitting a surrogate pair, and
- * reading the visible text out of an HTML fragment.
+ * characters they stand for, folding whitespace, cutting a string at a bound without splitting a surrogate pair,
+ * reading the visible text out of an HTML fragment, and choosing a code fence a body cannot close early.
  *
  * Markup that carries meaning — which block is a heading, which link points where — belongs to `readable.ts`; this only
  * owns the character and whitespace level, which is the same for an RSS description and for a paragraph.
@@ -42,6 +42,16 @@ export function clip(text: string, max: number): string {
   const last = text.charCodeAt(max - 1);
   // A high surrogate at the cut would be left without its pair, so the cut moves back one unit.
   return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+/**
+ * A Markdown code fence a body cannot break out of: at least three backticks, and always one more than the longest run
+ * of backticks the body already holds, so a body holding ```` opens no fence of its own.
+ */
+export function fenceFor(body: string): string {
+  let longest = 0;
+  for (const run of body.matchAll(/`+/gu)) longest = Math.max(longest, run[0].length);
+  return "`".repeat(Math.max(3, longest + 1));
 }
 
 /** The visible text of an HTML fragment: its tags dropped, its entities decoded, its whitespace folded. */

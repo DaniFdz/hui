@@ -54,8 +54,9 @@ type HopHead = { status: number; headers: Record<string, string>; response: Inco
 type Body = { body: string; bytes: number; announcedBytes: number | undefined; truncated: boolean };
 
 /**
- * One request HUI makes, answered as the body it read, with the status and headers of the last hop. Redirects are
- * followed by hand so every hop is checked by `options.vetted` again, and a hop that redirect is dropped unread.
+ * One request HUI makes, answered as the body it read, with the status, the headers and the address of the last hop.
+ * Redirects are followed by hand so every hop is checked by `options.vetted` again, and a hop that redirect is dropped
+ * unread.
  */
 export async function httpRequest(request: HttpRequest, options: HttpOptions): Promise<HttpResponse> {
   const maxRedirects = Math.max(0, options.maxRedirects ?? 0);
@@ -84,7 +85,8 @@ export async function httpRequest(request: HttpRequest, options: HttpOptions): P
       const location = REDIRECT_STATUSES.has(head.status) ? head.headers["location"] : undefined;
       if (location === undefined) {
         const read = await readBody(head, { maxBytes, signal: controller.signal, host: target.host });
-        return { status: head.status, headers: head.headers, ...read };
+        // The last hop's own address: the page a redirect landed on is the one that served it, not the one asked for.
+        return { status: head.status, headers: head.headers, url: target.href, ...read };
       }
       // A redirect's body is of no use to anyone: drop it rather than download it to a cap.
       head.response.destroy();
@@ -185,7 +187,9 @@ function redirectTarget(current: URL, location: string): URL {
 
 /**
  * The address this hop may connect to, asked of the guard so a redirect is checked like the first hop was. The guard's
- * refusal is passed on as it is, since it is HUI's own words about a host; nothing the target sent is ever in it.
+ * refusal is passed on as it is, since it is HUI's own words about a host; nothing the target sent is ever in it. The
+ * lookup is raced against the request's own abort, so a resolver that never answers cannot outlast `timeoutMs` and
+ * leave a hop waiting on a name HUI has already stopped waiting for.
  */
 async function pin(
   target: URL,
@@ -193,14 +197,39 @@ async function pin(
   signal: AbortSignal,
 ): Promise<{ address: string; family: 4 | 6 }> {
   const host = target.hostname.replace(/^\[/u, "").replace(/\]$/u, "");
+  if (signal.aborted) throw signal.reason;
   try {
-    const answer = await vetted.lookup(host);
+    const answer = await untilAborted(vetted.lookup(host), signal);
     return { address: answer.address, family: answer.family === 6 ? 6 : 4 };
   } catch (error) {
     if (signal.aborted) throw signal.reason;
     const why = error instanceof Error ? collapse(error.message) : "";
     throw new HttpFailure("network", why === "" ? `HUI could not check ${host}, so it did not fetch it.` : clip(why, 300));
   }
+}
+
+/**
+ * A promise answered only while the signal has not aborted: the signal's own reason wins the race, and whatever the
+ * promise was waiting on is left behind. Its own rejection is still caught, so a lookup that fails after the abort is
+ * never an unhandled rejection.
+ */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
 }
 
 /** The headers of one hop: HUI's own identity, then whatever its caller meant to say. */
@@ -232,6 +261,8 @@ async function openHop(
   pinned: { address: string; family: 4 | 6 } | undefined,
   signal: AbortSignal,
 ): Promise<HopHead> {
+  // A request already stopped is never sent: no socket is opened for a caller that is gone.
+  if (signal.aborted) throw signal.reason;
   return await new Promise<HopHead>((resolve, reject) => {
     const options: RequestOptions = {
       method,

@@ -52,19 +52,32 @@ const IPV4_REFUSED: readonly Refusal[] = [
   { octets: [255, 255, 255, 255], bits: 32, why: "it is the broadcast address" }, // 255.255.255.255/32
 ];
 
-/** The IPv6 ranges HUI refuses, besides the ones that carry an IPv4 address inside them. */
+/**
+ * The IPv6 ranges HUI refuses for what they are, without an IPv4 address to check inside them. The ones that carry an
+ * IPv4 address are the prefixes below this table, checked as the IPv4 address they reach.
+ */
 const IPV6_REFUSED: readonly Refusal[] = [
   { octets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 128, why: "it is the unspecified address" }, // ::
   { octets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], bits: 128, why: "it is this machine's loopback address" }, // ::1
+  { octets: [0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 64, why: "it is a discard-only address" }, // 100::/64
+  { octets: [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 32, why: "it is a documentation address" }, // 2001:db8::/32
+  { octets: [0x20, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 32, why: "it is a Teredo tunnel address" }, // 2001::/32
   { octets: [0xfc, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 7, why: "it is on a private network" }, // fc00::/7
   { octets: [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 10, why: "it is a link-local address" }, // fe80::/10
+  { octets: [0xfe, 0xc0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 10, why: "it is a deprecated site-local address" }, // fec0::/10
   { octets: [0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 8, why: "it is a multicast group" }, // ff00::/8
 ];
 
 /** `::ffff:0:0/96`: an IPv4 address written in IPv6 form, in its last four bytes. */
 const IPV4_MAPPED: Prefix = { octets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0], bits: 96 };
+/** `::/96`: the deprecated IPv4-compatible form, whose last four bytes are the IPv4 address it reaches. */
+const IPV4_COMPATIBLE: Prefix = { octets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 96 };
+/** `::ffff:0:0:0/96`: the IPv4-translatable prefix of RFC 6052, whose last four bytes are the IPv4 address. */
+const IPV4_TRANSLATABLE: Prefix = { octets: [0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0], bits: 96 };
 /** `64:ff9b::/96`: the NAT64 well-known prefix, whose last four bytes are the IPv4 address HUI would reach. */
-const IPV4_TRANSLATED: Prefix = { octets: [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 96 };
+const NAT64_WELL_KNOWN: Prefix = { octets: [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 96 };
+/** `64:ff9b:1::/48`: the local-use NAT64 prefix of RFC 8215, whose last four bytes are the IPv4 address HUI would reach. */
+const NAT64_LOCAL: Prefix = { octets: [0, 0x64, 0xff, 0x9b, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 48 };
 /** `2002::/16`: 6to4, whose bytes 2 to 5 are the IPv4 address the tunnel reaches. */
 const SIX_TO_FOUR: Prefix = { octets: [0x20, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 16 };
 
@@ -140,10 +153,20 @@ function refusal(address: string): string | undefined {
   if (v4 !== undefined) return ipv4Refusal(v4);
   const v6 = ipv6Bytes(address);
   if (v6 === undefined) return undefined;
+  // A range refused for what it is comes first, so `::` and `::1` keep their own reasons rather than the IPv4 address
+  // their last four bytes happen to spell.
+  const named = IPV6_REFUSED.find((range) => within(v6, range))?.why;
+  if (named !== undefined) return named;
   // An IPv4 address wearing an IPv6 form is the same target as the address it stands for, so it is checked as one.
-  if (within(v6, IPV4_MAPPED) || within(v6, IPV4_TRANSLATED)) return ipv4Refusal(v6.slice(12));
+  const wrapsIpv4 =
+    within(v6, IPV4_MAPPED) ||
+    within(v6, IPV4_COMPATIBLE) ||
+    within(v6, IPV4_TRANSLATABLE) ||
+    within(v6, NAT64_WELL_KNOWN) ||
+    within(v6, NAT64_LOCAL);
+  if (wrapsIpv4) return ipv4Refusal(v6.slice(12));
   if (within(v6, SIX_TO_FOUR)) return ipv4Refusal(v6.slice(2, 6));
-  return IPV6_REFUSED.find((range) => within(v6, range))?.why;
+  return undefined;
 }
 
 /**

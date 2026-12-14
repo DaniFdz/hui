@@ -20,11 +20,20 @@ const RANGES: readonly { range: string; inside: readonly string[]; outside: read
   { range: "224.0.0.0/4", inside: ["224.0.0.1", "239.255.255.255"], outside: ["223.255.255.255"] },
   { range: "240.0.0.0/4", inside: ["240.0.0.1", "255.0.0.1"], outside: ["223.255.255.255"] },
   { range: "255.255.255.255/32", inside: ["255.255.255.255"], outside: ["8.8.8.8"] },
-  { range: "::/128", inside: ["::"], outside: ["::2"] },
-  { range: "::1/128", inside: ["::1", "0:0:0:0:0:0:0:1"], outside: ["::2"] },
+  { range: "::/128", inside: ["::"], outside: ["::8.8.8.8"] },
+  { range: "::1/128", inside: ["::1", "0:0:0:0:0:0:0:1"], outside: ["::8.8.8.8"] },
+  // The IPv4 forms whose last four bytes are the address HUI would reach: a private one inside is refused, a public one
+  // inside is that public address.
+  { range: "::/96", inside: ["::2", "::127.0.0.1", "::10.0.0.5", "::192.168.1.1"], outside: ["::8.8.8.8"] },
+  { range: "::ffff:0:0:0/96", inside: ["::ffff:0:127.0.0.1", "::ffff:0:10.0.0.5"], outside: ["::ffff:0:8.8.8.8"] },
+  { range: "64:ff9b:1::/48", inside: ["64:ff9b:1::127.0.0.1", "64:ff9b:1::192.168.1.1"], outside: ["64:ff9b:1::8.8.8.8"] },
+  { range: "100::/64", inside: ["100::1", "100::ffff:ffff:ffff:ffff"], outside: ["101::1", "2001:100::1"] },
+  { range: "2001:db8::/32", inside: ["2001:db8::1", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff"], outside: ["2001:db9::1"] },
+  { range: "2001::/32", inside: ["2001::1", "2001:0:ffff:ffff:ffff:ffff:ffff:ffff"], outside: ["2001:1::1"] },
   { range: "fc00::/7", inside: ["fc00::1", "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"], outside: ["fb00::1", "fe00::1"] },
-  { range: "fe80::/10", inside: ["fe80::1", "febf::1", "fe80::1%eth0"], outside: ["fe7f::1", "fec0::1"] },
-  { range: "ff00::/8", inside: ["ff02::1"], outside: ["feff::1"] },
+  { range: "fe80::/10", inside: ["fe80::1", "febf::1", "fe80::1%eth0"], outside: ["fe7f::1", "fe00::1"] },
+  { range: "fec0::/10", inside: ["fec0::1", "feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"], outside: ["fe7f::1", "fe00::1"] },
+  { range: "ff00::/8", inside: ["ff02::1"], outside: ["2001:4860::1", "fe00::1"] },
   // An IPv4 address wearing an IPv6 form is checked as the address it stands for.
   { range: "::ffff:0:0/96", inside: ["::ffff:127.0.0.1", "::ffff:10.0.0.5"], outside: ["::ffff:8.8.8.8"] },
   { range: "64:ff9b::/96", inside: ["64:ff9b::127.0.0.1", "64:ff9b::192.168.1.1"], outside: ["64:ff9b::8.8.8.8"] },
@@ -38,8 +47,32 @@ test("every refused range is refused, and the address just outside it is not", (
   }
 });
 
+test("an IPv6 range is refused for what it is, and a form wrapping an IPv4 address for the address it wraps", () => {
+  const refused: readonly { raw: string; host: string; why: RegExp }[] = [
+    // The four forms whose last four bytes are the IPv4 address HUI would reach.
+    { raw: "http://[::127.0.0.1]/", host: "::7f00:1", why: /loopback/u },
+    { raw: "http://[::ffff:0:10.0.0.5]/", host: "::ffff:0:a00:5", why: /private network/u },
+    { raw: "http://[64:ff9b:1::192.168.1.1]/", host: "64:ff9b:1::c0a8:101", why: /private network/u },
+    // The ranges with no IPv4 address to check inside them.
+    { raw: "http://[100::1]/", host: "100::1", why: /discard/u },
+    { raw: "http://[2001:db8::1]/", host: "2001:db8::1", why: /documentation/u },
+    { raw: "http://[2001::1]/", host: "2001::1", why: /Teredo/u },
+    { raw: "http://[fec0::1]/", host: "fec0::1", why: /site-local/u },
+  ];
+  for (const { raw, host, why } of refused) {
+    assert.throws(
+      () => assertFetchableUrl(raw),
+      (error: unknown) => error instanceof SsrfError && error.message.includes(host) && why.test(error.message),
+      raw,
+    );
+  }
+  // A public address inside one of the wrapping forms is that public address, and is fetched.
+  assert.equal(isBlockedAddress("::ffff:0:8.8.8.8"), false);
+  assert.equal(isBlockedAddress("64:ff9b:1::8.8.8.8"), false);
+});
+
 test("a public address and a string that is not an address are not addresses HUI refuses", () => {
-  for (const address of ["8.8.8.8", "1.1.1.1", "93.184.216.34", "2606:4700:4700::1111", "2001:db8::1"]) {
+  for (const address of ["8.8.8.8", "1.1.1.1", "93.184.216.34", "2606:4700:4700::1111", "2001:4860:4860::8888", "2a00:1450:4001::200e"]) {
     assert.equal(isBlockedAddress(address), false, address);
   }
   // Not an address at all, so not this rule's to refuse: a name is refused by the host rules instead.

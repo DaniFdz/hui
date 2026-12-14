@@ -105,7 +105,9 @@ test("a search, then a fetch of its first result, then a find in the same page: 
 
   const url = `${pageOrigin}/page/one`;
   const read = await web.fetch({ url }, { sessionId: "s1" });
-  assert.match(read.text, /^web_fetch: "A wiring guide — Example" — http:\/\/page\.test:\d+\/page\/one \(published 2026-12-14, \d+ characters, fetched just now\)$/mu);
+  // HUI's own first line is what HUI computed; the page's title is page-sourced and rides inside the markers.
+  assert.match(read.text, /^web_fetch: http:\/\/page\.test:\d+\/page\/one \(published 2026-12-14, \d+ characters, fetched just now\)$/mu);
+  assert.match(read.text, /^title: A wiring guide — Example$/mu);
   assert.match(read.text, /^# A wiring guide$/mu);
   assert.match(read.text, /^HUI's gateway owns one transport for every engine it asks\.$/mu);
   assert.equal(read.details["challenge"], undefined);
@@ -115,9 +117,8 @@ test("a search, then a fetch of its first result, then a find in the same page: 
 
   const inPage = await web.fetch({ url, find: "one transport" }, { sessionId: "s1" });
   assert.match(inPage.text, /^find "one transport": 1 of 1 passage$/mu);
-  // The passage is numbered by the line it starts on, which carries one line of context above the match.
-  assert.match(inPage.text, /^\[line 3\] $/mu);
-  assert.match(inPage.text, /^HUI's gateway owns one transport for every engine it asks\.$/mu);
+  // The passage is numbered by the line the match starts on, and is the three lines the match was decided in.
+  assert.match(inPage.text, /^\[line 3\] HUI's gateway owns one transport for every engine it asks\.$/mu);
   assert.equal(pageRequests(), 1, "the find read the page the session already had, not the network");
 
   // The page's own imitation of HUI's marker is handed over as the page wrote it, and the answer's own closer carries the
@@ -139,6 +140,68 @@ test("a search, then a fetch of its first result, then a find in the same page: 
   assert.equal(await openSockets(server), 0, "no socket is left open");
   await new Promise<void>((resolve) => server.close(() => resolve()));
   assert.equal(server.listening, false);
+});
+
+test("a redirect over a real socket is reported, framed and cached under the address that served the page", async (t) => {
+  const seen: string[] = [];
+  const server = createServer((request, response) => {
+    const url = request.url ?? "";
+    seen.push(url);
+    if (url === "/r") {
+      // A redirect to another path on the same server: `/r` is what was asked for, `/real` is what answered.
+      response.writeHead(302, { location: "/real" });
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end("<!doctype html><html><head><title>A redirected page</title></head><body><main><p>The real page: the refund clause is here.</p></main></body></html>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object");
+  const origin = `http://page.test:${address.port}`;
+  t.onTestFinished(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const web = createWebTools({
+    pages: new PageStore(),
+    labels: new Map<string, string>(),
+    search: {
+      sources: [],
+      request: httpRequest,
+      breaker: new Breaker(),
+      cache: new TtlCache<SearchOutcome>({ ttlMs: 10 * 60_000, maxEntries: 10 }),
+      pace: async () => {},
+      limit: createLimiter(2),
+      now: () => Date.now(),
+    },
+    fetch: {
+      // The same seam as the journey above: this test resolves its own server, where production asks the real resolver.
+      request: httpRequest,
+      vet: async () => ({ address: "127.0.0.1", family: 4 }),
+      now: () => Date.now(),
+    },
+  });
+
+  const read = await web.fetch({ url: `${origin}/r` }, { sessionId: "s1" });
+  assert.deepEqual(seen, ["/r", "/real"], "the hop was followed by hand");
+  assert.equal(read.details["url"], `${origin}/r`);
+  assert.equal(read.details["finalUrl"], `${origin}/real`, "the address that served the page");
+  assert.match(read.text, new RegExp(`^web_fetch: ${origin.replace(/\./gu, "\\.")}/real \\(`, "mu"));
+  // The marker names the host that served the page, with its port, and never the address that was asked for.
+  assert.match(read.text, new RegExp(`^--- HUI_PAGE_CONTENT nonce=[0-9a-f]{16} origin=page\\.test:${address.port} ---$`, "mu"));
+
+  // A find on the address the redirect landed on asks for nothing: the cache is keyed on both spellings.
+  const found = await web.fetch({ url: `${origin}/real`, find: "refund clause" }, { sessionId: "s1" });
+  assert.match(found.text, /^find "refund clause": 1 of 1 passage$/mu);
+  assert.deepEqual(seen, ["/r", "/real"], "the find opened no socket of its own");
+  // And so does a find on the address that was asked for.
+  const again = await web.fetch({ url: `${origin}/r`, find: "refund clause" }, { sessionId: "s1" });
+  assert.match(again.text, /^find "refund clause": 1 of 1 passage$/mu);
+  assert.deepEqual(seen, ["/r", "/real"]);
+  await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
 /** The gateway's own Bing source, so the journey parses the feed with the adapter it ships rather than a stand-in. */

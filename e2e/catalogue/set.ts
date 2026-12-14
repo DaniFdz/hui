@@ -1072,7 +1072,7 @@ const cases: UseCase[] = [
     id: "SET-109",
     title: "Search and read the web without the managed browser",
     behaviour:
-      "HUI ships two tools of its own, and Settings → Tool catalog lists both under the HUI source tagged “HUI · Default”, which “Search tools” keeps by name. A session reads the web with them instead of driving a browser: “web_search” answers a search of free, keyless engines as one fused, citation-ready list — title, URL, date, snippet and the engines that found it — names any source it skipped and the reason, and serves a repeated search from its cache; “web_fetch” returns one page's title, published date and main content as Markdown, answers “find” with only the matching passages and their line numbers instead of the whole page, and points the agent at the browser tool instead of retrying when the page is a challenge or a script shell.",
+      "HUI ships two more tools of its own, “web_search” and “web_fetch”, both on by default with no setting that turns either off. Settings → Tool catalog lists each under the HUI source as a row of its own — its name, its own description and the “HUI · Default” tag — and counts both in the shipped-tool total. “Search tools” filters those rows: typing “web_search” leaves the “web_search” row drawn and hides the “web_fetch” one, and clearing the field draws both again. The Settings → Tools page carries no setting for either tool.",
     spec: ["SPEC.md#web-search-and-fetch", "docs/api.md#web-search-and-fetch-tools"],
     surfaces: ["tool:web_search", "tool:web_fetch"],
     journeys: ["gateway-settings"],

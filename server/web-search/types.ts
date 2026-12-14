@@ -29,11 +29,18 @@ export const SEARCH_CACHE_ENTRIES = 200;
 export const FETCH_TIMEOUT_MS = 20_000;
 export const FETCH_MAX_BYTES = 4 * 1024 * 1024;
 export const DEFAULT_MARKDOWN_CHARS = 20_000;
+/** How much of a page one call may hand back: a call asking for more is cut to here whatever the copy holds. */
 export const MAX_MARKDOWN_CHARS = 60_000;
-/** The per-session page cache behind in-page `find`: 8 pages of at most 512 KB each. */
+/**
+ * The per-session page cache behind in-page `find`, counted in characters of Markdown and never in bytes: at most 8
+ * pages per session, at most 512 000 characters of one stored page, at most 1 000 000 characters in a session, and at
+ * most 32 sessions. A stored copy is what a later `find` reads, so it is the cache's cap (`PAGE_CACHE_CHARS`) and not
+ * the call's budget (`MAX_MARKDOWN_CHARS`) that bounds it.
+ */
 export const PAGE_CACHE_PAGES = 8;
-export const PAGE_CACHE_BYTES = 512 * 1024;
-export const PAGE_CACHE_SESSIONS = 64;
+export const PAGE_CACHE_CHARS = 512_000;
+export const PAGE_CACHE_TOTAL_CHARS = 1_000_000;
+export const PAGE_CACHE_SESSIONS = 32;
 /** How many passages one `find` answers with, and how much of the page each passage carries. */
 export const MAX_PASSAGES = 10;
 export const PASSAGE_CHARS = 400;
@@ -76,7 +83,8 @@ export type SearchResult = {
   engines: string[];
 };
 
-/** A source a call could not ask, and the reason in HUI's words, so a short answer says why it is short. */
+/** A source the call did not get an answer from — because it is inside its cooldown, or because it failed in this call —
+ * and the reason in HUI's words, so a short answer says why it is short. */
 export type SkippedSource = { engine: string; reason: string };
 
 export type SearchOutcome = {
@@ -99,7 +107,9 @@ export type ExtractedPage = {
 
 /** One page the session fetched, kept so a later `find` reads it without asking the network again. */
 export type CachedPage = {
+  /** The address HUI was asked for, canonicalized. */
   url: string;
+  /** The address that served the page: the last hop of any redirect, canonicalized. */
   finalUrl: string;
   title: string;
   publishedAt: string | null;
@@ -115,7 +125,8 @@ export type CachedPage = {
   fetchedAt: number;
 };
 
-/** One match `find` found: the line it starts on, and the passage with one line of context on each side. */
+/** One match `find` found: the line the match starts on, and the passage — that line and the two after it, the
+ *  three lines the match was decided in. */
 export type Passage = { line: number; text: string };
 
 /** The HTTP request an adapter or the fetcher makes. A rate-limited engine is paced by the caller, not here. */
@@ -131,6 +142,8 @@ export type HttpResponse = {
   status: number;
   headers: Record<string, string>;
   body: string;
+  /** The address that served this answer: the last hop's URL, after every redirect that was followed. */
+  url: string;
   /** The bytes read, and the `content-length` the server announced when it announced one. */
   bytes: number;
   announcedBytes: number | undefined;

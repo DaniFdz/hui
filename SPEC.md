@@ -1483,12 +1483,15 @@ page it cannot read costs its own hits and not the call. Hits are deduped by
 canonical URL and fused with Reciprocal Rank Fusion, so a page several engines
 found outranks a page one engine put first, and a result carries its title,
 URL, date when the engine stated one, snippet and the engines that found it. A
-source that answers 202, 403 or 429 or serves a challenge page is skipped for
-12 minutes; a source that fails twice in a row with a network or 5xx error is
-skipped for 2 minutes. The call then answers from the sources that did answer
-and names each skipped source with the reason. A repeated search is answered
-from a 10-minute cache of the last 200 searches without asking an engine, and
-says that it was.
+source that answers 202, 403 or 429 or serves a challenge page — answered as a
+200 as often as not — is skipped for 12 minutes; a source that fails twice in a
+row with a network or 5xx error is skipped for 2 minutes. The call then answers
+from the sources that did answer and names each skipped source with the reason,
+including a source that failed in this call without its breaker opening, so a
+short answer says why it is short. A repeated search is answered from a
+10-minute cache of the last 200 searches without asking an engine, and says
+that it was; an answer a source answered with a challenge page instead of its
+results, and an answer no source answered, are not cached at all.
 
 **The fetcher refuses this machine's own addresses.** `web_fetch` reads one URL
 with the gateway's own HTTP client: 20 seconds, at most 4 MiB read, at most
@@ -1504,26 +1507,41 @@ machine or its network.
 converted to Markdown in TypeScript, main content only: scripts, styles, nav,
 header, footer, sidebars, cookie and consent chrome, forms and comments are
 dropped, while headings, lists, links (absolute), code fences, quotes and
-tables are kept. The answer carries the title, the published date when the page
-states one, and the Markdown within its budget (`maxChars`, 500–60000, 20000 by
-default), saying when the page was cut there.
+tables are kept. HUI's own first line carries what HUI computed — the address
+that served the page after any redirect, the published date when the page
+states one, the size of the copy HUI holds and how old that copy is — and the
+Markdown comes back within its budget (`maxChars`, 500–60000, 20000 by
+default), saying when the call was cut there. The page's own title is the
+page's words, so it travels inside the page's markers above the Markdown and
+never on HUI's first line.
 
 **A challenge or a script shell is a verdict, not a retry.** A page that is an
 antibot challenge — judged by the same detection a browser navigation uses
-(*Managed browser*) — or that is a script shell rather than prose (almost no
-prose, and an empty `#root`, `#app`, `__next` or `___gatsby` mount, a
-`<noscript>` that mentions JavaScript, or more scripts than paragraphs) is
-reported as such once, naming the `browser` tool as what reads it. The fetch is
-not retried.
+(*Managed browser*) — or that is a script shell rather than prose (fewer than
+400 characters of prose, and an empty `#root`, `#app`, `__next` or `___gatsby`
+mount, a `<noscript>` that mentions JavaScript, or more than three scripts with
+fewer than three paragraphs) is reported as such once, naming the `browser`
+tool as what reads it. The fetch is
+not retried. Any other non-2xx answer — a plain 403, a 429 or a 202 that is no
+challenge — is a named `http-status` failure carrying the address and the
+status, not a page.
 
 **In-page search reads a cached page.** `web_fetch` takes `find` (1–200
 characters) and `count` (1–10 passages): it searches the Markdown of that URL,
-kept per session for the 8 pages it fetched last, 512 KB each, and returns only
-the matching passages, each with its 1-based line number and one line of
-context on each side, so a long page never costs the conversation the whole of
-it. A URL the session has not fetched is fetched first and then searched. All
-page text travels between the same `HUI_PAGE_CONTENT nonce=…` markers the
-browser tool uses, minted per result.
+kept per session for its 8 most recently used pages (the least recently used
+one evicted first), at most 512 000 characters of any one page and 1 000 000
+characters of a session, with at most 32 sessions held, and returns only the
+matching passages —
+each the matching line and the two lines after it, clipped, with its 1-based
+line number — so a long page never costs the conversation the whole of it. The
+copy kept is 512 000 characters of a page whatever `maxChars` hands back, since
+`maxChars` bounds only what one call returns, and a `find` reads that copy. A
+URL the session has not fetched is fetched first and then searched, and a
+`find` that matches nothing in a copy the cache had to cut says how far the copy
+reached rather than claiming the page lacks the words. All page text travels
+between the same `HUI_PAGE_CONTENT nonce=… origin=…` markers the browser tool
+uses, minted per result: `origin=<host>` for a page, and `origin=web-search` for
+a search answer, which mixes engines.
 
 Both caches are the gateway's memory and nothing new is persisted: no new
 dependency, no store, and no registry or transcript format change.

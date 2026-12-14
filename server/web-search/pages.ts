@@ -1,28 +1,29 @@
 /**
  * What this owns: the pages one session already fetched, held so a later `web_fetch ... find` reads a page the session
- * has instead of asking the network again, and the in-page search that turns a query into passages. Two bounds and one
- * lookup identity: at most `pages` pages and `bytes` of Markdown per session, at most `sessions` sessions, and pages
- * found by their canonical address whichever spelling the caller uses.
+ * has instead of asking the network again, and the in-page search that turns a query into passages. Three bounds and
+ * one lookup identity: at most `pages` pages per session, at most `chars` characters of any one stored page and
+ * `totalChars` characters of the session, at most `sessions` sessions, and pages found by their canonical address
+ * whichever spelling the caller uses.
  *
- * What it leaves to another module: whether two addresses are one page is `./canonical.ts`'s, the two limits and the
+ * What it leaves to another module: whether two addresses are one page is `./canonical.ts`'s, the bounds and the
  * shape of a cached page and a passage are `./types.ts`'s, and the download, the anti-bot check and the framing of a
  * passage for the model belong to the fetcher and the tool that call this.
  *
- * The budget counts the characters of a page's Markdown, the same unit `MAX_MARKDOWN_CHARS` bounds, so a page the
- * fetcher accepted can always fit the cache on its own. `put` never throws and never grows past its bounds: it drops the
- * least recently used page (or session) to make room, and a single page larger than a whole session's budget is dropped
- * rather than emptying the session's cache for it.
+ * The budget counts the characters of a page's Markdown — not bytes — which is what `PAGE_CACHE_CHARS` (the cap on one
+ * stored page) and `PAGE_CACHE_TOTAL_CHARS` (the cap on a session) state. `put` never throws and never grows past its
+ * bounds: it drops the least recently used page (or session) to make room, and a single page larger than a whole
+ * session's budget is dropped rather than emptying the session's cache for it.
  */
 
 import { canonicalKey, canonicalUrl } from "./canonical.ts";
 import { clip } from "./text.ts";
-import { MAX_PASSAGES, PAGE_CACHE_BYTES, PAGE_CACHE_PAGES, PAGE_CACHE_SESSIONS, PASSAGE_CHARS } from "./types.ts";
+import { MAX_PASSAGES, PAGE_CACHE_CHARS, PAGE_CACHE_PAGES, PAGE_CACHE_SESSIONS, PAGE_CACHE_TOTAL_CHARS, PASSAGE_CHARS } from "./types.ts";
 import type { CachedPage, Passage } from "./types.ts";
 
 /** One page as the cache holds it: every canonical spelling that finds it, its size, and when it was last read. */
 type Entry = { keys: string[]; page: CachedPage; chars: number; used: number };
 
-/** One session's pages, by every canonical spelling, with the count, the bytes and the last use the bounds need. */
+/** One session's pages, by every canonical spelling, with the count, the characters and the last use the bounds need. */
 type Bucket = { entries: Map<string, Entry>; count: number; chars: number; used: number };
 
 /** The two identity spellings of an address: the absolute URL, and the weaker key that also folds `www.` and a slash. */
@@ -43,14 +44,17 @@ function boundOf(value: number | undefined, fallback: number, min: number): numb
 export class PageStore {
   private readonly sessions = new Map<string, Bucket>();
   private readonly maxPages: number;
-  private readonly maxBytes: number;
+  /** The most characters one stored page may hold, and the most one session may hold over all of its pages. */
+  private readonly maxChars: number;
+  private readonly maxTotalChars: number;
   private readonly maxSessions: number;
   /** A monotonic tick, so the least recently used page or session is the smallest one without trusting a clock. */
   private clock = 0;
 
-  constructor(options?: { pages?: number; bytes?: number; sessions?: number }) {
+  constructor(options?: { pages?: number; chars?: number; totalChars?: number; sessions?: number }) {
     this.maxPages = boundOf(options?.pages, PAGE_CACHE_PAGES, 1);
-    this.maxBytes = boundOf(options?.bytes, PAGE_CACHE_BYTES, 0);
+    this.maxChars = boundOf(options?.chars, PAGE_CACHE_CHARS, 0);
+    this.maxTotalChars = boundOf(options?.totalChars, PAGE_CACHE_TOTAL_CHARS, 0);
     this.maxSessions = boundOf(options?.sessions, PAGE_CACHE_SESSIONS, 1);
   }
 
@@ -66,9 +70,10 @@ export class PageStore {
       if (page === null || typeof page !== "object") return;
       const markdown = typeof page.markdown === "string" ? page.markdown : "";
       const chars = markdown.length;
-      // A page larger than a whole session's budget cannot be kept: dropping the session's other pages for it would
-      // buy one read and lose eight, so it is not cached at all and the cache is left as it was.
-      if (chars > this.maxBytes) return;
+      // A page over its own cap, or over a whole session's budget, is one the cache cannot keep: dropping the
+      // session's other pages for it would buy one read and lose eight, so it is not cached at all and the cache is
+      // left as it was.
+      if (chars > this.maxChars || chars > this.maxTotalChars) return;
       const keys: string[] = [];
       for (const raw of [page.url, page.finalUrl]) {
         for (const key of cacheKeys(raw)) if (!keys.includes(key)) keys.push(key);
@@ -79,7 +84,7 @@ export class PageStore {
       for (const entry of new Set(bucket.entries.values())) {
         if (entry.keys.some((key) => keys.includes(key))) this.#remove(bucket, entry);
       }
-      while (bucket.count > 0 && (bucket.count >= this.maxPages || bucket.chars + chars > this.maxBytes)) {
+      while (bucket.count > 0 && (bucket.count >= this.maxPages || bucket.chars + chars > this.maxTotalChars)) {
         if (!this.#evict(bucket)) break;
       }
       const entry: Entry = { keys, page, chars, used: ++this.clock };
@@ -155,8 +160,9 @@ export class PageStore {
 
 /**
  * The passages of a page that hold a query: the Markdown is split into lines, a passage starts at the first line that
- * holds one of the terms, whose three-line window holds them all (case-insensitively, in any order, and never a match
- * starting above the terms it found), carries one line of context on each side, and is clipped to `PASSAGE_CHARS`.
+ * holds one of the terms, and that line and the two after it — the same three-line window the match was decided in —
+ * are its passage: its terms are checked in exactly the lines the reader is then shown (case-insensitively, in any
+ * order, and never a match starting above the terms it found), and the passage is clipped to `PASSAGE_CHARS`.
  * Passages never overlap — the scan resumes past the last line a passage took — `total` counts every match in the page
  * and `passages` is cut to `count` and to `MAX_PASSAGES`. An empty `find` finds nothing, because a search for nothing
  * is a listing, not a search.
@@ -173,7 +179,8 @@ export function findInPage(page: CachedPage, find: string, count: number): { tot
   let index = 0;
   while (index < lines.length) {
     const line = folded[index] ?? "";
-    const window = folded.slice(index, index + 3).join("\n");
+    const to = Math.min(lines.length, index + 3);
+    const window = folded.slice(index, to).join("\n");
     // The line itself has to hold one of the terms, and its three-line window the rest: otherwise a match would start
     // one or two lines above the terms it found. A term repeated in the window never counts a match twice.
     const start = terms.some((term) => line.includes(term)) && terms.every((term) => window.includes(term));
@@ -182,12 +189,10 @@ export function findInPage(page: CachedPage, find: string, count: number): { tot
       continue;
     }
     total++;
-    const from = Math.max(0, index - 1);
-    const to = Math.min(lines.length, index + 2);
     if (passages.length < wanted) {
-      passages.push({ line: index + 1, text: clip(lines.slice(from, to).join("\n"), PASSAGE_CHARS) });
+      passages.push({ line: index + 1, text: clip(lines.slice(index, to).join("\n"), PASSAGE_CHARS) });
     }
-    // A passage carries one line of context before its match, so the next scan starts after the match's own context.
+    // The passage took the three lines the match was decided in, so the next match starts after them.
     index = Math.max(index + 1, to);
   }
   return { total, passages };

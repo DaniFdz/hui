@@ -79,6 +79,22 @@ test("markup a description carries, escaped or wrapped in CDATA, is stripped bef
   assert.equal(items[1]?.description, "An escaped paragraph, with an anchor and a space.");
 });
 
+test("a CDATA section holding a literal closing tag does not end the item it sits in", () => {
+  // The description carries `</item>` as its own text: the item's link after it has to still be read, and the second
+  // item is still a second item.
+  const items = rssItems(`<rss version="2.0"><channel>
+    <item><title>First</title><description><![CDATA[a literal </item> inside]]></description><link>https://example.com/one</link></item>
+    <item><title>Second</title><link>https://example.com/two</link></item>
+  </channel></rss>`);
+  assert.equal(items.length, 2);
+  assert.equal(items[0]?.link, "https://example.com/one", "the field after the CDATA section was read");
+  assert.equal(items[0]?.description, "a literal inside");
+  assert.equal(items[1]?.title, "Second");
+  assert.equal(items[1]?.link, "https://example.com/two");
+  // A CDATA section between items is text too, so an `<item>` written inside one opens nothing.
+  assert.deepEqual(rssItems(`<rss version="2.0"><channel><![CDATA[<item><title>Not an item</title></item>]]></channel></rss>`), []);
+});
+
 test("a truncated document returns the items before the damage, and never throws", () => {
   const items = rssItems(TRUNCATED);
   assert.equal(items.length, 2);

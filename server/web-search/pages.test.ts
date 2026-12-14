@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { findInPage, PageStore } from "./pages.ts";
-import { MAX_PASSAGES, PAGE_CACHE_PAGES, PASSAGE_CHARS } from "./types.ts";
+import { MAX_PASSAGES, PAGE_CACHE_CHARS, PAGE_CACHE_PAGES, PAGE_CACHE_SESSIONS, PAGE_CACHE_TOTAL_CHARS, PASSAGE_CHARS } from "./types.ts";
 import type { CachedPage } from "./types.ts";
 
 /** One cached page, with the fields a test does not care about filled in. */
@@ -69,7 +69,7 @@ test("a session keeps only its last pages, evicting the least recently used", ()
 });
 
 test("a session's Markdown budget evicts its oldest pages, and a page bigger than the budget is not cached", () => {
-  const store = new PageStore({ pages: 10, bytes: 30 });
+  const store = new PageStore({ pages: 10, totalChars: 30 });
   const small = cached("https://example.com/a", "x".repeat(20));
   const larger = cached("https://example.com/b", "y".repeat(20));
   store.put("s1", small);
@@ -82,6 +82,17 @@ test("a session's Markdown budget evicts its oldest pages, and a page bigger tha
   assert.equal(store.get("s1", "https://example.com/b"), larger);
   assert.equal(store.get("s1", "https://example.com/huge"), undefined);
   assert.equal(store.size, 1);
+});
+
+test("a page over its own cap is not cached, and the session's other pages stay", () => {
+  const store = new PageStore({ pages: 4, chars: 100, totalChars: 1_000 });
+  const kept = cached("https://example.com/kept", "k".repeat(100));
+  store.put("s1", kept);
+  store.put("s1", kept);
+  // One character over the page's own cap: the cache cannot hold it, and it does not evict what it does hold for it.
+  store.put("s1", cached("https://example.com/over", "o".repeat(101)));
+  assert.equal(store.get("s1", "https://example.com/over"), undefined);
+  assert.equal(store.get("s1", "https://example.com/kept"), kept);
 });
 
 test("a new session past the cap drops the least recently used session", () => {
@@ -102,14 +113,35 @@ test("put survives a page it cannot key, and the default bounds hold a page the 
   const store = new PageStore();
   store.put("s1", cached("", ""));
   assert.equal(store.size, 0);
-  const page = cached("https://example.com/ok", "k".repeat(60_000));
+  const page = cached("https://example.com/ok", "k".repeat(PAGE_CACHE_CHARS));
   store.put("s1", page);
-  assert.equal(store.get("s1", "https://example.com/ok"), page);
+  assert.equal(store.get("s1", "https://example.com/ok"), page, "a page at the fetcher's own cap fits the cache");
   assert.equal(new PageStore().size, 0);
+  // The bounds are the numbers the comments and the docs state, in characters.
   assert.equal(PAGE_CACHE_PAGES, 8);
+  assert.equal(PAGE_CACHE_CHARS, 512_000);
+  assert.equal(PAGE_CACHE_TOTAL_CHARS, 1_000_000);
+  assert.equal(PAGE_CACHE_SESSIONS, 32);
+  // A page one character over the stored copy's cap is not kept at all.
+  store.put("s1", cached("https://example.com/too-long", "k".repeat(PAGE_CACHE_CHARS + 1)));
+  assert.equal(store.get("s1", "https://example.com/too-long"), undefined);
 });
 
-test("a find reports every match, with the line each passage starts on and one line of context either side", () => {
+test("the default session total evicts the oldest page before it is exceeded", () => {
+  const store = new PageStore();
+  const one = cached("https://example.com/1", "a".repeat(500_000));
+  const two = cached("https://example.com/2", "b".repeat(500_000));
+  const three = cached("https://example.com/3", "c".repeat(200_000));
+  store.put("s1", one);
+  store.put("s1", two);
+  // 1 000 000 characters are held exactly: a third page makes room by dropping the least recently used one.
+  store.put("s1", three);
+  assert.equal(store.get("s1", "https://example.com/1"), undefined);
+  assert.equal(store.get("s1", "https://example.com/2"), two);
+  assert.equal(store.get("s1", "https://example.com/3"), three);
+});
+
+test("a find reports every match, with the line the match starts on and the three lines it was decided in", () => {
   const page = numbered((line, index) => {
     if (index === 4) return "line 5: the needle sits here";
     if (index === 9) return "line 10: another needle is down here";
@@ -120,10 +152,22 @@ test("a find reports every match, with the line each passage starts on and one l
   assert.equal(found.passages.length, 2);
   assert.deepEqual(found.passages[0], {
     line: 5,
-    text: "line 4: nothing here\nline 5: the needle sits here\nline 6: nothing here",
+    text: "line 5: the needle sits here\nline 6: nothing here\nline 7: nothing here",
   });
   assert.equal(found.passages[1]?.line, 10);
-  assert.ok(found.passages[1]?.text.startsWith("line 9: nothing here\nline 10: another needle is down here"));
+  assert.equal(found.passages[1]?.text, "line 10: another needle is down here\nline 11: nothing here\nline 12: nothing here");
+});
+
+test("a passage always holds every term that made it match, terms lines apart included", () => {
+  const page = numbered((line, index) => {
+    if (index === 4) return "line 5: alpha here";
+    if (index === 6) return "line 7: beta here";
+    return line;
+  });
+  const found = findInPage(page, "alpha beta", 3);
+  assert.equal(found.total, 1);
+  assert.ok(found.passages[0]?.text.includes("alpha here"), "the passage holds the first term");
+  assert.ok(found.passages[0]?.text.includes("beta here"), "and the second term that made it a match");
 });
 
 test("a find matches its terms in any order", () => {

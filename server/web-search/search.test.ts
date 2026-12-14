@@ -25,7 +25,7 @@ type EngineOptions = {
 
 /** One complete answer, with the fields a fixture does not care about filled in. */
 function response(overrides: Partial<HttpResponse>): HttpResponse {
-  return { status: 200, headers: {}, body: "", bytes: 0, announcedBytes: undefined, truncated: false, ...overrides };
+  return { status: 200, headers: {}, body: "", url: "", bytes: 0, announcedBytes: undefined, truncated: false, ...overrides };
 }
 
 /** One hit, in the shape an adapter answers with. */
@@ -78,7 +78,8 @@ function harness() {
       const answer = answers.get(made.url);
       if (answer === undefined) throw new Error(`no fixture answers ${made.url}`);
       if (answer instanceof Error) throw answer;
-      return answer;
+      // The transport reports the address that served the answer, which is the one it was asked for.
+      return answer.url === "" ? { ...answer, url: made.url } : answer;
     },
     breaker: new Breaker(),
     cache: new TtlCache<SearchOutcome>({ ttlMs: 10 * 60_000, maxEntries: 50 }),
@@ -126,6 +127,35 @@ test("a source that answers 202 is skipped for the hard cooldown and named, and 
   assert.equal(outcome.results.length, 1, "the source that answered still fills the answer");
 });
 
+test("a source that answers a challenge page as a 200 is skipped and named, and the answer is not cached", async () => {
+  const h = harness();
+  // Cloudflare answers an interception as a 200 with its interstitial: the body is the challenge, not the feed.
+  const challengePage = "<html><head><title>Just a moment...</title></head><body><p>Checking your browser.</p></body></html>";
+  h.engine("bing", () => response({ headers: { "content-type": "text/html" }, body: challengePage }), {
+    // A parser that would have found hits in the challenge body, so the answer would carry them if the body were trusted.
+    hits: (_body, query) => [hit("Challenge junk", "https://example.com/challenge", "bing", 1, query.query)],
+  });
+  h.engine("wikipedia", () => response({ body: "wiki" }), {
+    hits: (_body, query) => [hit("Example", "https://example.com/a", "wikipedia", 1, query.query)],
+  });
+  const search = createSearch(h.deps);
+
+  const first = await search(request());
+
+  // The challenged source contributed none of its hits, is named with HUI's own words, and the other source still answered.
+  assert.deepEqual(first.skipped, [{ engine: "bing", reason: "answered a bot challenge" }]);
+  assert.deepEqual(first.engines, ["wikipedia"]);
+  assert.deepEqual(first.results.map((result) => result.url), ["https://example.com/a"]);
+  // A challenge opens the hard cooldown, so the next call does not ask the engine again.
+  const askedOnce = h.requests.filter((url) => url.includes("bing")).length;
+  const second = await search(request());
+  assert.equal(h.requests.filter((url) => url.includes("bing")).length, askedOnce, "the challenged engine is not asked again inside its cooldown");
+  assert.deepEqual(second.skipped, [{ engine: "bing", reason: "answered a bot challenge" }]);
+  // The answer was asked again rather than served from the cache: an outcome a source challenged is not remembered.
+  assert.equal(second.cached, false);
+  assert.equal(h.requests.filter((url) => url.includes("wikipedia")).length, 2, "the healthy source answered a second time");
+});
+
 test("a skipped source is not asked again while its cooldown runs, and is asked once it is over", async () => {
   const h = harness();
   // The engine refuses while `blocked` holds, so the call after the cooldown can show it answering again.
@@ -157,6 +187,56 @@ test("a skipped source is not asked again while its cooldown runs, and is asked 
   assert.deepEqual(third.engines, ["bing", "wikipedia"], "and the engine that recovered answers again");
 });
 
+test("a source that answers 404 is named and the other source still answers", async () => {
+  const h = harness();
+  // A status the breaker does not skip for: HUI will ask this engine again, and this call still says it lost it.
+  h.engine("bing", () => response({ status: 404, body: "no such feed" }));
+  h.engine("wikipedia", () => response({ body: "wiki" }), {
+    hits: (_body, query) => [hit("Example", "https://example.com/a", "wikipedia", 1, query.query)],
+  });
+
+  const outcome = await createSearch(h.deps)(request());
+
+  assert.deepEqual(outcome.skipped, [{ engine: "bing", reason: "answered 404" }], "a source that failed is named even when the breaker left it alone");
+  assert.deepEqual(outcome.engines, ["wikipedia"], "only the source that answered is an engine of the answer");
+  assert.equal(outcome.results.length, 1, "the source that answered still fills the answer");
+  assert.deepEqual(h.deps.breaker.verdict("bing", h.at()), { open: false }, "one 404 does not skip the engine");
+});
+
+test("sources that fail in one call are named once each, in source order", async () => {
+  const h = harness();
+  // Two queries each: the 5xx engine fails twice in this call and the 429 engine once, and each is named once.
+  h.engine("bing", () => response({ status: 500, body: "boom" }));
+  h.engine("wikipedia", () => response({ status: 429, body: "" }));
+  h.engine("hackernews", () => response({ body: "hn" }), {
+    hits: (_body, query) => [hit("Example", "https://example.com/a", "hackernews", 1, query.query)],
+  });
+
+  const outcome = await createSearch(h.deps)(request({ queries: ["one", "two"] }));
+
+  assert.deepEqual(outcome.skipped, [
+    { engine: "bing", reason: "answered 500" },
+    { engine: "wikipedia", reason: "answered 429" },
+  ]);
+  assert.deepEqual(outcome.engines, ["hackernews"]);
+  assert.equal(outcome.results.length, 1);
+});
+
+test("a single network error names the source and the other source still answers", async () => {
+  const h = harness();
+  h.engine("bing", () => new HttpFailure("network", "HUI could not reach bing (ECONNRESET)."));
+  h.engine("wikipedia", () => response({ body: "wiki" }), {
+    hits: (_body, query) => [hit("Example", "https://example.com/a", "wikipedia", 1, query.query)],
+  });
+
+  const outcome = await createSearch(h.deps)(request());
+
+  assert.deepEqual(outcome.skipped, [{ engine: "bing", reason: "did not answer" }], "one dropped connection is named");
+  assert.deepEqual(outcome.engines, ["wikipedia"]);
+  assert.equal(outcome.results.length, 1);
+  assert.deepEqual(h.deps.breaker.verdict("bing", h.at()), { open: false }, "one dropped connection does not hide the engine");
+});
+
 test("two 5xx answers in a row open the soft cooldown and the engine is skipped after them", async () => {
   const h = harness();
   h.engine("bing", () => response({ status: 500, body: "boom" }));
@@ -165,7 +245,7 @@ test("two 5xx answers in a row open the soft cooldown and the engine is skipped 
   });
   const search = createSearch(h.deps);
   const first = await search(request({ queries: ["first"] }));
-  assert.deepEqual(first.skipped, [], "one flaky answer does not hide an engine");
+  assert.deepEqual(first.skipped, [{ engine: "bing", reason: "answered 500" }], "one flaky answer is named without hiding the engine");
 
   const second = await search(request({ queries: ["second"] }));
   assert.deepEqual(second.skipped, [{ engine: "bing", reason: "answered 500 2 times in a row" }]);
@@ -286,8 +366,8 @@ test("a source whose request refuses one query is dropped for that query only an
   assert.equal(wiki.asked.length, 2, "both queries reached the source; the second one was answered");
   assert.deepEqual(outcome.engines, ["wikipedia"]);
   assert.equal(outcome.results.length, 1);
-  assert.deepEqual(outcome.skipped, [], "a query the engine cannot take is not a failure of the engine");
-  assert.deepEqual(h.deps.breaker.verdict("wikipedia", h.at()), { open: false });
+  assert.deepEqual(outcome.skipped, [{ engine: "wikipedia", reason: "this engine has no host for that language" }], "the query it refused is named with HUI's reason");
+  assert.deepEqual(h.deps.breaker.verdict("wikipedia", h.at()), { open: false }, "a query the engine cannot take is not a failure of the engine");
 });
 
 test("a transport failure is a soft failure with its kind, and two of them skip the engine", async () => {
@@ -296,7 +376,7 @@ test("a transport failure is a soft failure with its kind, and two of them skip 
   const search = createSearch(h.deps);
 
   const first = await search(request({ queries: ["first"] }));
-  assert.deepEqual(first.skipped, [], "one dropped connection does not hide an engine");
+  assert.deepEqual(first.skipped, [{ engine: "bing", reason: "did not answer" }], "one dropped connection names the source without hiding it");
   assert.deepEqual(first.engines, []);
 
   const second = await search(request({ queries: ["second"] }));
