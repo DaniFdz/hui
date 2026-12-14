@@ -96,7 +96,7 @@ describe("Connectors view", () => {
     assert.ok(liveHtml.includes("Sign-in required"));
     assert.ok(liveHtml.includes("Tools (1)"));
     assert.ok(liveHtml.includes("Connector details"));
-    assert.ok(liveHtml.includes("https://auth.example.test/authorize"));
+    assert.match(liveHtml, /href=https:\/\/auth\.example\.test\/authorize/);
     assert.ok(liveHtml.includes('aria-label="Paste OAuth redirect URL"'));
   });
 
