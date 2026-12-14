@@ -1,0 +1,73 @@
+/*
+ * The answered questionnaire card: the one row it keeps once its answer is sent, and the fold that takes it away. The
+ * card's own styling is the reviewed panel in `openclaw-reference/chat/question-card.css` and HUI's overrides in
+ * `openclaw-chat.css`; this sheet only holds the state that card never had.
+ */
+
+/* The row holds still and readable while the card closes to nothing, which is the only part of the card left by then.
+ * `max-height` alone would let the shorter confirmed card sit at its own height and jump, so `height` holds the box at
+ * the height it was read at and the fold starts there. */
+.questionnaire-card[data-resolved] {
+  height: var(--questionnaire-card-height, 36rem);
+  max-height: var(--questionnaire-card-height, 36rem);
+  overflow: hidden;
+  animation: questionnaire-card-fold var(--duration-slow, 300ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+@keyframes questionnaire-card-fold {
+  55% {
+    opacity: 1;
+  }
+
+  100% {
+    height: 0;
+    max-height: 0;
+    padding-block: 0;
+    border-width: 0;
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+.questionnaire-card__resolved {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--control-ui-text-sm);
+}
+
+.questionnaire-card__resolved-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--ok);
+}
+
+.questionnaire-card__resolved-mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+.questionnaire-card__resolved-label {
+  flex: none;
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.questionnaire-card__resolved-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .questionnaire-card[data-resolved] {
+    height: auto;
+    max-height: none;
+    animation: none;
+  }
+}

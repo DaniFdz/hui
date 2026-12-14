@@ -355,6 +355,9 @@ export type HomeProps = {
   /** The Autonomous mode the session runs in; absent while it cannot carry one, or is off. */
   autonomousMode?: AutonomousMode;
   question: RuntimeQuestion | undefined;
+  /** The questionnaire the operator just answered, kept on screen until its fold ends. `question` is already clear, so
+   * the working indicator and the waiting badge are back while it plays. */
+  resolvedQuestion?: RuntimeQuestion;
   connection: SessionConnection;
   copiedId: string;
   /** Activity disclosures explicitly opened by the user. Runs are collapsed by default. */
@@ -2679,13 +2682,18 @@ function selectQuestionOption(form: HTMLFormElement, value: string) {
 
 function renderQuestion(props: HomeProps) {
   const question = props.question;
-  if (!question) return nothing;
-  if (question.method === "questionnaire") {
+  // An answered questionnaire stays for its fold, which is why it is looked up apart from the question in front.
+  const questionnaire = question?.method === "questionnaire" ? question
+    : question === undefined && props.resolvedQuestion?.method === "questionnaire" ? props.resolvedQuestion
+      : undefined;
+  if (questionnaire) {
     // Its previews' code blocks copy and wrap as the transcript's do.
     return html`<div class="chat-question-dock" aria-live="polite">
-      <hui-questionnaire-card .prompt=${question} .onAnswer=${props.onAnswerQuestion} .idPrefix=${sessionControlId(props, "questionnaire")}></hui-questionnaire-card>
+      <hui-questionnaire-card .prompt=${questionnaire} .onAnswer=${props.onAnswerQuestion}
+        .resolved=${question === undefined} .idPrefix=${sessionControlId(props, "questionnaire")}></hui-questionnaire-card>
     </div>`;
   }
+  if (!question) return nothing;
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;

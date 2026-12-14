@@ -416,6 +416,16 @@ const cases: UseCase[] = [
     phone: "required",
   },
   {
+    id: "AGENT-082",
+    title: "An answered question confirms itself, then folds away",
+    behaviour: "Submitting or cancelling the question card answers at once: the session stops reading Waiting for your answer and the working indicator comes back before the card has moved. The questions and the footer give way to one row saying Answer sent, Answers sent for a card of several questions or Cancelled for a decline, beside what was recorded (the pick, the typed words, a slider's value or N answers). Nothing on that row is a control, so a second submit or a key does nothing, and the row holds still and readable while the card folds closed from the height it was read at and leaves the transcript.",
+    spec: QUESTIONS,
+    surfaces: ["tool:ask_user_question", "route:POST /__hui/sessions/:id/question"],
+    journeys: ["ask-user-question"],
+    web: "required",
+    phone: "required",
+  },
+  {
     id: "AGENT-041",
     title: "Have an agent free watcher slots at the limit",
     behaviour: "With ten watchers in a conversation a new start fails with This conversation already has 10 watchers. Dismiss finished ones first. The agent's own dismiss of settled watchers updates the summary without a reload and lets the start succeed; dismissing a running one is refused, and a restart with a new command is refused in favour of a new watcher.",

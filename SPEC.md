@@ -2902,6 +2902,18 @@ composer. The folded row, Enter on it or Escape opens the card again where the
 operator left it; Escape on the folded row opens it rather than declining the
 questions. A new call's card, and a reload, open unfolded.
 
+The card confirms the answer before it goes. *Submit*, *Cancel* and Escape
+answer at once — the answer is on its way before anything is drawn — and the
+questions and the footer give way to one row saying *Answer sent*, *Answers
+sent* when the card asked several, or *Cancelled* when the operator declined,
+beside what was recorded: the pick or the words of a lone question, a slider's
+value as it reads, or *2 answers*. Nothing on that row is a control, so a
+second submit, a key or a fold does nothing, and focus leaves the card before
+the questions go, back to the composer. The row holds still and readable while
+the card folds closed over 300ms, from the height it was read at, and is gone
+just after; a window that asked for less motion has the card go at once. An
+answer the gateway refuses puts the questions back exactly as they were.
+
 The agent learns each answer as `"question"="answer"` (several joined by
 commas, a chosen option's Markdown preview after it; an HTML mockup is not
 echoed back; a slider's value as it reads, such
@@ -5901,7 +5913,12 @@ that waits.
   “<header>”, or cancel.*, instead of committing half a decision. A card whose
   committed answer did not reach its session keeps what the operator picked and
   typed, and a board read draws a stored answer back as picked, so a reload never
-  loses a decision the gateway holds.
+  loses a decision the gateway holds. A card the gateway delivered the answer
+  to confirms it where it stands: its options and its actions give way to one
+  row saying *Answer sent*, the head still naming the decision it was, and the
+  card folds closed from the height it was read at before the board is read
+  again and takes it off the lane — a window that asked for less motion has it
+  go at once.
 - **The activity monitor is unchanged** and sits beside the lanes from 1200px
   and below them otherwise.
 

@@ -16,7 +16,9 @@
  * way, a pick or the operator's own words, and each question's fieldset and words box name the question they answer, so
  * two questions of one card never read alike to a reader; a slider's number carries the range, step and unit it was
  * asked with, and a long text its prompt. A question that asks yes or no has those two buttons instead. **Open session**
- * keeps its link into the chat, and **Dismiss** puts aside a card that is not a live question. A stopped session no card
+ * keeps its link into the chat, and **Dismiss** puts aside a card that is not a live question. A card the gateway
+ * delivered the answer to confirms it where it stands — one row saying the answer was sent, the head still naming what
+ * was decided — and folds away from the height it was read at. A stopped session no card
  * speaks for keeps its **Resume** here, with the provider's own reason. An *In flight* row adds what the status board
  * knows: whether it is planning or executing, how many contract revisions it still owes, how the supervisor spent its
  * budget and what it depends on. A *Ready & Parked* row says what it waits for — an unread answer, or nothing.
@@ -148,6 +150,8 @@ export type DashboardProps = {
   busy: ReadonlySet<string>;
   /** Ask ids with an answer or a dismissal in flight. */
   busyAskIds: ReadonlySet<string>;
+  /** Delivered ask ids still drawn for their fold, with the words each card confirms itself with. */
+  resolvingAskIds: ReadonlyMap<string, string>;
   /** The last action's failure, shown until the operator dismisses it. */
   actionError: string;
   metrics: HostMetrics | undefined;
@@ -795,10 +799,27 @@ function askConfirm(ask: DurableAsk, props: DashboardProps) {
   </fieldset>`;
 }
 
+/** The card's own height, taken as the press on it lands: the render that follows swaps the card's body for its
+ * confirmation, and the fold has to start where the operator was reading. */
+function measureAskCard(event: Event): void {
+  const card = event.currentTarget as HTMLElement;
+  card.style.setProperty("--dashboard-ask-height", `${card.getBoundingClientRect().height}px`);
+}
+
+/** What a delivered card says in place of its question and its actions: the head above still names what was decided, so
+ * one row saying it was is all that is left to read while the card folds away. */
+function askResolved(words: string) {
+  return html`<p class="dashboard-ask__resolved" role="status">
+    <span class="dashboard-ask__resolved-mark" aria-hidden="true">${icons.check}</span>
+    <span class="dashboard-ask__resolved-label">${words}</span>
+  </p>`;
+}
+
 /** One decision waiting on the operator, answered where it is written. The session that asked it is looked up once, so
  * the card can link what that session opened: a chip per pull request in its head, and every `#<n>` of its question. */
 function askCard(ask: DurableAsk, props: DashboardProps, sessions: ReadonlyMap<string, SessionView>) {
   const busy = props.busyAskIds.has(ask.id);
+  const resolved = props.resolvingAskIds.get(ask.id);
   const expanded = props.expandedAskIds.has(ask.id);
   const focused = props.focusedAskId === ask.id;
   const questions = askCardQuestions(ask);
@@ -827,7 +848,8 @@ function askCard(ask: DurableAsk, props: DashboardProps, sessions: ReadonlyMap<s
       : chip("pr", ask.prLabel)
     : pullRequests.map((pullRequest) => pullRequestChip(pullRequest));
   return html`<li class="dashboard-ask dashboard-ask--${ask.kind} ${focused ? "dashboard-ask--focused" : ""}" data-testid="dashboard-ask"
-    data-ask-id=${ask.id} data-kind=${ask.kind} data-focused=${String(focused)}>
+    data-ask-id=${ask.id} data-kind=${ask.kind} data-focused=${String(focused)} data-resolved=${resolved === undefined ? nothing : "true"}
+    @click=${measureAskCard}>
     <div class="dashboard-ask__head">
       <span class="dashboard-chip dashboard-chip--kind" data-kind=${ask.kind}>${ASK_KIND_LABELS[ask.kind]}</span>
       ${sessionAnchor(ask.sessionId, "dashboard-ask__session", ask.sessionTitle, props)}
@@ -838,6 +860,7 @@ function askCard(ask: DurableAsk, props: DashboardProps, sessions: ReadonlyMap<s
         @click=${() => props.onToggleAskContext(ask.id)}>${expanded ? "Hide context" : "Context"}</button>
     </div>
     ${ask.title.trim() && ask.title.trim() !== ask.question.trim() ? html`<p class="dashboard-ask__title">${ask.title}</p>` : nothing}
+    ${resolved === undefined ? html`
     ${several ? nothing : askQuestionHead(ask, questions[0]!, 0, pullRequests)}
     ${ask.answerText && !expanded ? html`<p class="dashboard-ask__answered">Answered “${ask.answerText}” and not delivered yet.</p>` : nothing}
     ${expanded ? html`<div class="dashboard-ask__context" id=${contextId}>
@@ -865,7 +888,7 @@ function askCard(ask: DurableAsk, props: DashboardProps, sessions: ReadonlyMap<s
     </div>
     ${askError ? html`<p class="dashboard-ask__error" role="alert">${askError}</p>` : nothing}
     ${ask.deliveryError ? html`<p class="dashboard-ask__error" role="alert">${ask.deliveryError}</p>` : nothing}
-    ${ask.state === "answered" ? html`<p class="dashboard-ask__note">Your answer is recorded. It reached no session yet, so the card stays.</p>` : nothing}
+    ${ask.state === "answered" ? html`<p class="dashboard-ask__note">Your answer is recorded. It reached no session yet, so the card stays.</p>` : nothing}` : askResolved(resolved)}
   </li>`;
 }
 

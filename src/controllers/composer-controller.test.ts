@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { beforeEach, test, vi } from "vitest";
-import type { Attachment, QueueSnapshot, RuntimeCommand, SessionConnection, SessionSnapshot, SessionView } from "../api/sessions.ts";
+import { afterEach, beforeEach, test, vi } from "vitest";
+import type { Attachment, QueueSnapshot, QuestionResponse, RuntimeCommand, RuntimeQuestion, SessionConnection, SessionSnapshot, SessionView } from "../api/sessions.ts";
 import { MAX_UPLOAD_FILE_BYTES } from "../api/files.ts";
 import { MAX_ATTACHMENT_BYTES, MAX_FILES_PANE_BYTES } from "../lib/attachments.ts";
 import type { ComposerDraft } from "../lib/composer/drafts.ts";
 import { NEW_SESSION_DRAFT_KEY, sessionDraftKey } from "../lib/composer/drafts.ts";
 import { clearSideChat, sideChatFor } from "../lib/session/side-chat-store.ts";
 import type { ComposerControl, ComposerEditor } from "../lib/composer/editor.ts";
-import { ComposerController } from "./composer-controller.ts";
+import { ComposerController, RESOLVED_QUESTION_HOLD_MS } from "./composer-controller.ts";
 import { ConversationController } from "./conversation-controller.ts";
 
 /**
@@ -67,8 +67,11 @@ const fake = vi.hoisted(() => ({
   steerNows: [] as { id: string; resolve: () => void; reject: (error: Error) => void }[],
   sideQuestions: [] as { id: string; question: string; resolve: (result: { question: string; answer: string; model: string }) => void; reject: (error: Error) => void }[],
   rewrites: [] as { prompt: string; sessionId?: string; signal?: AbortSignal; resolve: (result: { prompt: string; model: string }) => void; reject: (error: Error) => void }[],
+  answers: [] as { id: string; questionId: string; answer: QuestionResponse; resolve: () => void; reject: (error: Error) => void }[],
 }));
 vi.mock("../api/sessions.ts", () => ({
+  answerQuestion: (id: string, questionId: string, answer: QuestionResponse) =>
+    new Promise<void>((resolve, reject) => fake.answers.push({ id, questionId, answer, resolve, reject })),
   recomputeSessionProgress: (id: string) => new Promise<void>((resolve, reject) => fake.progressRequests.push({ id, resolve, reject })),
   loadCommands: (id: string) => new Promise<RuntimeCommand[]>((resolve, reject) => fake.commandRequests.push({ id, resolve, reject })),
   mutateQueuedMessage: (id: string, mutation: unknown) => new Promise<void>((resolve, reject) => fake.mutations.push({ id, mutation, resolve, reject })),
@@ -117,9 +120,14 @@ beforeEach(() => {
   fake.steerNows = [];
   fake.sideQuestions = [];
   fake.rewrites = [];
+  fake.answers = [];
 });
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 /** A key as the rich editor hands it to the menus: the surface's own, with the preventions it recorded. */
 function pressKey(key: string) {
@@ -145,6 +153,10 @@ function composer(selected: { current: SessionView | undefined }, options: { emb
     stopping: false,
     streaming: options.streaming ?? false,
     transcript: [],
+    /** The question the gateway is waiting on, which the composer answers and then holds for its fold. */
+    question: undefined as RuntimeQuestion | undefined,
+    /** Focus goes back to the composer once the answer is sent, which the real conversation controller does. */
+    restoreQuestionFocus: () => {},
     // The lock half of the controller's port; `conversation-controller.test.ts` proves what the clock does with it.
     setStreaming(next: boolean) { stand.streaming = next; },
   };
@@ -1088,4 +1100,70 @@ test("a draft HUI writes itself takes the rewrite card and its undo target with 
   assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "idle" }, "a draft HUI sets directly clears the card too");
   controller.props().onUndoPromptRewrite();
   assert.equal(state.value, "a rewound draft", "and Undo leaves the rewound draft alone");
+});
+
+test("an answered questionnaire is sent at once and stays on screen for its fold, and comes back if the answer fails", async () => {
+  vi.useFakeTimers();
+  const selected = { current: { id: "s1", status: "running" } as SessionView };
+  const { controller, conversation, notes, updates } = composer(selected);
+  const question: RuntimeQuestion = { id: "q1", method: "questionnaire", title: "Storage", questions: [{ header: "Storage", question: "Which store?", multiSelect: false, options: [], input: "options" }] };
+  const live = conversation as unknown as { question: RuntimeQuestion | undefined };
+  live.question = question;
+  assert.equal(controller.props().resolvedQuestion, undefined, "no card is resolving before an answer is sent");
+
+  controller.props().onAnswerQuestion({ answers: [{ selected: ["Postgres"] }] });
+  assert.equal(fake.answers.length, 1, "the answer starts at once, before anything is drawn");
+  assert.deepEqual(fake.answers[0]!.answer, { answers: [{ selected: ["Postgres"] }] });
+  // What the chat draws its working indicator and waiting badge from is the conversation's question, and it is clear:
+  // the answered card is a separate prop, so neither has to wait for the fold.
+  assert.equal(live.question, undefined, "the question in front is clear, so the working indicator and the waiting badge are back");
+  assert.equal(controller.props().resolvedQuestion, question, "and the card the operator answered is still drawn, for its fold");
+
+  const folding = updates();
+  await vi.advanceTimersByTimeAsync(RESOLVED_QUESTION_HOLD_MS);
+  assert.equal(controller.props().resolvedQuestion, undefined, "the fold ends, and the card goes with it");
+  assert.ok(updates() > folding, "which the view is told about");
+
+  // A failure puts the card back exactly as it was, so its confirmation and its fold go at once.
+  live.question = question;
+  controller.props().onAnswerQuestion({ cancelled: true });
+  assert.equal(controller.props().resolvedQuestion, question, "a cancel folds too");
+  fake.answers[1]!.reject(new Error("gateway unreachable"));
+  await vi.advanceTimersByTimeAsync(0);
+  assert.equal(controller.props().resolvedQuestion, undefined, "a refused answer leaves no card folding");
+  assert.equal(live.question, question, "and the question is back in front, as it always was");
+  assert.deepEqual(notes, ["error:gateway unreachable"]);
+  await vi.advanceTimersByTimeAsync(RESOLVED_QUESTION_HOLD_MS);
+  assert.equal(controller.props().resolvedQuestion, undefined, "no timer outlives the fold it belonged to");
+});
+
+test("a newer question takes the dock back, and a window that asked for less motion never holds the card", async () => {
+  vi.useFakeTimers();
+  const selected = { current: { id: "s1", status: "running" } as SessionView };
+  const { controller, conversation } = composer(selected);
+  const question: RuntimeQuestion = { id: "q1", method: "questionnaire", title: "Storage", questions: [{ header: "Storage", question: "Which store?", multiSelect: false, options: [], input: "options" }] };
+  const live = conversation as unknown as { question: RuntimeQuestion | undefined };
+  live.question = question;
+  controller.props().onAnswerQuestion({ cancelled: true });
+  assert.equal(controller.props().resolvedQuestion, question);
+  live.question = { ...question, id: "q2" };
+  assert.equal(controller.props().resolvedQuestion, undefined, "a newer question ends the fold and takes the dock");
+  // A question that is not a questionnaire has no confirmed card to draw, so it goes as it always did.
+  live.question = { id: "s1", method: "secret", title: "Token?" };
+  controller.props().onAnswerQuestion({ value: "abc" });
+  assert.equal(controller.props().resolvedQuestion, undefined, "only a questionnaire folds");
+
+  live.question = question;
+  controller.props().onAnswerQuestion({ cancelled: true });
+  assert.equal(controller.props().resolvedQuestion, question, "a card is folding again");
+  controller.dispose();
+  assert.equal(controller.props().resolvedQuestion, undefined, "the composer leaving the page takes its fold with it");
+
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
+  live.question = question;
+  controller.props().onAnswerQuestion({ cancelled: true });
+  assert.equal(controller.props().resolvedQuestion, undefined, "a reader who asked for less motion waits for nothing");
+  await vi.advanceTimersByTimeAsync(RESOLVED_QUESTION_HOLD_MS);
+  assert.equal(controller.props().resolvedQuestion, undefined);
 });

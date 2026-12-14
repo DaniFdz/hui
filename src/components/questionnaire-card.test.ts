@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { answeredCount, optionPreview } from "./questionnaire-card.ts";
+import { answeredCount, optionPreview, recordedAnswer } from "./questionnaire-card.ts";
 
 const source = readFileSync(new URL("./questionnaire-card.ts", import.meta.url), "utf8");
 const styles = readFileSync(new URL("../styles/openclaw-chat.css", import.meta.url), "utf8");
@@ -101,4 +101,57 @@ test("both fold controls are buttons, and the folded bar stays inside the panel'
   assert.match(styles, /\.questionnaire-card--collapsed \.chat-question-panel__collapsed-button \{\s*border-radius: inherit;/u);
   assert.match(styles, /\.questionnaire-card--collapsed \.chat-question-panel__collapsed-button:focus-visible \{\s*outline-offset: -2px;/u);
   assert.match(styles, /\.questionnaire-card__collapsed-copy > \* \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/su);
+});
+
+test("an answered card says what it recorded: the pick, the words, the number, or that it was cancelled", () => {
+  const options = { header: "Storage", question: "Which store?", multiSelect: false, options: [], input: "options" as const };
+  const naming = { header: "Naming", question: "What should it be called?", multiSelect: false, options: [], input: "text" as const };
+  const hours = { header: "Hours", question: "How many?", multiSelect: false, options: [], input: "slider" as const, min: 0, max: 10, step: 1, unit: "h" };
+  const draft = (selected: string[], custom = "", customChosen = false, extra = {}) => ({ selected, custom, customChosen, slider: 6, text: "", ...extra });
+  assert.equal(recordedAnswer([options], [draft(["Postgres"])]), "Postgres", "one question reads back the option it picked");
+  assert.equal(recordedAnswer([options], [draft([], "DynamoDB", true)]), "DynamoDB", "and the operator's own words where they typed them");
+  assert.equal(recordedAnswer([naming], [draft([], "", false, { text: "  aurora " })]), "aurora", "a long text reads back as it was written");
+  assert.equal(recordedAnswer([hours], [draft([])]), "6 h", "a slider reads back the answer with its unit");
+  assert.equal(recordedAnswer([options, naming, hours], [draft(["Postgres"]), draft([], "", false, { text: "aurora" }), draft([])]), "3 answers",
+    "a card of several questions says how many it answered");
+});
+
+test("the resolved card draws one confirmed row, with no control left on it", () => {
+  const resolved = source.slice(source.indexOf("#renderResolved() {"), source.indexOf("protected override render()"));
+  assert.match(resolved, /data-resolved="true"/u, "the stylesheet folds the card on this attribute");
+  assert.match(resolved, /<p class="questionnaire-card__resolved" role="status" data-testid="question-resolved">/u, "the row announces itself once");
+  assert.match(resolved, /this\.#cancelled \? "Cancelled" : several \? "Answers sent" : "Answer sent"/u,
+    "a cancel says so, a card of several questions says so, and one answer says it was sent");
+  assert.match(resolved, /questionnaire-card__resolved-detail">\$\{recorded\}/u, "what was recorded rides beside it");
+  assert.match(resolved, /style=\$\{this\.#resolvedHeight === undefined \? nothing : `--questionnaire-card-height: \$\{this\.#resolvedHeight\}px`\}/u,
+    "the fold starts at the height the card was read at");
+  assert.doesNotMatch(resolved, /<(button|input|textarea|select|hui-slider)/u, "nothing on it can be pressed or typed into");
+  assert.match(source, /this\.#resolvedHeight = this\.querySelector\("form"\)\?\.getBoundingClientRect\(\)\.height;/u,
+    "that height is measured once, while the question is still on screen");
+  const focused = source.slice(source.indexOf("protected override willUpdate"), source.indexOf("A snapshot re-sends the same card"));
+  assert.match(focused, /if \(focused instanceof HTMLElement && this\.contains\(focused\)\) focused\.blur\(\);/u,
+    "focus leaves before the card has nothing left to hold it");
+});
+
+test("a resolved card takes no second answer, no key and no fold", () => {
+  assert.match(source, /#submit\(\): void \{\s*if \(this\.resolved\) return;/u, "a second submit sends nothing");
+  assert.match(source, /#keydown\(event: KeyboardEvent\): void \{\s*\/\/ A sent answer leaves nothing to answer: no key reaches the card again\.\s*if \(this\.resolved\) return;/u,
+    "Escape cannot cancel an answer already sent");
+  assert.match(source, /#fold\(folded: boolean\): void \{\s*if \(this\.resolved \|\| this\.collapsed === folded\) return;/u);
+  assert.match(source, /if \(this\.resolved\) return this\.#renderResolved\(\);/u);
+  // The cancel paths remember that nothing was answered, which is what the confirmed row says.
+  const cancel = source.slice(source.indexOf("#cancel(): void {"), source.indexOf("#keydown("));
+  assert.match(cancel, /this\.#cancelled = true;\s*this\.onAnswer\(\{ cancelled: true \}\);/u);
+  assert.equal(source.match(/this\.#cancel\(\)/gu)?.length, 2, "the Cancel button and Escape both go through it");
+});
+
+test("the stylesheet folds a resolved card away, and nothing at all when motion is reduced", () => {
+  const cardStyles = readFileSync(new URL("../styles/questionnaire-card.css", import.meta.url), "utf8");
+  assert.match(cardStyles, /\.questionnaire-card\[data-resolved\] \{[^}]*max-height: var\(--questionnaire-card-height, 36rem\);[^}]*overflow: hidden;[^}]*animation: questionnaire-card-fold var\(--duration-slow, 300ms\) var\(--ease-out, cubic-bezier\(0\.16, 1, 0\.3, 1\)\) both;/su,
+    "the fold runs from the height it was read at, over the shared tokens");
+  const keyframes = cardStyles.slice(cardStyles.indexOf("@keyframes questionnaire-card-fold"), cardStyles.indexOf(".questionnaire-card__resolved {"));
+  assert.match(keyframes, /100% \{\s*height: 0;\s*max-height: 0;\s*padding-block: 0;\s*border-width: 0;\s*opacity: 0;\s*transform: translateY\(-6px\);/u,
+    "it closes to nothing, its padding and border with it, fading as it lifts");
+  assert.match(keyframes, /55% \{\s*opacity: 1;\s*\}/u, "the confirmation holds still and readable for most of the fold");
+  assert.match(cardStyles, /@media \(prefers-reduced-motion: reduce\) \{\s*\.questionnaire-card\[data-resolved\] \{\s*height: auto;\s*max-height: none;\s*animation: none;/u);
 });

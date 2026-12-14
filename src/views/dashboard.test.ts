@@ -179,7 +179,7 @@ function row(sessionId: string, overrides: Partial<CoordinationSessionRow> = {})
 function view(overrides: Partial<DashboardProps> = {}) {
   return renderDashboard({
     groups: [], sessionsLoading: false, sessionsError: "", board: undefined, boardError: "", tab: "work", focusedAskId: null,
-    filters: EMPTY_FILTERS, busy: new Set(), busyAskIds: new Set(), actionError: "",
+    filters: EMPTY_FILTERS, busy: new Set(), busyAskIds: new Set(), resolvingAskIds: new Map(), actionError: "",
     metrics: undefined, metricsError: "", workers: [], workersError: "", chart: chart(), expandedLists: new Set(),
     expandedRows: new Set(),
     expandedAskIds: new Set(), askDraftsByAsk: new Map(), askStepByAsk: new Map(), askErrorByAsk: new Map(), now: NOW,
@@ -1291,4 +1291,38 @@ test("a card with nothing but its question says so when its context opens, rathe
     "a card that has something to say says it instead");
   assert.match(card(page({ board: board([], [full]), expandedAskIds: new Set(["a2"]) }), "a2"), /dashboard-ask__context-value">The plan needs a sign-off\./u);
   assert.doesNotMatch(card(page({ board: board([], [bare]) }), "a1"), /dashboard-ask__context"/u, "a folded card draws no panel at all");
+});
+
+test("a delivered card confirms itself where it stands, and folds away", () => {
+  const groups = listed(session("runner", { status: "waiting" }));
+  const deliverable = ask("a1", { options: [{ id: "right", label: "Retry the checkout" }] });
+  const opened = card(page({ groups, board: board([row("runner")], [deliverable]) }), "a1");
+  assert.doesNotMatch(opened, /data-resolved=true/u, "a card says whether it is resolving");
+  assert.doesNotMatch(opened, /dashboard-ask__resolved/u, "the card waiting for an answer draws its question and its actions");
+  assert.match(opened, /dashboard-ask__send/u);
+
+  const resolving = card(page({ groups, board: board([row("runner")], [deliverable]), resolvingAskIds: new Map([["a1", "Answer sent"]]) }), "a1");
+  assert.match(resolving, /data-resolved=true/u, "the stylesheet folds the card on this attribute");
+  assert.match(resolving, /<p class="dashboard-ask__resolved" role="status">[\s\S]*dashboard-ask__resolved-label">Answer sent</u,
+    "one row says the answer was sent");
+  assert.match(resolving, /dashboard-chip--kind/u, "the head still names what was decided");
+  assert.match(resolving, /dashboard-ask__session/u);
+  assert.match(resolving, /dashboard-ask__title">Which scope\?/u);
+  assert.doesNotMatch(resolving, /dashboard-option|dashboard-ask__send|dashboard-ask__dismiss|dashboard-ask__actions|dashboard-ask__text|<input/u,
+    "nothing is left on it to answer, dismiss or type into");
+  assert.doesNotMatch(resolving, /dashboard-ask__question/u, "the question itself has gone with them");
+});
+
+test("a resolving card folds from the height it was read at, and nothing at all when motion is reduced", () => {
+  const css = readFileSync(new URL("../styles/dashboard.css", import.meta.url), "utf8");
+  assert.match(css, /\.dashboard-ask\[data-resolved="true"\] \{[^}]*max-height: var\(--dashboard-ask-height, 36rem\);[^}]*overflow: hidden;[^}]*animation: dashboard-ask-fold var\(--duration-slow, 300ms\) var\(--ease-out, cubic-bezier\(0\.16, 1, 0\.3, 1\)\) both;/su,
+    "the fold runs from the measured height, over the shared tokens");
+  assert.match(css, /@keyframes dashboard-ask-fold \{[\s\S]*?100% \{ height: 0; max-height: 0; padding-block: 0; border-width: 0; opacity: 0; transform: translateY\(-6px\); \}/u,
+    "and closes to nothing, its padding and border with it, fading as it lifts");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.dashboard-ask\[data-resolved="true"\] \{ height: auto; max-height: none; animation: none; \} \}/u);
+  assert.match(css, /\.dashboard-ask__resolved \{ display: flex;[^}]*min-width: 0/u, "the confirmed row fits a phone's card");
+  // The card measures itself as the press on it lands, while it still holds what the fold takes away.
+  const source = readFileSync(new URL("./dashboard.ts", import.meta.url), "utf8");
+  assert.match(source, /@click=\$\{measureAskCard\}/u);
+  assert.match(source, /card\.style\.setProperty\("--dashboard-ask-height", `\$\{card\.getBoundingClientRect\(\)\.height\}px`\);/u);
 });
