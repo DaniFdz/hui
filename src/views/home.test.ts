@@ -1672,6 +1672,20 @@ test("Autonomy sits under Speed with Off, Plan-first or Full-auto, names the mod
   assert.doesNotMatch(await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high" }), /Autonomy/u);
 });
 
+test("a running turn leaves the model, the effort and the speed switchable while Autonomy stays disabled", async () => {
+  const live = { opening: false, models: [OPUS], currentModel: OPUS, thinking: "high", fast: true, autonomousMode: "off" as const };
+  const chip = (html: string) => html.slice(html.indexOf('data-testid="chat-model-chip"'), html.indexOf('data-testid="chat-context-chip"'));
+  const busy = chip(await renderWorkerSession("running", { ...live, streaming: true }));
+  assert.match(busy, /role="option" aria-selected=true data-model-search=[^>]*\?disabled=false/u, "a model is switchable while the turn runs");
+  assert.match(busy, /label="Thinking effort"[^>]*\?disabled=false/u, "so is the effort");
+  assert.match(busy, /aria-label="Speed">[^<]*<button[^>]*\?disabled=false[^>]*>Standard<\/button><button[^>]*\?disabled=false/u, "and the speed");
+  assert.match(busy, /aria-label="Autonomy">[^<]*<button[^>]*\?disabled=true/u, "while Autonomy waits for the turn to end");
+
+  const idle = chip(await renderWorkerSession("idle", live));
+  const idleAutonomy = idle.slice(idle.indexOf('aria-label="Autonomy"'));
+  assert.doesNotMatch(idleAutonomy, /\?disabled=true/u, "and Autonomy is switchable again once the turn ends");
+});
+
 test("the context ring opens the last model request with its speed, TTFT, prefill, decode and cache apart", async () => {
   const metric = {
     at: 1, provider: "llama-local", model: "qwen", status: "ok" as const,

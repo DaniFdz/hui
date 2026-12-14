@@ -698,7 +698,7 @@ export class ConversationController implements ReactiveController {
 
   #selectThinking = (level: string) => {
     const session = this.selected;
-    if (!session || this.streaming || this.connection !== "live") return;
+    if (!session || this.connection !== "live") return;
     void setSessionThinking(session.id, level)
       .then((authoritative) => {
         if (isSelectedSession(session.id, this.selected?.id)) {
@@ -717,7 +717,7 @@ export class ConversationController implements ReactiveController {
 
   #selectFast = (fast: boolean) => {
     const session = this.selected;
-    if (!session || this.streaming || this.connection !== "live") return;
+    if (!session || this.connection !== "live") return;
     void setSessionFast(session.id, fast)
       .then((authoritative) => {
         if (isSelectedSession(session.id, this.selected?.id)) {

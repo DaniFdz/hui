@@ -2470,7 +2470,7 @@ function openModelPicker(event: Event) {
 type ModelPickerOptions = {
   models: readonly RuntimeModel[];
   current: RuntimeModel | undefined;
-  /** Mid-run or disconnected: the model and reasoning choices are drawn but cannot be taken. */
+  /** Not connected: the models are drawn but cannot be taken. */
   disabled: boolean;
   onSelect: (provider: string, modelId: string) => void;
   /** The reasoning controls, drawn below the list in the same popover so Effort, Speed and Autonomy stay one click from
@@ -2890,16 +2890,16 @@ function renderModelChip(props: HomeProps) {
     ${renderModelPicker({
       models: props.models,
       current: props.currentModel,
-      disabled: !live || props.streaming,
+      disabled: !live,
       onSelect: props.onSelectModel,
       reasoning: {
         label: "Thinking",
         level: props.thinking,
         levels: props.currentModel?.thinkingLevels,
-        disabled: !live || props.streaming || props.opening,
+        disabled: !live || props.opening,
         onSelect: props.onSelectThinking,
         ...(props.fast !== undefined && props.currentModel?.fast ? { fast: { on: props.fast, onSelect: props.onSelectFast } } : {}),
-        ...(props.autonomousMode === undefined ? {} : { autonomy: { mode: props.autonomousMode, onSelect: props.onSelectAutonomous } }),
+        ...(props.autonomousMode === undefined ? {} : { autonomy: { mode: props.autonomousMode, onSelect: props.onSelectAutonomous, disabled: props.streaming } }),
       },
     })}
   </div>`;

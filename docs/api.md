@@ -4463,7 +4463,8 @@ persists the session preference. The composer offers only the model's
 `thinkingLevels`. Switching to a model without the level fits it to that model
 (the next level up it has, else its highest; `event: thinking_level` says which).
 The registry keeps the chosen level, and a Durable session switched back to a
-model that has it uses it again.
+model that has it uses it again. It works while a turn is running: the level
+applies from the session's next model request onward.
 
 `ultra` is HUI's, after OpenClaw: the model is sent its highest level (PI's
 `max`, clamped), and while the session stays on it each request's system prompt
@@ -4490,7 +4491,8 @@ mode: Anthropic's `speed: "fast"` with the `fast-mode-2026-02-01` beta, or
 OpenAI's `service_tier: "priority"` (a tier the request already names is kept).
 Requests to other models are unchanged, and a run Durable resumes by itself
 while the store opens sends its first request before HUI turns fast mode back
-on. A provider or proxy that does not offer
+on. It works while a turn is running: the speed applies from the session's next
+model request onward. A provider or proxy that does not offer
 the mode may refuse the request or serve it at standard speed; PI prices
 OpenAI's priority tier, but HUI's cost estimate does not include Anthropic's
 fast-mode premium. 400 when the runtime cannot change speed (PI SDK sessions)
@@ -4777,6 +4779,8 @@ the live switch but HUI cannot write the choice, HUI first restores PI to the
 previous model and returns 500. If PI also refuses that compensation, HUI emits
 the actual live `model` plus an explicit SSE `error`, then returns 500; this
 prevents the UI from continuing to display the durable-but-no-longer-live model.
+It works while a turn is running: the model applies from the session's next
+model request onward.
 
 ### `POST /__hui/sessions/:id/abort`
 

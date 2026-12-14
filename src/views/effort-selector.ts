@@ -56,7 +56,7 @@ export type EffortPanelOptions = {
   ariaValue?: string;
   fast?: { on: boolean; onSelect: (fast: boolean) => void };
   /** Autonomous mode, in its three-way form: off, plan-first (submit a plan and stop) or full-auto (record it and go). */
-  autonomy?: { mode: AutonomousMode; onSelect: (mode: AutonomousMode) => void };
+  autonomy?: { mode: AutonomousMode; onSelect: (mode: AutonomousMode) => void; disabled?: boolean };
   /** Close the panel after a selection (Settings) or leave it open for another adjustment (composer, model picker). */
   closeOnSelect?: boolean;
   onSelect: (level: string) => void;
@@ -285,7 +285,7 @@ export function renderEffortPanelBody(options: EffortPanelOptions) {
         <span class="chat-controls__effort-heading">Autonomy</span>
         <div class="chat-controls__speed-options" role="radiogroup" aria-label="Autonomy">
           ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" role="radio"
-            class="chat-controls__speed-option" aria-checked=${String(autonomy.mode === value)} ?disabled=${options.disabled}
+            class="chat-controls__speed-option" aria-checked=${String(autonomy.mode === value)} ?disabled=${options.disabled || autonomy.disabled}
             @click=${() => { if (autonomy.mode !== value) autonomy.onSelect(value); }}>${text}</button>`)}
         </div>
       </div>` : nothing}
