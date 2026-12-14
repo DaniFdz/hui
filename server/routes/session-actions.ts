@@ -39,7 +39,7 @@ export const routeSchemas: RouteSchema[] = [
 
 /** Session actions and live catalogs, all addressed by HUI's own session id. */
 const SESSION_ACTION =
-  /^\/__hui\/sessions\/([^/]+)\/(open|prompt|continue|resume|steer|steer-now|follow-up|btw|queue|events|connect|models|commands|tools|model|thinking|fast|question|abort|clear|reload|compact|rewind|fork|goal)$/;
+  /^\/__hui\/sessions\/([^/]+)\/(open|prompt|continue|resume|steer|steer-now|follow-up|btw|queue|events|connect|models|commands|tools|model|thinking|fast|connectors|question|abort|clear|reload|compact|rewind|fork|goal)$/;
 
 export function createSessionActionRoutes(deps: {
   lifecycle: Pick<ReturnType<typeof createSessionLifecycle>, "updateSession" | "forkRequest" | "forkFromSession">;
@@ -432,6 +432,33 @@ export function createSessionActionRoutes(deps: {
         } catch (error) {
           return reply(SessionError, {
             error: error instanceof Error ? error.message : "Could not change the speed.",
+          }, sessionMutationErrorStatus(error));
+        }
+      }
+      if (action[2] === "connectors" && method === "POST") {
+        if (record.bot) {
+          return reply(SessionError, { error: "A bot's connectors are configured in Bot → Tools, not the chat composer." }, 409);
+        }
+        let body: Record<string, unknown>;
+        try { body = (await request.json()) as Record<string, unknown>; }
+        catch { return reply(SessionError, { error: "Invalid connector overrides." }, 400); }
+        const raw = body["connectors"];
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+          return reply(SessionError, { error: "connectors must be a map of connector id to boolean." }, 400);
+        }
+        const overrides: Record<string, boolean> = {};
+        for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+          if (!/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(key) || typeof value !== "boolean") {
+            return reply(SessionError, { error: `Invalid connector override for "${key}".` }, 400);
+          }
+          overrides[key] = value;
+        }
+        try {
+          const next = await liveSessions.setConnectors(id, overrides);
+          return reply(SessionResponse, { session: toView(next, liveSessions.status(id)) });
+        } catch (error) {
+          return reply(SessionError, {
+            error: error instanceof Error ? error.message : "Could not update session connectors.",
           }, sessionMutationErrorStatus(error));
         }
       }

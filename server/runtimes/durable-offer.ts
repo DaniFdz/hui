@@ -18,12 +18,15 @@ export type OfferedSkill = Omit<BotCatalogSkill, "enabled">;
 /** Where a tool in a chat's offer comes from. */
 export type ToolOrigin =
   | { kind: "coding" | "hui" | "bot" }
+  | { kind: "connector"; connectorId: string; connectorName: string }
   | { kind: "extension"; source: string; label?: string; snippet?: string };
 
 /** The live chat of a bot's conversation, which its own tools ask through. */
 export interface BotChat {
   /** The tools the operator can turn off in this chat, as the latest tool offer found them. */
   botOffer(): readonly OfferedTool[];
+  /** MCP connectors currently enabled for this conversation. */
+  enabledConnectorIds?(): readonly string[];
   /** Skills a session in this chat's directory gets, Settings' choices applied. */
   availableSkills(): Promise<readonly Skill[]>;
   /** Asks the operator in this chat; undefined once dismissed, or when `signal` aborts first. Rejects with

@@ -36,6 +36,9 @@ import { ImageLimits } from "./durable-images.ts";
 import type { BotChat, OfferedTool, ToolOrigin } from "./durable-offer.ts";
 import { invokeAgentTool } from "../agent-tools/bridge.ts";
 import { sessionGoalSection } from "../sessions/goals.ts";
+import { DurableConnectors } from "../mcp/durable.ts";
+import { McpManager } from "../mcp/manager.ts";
+import { resolveEffectiveConnectorIds } from "../mcp/store.ts";
 
 /** The tools of `extension` the model may call: not the ones only other tools call, such as codemode's `models.*`. */
 export const modelCallable = (extension: Extension): ToolRegistration[] =>
@@ -198,6 +201,8 @@ export type DurableHostOptions = {
   resume?: boolean;
   /** OptChat constants a test changes (docs/optchat.md). */
   optchat?: OptChatTuning;
+  /** Shared MCP connector pool; defaults to `~/.config/hui/connectors.json`. */
+  mcp?: McpManager;
   /**
    * HUI's utility model (Settings → Models), the memory compactor's model where a memory names none: a bot's utility
    * model defaults to it (HUI-18). Defaults to HUI's settings unless `readSettings` is given.
@@ -256,6 +261,8 @@ export class DurableHost implements ExtensionHost {
   readonly gatewayOnlyTools: readonly string[];
   /** OptChat memories of the conversations that enable it; a no-op for every other conversation. */
   readonly optchat: OptChatManager;
+  /** HUI-owned MCP connector pool and its Durable extensions/namespaces. */
+  readonly connectors: DurableConnectors;
   #invokeTool: DurableToolInvoker;
   #lookupCaller: (conversationId: ConversationId) => Promise<string | undefined>;
   #tools: Extension;
@@ -280,7 +287,7 @@ export class DurableHost implements ExtensionHost {
   #registry: Registry = createRegistry();
   /** PI's `codemode` tool and its prompt section, selected by default; Settings → Tools → Codemode off removes it.
    * Each script runs in a worker thread of its own, which closing the store stops by aborting the call. */
-  readonly codemode = createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 }) });
+  readonly codemode: Extension;
   /** Each live session's PI extensions, by HUI session. */
   #extensions = new Map<string, DurableExtensions>();
   /** HUI sessions whose requests ask for fast mode (`withFastMode`). */
@@ -330,6 +337,15 @@ export class DurableHost implements ExtensionHost {
     this.#resume = options.resume !== false;
     this.settings = options.readSettings ?? readHuiSettings;
     this.gatewayOnlyTools = options.gatewayOnlyTools ?? [];
+    this.connectors = new DurableConnectors(options.mcp ?? new McpManager());
+    this.codemode = createCodemodeExtension({
+      sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 }),
+      namespaces: this.connectors.namespaces,
+    });
+    this.connectors.manager.onChange(() => {
+      this.connectors.syncExtensions();
+      void this.applyTools();
+    });
     this.optchat = new OptChatManager({
       dir: options.dir, models: () => this.models,
       // A bot's utility model defaults to Settings' (HUI-18): memory summaries are quick work.
@@ -364,6 +380,13 @@ export class DurableHost implements ExtensionHost {
         return sessionId ? goalFor(sessionId).catch(() => undefined) : undefined;
       };
     }
+    this.prompt.mcpServersFor = async (conversationId) => {
+      await this.connectors.manager.ready();
+      const { codemode } = await this.settings();
+      const live = this.chatFor(conversationId);
+      const ids = live?.enabledConnectorIds?.() ?? resolveEffectiveConnectorIds(this.connectors.manager.entries().map((entry) => entry.record));
+      return this.connectors.promptSection(ids, codemode.enabled);
+    };
   }
 
   /** Sets the bots this host runs, once, before its store opens: `null` on a host that never runs bot work. */
@@ -558,6 +581,8 @@ export class DurableHost implements ExtensionHost {
       // selection: only an OptChat conversation, or a bot's chat, adds them.
       // Codemode is in the default selection, last, so a conversation stores nothing while Settings keep it on.
       const bots = this.#botExtensions;
+      await this.connectors.manager.ready();
+      this.connectors.attach(this.#registry);
       const base = [CodingTools, this.#tools, this.prompt.extension, this.#identity, this.optchat.extension, ImageLimits, ...(bots ? [bots.section] : []), this.codemode];
       for (const extension of [...base, this.optchat.toolsExtension, ...(bots ? [bots.tools, bots.tag] : [])]) this.#registry.install(extension);
       const harness = await Harness.open(await openNodeSqliteStorage(join(this.dir, "harness.sqlite")), {
@@ -756,6 +781,7 @@ export class DurableHost implements ExtensionHost {
       for (const env of envs) await env.cleanup(durableContext);
     } finally {
       // Its files are covered by the store lock: closed before the lock is released.
+      await this.connectors.manager.close().catch(() => undefined);
       await this.optchat.close().catch(() => undefined);
       this.#release?.();
       this.#release = undefined;

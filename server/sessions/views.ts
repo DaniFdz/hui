@@ -150,6 +150,7 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(bot ? { bot } : {}),
       ...effectiveSessionStage(record, pullRequests),
       ...(record.goal ? { goal: record.goal } : {}),
+      ...(record.connectors && Object.keys(record.connectors).length ? { connectors: record.connectors } : {}),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     };
@@ -190,6 +191,7 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(group.workspaceMode ? { workspaceMode: group.workspaceMode } : {}),
       ...(group.baseRef ? { baseRef: group.baseRef } : {}),
       ...(group.worker ? { worker: group.worker } : {}),
+      ...(group.connectors && Object.keys(group.connectors).length ? { connectors: group.connectors } : {}),
       sessions: group.sessions.map((record) => {
         const entry = pending.get(record.id);
         return entry ? pendingView(entry) : toView(record, liveSessions.status(record.id), runtimeViews.get(record.id));

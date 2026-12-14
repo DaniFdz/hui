@@ -110,6 +110,7 @@ import { createVscodeRoutes } from "./routes/vscode.ts";
 import { createGitHubRoutes } from "./routes/github.ts";
 import { createDatadogRoutes } from "./routes/datadog.ts";
 import { createJiraRoutes } from "./routes/jira.ts";
+import { createConnectorRoutes } from "./routes/connectors.ts";
 import { createSessionRoutes, sessionMutationErrorStatus } from "./routes/sessions.ts";
 import { createSessionActionRoutes } from "./routes/session-actions.ts";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
@@ -128,6 +129,7 @@ import { SessionProgress } from "./sessions/session-progress.ts";
 import { createSessionViews } from "./sessions/views.ts";
 
 const piMutations = new PiMutationService();
+export const connectorRoutes = createConnectorRoutes({ manager: durableHost().connectors.manager });
 export const piRoutes = createPiRoutes({ piMutations });
 export const workerRoutes = createWorkerRoutes({ service: workers, readRegistry });
 export const localPathRoutes = createLocalPathRoutes({ workers });

@@ -90,8 +90,9 @@ export async function sessionGroupPatch(body: Record<string, unknown>, options: 
   workspaceMode?: "branch" | "worktree" | "";
   baseRef?: string;
   worker?: string;
+  connectors?: Record<string, boolean>;
 }> {
-  const patch: { label?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string } = {};
+  const patch: { label?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string; connectors?: Record<string, boolean> } = {};
   if ("name" in body) patch.label = sessionGroupName(body);
   let worker = options.currentWorker;
   if ("worker" in body) {
@@ -127,6 +128,18 @@ export async function sessionGroupPatch(body: Record<string, unknown>, options: 
     patch.workspaceMode = mode;
   }
   if ("baseRef" in body) patch.baseRef = sessionText(body, "baseRef", SESSION_TITLE_MAX, { optional: false, allowEmpty: true })!;
+  if ("connectors" in body) {
+    const raw = body["connectors"];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Group connectors must be a map of connector id to boolean.");
+    const connectors: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (!/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(key) || typeof value !== "boolean") {
+        throw new Error(`Invalid connector override for "${key}".`);
+      }
+      connectors[key] = value;
+    }
+    patch.connectors = connectors;
+  }
   if (Object.keys(patch).length === 0) throw new Error("Nothing to change.");
   return patch;
 }
@@ -184,13 +197,12 @@ export function createSessionRoutes(deps: {
         } else {
           const body = (await request.json()) as Record<string, unknown>;
           const current = (await readSessionGroups()).find((group) => group.label === label);
-          await updateSessionGroup(
-            label,
-            await sessionGroupPatch(body, {
-              ...(current?.worker ? { currentWorker: current.worker } : {}),
-              hasWorker: async (id) => (await deps.workers.list()).some((worker) => worker.id === id),
-            }),
-          );
+          const patch = await sessionGroupPatch(body, {
+            ...(current?.worker ? { currentWorker: current.worker } : {}),
+            hasWorker: async (id) => (await deps.workers.list()).some((worker) => worker.id === id),
+          });
+          await updateSessionGroup(label, patch);
+          if (patch.connectors !== undefined) await liveSessions.syncGroupConnectors(patch.label ?? label);
         }
         return reply(SessionList, await sessionList.refresh());
       } catch (error) {

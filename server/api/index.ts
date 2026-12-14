@@ -5,6 +5,7 @@ import * as host from "./host.ts";
 import * as github from "./github.ts";
 import * as datadog from "./datadog.ts";
 import * as jira from "./jira.ts";
+import * as connectors from "./connectors.ts";
 import * as sessions from "./sessions.ts";
 import * as sessionEvents from "./session-events.ts";
 import * as bots from "./bots.ts";
@@ -41,7 +42,7 @@ export type RouteSchema = {
   events?: TSchema;
 };
 
-export const apiAreas = { "api-schema": apiSchema, app, power, host, github, datadog, jira, settings, pi, providers, tools, sessions, "session-events": sessionEvents, automation, updates, workers, terminals, files, diff, browser, bots, "bot-triggers": botTriggers, backlog, "task-suggestions": taskSuggestions, worktrees, watchers, "bot-templates": botTemplates, vscode, calls, diagnostics, "local-paths": localPaths, themes };
+export const apiAreas = { "api-schema": apiSchema, app, power, host, github, datadog, jira, connectors, settings, pi, providers, tools, sessions, "session-events": sessionEvents, automation, updates, workers, terminals, files, diff, browser, bots, "bot-triggers": botTriggers, backlog, "task-suggestions": taskSuggestions, worktrees, watchers, "bot-templates": botTemplates, vscode, calls, diagnostics, "local-paths": localPaths, themes };
 
 export function buildApiSchema(version: string) {
   const definitions = new Map<string, unknown>();

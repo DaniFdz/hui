@@ -82,6 +82,8 @@ export type StartOptions = {
   huiSessionId?: string;
   /** Remote worker that hosts the session; absent means this machine. */
   worker?: string;
+  /** Per-conversation MCP connector enablement overrides (merged Group → Chat `+`). */
+  connectors?: Record<string, boolean>;
 };
 
 /** A caller-owned input identity, deduplicated by runtimes that expose tracked prompt receipts. */
@@ -137,6 +139,8 @@ export type RuntimeSession = {
   /** Fast mode: the session's requests to a model with one (`RuntimeModel.fast`) ask for it. */
   currentFast?(): boolean;
   setFast?(on: boolean): Promise<void>;
+  /** Update per-session MCP connector overrides (`connectorId -> enabled`); applies from the next turn. */
+  setConnectors?(overrides: Record<string, boolean>): Promise<void>;
   pendingQueue?(): RuntimeQueue;
   pendingQuestions?(): readonly RuntimeQuestion[];
   respondQuestion?(id: string, response: RuntimeQuestionResponse): Promise<void>;

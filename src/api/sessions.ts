@@ -178,7 +178,7 @@ export async function createSessionGroup(name: string): Promise<SessionList> {
 
 export async function updateSessionGroup(
   name: string,
-  patch: { name?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string },
+  patch: { name?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string; connectors?: Record<string, boolean> },
 ): Promise<SessionList> {
   const body = await fetchJson<Partial<SessionList>>(
     `/__hui/session-groups/${encodeURIComponent(name)}`,
@@ -442,6 +442,15 @@ export async function setSessionFast(id: string, fast: boolean): Promise<boolean
     body: JSON.stringify({ fast }),
   });
   return body.fast ?? fast;
+}
+
+export async function setSessionConnectors(id: string, connectors: Record<string, boolean>): Promise<SessionView> {
+  const body = await fetchJson<{ session: SessionView }>(`${SESSIONS_URL}/${encodeURIComponent(id)}/connectors`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ connectors }),
+  });
+  return body.session;
 }
 
 export async function answerQuestion(

@@ -123,6 +123,7 @@ export const SessionView = Type.Object({
   stage: SessionStage,
   stageOrigin: SessionStageOrigin,
   goal: Type.Optional(SessionGoal),
+  connectors: Type.Optional(Type.Record(Type.String(), Type.Boolean())),
   createdAt: Type.String(),
   updatedAt: Type.String(),
 }, { $id: "SessionView" });
@@ -134,6 +135,7 @@ const groupDefaults = {
   workspaceMode: Type.Optional(Type.Union([Type.Literal("branch"), Type.Literal("worktree")])),
   baseRef: Type.Optional(Type.String()),
   worker: Type.Optional(Type.String()),
+  connectors: Type.Optional(Type.Record(Type.String(), Type.Boolean())),
 };
 
 export const SessionGroup = Type.Object({ ...groupDefaults, sessions: Type.Array(SessionView) }, { $id: "SessionGroup" });
@@ -201,6 +203,11 @@ export type SessionPromptResponse = Static<typeof SessionPromptResponse>;
 export const SessionFastResponse = Type.Object({ fast: Type.Boolean() }, { $id: "SessionFastResponse" });
 export type SessionFastResponse = Static<typeof SessionFastResponse>;
 
+export const SessionConnectorsRequest = Type.Object({
+  connectors: Type.Record(Type.String(), Type.Boolean()),
+}, { $id: "SessionConnectorsRequest" });
+export type SessionConnectorsRequest = Static<typeof SessionConnectorsRequest>;
+
 export const SessionConnectResponse = Type.Object({ url: Type.String() }, { $id: "SessionConnectResponse" });
 export type SessionConnectResponse = Static<typeof SessionConnectResponse>;
 
@@ -244,6 +251,7 @@ export const sessionActionRouteSchemas = [
   { method: "DELETE", path: "/__hui/sessions/:id/compact", response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/fork", response: SessionResponse },
   { method: "POST", path: "/__hui/sessions/:id/fast", response: SessionFastResponse },
+  { method: "POST", path: "/__hui/sessions/:id/connectors", request: SessionConnectorsRequest, response: SessionResponse },
   { method: "POST", path: "/__hui/sessions/:id/queue", request: SessionQueueRequest, response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/goal", request: SessionGoalRequest, response: SessionResponse },
 ];

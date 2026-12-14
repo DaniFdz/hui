@@ -50,6 +50,7 @@ import {
   botTemplateRoutes,
   browserRoutes,
   callRoutes,
+  connectorRoutes,
   datadogRoutes,
   diagnosticsRoutes,
   diffRoutes,
@@ -419,6 +420,8 @@ async function handleRequest(
   if (answered(response, path, await datadogRoutes.handle(routed))) return;
 
   if (answered(response, path, await jiraRoutes.handle(routed))) return;
+
+  if (answered(response, path, await connectorRoutes.handle(routed))) return;
 
   if (path === SESSION_STATUSES_ROUTE) {
     if (request.method === "GET") {

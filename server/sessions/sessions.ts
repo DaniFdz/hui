@@ -97,6 +97,8 @@ export type SessionRecord = {
    * conversation. Optional and additive, so existing registries need no
    * migration; absent means no card yet. */
   progress?: ProgressCard;
+  /** Per-conversation MCP connector overrides (`connectorId -> enabled`), set from the composer `+` menu. */
+  connectors?: Record<string, boolean>;
   createdAt: string;
   updatedAt: string;
   /** Where the record came from, so an import can be reported honestly. */
@@ -146,6 +148,8 @@ export type SessionGroupConfig = {
   baseRef?: string;
   /** Remote worker its sessions run on; absent runs them on this machine. */
   worker?: string;
+  /** Default MCP connector overrides for sessions in this group (`connectorId -> enabled`). */
+  connectors?: Record<string, boolean>;
 };
 
 type Registry = {
@@ -262,6 +266,7 @@ function toRecord(raw: unknown): SessionRecord | undefined {
   const goal = storedGoal(raw["goal"]);
   const progress = parseProgressCard(raw["progress"]);
   const investigation = toInvestigation(raw["investigation"]);
+  const connectors = toConnectorOverrides(raw["connectors"]);
   return {
     id,
     title: str(raw["title"]).trim() || id,
@@ -289,6 +294,7 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     ...(stagePullRequests.length ? { stagePullRequests } : {}),
     ...(goal ? { goal } : {}),
     ...(investigation ? { investigation } : {}),
+    ...(connectors ? { connectors } : {}),
     createdAt: str(raw["createdAt"]),
     updatedAt: str(raw["updatedAt"]),
     ...(source === "hui" ? { source } : {}),
@@ -318,6 +324,15 @@ function toInvestigation(raw: unknown): SessionInvestigation | undefined {
   return undefined;
 }
 
+function toConnectorOverrides(raw: unknown): Record<string, boolean> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(key) && typeof value === "boolean") out[key] = value;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   if (!isRecord(raw)) return undefined;
   const label = str(raw["label"]).trim();
@@ -326,10 +341,11 @@ function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   const workspaceMode = raw["workspaceMode"];
   const baseRef = str(raw["baseRef"]).trim();
   const worker = str(raw["worker"]).trim();
+  const connectors = toConnectorOverrides(raw["connectors"]);
   if (workspaceMode !== undefined && workspaceMode !== "branch" && workspaceMode !== "worktree") return undefined;
   return { label, ...(cwd ? { cwd } : {}),
     ...(workspaceMode ? { workspaceMode } : {}), ...(baseRef ? { baseRef } : {}),
-    ...(worker ? { worker } : {}) };
+    ...(worker ? { worker } : {}), ...(connectors ? { connectors } : {}) };
 }
 
 function normalizeGroups(
@@ -511,7 +527,7 @@ export async function createSessionGroup(label: string): Promise<SessionGroupCon
 
 export async function updateSessionGroup(
   label: string,
-  patch: { label?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string },
+  patch: { label?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string; connectors?: Record<string, boolean> },
 ): Promise<SessionGroupConfig> {
   let updated: SessionGroupConfig | undefined;
   await updateRegistryState((registry) => {
@@ -524,6 +540,9 @@ export async function updateSessionGroup(
     ) {
       throw new Error(`A group named "${nextLabel}" already exists.`);
     }
+    const connectors = patch.connectors !== undefined
+      ? (Object.keys(patch.connectors).length ? { ...patch.connectors } : undefined)
+      : current.connectors;
     updated = {
       ...current,
       label: nextLabel,
@@ -531,6 +550,7 @@ export async function updateSessionGroup(
       ...(patch.baseRef !== undefined ? { baseRef: patch.baseRef || undefined } : {}),
       ...(patch.worker !== undefined ? { worker: patch.worker || undefined } : {}),
       ...(patch.cwd !== undefined ? (patch.cwd ? { cwd: patch.cwd } : { cwd: undefined }) : {}),
+      ...(patch.connectors !== undefined ? { connectors } : {}),
     };
     return {
       ...registry,

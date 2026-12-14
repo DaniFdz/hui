@@ -3934,7 +3934,7 @@ there is no PNG export.
   enablement; session-born subagents share that runtime configuration and do not
   add an approval interception layer. Bots (above) are named chats under that
   same configuration, not an agent selector.
-- Attaching to tmux panes, accounts and MCP plumbing.
+- Attaching to tmux panes and accounts.
 - Restoring Git worktrees, or bulk-removing or bulk-forcing worktrees. See
   Worktrees for the confirmed per-row removal HUI does own.
 
@@ -4160,3 +4160,30 @@ web page: the iOS app has no screen for them. Its outcomes are therefore web use
 cases, and PAGE-044 and PAGE-045 are excluded on iOS rather than left on its
 backlog, as the Usage page is. When the iPhone app gets a Dashboard of its own,
 that screen is its own use case with its own shared test.
+
+### Connectors (MCP) (2026-12-14)
+
+HUI owns its Model Context Protocol (MCP) connectors in `~/.config/hui/connectors.json`,
+with literal header and environment secrets in `~/.config/hui/connectors-secrets.json`
+(mode `0600`, never returned to the browser) and OAuth 2.1 state in
+`~/.config/hui/connectors-auth.json` (mode `0600`). Each `DurableHost` (on the gateway
+and on synced remote workers, which receive those files in their mirror under
+`hui/connectors*.json`) runs one shared `@earendil-works/pi-mcp` connection pool and
+disables PI's per-session `builtin:mcp` in Durable sessions.
+
+- **Top-level Connectors page (`/connectors`)**: reachable from the primary sidebar
+  alongside Dashboard, Contributions, Sessions and Usage. Supports adding, editing,
+  probing/reconnecting and deleting Streamable HTTP and stdio connectors, toggling
+  `defaultEnabled`, choosing `codemode` (default, auto-falling back to `deferred` via
+  `tool_search` when Codemode is off), `deferred` or `direct` exposure, overriding
+  individual tools (`toolExposure` / `hidden`), and OAuth 2.1 sign-in/out with loopback
+  callback plus paste-redirect-URL fallback for remote and mobile browsers.
+- **Scoping & precedence**: normal chats resolve `Global default → Sidebar Group New
+  session defaults → Chat + Connectors submenu` (toggles only, plus Manage connectors…).
+  Bot chats never show Connectors in `+` and configure connector tools exclusively through
+  **Bot → Tools**. Enabled connectors in `needs-auth` state render a non-model Sign-in
+  card above the composer so authorization URLs never enter model text.
+- **Web proof first**: `/connectors` and the composer Connectors menu have no native iOS
+  screen yet, so `PAGE-046` is proven on the web and excluded on iOS until the iPhone app
+  adds its own Connectors screen.
+
