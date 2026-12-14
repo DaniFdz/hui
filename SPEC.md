@@ -432,11 +432,33 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   failure keeps the dialog open with its reason and removes a worktree it had
   made. A reply followed by its tool calls, a bot's chat and sessions still on
   PI offer no fork.
-- Markdown code fences retain the reference's reveal and word-wrap controls;
-  copying remains a confirmed clipboard operation with a retryable failure. All
-  HUI copy actions prefer the Clipboard API and fall back to a temporary native
-  selection when HTTP/LAN origins cannot access it. The latest assistant copy
-  action remains directly reachable on touch layouts without a preparatory tap.
+- Markdown code fences retain the reference's reveal and word-wrap controls,
+  and their info string may carry optional attributes after the language:
+  `filename="path"` (or `title`), shown in the block's header instead of the
+  language, `showLineNumbers` for sticky line numbers, `highlightLines="3,4-6"`
+  (or `highlight`) for 1-based marked lines, `wrap` to start wrapped,
+  `maxHeight="320"` to limit the block's height and scroll the code inside when
+  taller (a positive number with unit px, rem, em, vh, dvh, svh, lvh, vw, vmin,
+  vmax, ch or pt; a bare number means px; `%`, zero, negative values, `calc()`
+  and unknown units are ignored), and `copyable=false` to hide the copy button.
+  Keys are case-insensitive, kebab-case and snake_case spellings are accepted,
+  flags given an empty value keep their default, whitespace around `=` and
+  range hyphens is accepted, an attribute-only info string works, and unknown
+  attributes are ignored. HUI labels the header with the filename, else the
+  language's friendly name, else the raw tag, else `code`; it colours
+  TypeScript/JavaScript, JSON, Bash and Python with its own syntax tokens while
+  other languages stay plain text, and renders blocks over 100,000 characters
+  (after newline normalisation) as plain text without colour tokens. `text`,
+  `md` and `markdown` fences never fold; other blocks fold to seven lines
+  unless `maxHeight` is set or a highlighted line lies past the seven-line
+  preview, highlighted lines stay visible, and a scrolling viewport in any
+  Markdown surface is a focusable region with an accessible label. Copying
+  remains a confirmed clipboard operation with a retryable failure, and the
+  copied text never includes line numbers or the fence's trailing newline while
+  preserving intentional trailing blank lines. All HUI copy actions prefer the
+  Clipboard API and fall back to a temporary native selection when HTTP/LAN
+  origins cannot access it. The latest assistant copy action remains directly
+  reachable on touch layouts without a preparatory tap.
 - Markdown pipe tables render semantic column headers and inline formatting,
   honor column alignment, and scroll horizontally inside a keyboard-focusable
   viewport on narrow screens. Fenced Markdown remains literal code.

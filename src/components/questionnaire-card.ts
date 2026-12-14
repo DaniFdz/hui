@@ -17,6 +17,7 @@ import { live } from "lit/directives/live.js";
 import { HuiElement } from "../lit/hui-element.ts";
 import { icons } from "../lib/icons.ts";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
+import { markdownBlocks } from "../lib/markdown/blocks.ts";
 import type { QuestionResponse, RuntimeQuestion } from "../api/sessions.ts";
 import type { QuestionnaireOption, QuestionnaireQuestion } from "../api/schema/sessions.ts";
 import type { SliderChange } from "./ui-sdk/slider.ts";
@@ -354,7 +355,7 @@ export class QuestionnaireCard extends HuiElement {
               <hui-widget-card compact .widgetTitle=${`${previewOption?.label ?? question.header} preview`} .code=${preview.value}></hui-widget-card>
             </div>`
           : preview
-            ? html`<div class="questionnaire-card__preview" aria-label="Preview" role="region"><div class="chat-text">${renderMarkdown(preview.value)}</div></div>`
+            ? html`<div class="questionnaire-card__preview" aria-label="Preview" role="region"><div class="chat-text" ${markdownBlocks()}>${renderMarkdown(preview.value)}</div></div>`
             : nothing}
       </div>`}
       <footer class="chat-question-panel__footer">

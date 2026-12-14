@@ -6,18 +6,37 @@
  * It owns the controls every renderer draws, copy included, and one delegated
  * listener (`installCodeBlockInteractions`) covers them wherever Markdown is
  * rendered: the transcript, the Files view's Rendered preview, hovercards and
- * cards. */
+ * cards. Copy reads the line text spans so line numbers never reach the
+ * clipboard, and a viewport that scrolls is marked as a labelled focusable
+ * region. */
 import { nothing } from "lit";
 import { AsyncDirective } from "lit/async-directive.js";
 import { directive, type ElementPart } from "lit/directive.js";
 import { writeClipboardText } from "../clipboard.ts";
 
+/** The accessible name of a scrolling viewport: the block's own label plus "code", or plain "Code" when the label
+ * is missing or already reads code. */
+function codeBlockRegionLabel(wrapper: HTMLElement): string {
+  const lang = wrapper.querySelector<HTMLElement>(".code-block-lang")?.textContent?.trim() ?? "";
+  return lang && lang.toLowerCase() !== "code" ? `${lang}, code` : "Code";
+}
+
 export function updateCodeBlockWidthOverflow(wrapper: HTMLElement): void {
   const viewport = wrapper.querySelector<HTMLElement>(".code-block-viewport");
   const code = viewport?.querySelector<HTMLElement>("code");
   if (!viewport || !code) return;
-  const overflowing = !wrapper.classList.contains("is-wrapped") && code.scrollWidth > viewport.clientWidth + 1;
-  wrapper.classList.toggle("has-horizontal-overflow", overflowing);
+  const horizontal = !wrapper.classList.contains("is-wrapped") && code.scrollWidth > viewport.clientWidth + 1;
+  wrapper.classList.toggle("has-horizontal-overflow", horizontal);
+  const vertical = wrapper.classList.contains("has-max-height") && viewport.scrollHeight > viewport.clientHeight + 1;
+  if (horizontal || vertical) {
+    viewport.setAttribute("tabindex", "0");
+    viewport.setAttribute("role", "region");
+    viewport.setAttribute("aria-label", codeBlockRegionLabel(wrapper));
+  } else {
+    viewport.removeAttribute("tabindex");
+    viewport.removeAttribute("role");
+    viewport.removeAttribute("aria-label");
+  }
 }
 
 export function handleCodeBlockDisclosure(target: Element): void {
@@ -33,20 +52,31 @@ export function handleCodeBlockDisclosure(target: Element): void {
   const label = wrapped ? "Disable word wrap" : "Enable word wrap";
   wrapButton.setAttribute("aria-pressed", String(wrapped));
   wrapButton.setAttribute("aria-label", label);
-  wrapButton.title = label;
+  wrapButton.dataset["huiTooltip"] = label;
   updateCodeBlockWidthOverflow(wrapper);
 }
 
 const copyAttempts = new WeakMap<HTMLElement, symbol>();
 
-/** Copies the block's code without its trailing newline and reports the outcome on the button itself. */
+/** The block's code as the reader sees it: the renderer already dropped the fence's trailing newline, so copy keeps
+ * every displayed character and never includes line numbers. */
+function codeBlockCopyContent(wrapper: HTMLElement | null | undefined): string {
+  const code = wrapper?.querySelector<HTMLElement>("code");
+  if (!code) return "";
+  const lines = code.querySelectorAll<HTMLElement>(".code-block-text");
+  return lines.length > 0
+    ? Array.from(lines, (line) => line.textContent ?? "").join("\n")
+    : code.textContent ?? "";
+}
+
+/** Copies the block's code and reports the outcome on the button itself. */
 export async function handleCodeBlockCopy(target: Element, copy: (text: string) => Promise<boolean> | boolean = writeClipboardText): Promise<void> {
   const button = target.closest<HTMLElement>("[data-copy-code]");
   if (!button) return;
-  const content = button.closest(".code-block-wrapper")?.querySelector("code")?.textContent ?? "";
+  const content = codeBlockCopyContent(button.closest<HTMLElement>(".code-block-wrapper"));
   const attempt = Symbol();
   copyAttempts.set(button, attempt);
-  const copied = await copy(content.endsWith("\n") ? content.slice(0, -1) : content);
+  const copied = await copy(content);
   if (!button.isConnected || copyAttempts.get(button) !== attempt) return;
   button.classList.toggle("copied", copied);
   button.classList.toggle("copy-failed", !copied);

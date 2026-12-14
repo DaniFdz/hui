@@ -1,10 +1,10 @@
 /**
- * The declarative response formats HUI's chat renders — diagrams, charts, math, a chip for another chat, callouts
- * and link embeds — and the prompt section that tells the model about them. The renderers themselves live in the
- * browser.
+ * The declarative response formats HUI's chat renders — code blocks, diagrams, charts, math, a chip for another chat,
+ * callouts and link embeds — and the prompt section that tells the model about them. The renderers themselves live in
+ * the browser.
  */
 export interface HuiPresentationCapability {
-  id: "alerts" | "math" | "mermaid" | "session" | "slack-link" | "vega-lite" | "x-post";
+  id: "alerts" | "code-block" | "math" | "mermaid" | "session" | "slack-link" | "vega-lite" | "x-post";
   guidance: string;
 }
 
@@ -12,6 +12,10 @@ export interface HuiPresentationCapability {
  * These are declarative output forms, not tools, so they stay separate from
  * PI's selected-tool schemas and snippets. */
 export const HUI_PRESENTATION_CAPABILITIES: readonly HuiPresentationCapability[] = [
+  {
+    id: "code-block",
+    guidance: "Use a fenced code block for code. After the language, optional attributes set the header and reading aids: filename=\"path\" (shown instead of the language), showLineNumbers, highlightLines=\"3,4-6\" (1-based lines and ranges), wrap, maxHeight=\"320\" (pixels or a CSS length such as 40vh), and copyable=false; for example a TypeScript fence may start with ts filename=\"agents/reviewer.ts\" showLineNumbers highlightLines=\"8-9\".",
+  },
   {
     id: "mermaid",
     guidance: "Use a fenced `mermaid` block when a flowchart, sequence, state, class, entity relationship, timeline, mindmap, or similar diagram materially clarifies the answer.",

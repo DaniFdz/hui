@@ -10,6 +10,7 @@ import "./styles/openclaw-reference/components.css";
 import "./styles/openclaw-shell.css";
 import "./styles/openclaw-workspaces.css";
 import "./styles/openclaw-chat.css";
+import "./styles/code-block.css";
 import "./styles/openclaw-launch.css";
 import "./styles/card-grid.css";
 import "./styles/web-awesome.css";

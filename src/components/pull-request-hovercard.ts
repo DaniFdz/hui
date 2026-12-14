@@ -10,6 +10,7 @@
  */
 import { html, nothing } from "lit";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
+import { markdownBlocks } from "../lib/markdown/blocks.ts";
 import { icons } from "./openclaw/icons.ts";
 import { BadgeHovercardController } from "./badge-hovercard.ts";
 import { pullRequestReference, pullRequestStateLabel } from "../lib/pull-requests.ts";
@@ -37,7 +38,7 @@ export function renderPullRequestCard(pullRequest: SessionPullRequest) {
     </div>
     ${pullRequest.title ? html`<div class="pr-hovercard__title">${pullRequest.title}</div>` : nothing}
     ${pullRequest.body
-      ? html`<div class="pr-hovercard__body sidebar-markdown">${renderMarkdown(pullRequest.body)}</div>`
+      ? html`<div class="pr-hovercard__body sidebar-markdown" ${markdownBlocks()}>${renderMarkdown(pullRequest.body)}</div>`
       : html`<div class="pr-hovercard__empty">${pullRequest.state
         ? "No description provided."
         : "GitHub details are unavailable. Open the pull request to view it."}</div>`}`;
