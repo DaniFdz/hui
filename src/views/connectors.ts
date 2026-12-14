@@ -229,8 +229,9 @@ export function buildConnectorInput(draft: ConnectorFormDraft): ConnectorInput {
 
 function renderConnectorTile(connector: Pick<ConnectorView, "id" | "name" | "transport" | "url" | "icon">, large = false) {
   const icon = resolveConnectorIcon(connector);
-  const style = icon.accent ? `--tile-hue:${icon.accent}` : "";
-  return html`<span class="connector-tile ${large ? "connector-tile--lg" : ""} ${icon.accent ? "connector-tile--tinted" : ""}" style=${style} aria-hidden="true">${renderConnectorIconGlyph(icon)}</span>`;
+  const wide = icon.kind === "svg" && (icon.logo === "cloudflare" || icon.logo === "slack");
+  const style = icon.kind === "svg" && icon.logo ? `--logo-key:${icon.logo}` : "";
+  return html`<span class="connector-tile ${large ? "connector-tile--lg" : ""} ${icon.kind === "svg" && icon.logo ? "connector-tile--logo" : ""} ${wide ? "connector-tile--wide-logo" : ""}" style=${style} aria-hidden="true">${renderConnectorIconGlyph(icon)}</span>`;
 }
 
 const EXPOSURE_ITEMS: readonly { value: ConnectorExposure; label: string; hint: string }[] = [

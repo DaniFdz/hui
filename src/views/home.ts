@@ -1817,7 +1817,7 @@ function renderAttachmentPicker(props: HomeProps, disabled: boolean) {
                   <span class="agent-chat__connector-name">
                     <span class="agent-chat__connector-icon" style=${(() => {
                       const ic = resolveConnectorIcon(connector);
-                      return ic.accent ? `color:${ic.accent}` : "";
+                      return ic.kind === "svg" && ic.logo ? `--logo-key:${ic.logo}` : "";
                     })()}>${renderConnectorIconGlyph(resolveConnectorIcon(connector))}</span>
                     <span>${connector.name}</span>
                     ${tone === "ok" || tone === "warn" || tone === "danger"
