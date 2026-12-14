@@ -124,10 +124,32 @@ export const RuntimeCompaction = Type.Object({
 }, { $id: "RuntimeCompaction" });
 export type RuntimeCompaction = Static<typeof RuntimeCompaction>;
 
+/** One tool call of a helper, as its Agent Monitor card draws it: bounded words and an output preview for the step
+ * info card. Everything is absent when it is unknown, never an empty string or a zero. */
+export const SubagentStep = Type.Object({
+  id: Type.String(),
+  tool: Type.String(),
+  kind: Type.Union([
+    Type.Literal("read"), Type.Literal("search"), Type.Literal("edit"), Type.Literal("run"),
+    Type.Literal("think"), Type.Literal("web"), Type.Literal("other"),
+  ]),
+  mark: Type.Optional(Type.String()),
+  label: Type.String(),
+  detail: Type.Optional(Type.String()),
+  output: Type.Optional(Type.String()),
+  state: Type.Union([Type.Literal("running"), Type.Literal("done"), Type.Literal("failed")]),
+  startedAt: Type.Optional(Type.Number()),
+  tookMs: Type.Optional(Type.Number()),
+}, { $id: "SubagentStep" });
+export type SubagentStep = Static<typeof SubagentStep>;
+
 export const SubagentTaskView = Type.Object({
   taskId: Type.String(), sessionId: Type.String(), parentSessionId: Type.String(), title: Type.String(),
   status: Type.Union([SubagentStatus, Type.Literal("queued")]), startedAt: Type.String(), updatedAt: Type.String(),
   endedAt: Type.Optional(Type.String()), summary: Type.Optional(Type.String()), error: Type.Optional(Type.String()),
+  /** Live gateway-memory facts from the child's own session stream; absent when unknown, never persisted. */
+  model: Type.Optional(Type.String()), costUsd: Type.Optional(Type.Number()), waiting: Type.Optional(Type.String()),
+  steps: Type.Optional(Type.Immutable(Type.Array(SubagentStep))),
 }, { $id: "SubagentTaskView" });
 export type SubagentTaskView = Static<typeof SubagentTaskView>;
 

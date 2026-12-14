@@ -61,13 +61,14 @@ test("a batch whose helpers all succeed folds into one Helpers row that still op
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toBeVisible();
   await expect(helpers.getByText("Child runs finished. Check the conversation for the final response.")).toBeVisible();
-  const quick = helpers.getByRole("button", { name: /^Open subagent Quick researcher, /u });
-  const slow = helpers.getByRole("button", { name: /^Open subagent Slow verifier, /u });
-  await expect(quick).toContainText("Subagent child result: the fixture contract is working.");
-  await expect(slow).toContainText("Slow verifier result: all checks passed.");
+  const quickCard = helpers.getByRole("region", { name: /^Quick researcher: Finished$/u });
+  const slowCard = helpers.getByRole("region", { name: /^Slow verifier: Finished$/u });
+  await expect(quickCard).toContainText("Subagent child result: the fixture contract is working.");
+  await expect(slowCard).toContainText("Slow verifier result: all checks passed.");
+  await expect(quickCard.getByText(/^Finished in /u)).toBeVisible();
 
   // A collected helper opens its own transcript the same way a spawned child does.
-  await slow.tap();
+  await slowCard.getByRole("button", { name: /^Open subagent Slow verifier, /u }).tap();
   await expectChatTitle(screen, "Slow verifier");
   await expect(screen.getByTestId("transcript").getByText("E2E_SUBAGENT_CHILD_SLOW")).toBeVisible();
   await screen.getByRole("button", { name: "Open parent" }).tap();
@@ -113,8 +114,10 @@ test("Stop on a parent waiting for its helpers cancels the wait and every helper
   await expect(counts).toBeVisible();
   const rows = stoppedHelpers.getByRole("button", { name: /^Open subagent /u });
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText("Stopped with its parent.");
-  await expect(rows.last()).toContainText("Stopped with its parent.");
+  const firstCard = stoppedHelpers.getByRole("region", { name: /^First helper: Cancelled$/u });
+  const secondCard = stoppedHelpers.getByRole("region", { name: /^Second helper: Cancelled$/u });
+  await expect(firstCard).toContainText("Stopped with its parent.");
+  await expect(secondCard).toContainText("Stopped with its parent.");
 
   // Stop, not provider release, must cancel every helper. Releasing any remaining holds afterwards must start no
   // follow-up or completion turn and leave no running child behind.

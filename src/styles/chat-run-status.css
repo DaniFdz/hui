@@ -5,6 +5,7 @@
  * This is HUI's own surface, so it follows the shell's tokens rather than
  * OpenClaw's composer-attached cards.
  */
+@import "./subagent-monitor.css";
 
 .chat-run-status__trigger {
   display: inline-flex;

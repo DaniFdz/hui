@@ -1,6 +1,8 @@
-/** A parent's collected helpers as the Helpers section of Run status: its counts and rows, and a helper that got no
- * sidebar row or completion card while its parent waited (AGENT-031). A child a gateway restart interrupted is
- * `subagent-restart.e2e.ts`, which proves the run its own runtime carries on (AGENT-027). */
+/** A parent's collected helpers as the Agent Monitor cards of Run status's Helpers section: the counts and dots, each
+ * helper's state pill, cost, model, current step with its clock, step strip, finished steps and opened step details,
+ * the folded bar, and a helper that gets no sidebar row or completion card while its parent waits (AGENT-031). A child
+ * a gateway restart interrupted is `subagent-restart.e2e.ts`, which proves the run its own runtime carries on
+ * (AGENT-027). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import { openHelpers, openSettledHelpers } from "./run-status.ts";
@@ -8,23 +10,27 @@ import { openHelpers, openSettledHelpers } from "./run-status.ts";
 const calls = (...list: { name: string; input: Record<string, unknown> }[]) =>
   `E2E_CALL:${Buffer.from(JSON.stringify(list)).toString("base64url")}`;
 const call = (name: string, input: Record<string, unknown>) => ({ name, input });
-/** A child whose task holds a tool call, so it is still running until the test releases the fixture. */
-const HELD_TASK = `E2E_HOLD:${Buffer.from(JSON.stringify({ name: "fixture_echo", input: { text: "waiting" } })).toString("base64url")}`;
+/** A child whose task holds a read_file call, so its card shows the same step in flight until the test releases it. */
+const heldRead = (path: string) =>
+  `E2E_HOLD:${Buffer.from(JSON.stringify({ name: "read_file", input: { path } })).toString("base64url")}`;
+/** A child whose task holds an extension tool call with no special phrasing, to prove the fallback row. */
+const heldEcho = (text: string) =>
+  `E2E_HOLD:${Buffer.from(JSON.stringify({ name: "fixture_echo", input: { text } })).toString("base64url")}`;
 
 /** The child session ids the spawns returned, which are the ids `agents_wait` takes. */
 const children = async (hui: Hui, parent: string) =>
   (await hui.api<{ groups: { sessions: { id: string; parentId?: string }[] }[] }>("GET", "/__hui/sessions"))
     .groups.flatMap(({ sessions }) => sessions).filter(({ parentId }) => parentId === parent).map(({ id }) => id);
 
-test("helpers wait in one Helpers section that counts them and lists them, without a sidebar row or a completion card", { tags: ["AGENT-031"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("helpers wait as Agent Monitor cards with their current step, clock, steps and opened details, without a sidebar row or a completion card", { tags: ["AGENT-031"], platforms: ["web"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
   const session = await hui.createSession({ title: "Parallel card" });
   await hui.open(`/sessions/${session.id}`);
 
-  // Two collected helpers that stay running.
+  // Two collected helpers: one reads a file through the held fixture tool, the other runs an unphrased extension tool.
   await hui.prompt(session, calls(
-    call("sessions_spawn", { task: HELD_TASK, label: "First helper", collect: true }),
-    call("sessions_spawn", { task: HELD_TASK, label: "Second helper", collect: true }),
+    call("sessions_spawn", { task: heldRead("docs/notes.md"), label: "First helper", collect: true }),
+    call("sessions_spawn", { task: heldEcho("waiting"), label: "Second helper", collect: true }),
   ));
   await expect.poll(async () => (await children(hui, session.id)).length).toBe(2);
 
@@ -33,10 +39,31 @@ test("helpers wait in one Helpers section that counts them and lists them, witho
   await expect(helpers.getByText("Helpers", { exact: true })).toBeVisible();
   await expect(helpers.getByText("0 of 2")).toBeVisible();
   await expect(helpers.getByText("2 running · 0 queued · 0 failed or stopped")).toBeVisible();
-  const first = helpers.getByRole("button", { name: /^Open subagent First helper, .+$/u });
-  const second = helpers.getByRole("button", { name: /^Open subagent Second helper, .+$/u });
-  await expect(first).toContainText("Running…");
-  await expect(second).toContainText("Running…");
+
+  // Each helper is an Agent Monitor card. Wait for the first helper's read_file call to be in flight: its lane names
+  // the step, the strip and count carry it, and its state pill reads Running beside the model and the bill so far.
+  await expect.poll(async () => hui.textOf(helpers), { timeout: 60_000 }).toContain("Reading notes.md");
+  const first = helpers.getByRole("region", { name: /^First helper: Running/u });
+  await expect(first).toBeVisible();
+  await expect(first.getByText("Reading notes.md", { exact: true })).toBeVisible();
+  await expect(first.getByText(/^\d+:\d{2}$/u)).toBeVisible();
+  await expect(first.getByText("Subagent · HUI SDK Fixture", { exact: true })).toBeVisible();
+  await expect(first.getByText("$0.00", { exact: true })).toBeVisible();
+  await expect(first.getByText("0/1", { exact: true })).toBeVisible();
+  await expect(first.getByRole("img", { name: /^Steps: Reading notes\.md /u })).toBeVisible();
+  await expect(first.getByRole("button", { name: /^Open subagent First helper, /u })).toBeVisible();
+  const second = helpers.getByRole("region", { name: /^Second helper: Running/u });
+  await expect(second).toBeVisible();
+  await expect.poll(async () => hui.textOf(second), { timeout: 60_000 }).toContain("Using fixture echo");
+
+  // Folding leaves the compact bar with the name, marks, clock and state; expanding gives the focus back to its fold.
+  await first.getByRole("button", { name: "Fold helper First helper" }).tap();
+  const bar = helpers.getByRole("button", { name: /^First helper: Running – Reading notes\.md – expand$/u });
+  await expect(bar).toBeVisible();
+  await expect(first).toBeHidden();
+  await bar.tap();
+  await expect(first).toBeVisible();
+  await expect(first.getByRole("button", { name: "Fold helper First helper" })).toBeFocused();
 
   // A helper gets no sidebar row of its own.
   await hui.sessionList();
@@ -54,21 +81,45 @@ test("helpers wait in one Helpers section that counts them and lists them, witho
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   const openedHelpers = await openHelpers(screen);
   await expect(openedHelpers.getByText("2 completed")).toBeVisible({ timeout: 90_000 });
-  // Success folds the batch into its summary; reopen it before reading the rows kept under that disclosure.
-  const completedFirst = openedHelpers.getByRole("button", { name: /^Open subagent First helper(?:, .+)?$/u });
+  // Success folds the batch into its summary; reopen it before reading the cards kept under that disclosure.
+  const completedFirst = openedHelpers.getByRole("region", { name: /^First helper: Finished$/u });
   if (!(await completedFirst.isVisible())) await openedHelpers.getByText("2 completed").tap();
   await expect(completedFirst).toBeVisible();
   await expect(openedHelpers.getByText("Child runs finished. Check the conversation for the final response.")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   await expect(transcript.getByLabel(/subagents? finished/iu)).toHaveCount(0);
 
-  // A helper the parent's own limit times out says so in its row.
+  // The finished card names its outcome and its finished step, newest first, with the step's own duration.
+  await expect(completedFirst.getByText(/^Finished in /u)).toBeVisible();
+  await expect(completedFirst.getByText("tool answered: Fixture read finished for docs/notes.md", { exact: true })).toBeVisible();
+  const step = completedFirst.getByRole("button", { name: "Read notes.md – details" });
+  await expect(step).toBeVisible();
+  await expect(step).toContainText(/ \d+(?:ms|\.\d+s|s)$/u);
+
+  // Opening the step shows its facts, the path it touched and what came back; Escape closes it and returns the focus.
+  await step.tap();
+  const details = completedFirst.getByRole("dialog", { name: "Read notes.md" });
+  await expect(details).toBeVisible();
+  for (const fact of ["Started", "Took", "Share", "State", "Done"]) await expect(details.getByText(fact, { exact: true })).toBeVisible();
+  await expect(details.getByText("docs/notes.md", { exact: true })).toBeVisible();
+  await expect(details.getByText("Fixture read finished for docs/notes.md", { exact: true })).toBeVisible();
+  await details.press("Escape");
+  await expect(details).toBeHidden();
+  await expect(step).toBeFocused();
+
+  // The unphrased extension tool falls back to its own readable name in its finished row.
+  const completedSecond = openedHelpers.getByRole("region", { name: /^Second helper: Finished$/u });
+  await expect(completedSecond.getByRole("button", { name: "Used fixture echo – details" })).toBeVisible();
+
+  // A helper the parent's own limit times out says so in its failed card.
   await hui.prompt(session, calls(call("sessions_spawn", { task: "E2E_SUBAGENT_CHILD_SLOW", label: "Timed out helper", collect: true, runTimeoutSeconds: 1 })));
   // The timed-out child's completion starts the parent's own turn after the spawn's run ends. Wait for that turn's own
   // reply — the only proof it has happened and settled — so the read below is made on a settled batch.
   await expect(transcript.getByText("Parent reviewed 1 subagent result(s) against the task and continued on its own.")).toBeVisible();
   const timedOutHelpers = await openSettledHelpers(hui, screen, "Timed out helper");
   await expect(timedOutHelpers.getByText("0 completed · 1 failed or stopped")).toBeVisible({ timeout: 90_000 });
-  const timedOut = timedOutHelpers.getByRole("button", { name: /^Open subagent Timed out helper(, .+)?$/u });
-  await expect(timedOut).toContainText("The subagent exceeded 1 seconds.");
+  const timedOut = timedOutHelpers.getByRole("region", { name: /^Timed out helper: Failed$/u });
+  await expect(timedOut).toBeVisible();
+  await expect(timedOut.getByText("The subagent exceeded 1 seconds.", { exact: true })).toBeVisible();
+  await expect(timedOut.getByRole("button", { name: /^Open subagent Timed out helper, /u })).toBeVisible();
 });

@@ -59,7 +59,9 @@ export type SessionThinkingResponse = { "level": (string) | (null); };
 
 export type SideQuestionResult = { "question": string; "answer": string; "model": string; };
 
-export type SubagentTaskView = { "taskId": string; "sessionId": string; "parentSessionId": string; "title": string; "status": (SubagentStatus) | ("queued"); "startedAt": string; "updatedAt": string; "endedAt"?: string; "summary"?: string; "error"?: string; };
+export type SubagentStep = { "id": string; "tool": string; "kind": ("read") | ("search") | ("edit") | ("run") | ("think") | ("web") | ("other"); "mark"?: string; "label": string; "detail"?: string; "output"?: string; "state": ("running") | ("done") | ("failed"); "startedAt"?: number; "tookMs"?: number; };
+
+export type SubagentTaskView = { "taskId": string; "sessionId": string; "parentSessionId": string; "title": string; "status": (SubagentStatus) | ("queued"); "startedAt": string; "updatedAt": string; "endedAt"?: string; "summary"?: string; "error"?: string; "model"?: string; "costUsd"?: number; "waiting"?: string; "steps"?: Array<SubagentStep>; };
 
 export type TranscriptAttachment = { "name": string; "kind": ("image") | ("file"); "mimeType"?: string; "url"?: string; };
 

@@ -54,7 +54,7 @@ test("side work pings once per active set, not per streamed frame, and respects 
   await expect.poll(() => hui.contentOf(HEAD_BADGE)).toBe("");
   await expect.poll(() => hui.contentOf(".chat-run-status__head .chat-run-status__count")).toBe("· 1 helper");
   await expect(panel.getByTestId("task-progress")).toHaveCount(0);
-  const helperTime = "[data-testid='run-status'] .chat-run-status__helper-time";
+  const helperTime = "[data-testid='run-status'] .hui-subagent-monitor__clock";
   const firstTime = await hui.contentOf(helperTime);
   // The header's ring mounts with the panel: its start time is null until the animation is ready, so wait for it as
   // the trigger's own read already does before holding this start time against a later render.

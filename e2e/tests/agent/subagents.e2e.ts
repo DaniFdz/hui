@@ -39,9 +39,10 @@ test("a spawned child nests under its parent in the sidebar and runs on while th
   const completedHelpers = await openHelpers(screen);
   await expect(completedHelpers.getByText("1 completed")).toBeVisible();
   await completedHelpers.getByText("1 completed").tap();
-  const row = completedHelpers.getByRole("button", { name: /^Open subagent Slow verifier, .+$/u });
-  await expect(row).toBeVisible();
-  await expect(row).toContainText("Slow verifier result: all checks passed.");
+  const card = completedHelpers.getByRole("region", { name: /^Slow verifier: Finished$/u });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("Slow verifier result: all checks passed.");
+  await expect(completedHelpers.getByRole("button", { name: /^Open subagent Slow verifier, .+$/u })).toBeVisible();
 });
 
 test("a child's card opens its own transcript, which names the parent session, and Open parent goes back", { tags: ["AGENT-023"] }, async ({ screen, hui }) => {

@@ -1,0 +1,700 @@
+/**
+ * The Agent Monitor's helper cards inside the Run status popover: one card per helper in the Helpers section — face
+ * tile, name, role, cost and state pill over a lane, a proportional strip of its calls, its finished steps newest first,
+ * the opened step's details and an Open control. Follows the shell's tokens, fits the popover's 294px phone content box
+ * with no sideways scroll, and blurs nothing behind the card (`backdrop-filter` is never used: it composites layers).
+ */
+
+.chat-run-status__monitors {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 7px;
+}
+
+/* The host itself is the grid item: it must take the column's width rather than its content's min-content width,
+   or a long nowrap label widens the grid past the popover and gives the phone a sideways scrollbar. */
+hui-subagent-monitor {
+  display: block;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.hui-subagent-monitor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
+/* ── Header ───────────────────────────────────────────────────────────────── */
+
+.hui-subagent-monitor__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.hui-subagent-monitor__face {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+  color: color-mix(in srgb, var(--accent) 72%, var(--text-strong));
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.hui-subagent-monitor__ident {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.hui-subagent-monitor__name {
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__role {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__cost {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__pill-dot {
+  display: inline-block;
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.hui-subagent-monitor__pill[data-status="queued"] {
+  color: var(--muted);
+}
+
+.hui-subagent-monitor__pill[data-status="running"] {
+  color: var(--accent);
+}
+
+.hui-subagent-monitor__pill[data-status="waiting"] {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: var(--warn-subtle);
+  color: color-mix(in srgb, var(--warn) 88%, var(--text));
+}
+
+.hui-subagent-monitor__pill[data-status="finished"] {
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  background: var(--ok-subtle);
+  color: color-mix(in srgb, var(--ok) 88%, var(--text));
+}
+
+.hui-subagent-monitor__pill[data-status="failed"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: var(--danger-subtle);
+  color: color-mix(in srgb, var(--danger) 88%, var(--text));
+}
+
+.hui-subagent-monitor__pill[data-status="cancelled"] {
+  color: var(--muted);
+}
+
+.hui-subagent-monitor__fold,
+.hui-subagent-monitor__details-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.hui-subagent-monitor__fold:hover,
+.hui-subagent-monitor__details-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.hui-subagent-monitor__fold:focus-visible,
+.hui-subagent-monitor__details-close:focus-visible,
+.hui-subagent-monitor__open:focus-visible,
+.hui-subagent-monitor__step-btn:focus-visible,
+.hui-subagent-monitor__bar:focus-visible,
+.hui-subagent-monitor__steps:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.hui-subagent-monitor__fold svg,
+.hui-subagent-monitor__details-close svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ── Lane ─────────────────────────────────────────────────────────────────── */
+
+.hui-subagent-monitor__well {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg) 55%, var(--card));
+}
+
+.hui-subagent-monitor__well[data-status="waiting"] {
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+  background: var(--warn-subtle);
+}
+
+.hui-subagent-monitor__well[data-status="failed"] {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+}
+
+.hui-subagent-monitor__tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--tool-mark, var(--muted));
+}
+
+.hui-subagent-monitor__tile svg {
+  width: 12px;
+  height: 12px;
+}
+
+.hui-subagent-monitor__well[data-tile="waiting"] .hui-subagent-monitor__tile {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+
+.hui-subagent-monitor__well[data-tile="finished"] .hui-subagent-monitor__tile {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  color: var(--ok);
+}
+
+.hui-subagent-monitor__well[data-tile="failed"] .hui-subagent-monitor__tile,
+.hui-subagent-monitor__well[data-tile="cancelled"] .hui-subagent-monitor__tile {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+
+.hui-subagent-monitor__well-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.hui-subagent-monitor__well-label {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__well-note {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__clock {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── Time strip ───────────────────────────────────────────────────────────── */
+
+.hui-subagent-monitor__strip {
+  display: flex;
+  gap: 1px;
+  height: 8px;
+  min-width: 0;
+}
+
+.hui-subagent-monitor__seg {
+  flex: 1 1 0;
+  min-inline-size: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+
+.hui-subagent-monitor__seg[data-state="running"] {
+  background: linear-gradient(90deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 45%, transparent) 50%, var(--accent) 100%);
+  background-size: 220% 100%;
+  animation: hui-subagent-monitor-sheen 1.4s linear infinite;
+}
+
+.hui-subagent-monitor__seg[data-state="failed"] {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--danger) 72%, transparent) 0 3px,
+    color-mix(in srgb, var(--danger) 26%, transparent) 3px 6px
+  );
+}
+
+.hui-subagent-monitor__strip[data-child="finished"] .hui-subagent-monitor__seg:not([data-state="failed"]) {
+  background: color-mix(in srgb, var(--ok) 58%, transparent);
+  animation: none;
+}
+
+.hui-subagent-monitor__seg[data-hot="true"] {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+@keyframes hui-subagent-monitor-sheen {
+  from { background-position: 0 0; }
+  to { background-position: -220% 0; }
+}
+
+/* ── Finished steps ───────────────────────────────────────────────────────── */
+
+.hui-subagent-monitor__steps {
+  display: grid;
+  gap: 0;
+  /* Three rows of 30px: a long trail scrolls inside the card rather than growing the popover. */
+  max-height: 90px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  list-style: none;
+}
+
+.hui-subagent-monitor__steps--scroll {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 6px, #000 calc(100% - 6px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 6px, #000 calc(100% - 6px), transparent 100%);
+}
+
+.hui-subagent-monitor__step {
+  min-width: 0;
+}
+
+.hui-subagent-monitor__step-btn {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.hui-subagent-monitor__step-btn[data-hot="true"],
+.hui-subagent-monitor__step-btn:hover,
+.hui-subagent-monitor__step-btn[data-open="true"] {
+  background: var(--bg-hover);
+}
+
+.hui-subagent-monitor__step-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__step-time {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__step-time[data-state="failed"] {
+  color: color-mix(in srgb, var(--danger) 80%, var(--text));
+}
+
+/* ── Step details ─────────────────────────────────────────────────────────── */
+
+.hui-subagent-monitor__details {
+  display: grid;
+  gap: 7px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg) 45%, var(--card));
+}
+
+.hui-subagent-monitor__details-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.hui-subagent-monitor__details-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__details-tool {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__details-head .hui-subagent-monitor__details-close {
+  margin-inline-start: auto;
+}
+
+.hui-subagent-monitor__facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+
+.hui-subagent-monitor__fact {
+  min-width: 0;
+}
+
+.hui-subagent-monitor__fact dt {
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hui-subagent-monitor__fact dd {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__detail,
+.hui-subagent-monitor__output {
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__output {
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+/* ── Footer ───────────────────────────────────────────────────────────────── */
+
+.hui-subagent-monitor__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hui-subagent-monitor__count {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hui-subagent-monitor__open {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: auto;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hui-subagent-monitor__open:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.hui-subagent-monitor__open-arrow {
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.hui-subagent-monitor__open-arrow svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ── Folded bar ───────────────────────────────────────────────────────────── */
+
+.hui-subagent-monitor__bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.hui-subagent-monitor__bar:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.hui-subagent-monitor__bar .hui-subagent-monitor__face {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+.hui-subagent-monitor__bar .hui-subagent-monitor__name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.hui-subagent-monitor__marks {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+
+.hui-subagent-monitor__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--tool-mark, var(--muted));
+}
+
+.hui-subagent-monitor__mark svg {
+  width: 10px;
+  height: 10px;
+}
+
+.hui-subagent-monitor__mark--more {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.hui-subagent-monitor__bar-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ── Live ink ─────────────────────────────────────────────────────────────── */
+
+/* A live line shimmers in place: the card is doing this right now, and the lane is where the eye is. */
+.hui-subagent-monitor__well-label[data-live="true"] {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--text) 70%, transparent) 0%,
+    var(--text-strong) 45%,
+    color-mix(in srgb, var(--text) 70%, transparent) 90%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: hui-subagent-monitor-shimmer 2.2s linear infinite;
+}
+
+.hui-subagent-monitor__cost[data-live="true"] {
+  animation: hui-subagent-monitor-fade 1.8s var(--ease-in-out) infinite;
+}
+
+@keyframes hui-subagent-monitor-shimmer {
+  from { background-position: 220% 0; }
+  to { background-position: -220% 0; }
+}
+
+@keyframes hui-subagent-monitor-fade {
+  0%, 100% { opacity: 0.66; }
+  50% { opacity: 1; }
+}
+
+/* ── Coarse pointers and narrow content ───────────────────────────────────── */
+
+@media (pointer: coarse) {
+  .hui-subagent-monitor__fold,
+  .hui-subagent-monitor__details-close {
+    width: 36px;
+    height: 36px;
+  }
+
+  .hui-subagent-monitor__open {
+    min-height: 36px;
+    padding: 4px 12px;
+  }
+
+  .hui-subagent-monitor__bar {
+    min-height: 40px;
+  }
+}
+
+/* A 294px phone content box: the header's fixed parts keep their room and the name truncates first. */
+@media (max-width: 480px) {
+  .hui-subagent-monitor {
+    padding: 9px 8px;
+  }
+
+  .hui-subagent-monitor__face {
+    width: 28px;
+    height: 28px;
+  }
+
+  .hui-subagent-monitor__cost {
+    font-size: 10px;
+  }
+
+  /* A folded bar keeps its name readable: the marks tighten before the name is squeezed away. */
+  .hui-subagent-monitor__marks {
+    gap: 2px;
+  }
+
+  .hui-subagent-monitor__mark {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hui-subagent-monitor__seg,
+  .hui-subagent-monitor__well-label[data-live="true"],
+  .hui-subagent-monitor__cost[data-live="true"] {
+    animation: none;
+    transition: none;
+    background-position: 0 0;
+  }
+
+  .hui-subagent-monitor__well-label[data-live="true"] {
+    background: none;
+    color: var(--text);
+  }
+}

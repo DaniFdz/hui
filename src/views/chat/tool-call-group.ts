@@ -9,7 +9,8 @@
  * its name.
  */
 import { html, nothing, type TemplateResult } from "lit";
-import { brandMarks, icons } from "../../lib/icons.ts";
+import { icons } from "../../lib/icons.ts";
+import { CLI_MARKS, KIND_GLYPHS } from "../../lib/tool-marks.ts";
 import { activityDuration, toolReferenceLabel, toolReferences, type ToolReference } from "../../lib/activity-trail.ts";
 import { foldClosed } from "../../lib/fold-motion.ts";
 import {
@@ -146,37 +147,13 @@ function toolKind(item: ToolItem): ToolKind {
 }
 
 const KIND_ICON: Record<ToolKind, TemplateResult> = {
-  read: icons.fileText,
-  command: icons.squareTerminal,
+  read: KIND_GLYPHS.read,
+  command: KIND_GLYPHS.run,
   codemode: icons.zap,
-  edit: icons.edit,
-  search: icons.search,
-  web: icons.globe,
-  other: icons.wrench,
-};
-
-/** A command's own mark, by the CLI it runs: the binary's name is the only signal the transcript carries. `color` is
- * the tool's own brand tint; a CLI without one keeps the row's muted ink. */
-type ToolMark = { glyph: TemplateResult; color?: string };
-const CLI_ICONS: Record<string, ToolMark> = {
-  git: { glyph: brandMarks.github, color: "#e6edf3" }, gh: { glyph: brandMarks.github, color: "#e6edf3" },
-  npm: { glyph: icons.box, color: "#cb3837" }, pnpm: { glyph: icons.box, color: "#f9ad00" },
-  yarn: { glyph: icons.box, color: "#2c8ebb" }, bun: { glyph: icons.box, color: "#fbf0df" },
-  node: { glyph: icons.box, color: "#5fa04e" }, deno: { glyph: icons.box, color: "#a3e635" },
-  docker: { glyph: icons.box, color: "#2496ed" }, podman: { glyph: icons.box, color: "#c084fc" },
-  curl: { glyph: icons.globe, color: "#4aa8ff" }, wget: { glyph: icons.globe, color: "#4aa8ff" }, http: { glyph: icons.globe, color: "#4aa8ff" },
-  grep: { glyph: icons.search }, rg: { glyph: icons.search }, ag: { glyph: icons.search },
-  cat: { glyph: icons.fileText }, head: { glyph: icons.fileText }, tail: { glyph: icons.fileText }, less: { glyph: icons.fileText }, bat: { glyph: icons.fileText },
-  ls: { glyph: icons.folder }, find: { glyph: icons.folder }, tree: { glyph: icons.folder },
-  make: { glyph: icons.wrench }, cmake: { glyph: icons.wrench }, cargo: { glyph: icons.wrench, color: "#dea584" },
-  go: { glyph: icons.wrench, color: "#00add8" }, tsc: { glyph: icons.wrench },
-  vitest: { glyph: icons.wrench, color: "#8fbf3f" }, jest: { glyph: icons.wrench, color: "#c21325" }, pytest: { glyph: icons.wrench, color: "#0a9edc" },
-  kubectl: { glyph: brandMarks.kubernetes, color: "#326ce5" }, k9s: { glyph: brandMarks.kubernetes, color: "#326ce5" },
-  minikube: { glyph: brandMarks.kubernetes, color: "#326ce5" }, kind: { glyph: brandMarks.kubernetes, color: "#326ce5" },
-  kustomize: { glyph: brandMarks.kubernetes, color: "#326ce5" },
-  helm: { glyph: icons.plug, color: "#277a9f" },
-  terraform: { glyph: icons.plug, color: "#a78bfa" }, aws: { glyph: icons.plug, color: "#ff9900" },
-  gcloud: { glyph: icons.plug, color: "#4285f4" }, ssh: { glyph: icons.plug }, rsync: { glyph: icons.plug },
+  edit: KIND_GLYPHS.edit,
+  search: KIND_GLYPHS.search,
+  web: KIND_GLYPHS.web,
+  other: KIND_GLYPHS.other,
 };
 
 const COMMAND_WRAPPERS = new Set(["sudo", "time", "env", "command", "nohup", "nice", "stdbuf"]);
@@ -246,7 +223,7 @@ export function toolIconName(item: ToolItem, icons: Readonly<Record<string, stri
 function toolIcon(item: ToolItem): { key: string; glyph: TemplateResult; color?: string } {
   if (toolKind(item) === "command") {
     const binary = commandBinary(item);
-    const mark = CLI_ICONS[binary];
+    const mark = CLI_MARKS[binary];
     if (mark) return { key: `cli:${binary === "gh" ? "git" : binary}`, ...mark };
     return { key: "cli", glyph: icons.squareTerminal };
   }

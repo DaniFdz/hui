@@ -1,7 +1,10 @@
 import { expectTypeOf, test } from "vitest";
 import type * as Api from "../api/sessions.ts";
+import type * as SessionEvents from "../api/session-events.ts";
 import type { SessionPullRequest } from "../api/github.ts";
 import type { SubagentRecord } from "./sessions.ts";
+import type { SubagentTaskView } from "./live-sessions.ts";
+import type { SubagentStep } from "./subagent-steps.ts";
 
 type LegacySessionStatus = "idle" | "running" | "waiting" | "starting" | "error" | "reconnecting" | "disconnected";
 type LegacyWorktreeProgress = {
@@ -90,4 +93,11 @@ test("the session schemas preserve their existing server types", () => {
   expectTypeOf<Api.QuestionnaireResult>().toMatchTypeOf<LegacyQuestionnaireResult>();
   expectTypeOf<LegacyTranscriptMetrics>().toMatchTypeOf<Api.TranscriptMetrics>();
   expectTypeOf<Api.TranscriptMetrics>().toMatchTypeOf<LegacyTranscriptMetrics>();
+});
+
+test("the session event schemas match the server's own snapshot, monitor and step types", () => {
+  expectTypeOf<SubagentStep>().toMatchTypeOf<SessionEvents.SubagentStep>();
+  expectTypeOf<SessionEvents.SubagentStep>().toMatchTypeOf<SubagentStep>();
+  expectTypeOf<SubagentTaskView>().toMatchTypeOf<SessionEvents.SubagentTaskView>();
+  expectTypeOf<SessionEvents.SubagentTaskView>().toMatchTypeOf<SubagentTaskView>();
 });

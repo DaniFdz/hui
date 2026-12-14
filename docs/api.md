@@ -1498,6 +1498,33 @@ type SubagentTaskView = Omit<SubagentRecord, "status" | "task"> & {
   sessionId: string;
   parentSessionId: string;
   title: string;
+  // The facts a child's Agent Monitor card draws live. They come from the
+  // child's own session stream and live in gateway memory only: never saved to
+  // the registry, and absent when unknown (a cost of 0 is a fact, not an
+  // absence). After a gateway restart a finished child keeps only its registry
+  // card above. No task or report text is ever added here.
+  model?: string;      // the runtime's model name, else its provider/id
+  costUsd?: number;    // what the child spent so far in USD
+  waiting?: string;    // the question a waiting child holds, at most 120 characters, while it waits
+  steps?: readonly SubagentStep[]; // its newest tool calls, oldest first, at most 8
+};
+// One tool call of a helper as its card draws it. Every word is bounded: the tool name
+// 48 characters, its mark 32, the label about 80, the detail 160 and the one-line
+// output preview 200; a waiting child's question title is at most 120.
+// `label` is in the tense `state` calls for ("Reading foo.ts" while running,
+// "Read foo.ts" once it settled). `mark` is the CLI binary a command runs ("gh",
+// "npm") or the lowercased tool name; `kind` groups the row for its icon.
+type SubagentStep = {
+  id: string;
+  tool: string;        // the raw tool name ("bash", "read_file", "fixture_echo")
+  kind: "read" | "search" | "edit" | "run" | "think" | "web" | "other";
+  mark?: string;
+  label: string;
+  detail?: string;     // what it touched: a path, the whole command, a pattern, a url or a browser action
+  output?: string;     // a one-line preview of what came back
+  state: "running" | "done" | "failed";
+  startedAt?: number;  // epoch milliseconds, when known
+  tookMs?: number;     // milliseconds, when finished and known
 };
 
 // `url` is present for images whose bytes the gateway can serve:
@@ -4748,6 +4775,15 @@ request.
 the adapter emits `settled` with `historyRefreshed: false`; HUI still returns to
 the runtime's reported status but retains and snapshots the live projection so
 the just-completed turn does not disappear.
+
+A snapshot's `subagents` carry each child's card (`SubagentTaskView`): the registry's own
+facts plus the live `model`, `costUsd`, `waiting` and `steps` of a child the gateway is
+following, read from the child's own session stream and kept in gateway memory only. A
+child's tool call or question sends its parent a state snapshot without a transcript
+change (`transcriptUnchanged`, so a `slim=1` stream leaves the transcript out), coalesced
+per turn of the event loop and never sent for an output delta; the monitor's own facts
+are bounded (at most eight steps). No task or report text is added, and a gateway restart
+leaves a finished child with only its registry card.
 
 The stream stays open across turns, sends a comment heartbeat so proxies do not
 close it, and ends with `event: closed` when the runtime exits.

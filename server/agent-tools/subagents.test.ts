@@ -16,9 +16,12 @@ import type {
   RuntimeEvent,
   RuntimeModel,
   RuntimeSession,
+  RuntimeUsage,
   StartOptions,
   TranscriptEntry,
 } from "../runtimes/types.ts";
+import { MAX_SUBAGENT_STEPS } from "../sessions/subagent-steps.ts";
+import { waitFor } from "../test-support/wait-for.ts";
 
 const timestamp = "2026-09-24T10:00:00.000Z";
 
@@ -46,6 +49,9 @@ class CoordinatedSession implements RuntimeSession {
   aborts = 0;
   disposed = false;
   models: RuntimeModel[] = [];
+  /** What the runtime reports as its model and usage, when a test sets them. */
+  current: RuntimeModel | undefined;
+  usage: RuntimeUsage | undefined;
   readonly disposedPromise: Promise<void>;
   #resolveDisposed!: () => void;
   #streaming = false;
@@ -103,6 +109,14 @@ class CoordinatedSession implements RuntimeSession {
 
   async listModels(): Promise<readonly RuntimeModel[]> {
     return this.models;
+  }
+
+  currentModel(): RuntimeModel | undefined {
+    return this.current;
+  }
+
+  currentUsage(): RuntimeUsage | undefined {
+    return this.usage;
   }
 
   onExit(listener: () => void): () => void {
@@ -834,6 +848,144 @@ test("a parent's snapshot shows each child's card, not its whole task and report
   assert.equal(card && "task" in card, false);
   assert.ok(card?.summary?.startsWith("Verified result.") && card.summary.length <= 280);
   assert.equal(state.records()[1]?.subagent?.summary, report, "the record keeps the whole report");
+});
+
+test("a parent's snapshot carries its child's live steps, model, cost and waiting", async (t) => {
+  const parent = record("parent", { title: "Parent", model: "gateway/child-model" });
+  const state = harness([parent], { manual: (id) => id === "child-1", ids: ["task-1", "child-1"] });
+  t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
+  state.manager.ensure(parent);
+  await waitForStatus(state.manager, parent.id, "idle");
+  await state.service.initialize();
+  const frames: SessionStreamMessage[] = [];
+  const watched = state.manager.watch(parent.id, (message) => frames.push(message));
+  t.onTestFinished(() => watched.unsubscribe());
+
+  await state.service.handle(parent.id, "sessions_spawn", { task: "Inspect the implementation", label: "Inspector" });
+  const child = await waitFor("the child's runtime", () => state.sessions.get("child-1"));
+  await child.waitForPrompt(() => true);
+  const cardOf = (parentId: string) => state.manager.snapshot(parentId).subagents[0]!;
+  await waitFor("the child's card", () => cardOf(parent.id));
+  // Before the child does anything, only the model its record names is known: no steps, cost or wait.
+  assert.deepEqual(
+    Object.keys(cardOf(parent.id)).filter((key) => ["model", "costUsd", "waiting", "steps"].includes(key)),
+    ["model"],
+  );
+  assert.equal(cardOf(parent.id).model, "gateway/child-model");
+
+  // A child's tool call reaches the parent as a state snapshot that carries no transcript.
+  const beforeTool = frames.length;
+  child.emit({ type: "tool_start", id: "tool-1", name: "bash", args: { command: "npm test" } });
+  const stepFrame = await waitFor("the parent's snapshot with the child's step", () =>
+    frames.find((message): message is Extract<SessionStreamMessage, { kind: "snapshot" }> =>
+      message.kind === "snapshot" && (message.snapshot.subagents[0]?.steps?.length ?? 0) > 0));
+  assert.equal(stepFrame.transcriptUnchanged, true, "the page keeps the transcript it already holds");
+  const raised = frames.slice(beforeTool);
+  assert.equal(raised.some((message) => message.kind === "transcript"), false, "a child's tool call sends no transcript");
+  assert.equal(raised.some((message) => message.kind === "snapshot" && message.transcriptUnchanged !== true), false);
+  assert.deepEqual(cardOf(parent.id).steps?.map((step) => [step.id, step.label, step.state]), [
+    ["tool-1", "Running npm test", "running"],
+  ]);
+
+  // Three tool calls in one turn of the event loop make one parent snapshot, not three.
+  const beforeBurst = frames.length;
+  for (const id of ["tool-2", "tool-3", "tool-4"]) {
+    child.emit({ type: "tool_start", id, name: "read", args: { path: `/repo/${id}.ts` } });
+  }
+  await waitFor("the parent's snapshot with all three steps", () =>
+    (frames.at(-1)?.kind === "snapshot" ? frames.at(-1) as Extract<SessionStreamMessage, { kind: "snapshot" }> : undefined)
+      ?.snapshot.subagents[0]?.steps?.length === 4);
+  const burst = frames.slice(beforeBurst);
+  assert.equal(burst.filter((message) => message.kind === "snapshot").length, 1, "one snapshot per turn of the event loop");
+  assert.equal(burst.filter((message) => message.kind !== "snapshot").length, 0);
+
+  // What the runtime reports it spent is the card's cost, live.
+  child.usage = { contextTokens: null, contextWindow: 0, percent: null, inputTokens: 0, outputTokens: 0, costUsd: 0.25 };
+  child.emit({ type: "tool_start", id: "tool-5", name: "bash", args: { command: "npm run build" } });
+  await waitFor("the parent's snapshot with the child's cost", () => cardOf(parent.id).costUsd === 0.25);
+
+  // A pending question holds the card in waiting until the child answers it.
+  child.emit({ type: "question", question: { id: "q-1", method: "input", title: "Which branch?" } });
+  await waitFor("the parent's snapshot with the child's question", () => cardOf(parent.id).waiting === "Which branch?");
+  child.emit({ type: "tool_end", id: "tool-5", name: "bash", output: "built" });
+  child.finish("Reply from child-1");
+  await waitForTask(state.manager, parent.id, "completed");
+
+  // The finished card keeps what was captured while the child ran, closed one way or the other, and no wait.
+  const finished = cardOf(parent.id);
+  assert.equal(finished.status, "completed");
+  assert.equal(finished.model, "gateway/child-model");
+  assert.equal(finished.costUsd, 0.25, "the cost was read before the runtime was released");
+  assert.equal("waiting" in finished, false);
+  assert.deepEqual(finished.steps?.map((step) => [step.id, step.state]), [
+    ["tool-1", "done"], ["tool-2", "done"], ["tool-3", "done"], ["tool-4", "done"], ["tool-5", "done"],
+  ], "a completed child closes the step it left open as done");
+  assert.equal(finished.steps?.at(-1)?.output, "built");
+  // Its card stays bounded and carries nothing of the task or the child's own history.
+  assert.equal(finished.steps?.length, 5);
+  assert.ok((finished.steps?.length ?? 0) <= MAX_SUBAGENT_STEPS);
+  const card = JSON.stringify(finished);
+  assert.equal(card.includes("Inspect the implementation"), false, "the task text never enters the card");
+  assert.equal("task" in finished, false);
+  assert.equal(state.manager.isLive("child-1"), false, "the child's runtime is released, its card is not");
+});
+
+test("a child stopped mid-step closes its open step as failed in the parent's card", async (t) => {
+  const parent = record("parent", { title: "Parent", model: "gateway/child-model" });
+  const state = harness([parent], { manual: (id) => id === "child-1", ids: ["task-1", "child-1"] });
+  t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
+  state.manager.ensure(parent);
+  await waitForStatus(state.manager, parent.id, "idle");
+  await state.service.initialize();
+  await state.service.handle(parent.id, "sessions_spawn", { task: "Work", label: "Worker" });
+  const child = await waitFor("the child's runtime", () => state.sessions.get("child-1"));
+  await child.waitForPrompt(() => true);
+  const card = () => state.manager.snapshot(parent.id).subagents[0]!;
+  await waitFor("the child's card", () => card());
+  child.emit({ type: "tool_start", id: "tool-1", name: "bash", args: { command: "npm test" } });
+  await waitFor("the child's running step", () => card().steps?.[0]?.state === "running");
+
+  // The parent's operator stops the tree: the child's open step is closed as failed, never left running.
+  await state.service.cancelCollected(parent.id);
+  await state.service.handle(parent.id, "subagents", { action: "kill", target: "child-1" });
+  await waitForTask(state.manager, parent.id, "cancelled");
+  const finished = card();
+  assert.equal(finished.status, "cancelled");
+  assert.deepEqual(finished.steps?.map((step) => [step.id, step.label, step.state]), [
+    ["tool-1", "Ran npm test", "failed"],
+  ]);
+  assert.equal(typeof finished.steps?.[0]?.tookMs, "number", "the open step was measured when it was closed");
+});
+
+test("a child's card keeps at most eight steps, each with bounded words", async (t) => {
+  const parent = record("parent", { title: "Parent", model: "gateway/child-model" });
+  const state = harness([parent], { manual: (id) => id === "child-1", ids: ["task-1", "child-1"] });
+  t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
+  state.manager.ensure(parent);
+  await waitForStatus(state.manager, parent.id, "idle");
+  await state.service.initialize();
+  await state.service.handle(parent.id, "sessions_spawn", { task: "Work", label: "Worker" });
+  const child = await waitFor("the child's runtime", () => state.sessions.get("child-1"));
+  await child.waitForPrompt(() => true);
+  const steps = () => state.service.snapshot(parent.id)[0]?.steps ?? [];
+
+  for (let index = 0; index < 10; index += 1) {
+    child.emit({ type: "tool_start", id: `tool-${index}`, name: "bash", args: { command: `echo ${index}` } });
+    child.emit({ type: "tool_end", id: `tool-${index}`, name: "bash", output: `${index}\n`.repeat(200) });
+  }
+  assert.equal(steps().length, MAX_SUBAGENT_STEPS);
+  assert.deepEqual(steps().map((step) => step.id), ["tool-2", "tool-3", "tool-4", "tool-5", "tool-6", "tool-7", "tool-8", "tool-9"]);
+
+  // A long command and a long output stay within the card's caps.
+  child.emit({ type: "tool_start", id: "tool-big", name: "bash", args: { command: "x".repeat(500) } });
+  child.emit({ type: "tool_end", id: "tool-big", name: "bash", output: "line\n".repeat(400) });
+  const newest = steps().at(-1)!;
+  assert.equal(newest.id, "tool-big");
+  assert.ok(newest.label.length <= 80, `a label is at most 80 characters, not ${newest.label.length}`);
+  assert.ok((newest.detail?.length ?? 0) <= 160);
+  assert.ok((newest.output?.length ?? 0) <= 200);
+  assert.equal(newest.output?.includes("\n"), false);
+  assert.equal(steps().length, MAX_SUBAGENT_STEPS);
 });
 
 test("a refused completion remains durable and retries without changing the child result", async (t) => {
