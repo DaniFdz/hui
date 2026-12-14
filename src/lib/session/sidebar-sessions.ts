@@ -51,9 +51,10 @@ export type SidebarSessionGroup = SessionGroup & {
 
 const CHILD_STATUS_ORDER: Partial<Record<SessionStatus, number>> = { running: 0, waiting: 1, error: 2, idle: 3 };
 
-/** A child or started session's place in Run status's Sessions section: running first, then waiting, error, idle,
+/** A child or started session's place in the parent index and its merge: running first, then waiting, error, idle,
  * everything else last. Shared by `childSessionsByParent`'s sibling sort, `startedSessionsByBot`'s,
- * `mergeChildAndStartedSessions`'s merge sort and the Dashboard row's own helper list, so there is one ranking. */
+ * `mergeChildAndStartedSessions`'s merge sort and the Dashboard row's own helper list, so there is one ranking.
+ * Run status's own Sessions section re-sorts those rows into its lanes (`runStatusSessions`). */
 export function childStatusRank(status: SessionStatus): number {
   return CHILD_STATUS_ORDER[status] ?? 4;
 }

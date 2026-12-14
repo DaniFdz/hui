@@ -2221,16 +2221,22 @@ card is registry state, so it is there immediately after a gateway restart.
 The actions group's leftmost control is **Run status**, present whenever the
 conversation has a goal, a plan, a recent batch of helpers, child sessions or background
 watchers; otherwise it is absent. It reads the most urgent state — Waiting for
-your answer, Goal blocked, Working, Watcher failed, Helper failed, Goal paused,
-Goal achieved, Done or Pursuing goal — followed by muted, unit-bearing live detail:
+your answer, Goal blocked, Working, Session waiting, Watcher failed, Helper failed,
+Session failed, Goal paused, Goal achieved, Done or Pursuing goal — followed by muted,
+unit-bearing live detail:
 **goal** when a goal exists and the label does not already name it, then, after that
 goal noun, **N runs** when the goal has attempts and **best ±X%** once a settled run
 beats the baseline, then running or queued **N helper(s)**, running **N session(s)**,
 then running **N watcher(s)**, joined by ** · **.
 Only ordinary, unarchived child sessions count here: a child has `parentId` set
-and no `subagent` helper metadata. Idle or waiting children add no live count;
+and no `subagent` helper metadata. Idle children add no live count;
 settling, archiving or deleting a running child removes it from that count and
-from the dot's active-set signature without opening the panel.
+from the dot's active-set signature without opening the panel. A child that waits,
+fails or sits on a machine HUI cannot reach never joins that live count, and it still
+reaches the pill: while the parent's turn is working, **N waiting** follows the live
+sessions in the detail; once nothing of the parent's own is live, the child takes the
+pill's word — **Session waiting**, **N sessions waiting**, **Session failed** or
+**N sessions failed** — and marks it for attention.
 For example, **Working · goal · 2 helpers** or **Working · 1 watcher**.
 A plan alone adds no detail; its done/total belongs only in the Plan section.
 The accessible name retains the goal, plan, helper, live-session, watcher, run
@@ -2282,13 +2288,28 @@ The popover holds **Goal** (the objective, its status note, when it was set, its
 automatic turns, and Pause/Resume, Edit and Clear), **Plan** (the Task progress
 steps and summary, always visible, including completed steps; a non-interactive head
 keeps the current step, done of total and Recompute, with no fold or device preference), **Helpers** (the latest batch, its counts, one dot per child
-and each child's row), **Sessions** (ordinary, unarchived children, each with its
-title and live status; pressing a row opens that session) and **Watchers** (each watcher's purpose, latest output,
+and each child's row), **Sessions** (ordinary, unarchived children: each row carries the
+child's title, one state word and, when it has one, the single line that says what it needs or
+how far it got, and pressing the row opens that session) and **Watchers** (each watcher's purpose, latest output,
 state, details, log tail and Stop/Restart/Dismiss; a list longer than four folds
 its rows behind Watcher details while the section header keeps the running
-count). Sessions orders running first, then waiting, error, idle and all other
-statuses, draws at most eight rows and ends with a muted **+N more** when needed.
-Its rows are built only while the popover is open, not for a closed pill; the
+count).
+Sessions puts a child that needs the operator first — a question, then a failure, then a
+machine HUI cannot reach — then the ones working, a running turn before one starting and
+background work last, then the idle children with unread ones before read ones. Its head
+counts what it holds and tints that count for the urgent case: **N needs you** for a
+question, **N of M active** or **N running** while children work, **N unread**, else **N
+sessions**. A row leads with the glyph for its state — a message mark for a question, an alert
+for a failure or an unreachable machine, a spinner for work, an unread dot, a quiet ring at
+rest — and tints a row that holds a question or a failure. Under its title sits its state word — Waiting,
+Error, Failed, Reconnecting, Running, Starting, Background, Unread or Idle — followed by one
+line: the question it holds, why it stopped, the worktree it is preparing, its plan's done of
+total and current step (or **N/N steps** once finished), or the latest pull request it opened.
+With a child waiting on the operator or working, the section draws at most eight rows and
+folds the rest behind **N more active**, and folds every idle child behind **N idle · M
+unread**; a section of idle children alone draws four open rows and folds the rest behind
+**N more idle**. A fold lists at most sixteen rows and ends with a muted **+N more** when it
+holds more. Its rows are built only while the popover is open, not for a closed pill; the
 parent-to-children index is built once per session-list change and shared across
 panes. Empty sections are absent. A state word is written once per box: a
 goal's own word is the head's whenever the head reads it, so the Goal section

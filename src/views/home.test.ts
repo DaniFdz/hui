@@ -814,30 +814,66 @@ test("a phone's chat column keeps space above its header, and no wider layout mo
 test("Run status counts live child sessions while closed and draws capped session rows only while open", async () => {
   const { childSessionsByParent } = await import("../lib/session/sidebar-sessions.ts");
   const childSessions = childSessionsByParent([{ label: "", sessions: Array.from({ length: 10 }, (_, i) => ({
-    id: `child-${i}`, title: `Operator child ${i}`, parentId: "s", status: i === 9 ? "running" : "idle",
+    id: `child-${i}`, title: `Operator child ${i}`, parentId: "s", status: i === 9 ? "running" : i === 8 ? "waiting" : i === 7 ? "error" : "idle",
     tool: "durable", cwd: "/repo", displayCwd: "", group: "", createdAt: "", updatedAt: "",
+    ...(i === 8 ? { question: { id: "q", method: "select", title: "Which branch?" } } : {}),
+    ...(i === 7 ? { failure: "Provider refused" } : {}),
+    ...(i === 6 ? { unread: true } : {}),
   })) }]).get("s")!;
   const subagents = [{ taskId: "a", sessionId: "helper", parentSessionId: "s", title: "Helper title", status: "running", startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
   const watchers = { expanded: new Set(), pending: new Set(), errors: {}, onExpanded: () => {}, onAction: () => {}, watchers: [{ id: "w", purpose: "Watcher purpose", target: "", outcome: "", command: "true", pid: null, logPath: "", state: "running", startedAt: new Date().toISOString(), lastLine: "" }] };
   const closed = await renderWorkerSession("idle", { childSessions, subagents, watchers });
-  assert.match(closed, /class="chat-run-status__count"> · 1 helper · 1 session · 1 watcher</u);
+  assert.match(closed, /class="chat-run-status__count"> · 1 helper · 1 session · 1 waiting · 1 watcher</u);
   assert.match(closed, /1 session running/u);
+  assert.match(closed, /1 session waiting, 1 session failed/u, "a child the operator owes an answer is announced while the pill is closed");
   assert.doesNotMatch(closed, /Operator child|aria-label="Sessions"/u, "closed panels do not construct child rows");
   const open = await renderWorkerSession("idle", { childSessions, subagents, watchers, runStatusPanelOpen: true });
   const helper = open.indexOf('>Helpers<');
   const sessions = open.indexOf('aria-label="Sessions"');
   const watcher = open.indexOf('>Watchers<');
   assert.ok(helper > 0 && sessions > helper && watcher > sessions, "Sessions sits between Helpers and Watchers");
-  assert.equal(open.match(/aria-label=Open session Operator child/gu)?.length, 8);
-  assert.ok(open.indexOf('>Operator child 9<') < open.indexOf('>Operator child 0<'), "running child sorts first");
-  assert.match(open, />Running</u);
-  assert.match(open, />Idle</u);
-  assert.match(open, /class="chat-run-status__note">\+2 more</u);
-  assert.doesNotMatch(open, />Operator child [78]</u);
+
+  // The section's own head says what the children add up to, and its tint says whether that is a question or a failure.
+  assert.match(open, /<span class="chat-run-status__meta" data-status=waiting>2 needs you<\/span>/u);
+
+  // A question, then a failure, then the running child: what the operator owes comes before what is still going.
+  const ask = open.indexOf(">Operator child 8<");
+  const failed = open.indexOf(">Operator child 7<");
+  const running = open.indexOf(">Operator child 9<");
+  assert.ok(ask > 0 && failed > ask && running > failed, `needs-you rows come first: ${ask}, ${failed}, ${running}`);
+  assert.match(open, /data-session-kind=waiting data-lane=needs-you/u);
+  assert.match(open, /<span class="chat-run-status__helper-icon chat-run-status__session-icon" data-kind=waiting>/u, "a question draws the message mark");
+  assert.match(open, /<span class="chat-run-status__session-state" data-tone=warn>Waiting<\/span><span class="chat-run-status__session-detail"> · Which branch\?<\/span>/u);
+  assert.match(open, /<span class="chat-run-status__helper-icon chat-run-status__session-icon" data-kind=failed>/u, "a failure draws the alert mark");
+  assert.match(open, /<span class="chat-run-status__session-state" data-tone=danger>Error<\/span><span class="chat-run-status__session-detail"> · Provider refused<\/span>/u);
+  assert.match(open, /data-session-kind=running data-lane=working/u);
+  assert.match(open, /data-kind=running><span class="session-run-spinner" aria-hidden="true"><\/span><\/span>/u, "a running child draws the spinner");
+  assert.match(open, /<span class="chat-run-status__session-state" data-tone=accent>Running<\/span>/u);
+
+  // Its rows are built only while the popover is open; the idle ones sit behind one quiet fold, unread first.
+  assert.equal(open.match(/aria-label=Open session Operator child/gu)?.length, 10);
+  assert.match(open, /<details class="chat-run-status__children chat-run-status__sessions-fold" data-testid="run-status-sessions-idle-fold">/u);
+  assert.match(open, /<span class="chat-run-status__sessions-fold-dot" aria-hidden="true"><\/span><span class="chat-run-status__sessions-fold-label">7 idle · 1 unread<\/span>/u);
+  assert.match(open, /data-session-kind=unread data-lane=idle/u, "the unread idle child leads its lane");
+  assert.match(open, /<span class="chat-run-status__session-unread-dot" aria-hidden="true"><\/span>/u);
+  assert.match(open, /<span class="chat-run-status__session-state" data-tone=accent>Unread<\/span>/u);
+  assert.ok(open.indexOf(">Operator child 6<") < open.indexOf(">Operator child 0<"), "an unread idle child sorts first in its fold");
+  assert.doesNotMatch(open, /chat-run-status__note">\+/u, "the fold, not the warning note, carries what it hides");
   assert.doesNotMatch(await renderWorkerSession("idle", { runStatusPanelOpen: true, subagents }), /aria-label="Sessions"/u);
 
+  // Past both caps the section says how many rows it folded away, and what it could not list at all.
+  const many = await renderWorkerSession("idle", {
+    childSessions: Array.from({ length: 30 }, (_, i) => ({ id: `busy-${i}`, title: `Busy child ${i}`, parentId: "s", status: "running", tool: "durable", cwd: "/repo", displayCwd: "", group: "", createdAt: "", updatedAt: "" })),
+    runStatusPanelOpen: true,
+  });
+  assert.equal(many.match(/aria-label=Open session Busy child/gu)?.length, 24, "eight open rows and sixteen folded ones");
+  assert.match(many, /data-status=>30 running<\/span>/u);
+  assert.match(many, /data-testid="run-status-sessions-active-fold">/u);
+  assert.match(many, /<span class="chat-run-status__sessions-fold-label">22 more active<\/span>/u);
+  assert.match(many, /<p class="chat-run-status__sessions-more">\+6 more<\/p>/u);
+
   // A bot's own chat lists what it started through create_session too: Run status draws it under the same
-  // Sessions section, merged into the same cap-8 list and counted in the pill, with no idea where the row came from.
+  // Sessions section, at the head of the working lane and counted in the pill, with no idea where the row came from.
   const { mergeChildAndStartedSessions, startedSessionsByBot } = await import("../lib/session/sidebar-sessions.ts");
   const started = startedSessionsByBot([{ label: "", sessions: [{
     id: "bot-started", title: "Bot started session", createdBy: { id: "bot-x", handle: "bot-x", name: "Bot X" },
@@ -845,12 +881,12 @@ test("Run status counts live child sessions while closed and draws capped sessio
   }] }]).get("bot-x") ?? [];
   const merged = mergeChildAndStartedSessions(childSessions, started);
   const openWithStarted = await renderWorkerSession("idle", { childSessions: merged, subagents, watchers, runStatusPanelOpen: true });
-  assert.match(openWithStarted, /class="chat-run-status__count"> · 1 helper · 2 sessions · 1 watcher</u);
+  assert.match(openWithStarted, /class="chat-run-status__count"> · 1 helper · 2 sessions · 1 waiting · 1 watcher</u);
   assert.match(openWithStarted, /2 sessions running/u);
-  assert.match(openWithStarted, /aria-label=Open session Bot started session/u);
+  assert.match(openWithStarted, /aria-label=Open session Bot started session, Running, now/u);
   assert.ok(openWithStarted.indexOf(">Bot started session<") < openWithStarted.indexOf(">Operator child 9<"),
     "the newest running session sorts first, whether it came from a parent's children or a bot's started list");
-  assert.match(openWithStarted, /class="chat-run-status__note">\+3 more</u, "the merged session counts toward the same cap");
+  assert.match(openWithStarted, /<span class="chat-run-status__sessions-fold-label">7 idle · 1 unread<\/span>/u, "the merged session shares the section's own fold");
 });
 
 test("Plan recompute exposes pending, connection and failure without discarding steps", async () => {

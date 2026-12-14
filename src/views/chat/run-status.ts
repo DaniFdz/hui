@@ -22,8 +22,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import { ref } from "lit/directives/ref.js";
 import { keyed } from "lit/directives/keyed.js";
 import type { SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
-import { sessionStatusLabel } from "../../lib/session/labels.ts";
-import { runStatusChildRows } from "../../lib/session/sidebar-sessions.ts";
+import { compactRelativeTime } from "../../lib/bots/roster.ts";
 import { mountEditorAtEnd } from "../../lib/composer/textarea.ts";
 import { formatChangePercent, formatMetricValue, formatSignedValue, goalMeasure } from "../../lib/goal-attempts.ts";
 import {
@@ -35,12 +34,14 @@ import {
   runStatusMorphTiming,
   runStatusPanelChosen,
   runStatusPanelOpen,
+  runStatusSessions,
   runStatusTriggerPainted,
   type RunStatusModel,
   type RunStatusMorphBox,
   type RunStatusMorphPhase,
   type RunStatusMorphRect,
   type RunStatusPanelState,
+  type RunStatusSessionRow,
   type RunStatusTone,
 } from "../../lib/chat/run-status.ts";
 import { renderMarkdown } from "../../lib/markdown/markdown.ts";
@@ -191,22 +192,60 @@ function renderHelpers(props: RunStatusProps, model: RunStatusModel, id: string)
   </section>`;
 }
 
+function renderSessionIcon(item: RunStatusSessionRow) {
+  if (item.kind === "waiting") return icons.messageSquare;
+  if (item.kind === "failed" || item.kind === "away") return icons.alertTriangle;
+  if (item.kind === "running") return html`<span class="session-run-spinner" aria-hidden="true"></span>`;
+  if (item.kind === "unread") return html`<span class="chat-run-status__session-unread-dot" aria-hidden="true"></span>`;
+  return icons.circle;
+}
+
+function sessionRow(props: RunStatusProps, item: RunStatusSessionRow) {
+  const age = compactRelativeTime(Date.parse(item.session.updatedAt));
+  return html`<button
+    type="button" class="chat-run-status__helper chat-run-status__session"
+    data-child-session-id=${item.session.id} data-session-kind=${item.kind} data-lane=${item.lane}
+    aria-label=${`Open session ${item.session.title}, ${item.stateLabel}${age ? `, ${age}` : ""}`}
+    @click=${(event: Event) => {
+      ((event.currentTarget as Element).closest("wa-popover") as RunStatusPopover | null)?.hide();
+      props.onSelectSubagent(item.session.id);
+    }}>
+    <span class="chat-run-status__helper-icon chat-run-status__session-icon" data-kind=${item.kind}>${renderSessionIcon(item)}</span>
+    <span class="chat-run-status__helper-copy">
+      <span class="chat-run-status__helper-title">${item.session.title}</span>
+      <span class="chat-run-status__helper-snippet chat-run-status__session-sub"><span class="chat-run-status__session-state" data-tone=${item.tone}>${item.stateLabel}</span>${item.detail ? html`<span class="chat-run-status__session-detail"> · ${item.detail}</span>` : nothing}</span>
+    </span>
+    ${age ? html`<span class="chat-run-status__helper-time">${age}</span>` : nothing}
+  </button>`;
+}
+
+/**
+ * The Sessions section, built only while the popover is open: a child that needs the operator first, then the ones
+ * working, each with its state and the one line that says what it asks or how far it got. Idle children fold away
+ * behind one quiet disclosure, and a section of nothing but idle children still draws a few before folding the rest.
+ */
 function renderChildSessions(props: RunStatusProps, model: RunStatusModel) {
   if (!props.panelOpen || !model.childSessions.length) return nothing;
-  const { rows, more } = runStatusChildRows(model.childSessions);
+  const sessions = runStatusSessions(model.childSessions);
+  const chevron = html`<span class="chat-run-status__chevron" aria-hidden="true">${icons.chevronDown}</span>`;
+  const unread = sessions.foldedIdleUnread ? ` · ${sessions.foldedIdleUnread} unread` : "";
+  const folded = sessions.foldedIdle.length + sessions.moreIdle;
   return html`<section class="chat-run-status__section" aria-label="Sessions">
-    <div class="chat-run-status__section-head"><span class="chat-run-status__section-title">Sessions</span></div>
-    <div class="chat-run-status__helpers-list">${rows.map((session) => html`<button
-      type="button" class="chat-run-status__helper chat-run-status__session" data-child-session-id=${session.id}
-      aria-label=${`Open session ${session.title}`}
-      @click=${(event: Event) => {
-        ((event.currentTarget as Element).closest("wa-popover") as RunStatusPopover | null)?.hide();
-        props.onSelectSubagent(session.id);
-      }}>
-      <span class="chat-run-status__helper-copy"><span class="chat-run-status__helper-title">${session.title}</span></span>
-      <span class="chat-run-status__meta">${sessionStatusLabel(session)}</span>
-    </button>`)}</div>
-    ${more ? html`<p class="chat-run-status__note">+${more} more</p>` : nothing}
+    <div class="chat-run-status__section-head">
+      <span class="chat-run-status__section-title">Sessions</span>
+      <span class="chat-run-status__meta" data-status=${sessions.header.status ?? nothing}>${sessions.header.label}</span>
+    </div>
+    <div class="chat-run-status__helpers-list">${sessions.visible.map((item) => sessionRow(props, item))}</div>
+    ${sessions.foldedActive.length ? html`<details class="chat-run-status__children chat-run-status__sessions-fold" data-testid="run-status-sessions-active-fold">
+      <summary><span class="chat-run-status__sessions-fold-label">${sessions.foldedActive.length + sessions.moreActive} more active</span>${chevron}</summary>
+      <div class="chat-run-status__helpers-list">${sessions.foldedActive.map((item) => sessionRow(props, item))}</div>
+      ${sessions.moreActive ? html`<p class="chat-run-status__sessions-more">+${sessions.moreActive} more</p>` : nothing}
+    </details>` : nothing}
+    ${sessions.foldedIdle.length ? html`<details class="chat-run-status__children chat-run-status__sessions-fold" data-testid="run-status-sessions-idle-fold">
+      <summary>${sessions.foldedIdleUnread ? html`<span class="chat-run-status__sessions-fold-dot" aria-hidden="true"></span>` : nothing}<span class="chat-run-status__sessions-fold-label">${folded} ${sessions.active ? "idle" : "more idle"}${unread}</span>${chevron}</summary>
+      <div class="chat-run-status__helpers-list">${sessions.foldedIdle.map((item) => sessionRow(props, item))}</div>
+      ${sessions.moreIdle ? html`<p class="chat-run-status__sessions-more">+${sessions.moreIdle} more</p>` : nothing}
+    </details>` : nothing}
   </section>`;
 }
 

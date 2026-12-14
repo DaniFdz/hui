@@ -3,8 +3,8 @@
  * session belongs to draws its chief's own face in the group header, one link per group that opens the chief's chat
  * while the row's title still opens the session; the open session's header shows a "Started by <chief>" chip that leads
  * to the chief's chat too (SESS-081). The chief's own chat also lists
- * what it started: its Run status popover's Sessions section shows the same session, live while it runs, and opens it on a
- * tap (SESS-082).
+ * what it started: its Run status popover's Sessions section shows the same session, live while it runs, with the
+ * section's own count, its state word and the press that opens it (SESS-082).
  */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
@@ -97,11 +97,16 @@ test("a chief's own chat lists the session it started under Run status, live whi
     await trigger.tap();
     await expect(popover).toBeVisible();
 
-    // The same Sessions section a parent's own children draw in, fed by what the bot started instead.
+    // The same Sessions section a parent's own children draw in, fed by what the bot started instead: a head counting
+    // what it holds, and a row whose own glyph and state word say the session is live.
     const sessions = popover.getByRole("region", { name: "Sessions" });
-    const row = sessions.getByLabel(`Open session ${title}`);
+    const row = sessions.getByRole("button", new RegExp(`^Open session ${title}, `, "u"));
     await expect(row).toBeVisible();
     await expect(row.getByText("Running", { exact: true })).toBeVisible();
+    await expect(sessions.getByText("1 running", { exact: true })).toBeVisible();
+    await expect(row).toHaveAttribute("data-session-kind", "running");
+    await expect(row).toHaveAccessibleName(/^Open session .+, Running, /u);
+    await expect(sessions.getByTestId("run-status-sessions-idle-fold")).toHaveCount(0);
 
     await row.tap();
     await expect.poll(() => hui.url()).toMatch(new RegExp(`/sessions/${created!.id}$`, "u"));
