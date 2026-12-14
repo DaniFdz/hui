@@ -90,8 +90,12 @@ export class HuiAgentTree extends HuiElement {
     const descCount = rollup.total - 1;
     const glyph = node.kind === "bot" ? botGlyph : node.kind === "subagent" ? subagentGlyph : agentGlyph;
 
+    const href = session.bot
+      ? navigationPath({ kind: "bot", id: session.bot.id })
+      : navigationPath({ kind: "session", id: session.id });
+
     return html`<div class="at-card ${active ? "at-card--active" : ""}" data-tone=${tone} data-kind=${node.kind}>
-      <a class="at-card__link" href=${navigationPath({ kind: "session", id: session.id })}
+      <a class="at-card__link" href=${href}
         @click=${(event: MouseEvent) => this.openSession(event, session.id)}>
         <div class="at-card__head">
           <span class="at-card__avatar at-card__avatar--${node.kind}" aria-hidden="true">${glyph}</span>
@@ -132,7 +136,7 @@ export class HuiAgentTree extends HuiElement {
   private renderNode(node: AgentTreeNode): TemplateResult {
     const hasChildren = node.children.length > 0;
     const isCollapsed = hasChildren && this.collapsed.has(node.session.id);
-    const horizontalBranch = node.depth <= 1 && node.children.length > 1;
+    const horizontalBranch = node.depth <= 1 && node.children.length >= 2 && node.children.length <= 4;
     const activeEdge = node.rollup.active > 0;
 
     return html`<li class="at-node ${horizontalBranch ? "at-node--spread" : "at-node--stack"}" data-testid="agent-tree-node" data-session-id=${node.session.id} data-depth=${node.depth}>
@@ -140,7 +144,7 @@ export class HuiAgentTree extends HuiElement {
       ${hasChildren && !isCollapsed
         ? html`<div class="at-branch ${horizontalBranch ? "at-branch--row" : "at-branch--col"} ${activeEdge ? "at-branch--live" : ""}">
             <span class="at-branch__stem" aria-hidden="true"></span>
-            <ul class="at-branch__list" data-count=${node.children.length}>
+            <ul class="at-branch__list" style=${horizontalBranch ? `--branch-cols: ${node.children.length}` : nothing} data-count=${node.children.length}>
               ${node.children.map((child) => this.renderNode(child))}
             </ul>
           </div>`

@@ -4,15 +4,18 @@
  * spatial Live Agent & Bot Tree, Trace Waterfall (KPI strip + time-axis ruler + bordered bars) and 2D squarified
  * Context Map (gliding pastel tiles + hatched Free headroom). State arrives from `lib/session/activity-store.ts`.
  */
-import { html, nothing } from "lit";
+import { html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { HuiElement } from "../lit/hui-element.ts";
-import { buildSessionTrace, type TraceSpan, type TraceSpanKind, type TraceTurn } from "../lib/agent-trace.ts";
-import { formatCompactDuration, sessionAgentTree } from "../lib/agent-tree.ts";
+import { buildSessionTrace, type SessionTrace, type TraceInputEntry, type TraceSpan, type TraceSpanKind, type TraceTurn } from "../lib/agent-trace.ts";
+import { formatCompactDuration, sessionAgentTree, type AgentTreeNode } from "../lib/agent-tree.ts";
 import { compactTokens, contextBreakdown } from "../lib/context-breakdown.ts";
 import { activityGlobalState, activitySessionState, subscribeActivity } from "../lib/session/activity-store.ts";
 import { buildContextTiles, type ContextMapTile } from "../lib/treemap.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import type { CoordinationSnapshot } from "../api/schema/coordination.ts";
+import type { SubagentTaskView } from "../api/schema/session-events.ts";
+import type { SessionGroup } from "../api/schema/sessions.ts";
 import "./agent-tree.ts";
 import "./ui-sdk/tabs.ts";
 import type { HuiTab } from "./ui-sdk/tabs.ts";
@@ -50,21 +53,63 @@ function axisLabels(totalMs: number, timed: boolean): readonly string[] {
 export class HuiActivityView extends HuiElement {
   @property() sessionId = "";
   @property({ type: Boolean }) compact = false;
+  @property({ type: Boolean }) visible = true;
   @state() private tab: ActivitySubTab = "tree";
   @state() private selectedTurn = -1;
   @state() private selectedSpanId = "";
   @state() private selectedTileId = "";
   #stop: (() => void) | undefined;
+  #subscribedFor = "";
+  #treeCache: { groups: readonly SessionGroup[]; sessionId: string; board: CoordinationSnapshot | undefined; root: AgentTreeNode | undefined } | undefined;
+  #traceCache: { transcript: readonly TraceInputEntry[]; subagents: readonly SubagentTaskView[]; trace: SessionTrace } | undefined;
+
+  #resubscribe(): void {
+    this.#stop?.();
+    this.#subscribedFor = this.sessionId;
+    this.#stop = subscribeActivity(() => {
+      if (this.visible) this.requestUpdate();
+    }, this.sessionId || undefined);
+  }
 
   override connectedCallback() {
     super.connectedCallback();
-    this.#stop = subscribeActivity(() => this.requestUpdate());
+    this.#resubscribe();
   }
 
   override disconnectedCallback() {
     this.#stop?.();
     this.#stop = undefined;
+    this.#subscribedFor = "";
     super.disconnectedCallback();
+  }
+
+  override willUpdate(changed: PropertyValues<this>) {
+    if (changed.has("sessionId")) {
+      if (this.isConnected && this.#subscribedFor !== this.sessionId) this.#resubscribe();
+      this.selectedTurn = -1;
+      this.selectedSpanId = "";
+      this.selectedTileId = "";
+    }
+  }
+
+  #cachedTree(groups: readonly SessionGroup[], board: CoordinationSnapshot | undefined): AgentTreeNode | undefined {
+    const cached = this.#treeCache;
+    if (cached && cached.groups === groups && cached.sessionId === this.sessionId && cached.board === board) {
+      return cached.root;
+    }
+    const root = sessionAgentTree(groups, this.sessionId, board);
+    this.#treeCache = { groups, sessionId: this.sessionId, board, root };
+    return root;
+  }
+
+  #cachedTrace(transcript: readonly TraceInputEntry[], subagents: readonly SubagentTaskView[]): SessionTrace {
+    const cached = this.#traceCache;
+    if (cached && cached.transcript === transcript && cached.subagents === subagents) {
+      return cached.trace;
+    }
+    const trace = buildSessionTrace(transcript, subagents);
+    this.#traceCache = { transcript, subagents, trace };
+    return trace;
   }
 
   private tabs(treeCount: number, turnCount: number, percent: number | null | undefined): readonly HuiTab[] {
@@ -171,8 +216,9 @@ export class HuiActivityView extends HuiElement {
               span.timed ? formatCompactDuration(span.durationMs) : "",
               span.costUsd !== undefined && span.costUsd > 0 ? formatUsd(span.costUsd) : "",
             ].filter(Boolean).join(" · ") || (span.tokens ? `${compactTokens(span.tokens)} tok` : "");
-            const insideBar = span.widthPercent >= 65;
-            const placeRight = !insideBar && span.offsetPercent + span.widthPercent < 72;
+            const placeRight = span.widthPercent < 52 && span.offsetPercent + span.widthPercent <= 70;
+            const placeLeft = !placeRight && span.widthPercent < 52 && span.offsetPercent >= 26;
+            const insideBar = !placeRight && !placeLeft;
             return html`<li>
               <button type="button" class="wf-row ${selectedSpan?.id === span.id ? "wf-row--selected" : ""}"
                 data-testid="activity-trace-span"
@@ -188,7 +234,7 @@ export class HuiActivityView extends HuiElement {
                     style=${`left: ${span.offsetPercent.toFixed(1)}%; width: ${span.widthPercent.toFixed(1)}%`}></span>
                   ${inlineMeta ? html`<span class="wf-bar__meta ${insideBar ? "wf-bar__meta--inside" : ""}"
                     style=${insideBar
-                      ? `right: calc(${(100 - span.offsetPercent - span.widthPercent).toFixed(1)}% + 8px)`
+                      ? `right: calc(${(100 - span.offsetPercent - span.widthPercent).toFixed(1)}% + 6px)`
                       : placeRight
                         ? `left: calc(${(span.offsetPercent + span.widthPercent).toFixed(1)}% + 6px)`
                         : `right: calc(${(100 - span.offsetPercent).toFixed(1)}% + 6px)`}>${inlineMeta}</span>` : nothing}
@@ -235,12 +281,15 @@ export class HuiActivityView extends HuiElement {
       ${tiles.length ? html`
         <div class="cm-map" data-testid="activity-context-bar">
           ${tiles.map((tile) => {
-            const roomy = tile.width >= 18 && tile.height >= 18;
-            const showSub = tile.width >= 20 && tile.height >= 26;
+            const roomy = tile.width >= 11 && tile.height >= 13;
+            const showSub = tile.width >= 14 && tile.height >= 22;
             const selected = activeTile?.id === tile.id;
+            const accessible = `${tile.label}: ${compactTokens(tile.tokens)} (${Math.round(tile.percent)}%)`;
             return html`<button type="button"
               class="cm-tile cm-tile--${tile.kind} ${selected ? "cm-tile--selected" : ""}"
               data-testid="activity-context-row"
+              aria-label=${accessible}
+              data-hui-tooltip=${accessible}
               style=${`left: ${tile.x.toFixed(2)}%; top: ${tile.y.toFixed(2)}%; width: ${tile.width.toFixed(2)}%; height: ${tile.height.toFixed(2)}%`}
               @click=${() => { this.selectedTileId = tile.id; }}>
               ${roomy ? html`<span class="cm-tile__label">${tile.label}</span>` : nothing}
@@ -270,10 +319,11 @@ export class HuiActivityView extends HuiElement {
   }
 
   override render() {
+    if (!this.visible) return nothing;
     const global = activityGlobalState();
     const session = activitySessionState(this.sessionId);
-    const root = sessionAgentTree(global.groups, this.sessionId, global.board);
-    const trace = buildSessionTrace(session?.transcript ?? [], session?.subagents ?? []);
+    const root = this.#cachedTree(global.groups, global.board);
+    const trace = this.#cachedTrace(session?.transcript ?? [], session?.subagents ?? []);
 
     return html`<div class="agent-activity ${this.compact ? "agent-activity--compact" : ""}" data-testid="agent-activity-view">
       <hui-tabs class="agent-activity__tabs" aria-label="Activity views" .value=${this.tab}

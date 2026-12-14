@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { contextBreakdown } from "./context-breakdown.ts";
+import { compactTokens, contextBreakdown } from "./context-breakdown.ts";
 
 test("the breakdown fits its estimated parts to the measured total", () => {
   const rows = contextBreakdown([
@@ -55,4 +55,9 @@ test("without a measured total or any estimate there is no breakdown", () => {
   assert.deepEqual(contextBreakdown([{ id: "system", tokens: 5 }], 0, 1_000), []);
   assert.deepEqual(contextBreakdown([{ id: "system", tokens: 0 }], 100, 1_000), []);
   assert.deepEqual(contextBreakdown([], 100, 1_000), []);
+});
+
+test("compactTokens transitions cleanly to millions without 1000k rounding artifacts", () => {
+  assert.equal(compactTokens(999_999), "1.0m");
+  assert.equal(compactTokens(Number.NaN), "0");
 });

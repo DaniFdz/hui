@@ -34,8 +34,9 @@ function partDetail(id: ContextUsagePart["id"], count: number | undefined): stri
  */
 /** Short human token figure: "420", "14.2k", "128k", "1.2m". */
 export function compactTokens(value: number): string {
+  if (!Number.isFinite(value)) return "0";
   if (value < 1_000) return String(Math.round(value));
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}k`;
+  if (value < 999_500) return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}k`;
   return `${(value / 1_000_000).toFixed(1)}m`;
 }
 

@@ -116,11 +116,14 @@ test("connects bots to their created sessions and sessions to nested subagents w
   assert.equal(subtree?.session.id, "bot-chief", "lookup from a deep subagent walks up to the bot root");
 });
 
-test("handles parent cycles safely without infinite recursion", () => {
+test("handles parent cycles safely without infinite recursion or silently dropping cyclic sessions", () => {
   const a = session("a", { parentId: "b", status: "running" });
   const b = session("b", { parentId: "a", status: "idle" });
   const subtree = sessionAgentTree(groups(a, b), "a");
   assert.equal(subtree?.rollup.total, 2);
+  const forest = buildAgentForest(groups(a, b));
+  assert.equal(forest.length, 1, "cyclic component is promoted rather than dropped");
+  assert.equal(forestTotals(forest).total, 2);
 });
 
 test("onlyActiveOrConnected hides quiet standalone sessions while keeping bots and active work", () => {

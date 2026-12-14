@@ -37,9 +37,10 @@ function worstRatio(row: readonly number[], side: number): number {
 
 /** Squarified treemap layout over `[0, 100] x [0, 100]` in percentages with zero overlap. */
 export function layoutTreemap(items: readonly TreemapItem[]): TreemapRect[] {
-  const positive = items.filter((item) => item.value > 0);
+  const positive = items.filter((item) => Number.isFinite(item.value) && item.value > 0);
   if (!positive.length) return [];
   const total = positive.reduce((sum, item) => sum + item.value, 0);
+  if (!Number.isFinite(total) || total <= 0) return [];
   const totalArea = 100 * 100;
   const scaled = positive
     .map((item) => ({ id: item.id, area: (item.value / total) * totalArea }))
@@ -121,15 +122,19 @@ export function buildContextTiles(
   remaining: number,
   windowSize: number,
 ): ContextMapTile[] {
-  const denom = Math.max(windowSize, rows.reduce((s, r) => s + r.tokens, 0) + Math.max(0, remaining), 1);
+  const safeWindow = Number.isFinite(windowSize) && windowSize > 0 ? windowSize : 0;
+  const safeRemaining = Number.isFinite(remaining) && remaining > 0 ? remaining : 0;
+  const rowSum = rows.reduce((s, r) => s + (Number.isFinite(r.tokens) && r.tokens > 0 ? r.tokens : 0), 0);
+  const denom = Math.max(safeWindow, rowSum + safeRemaining, 1);
   type Draft = { id: string; kind: ContextTileKind; label: string; sublabel?: string; tokens: number; percent: number };
   const drafts: Draft[] = [];
 
   for (const row of rows) {
-    if (row.id === "toolResults" && row.tokens > 0) {
+    if (!Number.isFinite(row.tokens) || row.tokens <= 0) continue;
+    if (row.id === "toolResults") {
       const toolOutputs = transcript
         .filter((e): e is Extract<TraceInputEntry, { kind: "tool" }> => e.kind === "tool" && Boolean(e.output))
-        .map((e, idx) => ({ id: `tool:${e.id || idx}`, label: shortToolName(e), kindLabel: e.name, weight: Math.max(1, e.output?.length ?? 1) }))
+        .map((e, idx) => ({ id: `tool:${idx}:${e.id || idx}`, label: shortToolName(e), kindLabel: e.name, weight: Math.max(1, e.output?.length ?? 1) }))
         .sort((a, b) => b.weight - a.weight);
 
       if (toolOutputs.length >= 2) {
@@ -174,29 +179,24 @@ export function buildContextTiles(
     });
   }
 
-  if (remaining > 0) {
+  if (safeRemaining > 0) {
     drafts.push({
       id: "free",
       kind: "free",
       label: "Free",
-      tokens: remaining,
-      percent: (remaining / denom) * 100,
+      tokens: safeRemaining,
+      percent: (safeRemaining / denom) * 100,
     });
   }
 
   if (!drafts.length) return [];
 
-  // Visual layout floor: if real shares are tiny (e.g. 0.01% on turn 1), ensure used tiles still get readable area
-  // while keeping Free proportional when usage is meaningful (>15%).
-  const usedTokens = drafts.filter((d) => d.kind !== "free").reduce((s, d) => s + d.tokens, 0);
-  const usedShare = usedTokens / denom;
-  const layoutItems: TreemapItem[] = drafts.map((d) => {
-    if (d.kind === "free") {
-      return { id: d.id, value: usedShare < 0.15 && drafts.length > 1 ? Math.max(denom * 0.35, d.tokens * 0.25) : Math.max(1, d.tokens) };
-    }
-    const floor = usedShare < 0.15 ? denom * 0.14 : denom * 0.035;
-    return { id: d.id, value: Math.max(floor, d.tokens) };
-  });
+  // Smooth continuous visual floor (no step cliff) so small categories stay readable without jumping at a threshold.
+  const floor = denom * 0.045;
+  const layoutItems: TreemapItem[] = drafts.map((d) => ({
+    id: d.id,
+    value: d.kind === "free" ? Math.max(floor, d.tokens) : Math.max(floor, d.tokens),
+  }));
 
   const rectById = new Map(layoutTreemap(layoutItems).map((r) => [r.id, r]));
   return drafts.flatMap((d) => {

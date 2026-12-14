@@ -24,13 +24,17 @@ export type ActivityGlobalState = {
 
 const EMPTY_GLOBAL: ActivityGlobalState = { groups: [] };
 
+const MAX_RETAINED_SESSIONS = 8;
+
 let globalState: ActivityGlobalState = EMPTY_GLOBAL;
 const sessions = new Map<string, ActivitySessionState>();
-const listeners = new Set<() => void>();
+const listeners = new Set<{ sessionId?: string; fn: () => void }>();
 
-function notify(): void {
+function notify(sessionId?: string): void {
   if (!listeners.size) return;
-  for (const listener of [...listeners]) listener();
+  for (const entry of [...listeners]) {
+    if (!sessionId || !entry.sessionId || entry.sessionId === sessionId) entry.fn();
+  }
 }
 
 export function activityGlobalState(): ActivityGlobalState {
@@ -64,8 +68,14 @@ export function syncActivitySession(sessionId: string, next: ActivitySessionStat
     && prev.compactable === next.compactable
     && prev.onCompact === next.onCompact
   ) return;
+  if (sessions.has(sessionId)) sessions.delete(sessionId);
   sessions.set(sessionId, next);
-  notify();
+  while (sessions.size > MAX_RETAINED_SESSIONS) {
+    const oldest = sessions.keys().next().value;
+    if (oldest !== undefined) sessions.delete(oldest);
+    else break;
+  }
+  notify(sessionId);
 }
 
 export function clearActivityStore(): void {
@@ -74,7 +84,8 @@ export function clearActivityStore(): void {
   notify();
 }
 
-export function subscribeActivity(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
+export function subscribeActivity(listener: () => void, sessionId?: string): () => void {
+  const entry = { ...(sessionId ? { sessionId } : {}), fn: listener };
+  listeners.add(entry);
+  return () => { listeners.delete(entry); };
 }

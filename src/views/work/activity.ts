@@ -20,5 +20,5 @@ export const activityWorkViewKind: WorkViewKind<ActivityWorkViewRef> = {
   create: () => ({ kind: "activity" }),
   key: () => "activity",
   title: () => "Activity",
-  render: (_ref, ctx) => html`<hui-activity-view .sessionId=${ctx.sessionId}></hui-activity-view>`,
+  render: (_ref, ctx) => html`<hui-activity-view .sessionId=${ctx.sessionId} .visible=${ctx.visible}></hui-activity-view>`,
 };

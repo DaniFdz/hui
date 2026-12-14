@@ -64,12 +64,12 @@ type RawSpan = {
   label: string;
   detail?: string;
   absStart?: number;
-  absEnd?: number;
   durationMs?: number;
   tokens?: number;
   inputTokens?: number;
   outputTokens?: number;
   cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   costUsd?: number;
   failed?: boolean;
   running?: boolean;
@@ -84,7 +84,8 @@ type RawTurn = {
 };
 
 function truncate(text: string, max: number): string {
-  const clean = text.replace(/\s+/gu, " ").trim();
+  const sample = text.length > max * 4 ? text.slice(0, max * 4) : text;
+  const clean = sample.replace(/\s+/gu, " ").trim();
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
@@ -113,27 +114,23 @@ function entryMetricsSpan(entry: TraceInputEntry, id: string): RawSpan | undefin
   const metrics = entry.metrics;
   const absStart = typeof metrics?.timestamp === "number" && Number.isFinite(metrics.timestamp) ? metrics.timestamp : undefined;
   const durationMs = typeof metrics?.durationMs === "number" && Number.isFinite(metrics.durationMs) && metrics.durationMs >= 0 ? metrics.durationMs : undefined;
-  const absEnd = typeof metrics?.completedAt === "number" && Number.isFinite(metrics.completedAt)
-    ? metrics.completedAt
-    : absStart !== undefined && durationMs !== undefined
-      ? absStart + durationMs
-      : undefined;
   const inputTokens = metrics?.inputTokens;
   const outputTokens = metrics?.outputTokens;
   const cacheReadTokens = metrics?.cacheReadTokens;
+  const cacheWriteTokens = metrics?.cacheWriteTokens;
   const tokens = inputTokens !== undefined || outputTokens !== undefined
-    ? (inputTokens ?? 0) + (outputTokens ?? 0) + (cacheReadTokens ?? 0) + (metrics?.cacheWriteTokens ?? 0)
+    ? (inputTokens ?? 0) + (outputTokens ?? 0) + (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0)
     : undefined;
   const common = {
     id,
     ...(absStart !== undefined ? { absStart } : {}),
-    ...(absEnd !== undefined ? { absEnd } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
     ...(tokens !== undefined ? { tokens } : {}),
     ...(inputTokens !== undefined ? { inputTokens } : {}),
     ...(outputTokens !== undefined ? { outputTokens } : {}),
     ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
-    ...(typeof metrics?.costUsd === "number" ? { costUsd: metrics.costUsd } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(typeof metrics?.costUsd === "number" && Number.isFinite(metrics.costUsd) ? { costUsd: metrics.costUsd } : {}),
   };
 
   if (entry.kind === "thinking") {
@@ -151,7 +148,7 @@ function entryMetricsSpan(entry: TraceInputEntry, id: string): RawSpan | undefin
   }
   if (entry.kind === "call") {
     const callDur = Math.max(0, entry.endedAt - entry.startedAt);
-    return { ...common, kind: "call", label: entry.bot ? `Call · ${entry.bot}` : "Voice call", absStart: entry.startedAt, absEnd: entry.endedAt, durationMs: callDur, ...(entry.summary ? { detail: truncate(entry.summary, 140) } : {}) };
+    return { ...common, kind: "call", label: entry.bot ? `Call · ${entry.bot}` : "Voice call", absStart: entry.startedAt, durationMs: callDur, ...(entry.summary ? { detail: truncate(entry.summary, 140) } : {}) };
   }
   if (entry.kind === "error") {
     return { ...common, kind: "error", label: "Error", detail: truncate(entry.message ?? entry.text ?? "Error", 140), failed: true };
@@ -173,7 +170,6 @@ function subagentRawSpan(task: SubagentTaskView, now: number): RawSpan {
     label: `Subagent: ${truncate(task.title, 36)}`,
     ...(detail ? { detail: truncate(detail, 140) } : {}),
     ...(validStart !== undefined ? { absStart: validStart } : {}),
-    ...(validEnd !== undefined ? { absEnd: validEnd } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
     failed: task.status === "failed" || task.status === "timed_out" || task.status === "interrupted",
     running,
@@ -181,8 +177,8 @@ function subagentRawSpan(task: SubagentTaskView, now: number): RawSpan {
   };
 }
 
-function cacheShare(cacheRead: number, input: number): number | null {
-  const denom = cacheRead + input;
+function cacheShare(cacheRead: number, input: number, cacheWrite = 0): number | null {
+  const denom = cacheRead + input + cacheWrite;
   return denom > 0 ? Math.round((cacheRead / denom) * 100) : null;
 }
 
@@ -253,6 +249,7 @@ export function buildSessionTrace(
   let sessionCost = 0;
   let hasSessionCost = false;
   let sessionCacheRead = 0;
+  let sessionCacheWrite = 0;
   let sessionInput = 0;
 
   const turns: TraceTurn[] = rawTurns.filter((t) => t.spans.length > 0).map((turn, idx) => {
@@ -292,6 +289,7 @@ export function buildSessionTrace(
     let turnCost = 0;
     let hasTurnCost = false;
     let turnCacheRead = 0;
+    let turnCacheWrite = 0;
     let turnInput = 0;
     let llmCalls = 0;
     let toolCalls = 0;
@@ -312,6 +310,7 @@ export function buildSessionTrace(
       if (raw.tokens !== undefined) turnTokens += raw.tokens;
       if (raw.costUsd !== undefined) { turnCost += raw.costUsd; hasTurnCost = true; }
       if (raw.cacheReadTokens !== undefined) turnCacheRead += raw.cacheReadTokens;
+      if (raw.cacheWriteTokens !== undefined) turnCacheWrite += raw.cacheWriteTokens;
       if (raw.inputTokens !== undefined) turnInput += raw.inputTokens;
       if (raw.kind === "message" || raw.kind === "thinking") llmCalls += 1;
       if (raw.kind === "tool") toolCalls += 1;
@@ -340,6 +339,7 @@ export function buildSessionTrace(
     sessionTokens += turnTokens;
     if (hasTurnCost) { sessionCost += turnCost; hasSessionCost = true; }
     sessionCacheRead += turnCacheRead;
+    sessionCacheWrite += turnCacheWrite;
     sessionInput += turnInput;
 
     return {
@@ -349,7 +349,7 @@ export function buildSessionTrace(
       totalDurationMs,
       hasLiveTimings,
       totalTokens: turnTokens,
-      cacheHitPercent: cacheShare(turnCacheRead, turnInput),
+      cacheHitPercent: cacheShare(turnCacheRead, turnInput, turnCacheWrite),
       totalCostUsd: hasTurnCost ? turnCost : null,
       llmCalls,
       toolCalls,
@@ -363,6 +363,6 @@ export function buildSessionTrace(
     totalDurationMs: sessionDurationMs,
     totalTokens: sessionTokens,
     totalCostUsd: hasSessionCost ? sessionCost : null,
-    cacheHitPercent: cacheShare(sessionCacheRead, sessionInput),
+    cacheHitPercent: cacheShare(sessionCacheRead, sessionInput, sessionCacheWrite),
   };
 }

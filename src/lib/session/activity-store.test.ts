@@ -33,3 +33,24 @@ test("publishes only on reference changes and clears cleanly", () => {
     clearActivityStore();
   }
 });
+
+test("isolates per-session notifications and caps retained sessions", () => {
+  clearActivityStore();
+  let callsA = 0;
+  let callsB = 0;
+  const stopA = subscribeActivity(() => { callsA += 1; }, "sA");
+  const stopB = subscribeActivity(() => { callsB += 1; }, "sB");
+  try {
+    syncActivitySession("sA", { transcript: [], subagents: [], compactable: true });
+    assert.deepEqual([callsA, callsB], [1, 0], "streaming into sA does not redraw sB");
+    for (let i = 0; i < 12; i += 1) {
+      syncActivitySession(`s-${i}`, { transcript: [], subagents: [], compactable: true });
+    }
+    assert.equal(activitySessionState("sA"), undefined, "oldest transcripts are evicted past the cap");
+    assert.notEqual(activitySessionState("s-11"), undefined);
+  } finally {
+    stopA();
+    stopB();
+    clearActivityStore();
+  }
+});

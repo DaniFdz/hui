@@ -36,3 +36,20 @@ test("buildContextTiles splits tool outputs by file/command and appends the Free
   assert.equal(tiles.find((t) => t.label === "npm test")?.tokens, 20_000);
   assert.equal(tiles.find((t) => t.kind === "free")?.tokens, 80_000);
 });
+
+test("buildContextTiles deduplicates repeated tool IDs and guards non-finite windows", () => {
+  const tiles = buildContextTiles(
+    [{ id: "toolResults", label: "Tool outputs", tokens: 10_000, percent: 5 }],
+    [
+      { kind: "tool", id: "dup", name: "read", args: { path: "a.ts" }, output: "aaaa" },
+      { kind: "tool", id: "dup", name: "read", args: { path: "b.ts" }, output: "bbbb" },
+    ],
+    Number.POSITIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+  );
+  assert.equal(tiles.length, 2);
+  assert.notEqual(tiles[0]!.id, tiles[1]!.id);
+  for (const t of tiles) {
+    assert(Number.isFinite(t.x) && Number.isFinite(t.y) && Number.isFinite(t.width) && Number.isFinite(t.height));
+  }
+});

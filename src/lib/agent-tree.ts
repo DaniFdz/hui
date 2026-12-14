@@ -193,14 +193,34 @@ export function buildAgentForest(
   const coordRows = coordinationMap(board);
   const roots: AgentTreeNode[] = [];
   const ancestors = new Set<string>();
+  const placed = new Set<string>();
+
+  const markPlaced = (node: AgentTreeNode): void => {
+    placed.add(node.session.id);
+    for (const child of node.children) markPlaced(child);
+  };
+
+  const keep = (node: AgentTreeNode): boolean =>
+    !options.onlyActiveOrConnected
+    || node.children.length > 0
+    || node.kind === "bot"
+    || node.rollup.active > 0
+    || node.rollup.waiting > 0
+    || node.rollup.failed > 0;
 
   for (const session of index.sessions) {
     if (index.parentOf.has(session.id)) continue;
     const node = buildNode(session, "root", 0, index, coordRows, ancestors);
-    if (options.onlyActiveOrConnected && node.children.length === 0 && node.kind !== "bot" && node.rollup.active === 0 && node.rollup.waiting === 0 && node.rollup.failed === 0) {
-      continue;
-    }
-    roots.push(node);
+    markPlaced(node);
+    if (keep(node)) roots.push(node);
+  }
+
+  // Promote any cyclic component so corrupted parentId/createdBy cycles never silently vanish.
+  for (const session of index.sessions) {
+    if (placed.has(session.id)) continue;
+    const node = buildNode(session, "root", 0, index, coordRows, ancestors);
+    markPlaced(node);
+    if (keep(node)) roots.push(node);
   }
 
   roots.sort(compareNodes);
