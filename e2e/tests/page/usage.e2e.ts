@@ -41,7 +41,7 @@ function nextMonth(iso: string) {
 }
 
 test("Usage reports a real turn's tokens, its recorded PI cost and its session", { tags: ["PAGE-021"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const totals = screen.getByTestId("usage-totals");
+  const meter = screen.getByTestId("usage-meter");
   const sessions = screen.getByTestId("usage-sessions");
   const rows = () => sessions.getByTestId("usage-session-row");
   const chart = screen.getByTestId("usage-chart");
@@ -56,12 +56,15 @@ test("Usage reports a real turn's tokens, its recorded PI cost and its session",
   await hui.open("/usage");
   await expect(screen.getByTestId("usage-report")).toBeVisible();
 
-  await expect(totals).toBeVisible();
-  await expect(totals).toContainText("Total tokens", { ignoreCase: true });
-  await expect(totals).toContainText("PI cost estimate", { ignoreCase: true });
-  await expect(totals).toContainText("$0.00");
-  await expect(totals).toContainText("Sessions", { ignoreCase: true });
-  await expect(totals).not.toContainText("Unavailable", { ignoreCase: true });
+  await expect(meter).toBeVisible();
+  await expect(meter).toContainText("tokens", { ignoreCase: true });
+  await expect(meter).toContainText("PI cost estimate", { ignoreCase: true });
+  await expect(meter).toContainText("$0.00");
+  await expect(meter).toContainText(/\d+ sessions? · avg/u, { ignoreCase: true });
+  await expect(meter.getByRole("table", { name: "Tokens by type" })).toBeVisible();
+  await expect(meter.getByRole("rowheader", { name: /Output/u })).toBeVisible();
+  await expect(meter.getByRole("columnheader", { name: "Share" })).toBeVisible();
+  await expect(meter).not.toContainText("Unavailable", { ignoreCase: true });
   await expect(chart.getByRole("button", /· [1-9][\d,]* tokens · \$0\.00 · /u)).toBeVisible();
   await expect(screen.getByText("hui-e2e/fixture", { exact: false })).toBeVisible();
   // The row carries the model's share as its own text. The sentence that pressing it filters the list is the tooltip,
@@ -71,7 +74,7 @@ test("Usage reports a real turn's tokens, its recorded PI cost and its session",
   await expect(modelRow).toContainText(/\d+%/u);
   await expect(modelRow).toHaveAttribute("data-hui-tooltip", /· [\d,.]+ tokens · \d+% · Click to show only these sessions$/u);
 
-  const beforeCompaction = await totals.allTextContents();
+  const beforeCompaction = await meter.allTextContents();
   await expect(rows().getByRole("button", /^Usage coverage/u)).toBeVisible();
   await rows().getByRole("button", /^Usage coverage/u).tap();
   await expect(screen.getByTestId("transcript").getByText("Tool complete")).toBeVisible();
@@ -81,7 +84,7 @@ test("Usage reports a real turn's tokens, its recorded PI cost and its session",
   await hui.open("/usage");
   const outsideEntries = screen.getByTestId("usage-unplaced");
   await expect(outsideEntries).toContainText("2 tokens, $0.00, for all recorded time");
-  await expect.poll(() => totals.allTextContents()).toEqual(beforeCompaction);
+  await expect.poll(() => meter.allTextContents()).toEqual(beforeCompaction);
   await screen.getByRole("button", /No recorded usage/u).first().tap();
   await screen.getByTestId("usage-selection").getByRole("button", /^Show only/u).tap();
   await expect(screen.getByText("No usage in this range.")).toBeVisible();
@@ -149,7 +152,7 @@ test("Usage follows its range, its time zone and its chart", { tags: ["PAGE-021"
   await pickZone("Local");
   await expect(zone()).toHaveAttribute("aria-label", "Time zone: Local");
   await expect(screen.getByTestId("usage-report")).toHaveAttribute("aria-busy", "false");
-  const beforeDisplay = await screen.getByTestId("usage-totals").allTextContents();
+  const beforeDisplay = await screen.getByTestId("usage-meter").allTextContents();
 
   for (let pass = 0; pass < 2; pass++) {
     await screen.getByRole("button", "Cost").tap();
@@ -167,7 +170,7 @@ test("Usage follows its range, its time zone and its chart", { tags: ["PAGE-021"
   await expect(days.last()).toBeFocused();
   await days.last().press("Home");
   await expect(days.first()).toBeFocused();
-  await expect.poll(() => screen.getByTestId("usage-totals").allTextContents()).toEqual(beforeDisplay);
+  await expect.poll(() => screen.getByTestId("usage-meter").allTextContents()).toEqual(beforeDisplay);
 
   await screen.getByRole("button", /· [1-9][\d,]* tokens · \$0\.00 · /u).tap();
   await expect(screen.getByTestId("usage-selection")).toBeVisible();
@@ -293,7 +296,7 @@ test("Usage picks a day for each end of its range in the calendar beside From an
 
 test("Usage searches its sessions by title, id or model, sorts them and reads them again", { tags: ["PAGE-021"], platforms: ["web"] }, async ({ screen, hui }) => {
   const sessions = screen.getByTestId("usage-session-rows");
-  const totals = screen.getByTestId("usage-totals");
+  const meter = screen.getByTestId("usage-meter");
   const filter = screen.getByLabel("Filter sessions");
   const clear = screen.getByRole("button", "Clear search");
   const sort = hui.picker(screen, { prefix: "Sort sessions:" });
@@ -327,7 +330,7 @@ test("Usage searches its sessions by title, id or model, sorts them and reads th
 
   await filter.fill("alpha");
   await expect(rows()).toHaveCount(1);
-  await expect(totals).toContainText(/sessions\s*1\b/iu);
+  await expect(meter).toContainText(/\b1 session\b/iu);
   await expect(clear).toBeVisible();
   await filter.fill("nothing recorded matches this");
   await expect(screen.getByText("No sessions match your search.")).toBeVisible();
@@ -343,13 +346,13 @@ test("Usage searches its sessions by title, id or model, sorts them and reads th
   await expect(ours()).toHaveCount(2);
   await clear.tap();
 
-  const before = await totals.allTextContents();
+  const before = await meter.allTextContents();
   const calls = async () => (await hui.api<UsageReport>("GET", "/__hui/usage")).sessions.find(({ id }) => id === first.id)?.metrics.calls ?? 0;
   const recorded = await calls();
   await hui.api("POST", `/__hui/sessions/${first.id}/prompt`, { text: "E2E_RICH" });
   await expect.poll(calls).toBeGreaterThan(recorded);
   await screen.getByRole("button", "Refresh").tap();
-  await expect.poll(() => totals.allTextContents()).not.toEqual(before);
+  await expect.poll(() => meter.allTextContents()).not.toEqual(before);
   await expect(ours()).toHaveCount(2);
   await expect(screen.getByTestId("usage-report")).toBeVisible();
 });
