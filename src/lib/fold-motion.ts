@@ -44,6 +44,8 @@ export function foldClosed(details: HTMLDetailsElement | null, event: Event): bo
     if (closing.get(details) !== animation) return;
     closing.delete(details);
     details.open = false;
-  }, () => {});
+  }, () => {
+    closing.delete(details);
+  });
   return true;
 }

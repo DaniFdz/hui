@@ -103,6 +103,9 @@ test("a run of calls is one card: its own disclosure header over one row per cal
   // The base app's box: its own disclosure, its own header, and its rows only once it is open.
   assert.match(html, /<div class="tool-call-group"> <details class="tool-call-group__disclosure" .open=true @toggle=/u);
   assert.match(html, /<summary class="tool-call-group__head"[^>]*> <span class="tool-call-group__marks" aria-hidden="true">/u);
+  // The click binding is a function, which the markup writer drops: read the template's own source.
+  const template = readFileSync(new URL("./tool-call-group.ts", import.meta.url), "utf8");
+  assert.match(template, /<summary class="tool-call-group__head" @click=\$\{\(event: Event\) => foldClosed\(\(event\.currentTarget as Element\)\.closest\("details"\), event\)\}>/u);
   assert.match(html, /<span class=tool-call-group__label>Used 3 tools<\/span>/u);
   assert.match(html, /<span class="tool-call-group__chevron" aria-hidden="true">/u);
   assert.equal(html.split('class="tool-call-row"').length - 1, 3, "one row per call");

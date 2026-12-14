@@ -1272,6 +1272,7 @@ test("one activity disclosure holds a stretch, closed until the user asks to ins
   assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body" role="group" aria-label="Activity trail" tabindex="0" \$\{ref\(scrollTrailToEnd\)\}>\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
   // The summary is the one place the chips are drawn, and only the trail's own body runs the tool card.
   assert.match(source, /<span class="chat-activity-trail__chips" @click=\$\{\(event: Event\) => event\.stopPropagation\(\)\}>\$\{chips\}<\/span>/);
+  assert.match(source, /<summary class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head" data-testid="activity-trail"\s+@click=\$\{\(event: Event\) => foldClosed\(\(event\.currentTarget as Element\)\.closest\("details"\), event\)\}>/u);
   assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body"[^>]*>[\s\S]*?renderActivityTrailItems/u);
 });
 
