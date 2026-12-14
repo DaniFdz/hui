@@ -1208,8 +1208,7 @@ test("New Session draws the mode it will start on as one three-way switch, and a
     // Three options, all on the form, each naming its own mode and pressed only where it is the one the session starts on.
     for (const [value, text] of modes) {
       const pressed = value === mode;
-      const dot = pressed && value !== "off" ? `<span class="new-session-page__autonomy-dot" aria-hidden="true"></span>` : "";
-      assert.ok(html.includes(`class="new-session-page__autonomy-option" data-autonomy-option=${value} aria-pressed=${pressed} ?disabled= @click=>${dot}${text}</button>`), `${mode} draws ${value} as ${pressed ? "pressed" : "unpressed"}: ${label}`);
+      assert.ok(html.includes(`class="new-session-page__autonomy-option" data-autonomy-option=${value} aria-pressed=${pressed} ?disabled= @click=>${text}</button>`), `${mode} draws ${value} as ${pressed ? "pressed" : "unpressed"}: ${label}`);
     }
   }
   assert.doesNotMatch(planFirst, /<details[^>]*new-session-page__autonomy/u, "the switch opens nothing");
@@ -1232,13 +1231,13 @@ test("New Session draws the mode it will start on as one three-way switch, and a
   assert.deepEqual(await choose("plan-first"), ["off"], "the first option switches the mode in one click");
   assert.deepEqual(await choose("off"), [], "the mode already on is not a change");
 
-  // The pressed option is a raised neutral pill, and only the two Autonomous modes carry a dot, in the panel's own pair.
+  // The pressed option is a raised neutral pill, and the two Autonomous modes take the reasoning panel's text colours.
   assert.match(styles, /\.new-session-page__autonomy-switch \{[^}]*display: inline-flex;[^}]*border: 1px solid var\(--border\);[^}]*border-radius: 999px;\s*background: var\(--bg\);/su);
   assert.match(styles, /\.new-session-page__autonomy-option \{[^}]*height: 22px;[^}]*font-size: 11.5px;[^}]*cursor: pointer;/su);
   assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\] \{[^}]*border-color: var\(--border-strong\);\s*background: var\(--card\);\s*color: var\(--text-strong\);[^}]*font-weight: 600;/su);
+  assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\]\[data-autonomy-option="plan-first"\] \{ color: var\(--link\); \}/u);
   assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\]\[data-autonomy-option="full-auto"\] \{ color: var\(--warn\); \}/u);
-  assert.match(styles, /\.new-session-page__autonomy-dot \{[^}]*width: 6px;\s*height: 6px;\s*border-radius: 999px;\s*background: var\(--accent\);/su);
-  assert.match(styles, /\.new-session-page__autonomy-option\[data-autonomy-option="full-auto"\] \.new-session-page__autonomy-dot \{ background: var\(--warn\); \}/u);
+  assert.doesNotMatch(styles, /new-session-page__autonomy-dot/u);
   // The phone's own sizing keeps the three options tappable under a column of chips.
   assert.match(styles, /@media \(max-width: 560px\) \{\s*\.new-session-page__autonomy-option \{ min-height: 28px; padding: 0 11px; font-size: 12.5px; \}/u);
 });

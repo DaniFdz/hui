@@ -6080,8 +6080,8 @@ chip's popover, so the form looked the same whichever mode it was about to start
   menu.
 - **Two controls, one value.** The switch and the model chip's Autonomy control both read and write the form's mode: a
   choice in either moves the other, and the session starts on what both show.
-- **The two Autonomous modes read apart.** The pressed Plan-first and Full-auto options carry an accent and a warning dot
-  the reasoning panel already gives them, and Off stays neutral, so a mode that writes code without asking is not a
-  button that looks like the others.
+- **The two Autonomous modes read apart.** The pressed Plan-first and Full-auto options carry the accent and warning
+  text colours the reasoning panel already gives them, and Off stays neutral, so a mode that writes code without asking
+  is not a button that looks like the others.
 - **The switch stays quiet.** Its untouched options are muted text in a plain track, and only the pressed one is a raised
   pill, so the three choices sit beside the other picks rather than above them.

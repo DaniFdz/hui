@@ -672,7 +672,7 @@ function renderAutonomySwitch(props: HomeProps) {
   return html`<div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">
     ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" class="new-session-page__autonomy-option" data-autonomy-option=${value}
       aria-pressed=${String(mode === value)} ?disabled=${props.launching}
-      @click=${() => { if (mode !== value) props.onSelectLaunchAutonomous(value); }}>${mode === value && value !== "off" ? html`<span class="new-session-page__autonomy-dot" aria-hidden="true"></span>` : nothing}${text}</button>`)}
+      @click=${() => { if (mode !== value) props.onSelectLaunchAutonomous(value); }}>${text}</button>`)}
   </div>`;
 }
 
