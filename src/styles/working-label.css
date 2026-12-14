@@ -33,7 +33,7 @@ hui-working-label {
 @media (prefers-reduced-motion: no-preference) {
   .hui-working-label::after {
     opacity: 1;
-    animation: huiWorkingLabelSweep 4.2s ease-in-out infinite;
+    animation: huiWorkingLabelSweep 4.2s var(--ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
   }
 }
 

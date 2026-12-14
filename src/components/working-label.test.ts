@@ -40,7 +40,8 @@ test("the live region reads the current label alone", () => {
 test("the shimmer moves only for a reader who allows motion, and stands still for one who does not", () => {
   const gate = styles.indexOf("@media (prefers-reduced-motion: no-preference)");
   assert.ok(gate > 0, "the sweep is gated on the reader allowing motion");
-  assert.match(styles.slice(gate), /animation: huiWorkingLabelSweep 4\.2s ease-in-out infinite;/u);
+  assert.match(styles.slice(gate), /animation: huiWorkingLabelSweep 4\.2s var\(--ease-in-out, /u,
+    "the sweep eases with the shared token, so the whole app moves on one curve");
   assert.doesNotMatch(styles.slice(0, gate), /animation:/u, "nothing sweeps outside the gate");
   assert.doesNotMatch(styles, /prefers-reduced-motion: reduce/u, "a block that only repeated the box's own still state is gone");
   assert.doesNotMatch(styles, /backdrop-filter/u);
