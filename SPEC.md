@@ -6068,3 +6068,20 @@ card now links the pull requests the session that asked it created.
   keeps that label and that address in its head, as it drew them before.
 - **A link opens GitHub in a new tab**, carrying `noreferrer noopener`, and leaves HUI where it was:
   the card's options, its box for words, **Open session**, **Dismiss** and its context are unchanged.
+
+### New Session names its autonomy mode on the form (2026-12-14)
+
+The owner started a chat without noticing which Autonomy mode it would run in: the choice existed only inside the model
+chip's popover, so the form looked the same whichever mode it was about to start.
+
+- **The mode is a switch on the form itself.** New Session draws `Off`, `Plan-first` and `Full-auto` side by side in the
+  row that holds the group and checkout picks, in the reasoning panel's own order and words, with the mode it will start
+  on pressed. The operator reads the choice without opening anything and changes it with one click rather than through a
+  menu.
+- **Two controls, one value.** The switch and the model chip's Autonomy control both read and write the form's mode: a
+  choice in either moves the other, and the session starts on what both show.
+- **The two Autonomous modes read apart.** The pressed Plan-first and Full-auto options carry the accent and warning
+  text colours the reasoning panel already gives them, and Off stays neutral, so a mode that writes code without asking
+  is not a button that looks like the others.
+- **The switch stays quiet.** Its untouched options are muted text in a plain track, and only the pressed one is a raised
+  pill, so the three choices sit beside the other picks rather than above them.

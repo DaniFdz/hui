@@ -1191,6 +1191,57 @@ test("New Session opens the same model and reasoning picker the chat's chip does
   assert.doesNotMatch(html, /chat-controls__effort-picker/u, "and no separate effort trigger beside it");
 });
 
+test("New Session draws the mode it will start on as one three-way switch, and a click on it sets the mode the model chip shows", async () => {
+  const { renderHome } = await import("./home.ts");
+  const styles = readStyles("../styles/openclaw-launch.css");
+  const form = (overrides: Record<string, unknown> = {}) => renderWorkerSession("idle", { session: undefined, groups: [], workers: [], directorySuggestions: [], launchModels: [OPUS], launchModel: OPUS, ...overrides });
+  const modes = [["off", "Off"], ["plan-first", "Plan-first"], ["full-auto", "Full-auto"]] as const;
+  const rendered = await Promise.all(modes.map(([mode]) => form({ launchAutonomous: mode })));
+  const planFirst = rendered[1]!;
+
+  // The mode is on the form as a switch of its own, before the model chip: the operator reads it without opening a panel.
+  for (const [index, [mode, label]] of modes.entries()) {
+    const html = rendered[index]!;
+    assert.match(html, /<div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">/u, "one group, not a menu");
+    assert.ok(html.indexOf('data-testid="new-session-autonomy-switch"') < html.indexOf('data-testid="new-session-composer-shell"'), "in the form's own chip row");
+    assert.ok(html.indexOf('aria-label="Choose session group"') < html.indexOf('data-testid="new-session-autonomy-switch"'), "after the group picker");
+    // Three options, all on the form, each naming its own mode and pressed only where it is the one the session starts on.
+    for (const [value, text] of modes) {
+      const pressed = value === mode;
+      assert.ok(html.includes(`class="new-session-page__autonomy-option" data-autonomy-option=${value} aria-pressed=${pressed} ?disabled= @click=>${text}</button>`), `${mode} draws ${value} as ${pressed ? "pressed" : "unpressed"}: ${label}`);
+    }
+  }
+  assert.doesNotMatch(planFirst, /<details[^>]*new-session-page__autonomy/u, "the switch opens nothing");
+  const starting = await form({ launchAutonomous: "full-auto", launching: true });
+  const switchMarkup = starting.slice(starting.indexOf('data-testid="new-session-autonomy-switch"'), starting.indexOf("</div>", starting.indexOf('data-testid="new-session-autonomy-switch"')));
+  assert.equal(switchMarkup.match(/\?disabled=true/gu)?.length, 3, "every mode is disabled while the form is starting");
+
+  // One click reports the choice and the mode already on sticks nothing: there is no menu to close and no chip to refocus.
+  const choose = async (mode: string) => {
+    const launched: string[] = [];
+    const view = renderHome(await workerSession("idle", {
+      session: undefined, groups: [], workers: [], directorySuggestions: [], launchModels: [OPUS], launchModel: OPUS,
+      launchAutonomous: mode, onSelectLaunchAutonomous: (picked: string) => launched.push(picked),
+    }) as unknown as import("./home.ts").HomeProps);
+    const click = clickHandler(view, "data-autonomy-option=");
+    assert.equal(typeof click, "function", "each option binds its own click handler");
+    click!({} as unknown as MouseEvent);
+    return launched;
+  };
+  assert.deepEqual(await choose("plan-first"), ["off"], "the first option switches the mode in one click");
+  assert.deepEqual(await choose("off"), [], "the mode already on is not a change");
+
+  // The pressed option is a raised neutral pill, and the two Autonomous modes take the reasoning panel's text colours.
+  assert.match(styles, /\.new-session-page__autonomy-switch \{[^}]*display: inline-flex;[^}]*border: 1px solid var\(--border\);[^}]*border-radius: 999px;\s*background: var\(--bg\);/su);
+  assert.match(styles, /\.new-session-page__autonomy-option \{[^}]*height: 22px;[^}]*font-size: 11.5px;[^}]*cursor: pointer;/su);
+  assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\] \{[^}]*border-color: var\(--border-strong\);\s*background: var\(--card\);\s*color: var\(--text-strong\);[^}]*font-weight: 600;/su);
+  assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\]\[data-autonomy-option="plan-first"\] \{ color: var\(--link\); \}/u);
+  assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\]\[data-autonomy-option="full-auto"\] \{ color: var\(--warn\); \}/u);
+  assert.doesNotMatch(styles, /new-session-page__autonomy-dot/u);
+  // The phone's own sizing keeps the three options tappable under a column of chips.
+  assert.match(styles, /@media \(max-width: 560px\) \{\s*\.new-session-page__autonomy-option \{ min-height: 28px; padding: 0 11px; font-size: 12.5px; \}/u);
+});
+
 test("one activity disclosure holds a stretch, closed until the user asks to inspect it", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
   const styles = readStyles("../styles/openclaw-chat.css");
