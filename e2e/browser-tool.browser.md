@@ -377,6 +377,56 @@ five-minute timeout, instead of typing into the page itself.
   with a real headless browser, along with input being ignored once nothing
   waits), and the page reported no console errors.
 
+## Antibot challenge
+
+Verified on 2026-12-13 by the shared test `AGENT-081` on the web target at
+1440×900 (`npx e2e run --target web --tag AGENT-081`), against the fixture
+provider on this checkout, and by the same prompt typed into the chat of an
+isolated launcher instance (`node e2e/visual-verification.mjs launch`, doctor
+green before and after). The prompt `E2E_BROWSER_CHALLENGE` opens
+`http://127.0.0.1:<provider port>/browser-challenge-fixture`, which the provider
+fixture answers with status 403, `cf-mitigated: challenge` and a Cloudflare-shaped
+document (`<title>Just a moment...</title>`, a `<noscript>` line and
+`/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1`).
+
+- The one `browser` call was `open`, and its result read "Opened tab t1.",
+  "Tab t1 · Just a moment...", the URL, then "Blocked by antibot challenge
+  (cloudflare): Cloudflare served a browser challenge instead of the page. Do not
+  reload or retry in a loop; hand off once to the operator or use a non-browser
+  source." and "To clear it by hand, call handoff once with one sentence saying
+  what the operator must do; HUI's browser keeps the cookies of the challenge
+  they clear, so later calls pass. If a second block appears on the same attempt,
+  stop there and report it instead of retrying.", above the page snapshot (one
+  `heading "Just a moment..."` line, no page content to read).
+- The reply read "The page was blocked: Blocked by antibot challenge
+  (cloudflare): Cloudflare served a browser challenge instead of the page. Do not
+  reload or retry in a loop; hand off once to the operator or use a non-browser
+  source.", the handoff line above, and "I stopped after one page; I did not
+  reload and I did not try to get past the check."
+- The turn's settled activity trail named a single browser step ("Worked for 1s ·
+  1 browser step" in the recorded run) and held exactly one `Opened 127.0.0.1 …
+  Done` row, so nothing reloaded or retried its way deeper into the challenge.
+  The fixture is what makes that row a proof: it repeats the two lines only when
+  the result carried them, and otherwise reloads the tab once and answers "The
+  challenge page was not reported as an antibot block, so I retried once." Both
+  branches were checked against the fixture server on its own: with the two
+  lines in the `tool_result` it answered with them and called nothing, and
+  without them its next call was `{"action":"reload"}` and its answer after that
+  was the retry sentence. The app pass reached only the first, since the hint was
+  always there to read.
+- The result's own details carried `{"antibot":{"kind":"cloudflare",
+  "signal":"challenge-platform-script"}}`: the signal is HUI's fixed token, not
+  page text. It is the markup signal and not `cf-mitigated-header` because a live
+  navigation supplies no response headers — CDP reports them only while a request
+  log is capturing, and the browser tool reads no log — so here Cloudflare was
+  recognised from its challenge script, its cookie name and its title.
+- A dashboard view was not involved and no phone pass was run for this case; the
+  catalogue marks it phone-required because the phone shows the same chat, and
+  the shared test is tagged for the web target. The kinds other than Cloudflare,
+  the header signal, and a later navigation to an ordinary page carrying no such
+  line are covered by `server/browser/antibot.test.ts` and
+  `server/browser/manager-antibot.test.ts`, which this pass did not run.
+
 ## Limits
 
 - Windowed mode was verified only as a refusal on a display-less Linux host;

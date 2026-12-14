@@ -84,6 +84,20 @@ const toolResultTexts = (messages) => (Array.isArray(messages) ? messages : []).
 const browserPace = (body) => flattenedText(body.messages).includes("E2E_BROWSER_SLOW")
   ? new Promise((resolve) => setTimeout(resolve, 1_500))
   : Promise.resolve();
+/** For an antibot check: a Cloudflare-shaped challenge document, served with the
+ * vendor's own mitigation header, so a navigation reports a block instead of a page. */
+const BROWSER_CHALLENGE_PAGE = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Just a moment...</title>
+</head>
+<body>
+  <h1>Just a moment...</h1>
+  <noscript>Enable JavaScript and cookies to continue</noscript>
+  <script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script>
+</body>
+</html>`;
 const BROWSER_FIXTURE_PAGE = `<!doctype html>
 <html lang="en">
 <head>
@@ -358,6 +372,10 @@ const server = createServer(async (request, response) => {
   if (request.method === "GET" && url.pathname === "/browser-fixture") {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     return response.end(BROWSER_FIXTURE_PAGE);
+  }
+  if (request.method === "GET" && url.pathname === "/browser-challenge-fixture") {
+    response.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "cf-mitigated": "challenge" });
+    return response.end(BROWSER_CHALLENGE_PAGE);
   }
   if (request.method === "GET" && url.pathname === "/browser-cookie-fixture") {
     const signedIn = (request.headers.cookie ?? "").split(";").some((pair) => pair.split("=")[0]?.trim() === "hui_import");
@@ -1207,10 +1225,40 @@ const server = createServer(async (request, response) => {
     return finish(response);
   }
 
+  // The agent lands on a served antibot challenge: the call tells it once, so it reports the block instead of
+  // reloading or retrying the page; the follow-up below reloads only when that report never reached it.
+  if (source.includes("E2E_BROWSER_CHALLENGE") && !source.includes("Name this coding-agent session")) {
+    if (!(Array.isArray(body.tools) ? body.tools : []).some((tool) => tool?.name === "browser")) {
+      text(response, "The browser tool is not available in this session.");
+      return finish(response);
+    }
+    await browserPace(body);
+    toolUse(response, "tool-e2e-challenge-open", "browser", { action: "open", url: `http://127.0.0.1:${port}/browser-challenge-fixture` });
+    return finish(response, "tool_use");
+  }
+  // The agent reads what the call reported: the block line and the handoff line under it make it stop, and it quotes
+  // both; without them it does what an uninformed agent does and reloads the same tab once, so a hint that never
+  // reaches it shows up as a retry instead of passing quietly.
+  if (latestToolResult?.id === "tool-e2e-challenge-open") {
+    const lines = toolResultTexts(body.messages).join("\n").split("\n");
+    const at = lines.findIndex((line) => /^Blocked by antibot challenge \([a-z]+\):/u.test(line));
+    if (at < 0) {
+      await browserPace(body);
+      toolUse(response, "tool-e2e-challenge-reload", "browser", { action: "reload" });
+      return finish(response, "tool_use");
+    }
+    text(response, `The page was blocked: ${lines.slice(at, at + 2).join("\n")}\n\nI stopped after one page; I did not reload and I did not try to get past the check.`);
+    return finish(response);
+  }
+  if (latestToolResult?.id === "tool-e2e-challenge-reload") {
+    text(response, "The challenge page was not reported as an antibot block, so I retried once.");
+    return finish(response);
+  }
+
   // A real PI browser tool call against HUI's managed headless browser:
   // open the fixture page, type into the field found in the snapshot, click,
   // read the text page JavaScript rendered, then capture a screenshot.
-  if (source.includes("E2E_BROWSER") && !source.includes("E2E_BROWSER_HANDOFF") && !source.includes("E2E_BROWSER_TAKEOVER") && !source.includes("E2E_BROWSER_BLOCKED") && !source.includes("E2E_BROWSER_SECRET") && !source.includes("E2E_BROWSER_STEPS") && !source.includes("E2E_BROWSER_LOOP") && !source.includes("E2E_BROWSER_FRAME") && !source.includes("E2E_BROWSER_NETWORK") && !source.includes("E2E_BROWSER_SNAPSHOT_DIFF") && !source.includes("E2E_BROWSER_UPLOAD") && !source.includes("E2E_BROWSER_PERFORMANCE") && !source.includes("E2E_BROWSER_SKILL") && !source.includes("E2E_BROWSER_STORAGE") && !source.includes("E2E_BROWSER_ANNOTATE") && !source.includes("Name this coding-agent session")) {
+  if (source.includes("E2E_BROWSER") && !source.includes("E2E_BROWSER_CHALLENGE") && !source.includes("E2E_BROWSER_HANDOFF") && !source.includes("E2E_BROWSER_TAKEOVER") && !source.includes("E2E_BROWSER_BLOCKED") && !source.includes("E2E_BROWSER_SECRET") && !source.includes("E2E_BROWSER_STEPS") && !source.includes("E2E_BROWSER_LOOP") && !source.includes("E2E_BROWSER_FRAME") && !source.includes("E2E_BROWSER_NETWORK") && !source.includes("E2E_BROWSER_SNAPSHOT_DIFF") && !source.includes("E2E_BROWSER_UPLOAD") && !source.includes("E2E_BROWSER_PERFORMANCE") && !source.includes("E2E_BROWSER_SKILL") && !source.includes("E2E_BROWSER_STORAGE") && !source.includes("E2E_BROWSER_ANNOTATE") && !source.includes("Name this coding-agent session")) {
     if (!(Array.isArray(body.tools) ? body.tools : []).some((tool) => tool?.name === "browser")) {
       text(response, "The browser tool is not available in this session.");
       return finish(response);

@@ -544,6 +544,16 @@ const cases: UseCase[] = [
     phone: "backlog",
   },
   {
+    id: "AGENT-081",
+    title: "Report a blocked page instead of retrying it",
+    behaviour: "A navigation onto an antibot challenge — open, navigate, back, forward or reload — carries Blocked by antibot challenge (cloudflare): Cloudflare served a browser challenge instead of the page. above the page snapshot, naming the vendor's kind (cloudflare, datadome, perimeterx, google, akamai or captcha) and what it served instead of the page, then Do not reload or retry in a loop; hand off once to the operator or use a non-browser source., and a second line telling the agent to clear it by hand with one handoff whose clearance cookies HUI's browser keeps, and to stop there and report a second block on the same attempt instead of retrying. The agent's reply quotes both lines rather than retrying, so the turn holds one browser call and no reload; the fixture reloads once when the line is missing, so the one call is what proves the hint reached it.",
+    spec: BROWSER,
+    surfaces: ["tool:browser"],
+    journeys: ["browser-tool"],
+    web: "required",
+    phone: "required",
+  },
+  {
     id: "AGENT-055",
     title: "Watch the agent browse in the chat",
     behaviour: "As soon as a browser call starts, a Browser preview card under that activity shows Connecting… then Live and Opening the page…, then the page with its title and URL, repainting as the agent works, with its latest action (Typed 9 characters into e1 …, Clicked e2 … with a click marker). When the turn ends Live disappears and the last frame stays with its last action; a later browser turn moves the card to the new activity. No panel opens by itself.",
