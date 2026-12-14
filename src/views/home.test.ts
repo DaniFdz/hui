@@ -2965,16 +2965,17 @@ test("Run status draws the tree's findings with totals, agent toggles and a capp
   assert.match(feed, /data-finding-id=f1 data-finding-session=s data-severity=critical aria-label=Critical finding: Fix the picker, from this session, at Picker\.ts:42, 2m/u);
   // The severity chip carries the visible word, so the row reads without colour or its accessible name.
   assert.match(feed, /<span class="chat-run-status__finding-severity" data-severity=critical>Critical<\/span>/u, "the critical row prints its severity word");
-  assert.match(feed, /chat-run-status__finding-title">Fix the picker</u);
-  assert.match(feed, /chat-run-status__finding-source">This session</u);
-  assert.match(feed, /<code class="chat-run-status__finding-location">Picker\.ts:42<\/code>/u);
-  assert.match(feed, /chat-run-status__finding-age">2m</u);
+  // A row reads as two lines: its chip, title and age, then the source with its optional location beneath them.
+  assert.match(feed, /chat-run-status__finding-severity" data-severity=critical>Critical<\/span>\s*<span class="chat-run-status__finding-title">Fix the picker<\/span>\s*<span class="chat-run-status__finding-age">2m<\/span>\s*<span class="chat-run-status__finding-meta">\s*<span class="chat-run-status__finding-source">This session<\/span>\s*<span class="chat-run-status__finding-separator" aria-hidden="true">·<\/span>\s*<code class="chat-run-status__finding-location">Picker\.ts:42<\/code>\s*<\/span>\s*<\/button>/u,
+    "the critical row draws its chip, title and age over its source and location");
   assert.match(feed, /<span class="chat-run-status__finding-severity" data-severity=warning>Warning<\/span>/u, "the warning row prints its severity word");
   assert.match(feed, /<span class="chat-run-status__finding-severity" data-severity=note>Note<\/span>/u, "the note rows print their severity word");
   assert.match(feed, /data-finding-id=f2 data-finding-session=child data-severity=warning aria-label=Warning finding: Drop the native select, from Helper, 4m/u);
-  // A row without a location leaves the location column out, so the age ends at the row's own right padding.
-  assert.match(feed, /class="chat-run-status__finding chat-run-status__finding--no-location" data-finding-id=f2 /u);
-  assert.match(feed, /class="chat-run-status__finding" data-finding-id=f1 /u, "a row with a location keeps the full grid");
+  // A row without a location keeps the same two-line grid, its meta line holding the source alone.
+  assert.match(feed, /chat-run-status__finding-severity" data-severity=warning>Warning<\/span>\s*<span class="chat-run-status__finding-title">Drop the native select<\/span>\s*<span class="chat-run-status__finding-age">4m<\/span>\s*<span class="chat-run-status__finding-meta">\s*<span class="chat-run-status__finding-source">Helper<\/span>\s*<\/span>\s*<\/button>/u,
+    "a finding without a location draws its source alone in the same row shape");
+  assert.equal([...feed.matchAll(/class="chat-run-status__finding"/gu)].length, 4, "every row keeps the same grid, with or without a location");
+  assert.doesNotMatch(feed, /finding--no-location/u, "no row changes its grid for a missing location");
   assert.doesNotMatch(feed, /chat-run-status__finding-location[^<]*<[^/]*Drop/u, "a finding without a location draws no path");
   assert.match(section, /class="chat-run-status__note">\+2 more</u);
   assert.doesNotMatch(section, / title=/, "no new finding control asks a native tooltip to explain it");
@@ -3097,9 +3098,15 @@ test("the Findings section is built lazily, keyed by finding, animated and quiet
   assert.match(styles, /\.chat-run-status__finding-agent\[aria-pressed="true"\] \{[^}]*border-color: color-mix\(in srgb, var\(--accent\) 45%, transparent\);[^}]*background: color-mix\(in srgb, var\(--accent\) 12%, transparent\);/s);
   assert.match(styles, /\.chat-run-status__finding-bar \{[^}]*width: 42px;[^}]*height: 4px;[^}]*border-radius: 999px;/s);
   assert.match(styles, /\.chat-run-status__finding-count \{[^}]*font-size: 10\.5px;[^}]*font-weight: 600;/s);
-  assert.match(styles, /\.chat-run-status__finding \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto auto auto;[^}]*animation: chat-run-status-finding-in 180ms var\(--ease-out, ease-out\) both;/s);
-  assert.match(styles, /\.chat-run-status__finding--no-location \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto auto;/s,
-    "a row without a location leaves its column out");
+  assert.match(styles, /\.chat-run-status__finding \{[^}]*display: grid;[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto;[^}]*grid-template-areas:\s*"severity title age"\s*"\. meta meta";[^}]*align-items: center;[^}]*gap: 2px 7px;[^}]*animation: chat-run-status-finding-in 180ms var\(--ease-out, ease-out\) both;/s,
+    "a finding reads as two lines: chip, title and age over the meta line");
+  assert.doesNotMatch(styles, /chat-run-status__finding--no-location/u, "no row changes shape for a missing location");
+  assert.match(styles, /\.chat-run-status__finding-meta \{[^}]*display: flex;[^}]*align-items: center;[^}]*gap: 5px;[^}]*min-width: 0;[^}]*font-size: 11px;[^}]*line-height: 1\.35;/s);
+  assert.match(styles, /\.chat-run-status__finding-source \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/s);
+  assert.match(styles, /\.chat-run-status__finding-location \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*font: 10\.5px var\(--font-mono\);[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/s);
+  assert.match(styles, /\.chat-run-status__finding-separator \{[^}]*flex: none;[^}]*color: var\(--muted\);/s);
+  const findingRowCss = styles.slice(styles.indexOf(".chat-run-status__finding {"), styles.indexOf("@keyframes chat-run-status-finding-in"));
+  assert.doesNotMatch(findingRowCss, /max-width:\s*\d+%/u, "no finding column caps itself by a percentage of an auto track");
   // The severity word is a compact chip in the suggestion card's own type, coloured by severity.
   assert.match(styles, /\.chat-run-status__finding-severity \{[^}]*font-size: 9\.5px;[^}]*font-weight: 700;[^}]*text-transform: uppercase;/s);
   assert.match(styles, /\.chat-run-status__finding-severity\[data-severity="critical"\] \{[^}]*var\(--danger\)/s);
@@ -3109,10 +3116,11 @@ test("the Findings section is built lazily, keyed by finding, animated and quiet
   const reduced = styles.slice(styles.indexOf("@media (prefers-reduced-motion: reduce) {", styles.indexOf("@keyframes chat-run-status-finding-in")));
   assert.match(reduced, /\.chat-run-status__finding \{ animation: none; \}/u, "reduced motion drops the entrance animation");
   const phone = styles.slice(styles.indexOf("@media (max-width: 480px) {"));
-  assert.match(phone, /\.chat-run-status__finding-location,\s*\.chat-run-status__finding-agent-progress \{\s*display: none;\s*\}/u,
-    "a phone keeps each finding on one line");
-  assert.match(phone, /\.chat-run-status__finding \{\s*grid-template-columns: auto minmax\(0, 1fr\) auto auto;\s*\}/u,
-    "a phone drops the hidden location column from the finding grid");
+  assert.match(phone, /\.chat-run-status__finding-location,\s*\.chat-run-status__finding-separator,\s*\.chat-run-status__finding-agent-progress \{\s*display: none;\s*\}/u,
+    "a phone drops the path and its separator, so the meta line keeps the source alone");
+  assert.doesNotMatch(phone, /\.chat-run-status__finding \{\s*grid-template-columns/u,
+    "the finding grid keeps its three columns on a phone, the hidden path leaving no trailing gutter");
+  assert.doesNotMatch(phone, /chat-run-status__finding-source/u, "the source stays on a phone");
   assert.match(phone, /\.chat-run-status__finding-agent \{\s*grid-template-columns: 16px minmax\(0, 1fr\) auto;\s*\}/u,
     "and the hidden progress column from the agent grid");
   const findingStyles = styles.slice(styles.indexOf("/* Findings:"), styles.indexOf("@keyframes chat-run-status-finding-in"));

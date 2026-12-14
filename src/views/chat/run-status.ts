@@ -256,14 +256,17 @@ function renderFindingAgentMark(state: FindingAgentState) {
   return icons.circle;
 }
 
-/** One finding's row in the feed: its severity chip, title, source, location and age, opening its suggestion card. */
+/**
+ * One finding's row in the feed, reading as two lines: its severity chip, title and age on the first and the source
+ * with its optional location beneath them, opening its suggestion card.
+ */
 function findingRow(props: RunStatusProps, finding: SessionFinding) {
   const severity = findingSeverity(finding.severity);
   const own = finding.sessionId === props.session.id;
   const location = finding.location?.trim();
   return html`<button
     type="button"
-    class="chat-run-status__finding${location ? "" : " chat-run-status__finding--no-location"}"
+    class="chat-run-status__finding"
     data-finding-id=${finding.id}
     data-finding-session=${finding.sessionId}
     data-severity=${severity}
@@ -280,9 +283,11 @@ function findingRow(props: RunStatusProps, finding: SessionFinding) {
   >
     <span class="chat-run-status__finding-severity" data-severity=${severity}>${FINDING_SEVERITY_LABEL[severity]}</span>
     <span class="chat-run-status__finding-title">${finding.title}</span>
-    <span class="chat-run-status__finding-source">${own ? "This session" : finding.agent}</span>
-    ${location ? html`<code class="chat-run-status__finding-location">${location}</code>` : nothing}
     <span class="chat-run-status__finding-age">${findingAge(finding.createdAt)}</span>
+    <span class="chat-run-status__finding-meta">
+      <span class="chat-run-status__finding-source">${own ? "This session" : finding.agent}</span>
+      ${location ? html`<span class="chat-run-status__finding-separator" aria-hidden="true">·</span><code class="chat-run-status__finding-location">${location}</code>` : nothing}
+    </span>
   </button>`;
 }
 

@@ -994,13 +994,18 @@
   gap: 1px;
 }
 
+/* A row reads as two lines so neither its title nor its source collapses in a narrow panel: the severity chip, the
+   title and the age on the first, and the source with its optional location spanning title and age beneath them. */
 .chat-run-status__finding {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "severity title age"
+    ". meta meta";
   align-items: center;
-  gap: 7px;
+  gap: 2px 7px;
   width: 100%;
-  padding: 5px 4px;
+  padding: 3px 4px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1009,11 +1014,6 @@
   text-align: start;
   cursor: pointer;
   animation: chat-run-status-finding-in 180ms var(--ease-out, ease-out) both;
-}
-
-/* A row without a location leaves its column out, so the age ends at the row's own right padding. */
-.chat-run-status__finding--no-location {
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
 }
 
 .chat-run-status__finding:hover,
@@ -1030,6 +1030,7 @@
    severity, so a row reads without relying on colour or the row's accessible name. */
 .chat-run-status__finding-severity {
   flex: none;
+  grid-area: severity;
   padding: 1px 5px;
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -1061,24 +1062,46 @@
 }
 
 .chat-run-status__finding-title {
+  grid-area: title;
+  min-width: 0;
   overflow: hidden;
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chat-run-status__finding-source {
-  max-width: 30%;
-  overflow: hidden;
+/* The meta line sits under the title and shares its room with the age: the source gives way before the location, and
+   the location ellipses rather than wrapping. */
+.chat-run-status__finding-meta {
+  display: flex;
+  grid-area: meta;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
   color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.chat-run-status__finding-source {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.chat-run-status__finding-separator {
+  flex: none;
+  color: var(--muted);
+}
+
 .chat-run-status__finding-location {
-  max-width: 28%;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--muted);
   font: 10.5px var(--font-mono);
@@ -1087,6 +1110,7 @@
 }
 
 .chat-run-status__finding-age {
+  grid-area: age;
   justify-self: end;
   color: var(--muted);
   font-size: 10.5px;
@@ -1183,17 +1207,15 @@
     padding-inline-start: 11px;
   }
 
-  /* A phone keeps each finding on one line: the path and the agent's progress are what give way, and their columns
-     leave the grids with them so no empty gutter trails the row. */
-  .chat-run-status__finding {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-  }
-
+  /* A phone keeps each finding's first line whole: the location and a helper's progress give way, so the meta line
+     under the title carries the source alone, and the progress column leaves the agent grid with it so no empty
+     gutter trails the row. */
   .chat-run-status__finding-agent {
     grid-template-columns: 16px minmax(0, 1fr) auto;
   }
 
   .chat-run-status__finding-location,
+  .chat-run-status__finding-separator,
   .chat-run-status__finding-agent-progress {
     display: none;
   }

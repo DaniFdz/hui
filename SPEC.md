@@ -2393,19 +2393,21 @@ The shell also clears the filter once it names no agent the panel draws — neit
 session holding a finding nor an active helper of the latest batch — so a later finding
 from that agent starts the feed unfiltered rather than re-engaging a stale filter.
 
-**Latest findings** lists the tree's findings newest first — each row a severity chip
-carrying its visible word (Critical, Warning or Note) in the suggestion card's own
-type, coloured by severity, then its title, the agent that recorded it or **This
-session**, its location and its age (`now`, `5s`, `2m`, `1h`, `2d`) — capped at four
-rows with a muted **+N more** below them. A row without a location leaves the location
-column out, so its age ends at the row's own right padding. The feed is a polite live
-region that is mounted as soon as the section is open, even before its first finding
-arrives, and it announces additions, so a finding recorded while the panel stays open
-enters on its own: the panel is never reopened or touched for it. Each new row fades
-and slides in briefly, blurring nothing behind it, and a window that asks for reduced
-motion gets no entrance at all. At 480px and narrower the location text and a helper's
-progress drop out of the row, leaving its severity chip, title, source and age, and
-their columns leave the grid with them so no empty gutter trails a row.
+**Latest findings** lists the tree's findings newest first — each row reads as two calm
+lines so no column collapses in a narrow panel: a severity chip carrying its visible
+word (Critical, Warning or Note) in the suggestion card's own type, coloured by
+severity, its title and its age (`now`, `5s`, `2m`, `1h`, `2d`) on the first, and
+beneath them, under the title, the agent that recorded it or **This session** followed,
+only when the finding carries one, by a muted `·` and its location in monospace — capped
+at four rows with a muted **+N more** below them. A row without a location draws its
+source alone on that second line. The feed is a polite live region that is mounted as
+soon as the section is open, even before its first finding arrives, and it announces
+additions, so a finding recorded while the panel stays open enters on its own: the
+panel is never reopened or touched for it. Each new row fades and slides in briefly,
+blurring nothing behind it, and a window that asks for reduced
+motion gets no entrance at all. At 480px and narrower the location drops out of the
+row, leaving the meta line its source, and a helper's progress leaves its row too, so
+no empty gutter trails the agent grid.
 Nothing of the section is built while the panel is closed: a closed pill holds no
 finding rows.
 
