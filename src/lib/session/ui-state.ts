@@ -38,8 +38,8 @@ type NoteState = { note: string; noteLevel: NoteLevel; recoveryNotice: string };
 
 /**
  * A runtime notice becomes the note. A recovery notice narrates a retry inside
- * the run (a provider retry or the model fallback): once the run settles or
- * fails, its outcome supersedes it, so the toast closes unless another note has
+ * the run (a provider retry on the same model): once the run settles or fails,
+ * its outcome supersedes it, so the toast closes unless another note has
  * replaced it. Any other notice, such as a refused command, stays.
  */
 export function noteAfterEvent(state: NoteState, event: RuntimeEvent): NoteState {
@@ -124,7 +124,7 @@ export function streamingForStatus(status: SessionStatus): boolean {
 }
 
 /**
- * A prompt composed on New Session belongs to the new session, but PI may
+ * An input composed on New Session belongs to the new session, but PI may
  * still be booting when the create request resolves. Release it exactly once
  * after both the runtime and its event stream are ready.
  */

@@ -12,7 +12,7 @@ import type { SessionView } from "../api/sessions.ts";
 
 const session: SessionView = {
   id: "investigation", title: "Why was \"Retry-safe checkout\" expensive?", group: "checkout-api", cwd: "/tmp/checkout-api",
-  displayCwd: "~/checkout-api", tool: "durable", status: "starting", stage: "investigation", stageOrigin: "default",
+  displayCwd: "~/checkout-api", tool: "durable", status: "starting",
   createdAt: "2026-06-01T00:00:00.000Z", updatedAt: "2026-06-01T00:00:00.000Z",
 };
 

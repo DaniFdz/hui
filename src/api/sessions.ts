@@ -4,27 +4,31 @@
  * the registry and the contract is fixed in `docs/api.md`; this module holds no session state of its own.
  */
 import type {
-  QuestionnaireQuestion, SessionList, SessionListUpdate, SessionSearchResult, SessionStage, SessionStatus, SessionView, TranscriptMetrics,
+  AutonomousMode, GroupSupervisorMode, QuestionnaireQuestion, SessionGroupCreateRequest, SessionList, SessionListUpdate,
+  SessionSearchResult, SessionStatus, SessionView, TranscriptMetrics,
 } from "./schema/sessions.ts";
 
 /** One question's answer from the questionnaire card: chosen labels and typed text. */
 export type QuestionnaireReply = { selected: readonly string[]; custom?: string };
 import type { CallRecord } from "./schema/calls.ts";
+import type { ModelMetric } from "./schema/model-metrics.ts";
 import type { RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionThinkingResponse, SideQuestionResult, SubagentTaskView } from "./schema/session-events.ts";
 import type { TaskSuggestion } from "./schema/task-suggestions.ts";
 import type { Watcher } from "./schema/watchers.ts";
-import { CLIENT_HEADERS, fetchJson, RESPONSE_TIMEOUT_MS, trackedFetch } from "./request.ts";
+import { CLIENT_HEADERS, fetchEventStream, fetchJson, RESPONSE_TIMEOUT_MS, trackedFetch } from "./request.ts";
 import { decodeSseFrame, reconnectDelay } from "../lib/event-stream.ts";
 import { OutdatedBuildError } from "./offline.ts";
 import { GatewayHttpError, isGatewayUnavailable } from "./gateway-error.ts";
 
-export type { SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
+export type { AutonomousMode, GroupSupervisorMode, ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
 export type {
   QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SubagentTaskView,
 } from "./schema/session-events.ts";
 
 const SESSIONS_URL = "/__hui/sessions";
 const CREATE_SESSION_TIMEOUT_MS = 120_000;
+/** The gateway must start answering an open within five seconds; the body may keep arriving after that. */
+export const OPEN_HEADER_TIMEOUT_MS = 5_000;
 /** Mirrors the server's close code for a session that no longer exists. */
 const SESSION_STREAM_GONE = 4404;
 const SESSION_STATUSES_URL = `${SESSIONS_URL}/events`;
@@ -91,6 +95,7 @@ export type RuntimeEvent =
   | { type: "turn_end" }
   | { type: "compaction_start"; reason: RuntimeCompaction["reason"]; blocking?: false; background?: true }
   | { type: "compaction_end"; reason: RuntimeCompaction["reason"]; outcome: "done" | "failed" | "cancelled"; willRetry: boolean; message?: string }
+  | { type: "model_metric"; metric: ModelMetric }
   | { type: "settled"; historyRefreshed?: boolean }
   | { type: "error"; message: string };
 
@@ -135,6 +140,10 @@ export type SessionSnapshot = {
   thinking?: string;
   /** Fast mode; absent when the runtime cannot change speed. */
   fast?: boolean;
+  /** Autonomous mode; absent when the session cannot carry it. */
+  autonomous?: boolean;
+  /** The mode behind it: plan-first or full-auto, and absent while it is off. */
+  autonomousMode?: AutonomousMode;
   queue: QueueSnapshot;
   questions: RuntimeQuestion[];
   subagents: SubagentTaskView[];
@@ -144,6 +153,8 @@ export type SessionSnapshot = {
   watchers?: Watcher[];
   /** A running compaction, or one that ended without a summary. */
   compaction?: RuntimeCompaction;
+  /** The session's latest measured model request; absent when it has measured none. */
+  modelMetric?: ModelMetric;
 };
 
 export type SessionStreamSnapshot = Omit<SessionSnapshot, "transcript"> & { transcript?: TranscriptEntry[] };
@@ -167,18 +178,25 @@ export function searchSessionTranscripts(query: string, signal: AbortSignal): Pr
   return fetchJson<SessionSearchResult>(`${SESSIONS_URL}/search?q=${encodeURIComponent(query)}`, { signal });
 }
 
-export async function createSessionGroup(name: string): Promise<SessionList> {
+export async function createSessionGroup(input: SessionGroupCreateRequest): Promise<SessionList> {
   const body = await fetchJson<Partial<SessionList>>("/__hui/session-groups", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(input),
   });
   return sessionList(body);
 }
 
 export async function updateSessionGroup(
   name: string,
-  patch: { name?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string; connectors?: Record<string, boolean> },
+  patch: {
+    name?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string;
+    connectors?: Record<string, boolean>;
+    /** The group's own New session default; an empty string clears it back to Settings' own. */
+    autonomousMode?: AutonomousMode | "";
+    /** The group's own supervisor setting; an empty string clears it back to Settings → Tools. */
+    supervisorMode?: GroupSupervisorMode | "";
+  },
 ): Promise<SessionList> {
   const body = await fetchJson<Partial<SessionList>>(
     `/__hui/session-groups/${encodeURIComponent(name)}`,
@@ -221,6 +239,8 @@ export async function createSession(input: {
   model?: string;
   thinking?: string;
   fast?: boolean;
+  /** The Autonomous mode the session starts in; a session created without one reports to the operator as before. */
+  autonomousMode?: AutonomousMode;
   worktree?: boolean;
   branchName?: string;
   baseRef?: string;
@@ -262,6 +282,7 @@ export async function openSession(
     `${SESSIONS_URL}/${encodeURIComponent(id)}/open`,
     { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
     signal,
+    OPEN_HEADER_TIMEOUT_MS,
   );
   if (!body.session || !body.snapshot) {
     throw new Error("Could not open that session.");
@@ -298,8 +319,6 @@ export async function renameSession(
     archived?: boolean;
     unread?: boolean;
     icon?: string;
-    /** Operator placement; `null` hands the stage back to the agent. */
-    stage?: SessionStage | null;
   },
 ): Promise<SessionView> {
   const body = await fetchJson<{ session?: SessionView }>(
@@ -370,6 +389,16 @@ export async function askSideQuestion(id: string, question: string): Promise<Sid
   });
 }
 
+/** Rebuilds the progress card; session updates deliver the confirmed result. The shared utility queue can wait
+ * behind other cards before its own 20-second call starts, so this mutation gets a five-minute response budget. */
+export async function recomputeSessionProgress(id: string): Promise<void> {
+  await fetchJson<{ ok?: boolean }>(`${SESSIONS_URL}/${encodeURIComponent(id)}/progress`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  }, undefined, 5 * 60_000);
+}
+
 export async function continueSession(id: string): Promise<void> {
   await fetchJson<{ ok?: boolean }>(`${SESSIONS_URL}/${encodeURIComponent(id)}/continue`, {
     method: "POST",
@@ -433,6 +462,16 @@ export async function setSessionThinking(id: string, level: string): Promise<str
     body: JSON.stringify({ level }),
   });
   return body.level ?? level;
+}
+
+/** The three-way control: what the gateway kept, which a refusal leaves as it was. */
+export async function setSessionAutonomous(id: string, mode: AutonomousMode): Promise<AutonomousMode> {
+  const body = await fetchJson<{ mode?: AutonomousMode }>(`${SESSIONS_URL}/${encodeURIComponent(id)}/autonomous`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+  return body.mode ?? mode;
 }
 
 export async function setSessionFast(id: string, fast: boolean): Promise<boolean> {
@@ -564,6 +603,8 @@ export type SessionStreamHandlers = {
   onModel: (model: RuntimeModel) => void;
   onThinking: (level: string) => void;
   onFast?: (fast: boolean) => void;
+  /** The mode the session now runs in; `off` when it was switched off. */
+  onAutonomous?: (mode: AutonomousMode) => void;
   /**
    * Called on every connect and reconnect. `live` means the stream delivered,
    * `reconnecting` means a retry is scheduled, `stopped` means no more retries
@@ -593,6 +634,15 @@ export type SessionStatusesHandlers = {
   onStatus: (update: SessionStatusUpdate) => void;
   /** The gateway's shared session list: full on connect unless it is still `heldRevision`, then only changes. */
   onSessions?: (update: SessionListUpdate) => void;
+  /** The stream ended and will not reconnect by itself (a refusal or this client's stop). */
+  onStop?: () => void;
+  /**
+   * Whether the gateway answers at all: `live` once a stream has delivered its handshake and first frames, or once the
+   * gateway answered and refused that stream; `lost` when an attempt ends without an answer (or a live connection ends).
+   * A refusal is an answer — the gateway is reachable either way — so only silence marks it offline. The shell shows the
+   * gateway as offline until the next `live`, so a page whose gateway went away keeps its way to another one.
+   */
+  onConnection?: (state: "live" | "lost") => void;
   heldRevision?: () => number;
 };
 
@@ -606,13 +656,24 @@ export function subscribeSessionStatuses(
   let attempt = 0;
 
   void (async () => {
-    while (!abort.signal.aborted) {
-      const outcome = await connectStatusesOnce(handlers, abort.signal, fetcher, () => {
-        attempt = 0;
-      });
-      if (abort.signal.aborted || outcome.kind === "refused") return;
-      attempt += 1;
-      await sleep(reconnectDelay(attempt), abort.signal);
+    try {
+      while (!abort.signal.aborted) {
+        const outcome = await connectStatusesOnce(handlers, abort.signal, fetcher, () => {
+          attempt = 0;
+          handlers.onConnection?.("live");
+        });
+        // This client's own stop is not a connection state, and a refusal is the gateway answering rather than silence.
+        if (abort.signal.aborted) return;
+        if (outcome.kind === "refused") {
+          handlers.onConnection?.("live");
+          return;
+        }
+        handlers.onConnection?.("lost");
+        attempt += 1;
+        await sleep(reconnectDelay(attempt), abort.signal);
+      }
+    } finally {
+      handlers.onStop?.();
     }
   })();
 
@@ -796,7 +857,7 @@ async function connectOnce(
       if (settled) return;
       try {
         const frame = JSON.parse(String(message.data)) as { event: string; data: unknown };
-        const stateFrame = ["snapshot", "transcript", "event", "status", "model", "thinking_level", "fast"].includes(frame.event);
+        const stateFrame = ["snapshot", "transcript", "event", "status", "model", "thinking_level", "fast", "autonomous"].includes(frame.event);
         if (!admitted && (!stateFrame || (heldRevision === undefined && frame.event !== "snapshot"))) {
           if (frame.event === "closed") finish({ kind: "ended" });
           else if (frame.event === "heartbeat" && !awaitingState) {
@@ -835,7 +896,7 @@ async function connectStatusesOnce(
   let response: Response;
   try {
     const held = handlers.heldRevision?.();
-    response = await fetcher(held ? `${SESSION_STATUSES_URL}?revision=${held}` : SESSION_STATUSES_URL, {
+    response = await fetchEventStream(fetcher, held ? `${SESSION_STATUSES_URL}?revision=${held}` : SESSION_STATUSES_URL, {
       headers: { ...CLIENT_HEADERS, accept: "text/event-stream" },
       cache: "no-store",
       signal,
@@ -922,6 +983,11 @@ function dispatch(name: string, payload: unknown, handlers: SessionStreamHandler
     case "fast":
       handlers.onFast?.((payload as { fast: boolean }).fast);
       break;
+    case "autonomous": {
+      const autonomy = payload as { autonomous?: boolean; mode?: AutonomousMode };
+      handlers.onAutonomous?.(autonomy.mode ?? (autonomy.autonomous === true ? "plan-first" : "off"));
+      break;
+    }
     case "closed":
       return true;
     default:

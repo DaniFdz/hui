@@ -1,10 +1,10 @@
 /**
  * One-off utility-model prompts that sit beside a session rather than in its conversation: naming a new
- * session and its worktree branch, suggesting a branch for a backlog task, and answering /btw side questions.
- * Naming always has a deterministic fallback, so a missing model or failed call never blocks session creation.
+ * session and its worktree branch, answering /btw side questions and rewriting a draft prompt. Naming always has a
+ * deterministic fallback, so a missing model or failed call never blocks session creation; a rewrite has none, so it
+ * reports why it could not run.
  */
 import type { Settings } from "../hui-settings.ts";
-import type { BacklogItem, SuggestedBranchName } from "../api/backlog.ts";
 import { fallbackBranchName, normalizeSuggestedBranchName } from "../git/branch-names.ts";
 import type { TranscriptEntry } from "../runtimes/types.ts";
 import { runPiUtilityPrompt } from "../runtimes/pi.ts";
@@ -129,7 +129,7 @@ export async function generateSessionNames(options: {
           `The branch already starts with the prefix "${prefix}", so return only the short description that follows it.`,
           "Return 2-4 lowercase English words joined by hyphens (kebab-case), describing what changes.",
           "Do not include type words such as feature, fix, bugfix, hotfix or chore, the prefix, slashes, quotes, or any explanation.",
-          "Examples: rate-limit-jira-proxy; retry-oauth-callback; document-backlog-file.",
+          "Examples: rate-limit-jira-proxy; retry-oauth-callback; tidy-release-logs.",
           "",
           `Session title: ${options.title}`,
         ];
@@ -156,62 +156,6 @@ export async function generateSessionTitle(options: {
   return (await generateSessionNames(options)).title;
 }
 
-const BRANCH_CONTEXT_MAX = 4_000;
-
-export type SuggestedWorktreeName = SuggestedBranchName;
-
-/** Task facts the utility model reads to name a branch, bounded. */
-function branchNameContext(item: Pick<BacklogItem, "title" | "problem" | "fix" | "jira">): string {
-  return [
-    `Title: ${item.title}`,
-    ...(item.jira?.summary && item.jira.summary !== item.title ? [`Jira summary: ${item.jira.summary}`] : []),
-    ...(item.jira?.description ? [`Description:\n${item.jira.description}`] : []),
-    ...(item.problem ? [`Problem:\n${item.problem}`] : []),
-    ...(item.fix ? [`Proposed fix:\n${item.fix}`] : []),
-  ].join("\n\n").slice(0, BRANCH_CONTEXT_MAX);
-}
-
-/**
- * Suggests the part of a new worktree branch after the configured prefix: a
- * 2-4 word kebab-case description from the task. Uses the utility model when
- * one is configured and falls back to the task title's first meaningful words
- * without one, on failure, or when the answer normalizes to nothing.
- */
-export async function suggestWorktreeName(options: {
-  cwd: string;
-  item: Pick<BacklogItem, "title" | "problem" | "fix" | "jira">;
-  settings: Settings;
-  run?: typeof runPiUtilityPrompt;
-}): Promise<SuggestedWorktreeName> {
-  const { item, settings } = options;
-  const jiraKey = item.jira?.key ?? "";
-  const fallback = (): SuggestedWorktreeName => ({ name: fallbackBranchName(item.title, jiraKey), source: "fallback" });
-  const model = settings.models.utility;
-  if (!model) return fallback();
-  const prefix = settings.branchPrefix;
-  const run = options.run ?? runPiUtilityPrompt;
-  try {
-    const result = await run({
-      cwd: options.cwd,
-      model,
-      prompt: [
-        "Name the Git branch for this coding task.",
-        `The branch already starts with the prefix "${prefix}", so return only the short description that follows it.`,
-        "Return 2-4 lowercase English words joined by hyphens (kebab-case), describing what changes.",
-        "Do not include type words such as feature, fix, bugfix, hotfix or chore, the prefix, a Jira key, slashes, quotes, or any explanation.",
-        "Examples: rate-limit-jira-proxy; retry-oauth-callback; document-backlog-file.",
-        "",
-        branchNameContext(item),
-      ].join("\n"),
-      timeoutMs: 20_000,
-    });
-    const name = normalizeSuggestedBranchName(result, { prefix, jiraKey });
-    return name ? { name, source: "model" } : fallback();
-  } catch {
-    return fallback();
-  }
-}
-
 export function visibleContext(entries: readonly TranscriptEntry[]): string {
   const lines = entries.flatMap((entry) => {
     if (entry.kind === "message") return [`${entry.role}: ${entry.text}`];
@@ -219,6 +163,63 @@ export function visibleContext(entries: readonly TranscriptEntry[]): string {
     return [];
   });
   return lines.join("\n\n").slice(-SIDE_CONTEXT_MAX);
+}
+
+/** A rewrite with no model chosen: the route answers 412 with this one sentence, which names the fix. */
+export class PromptRewriteUnavailableError extends Error {
+  override name = "PromptRewriteUnavailableError";
+
+  constructor() {
+    super("Choose a utility model in Settings → Models before rewriting a prompt.");
+  }
+}
+
+/** The rewrite's own ceiling: a draft is shorter work than a side question answered over a transcript. */
+const PROMPT_REWRITE_TIMEOUT_MS = 30_000;
+
+/**
+ * Rewrites the draft prompt the operator is still writing, with the utility model: their own intent, in their own
+ * words, made explicit about the goal, the constraints that matter and the evidence that would prove it done. It
+ * never answers the draft, adds no requirement the operator did not ask for, and never reaches the conversation.
+ * A session's working directory and the context it already holds sharpen the rewrite, bounded the way /btw is.
+ */
+export async function improvePrompt(options: {
+  draft: string;
+  /** The working directory the rewrite is for. */
+  cwd: string;
+  settings: Settings;
+  /** What the session already said, for a draft written inside one. */
+  transcript?: readonly TranscriptEntry[];
+  /** The request's own signal: a client that goes away ends the call. */
+  signal?: AbortSignal;
+  run?: typeof runPiUtilityPrompt;
+}): Promise<{ prompt: string; model: string }> {
+  const model = options.settings.models.utility || options.settings.models.primary;
+  if (!model) throw new PromptRewriteUnavailableError();
+  const run = options.run ?? runPiUtilityPrompt;
+  const context = options.transcript ? visibleContext(options.transcript) : "";
+  const rewritten = await run({
+    cwd: options.cwd,
+    model,
+    prompt: [
+      "Rewrite one prompt the operator is drafting for this session.",
+      "You are rewriting their prompt, not answering it: do not do the work it asks for.",
+      "Keep their intent, language, file paths, code, commands, identifiers and numbers exactly as written.",
+      "Add no requirement they did not ask for.",
+      "Make it deeper: state the goal, the constraints that matter, and what evidence would prove it done.",
+      "Output only the prompt text, with no preamble, no explanation and no surrounding quotes or fence.",
+      "",
+      "SESSION",
+      `Working directory: ${options.cwd}`,
+      ...(context ? ["", "What this session has covered so far (reference only):", context] : []),
+      "",
+      "DRAFT PROMPT",
+      options.draft,
+    ].join("\n"),
+    timeoutMs: PROMPT_REWRITE_TIMEOUT_MS,
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+  return { prompt: rewritten.trim(), model };
 }
 
 export async function answerSideQuestion(options: {

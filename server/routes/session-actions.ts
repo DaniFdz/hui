@@ -1,6 +1,6 @@
 /**
  * One session's actions: `/__hui/sessions/:id/(open|prompt|steer|follow-up|queue|continue|clear|compact|reload|btw|
- * tools|models|commands|model|abort|rewind|fork|resume|thinking|fast|question|connect)`, with the guards they share
+ * tools|models|commands|model|abort|rewind|fork|resume|thinking|fast|autonomous|question|connect|progress)`, with the guards they share
  * (an unknown or still-creating session, a bot's forever chat) and the request ids
  * that keep a resent prompt from running twice. `hui.ts` applies the `x-hui` guard before dispatching here and
  * writes the `…/events` stream for the record this module answers with `{ stream }`.
@@ -10,7 +10,7 @@ import type { BotService } from "../bots/service.ts";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import type { RouteSchema } from "../api/index.ts";
 import { SessionTools, ToolsError, routeSchemas as toolsRouteSchemas } from "../api/tools.ts";
-import { SessionConnectResponse, SessionError, SessionFastResponse, SessionOk, SessionPromptResponse, SessionResponse, sessionActionRouteSchemas } from "../api/sessions.ts";
+import { isAutonomousMode, SessionAutonomousResponse, SessionConnectResponse, SessionError, SessionFastResponse, SessionOk, SessionPromptResponse, SessionResponse, sessionActionRouteSchemas, type AutonomousMode } from "../api/sessions.ts";
 import { SessionClearResponse, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionOpenResponse, SessionThinkingResponse, SideQuestionResult, routeSchemas as sessionEventRouteSchemas } from "../api/session-events.ts";
 
 import { readHuiSettings } from "../hui-settings.ts";
@@ -30,6 +30,7 @@ import { foreverChatRefusal, MAX_PROMPT_BYTES, sessionMutationErrorStatus } from
 import { isThinkingLevel } from "../sessions/thinking.ts";
 import { parseClearCommand, parseCompactCommand, parseGoalCommand, parseReloadCommand, parseUpdateCommand } from "../sessions/slash-commands.ts";
 import { changeSessionGoal, GOAL_CONTINUE_PROMPT, GoalError } from "../sessions/goals.ts";
+import { SessionProgressBusyError } from "../sessions/session-progress.ts";
 
 export const routeSchemas: RouteSchema[] = [
   ...sessionActionRouteSchemas,
@@ -39,7 +40,7 @@ export const routeSchemas: RouteSchema[] = [
 
 /** Session actions and live catalogs, all addressed by HUI's own session id. */
 const SESSION_ACTION =
-  /^\/__hui\/sessions\/([^/]+)\/(open|prompt|continue|resume|steer|steer-now|follow-up|btw|queue|events|connect|models|commands|tools|model|thinking|fast|connectors|question|abort|clear|reload|compact|rewind|fork|goal)$/;
+  /^\/__hui\/sessions\/([^/]+)\/(open|prompt|continue|resume|steer|steer-now|follow-up|btw|queue|events|connect|models|commands|tools|model|thinking|fast|connectors|autonomous|question|abort|clear|reload|compact|rewind|fork|goal|progress)$/;
 
 export function createSessionActionRoutes(deps: {
   lifecycle: Pick<ReturnType<typeof createSessionLifecycle>, "updateSession" | "forkRequest" | "forkFromSession">;
@@ -48,6 +49,10 @@ export function createSessionActionRoutes(deps: {
   subagents: Pick<SubagentService, "cancelCollected">;
   secretRequests: Pick<SecretRequests, "answer">;
   questionnaires: Pick<Questionnaires, "answer">;
+  refreshProgress: (record: SessionRecord) => Promise<void>;
+  /** A changed mode is more than a preference: the shared status shows the session executing from the moment it is on.
+   * The gateway writes its row; a session that is not live yet answers when it boots. */
+  onAutonomousChange?: (record: SessionRecord, mode: AutonomousMode) => Promise<void>;
 }) {
   /** Prompts, steers and follow-ups by their client request id, so a resend never runs twice. */
   const recentRequests = new RecentRequests();
@@ -68,12 +73,23 @@ export function createSessionActionRoutes(deps: {
           error: pending ? pending.error ?? "The Git worktree is still being created." : `unknown session: ${id}`,
         }, pending ? 409 : 404);
       }
-      // A bot's chat never ends: what would reset, shorten or fork it is refused here; the model stays switchable.
-      if (record.bot && method === "POST" && (action[2] === "clear" || action[2] === "compact" || action[2] === "rewind" || action[2] === "fork")) {
+      // A bot's chat never ends: compacting or forking it is refused here. A clear empties its memory and a rewind keeps
+      // it to the kept branch, so both are allowed; the model stays switchable.
+      if (record.bot && method === "POST" && (action[2] === "compact" || action[2] === "fork")) {
         // The bot registry decides; one that cannot be read refuses rather than risk the chat.
         const owner = await bots.botForSession(record.id).then((bot) => bot ? { handle: bot.handle } : undefined, () => ({ handle: undefined }));
         if (owner) {
           return reply(SessionError, { error: foreverChatRefusal(owner.handle, action[2]) }, 409);
+        }
+      }
+      if (action[2] === "progress" && method === "POST") {
+        try {
+          await deps.refreshProgress(record);
+          return reply(SessionOk, { ok: true });
+        } catch (error) {
+          return reply(SessionError, {
+            error: error instanceof Error ? error.message : "Could not recompute this session's progress.",
+          }, error instanceof SessionProgressBusyError ? 409 : 502);
         }
       }
       if (action[2] === "open" && method === "POST") {
@@ -82,7 +98,7 @@ export function createSessionActionRoutes(deps: {
         }
         const openedRecord = await liveSessions.markRead(id);
         // The live record is what its runtime booted with; the registry is what HUI has written since (a title, a
-        // goal, a stage), so opening reads that and lets the runtime answer only for the fields it owns.
+        // goal), so opening reads that and lets the runtime answer only for the fields it owns.
         const persisted = (await readRegistry()).find((each) => each.id === id) ?? openedRecord;
         return reply(SessionOpenResponse, {
           session: toView(persisted, liveSessions.status(id)),
@@ -125,9 +141,10 @@ export function createSessionActionRoutes(deps: {
           try {
             prepared = await readAttachments(id, body["attachments"]);
             const attachments = prepared.attachments;
-            // An image on its own is a valid prompt; a file on its own is not,
-            // because the agent needs to be told what to do with it.
-            if (!text.trim() && !attachments.some((item) => item.kind === "image")) {
+            // An attachment of any accepted kind is a valid prompt on its own: a
+            // file's path reaches the agent in the message HUI builds, so the agent
+            // reads it with its own tool without being told what to do with it.
+            if (!text.trim() && attachments.length === 0) {
               throw new AttachmentInputError("A prompt is required.");
             }
             if (!liveSessions.ensure(record)) throw new SessionNotFoundError(`unknown session: ${id}`);
@@ -459,6 +476,29 @@ export function createSessionActionRoutes(deps: {
         } catch (error) {
           return reply(SessionError, {
             error: error instanceof Error ? error.message : "Could not update session connectors.",
+          }, sessionMutationErrorStatus(error));
+        }
+      }
+      if (action[2] === "autonomous" && method === "POST") {
+        const body = (await request.json()) as Record<string, unknown>;
+        // The three-way control sends `mode`; the older toggle sends a boolean, which keeps a mode that is still on and
+        // means plan-first when it turns the session on.
+        const current = liveSessions.autonomousMode(id);
+        const mode: AutonomousMode | undefined = isAutonomousMode(body["mode"])
+          ? body["mode"]
+          : typeof body["autonomous"] === "boolean"
+            ? body["autonomous"] ? (current === "off" ? "plan-first" : current) : "off"
+            : undefined;
+        if (!mode) {
+          return reply(SessionError, { error: "Autonomous mode must be off, plan-first or full-auto." }, 400);
+        }
+        try {
+          const applied = await liveSessions.setAutonomousMode(id, mode);
+          await deps.onAutonomousChange?.(record, applied.mode);
+          return reply(SessionAutonomousResponse, { autonomous: applied.autonomous, mode: applied.mode });
+        } catch (error) {
+          return reply(SessionError, {
+            error: error instanceof Error ? error.message : "Could not change the mode.",
           }, sessionMutationErrorStatus(error));
         }
       }

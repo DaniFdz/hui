@@ -1,9 +1,5 @@
 /** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */
 
-export type ActivityBlock = { "start": number; "end": number; "model"?: string; "firstMessage"?: string; };
-
-export type ActivitySession = { "id": string; "title": string; "group": string; "project": string; "archived"?: boolean; "blocks": Array<ActivityBlock>; };
-
 export type GitHubAccount = { "host": string; "login": string; "scopes": Array<string>; "tokenSource"?: string; };
 
 export type GitHubConnection = { "cli": ({ "installed": false; }) | ({ "installed": true; "version": string; }); "status": ("connected") | ("disconnected") | ("invalid") | ("unknown"); "account"?: GitHubAccount; "message"?: string; "login": GitHubLoginState; };
@@ -25,7 +21,5 @@ export type GitHubPreviewResult = { "url": string; "preview"?: GitHubPreview; "e
 export type GitHubPreviewsResponse = { "previews": Array<GitHubPreviewResult>; };
 
 export type PullRequestState = ("open") | ("draft") | ("merged") | ("closed");
-
-export type SessionActivity = { "sessions": Array<ActivitySession>; };
 
 export type SessionPullRequest = { "repository": string; "number": number; "url": string; "state"?: PullRequestState; "title"?: string; "body"?: string; };

@@ -1,4 +1,4 @@
-/** An accent recolours highlights and the keyboard focus ring over any theme and Current accent names it; Theme default restores the theme's own, and a colour too faint for the mode is moved until it reads (SET-007, SET-083). */
+/** An accent recolours highlights and the keyboard focus ring over any theme and Current accent names it, stored on this device; Theme default restores the theme's own, and a colour too faint for the mode is moved until it reads (SET-007, SET-083). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -29,6 +29,8 @@ test("an accent recolours the highlights over any theme, Current accent names it
   await expect(swatch("Blue")).toBeVisible();
   await expect(swatch("Theme default", false)).toBeVisible();
   await expect(screen.getByTestId("settings-current-accent")).toHaveText("Blue");
+  await expect.poll(async () => (await hui.storedAppearance())?.accent).toBe("#5b9cf6");
+  expect((await hui.api<Record<string, unknown>>("GET", "/__hui/settings")).accent).toBeUndefined();
   await expect.poll(async () => (await hui.look(title)).color).toEqual([91, 156, 246]);
   expect((await hui.look(swatch("Blue"))).background).toEqual([91, 156, 246]);
 
@@ -41,8 +43,17 @@ test("an accent recolours the highlights over any theme, Current accent names it
   expect((await hui.look(swatch("Blue"))).background).toEqual([91, 156, 246]);
 
   await top();
-  await screen.getByLabel("Custom accent color").fill("#2dd4bf");
+  const custom = accents.getByRole("button", "Custom accent color");
+  await custom.tap();
+  const picker = screen.getByRole("dialog", "Custom accent color");
+  await expect(picker).toBeVisible();
+  const hex = picker.getByLabel("Custom accent color value");
+  await hex.fill("#2dd4bf");
+  await hex.press("Enter");
   await expect(screen.getByTestId("settings-current-accent")).toHaveText("Custom color");
+  await hex.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(custom).toBeFocused();
 
   await top();
   await expect(swatch("Blue", false)).toBeVisible();

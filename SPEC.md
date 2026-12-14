@@ -14,9 +14,9 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 |---|---|
 | `sidebar-agent-card` — identity card at the top | removed; HUI has no agent identity selector |
 | `sidebar-brand` — brand line with actions | the collapse toggle at the top-left (wide layout), then the Agents and Bots switch; session search is the field below it |
-| `sidebar-nav` — page destinations | Contributions, Kanban, Sessions, then Settings; no Home entry. Automations, Plugins and Skills live in Settings. Other retained pages stay reachable by URL and the command palette; dropped OpenClaw routes are absent |
+| `sidebar-nav` — page destinations | Dashboard, Sessions, Usage, then Settings; no Home entry. Both the Agents and Bots lists show it. Automations, Plugins and Skills live in Settings. Other retained pages stay reachable by URL and the command palette; dropped OpenClaw routes are absent |
 | `sidebar-online` / session sections — collapsible groups of rows | groups, flattened, with session rows |
-| `sidebar-footer-bar` — identity + connection state | removed; Settings is the last sidebar destination |
+| `sidebar-footer-bar` — identity + connection state | keeps the gateway serving this page, whose menu lists the others; Settings is the last sidebar destination |
 | main region — header, body, composer | session header, transcript, composer |
 
 ## Behaviour
@@ -31,6 +31,23 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   reasoning), displayed once on its last text/reasoning block (or last tool call when no text exists). Missing values
   remain absent; HUI never estimates per-fragment tokens or historical duration.
   Live timings survive browser reconnects, not a PI runtime/gateway restart.
+- The chat header's model chip names the model and the reasoning level the conversation runs on, and opens the
+  session's models — the providers, then one provider's models, or every provider's matches for a search — with the
+  effort, speed and autonomy controls in the same popover. The composer's context ring, just before the microphone,
+  opens Context usage: the window occupancy over a stacked bar of what the context carries,
+  and the estimated split between the system prompt, the tool definitions (with how many tools), the conversation (with
+  how many messages) and the summaries compaction left; a bot's chat whose memory rewrites its request shows its memory's
+  view of the chat in place of that conversation. Compact now stays below it, beside the spend: a Durable session's
+  Session total, what every model call of that conversation cost, its compaction summaries and tool-side calls included,
+  read whenever the ledger records a call during the run, after the run settles and after each compaction ends, with
+  when it was read; while the ledger holds no call it says "No calls recorded yet"; a runtime that reports no total shows
+  the latest run's tokens and cost there instead. The split
+  fits the occupancy the runtime reports and is labelled as an estimate; a runtime that reports no split draws the plain
+  bar. A bot's chat also carries the bot's cost there, as its panel totals it (its chat, its subagents and its memory
+  summaries), or where it is kept when the bot runs on a worker. A Durable session's meter also carries Session total:
+  what every model call of that conversation cost, the compaction summaries and tool-side calls included, read whenever
+  the ledger records a call during the run, after the run settles and after each compaction ends, with when it was read,
+  since the per-run figure leaves them out; it says "No calls recorded yet" while the ledger holds none.
 
 - Session search is the field directly below the sidebar header; it filters the
   session list and is not duplicated in the Sessions toolbar or a bottom footer.
@@ -39,16 +56,26 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   the restore control appears while the sidebar is collapsed, so toggling needs
   no mouse travel, and then the Agents and Bots switch (the owner dropped the
   header's New session and Search buttons on 2026-10-06; new sessions start from
-  a group's +). Settings is the last primary-navigation destination, not a
-  header button.
+  a group's +). Settings is the last primary-navigation destination, below
+  Usage, not a header button, and both the Agents and Bots lists show it.
 - The wide layout's sidebar can be widened or narrowed by dragging the boundary
   at its right edge, between 200px and 460px, and the browser keeps that width
-  for the next visit. The boundary is a separator named *Resize sidebar* that
+  for the next visit. Settings' rail is the same sidebar at the same width, with
+  the same boundary, so moving between the two never changes the column. The
+  boundary is a separator named *Resize sidebar* that
   the arrow keys also move, 16px a press and 48px with Shift. Narrow screens
-  show the drawer at its own width, with no boundary.
+  show the drawer at 86% of the screen's width, up to 320px, with no boundary;
+  there a session row keeps one trailing control, its **Actions** menu, which
+  also carries **Pin session**, and gives its name the width that saves.
+  Dragging right from the screen's left edge pulls the drawer open with the
+  finger. Nothing covers the chat there, so a tap or a vertical scroll at the
+  edge works as before. **Open navigation** remains the click and keyboard
+  path.
 - Appearance includes the native OpenClaw Miami palette in light, dark and
-  system modes. Theme, accent, interface-font and chat-prose-font preferences
-  persist in HUI settings. A custom or imported theme's colors must read where
+  system modes. Theme, color mode, accent, interface font, chat-prose font,
+  terminal font, text size and the chat preferences persist per device, in the
+  storage of the browser, app or phone that shows them — not in the gateway's
+  settings. A custom or imported theme's colors must read where
   they meet: text, muted text, the accent and errors reach 4.5:1 on the page and
   cards (and menus for text), focus rings and primary fills 3:1, and the text on
   each fill 4.5:1. A color that falls short keeps its hue and moves only its
@@ -62,7 +89,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 - Settings → Models does not show PI defaults, Cycling models or PI credential
   sources. PI's defaults, cycling configuration and credential handling stay unchanged.
   Configured providers start closed under **Provider configuration**, with a count.
-  **Add provider**, loading/empty states, errors and notices stay outside it.
+  **Connect a provider**, loading/empty states, errors and notices stay outside it.
   Folding keeps model drafts and the nested model picker intact; a confirmed
   connection save opens the group. Fold state is not saved across page visits.
 - Gateway settings shows labeled green/red connection states and an amber
@@ -78,9 +105,13 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   it on asks for a password; turning it off, stopping the gateway or a gateway
   crash restores normal sleep. After a reboot left it on, it starts on with a
   note until turned off, which asks to restore sleep. While the Mac is held awake
-  with the lid closed, a top notice says so and offers **Turn off**; dismissing
-  it lasts until it turns on again or the page reloads. Each switch shows what
-  the gateway actually holds (Off, Pending, Active, Failed with its reason).
+  with the lid closed, the open conversation draws a notice below its chat header
+  saying so, with **Turn off** and a dismissal; the shell, header and sidebar
+  never move and only the transcript area shrinks while it is up, and Home,
+  Settings and the launcher draw no notice. Dismissing it gives the composer
+  focus and lasts until the lid switch turns off and on again or the page
+  reloads. Each switch shows what the gateway actually holds (Off, Pending,
+  Active, Failed with its reason).
 - Groups are flat: one label per group.
 - Groups collapse; the choice is remembered in the browser.
 - The group menu's **New session defaults** stores directory, runtime and optional
@@ -130,8 +161,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   the ungrouped section is **OTHER**, after custom groups in their saved order. Stored labels remain
   unchanged, including their original casing.
 - **Filter & sort** groups sessions by custom group, project directory or not at
-  all; sorts by creation time, last update, name or development stage
-  (Investigation to Done, recency breaking ties); filters by live HUI status;
+  all; sorts by creation time, last update or name; filters by live HUI status;
   and hides empty groups always, never or only while filtering. Pinned sessions
   remain first. These browser-local preferences do not mutate the registry.
   Project groups are directory projections, not editable custom groups. Only
@@ -177,8 +207,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   the draft. "Link Jira work item…" links an existing item: it lists recently
   viewed work items and searches Jira by key, pasted URL or summary text.
   Once a session is linked, those two items are hidden; the sidebar menu's
-  "Open in" and "Copy" submenus gain the latest linked item, and the Kanban card
-  menu offers "Open in Jira" and "Copy Jira link".
+  "Open in" and "Copy" submenus gain the latest linked item.
   Settings → Integrations → Jira walks the operator through creating an Atlassian
   API token; HUI verifies it and keeps it server-side only.
 - Agents record bugs or problems found along the way with `suggest_task`
@@ -186,10 +215,11 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   asks for one ("let's add a follow-up for this"). Unlike OpenClaw's
   instruction prompt, a card describes the problem (what happens, where,
   evidence) and a proposed fix only when one is known; otherwise the fix reads
-  "Not known yet". The open session shows a *Suggested task · in <directory>*
-  card in the transcript's top-right gutter (OpenClaw's task suggestion design,
-  stacked with a position counter when there are several): title, problem
-  preview, collapsible directory with Markdown Problem / Proposed fix, Copy and
+  "Not known yet". The open session draws one folded *Suggested task* row per
+  pending suggestion at the end of the transcript, oldest first, so every row
+  reads at once and the newest sits nearest the composer; a flag in the session
+  header counts them. Opening a row expands it in place: directory, the problem
+  and the proposed fix as Markdown (OpenClaw's problem/fix anatomy), Copy and
   Dismiss. *Start in a new session* creates a session in that directory whose
   first turn is the problem plus the fix, or a request to confirm the root
   cause first; its arrow menu, as in OpenClaw, also offers *Start in a new
@@ -215,76 +245,6 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   keychain, so the orgs can be given to a worker; a session signed in before
   that reads *Sign in needed*, and `hui doctor` lists each org with no session
   in HUI's own directory (report only, since the sign-in runs in a browser).
-- Contributions (first sidebar destination) has two tabs, *GitHub* (default)
-  and *Calendar*; the browser remembers the choice, and GitHub is read only
-  once its tab is shown. The GitHub tab charts the GitHub activity of every
-  account signed in to `gh` on the HUI machine: a GitHub-style calendar (a
-  square per local day, month and Mon/Wed/Fri labels, Less→More legend, hover
-  for the day's count) and a bar per week (hover for the week's count). One *Commits* / *Pull requests*
-  switch (default commits) drives both charts: commits authored on default
-  branches, as GitHub search indexes them, or pull requests opened. An *Account*
-  picker narrows both to one login (default *All accounts*). The browser
-  remembers both choices; a remembered login that is no longer signed in shows
-  *All accounts* until it returns. GitHub's year list
-  beside the charts (a scrolling row on narrow screens) picks *Last 12 months*
-  (default) or a calendar year, from this year back to the oldest account's
-  creation; the current year leaves its future days blank.
-  Data comes from GitHub search, not the contribution calendar API,
-  which is empty for Enterprise Managed Users. Accounts other than the active
-  one are read with their own `gh` token, used only on the gateway. Results are
-  cached for 15 minutes; *Refresh* reads again. Reaching GitHub's search rate
-  limit waits about a minute instead of failing. An account that fails shows
-  its error above the charts while the others still render, and a year that
-  fails to load leaves the previous one selected; with no account, the page
-  links to Settings → Integrations.
-- The Calendar tab opens on one week (Monday first, *Previous week* / *This
-  week* / *Next week*, never past the current week, and *Refresh*) of the
-  operator's HUI sessions: subagent sessions are left out, archived ones
-  included. Selecting a non-future date heading opens that day as one
-  full-width column. *Previous day* / *Today* / *Next day* navigate days,
-  never past the current activity day; *Back to week* shows the week containing
-  the selected day. Grouping is retained, as is item focus when that item has
-  activity in the new period. Titles, counts, totals, session breakdowns and
-  card totals refer only to the selected day or week; the *Hours per day*
-  chart appears only in Week. Loading disables date navigation; a failed
-  request keeps the previous period and shows the error. The date/view is not
-  saved between visits. A session was worked on from one message to the next until 30
-  minutes pass without one. *Group by* (remembered by the browser) chooses what
-  the grid draws as one color: *Project* (default), the Git repository a session
-  ran in, which its worktrees and subdirectories share (`~` for the home
-  directory, a folder's own name outside Git); *Group*, the sidebar group
-  (*Other* when ungrouped); or *Session*. A project's or group's sessions merge
-  visually into one block wherever they are at most 30 minutes apart. The
-  recorded activity totals remain unions of the original session blocks;
-  visual joining never adds idle time, and grouping never changes the total.
-  A day runs from
-  5 AM to 5 AM, so late-night work stays in the column of the day it began; the
-  hour axis covers 9 AM to 6 PM and every block. Colors come from the session
-  palette, then the same colors shaded, busiest in the selected period first, repeating after sixteen.
-  Overlapping blocks share their day in side-by-side lanes and widen into lanes
-  nothing beside them uses; a block too narrow for its name shows only its
-  color, and a one-message block is drawn 30 minutes tall.
-  Today's column is tinted with a line at the current time. Activating a block
-  opens a card beside it (below it on narrow screens) with its name, day,
-  start–end and recorded activity for that day's part, and its total for the selected day or week.
-  Under *Session* it shows the
-  session's project, group and model, the operator's first message in the block
-  and *Open session*; under *Project* or *Group* it lists the block's sessions,
-  most time first, with their recorded time in that day's part and first message,
-  in a scrollable list, each opening its session. Escape or a click elsewhere closes it. The
-  heading shows the week, how many sessions and blocks it had and, when more
-  than one, the most sessions running at once. Beside the grid (below it on
-  narrow screens), the total working time counts parallel sessions once
-  ("29h 25m across 5 projects", a bar split by color, and the summed session
-  time); every project, group or session follows with its time, most first.
-  Hovering one dims the others' blocks; activating it focuses the grid on only
-  that item, with full-width day blocks, and, for a project or group, lists its
-  sessions with their time, each opening its session. *Show all* or activating
-  the same item again restores the overview. *Hours per day* charts each day's working
-  time and labels the busiest. Only Durable conversations are read; sessions
-  still on PI's worker appear once `hui doctor --fix` moves them. A rewind
-  continues the session on a copy of the history before that point, so the
-  time spent on the abandoned branch leaves the calendar.
 - Link previews and cards (GitHub, Datadog, Slack, X) appear on the latest user
   message and the latest assistant message only; older messages keep their
   links and look nothing up, so a long session does not query GitHub for its
@@ -317,14 +277,18 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 - The session multiplexer follows OpenClaw 2026.9.5: columns contain vertically
   stacked panes. Drag a sidebar session to any pane's left/right edge to add a
   column, top/bottom edge to add a row, or center to replace that pane's session.
-  The preview uses the original 30% edge bands and half-pane indicator. Same-
-  session splits are allowed. **Open split view**, **Split down**, **Split right**
-  and **Close session pane** operate on the focused pane; keyboard-accessible
-  menus remain available. Pointer or keyboard focus selects the pane and route.
+  **Open in split pane** in another session's row menu adds that session beside
+  the focused pane, and is disabled for a session already open in a pane; a row
+  dropped on an edge still adds whatever session it carries, even one already
+  shown. The preview uses the original 30% edge bands and half-pane indicator.
+  The chat header offers no view or split control, only **Close session pane**
+  on the focused pane. Pointer or keyboard focus selects the pane and route.
   Each view retains its transcript, composer, draft, queue and detailed stream.
   Column and row dividers support pointer resizing, arrow keys (2%, Shift 5%)
   and Home/End (15%/85%). Layout, focus and weights are browser-local, not registry
-  data; the URL identifies the active session. Below 1100px only the active pane
+  data; the URL identifies the active session. A session's address or another
+  link to it focuses the pane that already shows it, and only a session no pane
+  shows takes the focused pane's place. Below 1100px only the active pane
   is visible, with the other panes still mounted; sidebar selection changes focus.
   Any pane can close without stopping its runtime or remounting survivors.
 - Existing chat panes can be repositioned by dragging their header
@@ -338,7 +302,8 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 - The **Work pane** (after AgentsInTheCloud's) sits to the right of the chat
   panes and shows the Work views of the focused conversation: its terminals and
   its browser view, its Files views (see *Files*), its VS Code view (see
-  *VS Code*) and its Diff views (see *Diff*), each a kind registered through one contract
+  *VS Code*), its Diff views (see *Diff*) and its Side chat (see *Chat* below),
+  each a kind registered through one contract
   (`src/lib/work-pane.ts`). Each conversation has its own pane; moving
   focus to another chat pane or conversation switches the contents. One view is
   visible at a time, chosen from a tab strip (icon, title, close; drag or
@@ -435,7 +400,10 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   entry tree, moves the active leaf to the point before the selected user
   message, removes that message from the active transcript and restores its
   full text to the focused composer for editing. The abandoned branch remains
-  recoverable from PI's tree. The transcript is the whole active branch (PI's,
+  recoverable from PI's tree. In a bot's chat a rewind keeps the bot and its
+  OptChat memory, which then holds only the kept branch (the abandoned branch is
+  forgotten by the memory, and stays stored in Durable); a rewind before the
+  chat's first message clears it. The transcript is the whole active branch (PI's,
   or a Durable conversation's history since its latest `/clear`): a
   compaction appears as a divider with its expandable summary and never hides
   earlier messages. On PI, rewinding inside the window the summary kept
@@ -460,7 +428,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   up to that reply into a new conversation, which opens at once as a new session
   in the same group, titled `<title> (fork)`, on the source's model and
   reasoning. The source keeps its history and any run in flight. The copy starts
-  unpinned and read, without an icon, Jira links, a Kanban stage or OptChat. A
+  unpinned and read, without an icon, Jira links or OptChat. A
   failure keeps the dialog open with its reason and removes a worktree it had
   made. A reply followed by its tool calls, a bot's chat and sessions still on
   PI offer no fork.
@@ -472,6 +440,13 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 - Markdown pipe tables render semantic column headers and inline formatting,
   honor column alignment, and scroll horizontally inside a keyboard-focusable
   viewport on narrow screens. Fenced Markdown remains literal code.
+- `session:<id>` in a reply, a full session id or a unique prefix of at least
+  eight characters, becomes a chip carrying that session's title and runtime
+  status inside a link to `/sessions/<id>`; a click opens that chat in place and
+  modified clicks keep native link behavior. A reference no session has, a
+  prefix two sessions share and a list that has not loaded keep the text as
+  written; inline code and fenced code stay literal. A Markdown link to one of
+  HUI's own routes follows the same in-place rule.
 - Bare `http(s)`, `www` and email references render as safe links without
   consuming sentence punctuation or adjacent CJK text. GFM task-list items use
   read-only checkbox controls; inline code and fenced code remain literal. The
@@ -512,11 +487,66 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   when PI cut the output. The calls fill in live while the script runs and
   never appear as tool rows of their own. Settings → Tools → Codemode turns the
   tool off for every session from its next request; it is on by default.
+- An Automation task sends a prompt or runs a codemode **script**. The task form's
+  **Task kind** picker switches between *Prompt* and *Script*; *Script* replaces the
+  prompt field with one monospace field for the script (1–20000 characters), and a
+  script task's prompt stays empty. A script run executes in the gateway's codemode
+  sandbox with two tools, `tools.bash` (in the task's session directory) and
+  `hui.prompt(text)`, which sends at most one prompt (1–20000 characters, refused
+  rather than cut short) once the target session is idle and the run is checkpointed.
+  A script that sends nothing delivers nothing and spends no model turn: its run
+  completes with what it printed as its output and Run history reads **No prompt
+  sent**, where a delivered one reads **Prompt sent**. An ordinary session's script
+  run finishes at dispatch, not when the model settles. A command's whole process
+  group is ended and awaited when the run ends, except a child that leaves that
+  group (`setsid`, daemonizing), a group whose leader's pid the kernel has since
+  given to another process, and platforms without process groups; nothing is
+  promised past the gateway's own life. With Settings → Tools → Codemode off a script
+  task cannot be made or rewritten, and one already stored cannot be run, and the
+  refusal says so — pausing it still works, so a script task never has to keep
+  firing. A gateway that restarted after a script run produced its prompt never runs
+  that script again.
 - A conversation of more than 50 rows opens on its latest 50, under **Show
   earlier messages**, which adds up to 50 rows before them without moving what
   is on screen; **Scroll to latest** goes back to the latest 50. A folded
   activity draws its items when it is opened. This keeps a long session or a
   bot's chat quick to open on a phone.
+- The activity between two messages is one disclosure, never two. Its collapsed
+  header names what the turn is doing and times the stretch: the newest call in
+  the tense its status calls for, then the clock and then the counts —
+  **Running npm test · 2m 14s · 5 edits, 3 reads, 2 runs** while the turn runs —
+  and **Worked for 1m 12s …** once it settles. The clock counts from the
+  stretch's earliest measured timestamp or, until one of its items reports one,
+  from the turn's own start, and a settled stretch measures from that earliest
+  start to the latest measured completion; a stretch that reported neither end
+  keeps the count wording (**Used 5 tools …**) rather than inventing a clock, and
+  reasoning alone reads that same clock once it measured both ends, **Reasoning** /
+  **Thinking…** only when nothing measured a span for it. A turn's start is only
+  known when this page watched it begin — the composer's send or the turn's own
+  start frame — so a chat opened on a turn that had already been running keeps its
+  measured wording instead of counting from the page's load, and only the turn's
+  latest stretch still unsettled is live: an earlier stretch stays a settled
+  receipt while a later one runs. The header then counts what the calls did, in
+  one fixed order and singular or plural with zero kinds left out: edits, writes,
+  reads, searches, runs, fetches, browser steps and other calls. A failed call, or
+  an error the stretch holds, marks the collapsed header with a danger mark and
+  **failed** (or **N failed**), so a failure is never hidden in a fold. The file,
+  pull-request and issue references the calls' own data proves are chips on that
+  collapsed summary — at most three, deduplicated — so what the stretch touched is
+  read without opening it: a file the call names as its own path, the pull requests
+  and issues its output printed, and a session only where a call wrote an explicit
+  `session:<id>` — a bare UUID is never one. A file under a temp root earns a chip
+  only when the conversation itself works there, and a path no call proves earns
+  no chip, staying plain text rather than becoming a pill. Opened, the disclosure
+  lists the reasoning and each run of consecutive calls in transcript order in one
+  capped scroll region that opens at its newest activity, so a long stretch lands
+  the reader on what the turn is doing now; that region is focusable and reachable
+  by keyboard, and it carries one type scale over the reasoning and the rows. A run
+  keeps the base app's own tool card, with its own **Using N tools**/**Used N
+  tools** header and one row per call, and a settled call's row carries its own
+  measured duration beside its result size. The card opens with the trail and its
+  own header still folds it, a click on a chip never folds the trail, and a row
+  opens that call's own body.
 - The desktop transcript has OpenClaw's left conversation-position rail: one
   marker per visible user/assistant message, a bounded text preview, current and
   visible-position feedback, and click/keyboard jumps. Collapsed activity is not
@@ -527,6 +557,63 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   **Scroll to latest** restores it. The rail is hidden when the transcript is
   too narrow/short or lacks the original left gutter, including mobile layouts.
   This is browser-only presentation; PI transcripts and the API are unchanged.
+
+---
+
+## Motion
+
+HUI moves in one language, and the surfaces that used to jump arrive instead.
+
+- **Seven tokens, one source.** `openclaw-reference/base.css` defines the easings
+  `--ease-out`, `--ease-in-out` and `--ease-spring`, and the durations
+  `--duration-instant` (60ms), `--duration-fast` (100ms), `--duration-normal`
+  (180ms) and `--duration-slow` (300ms). Every `transition` and `animation` in the
+  stylesheets `src/styles/motion.test.ts` scans names its easing as one of those
+  tokens, or as `linear` or `steps()` where a shimmer or a stepped reveal is
+  deliberate, and every `transition` takes its length from a duration token. A
+  loop keeps its own speed: a 1.45s skeleton or a 2.4s breather is a designed
+  pace, not chrome. The guard enforces this and that every animated keyframe is
+  still defined, so a rename cannot silently stop a loop. Two sheets still carry
+  their own easings and join the language once the parallel change that owns them
+  lands: `dashboard.css` and `chat-run-status.css`.
+- **The pinned OpenClaw snapshot stays verbatim** except two sheets the motion
+  work had to reach: `base.css` names one duration for the theme reveal's group
+  and its image, because Chromium otherwise ends the transition at the group's
+  250ms default and clips the circle at two thirds, and `select-picker.css` adds
+  the list's arrival. `manifest.json` records both as excerpts, with their source
+  hashes, and `reference.test.ts` holds the counts.
+- **Reduced motion is a still page, not a broken one.** A universal reset under
+  `prefers-reduced-motion: reduce` collapses every animation and transition to
+  0.01ms, so nothing loops. What each looping indicator then shows is its still
+  state: a spinner keeps a static ring, a shimmering label keeps its plain ink, a
+  pulse dot holds full opacity. An indicator never freezes into something that
+  looks broken or disappears.
+- **A fold moves both ways and stays lazy.** Opening the activity trail or the
+  card of calls it holds draws its body with a short rise and fade. Closing it
+  plays that motion back over the body before the fold closes, through the Web
+  Animations API, so the body is on screen for the close it is animating; a fold
+  that cannot play — no Web Animations, a page asking for reduced motion, a body
+  the page is not painting — takes the browser's own toggle and closes at once.
+  A closed fold still draws no body and no call rows, and the keyboard's click
+  takes the same path.
+- **A widget card eases to the height its widget reports** instead of jumping,
+  including when the widget is promoted to full screen, and a card whose widget
+  has not reported yet keeps its placeholder height.
+- **A modal box arrives** — transparent, a few pixels down and slightly smaller,
+  settling over 180ms with its backdrop fading behind it. It does not animate on
+  the way out: every HUI view unmounts the box at `close()`, so the close is
+  instant. A browser without `@starting-style` keeps today's instant box, and so
+  does reduced motion.
+- **The picker's list arrives instead of blinking**, on both the library's path
+  and HUI's fallback, with a slight rise and scale over 100ms. Its exit is the
+  library's: both paths take the menu out of layout the moment it closes, so
+  there is no state left to animate, and the close stays instant.
+- **A theme change is one circular reveal.** The recolour paints inside
+  `document.startViewTransition` with `theme-transition` on the root, so the new
+  theme grows out of the middle of the window over 300ms rather than cutting. A
+  browser without that API, a page asking for reduced motion, and the boot paint
+  all recolour directly; a second change during a reveal applies at once and plays
+  its own reveal, the browser having skipped the first.
 
 ---
 
@@ -765,6 +852,112 @@ is added, and source-development servers do not query GitHub automatically.
 There is no npm publication or boot-service registration in this iteration.
 Browser and package proof is in `e2e/package.browser.md` and `e2e/update.browser.md`.
 
+### A gateway carries a name (2026-11-11)
+
+A gateway can be named, and every client sees that name. It is the operator's
+label for one gateway, saved as `name` in HUI's own settings beside the profile
+fields (the current gateway's Edit dialog in Settings → Gateways) and reported on
+`GET /__hui/health`, so a client that keeps several gateways can tell them
+apart without knowing each machine's path, port or hostname. Empty is the
+normal state of a fresh install and means the hostname of the machine the
+gateway runs on, falling back to `HUI` when the machine reports none; the
+effective name is computed per read and never written into the saved setting,
+so renaming the machine renames an unnamed gateway. The name is presentation
+only: it changes no PI configuration, credential, session or transcript, and
+About shows it beside the runtime facts it already lists. Choosing among saved
+gateways is not part of this change.
+
+### A device keeps a list of gateways (2026-11-11)
+
+A client remembers the gateways it has used. The browser keeps a list under one
+`localStorage` key: an address and the name this device shows for it — the one
+typed when it was added, else the name the gateway gives for itself — plus when
+this device last reached it. The gateway that served the
+page is the current one: it is named by its own `GET /__hui/health`, and it is
+never stored, renamed or removed, because the list is about the others. Adding a
+gateway asks that address for `GET /__hui/update` with `x-hui: 1` — the one route
+a gateway answers cross-origin, carrying a version, a job id and its own name,
+never user data. An address that answers that handshake is stored under the name
+typed in the dialog, or the name in the answer when that field is empty; one
+that refuses, hangs or answers with something else shows HUI's own wording in
+the dialog and is not stored. The stored name is this device's own label: a later
+reach refreshes when the gateway was last seen, never what it calls itself today.
+An address with no scheme means `http`, a query, fragment or credentials are
+refused rather than dropped, and duplicate addresses collapse into one row.
+Corrupt or absent storage reads as an empty list. A refusal names what it can
+tell: an address on `127.0.0.1` or `localhost` that answers nothing says that
+those names mean the device running the app, so a gateway on another machine
+needs its own address, and an `http://` address the browser would block from an
+`https://` page is refused with that reason instead of being probed at all.
+
+Adding and editing use one dialog with a name and an address. **Add gateway**
+opens it empty. Every row has **Edit**: a saved gateway's name and address are
+both editable, and a rename that does not move the address needs no handshake,
+so a gateway that is down today can still be renamed. Moving a saved gateway
+to another address probes it first and refuses one already in the list. The
+gateway serving the page is the current one, so its Edit fixes the address to
+where the page came from and saves only the name, which every client that
+connects sees.
+
+Switching navigates: the page opens the chosen gateway's own address, so
+everything on screen afterwards belongs to that gateway, with that gateway's
+sessions, settings and name. **The list travels with the switch**: the chosen
+address carries this device's rows in its fragment, which the page it opens
+saves and drops from its own address, so the gateway it left is one tap away and
+no address has to be retyped. A fragment never reaches a gateway or a log, and a
+phone hands its shell the plain address and keeps its own chooser instead. A
+saved gateway this page cannot reach reads as offline, with Retry, and it is
+kept rather than dropped: a gateway that is down today may be the one this
+device wants tomorrow. The list is presentation only — a per-device shortcut —
+and changes no PI configuration, credential, session or transcript. The sidebar
+footer shows the current gateway's name and opens the list, whose **Add a
+gateway…** opens that same dialog in place.
+
+### Appearance belongs to the device that shows it (2026-11-16)
+
+Every control on the Appearance page is kept by the client, not the gateway: the
+style, the theme, the color mode, the accent, the interface, chat-prose and
+terminal fonts, the text size and the chat preferences (message width,
+the send shortcut and the two link-preview switches). They live under one
+versioned `localStorage` key on the web and in the desktop app's page, which is
+the same store, and a phone's WebView keeps its own per app install, so a phone
+needs no work to join in. A device that stored nothing starts from HUI's
+defaults: the gateway's old values are not copied into it, so everyone resets
+once. The desktop app's native window chrome follows the mode this device chose:
+the page reports it and the shell keeps the last one in its own `userData`,
+because the window's background is painted before the page loads. Nothing asks
+the gateway what appearance to use.
+
+The **style** is the page's first choice: HUI, today's look and the default, or
+Grok, a proof of concept. A style changes type, geometry and label voice and
+never a color, so the palette, surfaces, accent and theme stay as the device set
+them. It is device-only like the rest: a stored record without one, or with a
+style this build does not know, reads as HUI, and the key and version are
+unchanged. Choosing Grok also writes the two font settings it pairs, Space
+Grotesk for the interface and Geist for chat prose, because the typefaces are
+inline properties no stylesheet can set; leaving Grok for HUI hands a font back
+to HUI's default only if it still holds Grok's value, so a face chosen since
+stays, and a face chosen before Grok is not remembered. A settings file never carries a
+style, so the look `hui doctor` exports names none.
+
+The reason is the same one that keeps Text size off the iPhone: one gateway
+serves many screens and people, and a preference about how a screen looks is the
+screen's. Two clients on one gateway must be able to disagree — a light laptop
+beside a dark desktop, a large text size on a phone and a small one on a
+monitor — and a value in `settings.json` cannot say which client it is for. It
+is also where the iPhone's text size argument already pointed: the app draws at
+the phone's own type size instead of reading `textScale` from the gateway,
+because a setting the phone's user cannot see or change there is a setting
+imposed on them. A tool's own mark and icon stay on the gateway, in `chat`:
+their files live in its config directory, so every device that draws a tool call
+reads the same maps. `hui doctor` reports a `settings.json` that still carries
+the moved keys and rewrites it without them under `--fix`; before dropping them
+it exports the look alone — theme, color mode, accent, the typefaces, the
+terminal font and the text size, never the chat preferences — to
+`desktop-appearance.json`, which HUI's desktop app applies once to a device that
+never stored an appearance of its own and then marks consumed, so the look
+someone already had is not silently lost.
+
 ## Ownership
 
 Two stores, with one writer each:
@@ -777,10 +970,39 @@ Two stores, with one writer each:
 HUI does not reimplement transcripts. It asks pi to resume a session file.
 
 The available model catalog combines HUI-managed built-in connections with PI's
-custom providers. Settings → Models starts with **Add provider** and a modal
-limited to OpenCode Go, OpenAI, Claude and Mistral. Each brand groups its available account,
-API-key or native CLI login methods. After sign-in, HUI adds the connection with
-no models selected (or preserves an existing selection). Added cards load quota
+custom providers. Settings → Models offers **Connect a provider**, which opens a
+five-step wizard: the brand list (OpenAI, Claude, OpenCode Go, Mistral), that
+brand's sign-in methods, the provider-owned sign-in, one model from the
+provider's catalog, and a check of that model. Each brand groups its account or
+API-key methods, and a subscription method names what it grants: **ChatGPT
+account** gives the Codex models, Calls with GPT-Live and usage limits, while
+**ChatGPT account · all GPT models** gives every GPT model OpenAI lists with no
+Calls and no usage limits; **Claude Pro / Max** signs in with the Claude
+subscription. The sign-in step shows the flow the gateway is running: a browser
+page with **Open sign-in**, **Copy link** and **Use manual entry** for the
+callback address that did not load, or a code with **Copy code**, its remaining
+minutes (from the provider's own expiry) and the warning to continue only when
+the sign-in was started here. Which flow starts is decided by the page's own
+address, not by which machine runs HUI: a page served from `localhost`,
+`127.0.0.1` or `[::1]` gets the browser sign-in, because only then can the
+provider hand control back to it, and any other address — a phone, another
+machine, or this Mac reached by its network name — starts the provider's code
+flow; **Use a code instead** restarts a browser sign-in with it. A sign-in the
+gateway no longer holds — it restarted, or the read after starting it failed —
+says **This sign-in session ended** and offers **Try again** or **Choose another
+method** instead of claiming to start. When the provider confirms, the wizard
+says **Account connected**, preselects one model and offers **Check model**,
+which asks that
+account for a real one-word reply through its own runtime and ends on
+**Connection verified** with the measured latency or on the failed check with
+the next thing to try. A verified model fills the empty primary and utility
+roles and never replaces a saved choice; **Start chatting** opens New Session.
+Leaving the model step — closing, checking or choosing another method — saves
+the model it holds and never an empty selection: a new connection saves exactly
+that one, while a provider that already had models keeps every one of them and
+may add the tested one, unless its catalog is empty. A failed model save keeps
+the dialog on that step with its error, and a refresh that fails after the write
+is reported on its own, never as a failed save. Added cards load quota
 independently and expose multiple models in a collapsed searchable dropdown.
 Disconnected cards show only sign-in, not quota or model controls. The model
 dropdown shows per-model context/output limits,
@@ -796,12 +1018,15 @@ label when unavailable. Emails are display-only: accounts with the same email
 remain separate. OpenCode Go API-key connections show their reported 5-hour,
 weekly and monthly limits. Their connection dialog requires a name and explains
 below the input that OpenCode does not report an account name or email. Reconnect
-prefills the existing label. Mistral API-key connections show their reported API
+prefills the existing label. Every provider's sign-in offers an optional label
+for the account, used when no email is reported; OpenCode Go requires one.
+Mistral API-key connections show their reported API
 and Vibe Code monthly allowances, the included amount and a pay-as-you-go note,
 with the plan (EDU) shown as Student. Subscription/usage status and all reported
 hourly, weekly, monthly and model/feature-specific limits stay visible per
-account, including reset times. Unknown plan or billing status stays explicitly
-not reported; stored credentials do not prove an active subscription. SDK requests use the first ready account;
+account, including reset times. Only a plan the connection reports appears, on one
+line with the usage status and the checked time, and HUI never infers a plan, a
+subscription, a renewal or a billing state from stored credentials. SDK requests use the first ready account;
 quota/rate-limit rejection before any output moves to the next account, bounded
 by one attempt per account. Partial output, tool calls, aborts and unrelated errors
 are not replayed. Cooldowns persist across workers/restarts; reported reset times
@@ -809,15 +1034,49 @@ or Retry-After are respected, with a one-minute retry cooldown when unavailable.
 The highest-priority ready account is reconsidered for every new request.
 A HUI selection overrides only the matching provider; an empty HUI model list
 selects nothing. Remaining PI models follow the operator's `models.json`
-provider/model selection using the `model-name` extension's rules. HUI owns three model roles over that catalog: **primary** starts
-normal sessions, **fallback** retries a primary failure only when no useful output
-or tool activity has occurred, then returns the session to its own model, and **utility** runs cheap, fast, tool-free calls
-for concise (3–6 word, at most 60 character) new-session names in the prompt's language, generated worktree branch names and `/btw`. These settings never rewrite PI files.
+provider/model selection using the `model-name` extension's rules. The catalog
+itself follows pi.dev: HUI refreshes its own copy of the upstream model list in
+the background for providers that hold a credential, so a model released
+upstream appears without a HUI release. A new model is never selected for the
+operator. HUI owns three model roles over that catalog: **primary** starts
+normal sessions, **fallback** is derived from it and always equal to it — the key
+stays in the settings document only for compatibility, so no separately chosen retry
+model survives a read, and the model-switch retry that once handed a failed turn to a
+second model is retired — and **utility** runs cheap, fast, tool-free calls
+for concise (3–6 word, at most 60 character) new-session names in the prompt's language, generated worktree branch names and `/btw`. A primary turn that fails before text, thinking or tool
+activity is reported to the chat rather than replayed elsewhere; `retryAttempts`
+still retries it on the same model. These settings never rewrite PI files.
+**Local model servers.** Custom PI providers may live on a machine that is off.
+Settings → Models → Model providers contains a folded **Local model servers**
+group; opening it lists each custom provider (a HUI-managed connection with the
+same id wins) as a compact row with its reachability. Each row saves one operator
+start command, an optional health URL and a ready timeout (default three
+minutes) in HUI's `providers/local-providers.json`. Start is always manual and
+runs the command once as the gateway's user with stdin closed; HUI never starts
+or stops a machine because of traffic. The health check uses the saved URL, else
+the provider's `baseUrl`; any HTTP answer except 502, 503 and 504 is ready, and
+no endpoint leaves the result Unknown. While a start is running, a model request
+for that provider waits and its chat shows **Waiting for <name> to start…**; a
+failed start fails the request with its reason. PI's base URL and credentials
+are never returned to the browser.
+Each provider row opens a **Metrics** dialog for HUI's own measurements of its
+completed model requests: prefill (time to first token and an estimated prompt
+tok/s that includes queue and prefill), decode tok/s over the generation span,
+the cache hit share of the prompt with its read and write counts, token counts,
+averages and a recent trend. The composer's context ring opens the latest
+request's decode speed and time to first token with the same prefill, decode and
+cache detail, and a finished turn's own metrics line carries both. That sample
+reaches the composer as the session stream's measurement and in the snapshot an
+opened stream, or one that cannot replay from what the page holds, starts from, so
+a page that attaches after the request completed still shows it; the snapshot
+carries no sample when nothing was measured. The last 5,000 samples
+persist in HUI's `model-metrics.jsonl` (mode 0600); older PI SDK-worker sessions
+are not measured.
 The same page saves the **default reasoning** new sessions and bots start on:
 PI's levels from Off through Maximum, or **Use PI default** (the default), which
 follows PI's own `defaultThinkingLevel` at the runtime. A model that supports
 fewer levels is sent the closest one it has. New Session starts on this level,
-and a session created without one (a suggestion or backlog item) takes it too;
+and a session created without one (a suggestion) takes it too;
 HUI's Ultra is a session's own delegation mode, never a saved default.
 **Subagent routes** are a fourth, operator-named part of that block: each route
 names a model (and optionally a reasoning level), and a session spawns a subagent
@@ -857,15 +1116,16 @@ bundled Symbols Nerd Font Mono face placed after the chosen font, so prompt icon
 work in the browser and the desktop app whether or not the local font matches.
 
 
-The chat header's **Open terminal** shows the conversation's terminal in its
-Work pane: its open terminal tab, else its first running shell, else a new
-interactive shell in the session's directory/worktree. Each terminal is its own
-tab; **New terminal** in the pane's **+** menu (Ctrl+Alt+Shift+T / ⌥⇧⌘T) creates another.
-Closing a tab hides the terminal without ending its process; the **+** menu lists
-running terminals without a tab under *Running* to reopen them. **End terminal**
-in the view's ⋯ menu explicitly terminates the shell and its descendants and
-closes its tab. On narrow screens the panel selector switches between chat and
-terminal while preserving hidden views. Opening a terminal does not call PI.
+**New terminal** in the Work pane's **+** menu (Ctrl+Alt+Shift+T / ⌥⇧⌘T), or
+its terminal launcher in the pane's empty state, opens a new interactive
+shell in the session's directory/worktree, without calling PI; each terminal
+is its own tab, so a launch adds one rather than reusing an open shell. The
+chat header has no terminal button. Closing a tab hides the terminal without
+ending its process; the **+** menu lists running terminals without a tab
+under *Running* to reopen them. **End terminal** in the view's ⋯ menu
+explicitly terminates the shell and its descendants and closes its tab. On
+narrow screens the panel selector switches between chat and terminal while
+preserving hidden views.
 
 A conversation on a remote worker has its terminals on that machine. The PTY,
 its replay and the **terminal** tool stay here: the gateway runs the worker's own
@@ -958,6 +1218,62 @@ out the other, since a missing cookie cannot be told apart from one never set.
 These documents hold live credentials: mirroring is the one thing HUI writes on
 a worker on purpose, and it is off until the operator turns it on.
 
+**An origin allowlist, if the operator sets one.** Settings → Tools → Browser →
+*Allowed origins* (empty by default, so agents may browse anywhere) lists the
+pages the managed browser may reach: `example.com`, `example.com:8443`,
+`https://app.example.com`, or `*.example.com` for subdomains only. An agent's
+`open`, `navigate` or history move onto a page outside the list is refused
+before a tab goes there, with an error naming the list. A link, redirect or
+popup that leaves it is stopped, its tab left on `about:blank`, and the reason
+appears in the tool result that follows and in the live view's action; a popup
+that committed its document before HUI attached to it is checked where it
+landed, and `tabs` marks it `blocked: not in the allowed origins` until that is
+reported. A local
+file is refused while a list is set, and a private, loopback or link-local
+address needs its exact host: a wildcard never covers one. The list covers
+where a tab's document goes, not the subresources that document loads; and host
+names are not resolved, so a name that turns out to point at a private address
+after the check is outside this model. A pattern that cannot be parsed matches
+nothing, so a typo locks pages out loudly instead of opening them quietly.
+
+**A sequence in one call.** `steps` runs 1–20 `act` steps in order on one tab:
+type, click, press, hover, select, scroll and wait, each validated exactly as
+`act` validates it, with refs from the latest snapshot. It exists because a
+dependent interaction is transient — an open menu, a hover, a selected row — and
+one round trip per step loses it, while a flow that takes several actions costs
+a model turn each. The result lists each step with what it did, in order; a
+failing step names itself and every step that already ran, and a navigation
+inside the sequence retires the refs, as any page change does.
+
+**Site secrets, if the operator stores them.** Settings → Tools → Browser → *Site
+secrets* keeps values under a name and an exact http(s) origin in
+`browser-secrets.json` (mode 0600, separate from `settings.json`, which is
+mirrored to workers and echoed by the settings API). The list shows names,
+origins and when each was stored — never a value — and Delete removes one. The
+agent's `secret` action names a secret and an element ref; the gateway resolves
+the element's own frame, refuses unless that page's origin is the secret's, and
+types the value with the same CDP input path `act type` uses. Its result and
+`details` say only that it typed, where and on which origin, so the value never
+enters PI's transcript, a log or the live view. Once typed the value is in the
+page, where script on that origin can read it: the origin check keeps it away
+from other origins and frames, and is strongest paired with an origin allowlist.
+A frame in the same renderer is part of the tab's snapshot: one level of child
+frames is read by frame id and hung under its Iframe node, and a ref from inside
+a frame carries that frame, so its origin is checked and its field typed into in
+place. A frame the browser runs out of process is not inlined, so an embedded
+sign-in form it holds still needs a handoff.
+
+**A login can be imported.** The operator imports a file another browser
+exported — a Playwright `storageState` document or a bare list of cookies, at
+most 4 MiB — by giving its absolute path. A running browser takes the cookies
+at once; otherwise they wait in
+`$XDG_CONFIG_HOME/hui/browser/pending-import.json` (mode 0600) until the next
+launch pushes them once and deletes the file. A session cookie (`-1`) is kept,
+one already expired is dropped and only counted, and a merge adds to the cookies
+already there without replacing an unrelated one. Only cookies are imported:
+`origins` and every other field are ignored, and the report is counts and
+domains only, never a cookie's name or value.
+
 It is **headless by default**: no window, Dock icon or focus change, so it never
 interrupts the operator. Settings → Tools → Browser can turn the tool off, switch
 to a visible window for watching the agent work, set the executable, start or
@@ -981,6 +1297,21 @@ console output and screenshots. Page content is untrusted tool output. The
 existing Full Access contract applies without a new approval surface; downloads
 are disabled and only http, https, file and about:blank URLs open.
 
+**It does not tell a site that a program drives it.** A headless tab answers with
+the user agent, client hints and window geometry its own Chrome build reports —
+Chromium's headless user agent is replaced, the brands agree with it, and the
+window is created at the configured size on a screen big enough to hold it — and
+it drives input the way a person does: a pointer that travels to what it presses,
+a press that lasts, one key event per character of ordinary text, and a native
+`<select>` chosen from the keyboard so its `input` and `change` are the browser's
+own, with the value set directly only where the keyboard cannot land it. What
+reads a page — element state, boxes, text, the hit test before a click — runs in
+an isolated world, so a page can neither observe nor break it. A visible window is
+not degraded: it shows what the operator's own Chrome shows, on the operator's own
+screen, and only stops reporting the automation flag. This changes nothing about
+what a page is allowed to reach: the browser is still HUI's own, with its own
+profile, and the origin allowlist still bounds where a tab may go.
+
 While the agent uses the browser, the chat shows a **live preview** under that
 browser activity: the agent's current tab as it repaints, its title and URL, a
 marker where it clicks and its latest action. Only the conversation's latest
@@ -988,23 +1319,223 @@ browser activity carries a preview. It streams while the agent's turn runs and
 the preview is on screen, then keeps its last frame; a preview that appears idle
 (a reopened conversation, a reload) takes one fresh frame of the tab if it is
 still open, and nothing is shown when no page is left to show. Selecting the
-preview, or the globe button in the conversation header, opens the conversation's
+preview, or its expand button (**Open browser view**), opens the conversation's
 **browser view** in its Work pane (at most one per conversation; also launched
 from the pane's **+** menu, Ctrl+Alt+Shift+B / ⌥⇧⌘B): a larger live view beside the chat
 that follows the agent's tab or watches another of the conversation's tabs until
-Follow agent. Both are
-read-only. Frames come from a CDP screencast that runs only while someone
+Follow agent. Both only watch, except while the agent has handed a tab over (see
+below). Frames come from a CDP screencast that runs only while someone
 watches and only when the page repaints (at most about ten frames a second).
 Headless tabs each get their own window, so conversations never hide each
 other's pages. A browser on a worker is not streamed here: its tabs stay on that
 machine, no preview or browser view shows them, and what the agent sees arrives
 as tool results, a screenshot included (which `present_media` shows in the chat).
 
+**Page content is marked, and the loop is cheap.** Every result that carries
+something a page said — a snapshot, `text`, console entries, `get text|html` —
+puts it between `--- HUI_PAGE_CONTENT nonce=… origin=… ---` and
+`--- END_HUI_PAGE_CONTENT nonce=… ---`, with a nonce minted for that result, so
+a caller can tell HUI's own words from a page's even when the page imitates the
+format. `get` reads one property (`text`, `html`, `value`, `attr`, `box`,
+`title`, `url`, `count`) and `is` checks one state (`visible`, `hidden`,
+`enabled`, `disabled`, `checked`, `focused`, `editable`, `attached`), so
+verifying an action costs a line rather than a snapshot; a password field's
+`value` is refused rather than read, because the operator's secrets are typed by
+the gateway and must not come back through the transcript. `snapshot` takes
+`selector` to start at one element and `depth` to stop after some levels (marking
+where it stopped); `act wait` takes `state` with the selector. A click fails
+with the reason when its target is disabled, hidden or covered instead of
+reporting success, and a ref whose node was replaced keeps working when exactly
+one laid-out element still has its role and name — otherwise it fails as stale
+or ambiguous rather than acting on the wrong element.
+
+**What a page keeps is listed without its contents.** `storage` reads the
+cookies for the tab's URL (name, flags, SameSite, expiry, size, path) or the
+keys of `localStorage` and `sessionStorage` (name and value size). Values are
+never read or printed, because a cookie or storage value is usually a session
+token and the transcript outlives the tab. A `filter` narrows by name, and an
+empty result says so.
+**What a page costs is measured, not guessed.** `performance` with
+`operation: "metrics"` reads the renderer's own counters (JS heap used and
+total, DOM nodes, documents, frames, JS listeners, layout and style-recalculation
+counts and durations, and script time as a share of task time) and
+`operation: "timings"` reads the document's navigation entry (first byte,
+DOMContentLoaded, load, transferred and decoded bytes, navigation type), its
+paint marks, the number and weight of subresources, and the five slowest ones
+over 500 ms. Counters accumulate from the tab's first performance call, which
+the result says; a page still loading says so instead of reporting zeroes.
+**A form that only accepts a file can be completed.** `act` with `kind: "upload"`
+puts one to ten local files (relative to the session directory or absolute,
+each up to 25 MB) into a page's file input, addressed by the ref of the input
+or its label, or by a `selector` when the page hides it behind a styled button.
+The page's own `change` handler runs, so what the site shows afterwards is the
+proof; a directory, a missing file, a non-file element, a disabled input and
+several files into a single-file input are refused with the reason.
+**A snapshot can say what changed.** `snapshot` with `diff: true` compares the
+tab's current whole snapshot with the last one it took in the same document and
+returns only the changed lines, marked `+` and `-` with two lines of context,
+plus a count (`Page changed since the previous snapshot: 2 lines added, 1
+removed.`). A line that did not change keeps its ref, so the conversation can
+act straight from a diff; a first diff in a tab, a new document, or a change
+too large to match reports that and returns the whole snapshot instead. The
+diff is capped at 400 lines, and a page's own `- ` line prefix is separated
+from the marker by a space so the two never blur.
+**Requests can be watched and kept.** With `network` a conversation can capture
+the tab's requests (`start`, then `requests`, `request`, `clear`, `stop`) and
+write a HAR for a person (`har` with a path, beside the session's files). The
+log keeps method, URL, status, type, size and timing for at most 200 requests,
+and credential headers (`authorization`, `cookie`, `set-cookie`, and the like) and
+secret query values are `[redacted]` in the log and the HAR, because that
+artifact outlives the session. Bodies are not captured.
+**A picture can carry the refs.** `screenshot` with `annotate: true` draws a
+numbered box on each element the latest snapshot bound to a ref, so the image
+and the outline line up: the number is the ref without its `e` (`3` is `e3`).
+Only what the capture can show is numbered (the viewport, or the full page), at
+most 40 elements, and the labels are removed from the page again before the
+call returns, whether or not the capture succeeded. Annotated labels are
+pointers, not a new source of truth: the snapshot's refs are.
+**Frames are part of the page.** A snapshot reads one level of child frames by
+frame id and hangs each under its Iframe node, so a form inside a frame is
+visible and its refs work for `act`, `get`, `is`, screenshots and the secret
+origin check. A frame the browser isolates in its own process is not inlined;
+the snapshot lists the Iframe node and nothing inside it, and that embedded
+sign-in needs a handoff.
+
+**A handoff is the operator's turn.** When only a person can continue — a
+password, 2FA, a passkey, a payment or a bot check — the agent calls `handoff`
+with one sentence saying what to do and waits: ten minutes by default, at most
+thirty. That tab is the operator's until they continue. It stays open, the
+live view shows Your turn with the message and a Continue button, and every
+other agent action on the browser is refused. The browser pane is the page: the
+operator's pointer, wheel and keys reach that one tab over the existing
+live-view socket — a click is a press and its release, a drag selects its text,
+a double or triple click selects a word or line, and a long press opens the
+page's context menu. Cmd/Ctrl+C copies the page's selected text to this device's
+clipboard, Cmd/Ctrl+V pastes that clipboard into the page's focused field at
+its caret, and HUI never echoes the value in a state, action or log. Nothing
+else about a
+view becomes interactive, and input is ignored once the wait ends. Continue
+returns the page as it is then — title, URL and a fresh snapshot — so the agent
+acts on current refs rather than guessing whether the human step worked. A wait
+nobody answers ends with the tab back in the agent's control and a result saying
+the operator may be away; a tab that closes or a browser that stops ends it too.
+The chat's preview card carries the same message and opens the browser view
+where the operator can act. The operator need not wait for the agent to offer
+the tab either: taking it stops the conversation's run once, keeps the tab open
+for their own click or paste, and refuses the agent the browser until they
+continue, which releases the tab without resuming the stopped run — writing in
+chat is how the work resumes.
+
+**A challenge is reported, not retried.** A navigation result — `open`,
+`navigate`, `back`, `forward` or `reload` — that finds an antibot challenge
+(Cloudflare, DataDome, PerimeterX/HUMAN, Google's `/sorry/`, Akamai, a generic
+CAPTCHA) carries `Blocked by antibot challenge (<kind>)` above the page
+snapshot, after its own header lines, and `details.antibot` (`{ kind, signal }`)
+for a machine to read, so the agent learns the page is a challenge instead of an
+empty site. The contract is to hand off once with what the operator must do, or
+to read the need from a non-browser source, rather than reload or retry: the
+browser keeps the clearance cookies a handoff obtains, and a second block on the
+same attempt is reported instead of retried.
+
 No new dependency is added: HUI speaks CDP directly. Browser settings are an
 additive `browser` block in `settings.json`; the browser view is a
 `{ "kind": "browser" }` entry in the browser-local Work pane record (layouts
 saved earlier marked it with `browser: true` and load into the Work pane). PI
 transcripts and the registry format are unchanged.
+
+## Web search and fetch
+
+Agents read the web over plain HTTP, through two HUI-owned gateway tools, so
+finding and reading a page no longer needs the managed browser: `web_search`
+finds pages and `web_fetch` reads one. Both are HUI's own tools, registered
+beside the others and listed in Settings → Tool catalog, and neither is a
+browser contract: no `/__hui/` route is promised for them.
+
+**Free, keyless sources, and only a measured one is offered.** A search asks
+engines that need no account and no key: Bing's RSS endpoint and Bing News over
+RSS, Wikipedia's MediaWiki search API and Hacker News' Algolia API. `general`
+asks Bing, Wikipedia and Hacker News; `news` asks Bing News; `tech` asks
+Wikipedia and Hacker News. A source is offered only while it is measured
+returning parseable results from this machine: DuckDuckGo is absent because
+both its `lite/` (POST) and its `html/` (GET) endpoints answer 202 with a
+challenge page from this host, Google News is absent because its RSS article
+links answer a consent interstitial or Google's bot block to a plain HTTP
+client, and a source that starts refusing is skipped rather than shipped as an
+empty result.
+
+**A search fans out, fuses by rank, and is honest about what it lost.** One
+call takes 1–4 queries of at most 300 characters each, a category, and the
+filters `site` (a host such as `example.com`, never a pattern, and its
+subdomains count), `lang` (two letters, or two and a region), `after`
+(`YYYY-MM-DD`; a result no engine dated is kept, since it cannot be shown to be
+older) and `count` (1–20, 8 by default). It asks every engine of its
+category, for every query, in parallel; each source's parser is total, so a
+page it cannot read costs its own hits and not the call. Hits are deduped by
+canonical URL and fused with Reciprocal Rank Fusion, so a page several engines
+found outranks a page one engine put first, and a result carries its title,
+URL, date when the engine stated one, snippet and the engines that found it. A
+source that answers 202, 403 or 429 or serves a challenge page — answered as a
+200 as often as not — is skipped for 12 minutes; a source that fails twice in a
+row with a network or 5xx error is skipped for 2 minutes. The call then answers
+from the sources that did answer and names each skipped source with the reason,
+including a source that failed in this call without its breaker opening, so a
+short answer says why it is short. A repeated search is answered from a
+10-minute cache of the last 200 searches without asking an engine, and says
+that it was; an answer a source answered with a challenge page instead of its
+results, and an answer no source answered, are not cached at all.
+
+**The fetcher refuses this machine's own addresses.** `web_fetch` reads one URL
+with the gateway's own HTTP client: 20 seconds, at most 4 MiB read, at most
+three redirects, and only `http(s)`; no cookie is ever sent, so a page never
+answers as the person reading the conversation. Every hop, the first one
+included, is checked against a guard that refuses loopback, private,
+link-local, CGNAT, unique-local and cloud-metadata addresses and any name that
+resolves to one, with the address it checked pinned into the socket, so neither
+a redirect nor a name that later resolves inward reaches a service on this
+machine or its network.
+
+**What comes back is the page's prose, not its markup.** The document is
+converted to Markdown in TypeScript, main content only: scripts, styles, nav,
+header, footer, sidebars, cookie and consent chrome, forms and comments are
+dropped, while headings, lists, links (absolute), code fences, quotes and
+tables are kept. HUI's own first line carries what HUI computed — the address
+that served the page after any redirect, the published date when the page
+states one, the size of the copy HUI holds and how old that copy is — and the
+Markdown comes back within its budget (`maxChars`, 500–60000, 20000 by
+default), saying when the call was cut there. The page's own title is the
+page's words, so it travels inside the page's markers above the Markdown and
+never on HUI's first line.
+
+**A challenge or a script shell is a verdict, not a retry.** A page that is an
+antibot challenge — judged by the same detection a browser navigation uses
+(*Managed browser*) — or that is a script shell rather than prose (fewer than
+400 characters of prose, and an empty `#root`, `#app`, `__next` or `___gatsby`
+mount, a `<noscript>` that mentions JavaScript, or more than three scripts with
+fewer than three paragraphs) is reported as such once, naming the `browser`
+tool as what reads it. The fetch is
+not retried. Any other non-2xx answer — a plain 403, a 429 or a 202 that is no
+challenge — is a named `http-status` failure carrying the address and the
+status, not a page.
+
+**In-page search reads a cached page.** `web_fetch` takes `find` (1–200
+characters) and `count` (1–10 passages): it searches the Markdown of that URL,
+kept per session for its 8 most recently used pages (the least recently used
+one evicted first), at most 512 000 characters of any one page and 1 000 000
+characters of a session, with at most 32 sessions held, and returns only the
+matching passages —
+each the matching line and the two lines after it, clipped, with its 1-based
+line number — so a long page never costs the conversation the whole of it. The
+copy kept is 512 000 characters of a page whatever `maxChars` hands back, since
+`maxChars` bounds only what one call returns, and a `find` reads that copy. A
+URL the session has not fetched is fetched first and then searched, and a
+`find` that matches nothing in a copy the cache had to cut says how far the copy
+reached rather than claiming the page lacks the words. All page text travels
+between the same `HUI_PAGE_CONTENT nonce=… origin=…` markers the browser tool
+uses, minted per result: `origin=<host>` for a page, and `origin=web-search` for
+a search answer, which mixes engines.
+
+Both caches are the gateway's memory and nothing new is persisted: no new
+dependency, no store, and no registry or transcript format change.
 
 ## Files
 
@@ -1056,12 +1587,23 @@ confirmation listing each path. The bytes stream to a temporary name beside the
 target and replace it only once the whole file arrived, so a cancelled or
 failed upload leaves the folder as it was; each upload is at most 2 GB and the
 navigator shows its progress and **Cancel upload** while one is in flight.
-Files upload one at a time. Deleting a file, link or folder asks first,
-listing what goes — a folder with everything inside it, unsaved edits, the open
-file — and states that it does not use the trash; the gateway deletes a
+Files upload one at a time. An upload that stops making progress fails on its own
+with an explicit message stating how far it got and whether anything was saved —
+that **the folder is unchanged** while bytes are still going out, or that the
+upload may have finished and the folder is where to look once every byte is sent —
+instead of waiting forever. That deadline bounds progress, not total time: an
+upload that keeps sending is never cut off. Deleting a file, link or folder asks
+first, listing what goes — a folder with everything inside it, unsaved edits, the
+open file — and states that it does not use the trash; the gateway deletes a
 non-empty folder only with that confirmation, and never the root. On narrow
 screens the navigator is a drawer and the editor takes the full width with a
 16 px font, so iOS does not zoom.
+
+The navigator is 260px wide by default and never takes the room that leaves the
+editor less than 240px. Its right edge is a separator named **Resize files
+navigator**: dragging it, or pressing the arrow keys (16px a press and 48px with
+Shift), widens or narrows it, and the browser keeps the chosen width for the
+next visit. A name cut short shows its full path on hover or focus.
 
 **File references in the chat.** When the agent names a file in its reply —
 an inline code span or a Markdown link whose text or target is a path such as
@@ -1129,7 +1671,12 @@ On the left a filterable list of changed files shows each one's status (A, M, D,
 R with its old path, C, T, U), its added and removed line counts and the totals;
 on the right the selected file's diff, unified, or **Side by side** when the view
 is at least 900px wide (narrower, the toggle is disabled and says *Side by side
-needs a wider pane*). Lines are coloured with the file's CodeMirror language from
+needs a wider pane*). The list is 280px wide by default and never takes the room
+that leaves the diff less than 320px; its right edge is a separator named
+**Resize changed files** that drags it between 220px and 640px and takes the
+arrow keys, 16px a press and 48px with Shift, and the browser keeps the chosen
+width for the next visit. A path cut short shows its full path on hover or
+focus. Lines are coloured with the file's CodeMirror language from
 the Files editor, hunk by hunk. A rename reads *old → new*; binary files say so;
 a patch over 1,500 lines opens collapsed with **Show diff**; a missing final
 newline and, in files that mix them, CRLF endings are marked. Clicking the file's
@@ -1304,6 +1851,32 @@ draft. A cached page must check its build against the reachable gateway before
 restoring live controls; a different build offers **Reload HUI** instead. Offline
 reload requires HTTPS or localhost, where browsers allow service workers.
 
+The boot screen never pretends to load forever. After six seconds it asks this page's
+own gateway for `GET /__hui/health` with a four-second deadline, and at ten seconds
+without the app it becomes the recovery card, whether or not the probe answered. The
+card is a second module entry that Vite folds into the page's entry chunk, so it keeps
+working when the app's own chunk or a request stalls; it cannot run when that entry
+chunk itself cannot load, and then the inline boot screen's **Reload** is all that is
+left. Both marks count from the page's own start, so a slow download moves neither. The
+card says **Can't reach this gateway.** — or **HUI is taking longer than usual to
+start.** when the gateway answered and the app has not painted — names the address this
+page came from, and offers **Retry**, every other gateway this device saved with
+**Switch**, and **Add a gateway** with **Name**, **Address** and **Add and switch**.
+Add refuses an address that is not `http(s)`, carries credentials, a query or a
+fragment, is this page's gateway, is already saved — including one another tab saved
+while the probe ran — or does not answer the identity handshake, and probes a new one
+exactly as the Add dialog does (SPEC.md "A device keeps
+a list of gateways"); a switch opens the chosen gateway in this page and carries this
+device's rows in its fragment. The card never navigates by itself, and never replaces the
+screen a failed module already drew. Once the app has painted, a gateway that stops
+answering marks the sidebar's footer **Offline** — the control reads `Gateway offline:
+<name>. Choose another gateway.`, where `<name>` is the gateway's name when known and
+otherwise the host it is reached at, because the boot entry cannot read `/__hui/health`
+while the gateway is down — and its menu keeps
+**Retry connection**, the other gateways and **Add a gateway…** until a status snapshot,
+a status stream the gateway answers (live, or a refusal), or a session list read it
+answered — a refusal included — names it again.
+
 Detailed chat connections receive an application heartbeat every 15 seconds.
 A heartbeat alone cannot make a conversation live, and 40 seconds without an
 incoming application frame after it is live causes a reconnect. A send unanswered for five seconds starts
@@ -1329,16 +1902,34 @@ token to the browser. Closing a view releases its subscription, not its runtime.
 unfinished reads of that view, so an evicted or replaced conversation does not
 keep downloading a response nobody will use.
 
-An opening request has a 20-second response-header deadline. A JSON download
-may take longer while bytes keep arriving; 40 seconds without body progress
-fails the read and shows the existing **Try again** action instead of leaving
-the conversation loading forever. Session-stream ticket acquisition and the
-WebSocket handshake each have a 20-second deadline and use the existing retry
-backoff. The handshake deadline ends when the socket opens, not when its first
-snapshot finishes downloading. A socket may take up to 60 seconds to deliver its
-first frame, so a connection lost immediately after the handshake cannot wait
-forever. A heartbeat before any state bounds the wait for state to 20 seconds
-from socket establishment.
+An opening request must start answering within five seconds. Its JSON body may
+take longer while bytes keep arriving; 40 seconds without body progress fails
+the read and shows the existing **Try again** action instead of leaving the
+conversation loading forever. An open the gateway never answered, or a transient
+502, 503 or 504, is tried again after ten seconds and then after thirty seconds
+(three attempts in total). While a retry waits, the loading skeleton says
+**HUI did not answer. Trying again in ten seconds…** (or thirty); a refusal is not
+retried. A failed session-list read is retried on the existing reconnect backoff
+while the shell wants the list, so a stall does not need a page reload.
+Session-stream ticket acquisition and the WebSocket handshake each have a
+20-second deadline and use the existing retry backoff. The multiplexed
+session-status and bot-roster streams fail a connection whose response headers
+do not arrive within 20 seconds and reconnect too. The handshake deadline ends
+when the socket opens, not when its first snapshot finishes downloading. A
+socket may take up to 60 seconds to deliver its first frame, so a connection lost
+immediately after the handshake cannot wait forever. A heartbeat before any
+state bounds the wait for state to 20 seconds from socket establishment.
+
+The transcript shows a skeleton of rows, never a centered empty state, while a
+session opens or its runtime starts with no history yet. A resumed conversation
+keeps its transcript and a compact *Preparing the session…* line above the
+composer while the runtime starts. Watchers stay out of the thread while a
+session opens or starts, so they do not jump from the middle to the bottom when
+the transcript arrives; they return at its end once the session is live. Task
+progress and queue cards stay in the composer's column. A cached reading copy
+shows its transcript and saved-copy notice with a placeholder under the last
+saved row, while the band under the composer spins with its live connection note
+instead of showing the skeleton.
 
 The Sessions page also projects ephemeral runtime cost: loaded runtime count,
 best-effort process-tree RSS, measured startup duration and the heaviest loaded
@@ -1376,7 +1967,7 @@ from separate HUI state.
 
 Failed chat actions, including rejected continuation requests, show a dismissible
 error toast instead of an inline page note. Session-launch validation remains
-inline in its form. Outcomes of sidebar, Kanban, Sessions and bot actions (copying
+inline in its form. Outcomes of sidebar, Sessions and bot actions (copying
 an ID or link, moving or reordering, Jira create/link, bulk delete, bot changes)
 use the same dismissible toast: successes clear after 6 seconds, while failures
 and in-progress messages stay until replaced or dismissed.
@@ -1414,10 +2005,14 @@ rejected prompt/queue operation removes only the files created for that request;
 HUI never edits or deletes PI's transcript. Browser and gateway share the same
 limits: eight attachments, 12 MB per item, 16 MB decoded total, and safe bounded
 display names (including ordinary spaces and Unicode, but never paths or control
-characters). PI's RPC image shape has no filename field, so HUI sends a validated,
-versioned attachment manifest inside the user message. PI remains the durable
-writer; on replay HUI removes that transport marker and restores the original
-image/file display names and order.
+characters). A refusal in the composer names the limit it broke and points a size
+refusal at the Files pane, which takes up to 2 GB per file, while a conversation
+on a remote worker, whose Files pane is not available, gets that limit sentence
+alone; a ninth attachment is refused with the count and the advice to send the
+rest in another message. PI's RPC image shape has no filename field, so HUI sends
+a validated, versioned attachment manifest inside the user message. PI remains
+the durable writer; on replay HUI removes that transport marker and restores the
+original image/file display names and order.
 
 Image attachments on transcript messages render as bounded thumbnails (about
 240 px) that open in the media viewer, whose Open in new tab shows them full
@@ -1432,8 +2027,9 @@ any other file downloads under its original name.
 
 The composer accepts pasted browser images as native model input. PNG, JPEG,
 GIF and WebP can form an image-only prompt; every other pasted or selected file,
-including video, is an immutable file attachment that requires accompanying
-text so the agent can inspect its path with an available tool.
+including video, is an immutable file attachment that the runtime hands to the
+agent as an absolute path, so a file alone is a prompt and the agent inspects it
+with its own read tool.
 
 Agent output uses HUI's `present_media` tool instead of raw HTML, local-path
 Markdown or base64 model prose. The tool copies up to eight requested local
@@ -1460,12 +2056,71 @@ cards without describing them as tools. Real PI tools remain a separate, live
 list built from PI's
 selected names, snippets and deduplicated guidelines. This does not grant network
 access or make arbitrary HTML, SVG, scripts or iframes in Markdown renderable;
-interactive HTML and SVG go through the `show_widget` tool (Agent widgets, below).
+interactive HTML and SVG go through the `show_widget` tool (Agent widgets, below),
+or through a question option's `previewHtml` in the same sandbox.
 
 Unsent composer state is scoped per HUI session and stored in browser IndexedDB,
 following OpenClaw's durable-draft model. Text and attachments survive navigation
 between chats; a successful send retires only that session's draft, while a
 rejected send restores its exact payload ahead of any newer draft.
+
+The composer in both places it appears (a chat and New Session) is a plain Markdown box
+with no formatting header and no WYSIWYG block traps: what the operator types stays
+directly editable, and the sent prompt renders as Markdown in the transcript. It writes
+Slack's markers, because that is where the operator's habits come from: `*bold*`,
+`_italic_`, `*_both_*` and `~strike~`. The box draws that inline formatting where the
+operator typed it — bold, italic, strikethrough and inline `` `code` `` read as the words
+they format, and the markers around them are not drawn — except on the lines the
+selection touches, the caret's line or every line a selection spans, which reveal their
+markers again, muted, so the operator can edit them where they are working. Block
+structure stays the characters the operator typed: a fence line, a `- ` bullet, a `> `
+quote, an ordered item and a table keep their own markers as literal text and are never
+drawn as a block. What is drawn never changes the source: the draft, the stored draft,
+the value the form sends and the Markdown that leaves the box all keep the markers, and
+only the drawing hides them. A prompt crosses the boundary once, when it is sent: the
+composer's Slack markers become the Markdown they mean (`**bold**`, `*italic*`,
+`***both***`, `~~strike~~`), so the agent, the transcript and every Markdown reader get
+the same words. Text returning to the composer is converted back (`**bold**` to `*bold*`),
+for a rewound message, a quoted reply and a restored prompt, so the box always reads as
+Slack. Markdown already typed or carried over (`**bold**`, `__bold__`, `~~strike~~`,
+`` `code` ``) keeps its meaning, and fenced and inline code are never rewritten.
+`read_text_file`, `2 * 3 * 4`, `a * b` and a `* bullet` stay literal, as they do in
+Slack. Lists, quotes, tables and fenced code blocks pass through as themselves, and the box
+draws them around that text without changing a character of the source: a fence's lines read
+as code, a list item's marker draws as a bullet or its own number in a hanging gutter that its
+wrapped lines line up under, a quote's lines carry a rule, and a table's rows read in
+monospace with their pipes muted.
+Prompts HUI writes for routines and triggers stay plain text.
+
+Beside the microphone the composer offers one more action, and only while its draft holds words: **Rewrite**
+hands that draft to Settings' utility model, which answers a deeper version of the prompt instead of an answer to
+it. The composer stays editable while the model works. The answer replaces the draft as an ordinary edit in the
+same box, with the caret at its end, and nothing is sent: the attachments, the pickers and the transcript stay as
+they were. The cards above the composer then offer **Undo**, which puts the exact bytes the rewrite replaced back.
+A rewrite whose draft changed while the model worked applies nothing, and keeps what the operator typed. A refused
+rewrite leaves the draft alone and says why in the composer's own error card, with a **Retry**.
+
+Enter sends (or steers while running) on a keyboard with the default Enter preference,
+except inside a Markdown block. Typing a fence line (```` ``` ```` or `~~~`, with an optional
+language and quoted or list-nested included) and pressing Enter closes the block below the
+caret at once: the caret stays on the blank line between the two fence runs, so the code goes
+in the middle and those lines draw as a code block. Enter anywhere in a fence's body inserts
+a newline instead of sending unfinished code; on the block's empty last line it leaves the
+block for a paragraph below it, closing an open fence on that line first. On a list item
+Enter and Shift+Enter both continue the list with the same marker, and an ordered item's
+number is one higher; on an item holding no text either key drops the marker and leaves the
+blank line that ends the list, and Backspace or Delete on such an item leaves the list in that one
+press. Enter on a table row adds a row with the same number of cells, and a row holding no text
+ends the table the same way. Shift+Enter adds a line inside a quote, and an empty quote line
+becomes the blank line that ends the quote. The prose typed next is its own paragraph, not the
+block's lazy continuation.
+Cmd/Ctrl+Enter always sends or queues from anywhere, and touch devices or the
+modifier-Enter preference keep plain Enter as a newline. Cmd/Ctrl+B, I, E and Shift+X
+wrap or unwrap the selection with the Slack markers (`*`, `_`, `` ` ``, `~`, `[](url)`),
+pasting an HTTP(S) URL over selected text creates `[text](url)`, and Tab / Shift+Tab
+indent or outdent by two spaces inside an open code fence or on a Markdown list line
+while leaving focus movement unchanged elsewhere. Pasted images and very long text
+pastes become attachments as before.
 
 Typing `$` at the beginning of a chat draft searches skills and plugin actions.
 New Session offers the skills of the session it will start, never those of the
@@ -1526,21 +2181,33 @@ rather than forwarding them to the model.
 Skills/templates can use the existing queue; extension commands run when idle.
 An extension that completes without a model turn must also unlock the composer.
 
-`/btw <question>` and its `/side` alias open an ephemeral side rail. HUI sends a
-bounded visible transcript snapshot to the configured utility model with tools and
-thinking disabled. The question and answer never enter PI's durable session or
-the main transcript, so they cannot influence later turns. Examples include
-`/btw which file are we editing?` and `/btw summarize the current task in one sentence`.
+`/btw <question>` and its `/side` alias open the conversation's **Side chat**
+Work view, a single view that `/btw` opens and the pane's launcher does not
+list (the question is typed in the composer, so a launcher would only open a
+placeholder): it resizes, maximizes, collapses and takes a place in the tab strip
+like every other view, instead of pinning a rail of its own beside the chat. The question is typed in the composer; the view keeps focus there for the
+next one. A new question replaces the previous exchange, `/clear` clears it, and
+closing the tab only hides it; the tab is not saved, so a reload never restores a
+Side chat it could not fill. A bot's chat has no Work pane, so it draws the same exchange in an
+inline rail. HUI sends a bounded visible transcript snapshot to the configured
+utility model with tools and thinking disabled. The question and answer never
+enter PI's durable session or the main transcript, so they cannot influence
+later turns. Examples include `/btw which file are we editing?` and
+`/btw summarize the current task in one sentence`.
 
 HUI keeps each conversation's Task progress card itself, not the agent. A
 session's turn settling, and every five minutes while one is still running, send
 a bounded digest of the conversation to the configured utility model; its
-summary and `done`/`doing`/`todo` plan become a collapsible card attached above
-the composer, stored with the session. Nothing waits on that call: without a
+summary and `done`/`doing`/`todo` plan become the Plan section of the chat
+header's Run status popover, stored with the session. Nothing waits on that call: without a
 utility model, on a failure, or on an answer with neither a summary nor a plan,
-the previous card stays and the turn is unaffected. Subagent sessions get no
-card of their own; their work is the parent's. HUI never infers plan state from
-prose in the transcript, and the agent has no tool for it.
+the previous plan stays and the turn is unaffected. Subagent sessions get no
+plan of their own; their work is the parent's. HUI never infers plan state from
+prose in the transcript, and the agent has no tool for it. The Plan head's **Recompute**
+asks this same HUI writer to refresh from what is actually done and running, never
+starting an agent turn. It works while idle or running with a live connection.
+While waiting it reads **Recomputing…** and is disabled; a failure keeps the old
+card, shows a small alert, and allows another attempt.
 Session rows retain OpenClaw’s single-line layout. Hover or keyboard focus opens
 the ported OpenClaw 2026.9.5 hovercard: session age, workspace, current unfinished
 step/count and the card's Markdown summary. Idle unfinished plans show the
@@ -1549,24 +2216,174 @@ no invented percentage. Touch does not gain an extra progress button absent
 from the original. Background sessions refresh while the page is visible. The
 card is registry state, so it is there immediately after a gateway restart.
 
+### Run status
+
+The actions group's leftmost control is **Run status**, present whenever the
+conversation has a goal, a plan, a recent batch of helpers, child sessions or background
+watchers; otherwise it is absent. A bot's chat draws none of it — neither the pill nor its
+popover — because the bot panel beside that chat is where its Goal, Plan, Helpers and
+Watchers are read (see [A bot's panel shows the run its chat
+carries](#a-bots-panel-shows-the-run-its-chat-carries-2026-12-14)). It reads the most urgent state — Waiting for
+your answer, Goal blocked, Working, Session waiting, Watcher failed, Helper failed,
+Session failed, Goal paused, Goal achieved, Done or Pursuing goal — followed by muted,
+unit-bearing live detail:
+**goal** when a goal exists and the label does not already name it, then, after that
+goal noun, **N runs** when the goal has attempts and **best ±X%** once a settled run
+beats the baseline, then running or queued **N helper(s)**, running **N session(s)**,
+then running **N watcher(s)**, joined by ** · **. While the turn itself works, a child
+waiting on the operator adds **N waiting** after the live sessions and a failed one adds
+**N failed** there too.
+Only ordinary, unarchived child sessions count here: a child has `parentId` set
+and no `subagent` helper metadata. Idle children add no live count;
+settling, archiving or deleting a running child removes it from that count and
+from the dot's active-set signature without opening the panel. A child that waits,
+fails or sits on a machine HUI has lost never joins that live count, and it still
+reaches the pill: while the parent's turn is working, **N waiting** and **N failed**
+follow the live sessions in the detail; once nothing of the parent's own is live, the
+child takes the pill's word — **Session waiting**, **N sessions waiting**, **Session
+failed** or **N sessions failed** — and marks it for attention.
+For example, **Working · goal · 2 helpers** or **Working · 1 session · 1 failed**.
+A plan alone adds no detail; its done/total belongs only in the Plan section.
+The accessible name retains the goal, plan, helper, live-session, waiting-child,
+failed-child, watcher, run count and best facts. A fixed, aria-hidden dot follows live helper/session/watcher detail, whether or not a plan exists;
+there is no second count or “active” word. A changed active set replays one ping;
+streamed output with the same set retains its node and animation. Reduced motion
+disables the ping, not live detail updates.
+Header actions run left to right: the model chip, Run status (on an ordinary conversation), bot-panel toggle, Continue, Close pane (where present).
+The context ring is not a header action: it sits in the composer's action row, immediately before the microphone.
+On a phone the navigation toggle is the first control of the header's leading group, at the left edge. The actions
+group's right edge stays fixed as the pill grows, so every control in it keeps its position. On a narrow pane or a
+phone the trigger keeps only its mark and live detail.
+
+Clicking the trigger opens one popover whose settled top-right corner is
+the actions group's, clearing the phone's leading navigation toggle; while it is out the pill is not drawn at all — the panel's first
+line is its own title and its own close, the pill's mark, state word and live detail set at the
+card's left padding on the same 12px the rows below use, with the chevron, now
+pointing up, held in the pill's slot at the box's right edge as the mark of that
+close — so the two boxes never show together and no word floats alone at the right. The
+pill morphs into the panel and back as one painted box: the panel's own width and
+height grow out of the pill's box — the pill's own width, height and round — to the measured panel box. Its top stays pinned while its right edge travels
+from the trigger's right edge to the actions group's fixed edge while only the panel is painted and the rows inside it fade in near
+the end of the growth. Left-aligned copy inside a box growing to the left would
+travel with its left edge, so the title's copy is held while the box grows — the
+chevron carries the first frame — and written once the box has arrived, where it
+stays; a close drops it with the fold's first frame. A close draws the same box
+back into the pill before it hides, and the pill returns only once that close has
+landed, so the pill and the panel never show together. The head reads what the
+pill reads — the mark, the state word and live detail — and that whole line is one
+close: the mark, the state word, the count, the live dots and the head's own padding
+are a single control named by the copy it shows, with the chevron it turned into held
+in the pill's slot at the box's right edge as its mark, so a tap or press anywhere on
+that line — on the words or on the chevron — closes the panel and returns focus to the
+trigger; the trigger stays in
+place as the popover's anchor, unpainted, and gives its accessible name and
+aria-expanded back when the pill paints again.
+Escape or an outside click closes it too, and a control inside the panel's body closes
+nothing. A window
+that asks for reduced motion gets no morph and opens and closes at once, and
+only a real open or close animates: a streamed frame that changes the plan or
+the helpers never restarts it. The panel opens only when the operator opens it,
+on wide windows and phones alike: a run — including one a send starts — leaves it
+closed and never opens it, and while the control is present its pill stays the only
+surface for the whole run; an operator's open holds across runs until they close
+it, and their close holds until they open it again, so no run
+the conversation starts on its own — a watcher settling, a helper finishing —
+opens or shuts the panel. A reload starts closed.
+The popover holds **Goal** (the objective, its status note, when it was set, its
+automatic turns, and Pause/Resume, Edit and Clear), **Plan** (the Task progress
+steps and summary, always visible, including completed steps; a non-interactive head
+keeps the current step, done of total and Recompute, with no fold or device preference), **Helpers** (the latest batch, its counts, one dot per child
+and each child's row), **Sessions** (ordinary, unarchived children: each row carries the
+child's title, one state word and, when it has one, the single line that says what it needs or
+how far it got, and pressing the row opens that session) and **Watchers** (each watcher's purpose, latest output,
+state, details, log tail and Stop/Restart/Dismiss; a list longer than four folds
+its rows behind Watcher details while the section header keeps the running
+count).
+Sessions puts a child that needs the operator first — a question, then a failure, then a
+machine HUI has lost — then the ones working, a running turn before one it is still
+reconnecting to, one starting and background work last, then the idle children with unread
+ones before read ones. A lost connection is the operator's to clear and keeps the needs-you
+lane; a reconnection HUI is rebuilding is still work and keeps the working one, as the bot
+work queue draws the same line. Its head
+counts what it holds — **1 needs you** or **N need you**, **N of M active** while some
+children work and idle ones rest, **N running** when every working child has a live turn,
+**N active** when the working ones are starting, reconnecting or in the background
+instead, **N unread**, else **N sessions** — and tints that count for the urgent case:
+warn for a question, danger for a failure, the accent for unread; a lane holding only a
+machine HUI has lost keeps the plain count. A row leads with the glyph for its state — a message mark for a question, an alert
+for a failure or an unreachable machine, a spinner for work, an unread dot, a quiet ring at
+rest — and tints a row that holds a question or a failure. Under its title sits its state word — Waiting,
+Error, Failed, Reconnecting, Disconnected, Running, Starting, Background, Unread or Idle, either
+unreachable one naming the machine — followed by one
+line: the question it holds, why it stopped, the worktree it is preparing, its plan's done of
+total and current step (or **N/N steps** once finished; a finished plan and the latest pull
+request it opened are one line, **N/N steps · #412 merged**), or that pull request alone.
+Beneath the title, that state word and line are also the row's accessible name, with its age.
+With a child waiting on the operator or working, the section draws at most eight rows and
+folds the rest behind **N more active**, and folds every idle child behind **N idle · M
+unread**; a section of idle children alone draws four open rows and folds the rest behind
+**N more idle**. A fold lists at most sixteen rows and ends with a muted **+N more** when it
+holds more. Its rows are built only while the popover is open, not for a closed pill; the
+parent-to-children index is built once per session-list change and shared across
+panes. Empty sections are absent. A state word is written once per box: a
+goal's own word is the head's whenever the head reads it, so the Goal section
+head then prints its title alone, and the section carries the goal's status
+only while the head says another state — Working, Waiting for your answer, or a
+failed helper or watcher. The popover scrolls inside itself, closes on
+the first line of its head — the mark, the state word, the count, the live dots and the
+head's own padding as one control, with the chevron as its mark — or on Escape or an
+outside click, and never resizes the conversation; its body's own controls, Plan's
+Recompute, the goal's buttons and the helper, session and watcher rows, close
+nothing. None of those
+surfaces draws above the composer or in the transcript; a helper or watcher that
+settles still writes its own transcript event.
+
+### Run status opens only when the operator opens it (2026-11-17)
+
+The panel never opens by itself: a run, including the one a message send
+starts, leaves it closed and never opens it, on a wide window and on a phone
+alike; while the control is present — the conversation has a goal, a plan, a
+helper batch or a watcher — its pill stays the only surface for the whole run.
+The operator's words were "Posting a message opens the
+working popover automatically, I don't want that", and a popover that arrives
+with a send takes the screen and the focus the operator did not ask it to. So the
+open state is one boolean the operator writes: Web Awesome's own show and hide
+record it, nothing derives it from a run or a window, and their open and close
+alike outlive the run they were made in. An operator's open holds across later
+runs until they close it — a run the conversation starts on its own cannot shut
+the panel they are reading — and their close holds until they open it again. A
+reload starts closed. This supersedes the 2026-11-15 wide-window default, which
+opened the panel as soon as a run streamed; the rest of that decision stands: one
+control opens and closes it — a closed panel's pill opens it, and the open panel's
+whole first line closes it, the mark, state word, count, live dots and head padding
+being one control named by the copy it shows, with the chevron as its mark in the
+pill's slot, and focus returning to the trigger — and because
+the pill becomes the panel, the head carries the state word and count the pill
+showed, in the panel's own left-aligned title line, written once the box has
+arrived rather than gliding with the growth, with the pill itself not drawn while
+the panel is out, so the state is read once on screen.
+
 ## Goals
 
 A goal is one objective attached to a conversation, so a long job keeps going
 without the operator repeating themselves. It is session state: it survives a
-restart, shows above the composer, and reaches every request's system prompt.
+restart, shows in the chat header's Run status popover, and reaches every
+request's system prompt.
 
 `/goal <objective>` starts one and sends the objective as the goal's first turn,
 so gathering the work and starting it is one step. `/goal pause`, `/goal resume`
-and `/goal clear` are the other operator controls; the pill above the composer
-offers the same three, with the status (Pursuing goal, Goal paused, Goal
-blocked, Goal achieved) and the objective.
+and `/goal clear` are the other operator controls; the Run status popover's Goal
+section offers the same three, with the objective and, while the panel's head
+names another state, the goal's own (Pursuing goal, Goal paused, Goal blocked,
+Goal achieved).
 
-The pill expands in place, in OpenClaw's own goal detail: the whole objective
-wrapped and readable, the status note when it paused or blocked itself, when it
-was set, and the editor. Editing the objective there replaces the goal and sends
-the new objective as its next turn, exactly as `/goal <objective>` does. Starting
-or editing a goal while a turn runs is refused, never queued. A conversation has
-one goal; starting another replaces it.
+The Goal section shows the whole objective wrapped and readable, the status
+note when it paused or blocked itself, when it was set, and how many automatic
+turns it has had. Edit reveals the objective's editor there; saving replaces the
+goal — clearing its metric and its measured runs — and sends the new objective as
+its next turn, exactly as `/goal <objective>` does. Starting or editing a goal while a turn runs is refused,
+never queued. A conversation has one goal; starting another replaces it. No goal pill
+draws above the composer.
 
 Only the operator pauses, resumes or clears a goal. The agent may report
 `complete` or `blocked` through `update_goal`, with a note, and cannot move the
@@ -1574,6 +2391,38 @@ target. The tool and the goal's prompt section tell it to finish only when the
 whole objective is verified, and to block only after the same blocker has held
 for three turns. Updating the goal sends no chat reply, so the agent still gives
 its answer.
+
+A goal measures one thing. The agent records its runs with `record_goal_attempt`:
+the first call is the baseline and alone carries the metric — a label, an optional
+unit and the direction in which a value improves, `lower` or `higher` — and that
+metric is fixed for the goal. Every later call appends one hypothesis, the value it
+measured and the decision taken on it (`kept`, `reverted`, `discarded`, or `running`
+while it is still going), and every call except a running one must carry its value.
+The log is append only: nothing edits, deletes or reorders an attempt, it keeps the
+baseline plus the newest 49 runs, and run numbers are stable, so the baseline stays
+run 1 after older rows are dropped. A hypothesis and a note are at most 200
+characters, a commit 40, a metric label 80 and a unit 8. A call is refused with no
+goal, a complete goal, an empty hypothesis, an unknown decision, a non-finite value,
+a settled attempt without a value, a second baseline, a settled attempt before the
+baseline, a metric on a later call, or text over its bound; a paused or blocked goal
+still accepts attempts, and each recorded one advances the goal's `updatedAt`. A
+malformed attempt is dropped when the registry is read, and a malformed metric drops
+the metric and its attempts, never the goal. The browser derives what the runs say
+and stores none of it: the best settled attempt for the metric's own direction, its
+signed change from the baseline in percent, where a lower-is-better improvement
+reads negative, and the measurement's noise floor, the median absolute deviation of
+the settled values, which the confidence divides the direction-aware improvement by
+once three attempts have settled and that spread is not zero. A reverted run counts
+as measured; a running or discarded one measured nothing, so it can neither set the
+best nor win a row. The Run status popover's Goal section draws them while the
+operator has it open — a metric line reading the baseline, the best run and the
+change between them, which is where the unit is printed once (`latency 12.84s →
+1.28s · −90.0%`), then one row per attempt with its run, hypothesis, its value and
+distance from the baseline as bare numbers (`12.84`, `−11.56`), and its decision —
+and a closed panel builds none of it. The trigger and the panel head carry **N runs** when
+the goal has attempts, and **best ±X%** once a settled run beats the baseline: the
+change is derived from the metric's direction, so a higher-is-better goal reads a
+positive best. A goal with no metric or attempts reads exactly as before.
 
 While a goal is active, every request's prompt carries its objective in a
 `hui_goal` section. When a turn settles cleanly, HUI queues one continuation
@@ -1618,24 +2467,65 @@ bundled `visualize` skill.
 ## Session-born subagents
 
 HUI supplies regular PI sessions with the OpenClaw-style coordination tools
-`sessions_spawn`, `sessions_list`, `sessions_history`, `sessions_send` and
-`subagents` (`list`, `steer`, `kill`). A spawn creates an ordinary HUI session
+`create_session`, `sessions_spawn`, `sessions_list`, `sessions_history`,
+`sessions_send` and `subagents` (`list`, `steer`, `kill`). `watch_session`
+records sessions a session watches, in its group; a watched session becomes
+visible to `sessions_list`, `sessions_history` and `sessions_send`, so a
+gateway heartbeat can read its status and continue it. `worker_stats`
+reports this machine and every configured worker with CPU, memory, disk, GPU,
+connection state and running sessions, and names the least loaded connected
+machine within headroom (CPU 70%, memory 80%, disk 85%, fewer running sessions
+than half its cores); when every machine is over a limit it returns a
+`leastLoaded` fallback instead of a recommendation. `local` is the gateway's
+machine. `create_session`
+creates an ordinary top-level session instead: a group, a title, its first
+prompt and optionally a fresh worktree, a worker, a route and a thinking level. The
+target group's stored New session defaults decide its directory, machine, Git
+environment and base ref; the call fills in only what the group leaves unset. A
+group chief's own group is the default, then the caller's cwd, group and worker,
+but never its model or thinking level: the lead starts on the route's model, or
+on a raw model only when HUI's Settings selects it (the primary, the fallback,
+the utility or a configured route's model), else on the saved primary model, and
+its reasoning comes from the call's own level, then the route's pinned level,
+then the saved default, and never the calling chat's. A
+group chief works in its own bot folder, so a group that
+names no directory is refused ("This group has no project directory. Set it in
+the group's New session defaults.") rather than place the session there. The brief reaches
+the new chat tagged from the calling bot, like every message a bot sends into a
+chat, so the new session's own chat shows it under that bot's name rather than
+as the operator's words. It writes no
+parent or task metadata, so the caller's subagent tools do not see it and the
+operator opens it from the sidebar. Only a Chief of Staff bot may call `create_session`; every other agent is refused and uses `sessions_spawn`. A spawn creates an ordinary HUI session
 with its own PI process and transcript, plus optional parent/task metadata in
 HUI's registry. The child runs independently and its terminal result is sent
 back automatically as a marked, non-user completion event (result wrapped as
 data, trailing action instructions). Completions are batched until all active
-siblings finish and render as a system card, never as a "You" bubble. A
-child's task and `sessions_send` messages show as the sending session's. Delivery
-steers an active parent, prompts an idle one, or queues a follow-up if steering
-cannot be accepted. This does not abort the parent's current run. At most eight
+siblings finish and render as a system card, never as a "You" bubble. A child's
+run counts as completed only when it settles with a final assistant message. One
+that settles after a runtime error with no later answer is recorded `failed` with
+that error, or with `The subagent finished without a reply.` when the runtime
+reported none. A stored `completed` record that kept neither a non-blank
+summary nor an error is reported `failed` in its completion event and in
+`agents_wait`, never as an empty completion. A child's task and
+`sessions_send` messages show as the sending session's. Delivery steers an
+active parent, prompts an idle one, or queues a follow-up if steering cannot
+be accepted. This does not abort the parent's current run. At most eight
 ordinary descendants may be active in one tree.
 
 A spawn picks the child's model in one of three ways: a **route** name from the
 operator's configured routes, a raw `provider/id`, or neither, which inherits the
 caller's model and reasoning level. A route carries a name, a one-line
-description and a model, and may pin a PI reasoning level through `max`; the
-spawn's own `thinking` overrides it. HUI's Ultra delegation mode is not a route
+description and, optionally, a model, and may pin a PI reasoning level through
+`max`; a route without a model runs the child on the caller's model and
+reasoning level, so a seeded default route never goes stale. The spawn's own
+`thinking` overrides it. HUI's Ultra delegation mode is not a route
 reasoning level. The route block in the prompt lists names and descriptions, not model ids.
+A spawn with `worktree: true` gets its own checkout: HUI creates a worktree off the caller's directory (on the worker that runs the caller), with Settings' branch prefix and the child's title, and the child's `cwd` is that worktree. A checkout that cannot be made refuses the spawn before a child exists, and a registry write that fails puts the worktree and its branch back. Parallel workers never share one working tree.
+
+A spawn from a group chief's chat belongs to the group, not to the chief's folder: the child's `cwd` and the source of its worktree are the group's stored directory, and it runs on the group's `worker` when it names one. A group that names no directory refuses the spawn with the same sentence `create_session` uses. A spawn from any other chat keeps the caller's directory and machine, including an ordinary bot the operator filed under a group: only a Chief of Staff's group lends its project and machine.
+
+A bot's subagent carries the bot whose skills it loads (`botSkills`), in its `hui.botSkills` conversation document, so the staff pack reaches the workers that need it and no other session sees it. Its own children inherit the same bot. That document grants skills only: the bot's soul, memory and tools stay its chat's.
+
 Routes are shortcuts, not an allowlist: the tool still accepts a raw `model`. Route and model together are refused, because the route already
 names one. An unknown route is refused before any child exists, naming the
 configured routes or pointing at Settings → Models → Subagent routes when there
@@ -1670,25 +2560,25 @@ spawn collected children. Nothing is lost: a result no wait returned is delivere
 as an ordinary completion event once the parent is no longer busy, and a returned
 result is never delivered again. The operator's Stop on the parent also cancels
 its queued and running collected children, and those cancellations are not
-reported back. A restart interrupts queued ones like any active task.
+reported back. A restart keeps queued ones with the runtimes that resume their
+runs, in spawn order, and interrupts the rest like any active task.
 
 Visibility is the current session tree, not the whole registry: parent, child
 and sibling sessions can exchange bounded messages and history, while unrelated
 sessions remain inaccessible. PI reaches this contract through a random-token,
 loopback-only bridge inherited by its process; no browser route exposes these
-operations. Between the transcript and the composer, the UI shows OpenClaw's
-**Parallel tasks** card for the latest batch of a conversation's children (a child
-spawned while an earlier one is still active joins its batch; a batch of one is
-titled with that child): "complete of total", one dot per child (running, queued,
-failed or stopped, done), the running/queued/failed-or-stopped counts, and once all
-have finished, a note that the parent is processing their results or that its
-final response is in the conversation. **Child details** lists each child with its
-status, latest summary or error and run time; activating one opens the real child
-transcript. A batch that all succeeded folds into a single "N completed" row. The
-card stays for an hour after the batch finished (OpenClaw's retention). Child
-sessions nest below their parent in the sidebar, except collected children, which
-have no sidebar row (as in OpenClaw): the card lists and opens them, and the parent
-row still shows their work as background activity. A bot's subagents, and anything
+operations. The Run status popover's **Helpers** section shows the latest batch
+of a conversation's children (a child spawned while an earlier one is still active
+joins its batch): "complete of total", one dot per child (running, queued, failed
+or stopped, done), the running/queued/failed-or-stopped counts, and once all have
+finished, a note that the parent is processing their results or that its final
+response is in the conversation. Each child's row names its status, latest summary or error and run time; activating one opens the real child transcript. A
+batch larger than six folds those rows behind **Child details** while its counts and dots stay visible; a batch that all
+succeeded folds into a single "N completed" row. The batch stays in
+the popover for an hour after it finished (OpenClaw's retention). Child sessions
+nest below their parent in the sidebar, except collected children, which have no
+sidebar row (as in OpenClaw): the Helpers section lists and opens them, and the
+parent row still shows their work as background activity. A bot's subagents, and anything
 below them, have no row either: like the bot's chat, which is never listed, they
 stay out of every session list, and the bot chat's cards list and open them; a
 subagent's *Open parent* opens its bot's chat in the Bots tab. Each parent with visible children has a separate keyboard-accessible
@@ -1703,8 +2593,11 @@ only when the task ID appears in the parent transcript. Per-parent single-flight
 delivery and transcript IDs suppress ordinary retries and the crash-before-ack
 window; this is at-least-once recovery, not exactly-once processing or proof that
 the parent completed its work. Legacy terminal tasks without a delivery marker
-are not replayed. A gateway restart marks unfinished
-subagents interrupted instead of pretending they are still running. After a
+are not replayed. A subagent on Pi Durable keeps its running status across a gateway
+restart, because Durable resumes the run itself: HUI waits for that run to end and
+reports its answer as any other result, without the run timeout the spawn once
+passed. Any other unfinished subagent, one on PI's SDK worker included, is marked
+interrupted instead of pretending it is still running. After a
 task reaches a terminal state and its result has been delivered, HUI closes the
 child's live runtime (after its current browser reader leaves, if any) while
 retaining its session row and PI transcript; opening that session later resumes
@@ -1718,6 +2611,21 @@ Deleting a session removes the complete subtree from HUI, closes its live runtim
 and terminals only after persistence succeeds, and leaves all PI transcripts and
 worktrees untouched. A failed write rolls back every deletion guard. The delete
 dialog states that subagents, including nested ones, are included.
+
+### A bot's chat lists the sessions it started (2026-11-22)
+
+A session view carries `createdBy` (the bot that started it with `create_session`, see
+[Shapes](docs/api.md#shapes)) whenever one such bot exists and the session is not that bot's own forever chat.
+Opening that bot's chat and the panel beside it shows those sessions in the **Work** section's lanes, each row two lines
+with the state glyph, the state word and the line that says what it asks or how far it got, and one row opens its
+session. The lane order, the tints and the folds are the ones [the panel's Work
+already draws](#a-bots-panel-shows-the-work-it-started-2026-11-25), and both read the same projection; the section draws
+whatever list it is given without asking where a row came from. This supersedes the Run status popover as the place a
+bot's started sessions are read: a bot's chat draws no Run status at all (see [A bot's panel shows the run its chat
+carries](#a-bots-panel-shows-the-run-its-chat-carries-2026-12-14)). A
+session a `lead` record with no `createdByBot` predates the field; it is still credited by reading its first
+prompt's `[from @handle] ` bot tag from the transcript PI already keeps, resolved against the bot roster at read
+time rather than backfilled into the registry (see [Shapes](docs/api.md#shapes)).
 
 ## Background watchers
 
@@ -1746,13 +2654,15 @@ running), the purpose, the latest non-empty log line and a one-word state with
 its time (phones keep only the purpose and state until a row is opened).
 Several watchers collapse into one summary line (*N watchers · M running ·
 purpose*); nothing floats over the conversation. State is derived
-from reality, never guessed: `running` only while HUI can prove its own shell
-still runs the watcher — the recorded PID answers `ps` as `/bin/sh <script HUI
-wrote>`, so a PID the kernel later gave to another process reads dead — or, once
-that shell is gone, while a process that started with it still runs in its
-process group; `done` or `failed` from the recorded exit status, `stopped` after
-an operator stop, and `dead` when none of that is left, when no exit record
-exists, and when the check could not answer at all. Opening a row shows the
+from reality, never guessed: `running` while HUI can prove its own shell
+still runs the watcher — the recorded PID's command line names the script HUI
+wrote, read from `/proc` on Linux and from `ps` on macOS, so a PID the kernel
+later gave to another process reads dead — or, once that shell is gone, while a
+process that started with it still runs in its process group; `done` or `failed`
+from the recorded exit status, `stopped` after an operator stop, and `dead` only
+when none of that is left and no exit record exists. A check HUI cannot make is
+not a death: the watcher keeps reading `running`, marked unconfirmed on its row,
+until a later check answers. Opening a row shows the
 target link, the outcome, start and end times, why a watcher failed or died, a
 bottom-anchored log tail that follows new output, the PID and log path, and
 *Stop* while running or *Restart* and *Dismiss* once settled. The command runs
@@ -1760,6 +2670,38 @@ with the session's own local access; HUI does not sandbox it. The registry
 lives in `~/.config/hui/watchers.json` with one log per watcher under
 `~/.config/hui/watchers/`; deleting a conversation stops and forgets its
 watchers.
+
+### A check HUI cannot make is not a death (2026-12-10)
+
+Watchers on a machine whose PATH carries no `ps` — a Nix-provided gateway, for
+one — read dead seconds after they started, five waits in one day, while their
+shells kept running and logging. The liveness check shells out to `ps` for both
+of its questions and swallowed the failure, so every answer was "no". `pkill`
+is missing from the same PATH, so a stop could not reach them either.
+
+- **The kernel is asked first.** On Linux the recorded PID's identity comes from
+  `/proc/<pid>/cmdline`, and its process group from `/proc/<pid>/stat` (`pgrp`
+  and the start time, calibrated once against this gateway's own start), so no
+  tool on PATH has to exist. `ps` stays the answer on macOS, which has no
+  `/proc`.
+- **No answer ends nothing.** A liveness check that cannot answer keeps the
+  watcher `running` and marks the view `liveness: "unconfirmed"`, which its row
+  reads as *Running · unconfirmed* and its opened details explain. Only a
+  definite "the process is not there" reads `dead`. This supersedes the *No
+  proof, no running* rule of [Running has to be
+  proven](#running-has-to-be-proven-2026-10-27): ending a wait HUI could not
+  check cost the operator the wait itself, and a wait that runs too long is the
+  cheaper mistake.
+- **Stop and restart keep their guards.** *Stop* still ends what the check could
+  not rule out, and `restart` and a `keepRunning` revival are still refused
+  while the death is unproven, so a command never runs twice.
+- **What stays unknown.** A host whose `/proc` cannot be read (`hidepid`, for
+  one) keeps its watchers *Running · unconfirmed* instead of dead, and so does a
+  watcher whose shell is gone while its group cannot be dated. `dead` therefore
+  means the kernel said the process is gone.
+- **Stored data.** No record gains a field: the view gains an optional
+  `liveness: "unconfirmed"`, derived on every refresh, so no `hui doctor` check
+  applies.
 
 ### A settled watcher tells its conversation (2026-10-28)
 
@@ -1814,12 +2756,16 @@ claim instead of losing it.
 - **The shell is identified by its command line.** HUI wrote the script this
   watcher runs, so the recorded PID counts only while `ps` reports that script
   in its command line. A reused PID, or a process HUI cannot inspect, reads
-  `dead`.
+  `dead`. (Where the command line is read from changed in [A check HUI cannot
+  make is not a
+  death](#a-check-hui-cannot-make-is-not-a-death-2026-12-10).)
 - **No proof, no running.** An ownership check that cannot answer reads `dead`
   for that refresh; the poll asks again, and a watcher that is really there
   reads running again once the answer comes back. Only the seconds right after
   `start` (or `restart`) count as proof on their own, because HUI itself just
-  launched the shell.
+  launched the shell. (Superseded by [A check HUI cannot make is not a
+  death](#a-check-hui-cannot-make-is-not-a-death-2026-12-10): a check that
+  cannot answer now reads *Running · unconfirmed*.)
 - **Stopping what cannot be ruled out.** *Stop* still ends a watcher whose
   liveness could not be proven, since its processes may be alive; it terminates
   nothing when the check proves the PID belongs to something else.
@@ -1873,8 +2819,9 @@ terminal. The call names the secret (`label`) and says why it is needed
 (`reason`); both stay in the conversation, so they must not hold the secret.
 The call waits for the operator.
 
-The open conversation shows the request in the question dock above the
-composer, in OpenClaw's question card: *Secret*, the label, the reason, a line
+The open conversation shows the request in the question card at the end of the
+transcript, the conversation's last row above the composer, in OpenClaw's
+question card: *Secret*, the label, the reason, a line
 saying the value stays out of the conversation, a masked field and *Cancel* /
 *Submit*. Escape does not cancel it: password managers close their menus over
 the field with Escape. Meanwhile the session reads *Waiting*, like a session
@@ -1902,40 +2849,71 @@ a restart.
 
 An agent that cannot go on without decisions from the operator asks for them
 with HUI's `ask_user_question` tool: one to four questions in a single call,
-each with a short header, the question and two to four options with a label
-and a description. A question may allow several answers (`multiSelect`), and
-the options of a single-select question may carry a Markdown preview (a
-mockup, a snippet, a config) to compare. HUI's tool takes the place of any PI
+each with a short header, the question and one of three inputs. An `options`
+question (the default) takes two to four options with a label and a
+description; it may allow several answers (`multiSelect`), and the options of
+a single-select question may carry a Markdown preview (a snippet, a diagram,
+a config) or an HTML mockup to compare. A preview mockup is a self-contained
+HTML or SVG fragment rendered in an opaque-origin sandbox, the same frame that
+runs an agent widget; an option carries one preview or the other, never both.
+A `slider` question takes a number over `min`–`max`, with
+an optional `step` and a `unit` (a budget, hours, a percentage). A `text`
+question takes a longer written answer, with an optional `placeholder`. HUI's
+tool takes the place of any PI
 extension tool of the same name, such as `@juicesharp/rpiv-ask-user-question`,
 whose plain select and input dialogs it replaces.
 
-The open conversation shows the questions in one card in the question dock
-above the composer, and the session reads *Waiting*. With several questions a
-row of header chips leads the card, ticked once answered; one question shows at
-a time with its progress (*2/4*). Options are radio rows, or checkbox rows for
-a multi-select question, each with its label, description and number; every
-question ends with a *Type something…* row for the operator's own answer, which
+The open conversation shows the questions in one card at the end of the
+transcript, the conversation's last row above the composer, and the session
+reads *Waiting*. The card scrolls with the conversation, so reading earlier
+context neither hides nor moves it. With several questions the card is
+stepped like ChatGPT's questionnaire: a segmented progress bar and *Step n of
+m*, one question at a time, and a sticky footer with *Back* and *Next*
+(*Submit* on the last question). Options are radio rows, or checkbox rows for
+a multi-select question, each with its label, description and number; an
+options question ends with a *Type something…* row for the operator's own
+answer, which
 replaces a single-select choice or adds to a multi-select one. When options
-carry previews, the focused option's preview shows beside them, or under them
-on a narrow screen. Picks are kept while moving between questions.
+carry previews, the focused option's Markdown preview or sandboxed HTML
+mockup shows beside them, or under them on a narrow screen. A slider shows its
+value large with its unit above the
+range input and its bounds beneath it; a long-text question is a multi-line
+field. Picks, slider values and typed text are kept while moving between
+questions.
 
 The keyboard drives the whole card: number keys choose a row, arrows move
 between rows (↑/↓) and questions (←/→), Space toggles a checkbox, Enter moves
 to the next question (choosing the focused single-select option first) and on
 the last one submits, Ctrl/⌘+Enter always moves on, and Escape cancels the
 card (the first Escape in typed text only leaves the field). The pointer does
-the same with the chips, rows, *Back*, *Next*, *Submit* and *Cancel*; the
-actions stay in reach when the card scrolls. *Submit* needs at least one
-answer; a question left blank is left out.
+the same with the rows, the slider, the text field, *Back*, *Next*, *Submit*
+and *Cancel*; the actions stay in reach when the card scrolls. *Submit* needs
+at least one answer; a question left blank is left out. A slider always has an
+answer: it starts in the middle of its range.
+
+The card can cover most of the conversation it is asked about. Its top line,
+which carries the card's title and the progress, is also its fold control:
+clicking it, or Enter or Space on it, folds the card to one row above the
+composer with the same title, the progress (*2/3*), how many questions are
+already answered once one is (*1 answered*) and an up chevron, so the
+transcript takes back the room the card was using. Every pick and the current
+question are kept, and the card stays folded while the operator writes in the
+composer. The folded row, Enter on it or Escape opens the card again where the
+operator left it; Escape on the folded row opens it rather than declining the
+questions. A new call's card, and a reload, open unfolded.
 
 The agent learns each answer as `"question"="answer"` (several joined by
-commas, a chosen option's preview after it), or that the operator declined:
+commas, a chosen option's Markdown preview after it; an HTML mockup is not
+echoed back; a slider's value as it reads, such
+as `5,050 €`), or that the operator declined:
 *Cancel*, Escape, Stop and a gateway stop all decline. Once answered, the
 transcript keeps a short summary of the answers by header in place of the card.
 A call the card could not show (more than four questions, a reserved label such
-as *Other*, duplicate labels, a header over 16 characters, a preview on a
-multi-select question) fails back to the agent with the reason, and no card
-opens. Questions from parallel calls show one after another. A reload shows a
+as *Other*, duplicate labels, a header over 16 characters, a preview or mockup
+on a multi-select question, both preview kinds on one option, a whole HTML
+document instead of a fragment, a slider without a numeric range, a long text
+with options, a unit over 16 characters) fails back to the agent with the
+reason, and no card opens. Questions from parallel calls show one after another. A reload shows a
 pending card again from its first question. Pending questionnaires live in
 gateway memory and do not survive a restart.
 
@@ -1947,103 +2925,6 @@ go on with its recommended option, finish the rest of the work and list the
 decisions that still need the operator in its final reply. In place of the
 card the transcript shows that it expired, with its questions and options; the
 operator answers by replying in the chat.
-
-## Kanban
-
-**Kanban** sits directly below Contributions in the sidebar (`/kanban`). It has
-five columns: **Backlog**, then the development stages Investigation,
-Implementation, Testing and Done.
-
-**Backlog holds backlog items, never sessions.** Items come from two sources:
-
-- Jira work items assigned to the connected account (`assignee =
-  currentUser()`) in the To Do status category (To Do, Backlog, …) and not yet
-  linked to any session. Their summary, status, type and description are read
-  live and cached briefly; HUI stores only their custom group. Without a Jira
-  connection, or when Jira cannot be reached, the column shows local tasks and a
-  quiet note, never an error wall.
-- Local tasks HUI owns (title, problem, optional fix and working directory),
-  saved from a suggested-task card with **Add to backlog**. A local task that is
-  later filed in or linked to Jira keeps one card, now with its Jira key.
-
-Every backlog item has a custom group (OTHER by default). With Custom groups
-lanes it sits in its group's lane; with Project lanes a local task with a
-directory sits in that project, everything else in an OTHER lane; with None in
-the single lane. Dragging an item to another lane *inside* Backlog only changes
-its group. Its ⋯ menu offers **Start session…**, **Move to group**, **Create
-Jira task…** and **Link existing Jira work item…** (local tasks without a key;
-the existing dialogs, prefilled with title, problem and fix), **Open in Jira**
-when linked, **Copy**, and **Remove from backlog…** (local tasks, confirmed).
-
-**Starting work.** Dragging an item onto a stage cell, clicking its title or
-choosing **Start session…** (Investigation) opens a dialog that grows step by
-step. First it asks only for the folder or repository (with the new-session
-page's directory suggestions); Start stays disabled until the folder is
-inspected. A folder that is not a Git repository ends the form with a short
-note. A Git checkout asks **Branch** (work in the current checkout) or **New
-worktree**, with Branch preselected. Both modes share one branch picker,
-initialized to the repository default branch as soon as inspection completes.
-Changing modes preserves the selected branch or commit. Branch switches the
-current checkout to that ref before the session starts. New worktree adds a
-**Branch suffix** field, shown as `<branchPrefix><name>`, and creates the new
-checkout from the selected ref. The
-name is suggested by the utility model from the task (a 2–4 word kebab-case
-description without type words, prefix or Jira key; the title's first words
-without a utility model or on failure). The suggestion is requested as soon as
-the folder is known to be a checkout, shows a loading state while pending,
-never replaces a name the operator typed, and a request for an earlier folder
-is ignored. Changing the folder resets every later step. Start creates a
-session with the item's title, the
-target lane's group (Custom groups) or the item's group, an operator placement
-in the target column, and a first prompt of the Jira summary and description
-or the local problem and proposed fix. A Jira item is linked to the new session
-and so leaves the backlog; a local task is removed once the first prompt is
-accepted. A failure keeps the item and shows the error in the dialog; Cancel
-changes nothing; nothing moves optimistically.
-
-Sessions sit in the stage columns. A session with no stored stage (or a stored
-legacy `backlog`) is in Investigation. Within a cell cards are ordered by
-session status, top to bottom: Error, Waiting input, Done (a finished run you
-have not read), Working (running or starting) and Idle; pins, then recency,
-break ties. Session cards show the status, a pull-request count with its state
-breakdown (for example `2 PRs · 1 open, 1 merged`) and, when linked, the Jira
-key and status with the sidebar's Jira hovercard.
-
-A **View** menu, stored in the browser like the sidebar's Filter & sort,
-configures the board: lanes by Project (default), Custom groups or None; sort
-by Status (default), Last updated or Created; Active/Archived/All (backlog
-items only appear outside Archived); which columns are visible (at least one);
-whether subagent sessions are shown (hidden by default); and when empty lanes
-are hidden. **Reset view** restores the defaults. A search field filters by
-title, path, group, pull request and Jira key. **Refresh** also rereads the
-assigned Jira items.
-
-Stages move in three ways, with the precedence in
-[docs/api.md#session-stages](docs/api.md#session-stages):
-
-- The operator drags a card to another stage cell, uses the card's ⋯ menu, or
-  presses Shift+←/→ on its focused title. Nothing moves until the server
-  confirms; the card is inert meanwhile and keeps focus afterwards. An operator
-  placement is marked with a pin and wins until **Let the agent decide**.
-  Backlog refuses sessions like another project's lane does.
-- The session's agent calls the HUI `set_stage` tool as the work changes stage.
-- Pull requests advance the card: open or draft → Testing, merged → Done.
-
-Clicking anywhere on a session card (outside its links and menu) opens its
-session. Its ⋯ menu also offers **Create Jira work item…**, **Link Jira work
-item…** and, when linked, **Open in Jira**. Stages are HUI presentation
-metadata; PI never sees them.
-
-With **Custom groups** lanes, dragging a session card into another lane also
-moves the session to that group (OTHER clears it), in the same PATCH as any
-stage change. The card menu's **Move to group** does the same in every view. A
-project lane is the session's working directory, fixed at creation, so other
-projects' lanes dim and refuse the card while it is dragged.
-
-Stages share one palette (`--stage-*` in `tokens.css`): Backlog muted,
-Investigation green, Implementation blue, Testing yellow, Done purple. Sidebar
-session rows show a leading bar in their stage colour; an explicit session
-colour keeps its bar, and child rows keep their tree guide.
 
 ## Worktrees
 
@@ -2121,8 +3002,9 @@ unfinished session.
 ## Remote workers
 
 A session can run on another machine. A **worker** is a name and a connect
-command: any argv prefix that opens a stdio pipe to a POSIX shell there, such as
-`ssh devbox`, `docker exec -i box` or `kubectl exec -i pod --`. HUI never asks
+command: any argv prefix that opens a stdio pipe to a shell there — a POSIX
+shell, or PowerShell on a Windows machine — such as `ssh devbox`,
+`docker exec -i box` or `kubectl exec -i pod --`. HUI never asks
 for passwords or keys; the command must work non-interactively. Settings →
 Workers adds, connects, re-syncs, disconnects and removes workers and shows
 the remote host, sync summary and errors. A worker that sessions still use
@@ -2131,8 +3013,9 @@ would (Pi Durable by default, PI with `HUI_SESSION_RUNTIME=pi`), inside the
 worker's host; its conversation lives in that worker's own store. `hui doctor`
 leaves worker records unchanged.
 
-- **Setup through the command only.** Each step runs `<command> sh -s` with a
-  script on stdin. HUI looks for Node.js 24+ with npm on the remote and, if
+- **Setup through the command only.** Each step on a POSIX remote runs
+  `<command> sh -s` with a script on stdin; a Windows remote runs PowerShell
+  instead (below). HUI looks for Node.js 24+ with npm on the remote and, if
   missing, downloads the gateway's own Node version from nodejs.org (curl or wget
   required). Those
   builds need glibc: on Alpine or another musl system HUI stops with a message
@@ -2140,6 +3023,54 @@ leaves worker records unchanged.
   worker code (the same HUI version) and installs the PI SDK, Pi Durable and
   their peers with `npm install`, at the versions HUI's lockfile pins. Everything lives under `~/.local/share/hui-worker` (or
   `$XDG_DATA_HOME/hui-worker`); the remote user's own files are not touched.
+- **A Windows machine.** HUI asks each connection which shell the remote answers
+  with — the POSIX probe first, PowerShell when that probe is refused at all (a
+  Windows machine has no `sh -s`, and which shell sshd's `DefaultShell` names
+  changes nothing) or when the shell that answered is a POSIX one on a Windows
+  kernel (Git Bash, MSYS, Cygwin) — and keeps the answer for that connection,
+  never on disk, so `workers.json`, the API schema and `hui doctor` are
+  unchanged. Any refusal is retried once, whatever status it carried: a Windows
+  sshd whose `DefaultShell` is `powershell.exe` reports `1` for a missing `sh`,
+  not the `127` or `9009` a POSIX shell or `cmd.exe` reports, and a status set
+  would leave that machine unconnectable. A timeout or a connect command that
+  cannot be spawned fails once instead. When both shells fail, the row shows the
+  POSIX error alone — the attempt that says what the connect command did — and
+  the PowerShell attempt, its message and the last lines of its stderr, is
+  recorded in Logs as `worker_shell_failed` rather than lost. A Windows remote
+  runs PowerShell 5.1 as
+  `powershell.exe -NoLogo -NoProfile -NonInteractive`; every script sets
+  `[Console]::OutputEncoding` to UTF-8 so its markers survive the user's code
+  page, then `$ErrorActionPreference='Stop'`, exits explicitly and prints the
+  same `HUI_*` markers. A script travels in argv as `-EncodedCommand` (base64 of
+  its UTF-16LE bytes) while its whole command line fits Windows'
+  32,767-character limit; a path inside it travels base64-encoded so the script
+  stays ASCII. The release install, whose bundle is megabytes, travels on stdin as
+  `-Command -`; the connect step never does, because that stdin is the session
+  bridge, and it is an error rather than a fallback when it does not fit. Its
+  data lives under `%LOCALAPPDATA%\hui-worker`
+  (`%USERPROFILE%\AppData\Local\hui-worker` when that is unset) with the same
+  layout below it, and `XDG_DATA_HOME` means nothing there. The host is reached
+  through the named pipe `\\.\pipe\hui-worker-<16 hex of the data directory's
+  sha256>`, not a socket file: no directory to make private, nothing to `chmod`,
+  no stale file to unlink. That pipe is machine-global and carries no ACL of its
+  own (unlike the stream identity a Unix socket's `0600` file has), so a Windows
+  worker is a single-trusted-user machine, the same assumption a POSIX worker
+  makes of its `0700` data directory: two Windows users of one machine must not
+  both be workers for this gateway. A running host there is `state\host.pid`
+  plus `kill(pid, 0)`, with no `/proc`, no `ps` and no forwarded SSH agent, and
+  npm runs as `node <node>\node_modules\npm\bin\npm-cli.js` — a Node there with
+  no npm beside it is reported as an error by the sync, never run through
+  `npm.cmd`, which needs a shell. Its host reports CPU, memory and disk;
+  network, GPU and swap are absent and the load average is zero. Whether a host
+  started by the connect command outlives the session on Windows is **not yet
+  verified**: POSIX detaches it, and `daemon --serve` remains the documented
+  fallback that keeps a worker up on its own. HUI itself does not run on Windows
+  (the gateway stays on macOS or Linux), nothing is installed as a service or
+  scheduled task, and WSL is its own POSIX machine, reached through a command
+  that opens a shell inside it. An agent's `bash` tool and a session's Git
+  worktrees need Git for Windows there, whose `bash.exe` Pi Durable looks for in
+  `%ProgramFiles%\Git\bin`, `%ProgramFiles(x86)%\Git\bin` and then on `PATH`;
+  HUI's own steps need only the connect command.
 - **A durable host.** One per-user host daemon runs HUI's runtime adapters on
   the remote (Pi Durable in-process, PI SDK workers as children); the gateway
   reaches it through the command's stdio and drives each session through the
@@ -2244,7 +3175,7 @@ leaves worker records unchanged.
   machine's browser holds, and what it captures comes back here (see *Managed
   browser*). A host from before this says so in `hello`, and the
   gateway keeps refusing browser calls from it. Not yet available remotely:
-  terminals, watchers, a worker's worktrees in Settings → Worktrees, and
+  watchers, a worker's worktrees in Settings → Worktrees, and
   multi-account quota rotation (the default account is used). Usage totals skip
   remote transcripts.
 
@@ -2252,7 +3183,7 @@ leaves worker records unchanged.
 
 A **bot** is a named, persistent agent: a role, a persona it writes itself
 (SOUL.md), its own model, a working directory and **one chat that never ends**,
-whose memory is OptChat (HUI-18). Sessions keep everything they have (worktrees, rewind,
+whose memory is OptChat. Sessions keep everything they have (worktrees, rewind,
 `/compact`); bots are for assistants the operator returns to every day. The
 sidebar splits into **Agents | Bots**, and the `hui bot` CLI can do
 everything the Bots tab can, through the same routes.
@@ -2273,9 +3204,9 @@ everything the Bots tab can, through the same routes.
   with its `write_soul` tool, which only bots' chats have (no file tools
   needed). It changes SOUL.md when the operator asks, and says so. Only the
   operator's turns (and HUI's kickoff) can rewrite it: SOUL.md steers every
-  later turn, so a turn that took a message from a routine, a trigger or
+  later turn, so a turn that took a message from a routine, a trigger,
   another bot (the one that started it, or one that joined it while it ran)
-  can't, as it can't rename the bot. The operator can also replace it with
+  or a subagent's completion report can't, as it can't rename the bot. The operator can also replace it with
   `hui bot soul`; the bot's panel doesn't show it (decision below). A bot without a
   model of its own runs on Settings' primary model, like a new session.
 - **Named by talking.** A bot created without a name is *New Bot*; its first
@@ -2283,8 +3214,10 @@ everything the Bots tab can, through the same routes.
   `set_profile` tool (only in turns the operator started that took no message
   from a routine, a trigger or another bot). A handle derived
   from the old name follows the new one; a chosen handle stays.
-- **Forever, until deleted.** Clearing, compacting, rewinding or deleting a bot's chat is
-  refused; archiving the bot deletes nothing, disables its routines and stops a
+- **Forever, until deleted.** Compacting, forking or deleting a bot's chat is
+  refused. Clearing it empties its transcript and its memory, and rewinding it
+  keeps the bot and its memory to the kept branch: the abandoned branch is
+  forgotten. Archiving the bot deletes nothing, disables its routines and stops a
   running turn, and restoring it brings it back with its routines still off.
 - **Messages.** A message to a bot is a prompt when it is idle and a follow-up
   when it is busy; a caller may wait for the reply of the turn that answers it,
@@ -2321,7 +3254,8 @@ everything the Bots tab can, through the same routes.
 - **Triggers** wake a bot when something happens elsewhere, beside its routines
   (decisions below). HUI reads no other service for them itself: a listener, a
   program the operator runs, watches what it watches and reports to the
-  trigger's URL, a secret on the tailnet; each event wakes the bot once. By
+  trigger's URL, a secret on the tailnet (or, for a bot on a worker, that
+  machine's own loopback); each event wakes the bot once. By
   default its delivery steers: event summaries, times and PR links only, without
   event details or fetched PR context, into the turn going on or as the next
   turn of an idle bot, before its next model call and without aborting work. The
@@ -2359,20 +3293,24 @@ everything the Bots tab can, through the same routes.
   kept word for word and condensed into a summary tree a fresh turn reads, so
   the chat is never compacted. Bots reach it only through one interface, so its
   engine stays separate; `hui bot memory` and the memory routes show its
-  status, its view, any line zoomed down to a message, and a browse page.
+  status, its view, any line zoomed down to a message, and a browse page. Its
+  tools are `zoom`, `date` and `search_chat`, which finds the messages that
+  mention a word in the log the view no longer names.
 - **Always on.** Bots have no switch (decision below).
 - **The Bots tab**: an **Agents | Bots** switch fills the sidebar's top
   row after the collapse toggle (arrow keys, Home/End; the browser remembers the
-  tab): Agents is the sidebar as before, and Bots shows only the roster, without
-  the navigation. Bot
-  chats, the subagents a bot spawns and their own subagents never appear in the Sessions list, its search, Kanban, the Sessions page, the command palette or session
+  tab): Agents is the sidebar as before, and Bots swaps the session list for the
+  roster. Both lists keep the primary navigation, ending with Settings. Bot
+  chats, the subagents a bot spawns and their own subagents never appear in the Sessions list, its search, the Sessions page, the command palette or session
   pickers; a message from one still names and links it; Automations labels their routines
   *Bot · name* and words
   their schedules as the bot's panel does (*Daily at 08:00*), and shows who
   made a task when a bot did and a temporary one's limits. The roster
   lists bots by latest activity: the bot's animated face (or its emoji), the
   name, the latest message or role, a short time, a status badge and a warning
-  while memory summaries keep failing. A green dot means the bot finished a turn
+  while memory summaries keep failing. A small count says how many sessions it
+  has in flight, and a trailing disclosure lists its own chat and the sessions
+  it started (decision below). A green dot means the bot finished a turn
   nobody has read (an unread bot also marks the Bots tab while Agents shows). A
   bot with nothing running and nothing unread sleeps, eyes closed, with a small
   *z*. A bot at work, on a turn or a memory summary, has no badge. A hand, a
@@ -2394,10 +3332,11 @@ everything the Bots tab can, through the same routes.
   what stays (a workspace the operator chose); deleting the open bot returns
   home. An archived bot's chat opens again only once restored. A bot opens at
   `/bots/<id>` as its one chat in the ordinary session pane, its header
-  showing face, name, role, the worker it runs on (if any) and status and a ⋯
-  menu with Edit bot…, Archive… and Delete…;
-  assistant turns carry the bot's name, `/clear`, `/compact`, Compact now and
-  rewind are not offered. A new bot speaks first: its chat opens on a small
+  showing face, name, role, the worker it runs on (if any), status and the
+  Show/Hide bot panel toggle;
+  assistant turns carry the bot's name. `/clear` is listed and runs, and
+  Rewind to here is offered on the operator's messages; `/compact`, Compact now
+  and Fork from here are not offered. A new bot speaks first: its chat opens on a small
   centered note, *<name> was created*, where HUI started its first turn, then
   the bot's questions (an empty chat says *Say hi to <name>*). Opening it
   marks it read. A **panel** docks beside the chat (open or closed and its
@@ -2408,11 +3347,12 @@ everything the Bots tab can, through the same routes.
   kept open underneath; Escape or the same button brings the chat back (and
   never stops a turn behind the panel). The panel opens on the bot's
   **overview**, after OpenAI's Dots (decision below): its face, name, role and
-  what it is doing, with Call (while it can be called) and Edit; its routines
-  and triggers, a line each with an enable switch and a + that opens their page
-  on its add form; *Activity*, the latest runs of both, newest first; *Cost*,
-  a Total of what its chat, the subagents under it and its memory summaries
-  (counted since HUI started) cost, read again whenever its chat changes state,
+  what it is doing, with Call (while it can be called) and Edit; *Work*, the
+  sessions it started, what needs the operator first (decision below); its
+  routines and triggers, a line each with an enable switch and a + that opens
+  their page on its add form; *Activity*, the latest runs of both, newest
+  first; *Cost*, a Total of what its chat, the subagents under it and its memory summaries
+  cost, read again whenever its chat changes state,
   that opens the cost per model (a bot on a worker says its cost is kept there;
   a cost no model reported reads *Not reported*, never $0.00); and
   *Setup*, a row each for Tagging (who may tag it), Model (its model and
@@ -2447,12 +3387,16 @@ everything the Bots tab can, through the same routes.
   order, with the row's pending state and refusal inline and no Save button;
   typed text saves on Enter or blur. A Setup row opens Settings at its section.
   Ctrl+Shift+, (⇧⌘,) opens Settings on a bot's chat, or closes the panel while
-  Settings shows. The panel shows neither SOUL.md nor the memory: the bot keeps
+  Settings shows. Settings ends with **Manage**: **Archive bot…** and
+  **Delete bot…** open the same confirmations a roster row's menu does, so
+  archiving keeps the chat, memory and workspace, and deleting removes them.
+  The panel shows neither SOUL.md nor the memory: the bot keeps
   both, `hui bot soul` and `hui bot memory` read them, and a memory whose
   summaries keep failing still warns on the roster.
-- **Calls** talk through GPT-Live (see the decisions below): the header's
-  **Call** shows whenever HUI has a ChatGPT login. A bot has a call voice, its
-  own or Settings → Models → Calls' default, and a language it speaks on calls
+- **Calls** talk through GPT-Live (see the decisions below): a bot's chat reaches
+  its call from the composer's round button and from the panel's own **Call**
+  button, whenever HUI has a ChatGPT login. A bot has a call voice, its own or Settings → Models → Calls' default,
+  and a language it speaks on calls
   (its Settings page, or `--call-voice`/`--language`): one of Whisper's
   languages, never a translation, or Auto to answer in the language spoken. The
   call view takes the bot's color and shows its face listening to the
@@ -2469,7 +3413,223 @@ everything the Bots tab can, through the same routes.
 
 The contract is [docs/api.md#bots](docs/api.md#bots).
 
+### HUI ships one bot: Steve, the bot maker
+
+Steve (`@steve`, *Bot maker*) is a bot HUI makes for the operator at a gateway's
+start, like the skills HUI ships: one of the operator's own once it exists, who
+they rename, hide, archive or delete as they do any other. He is described like
+a skill and waits for the operator's `@steve`, and the operator comes to him for
+a bot that does not exist yet, or a bot that should fit better. What makes him a
+bot maker is one tool no other bot has, `bot_admin`:
+
+- **Nobody else has it.** A bot's chat is offered `bot_admin` while its record
+  carries HUI's own mark (`shipped: "steve"`) and it is not archived. It is one of
+  a bot's own tools, never a switch, and an ordinary bot's Tools & skills page
+  never lists it.
+- **The operator's own turns.** Every action that changes a bot — `create`,
+  `edit`, `write` a SOUL.md or BOOTSTRAP.md, `tools`, `skills`, `archive`,
+  `restore` — needs the operator's turn or HUI's kickoff, as `set_profile` and
+  `write_soul` do: one a routine, a trigger, another bot, a session or an import
+  started is refused, naming what started it. `list` and `show` read in any turn.
+- **Never itself, and never a permanent delete.** Steve edits himself with
+  `set_profile` and `write_soul`, and the operator sets his own tools and skills
+  in Settings → Bots. `bot_admin` has no delete: deleting a bot for good takes its
+  chat, its memory and its folder, so it stays the operator's own decision in
+  Settings → Bots, and the tool archives instead.
+- **Made once, ever.** `bot-defaults.json` beside `bots.json` records the key
+  HUI has seeded, so archiving or deleting Steve never brings him back, and a
+  `bots.json` or marker that cannot be read skips that boot rather than
+  overwriting it. The operator already having `@steve` gives HUI's bot the next
+  free handle (`steve-2`) rather than a second bot. HUI's own bots are not
+  templates: an export of one is refused, with its SOUL.md as what to write a
+  bot of the operator's own from (below).
+- **One of two seeds.** The staff pack's *Chief of Staff* is seeded the same way
+  and recorded in its own `staff.json` (decision below); Steve comes from
+  `SHIPPED_BOTS` in `server/bots/defaults.ts`, so a gateway that has never run
+  starts with both.
+
+## Gateway extensions
+
+HUI's first extendability seam beside PI's own packages, extensions and skills: a
+trusted local module can answer JSON routes on the gateway.
+
+- **Local and packaged.** An extension is a directory holding `extension.json`
+  (`apiVersion: 1`, `name`, `description`, relative `main`) and an ESM entry
+  module exporting `routes`. The operator's extensions live in
+  `$XDG_CONFIG_HOME/hui/extensions/<id>/`; HUI ships packaged ones beside
+  `skills/`, and `extensions/defaults.json` lists the page ids enabled until the
+  operator's `extensions.json` exists (the list is empty until P8 ships a page).
+  A config extension with the same id overrides the packaged one.
+- **Path-confined namespace.** The status route is `GET /__hui/ext`; the enable
+  switch is `PUT /__hui/ext/:id` with `{ "enabled": boolean }`; an extension's own
+  routes live below `/__hui/ext/<id>/` and can never shadow a HUI route. A route
+  path is one to four clean segments; a handler receives
+  `{ method, path, query, body, signal, extension, hui }` and answers
+  `{ status?, body }`.
+- **Generic payloads on purpose.** An extension route answers `PluginPayload` (a
+  JSON object HUI does not type) or `PluginError`; only the two fixed routes join
+  the build-time generated browser types. Extension payloads never enter
+  `docs/api.schema.json`. No headers, files, redirects, SSE or WebSocket; request
+  bodies keep the ordinary 64 KiB JSON limit and an answer is at most 256 KiB.
+- **The ordinary gate and diagnostics.** Every extension route sits behind the
+  `x-hui` header and the diagnostics hook. A handler that throws or answers with
+  something that is not a JSON object produces `500 { "error": "extension
+  failed" }`; a failing extension never affects another route or the gateway.
+- **Enablement is data.** `$XDG_CONFIG_HOME/hui/extensions.json`
+  (`{ "version": 1, "enabled": [] }`) records the choice; enabling imports the
+  module and registers its routes without a restart, disabling withdraws them at
+  once while Node keeps the module cached. A missing directory reads `missing`, a
+  bad manifest or import reads `failed` with its error and one warning diagnostic.
+- **Trusted code, stated plainly.** An extension runs in the gateway process with
+  the gateway's access to the machine, its credentials and its data, exactly like
+  a PI extension: no sandbox, no permission prompt, no timeout. `apiVersion`
+  refuses anything but `1`.
+- **Operator surface.** Settings → Extensions lists every installed extension with
+  its state, its routes and any error; the switch calls the enable route and the
+  row shows the state that came back. `hui extension list|enable|disable` does the
+  same from a terminal against the running gateway. The page is web-only; the
+  iPhone has no extension surface.
+- **Out-of-process mode.** A manifest may set `mode: "process"`: the extension
+  runs in one gateway-supervised child (at most eight), its routes and streams
+  forwarded over a versioned newline protocol, its prompt text read at start and its
+  tools refused. A crash restarts it after 1/2/4 s while routes answer 503; three
+  crashes in five minutes leave it `failed` until a reload. The child runs as the
+  same user with the same file access: crash isolation, not a sandbox. Settings shows
+  the mode and restart count.
+- **Packaged extensions.** HUI ships extensions beside `skills/`; `extensions/defaults.json`
+  lists the packaged page ids a fresh config enables until `extensions.json` exists.
+  A config extension with the same id overrides the packaged one, and `hui extension
+  eject <id>` copies a packaged extension into the config directory for editing.
+  `hui doctor` reports an invalid override, a stale copy and a failed default.
+- **Lifecycle.** A manifest may declare its `version` and the HUI `engines.hui`
+  range; a gateway outside it refuses to load with a named reason. `POST
+  /__hui/ext/:id/reload` re-imports a changed module (routes and panel files at
+  once, prompt text next assembly, tools next new Durable session), and a failed
+  reload withdraws the routes and reports `failed`. `hui extension add <path>
+  [--link]` validates and installs a local module (enabling it now when a gateway
+  runs, else at the next start); `hui extension remove <id> [--delete]` requires it
+  disabled and only deletes with `--delete`; `hui doctor` reports enabled
+  extensions that cannot load, without a `--fix`.
+- **Gateway context.** A route handler receives `context.hui`, a read-only facade
+  for gateway data: `github.contributions` first, with sessions and host metrics
+  following. It returns plain JSON, never a service handle; in-process handlers call
+  the gateway's own services, and a process-mode handler asks the supervising gateway
+  over the host protocol. The facade is additive within `apiVersion: 1`.
+- **Streaming.** A route may declare `stream: true` and return an async iterable of
+  events; HUI writes them as server-sent events with a heartbeat, caps (ten
+  minutes, 5 000 events, 256 KiB each, 5 MiB total), an `error` event on a throw or
+  cap, and the handler's `signal` aborted when the client leaves. The route's
+  metadata says `stream: true`.
+- **Agent contributions.** An extension may declare static `prompt` sections and
+  agent `tools` in its manifest, with each tool's handler exported under the same
+  name by the entry module. Enabled contributions reach every new Durable
+  conversation: its prompt text after the goal, its tool under the namespaced
+  `ext_<id>_<name>` with its snippet and guidelines, its arguments checked against
+  the declared schema, and its failure an `isError` result rather than a failed
+  turn. Sessions on the older PI worker and already-running Durable conversations
+  keep what they started with. Settings → Extensions shows each section and tool.
+- **Sandboxed panels.** An extension may ship `ui/` with an entry page; its files
+  are served before the `x-hui` gate at `/__hui/ext-ui/<id>/` (public, contained,
+  typed and size-capped) and the page renders in a Work pane iframe whose CSP makes
+  it an opaque origin with no network. It cannot call HUI: only a `postMessage`
+  bridge may ask the parent for that extension's own declared routes, with the
+  browser's session, under fixed size, count and time limits. An optional
+  `ui.icon` (`package`, `github` or `pull-request`) is the Work pane tab and rail
+  mark; absent, it is the package. **A page** is the same sandboxed document in a
+  full routed surface: `ui.page` names its title, its entry inside `ui/` and an
+  icon, the sidebar lists it while the extension is loaded, and `/ext/<id>`
+  renders it. Its bridge adds `navigate` for allowlisted HUI conversation paths
+  only; it cannot reach another HUI route. Extension pages are web-only. Settings →
+  Extensions
+  opens a panel in the current conversation's Work pane, and the Work pane's
+  launcher opens the first enabled panel. HUI ships a **build-hui-extension**
+  skill that scaffolds and verifies one; it is on by default and the operator can
+  turn it off in Settings → Skills. Per-extension generated types, SSE routes and
+  an out-of-process host are follow-ups.
+
 ## Decisions
+
+### Touch gestures in browser takeover
+
+The browser pane and gateway negotiate an explicit live-view protocol before attaching a viewer. An incompatible or older gateway leaves input disabled and shows a reload notice instead of retrying; reload negotiates again. A refusal with an unknown reason is shown generically with its code.
+
+When the browser input connection falls behind, the handoff notice says input is paused and new input is refused until it catches up. Previously accepted input, including a held press's release, stays in order before Continue.
+
+A touch tap sends a page press and release on lift; movement over four screen CSS pixels starts a one-finger selection drag. Mouse and pen primary presses are likewise deferred until movement crosses that threshold or the pointer lifts, preserving click counts; a stationary long press sends only a right-button pair to open the page context menu. Immediate primary-down behavior and hold-to-repeat are not preserved: a stationary short press reaches the page only on lift, while a stationary long press becomes a context click. Once movement has delivered a primary press, HUI cannot cancel it or undo page effects; its release can activate a control. Two fingers pan the page with wheel input at their midpoint, coalesced once per animation frame, without starting a new page press. If the second finger lands after a remote press, HUI releases that press at its last sent position before scrolling; the page may activate a control or have already observed selection, neither of which can be undone. Resetting input when the view, owner or tab changes, or before the operator ends a handoff, releases a held press, which can activate a control. If a handoff ends externally before the view learns of it, the expired lease may prevent that release. A lost stream discards queued input immediately; it cannot deliver a release for a press the remote page already received, so that press may remain held after reconnecting.
+
+### Screen capture belongs to the gateway host, and it never persists (2026-12-03)
+
+HUI can show the machine that runs the gateway: what the operator sees there, and
+what an agent working on that machine cannot otherwise see. Capture is the
+gateway's, because the browser may not spawn a process and a page cannot capture a
+desktop. The view is read-only.
+
+- **The gateway's screen, not the operator's.** The capability sits beside the
+  managed browser: the machine that runs a session's tools runs its screen, and a
+  session whose tools run elsewhere shows nothing rather than a screen from the
+  wrong machine. A worker host streams its own screen only once a relay carries
+  frames, which is a separate decision.
+- **Capture only while someone watches.** The first viewer starts a loop and the
+  last one stops it. Frames live in memory, are never written to a file that
+  survives a frame, and never enter a conversation, a log or a transcript.
+- **A tool the operator turns on.** The agent's `screen` tool reads a still and
+  is offered only while Settings → Tools → Screen is on, off by default.
+- **Read-only means read-only.** No pointer, no keys, no clicking the desktop.
+  Input injection is a separate opt-in with its own permission model (macOS
+  Accessibility, `xdotool` or `ydotool` on Linux, `SendInput` on Windows) and
+  needs its own decision.
+- **No approval surface.** Viewing is inside the existing Full Access contract.
+  The only prompts are the operating system's own: Screen Recording on macOS, the
+  compositor's on Wayland.
+
+### Dictation is the operator's microphone and a provider the gateway already holds (2026-12-03)
+
+The owner asked for dictation in the composer without a second service to sign up for and without audio leaving the
+gateway for a provider HUI does not already talk to. PI holds the keys, so the gateway transcribes with them and keeps
+the choice to itself.
+
+- **A provider the gateway already holds.** Provider choice reads PI's runtime: the first provider with a base URL and
+  configured auth, or the one `Settings.dictation.provider` names. A local model server and the AI gateway serve no
+  transcriptions, so they are never asked; the credential is read from PI's credential store for the one upstream call
+  and never reaches a browser, an answer or a log.
+- **The recording is the browser's; only the text comes back.** The browser decodes the microphone's audio, holds it
+  to 2 MB and posts canonical base64; the gateway keeps the bytes for one request, sends them as multipart to
+  `{baseUrl}/audio/transcriptions`, trims the answer and cuts it at 8,000 characters. Nothing is written down, and
+  the audio appears in no log and no error body.
+- **Two providers, one retry.** The gateway speaks `openai-compatible` and says so in its status; `whisper-cpp` — a
+  local command the operator writes in `Settings.dictation.command`, run on the gateway machine with the recording on
+  its stdin and the text on its stdout — sits behind the same payload, and only an explicit provider of that name
+  runs it (`auto` never does and nothing is detected). The gateway converts no audio: the command reads the
+  recording's format itself, told its type in `HUI_AUDIO_MIME`. The gateway never retries: the browser owns the one
+  retry, so a gateway restart cannot double a dictation.
+- **The status is the contract, not an error.** `GET /__hui/transcriptions` answers what can transcribe, the decoded
+  cap and Whisper's language codes, and a sentence saying why nothing can, without calling a provider. The composer
+  decides whether to offer a microphone before it records anything.
+- **The phone is excluded from the shared proof, not from the feature.** The phone app grants the microphone itself,
+  and the headless phone targets (`android`'s WebView, `webkit-phone`) have no capture device to grant, so no hold and
+  transcript can be driven there. The web proves them with Chromium's fake microphone; the phone shows the same button.
+
+### Gateway extensions are path-confined and payload-silent (2026-11-04)
+
+The owner asked how far HUI could open its harness to people, and chose the
+gateway route seam as the first step. The shape follows from HUI's own contracts:
+the browser's payload types are generated at build time, the `/__hui/` dispatch is
+hand-ordered and pinned by tests, and every route needs a schema and a documented
+heading. So an extension is confined to a namespace HUI names, answers a generic
+JSON envelope instead of adding generated types, and reaches the operator as
+`extensions.json` plus two fixed routes rather than a new UI surface.
+
+- **No privileged placement.** Path confinement replaces ordering negotiation: a
+  plugin cannot claim `/__hui/settings` or race another route, so the dispatch
+  chain and `routes/order.test.ts` stay meaningful.
+- **Scriptable without a build step.** A plugin payload is untyped on purpose;
+  its own schemas stay in the extension and out of `docs/api.schema.json`, so a
+  third-party route can never break the generated browser contract.
+- **Trust before breadth.** Extensions are trusted code in the gateway process,
+  documented as such. The alternative — a sandbox or a child process — would need
+  its own IPC contract, streaming and supervision before it could carry a first
+  route, and was deliberately left to a later decision.
+
 
 ### A bot's prompt is four files, and only two of them travel (2026-10-25)
 
@@ -2530,6 +3690,8 @@ the soul holds preferences.
 
 ### Dashboard page behind Labs → Dashboard, to iterate on it (2026-10-23)
 
+Superseded by [The Dashboard is on for everyone](#the-dashboard-is-on-for-everyone-2026-11-06).
+
 The owner wants one page that shows what every session is doing and how the
 gateway's machine is holding up, to spot bottlenecks, and to iterate on it
 before it is a default. So it sits behind `settings.labs.dashboard`, a
@@ -2540,9 +3702,9 @@ before it is a default. So it sits behind `settings.labs.dashboard`, a
   at the top of the sidebar and in the command palette.
 - **Sessions come from the list the app already holds**, with no new route:
   counts by status (Needs input, Error, Disconnected, Reconnecting, Running,
-  Starting, Idle) and by Kanban stage, then every session that is not idle,
-  the ones needing the operator first, each with its stage, worker when remote,
-  how long since it changed and a *Subagent* mark for a child. A row opens its
+  Starting, Idle), then lists the sessions needing the operator first and the
+  ones still in flight grouped by status, each with its worker when remote, how
+  long since it changed and a *Subagent* mark for a child. A row opens its
   session. Archived sessions and bot chats are left out.
 - **The host comes from `GET /__hui/host-metrics`**: CPU, memory, disk (the
   volume holding HUI's config), network, GPU and the gateway process. The page
@@ -2559,21 +3721,15 @@ before it is a default. So it sits behind `settings.labs.dashboard`, a
 
 The Dashboard counted every session that was not archived, idle subagents of
 old sessions included, so it read *1039 sessions* when 23 top-level sessions
-were open. The owner asked to hide the finished ones.
+were open.
 
 - **A subagent is not a session here.** It is never in the total, the status
-  bar, the stage pipeline or the lists; its parent's row carries a chip,
+  bar or the lists; its parent's row carries a chip,
   *3 subagents*, or *2 subagents · 1 running* while any of them is not idle.
-- **A finished session is only counted.** One that is idle in Done is left
-  out of everything else and shown as *· 2 finished* after the total, or
-  *No sessions in flight · 2 finished* when nothing else is left. An idle
-  session in another stage is parked work and stays counted, and the Done
-  segment of the pipeline counts the sessions in Done still running or
-  waiting.
 
 This supersedes the *Sessions come from the list* part of [Dashboard page
 behind Labs → Dashboard](#dashboard-page-behind-labs--dashboard-to-iterate-on-it-2026-10-23)
-where it counts every session and marks a child as a *Subagent*.
+where it marks a child as a *Subagent*.
 
 ### Dashboard lists show three rows each (2026-10-27)
 
@@ -2583,31 +3739,104 @@ owner asked to "limit the sessions we show to maybe 3 in the list".
 - **Each list shows its first three rows**, newest first: *Needs you* and each
   status group. A longer one ends in **Show all 12**, which opens that list in
   place; open, it ends in **Show fewer**. Each list opens on its own. The
-  headings, the summary and the pipeline still count every session.
+  headings and the summary still count every session.
 - **An open list stays open** across a metrics read and a session list refresh,
   new sessions included. It folds again when it is down to three rows or fewer
   and when the operator leaves the page.
 
 ### Needs you counts every session that stopped (2026-10-27)
 
-The Dashboard read *Nothing needs you* in green while six sessions sat idle in
-Testing with their pull requests open. The owner answered "Is not true that
-nothing needs me".
+The Dashboard read *Nothing needs you* in green while six sessions sat idle
+with their pull requests open. The owner answered "Is not true that nothing
+needs me".
 
 - **A session that stopped needs the operator.** *Needs you* is every
-  top-level session that is not running, starting or reconnecting, unless it is
-  finished: *Needs input*, *Error*, *Disconnected*, and an idle session in any
-  stage but Done. The summary reads *4 need you* in the warning color, and the
-  list is newest first.
+  top-level session that is not running, starting or reconnecting: *Needs
+  input*, *Error*, *Disconnected* and *Idle*. The summary reads *4 need you* in
+  the warning color, and the list is newest first.
 - **Each row says why it waits**: its status chip (*Needs input* in the warning
   color, *Error* or *Disconnected* in the danger one, *Idle* plain) next to its
-  stage, worker, subagent and pull request chips.
+  worker, subagent and pull request chips.
 - **An error or a disconnect is listed once**, under *Needs you*: they always
-  stop the session, so the separate *Errors* group is gone. The status bar, the
-  legend and the stage pipeline still count every status.
+  stop the session, so the separate *Errors* group is gone. The status bar and
+  the legend still count every status.
 - **With nothing waiting** it keeps *Nothing needs you*, which now only happens
   when every session is running, starting or reconnecting; the page no longer
   says *Every session is idle.*
+
+### The phone apps wrap the web UI (2026-11-09)
+
+The owner replaced the fully native Android app with one cross-platform shell: "what if we use a framework that
+works in ios and android even if its not native? Would that allow us to build only one?", then "lets try the
+capacitor solution". A native app for each phone would have meant building every feature three times, and the iOS
+one cannot be built or tested without a Mac.
+
+- **One UI.** The Android and iOS apps are Capacitor shells that load the connected gateway's own web UI, as the
+  Electron app does. They bundle only a Connect page. The native side adds what a browser can't: the remembered
+  gateway, the back button, other origins in the system browser, downloads, the status bar, notifications, sharing
+  and permissions. `mobile/AGENTS.md` is the plan.
+- **Lockstep through the web.** A use case required on the web is required on the phone unless excluded with a
+  reason. The suite proves it inside the Android app's WebView and in mobile WebKit, on Linux, in every PR's CI.
+  The iOS shell is built and smoke-tested on a macOS runner, so nobody needs a Mac to work on HUI.
+- **What carries over.** The decision below still records why iOS was dropped as a separate native client. Its
+  phone-app decisions (keyboard and wide-layout mechanics stay on the web, a tap opens a preview, one gateway at a
+  time) apply to the phone apps. Kotlin/Compose as the Android client does not.
+
+### Share to HUI opens New Session prefilled (2026-11-16)
+
+Choosing HUI in the phone's Share sheet opens `<gateway>/new-session?share=<percent-encoded text or link>` with what
+was shared already in the composer, so an agent can look at the post the operator is reading without anyone copying
+a link by hand. The web owns the intake; a phone's share only has to open that address.
+
+- **The address carries the share.** `?share=` holds the text or the link, percent-encoded exactly once
+  (URLComponents plus an escaped `+` on iOS, `URLEncoder` on Android). HUI reads it on the New Session route only,
+  before the route's canonicalising `replaceState` drops every query, and consumes it once: the address on screen has
+  no `share` again, and a popstate, a reload or a later visit to New Session never pastes it a second time.
+- **The copy is one sentence, with no colon.** The first `http://` or `https://` link in the share becomes
+  `Look this post in <site> <URL>`, with the URL exactly as shared. The site is X for x.com and twitter.com, Reddit
+  for reddit.com and redd.it, YouTube for youtube.com and youtu.be, Instagram for instagram.com, and otherwise the
+  bare host without a leading `www.`. A share with no link is seeded as it was shared.
+- **A share fills, it never sends or replaces.** The text lands in the composer, ready to edit, and Start session
+  still needs a project directory, so a share creates no session. A New Session draft the operator was already
+  writing stays below the seed after one blank line (`seed\n\nstored`) and is stored once, and a share brings no
+  attachments.
+- **One share seeds at most 8 000 characters**, cut on a character boundary, so a link with a long message cannot
+  hand the composer an unbounded draft.
+- **Both phones, and the web.** The same address opens New Session prefilled in any browser, and `SESS-080` proves
+  the intake in the shared suite, which runs on the web and inside the Android app.
+- **The iOS transport is best-effort, in two steps.** Apple documents `NSExtensionContext.open(_:)` — how an
+  extension asks iOS to open its app — for the Today and iMessage extension points only; for a share extension it
+  is unsupported and reported to answer `false` on iOS 18 and later, a cold start especially. The extension calls
+  it first and, when it answers `false`, hands the same `hui://share?url=<value>` link to the first responder in
+  its own chain that answers `openURL:` — always behind `responds(to:)`, the method's `BOOL` answer read through
+  the runtime method's type encoding. A `true` answer completes the sheet; a `false` answer leaves the share on
+  screen with its Copy action. No App Group is added: SideStore signs the IPA with the operator's free Apple ID,
+  and free-account signing cannot use App Groups, so a share that opens neither way ends in Copy; an App Group the
+  extension writes into stays the unused upgrade path, and it touches the two native targets and their entitlement,
+  not this contract nor the web intake.
+
+### Android replaces the iOS app as HUI's native client (2026-11-09)
+
+The owner moves from an iPhone to Android: "I will be moving to android, can we
+drop the changes we did of the ios app", and asked for an app "that implements
+all the features that we have in HUI" so that "whatever change we do we also
+implement it for android".
+
+- **The iOS app is dropped.** Its SwiftUI code never reached `main` (draft
+  PR #347 stays unmerged as an archive), and `main` loses the iOS target, the
+  iOS status of every use case and the iOS fixture steps.
+- **The native client is a Kotlin and Jetpack Compose Android app**, not a
+  WebView shell around the web UI.
+- **Lockstep starts with the Android target.** Until the shared suite has an
+  Android target, use cases carry only a web status. The PR that adds the
+  target gives every use case an Android status, with existing ones in a
+  backlog that only shrinks, and from then on a new or changed use case passes
+  on the web and on Android in the same PR.
+- **The phone-app decisions below carry over.** Where an earlier decision names
+  the iPhone or the iOS app (keyboard and wide-layout mechanics stay on the
+  web, a tap opens a preview, the app follows the phone's text size, the app
+  connects to one gateway, the web's upload progress, a secondary click), it
+  now applies to the Android app until the owner revisits it.
 
 ### Use cases live in one catalogue (2026-10-21)
 
@@ -2652,6 +3881,15 @@ layout HUI shows from 1100px, such as collapsing the sidebar. The iPhone app
 ships its code, uses the system clipboard, has no tabs, has no older version and
 is always narrow, so these are web-only use cases.
 
+### A file list's boundary and hover path stay on the web (2026-11-08)
+
+The Files navigator and the Diff view's changed-file list sit beside their
+content in HUI's wide layout. Dragging their boundary and seeing a cut-off
+name's full path on hover are browser affordances: the iPhone app is always
+narrow, where the Files navigator is a drawer with no boundary, and a touch
+screen has no hover. The list still scrolls, and a tap opens the file or its
+diff, so only the boundary and the hover path are web use cases.
+
 ### Usage is proven in the browser (2026-11-04)
 
 `/usage` is a page of the gateway's web UI: it reads the gateway's own recorded
@@ -2667,7 +3905,7 @@ A Files upload in the web app can take a long time: the body streams to the
 gateway and a video may be a gigabyte. Only the browser knows how much of it it
 has sent, so the navigator draws **Upload progress** and **Cancel upload** while
 a file is in flight. The iPhone app imports files through its native file
-importer (`fileImporter`, `docs/native-ios-plan.md`), which draws the system's
+importer (`fileImporter`), which draws the system's
 own progress and has no in-app Cancel; a second progress bar there would
 reproduce a control the phone already shows. Watching a web upload and stopping
 it is therefore a web-only use case, while the gateway's larger cap applies to
@@ -2695,15 +3933,14 @@ change there.
 ### On a touch screen, a tap opens a preview (2026-10-21)
 
 Some previews open only on hover: the card of a pull request mark or of a pull
-request link card in the chat, a Jira mark's card, and a contribution day's or
-week's count. A touch screen has no hover, so the iPhone would lose them. The
-owner: "if for example they click on the pr or the jira task, they see the
-popover, and if they click on the popover they navigate to the link".
+request link card in the chat, and a Jira mark's card. A touch screen has no
+hover, so the iPhone would lose them. The owner: "if for example they click on
+the pr or the jira task, they see the popover, and if they click on the popover
+they navigate to the link".
 
-- **Touch.** A tap on a pull request mark or link card, a Jira mark, or a
-  contribution day or week opens its preview. A tap on a pull request's or Jira
-  item's preview opens the pull request or the work item; a tap elsewhere closes
-  it.
+- **Touch.** A tap on a pull request mark or link card, or a Jira mark opens
+  its preview. A tap on a pull request's or Jira item's preview opens the pull
+  request or the work item; a tap elsewhere closes it.
 - **Pointer.** Unchanged: hover opens the preview, as does keyboard focus on a
   pull request or Jira mark, and activating one of those marks opens its link.
 - **Where.** The iOS app will open previews this way. The web on a touch screen
@@ -2718,7 +3955,11 @@ popover, and if they click on the popover they navigate to the link".
 
 The iPhone app is a client of one HUI gateway at a time. Its address comes from
 the Connect screen or the `-HUIGatewayURL` launch argument, and the app
-remembers the last one that answered. Before it shows the session list, it asks
+remembers the last one that answered. The Connect screen also offers the
+gateway's own **Name**, the name every client sees: an empty field keeps the
+name the gateway reports, and a typed name is saved through
+`PUT /__hui/settings` (after reading the current document) before the gateway
+loads. Before it shows the session list, it asks
 the gateway for its version: a gateway older or newer than the app gets a notice
 naming both versions, and a development gateway, which has no version, gets
 "Development gateway: its version is unverified." An address that answers with
@@ -2826,10 +4067,13 @@ behalf now shows as theirs, in group-chat style:
   the agents write it (routine and trigger prompts stay plain); Copy and Reply
   take that text. Rewind is not offered: the message was never the operator's
   to edit and send again.
-- **The same senders the gateway trusts.** The chat attributes exactly the
-  headers `botTurnOrigin` reads (plus `sessions_send` and a subagent's task),
-  so a message shows as someone else's when the bot's gated tools refuse to
-  treat it as the operator's.
+- **The same senders the gateway trusts, and one it does not.** The chat
+  attributes exactly the headers `botTurnOrigin` reads (plus `sessions_send` and
+  a subagent's task), so a message shows as someone else's when the bot's gated
+  tools refuse to treat it as the operator's. A header a bot wrote itself, when
+  HUI delivered the text untagged (the handle without its `@`, or a
+  `· <note>` after it), shows as that bot's too: presentation only, since the
+  gateway still reads a turn by HUI's own headers, never by one a bot wrote.
 - **What an agent hands a bot stays in sight.** Its `message_bot` call keeps a
   row of its own after the turn folds: *Sent to <bot>* (or to the calling
   agent's session) with the bot's face and the message's first paragraph, the
@@ -3077,6 +4321,61 @@ Soul and Memory leaving the panel rather than shrinking to a row each.
 - **Browser-only.** No route, record or stored format on the gateway changes,
   so no `hui doctor` check is needed.
 
+### A bot's panel shows the work it started (2026-11-25)
+
+The panel's overview said what a bot does on its own (routines, triggers, their runs, its cost) and never what the
+sessions its chat started are doing, so the operator read that off the Agents list. Under its profile, the overview now
+draws **Work** first among what the bot does on its own: the sessions the bot started with `create_session`, in three
+lanes read from their live status: **Needs you** (a question waiting, an error, a disconnected
+machine, or a run that failed and left the session idle), **Working** (a turn starting, running or reconnecting) and
+**Recent** (everything else, a failed worktree creation included, since that is not a status). A session sits in one
+lane and is counted once; the section's header counts the lanes it has (*1 needs you · 1 working · 7 recent*) and a
+bot that started nothing says so in one calm line. Each row is two lines the operator can scan: a state glyph at its
+leading edge — a message mark for a question, an alert for a failure, an alert for a machine HUI cannot reach, a
+spinner for a turn at work, an unread dot, a quiet ring at rest — then the session's title, and under it its status in
+words ("Running", "Waiting for your answer", "Error", "Idle") followed by the one line the Run status section prints
+for the same session: the question it holds, why it stopped, the worktree it is preparing, its plan's done of total and
+current step, or its latest pull request. How long ago it last moved keeps the row's end. A row holding a question or a
+failure carries its tint and a rule down that leading edge, deepening under the pointer or the keyboard; a machine HUI
+cannot reach sits in the same lane and keeps a plain row, because it is nothing the operator can clear. An unread row's
+title is heavy. Its link is `/sessions/<id>`, and a plain click or Enter opens that chat in the app,
+while a new-tab or new-window click (and Ctrl, ⌘, Shift or a middle click) keeps the bare link. The queue draws its
+first eight rows and **Show N more** draws the rest in place, per bot and never remembered.
+
+### A bot's panel shows the run its chat carries (2026-12-14)
+
+A bot's chat owns the run its operator reads: its Goal, its Task progress plan, the latest batch of helpers and its
+background watchers. The header pill that drew them on an ordinary conversation is not drawn on a bot's chat at all —
+not the trigger and not the popover — because the panel beside that chat is the surface, and the two would have said the
+same thing twice. The panel's overview draws those same four sections, in that order, in one card directly under
+**Work**: the goal with its controls and its measured runs, the plan with its steps, Recompute and total, the helper rows
+and the watcher rows, all the markup the popover holds and none of its own. Its Goal section names the goal's own state
+in every case (*Goal paused*, *Goal blocked*) rather than leaving the word to a head, because the sidebar has no popover
+head above it. A conversation with none of the four adds no card. The card follows the chat live, without the panel being
+reopened: a helper that starts, a plan that moves or a watcher that settles redraws it. A helper row opens that
+subagent's session as it does in the popover, and closes a popover only when it sits in one. The panel's content is built
+by the chat's own pane, which owns that conversation's goal editor, its plan refresh and its watchers, and it skips its
+report — and so the shell's redraw of the panel — while one of those inputs matches the last one it sent, so a chat that
+redraws for its own reasons never redraws the panel. The docked panel stays open by default on a wide window and a phone
+opens it as a sheet (see [The bot panel is a profile you can resize and
+expand](#the-bot-panel-is-a-profile-you-can-resize-and-expand-2026-10-16)); a previous bot's run never paints on another
+bot's panel. With the panel closed, the bot-panel toggle carries the state as a 6px dot in its corner — the warn tone
+for a question, the danger tone for what the run flags (a blocked goal, a failed helper, watcher or session), the accent
+while work is under way — read from the same run the panel's own sections print, so a failure their batch has stopped
+showing leaves no dot behind. Its accessible name stays *Show the bot panel*.
+
+### A bot's roster row counts and lists the work it started (2026-11-25)
+
+A Bots tab row now carries what its bot has in flight: a small count of the sessions in **Needs you** and **Working**
+(Recent never counts) in the row's top line, hidden at zero, and appended to the row's accessible name (*2 sessions in
+flight*). The name gives way and the time keeps its place, so the row never widens. A trailing disclosure after the ⋯
+menu opens the same work in place, under the row and outside its hover and focus styles: the bot's own chat first, with
+its latest activity, then the sessions it started with their status in words and their times, each once. A bot that
+started nothing has no disclosure; hidden and archived bots have neither count nor disclosure. The panel and the roster
+read one projection of the session registry per registry update, built only while the Bots tab or a bot's chat shows,
+from the same `createdBy` view Run status's Sessions section reads; nothing is written or backfilled, no `/__hui/` route
+changes and no new timer is added: the relative times age with the roster's own thirty-second redraw.
+
 ### Listeners are the only triggers (2026-10-09)
 
 Asked whether the listener was now the only way to add a trigger, the owner
@@ -3121,7 +4420,11 @@ can feed rather than one for Slack, and HUI's side first. The contract is
 
 - **A source anyone's program feeds.** A listener trigger has a URL with a secret
   token, made, shown once and replaced like a webhook's and answered by the same
-  route on the tailnet. The program (a listener) watches what it watches, as
+  route on the tailnet. Creating a trigger, and replacing its token, answer
+  `hook: { token, path }` once; for a bot whose chat runs on a worker,
+  `hook: { token, path, worker }`, where `worker.url` is that machine's own
+  loopback address for it and `worker.error` says why HUI has none to give. The
+  program (a listener) watches what it watches, as
   often as it likes, and after every check posts `{ events }`: each with its own
   id, one line, details, a time, links and fields. Nothing about any one service
   is in HUI; the work Slack listener lives with the owner's job setup.
@@ -3377,8 +4680,7 @@ features"), off by default; a settings file from before it has bots off, so
 - **Off means dormant everywhere, and nothing is deleted.** The browser shows
   nothing of them: no Agents | Bots switch, `/bots` addresses land home (a
   remembered Bots tab shows Agents meanwhile), no unread marks, no Sessions →
-  Bots or Models → Calls settings, no routines in Automations and no bot chats
-  in the calendar. The gateway
+  Bots or Models → Calls settings, and no routines in Automations. The gateway
   refuses every bot route and call and the session routes of a bot's chat, and
   starts none of their turns: messages, routines, `message_bot`, calls'
   hand-offs and a new bot's first turn are refused, and a chat that starts a
@@ -3435,6 +4737,129 @@ whatever the user's account can, and `message_bot` lets it ask a better-equipped
 bot to act (turning `message_bot` off prevents that). Isolation means running the
 bot on a worker in a container.
 
+### A staff pack seeds one Chief of Staff (2026-11-06)
+
+The owner asked for Lauren Tan's poteto workflow adapted to HUI: the operator
+talks mostly to one coordinator, the coordinator routes work to opinionated
+subagents, and the method lives in skills that load on demand instead of
+filling every conversation. HUI ships it as a **staff pack** (`staff/`) and
+seeds it once:
+
+- **One bot, seeded once, idle.** A fresh gateway creates *Chief of Staff*
+  with the pack's SOUL.md and skills, and no kickoff turn: it costs nothing
+  until it is messaged. HUI records the seed in `staff.json`; deleting the bot
+  is the opt-out and HUI never creates another. Its skills live in its own
+  `skills/` folder, so only its chat and its workers see them.
+- **Hash-based upgrades.** The record holds the hash of every skill file HUI
+  wrote and of the SOUL.md it installed. A start replaces a skill whose files all
+  still match and a SOUL.md whose text still does, keeps an edited skill or soul
+  whole and reports it, records a soul that already matches the shipped text
+  instead of writing it, and adds only routes missing by name. USER.md, MEMORY.md
+  and BOOTSTRAP.md are never written after creation. `hui doctor` reports both;
+  `--fix` installs the untouched updates.
+- **Every chief has a heartbeat.** HUI runs the heartbeat in the gateway, every 15 minutes, without a turn in any bot's chat. It checks each session a bot watches. An idle, waiting, errored or done watched session is reported to the watcher session; the target is never prompted. The chief reads the last reply and decides whether to send one specific followup or remove the watch, so the gateway never sends a generic continue. A report is never queued behind a turn in the chief's chat: a busy chat refuses it and nothing is queued, and the pair is remembered, recomputed from the newest facts and delivered when that chat's turn ends, with the 15-minute scan as the fallback. The heartbeat itself never starts new work, and the watch is what makes a session a candidate; no routine lives in the bot's context.
+- **Workers carry the pack, nothing else.** A spawn from a bot's chat records
+  `botSkills`, written as the `hui.botSkills` document in the child's creating
+  commit; `skillDirsFor` loads that bot's skill folder for the child and its
+  descendants. The document grants skills only: no soul, memory or bot tools.
+- **Routes and checkouts.** The seed adds `planner`, `explorer`, `worker`,
+  `reviewer` and `verifier`, with no model, so they inherit the chief's.
+  `sessions_spawn({ worktree: true })` creates a worktree off the caller's
+  checkout (on its worker) and makes it the child's cwd; a failed registry
+  write rolls it back.
+- **Global skills stay opt-out.** `automate-me` (shaped for HUI bots),
+  `create-formal-verification-skill`, `maintain-formal-verification-skill` and
+  `maintain-verification-skill` ship as bundled skills beside
+  `create-verification-skill`, listed for every chat and turned off in
+  Settings → Skills. They are not part of the pack.
+
+### A PR session is its lead (2026-11-11)
+
+A session a Chief of Staff creates with `create_session` owns one pull request and carries HUI's
+PR-lead section. It does not write product code itself: it spawns an `explorer` for investigation,
+a `worker` in a worktree for implementation, a fresh `verifier`, then a `reviewer`, and creates no
+second session for a phase. Its own model is the orchestrator and stays fixed; each child's model
+comes from its route or explicit model. A route with no model inherits the lead's model, so the
+operator sets route models to make the phases use different models.
+
+### Autonomous mode drives a session to a draft pull request (2026-11-12)
+
+The owner wanted the PR lead without having to ask a chief for it, with the plan approved once and the pull request
+left as a draft. It is an **Autonomy** choice beside Speed in the thinking picker (**Supervised** or **Autonomous**),
+not a reasoning level, so it combines with any Effort. It is offered for Durable sessions in the composer and on New
+Session, never in a bot's chat or a subagent, and persists as `autonomous: true`.
+
+- **The session drives.** Its prompt carries `hui_autonomous`: investigate, then stop on the plan, written with the
+  `technical-writing` skill and ending with one question that asks its supervisor to approve or correct it, and
+  implement nothing before the answer. After approval, give every step to a subagent, one task each, spawn them
+  without `worktree: true` so they share the session's checkout, branch and pull request (which is what lets a fix
+  round see the change before it), verify, review with another model family where the routes offer one, and open the
+  pull request as a draft. It decides technical matters itself and stops three times: the plan, a blocker only its
+  supervisor can clear as one question at the end of its reply, and the report that the draft pull request is tested,
+  verified and ready for review. The operator's own messages always come first, and where Ultra, a PR lead's phases or
+  an active goal say otherwise, these steps win.
+- **Pull requests stay drafts.** The session never marks one ready for review, never merges it and never deploys it:
+  the operator does, and the operator decides when it leaves draft.
+- **Who supervises depends on who started it.** `create_session` gives a chief's session Autonomous mode, and HUI
+  reports its stops to that chief: the chief of its group, else the Chief of Staff of no group (not an archived bot),
+  which starts watching it when a run ends and gets the stop through the gateway heartbeat at once, marked
+  `Autonomous session` and opening a sleeping chat. A chief chat that is busy is never queued into: the report is
+  refused, nothing is queued, and the heartbeat recomputes it from the newest facts and delivers it when that chat's
+  turn ends, with the 15-minute scan as the fallback. The chief answers with
+  `sessions_send`, which starts the session's next turn; no bot hop or hourly limit applies, and a session on a worker
+  works the same way. A session the operator started in Autonomous mode is given to no chief: its stops are reported
+  in its own chat, with the desktop notification HUI already sends when one of its runs ends.
+- **What is not reported at once.** A stop while the session's subagents or watchers still work and its reply does
+  not end on a question (they wake it), a run the operator stopped and a failed run (it retries or shows its error).
+  Scans run one at a time so a stop is reported once, and a report is sent only when its facts change (status,
+  goal status and objective, Autonomous flag and last reply). A report whose chief chat is busy sends nothing and
+  records no fingerprint, so it goes out recomputed, once, at that chat's next run end or at the next scan. The
+  fingerprint lives in memory, so a restart reports a live watched session once more; a session not open in this
+  gateway is skipped. An active goal does not continue by itself in this mode: the session's supervisor takes the next
+  step.
+- **The chief's method is in the pack.** `chief-mode` (pack 16) tells a chief a session it started runs Autonomous,
+  to approve or correct its plan with `timeoutSeconds` 0, to use `decision` only for its four cases, and to settle
+  its report like a lead's.
+- Turning the mode off removes the section and takes back the watch HUI gave the chief (not a chief's own, and not one
+  given before the gateway last restarted), so the operator has the session back. HUI does not refuse a merge command
+  in this mode: the stop before a merge is the prompt's and the repository's rule.
+
+### An Autonomy plan takes the form its change needs (2026-11-14)
+
+The owner does not read a long plan in prose, but a widget is not the answer either: the plan's form follows the change
+it describes, and a visual is used only when it explains the change better than words.
+
+- **The change chooses the form.** `hui_autonomous` tells an Autonomous session the operator supervises to give its
+  plan the form that helps the operator judge it: a `show_widget` before/after card (following the `visualize` skill)
+  for a change to a screen, a control or a layout; a `mermaid` diagram for a change to how parts fit, flow or move
+  between states; a table or a chart for a comparison or a set of numbers; and a short text plan, following the
+  `technical-writing` skill, when no picture explains the change better. A visual is never mandatory.
+- **The plan still says the same things.** Whatever the form, it gives the goal, what changes, what stays, the evidence
+  that will prove it, the risks and where it stops, keeping in prose only what the picture cannot show, and it ends on
+  one question that asks for approval or a change. Neither the card nor the diagram can answer it.
+- **A chief's session keeps the text plan.** A Chief of Staff that started a session reads the reply HUI delivers
+  through the heartbeat and cannot see a widget, so such a session writes its plan in the reply, following the
+  `technical-writing` skill as before; a `mermaid` diagram or a table is still text it can read.
+
+This changes the plan step of [Autonomous mode drives a session to a draft pull request](#autonomous-mode-drives-a-session-to-a-draft-pull-request-2026-11-12).
+
+### A custom group's chief is its own bot (2026-11-08)
+
+The owner creates one custom session group per project and wants the memory, skills and rules of each project kept apart, so **a group's ⋯ menu creates its own Chief of Staff** instead of routing every project through the one seeded bot. `POST /__hui/staff/chiefs` takes the group's label, reads that group from the session-group registry, creates `Chief of Staff · <group>` with the pack's SOUL.md and skills in its own folder, sets the bot's `group`, and puts its chat in that folder: on the group's worker when it names one, this gateway otherwise. The group's project directory is where the sessions the chief creates run, not where the chief's own chat works; the chief's prompt carries the project's context file (the first of `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD` there), read on every request, beside its own folder's — a directory named from the worker's home (`~/work`) is expanded by that worker. A chief needs that directory, so a group that names none gets no new chief: `POST /__hui/staff/chiefs` is a 400 with "This group has no project directory. Set it in the group's New session defaults.", the sentence its sessions refuse with, while a group that already has its chief still answers it, as asking twice does. A group whose directory is cleared after its chief exists refuses `create_session` and `sessions_spawn` with the same sentence rather than place work in the chief's own folder, and what the chief does start lands in the group's directory and on the group's machine. A chief keeps the group's project and machine for its own children and for its prompt; a group is an ordinary bot field, so an ordinary bot filed under one keeps its own directory, machine and prompt. The pack's routes are merged by name. An unknown group is a 400 and creates nothing. Asking again returns that chief (restoring it if archived), so a group never has two. The default seeded chief remains for work with no group.
+
+A group chief's skills are installed at creation and recorded, and every later pack update reaches it the same way as the
+seeded chief: `staff.json` keeps a per-bot manifest (`{ version: 2, bots: { <bot id>: { packVersion, installedAt, files } } }`),
+a version 1 record is read as the seeded bot's, and the installer writes a skill only where every file it recorded is
+still unchanged and the folder holds nothing it did not write. A chief HUI never recorded (one created before per-bot
+records) is adopted on the next start when it carries the pack's text: what matches the shipped text byte for byte is
+recorded, a missing skill is installed, and a skill that differs is kept and reported, because there the text could be
+the operator's or an older pack's. The operator can edit any of its skills in Tools & skills; the pack keeps an edited
+skill whole and `hui doctor` reports it per chief.
+
+### New group asks where its sessions run and offers its chief (2026-11-15)
+
+Creating a group used to collect a name and nothing else, so a new group had no project directory until a session or the New session defaults dialog supplied one, and its chief could not be created before that. The owner asked for the group to be configured where it is created. The New group dialog now collects the group's New session defaults with it: **Run on** (this machine or a worker), **Working directory**, **Environment** (**Branch** or **New worktree**) and **Base branch**, and offers **Create a Chief of Staff**. `POST /__hui/session-groups` takes `{ name, cwd?, worker?, workspaceMode?, baseRef? }` and stores them in the same registry write, so a group never exists half configured. The validation is the one `PATCH` uses, and an empty string leaves a default unset. `POST /__hui/staff/chiefs` takes `{ group }` only: the group states the machine and the project, and the chief works in its own folder ([A custom group's chief is its own bot](#a-custom-groups-chief-is-its-own-bot-2026-11-08)). A chief needs a project directory because that is where the sessions it starts run, so the dialog refuses a chief without one and creates nothing, and so does `POST /__hui/staff/chiefs`: a group that names no directory is a 400 with the same sentence, and neither entry point creates a bot. If the group is created and the chief fails, the group stays and its ⋯ menu can create the chief. The ⋯ menu and the New session defaults dialog keep working for groups that already exist.
+
 ### Bots write their own SOUL.md in a first conversation (2026-10-06)
 
 Reviewing the Bots stack, the owner asked for bots to have a SOUL.md "like
@@ -3479,13 +4904,25 @@ gateway only (remote workers are a later follow-up).
 
 On 2026-10-06 the owner asked for Hermes's layout: the switch moved to the top
 of the sidebar and its first tab is named **Agents**. Agents is the same session
-sidebar, not an Agents page or agent selector; Bots shows only the roster.
+sidebar, not an Agents page or agent selector; Bots swaps the session list for
+the roster (both lists have kept the navigation since 2026-11-12).
 Later that day he asked for it above everything else, the header buttons
 included, because the two tabs work differently: it is now a full-width tab bar
 over a divider in the sidebar's top row. He then dropped the header's New
 session and Search buttons, which he never used, and asked for the collapse
 toggle to stay put: it now starts that top row, and the restore control appears
 on the same spot while the sidebar is collapsed.
+
+### The sidebar's destinations and width hold in both shells (2026-11-12)
+
+The owner asked for Settings to sit under Usage instead of in the sidebar's
+header, for the primary navigation to stay visible on the Bots tab, and for the
+Settings shell to keep the sidebar's width. Dashboard, Sessions,
+Usage and Settings are one scrolling list, and the Agents and Bots lists both
+draw it; the footer below them keeps this page's gateway. The Settings rail and
+the main sidebar are one column at one stored width, each with the same *Resize
+sidebar* boundary, so choosing a width anywhere applies everywhere the wide
+layout shows a sidebar.
 
 ### Bots have animated faces (2026-10-06)
 
@@ -3537,15 +4974,31 @@ faster."
   ChatGPT login: the gateway keeps the credential and sets each call up, the
   browser carries the audio and the call's data channel. GPT-Live's one tool
   (client delegation) asks the bot.
+- **A handoff before it speaks.** Each call starts with a note the bot's utility
+  model writes for it, from the bot's soul, its memory, the newest messages of its
+  chat verbatim and the operator's saved knowledge: what is active, the last
+  decisions, what waits on the operator and what they may ask about today. It is
+  written inside the call's start request, bounded to six seconds and 1,600
+  characters; a note no model writes leaves the call starting without one, and
+  the newest messages of the chat ride along in its place. So a handoff given
+  minutes before the call reaches it, which the memory's summaries alone lost.
+  While it is written the browser plays a ringback tone (425 Hz, 1.5 s on and 3 s
+  off) and the call shows *Connecting…*, so the wait sounds like a call being
+  placed; the tone stops when the call is answered, fails or is hung up.
+- **It opens as the bot.** The greeting cue GPT-Live receives names the bot and
+  forbids introducing itself as ChatGPT, where the model is certain to read it,
+  not only in the session's instructions.
 - **The tool runs on a faster model.** A call helper on the bot's utility model,
-  at low thinking, answers from the bot's soul (its SOUL.md), its memory and the call
-  so far. It never queues behind the bot's own turn. What needs tools goes to the
-  bot's chat as a `[call task]` message on the bot's own model; its reply is
-  spoken if the call is still up and stays in the chat either way. The limits
-  follow OpenDots': 25 s per question (then GPT-Live offers to hand it off), six
-  questions and four hand-offs per call, and calls of at most 15 minutes. The
-  helper has no tools yet: a restricted tool set would need new runtime
-  plumbing, so it hands off anything that needs one.
+  at low thinking, answers from the bot's soul (its SOUL.md), its memory, the
+  newest messages of its chat and the call so far. It never queues behind the
+  bot's own turn. What needs tools, or is not in those, goes to the bot's chat as
+  a `[call task]` message on the bot's own model: the helper is told never to
+  answer that it does not know, an unknown being a hand-off. Its reply is spoken
+  if the call is still up and stays in the chat either way. A call keeps no
+  per-call count: 25 s per question (then GPT-Live offers to hand it off), every
+  question answered or handed off, and calls of at most 15 minutes. The helper
+  has no tools yet: a restricted tool set would need new runtime plumbing, so it
+  hands off anything that needs one.
 - **What happened, at hang-up.** No chat message per utterance. When a call
   ends (hang-up, 90 s without a heartbeat, or 15 minutes), the utility model
   writes a summary in the bot's language: what was discussed, confirmed
@@ -3576,7 +5029,8 @@ and everything built on it.
   chain with the choice of conversation model, and a bot's VoiceStudio voice
   and speed. The CLI refuses `--voice` and `--voice-speed` and says what
   replaced them.
-- **What stays.** Calls with GPT-Live: the header's Call whenever a ChatGPT
+- **What stays.** Calls with GPT-Live: the composer's round call button and the
+  panel's own Call button, whenever a ChatGPT
   login is there, the call view and its bar, the bot's call voice (its own,
   else Settings') and language, the call helper, hand-offs and call cards. The
   faces listen and speak on calls.
@@ -3635,6 +5089,15 @@ session on that worker, as any remote session's.
   its own machine too (see *Shared terminals*). Its secret requests work as a
   worker session's: the card is answered on the gateway and the worker host
   writes the file.
+- **Its triggers' listeners report there.** A trigger of a bot on a worker takes
+  its listener's reports on that machine's own endpoint: `POST
+  /__hui/hooks/<token>` bound to `127.0.0.1`, port 4180 unless
+  `HUI_WORKER_HOOK_PORT` names another, served by the worker's host and relayed
+  to the gateway that owns the trigger. The gateway's route and its tailnet rule
+  are unchanged, and so is a listener that reports to them. While no gateway is
+  attached the host keeps what it could not deliver, so a worker whose listeners
+  report to it runs `daemon --serve` (a `connect`-started daemon still stops when
+  idle). The contract is [docs/api.md#triggers](docs/api.md#triggers).
 
 ### Bots are set up like Grok Bot (2026-10-06)
 
@@ -3667,7 +5130,8 @@ models "beneath the interface".
   Workspace (the machine it runs on, read-only while a worker exists, and its
   directory, whose suggestions come from that machine), as Settings-page rows. Every change saves on its own through the
   existing `PATCH /__hui/bots/:id`; the API and CLI do not change. Edit bot…
-  in the bot's ⋯ menus opens it, and so does Ctrl+Shift+,. It fits a 1440×900
+  in the bot's roster row's ⋯ menu, or Edit on the panel's overview, opens it,
+  and so does Ctrl+Shift+,. It fits a 1440×900
   screen with its look editor closed.
 - **The panel's tabs get a row of their own** under a header with the bot's name
   and Close, as the sidebar's Agents | Bots do, so the soul and tools tabs fit
@@ -3687,9 +5151,11 @@ recovery in a single SQLite store, `~/.config/hui/durable/harness.sqlite`
 step is checkpointed: after a gateway crash or restart the harness resumes the
 interrupted run by itself. A cut-off model request is sent again. An
 interrupted tool call is rerun only when its tool is marked replay-safe: HUI's
-read-only `sessions_list` and `sessions_history`, OptChat's memory reads, a
-bot's `write_soul`, `set_profile` and `load_skill`, and `request_access`,
-which keeps the operator's answer with the call so it is never asked twice.
+read-only `sessions_list`, `sessions_history`, `session_transcript`,
+`agents_wait` and `read_coordination`, OptChat's memory reads, a bot's
+`write_soul`, `update_user`, `update_memory`, `set_profile` and `load_skill`,
+and `request_access`, which keeps the operator's answer with the call so it is
+never asked twice.
 Every other HUI or coding tool call is reported to the model as interrupted.
 HUI therefore never sends its recovery prompt to a Durable session.
 
@@ -3753,7 +5219,10 @@ is never held, the session stays idle and the summary lands at the next
 boundary. A manual one can be cancelled alone, and Stop during a run cancels it
 as `Conversation.abort()` does; a background one keeps running. A rewind forks
 the history as it was, without a summary placed later. The transcript keeps the
-whole history with each summary in place.
+whole history with each summary in place. Each summary ends, in the model's
+request and in the chat alike, with one line naming `session_transcript`, the
+tool that reads the turns that summary replaced; the stored entry keeps the
+model's summary alone.
 
 `HUI_SESSION_RUNTIME=pi` starts new sessions on the PI SDK worker instead.
 Existing sessions keep the runtime they were created with until
@@ -3823,12 +5292,17 @@ not a PATH CLI upgrade, must maintain.
 `HUI_PI_CLI` can select an explicit binary. There is no automatic retry or backend
 switch during a turn. Only one runtime may own a session file at a time.
 
-Tools settings is global and does not require a session. It distinguishes shipped
-tools, default activation, configured package sources and the actual registered /
-active tools of an already-running session. Reading the global catalog never
-resolves packages, runs extensions or creates a transcript. Live inspection also
-shows schemas, load diagnostics and the effective prompt; cold inspection does
-not start the session. Terminal-only extension UI is not web UI.
+Tools settings are global and do not require a session; they are two pages.
+**Settings → Tools** holds what HUI's own tools are set to — Browser, Screen,
+Codemode, the notification tool, the question timeout and VS Code — and opens on
+one card per tool carrying the value it is set to now and jumping to that tool's
+section, so the page restates no switch it does not own. **Settings → Tool
+catalog** holds the tools HUI and PI ship grouped by the source that ships them,
+their default activation, the configured package sources and the actual
+registered / active tools of an already-running session. Reading the global
+catalog never resolves packages, runs extensions or creates a transcript. Live
+inspection also shows schemas, load diagnostics and the effective prompt; cold
+inspection does not start the session. Terminal-only extension UI is not web UI.
 
 The SDK uses HUI's base prompt unless PI resolves a user `SYSTEM.md` override.
 PI composes `APPEND_SYSTEM.md`, context files and skills. HUI contributes guidance
@@ -3956,10 +5430,11 @@ currently configured PI source on the server. A skill operation is successful
 only when a fresh PI inventory discovers a new `SKILL.md`; process exit alone
 is not success. HUI never edits PI's settings or skill directories itself.
 
-HUI also ships `create-verification-skill`, a portable generator for project-local
-verification workflows, and `git-selective-staging`, which commits only a
-session's own hunks when a shared or reused checkout already holds other
-uncommitted work, both with the **good practices** tag. Each is available by
+HUI also ships `build-hui-extension`, a v1-aware guide and working reference for
+local gateway extensions; `create-verification-skill`, a portable generator for
+project-local verification workflows; and `git-selective-staging`, which commits
+only a session's own hunks when a shared or reused checkout already holds other
+uncommitted work, all with the **good practices** tag. Each is available by
 default in new SDK and CLI runtimes, not automatically executed. Their read-only
 files live in HUI's installed package; no installation agent, provider call or PI
 configuration write is needed. Skills and Settings → Skills expose the same
@@ -3988,8 +5463,9 @@ The browser addresses only opaque inventory ids. The server revalidates each id
 against current PI settings, never executes the resource, never accepts a path,
 and limits returned text to 256 KiB.
 
-The ordered implementation tasks and accepted capability matrix are in
-`docs/implementation-roadmap.md`.
+The accepted capability matrix is the use-case catalogue in `e2e/catalogue/`,
+where `backlog` means the capability exists and its shared test does not yet
+pass.
 
 ## Desktop distribution
 
@@ -4028,6 +5504,46 @@ offers the file's name. Cancelling the dialog cancels the download. A presented
 file's download, an attachment card's open link and the Files view's
 **Download** all go through it; the browser keeps its own download behaviour.
 
+### The window belongs to the gateways this device knows
+
+The desktop window is not confined to one origin. Switching gateway — from the
+sidebar footer or Settings → Gateway — loads the chosen gateway in the same
+window, with its own sessions, settings and name, and the window's clipboard and
+fullscreen permission follow the gateway it is showing. A page of that gateway
+then navigates as usual; nothing about it leaves the app. The switch asks the
+window to take it and the window answers before the page moves, so it is placed by
+the same rule a link follows: a gateway this window knows opens there, and an
+address it cannot vouch for falls back to the page's own navigation, exactly as a
+link does.
+
+A link to another gateway is shown in the same window when the window can tell it
+is HUI's. The page reports the gateways this device saved, so a saved one opens
+there even when it is down today, and an address in this network's own ranges — a
+loopback, private or carrier-grade NAT address, a single machine name, or a name
+under a local or tailnet suffix — is asked the identity handshake `GET
+/__hui/update` first, the one route a gateway answers cross-origin. A link to
+another gateway that asks for a new window is placed in this window; a link on the
+gateway on screen that asks for one keeps the browser tab it always got.
+Everything else — a public web address, mail — still goes to the system browser,
+and such an address is never asked about; a `file:` or executable link is refused,
+as it always was. A `hui://` chat link opens its chat on the gateway the window
+shows, whether it was followed inside the window or handed over by macOS. **View →
+Back** and **Forward** step through the gateways the window was switched between,
+so one that does not answer is a page to leave rather than a dead end.
+
+A phone is not this window: it has no history to step through, and its shell
+hands a link to another origin to the system browser instead
+([the phone apps](#the-phone-apps-wrap-the-web-ui-2026-11-09)). Switching gateway
+there rebuilds the native bridge on the chosen address (SHELL-049), and a
+`hui://` link is `hui://open?path=…`, which opens a path on the gateway the
+app connected to and never carries an address.
+
+The report is the device's own shortcut, as in the browser: it carries addresses
+only, no session, transcript, credential or setting, and only HUI's page on the
+managed gateway or on one this device listed may make it. A gateway the window
+merely met through the handshake shows its page but gets no such reach, so a page
+that only answered one request cannot point the app anywhere else.
+
 ### Clickable desktop notifications
 
 The explicit `notify_user` agent tool takes a title, an optional subtitle, an
@@ -4038,16 +5554,22 @@ Tools turns it on for every conversation, and a bot's own tool settings can
 still turn it off for that bot. Priority `low` shows the banner without a
 sound, `normal` (the default) plays the default sound, and `high` also bounces
 HUI's Dock icon until the operator opens HUI. macOS gives an app no way to
-break through Focus or keep a banner on screen. The first version requires a
-managed macOS gateway and a current, registered HUI desktop app. It does not
-provide browser push or iPhone notifications.
+break through Focus or keep a banner on screen. The desktop channel requires a
+managed macOS gateway and a current, registered HUI desktop app; the ntfy relay
+(below, [Notifications reach the phone through
+ntfy](#notifications-reach-the-phone-through-ntfy-2026-11-13)) carries the same
+notification to a phone, and [Web Push](#web-push-where-hui-is-on-a-home-screen-2026-11-16)
+carries it to every device that subscribed through this gateway. HUI provides no
+APNs: Apple's push service needs a paid Apple Developer Program membership, and
+Web Push needs no account at all.
 
 The banner belongs to HUI, not Script Editor. Delivery does not change the
 active chat or open a window. Clicking a banner opens and focuses its own chat,
-including when HUI has no window. Each banner keeps its own destination, and
-the desktop app accepts only chat URLs on its managed gateway's origin. When
-the HUI window is in front and shows the notification's chat, the app shows no
-banner, and `notify_user` reports `in-view` instead of `queued`.
+including when HUI has no window. Each banner keeps its own destination, and the
+desktop app accepts only chat URLs on a gateway it knows: the managed one, or one
+this device listed. When the HUI window is in front and shows the notification's
+chat, the app shows no banner, and `notify_user` reports `in-view` instead of
+`queued`.
 
 The tool waits for the desktop app's acknowledgement over a one-use private
 loopback callback. Missing or outdated apps, unsupported platforms, cancellation,
@@ -4088,10 +5610,127 @@ The banner's title is the chat's name, and its subtitle is "Finished", "Run
 failed" or "Needs your input". Its body is the first question's title, and is
 empty for finished and failed runs, so agent output never reaches the lock
 screen. Needs-your-input banners play the default sound; finished and failed
-ones are silent. A gateway on another platform sends none. On macOS, when the
-gateway isn't the managed one or the desktop app can't show a notification,
-HUI skips it and records why in diagnostics. Scheduled tasks you set up in a
-regular session count as runs you started; a bot's routines don't.
+ones are silent. A gateway on another platform sends none unless its ntfy relay
+is set or a device subscribed through Web Push (both below). When a channel can't
+show a notification, HUI skips it, keeps the other channels working and records
+why in diagnostics. Scheduled tasks you set up in a regular session count as runs
+you started; a bot's routines don't.
+
+### Notifications reach the phone through ntfy (2026-11-13)
+
+The owner, using the iPhone app, reported that notifications never arrived: with
+the app backgrounded, locked or closed — or open on another screen — nothing
+reached the phone. HUI's phone app could only ask iOS for a local notification
+while its own page was alive, and iOS suspends that page seconds after the app
+leaves the foreground; a closed app cannot be woken without push. Asked how the
+phone should hear a gateway it is connected to, the owner chose "ntfy relay for
+everything"; APNs would need a paid Apple Developer account the free SideStore
+signing does not have.
+
+- **One relay, both kinds of alert.** Settings → Notifications → *Phone (ntfy)*
+takes an ntfy server (default `https://ntfy.sh`) and a topic. HUI's own run
+finished, run failed and needs-your-input events and every `notify_user` call
+publish one ntfy message there, as does one test message the page can ask for.
+The ntfy app on the phone shows it while HUI is closed, locked or in the
+background, and its tap opens the chat's gateway address. The switches above
+choose the events for every channel. The server is an address, not a service:
+the operator can run ntfy on the gateway's own machine and keep every message
+inside their network (`docs/guide.md`, "Run your own ntfy server").
+- **The topic is a password.** An empty topic turns the relay off. HUI generates
+a long random one, never prints it in an error or diagnostic, and only
+`HUI_NTFY_TOKEN` in the gateway's environment authenticates a protected server.
+Chat names and question titles reach the ntfy server and the operator's phone,
+never anything else from the transcript.
+- **A channel is a fallback, not a gate.** The macOS desktop app, the relay and
+Web Push deliver independently: one failing does not stop another, and a
+notification is reported as sent when any accepted it. A gateway with none of
+them skips HUI's own events without an error and tells an agent's `notify_user`
+caller how to set one up.
+- **The tap opens the web app or an HUI app (2026-11-15).** The owner, with HUI installed on the iPhone, reported that a notification's tap landed in the browser instead of the app. *Phone (ntfy)* therefore carries **Opens in**: **Browser**, the default, publishes the gateway's own `http(s)` address, which any device can open; **HUI on my phone** publishes the phone shell's deep link (`hui://open?path=/sessions/<id>`, the link `mobile/AGENTS.md` already defines); **HUI on my desktop** publishes `hui://sessions/<id>`. An app link carries no address, because each shell appends the path to the gateway it is already connected to and refuses one that would point elsewhere — so an app link only resolves on the gateway that app is connected to, and a device without the app ignores the tap. The setting belongs to the relay and is saved beside its server and topic.
+- **No APNs.** APNs would need a paid Apple Developer Program membership the
+free SideStore signing does not have and the owner will not buy, so HUI asks
+Apple's push service for nothing. The relay is still the phone channel for a
+phone whose browser cannot subscribe: it needs the ntfy app installed and
+subscribed, and it carries no promise about delivery timing beyond ntfy's own
+queue. The HUI app itself is unchanged. A phone copy that subscribed through
+Web Push is the other path ([below](#web-push-where-hui-is-on-a-home-screen-2026-11-16)).
+
+### Web Push where HUI is on a Home Screen (2026-11-16)
+
+The owner, once the ntfy relay worked, asked why a phone needed a second app at
+all: a copy of HUI added to the iPhone's Home Screen is a web app, and iOS
+delivers Web Push to one. He has no Apple Developer Program membership and will
+not buy one, so APNs stays out; Web Push needs no account, no developer program
+and no service HUI operates. The relay stays the fallback for a phone whose
+browser cannot subscribe.
+
+- **A third channel, never a gate.** Web Push sits beside the macOS desktop app
+  and the ntfy relay. Each delivers on its own, one failing never stops another,
+  a notification is reported sent when any accepted it, and every refusal is a
+  diagnostic instead of a failed run: `notification_skipped` when no channel or
+  service took it, `notification_push_partial` when the push reached only some
+  of its devices. A gateway with none
+  of the three still skips HUI's own events without an error, and
+  `notify_user`'s caller is told which channel carried it.
+- **The keypair is the gateway's, and only its public half travels.** The
+  gateway generates one VAPID keypair (RFC 8292) into its own config directory,
+  `notifications/vapid.json` at mode 0600, and reuses it for every message, so a
+  device that subscribed keeps hearing this gateway across restarts. Only the
+  public key is served, by `GET /__hui/notifications/push`. The private key
+  never enters settings or a `/__hui/` payload.
+- **A subscription is the device's, and its endpoint is a capability.** The
+  browser subscribes through its own push service and hands the gateway the
+  endpoint and the two keys a message is sealed to (`p256dh`, `auth`); the
+  gateway stores them beside the keypair in `notifications/push-subscriptions.json`,
+  also at mode 0600. The endpoint is a capability URL, so HUI never prints it in
+  a payload, a diagnostic or an error, and a screen names a device by a digest of
+  it. One body is sealed per subscription, so a push service only ever carries a
+  message its own device can read.
+- **The setting, and its one optional address.**
+  `Settings.notifications.push = { enabled, subject }` is off by default, so no
+  existing gateway starts pushing. `subject` is VAPID's `sub` claim, a `mailto:`
+  or `https:` address a push service may use to reach the operator, with a host
+  and no credentials in it; empty, the default, omits the claim altogether, which
+  every push service accepts, and so does a malformed one, which becomes empty.
+  Settings → Notifications → *This device* holds the switch, the button that
+  subscribes or forgets this browser, the count of subscribed devices with its
+  `Send test`, and that address; subscribing a fresh device turns the switch on.
+- **What the payload carries, and what a tap opens.** One sealed JSON message:
+  the chat's title, its subtitle and question title as the body, a tag per chat
+  so a device replaces its own banner instead of stacking one, the urgency its
+  priority names, and the chat's own in-app `path` (`/sessions/<id>`, or
+  `/bots/<handle>` for a bot chat). That is the path the desktop app's window and
+  the ntfy link open, so all three channels land in the same chat. The service
+  worker is the one offline worker, `public/offline-worker.js`: its `push`
+  handler shows the banner, and its `notificationclick` handler closes it,
+  focuses a window of this origin or opens one, and sends it to that path.
+- **iOS has its own footing.** On iPhone and iPad only a copy added to the Home
+  Screen subscribes, so the page says so, with the Share → Add to Home Screen
+  steps, instead of offering a button that cannot work; Web Push also needs a
+  secure address (`https:`, or the browser's own localhost). A browser whose
+  operator blocked notifications for HUI is the same kind of answer: the page
+  names the browser's site settings and the reload that follows, and offers no
+  button that could only fail. iOS fires no
+  reliable `pushsubscriptionchange`, so a rotated subscription cannot be
+  followed: when a push service answers 404 or 410 the gateway prunes that
+  subscription, and the page asks the operator to enable the device again rather
+  than pushing into nothing.
+- **`Send test` goes through the real sender and store.** Settings →
+  Notifications' test push reads the saved settings, seals one message per stored
+  subscription, posts it with the VAPID authorization, prunes what a push service
+  says is gone, and answers how many services accepted it of how many devices are
+  subscribed. The page repeats those counts instead of claiming a delivery, and
+  any other refusal is recorded as a diagnostic and reported.
+- **Loopback, for HUI's own tests.** A push endpoint is `https:` and nothing
+  else, with one exception: `http:` on `127.0.0.1` or `[::1]`, so HUI's own tests
+  can stand a push service up on the gateway's machine and decrypt what arrives.
+  That exception is the only reason the route, the store and the publisher share
+  one predicate; every other `http:` endpoint is refused, because a real endpoint
+  is a capability URL that must never be readable on the wire.
+- **The relay stays the fallback.** ntfy still reaches a phone whose browser
+  cannot subscribe, a phone whose operator prefers the ntfy app, and a phone whose
+  browser dropped its subscription. With both configured they both carry the same
+  notification.
 
 ### An export is a setup document (2026-11-04)
 
@@ -4117,8 +5756,12 @@ imported bot walks the new owner through it.
   answer for the operator, write what they say to USER.md, MEMORY.md and SOUL.md.
   The import carries the whole document in the imported bot's first turn, so the
   bot needs no file tool and the operator's chat shows only "<name> was created",
-  as before. Bounded at 8,000 characters: over it items are left out and counted,
-  never cut.
+  as before. Bounded at 6,000 characters, a bot's own BOOTSTRAP.md limit, so an
+  export always imports: over it items are left out and counted, never cut, and
+  the previous owner's onboarding body goes first, so the points, needs and
+  schedules stay. The export dialog says how full the document is and what it
+  left out, and the import cuts what `{{user}}` filled in with a longer name
+  makes too long, with a note, rather than refusing the bot.
 - **No live link, no updating copies.** Grok publishes a template and can push
   changes to every copy; HUI has no accounts or hosting, and a served template
   would have to be reviewed again on every publish. The zip is reviewed once,
@@ -4141,10 +5784,8 @@ nobody had read looked the same as parked work.
 - **Each tier leads with its longest wait**, by the time of the session's last
   message, so the top of the list is what has waited on the operator the most. A
   time HUI can't read sorts last within its tier.
-- **An unread row says so**: an *Unread* chip beside its status, stage, worker,
+- **An unread row says so**: an *Unread* chip beside its status, worker,
   subagent and pull request chips.
-- **A finished session stays out**, unread or not: one idle in Done is only
-  counted after the total.
 - The *Running*, *Starting* and *Reconnecting* groups keep their own headings and
   their newest-first order.
 
@@ -4161,6 +5802,473 @@ cases, and PAGE-044 and PAGE-045 are excluded on iOS rather than left on its
 backlog, as the Usage page is. When the iPhone app gets a Dashboard of its own,
 that screen is its own use case with its own shared test.
 
+### The Dashboard is on for everyone (2026-11-06)
+
+The owner asked for the Dashboard out of Labs once the page had settled, so it
+is one of HUI's pages everywhere.
+
+- **No switch turns it on.** *Dashboard* sits at the top of the sidebar and in
+  the command palette on every install, so the primary navigation reads
+  Dashboard, Sessions and Usage, and `/dashboard` opens
+  it. The *Dashboard* switch is gone from the Labs page.
+- **An older settings file is read, not rewritten.** `settings.labs.dashboard`
+  is no longer a setting: a file that still holds it loads without it, and the
+  next save leaves it out, as with any key HUI does not know. The stale value
+  can no longer hide the page.
+
+This supersedes the *behind Labs* part of [Dashboard page behind Labs →
+Dashboard, to iterate on it](#dashboard-page-behind-labs--dashboard-to-iterate-on-it-2026-10-23).
+### Dashboard is a queue of decisions (2026-11-14)
+
+The Dashboard was a status board: a *Needs you* list under status counts. It is now
+a queue of decisions, one lane per reason a session waits, worked from the row
+that waits.
+
+- **Five lanes, in this order**: *Answer* (a session waiting on the operator),
+  *Fix* (a session whose last run failed or whose runtime is not connected),
+  *Unread* (an idle session whose answer nobody read), *In flight* (running,
+  starting or reconnecting) and *Parked* (idle, answer read). A session lands in
+  the first lane it matches: a run that is going again is In flight even while
+  the turn before it is still on record as failed, and a question comes before
+  any stop. Each lane shows its first three rows and ends in **Show all**; a
+  lane opens on its own, as before. A lane with nothing in it is not drawn at
+  all, while the stat strip above the lanes always counts all five, so an empty
+  lane reads its zero beside the ones that are there.
+- **What needs the operator is Answer, Fix and Unread.** Parked work is listed
+  but is not a decision waiting on the operator, and the page no longer says
+  *Needs you*.
+- **Order inside a lane is unchanged**: longest wait first in Answer, Fix,
+  Unread and Parked, newest first in In flight, and a time HUI can't read sorts
+  last.
+- **A gateway restart forgets a live failure marker.** A failed turn is a
+  marker HUI holds for the session it has loaded, not a status the registry
+  stores, and the session list does not replay transcripts to find one. A
+  gateway restart therefore leaves that session reading as Parked rather than
+  Fix until it runs again, while its reason stays in the transcript, which
+  opening the session loads.
+- **A row is where the decision is made.** An Answer row leads with the pending
+  question's title and answers it in place: one button per option for a select
+  question, **Yes** and **No** for a confirm, over the existing
+  `POST /__hui/sessions/:id/question`, so the row leaves the lane once the
+  session moves on. A question that wants a typed answer, a secret, the editor
+  or a questionnaire offers *Open to answer* instead. A Fix row says why the
+  session stopped and offers **Resume** over the existing
+  `POST /__hui/sessions/:id/resume`, but only while the session is idle: a
+  failed turn settles idle with its runtime still there, so the run can go on,
+  while `error` and `disconnected` mean the runtime is gone and nothing can
+  continue it. Resume uses the runtime's own continuation when it has one and
+  otherwise sends HUI's continuation prompt, so it works on the default Durable
+  runtime. That row keeps its reason and only opens the session, where the
+  operator retries it with a new message. Every row still opens its session, and
+  a row keeps one link into it — its title's — so *Open to answer* stands alone
+  while a select or a confirm draws its option buttons beside **Open**. An
+  action the gateway refuses says so above the lanes until **Dismiss**.
+- **The filters narrow every lane at once**: **Search sessions** over the title,
+  path and group, beside the Group, Status and Worker pickers,
+  AND-combined. A choice carries the count it would show — counted with the
+  other filters applied and its own left out, so picking it matches that many
+  — and always comes from every session in flight, so a value never vanishes
+  while another filter is set. A name too long for the filter row is shortened
+  in the choice, ending in an ellipsis, so the count it carries stays readable
+  while picking it still filters by the whole name. The lanes' counts and the
+  *n* of *n of m sessions* follow what passes, *m* stays every session in flight,
+  nothing matching reads *No sessions match these filters.*, and **Clear**
+  appears while any filter is set. The filters
+  survive leaving the page and coming back, and a reload clears them.
+- **The session list carries two more fields for these rows**: `question` (the
+  pending question's id, method, one-line title and, for a select, its options)
+  and `failure` (why the failed run ended). Both are bounded so that a long
+  question or provider error cannot grow the list the browser diffs every
+  second: whitespace collapses to one line, a title stops at 200 characters, a
+  failure at 240, and each cut ends in an ellipsis. A select's options are sent
+  exactly as the runtime offered them, at most 8; a list holding an option over
+  120 characters is left out whole, so no button can name a choice the agent
+  did not offer and the row offers *Open to answer* instead. `question` holds
+  no message body, no prefill and, for a questionnaire, only its first
+  question's title; both fields are documented on `SessionView` in
+  `docs/api.md`. `failure` is absent when nothing names the failure — a cold
+  session has no loaded transcript to quote — so the row falls back to *The
+  last run failed.*, or *Disconnected* when that is why it stopped.
+- **A card steps through the questions of the questionnaire it answers.** A card
+  mirrored from a live `ask_user_question` shows one question at a time, as the
+  chat's own card does: *Step n of m* and a segment per question above the one
+  showing, that question's header, its own options and its own box for the
+  operator's own words, then **Back** and **Next** under it, and **Send Answer**
+  on the last question answering them together, one entry per question, in the
+  order they were asked. **Next** never waits for an answer, so the operator can
+  walk past a blank question and come back to it. A card with a question still
+  blank sends nothing and names the first of them in the card, *Answer
+  “<header>”, or cancel.*, instead of committing half a decision. A card whose
+  committed answer did not reach its session keeps what the operator picked and
+  typed, and a board read draws a stored answer back as picked, so a reload never
+  loses a decision the gateway holds.
+- **The activity monitor is unchanged** and sits beside the lanes from 1200px
+  and below them otherwise.
+
+This supersedes [Needs you counts every session that
+stopped](#needs-you-counts-every-session-that-stopped-2026-10-27) and [Needs you
+leads with the longest wait](#needs-you-leads-with-the-longest-wait-2026-11-04).
+
+### A chief's routing rule is always on the wire (2026-11-19)
+
+The owner reported chiefs that do not delegate: a real task stayed in the
+chief's own chat and no PR lead existed. The mechanism is structural. The pack's
+`chief-mode` reaches a chief's prompt as a name, a description and a path among
+22 skills, and nothing opens a skill body by itself: `alwaysOn` covers tools,
+`/skill:name` is the operator's, and there is no turn-start hook. SOUL.md is a
+one-shot seed, so its three delegation bullets were the only routing text on the
+wire, inside a 5,000-character persona that competes with 5,000 characters of
+skill pointers.
+
+- **A prompt section, not a loaded skill body.** A Chief of Staff bot's chat
+  carries `hui_chief` on every request (`server/runtimes/durable-prompt.ts`),
+  built like `hui_lead`: fast iteration is a child's (`sessions_spawn`: a
+  read-only probe, one command, one small independent check, one reply, and a
+  child never owns a branch or a pull request), everything else gets its own
+  session (`create_session`, which becomes the lead for one pull request), and a
+  chief writes no code a worker or a session can write. An ordinary bot's chat
+  carries none. The pack's `chief-mode` keeps the playbooks and the rest of its
+  method; only the "Choose what runs where" rule is stated where it cannot be
+  skipped, so the section and SOUL.md's delegation bullets agree.
+- **The title decides, not the pack.** `isChiefTitle`
+  (`server/bots/chief-title.ts`), the predicate that already gates
+  `create_session` and names the chief to watch a session, decides: the seeded
+  `Chief of Staff` and every `Chief of Staff · <group>`. The host that runs the
+  chat asks its gateway, so a group's chief whose chat lives on a worker carries
+  the section as a local chief does: `bot.section`'s answer says whether the bot
+  is a chief, and a gateway that predates the field leaves the section out.
+- **Nothing is written.** Neither the pack's SOUL.md nor its skills change, so a
+  chief created before this keeps its files and gains the section from the next
+  request on.
+
+This changes the "The chief's method is in the pack" bullet of [Autonomous mode
+drives a session to a draft pull
+request](#autonomous-mode-drives-a-session-to-a-draft-pull-request-2026-11-12).
+
+### One microphone: hold to dictate, tap to go live (2026-12-03)
+
+A conversation has one microphone in its composer and it means two things. Holding
+it dictates; tapping it starts a live session where one can start. Both are input
+the operator is giving, not a surface they are granting.
+
+- **One microphone, one owner.** A live session holds the microphone; dictation
+  is refused while it runs, and starting a live session while another is up ends
+  the first with a sentence that says so. There is never a second capture.
+- **In sight, not in the way.** A live session shows a strip with the bot's face,
+  its status and the newest caption, so the operator can keep reading and typing
+  in the conversation. The full call view stays for when they want it.
+- **Talking and typing are the same conversation.** What the operator types during
+  a live session reaches the live model, and both reach the session's own record.
+- **Barge-in is the model's, not HUI's.** The audio path is full duplex and the
+  model handles interruptions; HUI adds no push-to-talk, no wake word and no
+  voice-activity gate.
+- **No approval surface.** The browser's microphone prompt is the only prompt. A
+  login gate is a credential check, not an approval.
+- **Built in pieces, and nothing claimed early.** The strip ships first, from the
+  Call control a bot's chat already has. The composer's shared microphone (hold
+  to dictate, tap to go live) arrives with the dictation
+  lane's control, and a live session for conversations that are not a bot's chat with its
+  own session route. Until those land, no gesture and no route is claimed that the
+  app does not have.
+
+### An Automation task can be a codemode script (2026-12-06)
+
+A scheduled task used to do one thing: send its prompt. Some of what an operator
+schedules is not a prompt at all — read the logs, check a directory, and then say
+something only when it matters — and spending a model turn to find out that
+nothing needs saying is the wrong shape for it. A task therefore has a `kind`:
+`prompt`, or `script`.
+
+- **A script is the sandbox HUI already has.** A script run builds one
+  `CodemodeSandbox` (`@earendil-works/pi-codemode`) of its own and closes it when
+  the run ends. It is per run because the tools close over that run's target
+  session and checkpoint, and the gateway's own sandbox belongs to conversations.
+  What a script is handed is `tools.bash` and `hui.prompt`, plus the sandbox's own
+  `text`, `console`, `store` and `load`: no `fetch` global, no filesystem API, no
+  process, no subagent, no nested codemode and no POST of its own. The tool surface
+  decides what is handed to a script, not what a shell can reach: `tools.bash` is a
+  shell, so a script has everything its shell has — files, network, and the
+  gateway's own `/__hui/` routes. A script the operator wrote is trusted like a
+  scheduled command; the sandbox is not a boundary against that command.
+- **A script that says nothing spends nothing.** Its run completes with what it
+  printed and no delivery, so the scheduler never wakes a model to find out that
+  nothing happened.
+- **One prompt, at dispatch.** `hui.prompt` waits for the target session to be
+  idle, flushes the run's checkpoint and only then delivers, exactly as a prompt
+  task does; a second call in the same run is refused, and text over the 20000
+  character bound is refused rather than cut short. A prompt the script never
+  awaited cannot dispatch once its run is over. An ordinary session's run finishes
+  at dispatch rather than when the model settles, so a long turn never holds the
+  task's next occurrence; a bot's chat keeps its own routine delivery, which waits
+  for the turn, exactly as a routine does. A target session that is busy skips the
+  run, as a prompt task's busy run is skipped.
+- **Nothing outlives the run, within what a process group promises.** `tools.bash`
+  runs through the same execution environment a session's shell uses, rooted at the
+  session's own directory, as its own process group; a cancel, the run's deadline or
+  the end of the run ends that group and waits until nothing of it is left. Three
+  things stay outside that promise: a child that leaves the group (`setsid`, a
+  daemon), a group whose leader's pid the kernel has since given to another process
+  (it is left alone rather than signalled blind), and platforms without process
+  groups. The promise holds while the gateway lives: nothing survives the machine
+  dying under it.
+- **A restart never repeats a prompt.** A resumed script run that carries a
+  delivery fails as `interrupted` and needs attention, and its message names the
+  prompt, because running its script again could send a second prompt. One with no
+  delivery provably sent nothing, so the existing restart rule — `failed`, run it
+  again — applies unchanged.
+- **A failing script keeps what it printed.** A run that fails records its error and
+  the output the script wrote before it failed, so a script that checks something
+  and then breaks says what it found.
+- **A script runs where its session runs, which is here.** `tools.bash` uses a local
+  shell, so a script task needs a session this gateway runs: a worker session's
+  directory is a path on another machine. Making or running one on a worker session
+  is refused with one sentence saying so.
+- **Codemode off means no new script.** With Settings → Tools → Codemode off, making
+  a script task, changing its script, or turning a prompt task into one is refused
+  with one sentence naming that setting, never a silent success; running one already
+  stored fails with the same words. Pausing such a task, or changing its schedule,
+  name or target, is not blocked by it.
+- **Stored without a migration.** The store stays version 1 and a task written
+  without a `kind` is a prompt task, so nothing has to be rewritten and
+  `hui doctor` has nothing to fix.
+
+### Autonomy has three modes, and a plan can be handed off (2026-12-08)
+
+The owner wanted the choice of how much a session decides to be explicit, and wanted the plan a session writes to be
+able to promote that session to the group's PR lead rather than living in one chat. **Autonomy** is therefore three
+modes beside Speed in the thinking picker, in the composer and on New Session: **Off**, **Plan-first** and
+**Full-auto**. Off is the session the operator drives; Plan-first is the session that plans and then waits; Full-auto is
+the session that records its plan and carries on. The record keeps `autonomous: true` and `autonomousMode`, and a record
+that carries only the older boolean reads as Plan-first.
+
+- **A new session starts where Settings says.** Settings → Tools → Supervisor gains **How new sessions start**,
+  `sessions.autonomousDefault`: Off unless the operator saves Plan-first or Full-auto, so an untouched HUI never supervises
+  a session nobody made Autonomous. Its own rule is
+  [Off is the default a new session starts on](#off-is-the-default-a-new-session-starts-on-2026-12-14).
+- **The plan is a card, not a stopping reply.** `submit_plan` writes the plan, its digest, the files it reserves, the
+  sessions it builds on and the contract revision it was written against into the session's row on the shared board, and
+  returns at once. In Off and Plan-first it raises one `plan` ask the operator can answer after a reload; in Full-auto it
+  records the plan and blocks nothing.
+- **An approval is yes or no, and the chief sees the session either way.** The card offers *Approve*
+  (the recommended answer) and *Reject*, plus the box for anything else the operator wants to say. Approving starts the
+  work in the session as it stands, and it receives one message and carries on; rejecting sends the plan back with the
+  operator's words and starts nothing. The answer decides nothing about ownership: the session keeps the mode it was
+  started with, so an Autonomous one is still the group's PR lead with HUI's supervisor continuing it, and the others
+  are the operator's to drive. Either way the session keeps its row on the shared board, with the plan, the files it
+  reserved and a `driver` of `supervisor` or `operator`, so the group's chief reads every session in its group,
+  approved or rejected. Nothing is sent into the chief's chat to make either happen.
+- **The method ships with the session.** An Autonomous session loads the staff pack's own skills — `chief-mode`, its
+  playbooks and the skills beside them — and follows them inside its own checkout with its own subagents. It never
+  creates a session for a phase.
+- **A chief reads and writes the same board.** `read_coordination` is the group's live status, `answer_ask` answers a
+  card through the dashboard's own path, `record_revision` states a numbered change every affected session's contract
+  moves to, and `ack_revision` is how a session says it applied one. A chief's chat and every Autonomous session carry a
+  `## Coordination` prompt section composed on each request, so a compacted history never loses what the group is doing.
+- **A chief does not write code by default.** A new Chief of Staff bot starts without `write`, `edit`, `bash` and
+  `terminal`; the operator can turn any of them back on in Tools & skills.
+
+### A dashboard row opens its own status (2026-12-09)
+
+The owner raised three complaints about the Dashboard: its subtitle repeated the title, a
+**Recover in Sessions** link did not look like the buttons around it, and every parked
+row spent space on a button and a link it did not need. A row now says everything about
+its own session where it stands, and nothing on the page draws a second way in.
+
+- **The page keeps its title alone.** Dashboard draws no subtitle — the title says what
+  the page is and the queue under it says the rest — and its title is the page's own
+  `page-title`, as every page's is.
+- **A row's title is its one way into the session.** No lane draws a plain **Open**, and
+  a select or a confirm row draws its option buttons alone. What a row offers is the
+  answer given in place, and, in *Needs you*, **Resume** for an idle session whose last
+  run failed — the one the runtime can still continue. *Open to answer* stays for a
+  question that wants typed words, a secret, the editor or a questionnaire, and the
+  ready lane draws no actions at all.
+- **Every row's head ends in one toggle**, named *Status of <title>*, which opens that
+  row's own status in place and folds it again. It answers as the chat's Run status
+  popover does, not as a dump of the row's fields: the status word in one line, with
+  *Last run failed* beside it when the last run did, then, only on a worker, the
+  machine's name; the plan as Task progress draws it — *n of m steps* with one marked
+  line per step and the step in hand marked as the current one — or its first line of
+  notes for a card that lists no steps, and the plan summary the status board holds, with
+  the board's own state word beside it, when the runtime has written no card; the goal,
+  with the line a measured goal is read on (the metric, its baseline, the best run and
+  the change between them); the helpers working under it, each linking into its own
+  session with that session's status; and why it stopped. No folder, model, timestamp,
+  group or other status-board field is drawn there — the folded row's chips already say
+  what the board adds to a session at work. A part the session has nothing for is left
+  out, a folded row builds none of it, and an open row stays open across leaving the page
+  and back.
+- **A *Ready & Parked* row archives itself** from one icon button in its head, carrying
+  HUI's own archive glyph — a lid over a box with a slot — and named *Archive <title>*,
+  tooltipped in HUI's own tooltip. The row draws no other action for it.
+- **The archived sessions the page counts end in a button.** **Recover in Sessions** is
+  a `btn btn--sm`, the size and shape Retry, Dismiss and Resume use, so nothing on the
+  page is an unlabelled action shaped like a link any more; the ask cards keep their
+  own *Open session*.
+- **The helpers are read once per render.** The sessions that work under an open row
+  come from one index of `props.groups`, built once per render and only while the page
+  holds a row marked open — never from a walk of the session list per row. That index
+  counts the children the row's own chip counts, the `subagent`-marked ones and no
+  archived session, and sorts siblings by the sidebar's own status ranking, so a
+  running helper leads the list.
+
+This supersedes the row-action sentence of [Dashboard is a queue of
+decisions](#dashboard-is-a-queue-of-decisions-2026-11-14) that says a row draws
+**Open** beside its option buttons.
+
+### A decision card settles itself (2026-12-11)
+
+The owner reported decision cards sitting in the Dashboard's *Needs you* lane for hours
+after the session that asked them had moved on. A card is a claim about a session's live
+state, so the gateway now settles one itself instead of waiting for an answer or a
+dismissal.
+
+- **A card mirrored from a question settles once that session shows no such question.**
+  The card carries that question's `questionId`, and HUI knows every pending question of
+  every session it has open, so a session still showing that id is still waiting on it —
+  and one showing no such id has gone past it, among them the card a gateway restart
+  leaves behind, whose question went with the turn it was asked in. A session HUI has not
+  opened shows no question at all, so its card settles too: its question is on no screen
+  and on no route, and that card is what the board would otherwise hold for good.
+- **Every other card settles once the session's record is written after it.** That is a
+  *Plan*, *Decision* or *Report* card, a *Stalled*, *Failed* or *Conflict* one and the
+  supervisor's own question card: `sessions.json` moves a record's `updatedAt` only when
+  the session is prompted, changes model or ends a compaction — never when a turn raises
+  a card — so any write after the card is the session running again, and the turn that
+  raised it keeps it. No kind gets a grace, because no write the card's own turn makes
+  could settle it.
+- **A card whose session the registry no longer has expires.** Nothing can deliver that
+  answer, so it does not sit on the board for good.
+- **An expired card comes back when its ask does.** A plan re-submitted with the same
+  digest, an escalation raised again after `resume` and a question a reconnected runtime
+  republishes all find their card `expired`: raising it again reopens that same card —
+  `open`, timed from now, with no answer left on it — instead of hiding it for good. A
+  card the operator dismissed stays dismissed: putting it aside is their decision.
+- **Settling writes `expired`, never an answer.** The one write moves the board's
+  revision, so an open Dashboard drops the card on its next five-second read without a
+  reload, and the gateway refuses an answer to an expired card (`409`), as it does for a
+  dismissed one.
+- **Only an open card settles.** An `answered` card is an answer still being delivered, so
+  no pass touches it, and a delivered answer stays delivered.
+- **The settlement rides the supervisor's own passes.** It runs before each two-minute
+  sweep and when a session's run ends, and a pass that settles nothing writes nothing: the
+  board's revision moves only for a card that actually left it.
+
+### A chief is a chief because its record says so (2026-12-11)
+
+A bot could only be a Chief of Staff because its title read `Chief of Staff` or
+`Chief of Staff · <group>`, and that title alone unlocked the delegation powers: its
+chat's `create_session`, its group's project directory and machine, and the chief an
+Autonomous session of its group is handed to. Renaming the bot took every one of them
+with no warning, and nothing noticed.
+
+- **The role is stored.** A bot record carries `chief: true`, written when the bot is
+  created with a chief title and when the operator gives it one, and kept when it is
+  renamed afterwards. `isChiefBot` (`server/bots/chief-title.ts`) reads the field first
+  and the title second, so a record written before it is still a chief and no migration
+  is needed to stay correct; both the record and `BotView` carry the field, and the
+  browser draws nothing from it.
+- **Nothing else reads the title for chiefhood.** The `create_session` gate, a chief's
+  group project, the chief an Autonomous session gets, the folder check, and the staff
+  pack all ask the record through `isChiefBot`.
+- **`hui doctor` adopts the records it finds.** A chief-titled bot whose record does not
+  say so is reported, and `--fix` writes the field, which is the migration path for the
+  records written before it. Nothing demotes a chief yet: renaming one leaves it one.
+
+This supersedes the title half of the **The title decides, not the pack** bullet of
+[A chief's routing rule is always on the wire](#a-chiefs-routing-rule-is-always-on-the-wire-2026-11-19):
+the role is the record's `chief`, and the title only answers for a record written
+before the field.
+
+### A chief's sessions are capped (2026-12-11)
+
+Nothing capped what one Chief of Staff could start. Its children are capped (8 at
+once, 32 collected running, 50 queued) and its bot-to-bot messages are rate-limited,
+but `create_session` was unbounded: one chief could open any number of PR leads at
+full model cost.
+
+- **Two limits, refused before the session exists.** `create_session` is refused in
+  `server/services.ts`, where the chief is authorised, when the chief already has 8 of
+  its sessions open (not archived, goal not complete) or has started 12 in a rolling
+  hour. `server/sessions/chief-ceiling.ts` holds both numbers and the sentence, and
+  reads the open one first: one already reached is what the chief has to wait out.
+- **A refusal, not a warning.** The message names the limit it hit, the count it
+  reached, and the three ways out: let one finish, reuse a running one, or wait.
+- **Archiving frees a place, not an hour.** A session that is archived or whose goal
+  is complete no longer holds a place, and still counts against the hour: twelve
+  starts are twelve starts.
+- **What it counts.** Only the sessions this chief started (`createdByBot`): its own
+  chat, its children and any other session are nobody's here.
+
+### A decision about a pull request links it (2026-12-13)
+
+The owner had a card asking what to do about a pull request and nothing on it to read before
+answering: the number was prose, so the Dashboard was one screen and the pull request another. A
+card now links the pull requests the session that asked it created.
+
+- **The link is that session's own record.** HUI learns which pull requests a session created from
+  its transcript — a tool call that ran `gh pr create`, or that called a dedicated create-pull-request
+  tool, and printed a GitHub pull request URL — so a card links only what its session opened. A number
+  the question names that the session never opened stays prose, and the card invents no link from the
+  words alone.
+- **A chip in the head, a link where the question says it.** Each of those pull requests is a chip in
+  the card's head beside the session's title and group, reading its number and GitHub's state word
+  once GitHub answered, and a `#<n>` the question itself names that is one of them is a link in the
+  question, where the operator reads it before deciding.
+- **The record a card carries wins.** A card the board raised with its own `prLabel` and `prUrl`
+  keeps that label and that address in its head, as it drew them before.
+- **A link opens GitHub in a new tab**, carrying `noreferrer noopener`, and leaves HUI where it was:
+  the card's options, its box for words, **Open session**, **Dismiss** and its context are unchanged.
+
+### New Session names its autonomy mode on the form (2026-12-14)
+
+The owner started a chat without noticing which Autonomy mode it would run in: the choice existed only inside the model
+chip's popover, so the form looked the same whichever mode it was about to start.
+
+- **The mode is a switch on the form itself.** New Session draws `Off`, `Plan-first` and `Full-auto` side by side in the
+  row that holds the group and checkout picks, in the reasoning panel's own order and words, with the mode it will start
+  on pressed. The operator reads the choice without opening anything and changes it with one click rather than through a
+  menu.
+- **Two controls, one value.** The switch and the model chip's Autonomy control both read and write the form's mode: a
+  choice in either moves the other, and the session starts on what both show.
+- **The two Autonomous modes read apart.** The pressed Plan-first and Full-auto options carry the accent and warning
+  text colours the reasoning panel already gives them, and Off stays neutral, so a mode that writes code without asking
+  is not a button that looks like the others.
+- **The switch stays quiet.** Its untouched options are muted text in a plain track, and only the pressed one is a raised
+  pill, so the three choices sit beside the other picks rather than above them.
+
+### Off is the default a new session starts on (2026-12-14)
+
+The owner asked that an HUI nobody has touched never supervise a session: Plan-first was the default, so New Session
+opened on a mode the operator never chose, and HUI's supervisor went on driving a session nobody had made Autonomous.
+The default is now **Off**.
+
+- **Three choices, Off first.** Settings → Tools → Supervisor → **How new sessions start** offers the same three modes
+  the session's own form does: Off, Plan-first and Full-auto, and New Session opens on whichever one is saved. Off has
+  no supervisor behind it, Plan-first submits a plan and stops for approval, and Full-auto records the plan and carries
+  on to a draft pull request.
+- **A saved choice is kept.** A gateway whose settings name Plan-first or Full-auto keeps it, so the change takes
+  nothing away from an operator who chose one. Only a value never saved, or one HUI does not know, falls to Off.
+- **A group's own Default autonomy still wins.** A group that states one starts its sessions in it, Off included, and
+  **Use global default** is the choice that follows Settings.
+
+### Agent and bot activity visuals: Context Map, Trace Waterfall and Live Tree (2026-12-14)
+
+Multi-agent and bot workflows grew harder to inspect through flat lists and a single fullness percentage: operators
+wanted to see what actually fills a context window (especially large tool outputs), where a turn spent its time and
+cost, and how bots, started sessions and nested subagents connect.
+
+- **Tool outputs split out of Conversation.** Durable's `usage.breakdown` reports `toolResults` ("Tool outputs")
+  separately from `conversation` messages, with smooth segment transitions that honor `prefers-reduced-motion`.
+- **One Activity view in the Work pane (`Mod+Alt+Shift+A`) and in a bot's side panel.** **Tree**, **Trace** and
+  **Context** share one `<hui-tabs>` strip (`Activity views`) so both regular sessions and bots inspect their live
+  hierarchy, per-turn waterfall timeline (flagging the slowest step and falling back gracefully when reopened history
+  lacks live tool timings) and proportional context map without extra polling or background blur.
+- **Live Agent & Bot Tree on the Dashboard and in each bot's Work section.** Dashboard adds a **Tree** tab beside
+  **Work** and **Host metrics** connecting bots to the sessions they started and sessions to their subagents, with
+  collapsible branches that keep rolled-up counts on one line; a bot's panel also toggles its **Work** section between
+  **Lanes** and **Tree**.
+
 ### Connectors (MCP) (2026-12-14)
 
 HUI owns its Model Context Protocol (MCP) connectors in `~/.config/hui/connectors.json`,
@@ -4172,21 +6280,20 @@ and on synced remote workers, which receive those files in their mirror under
 disables PI's per-session `builtin:mcp` in Durable sessions.
 
 - **Top-level Connectors page (`/connectors`)**: reachable from the primary sidebar
-  alongside Dashboard, Contributions, Sessions and Usage. Ships preconfigured (off by
-  default until enabled or signed in) with **GitHub**, **Atlassian**, **Datadog**, and
-  **Figma** official public Streamable HTTP endpoints when `~/.config/hui/connectors.json`
-  does not exist yet. Supports adding, editing,
-  probing/reconnecting and deleting Streamable HTTP and stdio connectors, toggling
-  `defaultEnabled`, choosing `codemode` (default, auto-falling back to `deferred` via
-  `tool_search` when Codemode is off), `deferred` or `direct` exposure, overriding
-  individual tools (`toolExposure` / `hidden`), and OAuth 2.1 sign-in/out with loopback
-  callback plus paste-redirect-URL fallback for remote and mobile browsers.
+  alongside Dashboard, Sessions and Usage. Ships preconfigured (off by default until
+  enabled or signed in) with **GitHub**, **Atlassian**, **Datadog**, and **Figma**
+  official public Streamable HTTP endpoints when `~/.config/hui/connectors.json` does
+  not exist yet. Supports adding, editing, probing/reconnecting and deleting Streamable
+  HTTP and stdio connectors, toggling `defaultEnabled`, choosing `codemode` (default,
+  auto-falling back to `deferred` via `tool_search` when Codemode is off), `deferred`
+  or `direct` exposure, overriding individual tools (`toolExposure` / `hidden`), real
+  multi-color brand logos, and OAuth 2.1 sign-in/out with loopback callback plus
+  paste-redirect-URL fallback for remote and mobile browsers.
 - **Scoping & precedence**: normal chats resolve `Global default → Sidebar Group New
   session defaults → Chat + Connectors submenu` (toggles only, plus Manage connectors…).
   Bot chats never show Connectors in `+` and configure connector tools exclusively through
   **Bot → Tools**. Enabled connectors in `needs-auth` state render a non-model Sign-in
   card above the composer so authorization URLs never enter model text.
 - **Web proof first**: `/connectors` and the composer Connectors menu have no native iOS
-  screen yet, so `PAGE-046` is proven on the web and excluded on iOS until the iPhone app
+  screen yet, so `PAGE-049` is proven on the web and excluded on iOS until the iPhone app
   adds its own Connectors screen.
-

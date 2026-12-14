@@ -1,5 +1,5 @@
 /**
- * What a bot's chat may use (HUI-18; SPEC decision of 2026-10-06): every tool
+ * What a bot's chat may use (SPEC decision of 2026-10-06): every tool
  * and skill a session in its directory gets, except the ones the operator
  * turned off for that bot. What is off lives in its conversation's `hui.bot`
  * document, and everything here reads that document where the conversation
@@ -14,6 +14,9 @@
  *   them. A bot with neither read nor bash loads them with `load_skill`.
  * - While something is off, `request_access` asks the operator for it through
  *   HUI's question flow: Allow turns it back on from the run's next request.
+ * - `bot_admin`, the tool that makes and changes bots, is one of a bot's own
+ *   essentials (`BOT_OWN_TOOLS`): only the bot HUI ships as its bot maker is
+ *   offered it (`DurableBotsDeps.capability`), and nobody turns it off.
  *
  * `createDurableBots` gathers the bots' Durable parts into the one hook the
  * Durable core reaches them through (`DurableBots`, `durable-host.ts`).
@@ -33,8 +36,9 @@ import { botTurnOrigin } from "../runtimes/turn-origins.ts";
 import { botSkillsDir } from "./skills.ts";
 import { bundledSkills } from "../pi/bundled-skills.ts";
 import { recordDiagnosticEvent } from "../observability.ts";
-import { BOT_TOOL_CONTRIBUTIONS, BotDoc, conversationBotState, huiBotsExtensions, MESSAGE_BOT_TOOL, SET_PROFILE_TOOL, UPDATE_MEMORY_TOOL, UPDATE_USER_TOOL, WRITE_SOUL_TOOL, type BotHomeHost, type BotState } from "./durable.ts";
+import { BOT_TOOL_CONTRIBUTIONS, BotDoc, conversationBotSkills, conversationBotState, huiBotsExtensions, writeBotSkills, MESSAGE_BOT_TOOL, SET_PROFILE_TOOL, UPDATE_MEMORY_TOOL, UPDATE_USER_TOOL, WRITE_SOUL_TOOL, type BotHomeHost, type BotState } from "./durable.ts";
 import { BOT_ROUTINES_CONTRIBUTION, botRoutinesTool, ROUTINES_TOOL } from "./durable-routines.ts";
+import { BOT_ADMIN_TOOL } from "./admin.ts";
 import { durableContext, modelCallable, type DurableBots, type DurableHost } from "../runtimes/durable-host.ts";
 import { TRIGGERS_TOOL, TRIGGERS_TOOL_INFO } from "./durable-triggers.ts";
 import { huiToolDefinitions } from "../runtimes/hui-tools.ts";
@@ -45,10 +49,11 @@ export const REQUEST_ACCESS_TOOL = "request_access";
 export const LOAD_SKILL_TOOL = "load_skill";
 /**
  * A bot's own tools, its essentials: the operator can't turn them off, and the catalog doesn't offer them. Its soul,
- * USER.md, MEMORY.md and profile tools are always offered; `request_access` and `load_skill` while it has a use for them.
- * OptChat's memory tools are essentials too, kept apart because only a chat with OptChat has them.
+ * USER.md, MEMORY.md and profile tools are always offered; `request_access` and `load_skill` while it has a use for them;
+ * `bot_admin` to the one bot HUI ships as its bot maker, and to no other. OptChat's memory tools are essentials too,
+ * kept apart because only a chat with OptChat has them.
  */
-export const BOT_OWN_TOOLS: readonly string[] = [WRITE_SOUL_TOOL, UPDATE_USER_TOOL, UPDATE_MEMORY_TOOL, SET_PROFILE_TOOL, REQUEST_ACCESS_TOOL, LOAD_SKILL_TOOL];
+export const BOT_OWN_TOOLS: readonly string[] = [WRITE_SOUL_TOOL, UPDATE_USER_TOOL, UPDATE_MEMORY_TOOL, SET_PROFILE_TOOL, REQUEST_ACCESS_TOOL, LOAD_SKILL_TOOL, BOT_ADMIN_TOOL];
 /** The file tools a model loads skills with (PI's skills section names one); a bot with neither gets `load_skill`. */
 const SKILL_READERS: readonly string[] = ["read", "bash"];
 
@@ -61,7 +66,7 @@ const SKILL_READERS: readonly string[] = ["read", "bash"];
  * request in the chat's Secret card or refuses it.
  */
 export const POWERFUL_TOOLS: ReadonlySet<string> = new Set([
-  "write", "edit", "bash", "terminal", "watcher", "browser", "sessions_spawn", "sessions_send", "subagents",
+  "write", "edit", "bash", "terminal", "watcher", "browser", "sessions_spawn", "create_session", "watch_session", "sessions_send", "subagents",
 ]);
 
 /** What the catalog shows as always on: a bot's own tools and OptChat's memory tools, which every bot's chat has. */
@@ -74,6 +79,7 @@ export const BOT_ALWAYS_ON: readonly { name: string; description: string }[] = [
   { name: LOAD_SKILL_TOOL, description: "Load its skills when it has neither read nor bash" },
   { name: "zoom", description: "Open older lines of its memory" },
   { name: "date", description: "Tell when a line of its memory was said" },
+  { name: "search_chat", description: "Search its whole memory for what was said about something" },
 ];
 
 /** What a bot's own tools add to HUI's active-tool section; the `bot_access` section explains the rest. */
@@ -101,6 +107,7 @@ export const BOT_TOOLS: Readonly<Record<string, { label: string; description: st
   [MESSAGE_BOT_TOOL]: { label: "Message bots", description: "Message another bot of this HUI, which answers in its own chat" },
   [ROUTINES_TOOL]: { label: "Manage its own routines", description: "List, add, change and remove its own routines, temporary ones included" },
   [TRIGGERS_TOOL]: TRIGGERS_TOOL_INFO,
+  [BOT_ADMIN_TOOL]: { label: "Manage bots", description: "Create and change this HUI's other bots: their profile, soul, tools and skills, archive and restore" },
 };
 
 function firstSentence(text: string): string {
@@ -192,10 +199,11 @@ export type BotToolPlan<T> = {
 /**
  * A bot's chat gets what a session in its directory is offered (`offer`, in offer order), less what the operator
  * turned off. OptChat's memory tools and its own tools can't be turned off; it is offered `request_access` while
- * something is off, and `load_skill` while it has a skill and neither read nor bash.
+ * something is off, `load_skill` while it has a skill and neither read nor bash, and `bot_admin` only while `configure`
+ * says HUI lets it make and change other bots (its bot maker, and nothing else).
  */
 export function planBotTools<T extends { readonly name: string }>(
-  offer: readonly T[], access: BotAccess, context: { memory: readonly string[]; skillsOn: number; skillsOff: number },
+  offer: readonly T[], access: BotAccess, context: { memory: readonly string[]; skillsOn: number; skillsOff: number; configure?: boolean },
 ): BotToolPlan<T> {
   const listable = offer.filter((tool) => !context.memory.includes(tool.name) && !BOT_OWN_TOOLS.includes(tool.name));
   const off = new Set(listable.filter((tool) => access.disabledTools.includes(tool.name)).map((tool) => tool.name));
@@ -203,6 +211,8 @@ export function planBotTools<T extends { readonly name: string }>(
   const unused = new Set([
     ...(off.size || context.skillsOff ? [] : [REQUEST_ACCESS_TOOL]),
     ...(context.skillsOn && !SKILL_READERS.some(kept) ? [] : [LOAD_SKILL_TOOL]),
+    // Its bot maker alone: every other bot's chat never sees it, and an explicit `disabledTools` entry takes it away too.
+    ...(context.configure === true && !access.disabledTools.includes(BOT_ADMIN_TOOL) ? [] : [BOT_ADMIN_TOOL]),
   ]);
   return { listable, removed: offer.filter((tool) => off.has(tool.name) || unused.has(tool.name)) };
 }
@@ -303,6 +313,7 @@ export function turnNote(input: string | undefined): string | undefined {
     case "trigger": return `Asked while handling the trigger "${origin.name}".`;
     case "bot": return `Asked while handling a message from @${origin.handle}.`;
     case "agent": return `Asked while handling a message from the session "${origin.title}".`;
+    case "subagent": return "Asked while handling a subagent's completion report.";
     case "kickoff": return "Asked in its first turn, before you wrote.";
     case "imported": return "Asked in its first turn after it was imported, before you wrote.";
     case "operator": return undefined;
@@ -498,6 +509,15 @@ export type DurableBotsDeps = {
   home?: BotHomeHost | undefined;
   /** Mirrors a bot's lists into the gateway's roster after the operator allowed one of its requests. */
   recorded?(botId: string, access: BotAccess): Promise<void>;
+  /** The project directory of a bot's group, which its chat's prompt carries beside its own folder's context file; the
+   * gateway answers from its session groups, and a host that keeps none leaves it. */
+  projectDir?(botId: string): Promise<string | undefined>;
+  /** Whether the bot is a chief of staff, by the title the gateway keeps (`chief-title.ts`); a worker's host asks the
+   * gateway, which owns the roster. A host without it answers for no chief, and its chats carry no `hui_chief` section. */
+  isChief?(botId: string): boolean | Promise<boolean>;
+  /** Whether HUI lets this bot make and change other bots (`BotService.canConfigureBots`): only the gateway knows, since
+   * it owns the roster, and a worker's host has none, where no bot's chat is offered `bot_admin`. */
+  capability?(botId: string): boolean;
 };
 
 /** The bots `host` runs (`DurableHost.configureDurableBots`): `message_bot`, `write_soul`, `set_profile`,
@@ -528,19 +548,42 @@ export function createDurableBots(host: DurableHost, deps: DurableBotsDeps): Dur
     },
     state: (reader, conversationId) => conversationBotState(reader, conversationId, durableContext),
     mayCall: (state: BotState, action) => botMayCall(state, action),
+    isChief: async (state) => (await deps.isChief?.(state.bot)) === true,
+    projectDir: async (state) => deps.projectDir ? deps.projectDir(state.bot) : undefined,
     skillsDir(state) {
       const home = deps.home?.home(state.bot);
       return home ? botSkillsDir(home) : undefined;
     },
+    skillsDirForBot(botId) {
+      const home = deps.home?.home(botId);
+      return home ? botSkillsDir(home) : undefined;
+    },
+    skillsBot: (reader, conversationId) => conversationBotSkills(reader, conversationId, durableContext),
+    writeSkills: writeBotSkills,
     skills: <T extends { readonly name: string; readonly filePath: string }>(skills: readonly T[], state: BotState) => botSkills(skills, state.disabledSkills),
     planOffer(offer, state: BotState, context) {
       const on = botSkills(context.skills, state.disabledSkills).length;
-      const plan = planBotTools(offer, state, { memory: context.memory, skillsOn: on, skillsOff: context.skills.length - on });
+      const plan = planBotTools(offer, state, {
+        memory: context.memory, skillsOn: on, skillsOff: context.skills.length - on,
+        configure: deps.capability?.(state.bot) === true,
+      });
       return { offer: plan.listable.map(({ tool, origin }) => describeTool(tool, origin)), removed: plan.removed };
     },
     promptContributions: { ...BOT_TOOL_CONTRIBUTIONS, ...BOT_ACCESS_CONTRIBUTIONS, [ROUTINES_TOOL]: BOT_ROUTINES_CONTRIBUTION },
     skillsPrompt: (skills, selectedTools) => selectedTools.includes(LOAD_SKILL_TOOL) ? botSkillsPrompt(skills) : undefined,
-  };
+    // A rewind's abandoned branch stays stored, but it is nobody's chat: clearing the document means deleting the bot
+    // later (`bots/conversations.ts` forget) cannot leave a record that still names it, and no bot tools or sections
+    // apply to it. OptChat is left as it is; the rewind's `abandon` keeps its memory from ever opening again.
+    async release(conversationId) {
+      const harness = await host.open();
+      if (!await conversationBotState(harness, conversationId, durableContext)) return;
+      await harness.commit(async (tx) => {
+        const doc = await tx.doc(BotDoc, conversationId);
+        doc.bot = "";
+        delete doc.disabledTools;
+        delete doc.disabledSkills;
+      }, durableContext);
+    },  };
 }
 
 /** The tools every bot's chat on `host` has before extensions that the operator can turn off: what a chat that isn't

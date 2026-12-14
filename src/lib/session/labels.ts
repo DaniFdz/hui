@@ -1,10 +1,8 @@
 /**
- * The words a session is announced with, shared by the web and the iOS core (`ios/core/entry.ts`): its status
- * label as the chat header shows it, the accessible name of its sidebar row, and what the row's status glyph shows.
+ * The words a session is announced with: its status label as the chat header shows it, the accessible name of its sidebar row, and what the row's status glyph shows.
  */
 import type { SessionStatus, SessionView } from "../../api/sessions.ts";
 import { jiraIssueAccessibleLabel } from "../jira.ts";
-import { isSessionStage, SESSION_STAGE_LABELS } from "../kanban.ts";
 import { unreachableHost } from "./sessions.ts";
 import { worktreeProgressLabel } from "../worktree-progress.ts";
 
@@ -32,7 +30,6 @@ export function sessionAccessibleName(session: SessionView, marks: readonly stri
     session.creating ? worktreeProgressLabel(session.creating) : `status ${failedRunShown(session) ? "error" : session.status}`,
     ...(session.background && session.status !== "running" ? ["watcher or subagent running"] : []),
     `tool ${session.tool}`,
-    ...(isSessionStage(session.stage) ? [`stage ${SESSION_STAGE_LABELS[session.stage].toLocaleLowerCase()}`] : []),
     ...(session.pinned ? ["pinned"] : []),
     ...(session.unread ? ["unread"] : []),
     ...(session.archived ? ["archived"] : []),

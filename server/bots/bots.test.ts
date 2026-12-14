@@ -233,6 +233,29 @@ test("a bot's disabled tools and skills: whole lists of names, skills by name or
   assert.equal(plain && ("disabledTools" in plain || "disabledSkills" in plain), false, "nothing off: no lists");
 });
 
+test("the mark HUI puts on a bot it ships is kept in bots.json, through every write, and no request sets it", async (t) => {
+  assert.equal(parseBotRecord({ ...bot("b1", "ada"), shipped: "steve" })?.shipped, "steve");
+  for (const shipped of ["", "   ", 3, null, ["steve"], "x".repeat(101), "two\nlines"]) {
+    assert.equal(parseBotRecord({ ...bot("b1", "ada"), shipped })?.shipped, undefined, JSON.stringify(shipped));
+  }
+  // A request never sets or changes it: importing a template cannot make a bot HUI's own, nor can a patch.
+  for (const shipped of [{ shipped: "steve" }, { name: "Ada", shipped: "steve" }]) {
+    assert.throws(() => normalizeBotInput(shipped), (error: unknown) => error instanceof BotInputError && /shipped marks the bots HUI ships itself/u.test(error.message), JSON.stringify(shipped));
+    assert.throws(() => normalizeBotPatch(shipped), (error: unknown) => error instanceof BotInputError && /shipped marks the bots HUI ships itself/u.test(error.message), JSON.stringify(shipped));
+  }
+
+  // bots.json keeps it, another bot's edit writes it back, and a record that lost it writes without one.
+  const file = await tempFile(t);
+  await writeFile(file, JSON.stringify({ version: 1, bots: [{ ...bot("a", "ada"), shipped: "steve" }, bot("b", "bob")] }));
+  const registry = new BotRegistry(file);
+  assert.deepEqual((await registry.list()).map((each) => each.shipped), ["steve", undefined]);
+  const stored = () => readFile(file, "utf8").then((text) => (JSON.parse(text) as { bots: Array<Record<string, unknown>> }).bots);
+  await registry.update((bots) => ({ bots: bots.map((each) => each.id === "b" ? { ...each, title: "Builder" } : each), result: undefined }));
+  assert.deepEqual((await stored()).map((each) => [each["id"], each["shipped"], each["title"]]), [["a", "steve", undefined], ["b", undefined, "Builder"]]);
+  await registry.update((bots) => ({ bots: bots.map(({ shipped: _shipped, ...each }) => each), result: undefined }));
+  assert.deepEqual((await stored()).map((each) => "shipped" in each), [false, false], "a record without the mark writes without it");
+});
+
 test("the registry skips and keeps invalid records, refuses broken or newer files and writes atomically owner-only", async (t) => {
   const file = await tempFile(t);
   const reported: number[] = [];

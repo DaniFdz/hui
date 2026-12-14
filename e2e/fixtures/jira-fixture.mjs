@@ -2,7 +2,9 @@
 /** Deterministic Jira Cloud REST v3 subset for Browser E2E.
  * Usage: HUI_E2E_JIRA_PORT=43128 node e2e/fixtures/jira-fixture.mjs
  * Accepts only `Basic base64(e2e@hui.test:e2e-token)` and keeps created work
- * items in memory. GET /control/created lists what HUI created. */
+ * items in memory. GET /control/created lists what HUI created. Answers the
+ * queries HUI makes: `issue in issueHistory()` (the session's picker), free text
+ * and a project's epics. */
 import { createServer } from "node:http";
 
 const port = Number(process.env.HUI_E2E_JIRA_PORT ?? 43128);

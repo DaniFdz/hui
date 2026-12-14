@@ -5,7 +5,6 @@
  * the section polls for its result and, once it succeeds, tells the chat's Datadog cards to load again.
  */
 import { LitElement, html, nothing } from "lit";
-import { live } from "lit/directives/live.js";
 import { DATADOG_APP_HOSTS, DATADOG_CLI_URL, DEFAULT_DATADOG_SITE } from "../../lib/markdown/datadog-links.ts";
 import type { DatadogConnection, DatadogOrg, DatadogOrgStatus } from "../../api/schema/datadog.ts";
 import { datadogOrgLabel, datadogStatusLabel } from "../../lib/datadog.ts";
@@ -13,6 +12,7 @@ import { DATADOG_CHANGED, notifyDatadogChanged } from "../../lib/datadog-store.t
 import { addDatadogOrg, cancelDatadogLogin, loadDatadogConnection, removeDatadogOrg, startDatadogLogin } from "../../api/datadog.ts";
 import { icons } from "../../lib/icons.ts";
 import { closeModal, ensureModal } from "../../lib/modal-dialog.ts";
+import { renderSettingsAction, renderSettingsChoice, renderSettingsGroup, renderSettingsInput, renderSettingsRow, renderSettingsSection, renderSettingsStatus } from "../../views/settings-layout.ts";
 
 const POLL_MS = 1_500;
 /** The site picker's choice for a host it does not list (a vanity host, say). */
@@ -133,34 +133,26 @@ export class HuiDatadogSettings extends LitElement {
 
   #renderStatus(connection: DatadogConnection | undefined) {
     const { kind, label } = datadogStatusLabel(this.#loading ? undefined : connection);
-    return html`<span class="settings-status ${kind === "muted" ? "" : `settings-status--${kind}`}" data-datadog-status=${kind}><span class="settings-status__dot" aria-hidden="true"></span>${label}</span>`;
+    return renderSettingsStatus({ tone: kind, label, role: "note", data: { "data-datadog-status": kind } });
   }
 
   #renderLogin(connection: DatadogConnection) {
     const login = connection.login;
     if (login.phase === "pending") {
-      return html`<div class="settings-row">
-        <div class="settings-row__text">
-          <span class="settings-row__title">Signing in to ${datadogOrgLabel(login.org)}</span>
-          <span class="settings-row__desc" role="status">Approve the sign-in in your browser… pup opened it on the computer running HUI and waits up to five minutes.</span>
-        </div>
-        <div class="settings-row__control jira-settings__actions">
-          ${login.url ? html`<a class="btn primary btn--sm" href=${login.url} target="_blank" rel="noopener noreferrer">Open sign-in page ${icons.externalLink}</a>` : nothing}
-          <button type="button" class="btn btn--sm" ?disabled=${this.#busy} @click=${() => void this.#run(cancelDatadogLogin)}>Cancel</button>
-        </div>
-      </div>`;
+      return renderSettingsRow({
+        title: `Signing in to ${datadogOrgLabel(login.org)}`,
+        description: html`<span role="status">Approve the sign-in in your browser… pup opened it on the computer running HUI and waits up to five minutes.</span>`,
+        controlClassName: "jira-settings__actions",
+        control: html`${login.url ? html`<a class="btn primary btn--sm" href=${login.url} target="_blank" rel="noopener noreferrer">Open sign-in page ${icons.externalLink}</a>` : nothing}${renderSettingsAction({ label: "Cancel", size: "sm", disabled: this.#busy, onClick: () => void this.#run(cancelDatadogLogin) })}`,
+      });
     }
     if (login.phase === "failed") {
-      return html`<div class="settings-row">
-        <div class="settings-row__text">
-          <span class="settings-row__title">Sign-in to ${datadogOrgLabel(login.org)} did not finish</span>
-          <span class="settings-row__desc datadog-settings__failure" role="alert">${login.message}</span>
-        </div>
-        <div class="settings-row__control jira-settings__actions">
-          <button type="button" class="btn btn--sm" ?disabled=${this.#busy} @click=${() => void this.#run(() => startDatadogLogin(login.org))}>Try again</button>
-          <button type="button" class="btn btn--sm" ?disabled=${this.#busy} @click=${() => void this.#run(cancelDatadogLogin)}>Dismiss</button>
-        </div>
-      </div>`;
+      return renderSettingsRow({
+        title: `Sign-in to ${datadogOrgLabel(login.org)} did not finish`,
+        description: html`<span class="datadog-settings__failure" role="alert">${login.message}</span>`,
+        controlClassName: "jira-settings__actions",
+        control: html`${renderSettingsAction({ label: "Try again", size: "sm", disabled: this.#busy, onClick: () => void this.#run(() => startDatadogLogin(login.org)) })}${renderSettingsAction({ label: "Dismiss", size: "sm", disabled: this.#busy, onClick: () => void this.#run(cancelDatadogLogin) })}`,
+      });
     }
     return nothing;
   }
@@ -168,18 +160,21 @@ export class HuiDatadogSettings extends LitElement {
   #renderOrg(connection: DatadogConnection, org: DatadogOrgStatus) {
     const label = datadogOrgLabel(org);
     const signingIn = connection.login.phase === "pending";
-    return html`<div class="settings-row" data-datadog-org=${`${org.site}/${org.name}`}>
-      <div class="settings-row__text">
-        <span class="settings-row__title">${org.name || "Default session"}</span>
-        <span class="settings-row__desc">${org.site} · <span class="datadog-settings__status" data-status=${org.status}>${STATUS_LABELS[org.status]}</span></span>
-      </div>
-      <div class="settings-row__control jira-settings__actions">
-        ${org.status === "signed_out" && connection.cli.installed
-          ? html`<button type="button" class="btn primary btn--sm" ?disabled=${this.#busy || signingIn} @click=${() => void this.#run(() => startDatadogLogin(org))}>Sign in</button>`
-          : nothing}
-        <button type="button" class="btn btn--sm" aria-label=${`Remove ${label}`} ?disabled=${this.#busy} @click=${() => void this.#run(() => removeDatadogOrg(org), `Removed ${label} from HUI. pup keeps its session.`, true)}>Remove</button>
-      </div>
-    </div>`;
+    return renderSettingsRow({
+      data: { "data-datadog-org": `${org.site}/${org.name}` },
+      title: org.name || "Default session",
+      description: html`${org.site} · <span class="datadog-settings__status" data-status=${org.status}>${STATUS_LABELS[org.status]}</span>`,
+      controlClassName: "jira-settings__actions",
+      control: html`${org.status === "signed_out" && connection.cli.installed
+        ? renderSettingsAction({ label: "Sign in", variant: "primary", size: "sm", disabled: this.#busy || signingIn, onClick: () => void this.#run(() => startDatadogLogin(org)) })
+        : nothing}${renderSettingsAction({
+          label: "Remove",
+          size: "sm",
+          disabled: this.#busy,
+          data: { "aria-label": `Remove ${label}` },
+          onClick: () => void this.#run(() => removeDatadogOrg(org), `Removed ${label} from HUI. pup keeps its session.`, true),
+        })}`,
+    });
   }
 
   /** *Add org*: the default Datadog site preselected, the org name suggesting pup's logins for that site. */
@@ -195,16 +190,44 @@ export class HuiDatadogSettings extends LitElement {
         <div class="exec-approval-title" id="datadog-add-title">Add Datadog org</div>
         <div class="exec-approval-sub">Dashboard links on this site are read through the org's pup login. When pup has none yet, signing in starts right away.</div>
         <label class="field input-dialog__field"><span>Site</span>
-          <select class="settings-input" name="site" ?disabled=${this.#busy} @change=${(event: Event) => { this.#site = (event.target as HTMLSelectElement).value; this.requestUpdate(); }}>
-            ${DATADOG_APP_HOSTS.map((host) => html`<option value=${host} ?selected=${this.#site === host}>${host === DEFAULT_DATADOG_SITE ? `${host} (default)` : host}</option>`)}
-            <option value=${OTHER_SITE} ?selected=${this.#site === OTHER_SITE}>Other host…</option>
-          </select></label>
+          ${renderSettingsChoice({
+            label: "Site",
+            name: "site",
+            value: this.#site,
+            disabled: this.#busy,
+            showOptionTooltips: false,
+            options: [
+              ...DATADOG_APP_HOSTS.map((host) => ({ value: host, label: host === DEFAULT_DATADOG_SITE ? `${host} (default)` : host })),
+              { value: OTHER_SITE, label: "Other host…" },
+            ],
+            onChange: (value) => { this.#site = value; this.requestUpdate(); },
+          })}
+        </label>
         ${this.#site === OTHER_SITE ? html`<label class="field input-dialog__field"><span>Host</span>
-          <input class="settings-input" name="host" required autocomplete="off" spellcheck="false" placeholder="mycompany.datadoghq.com" ?disabled=${this.#busy}
-            .value=${live(this.#otherSite)} @input=${(event: Event) => { this.#otherSite = (event.target as HTMLInputElement).value; this.requestUpdate(); }} /></label>` : nothing}
+          ${renderSettingsInput({
+            label: "Host",
+            name: "host",
+            required: true,
+            autocomplete: "off",
+            spellcheck: false,
+            placeholder: "mycompany.datadoghq.com",
+            disabled: this.#busy,
+            value: this.#otherSite,
+            onInput: (value) => { this.#otherSite = value; this.requestUpdate(); },
+          })}</label>` : nothing}
         <label class="field input-dialog__field"><span>Org name</span>
-          <input class="settings-input" name="name" list="datadog-pup-orgs" autocomplete="off" spellcheck="false" maxlength="100" autofocus
-            placeholder="Empty: pup's default login" ?disabled=${this.#busy} .value=${live(this.#name)} @input=${(event: Event) => { this.#name = (event.target as HTMLInputElement).value; }} /></label>
+          ${renderSettingsInput({
+            label: "Org name",
+            name: "name",
+            autocomplete: "off",
+            spellcheck: false,
+            maxLength: 100,
+            placeholder: "Empty: pup's default login",
+            disabled: this.#busy,
+            value: this.#name,
+            data: { list: "datadog-pup-orgs", autofocus: true },
+            onInput: (value) => { this.#name = value; },
+          })}</label>
         <datalist id="datadog-pup-orgs">${names.map((name) => html`<option value=${name}></option>`)}</datalist>
         <p class="exec-approval-sub">The org name is pup's login name, as in <code>pup auth login --org &lt;name&gt;</code>.${names.length ? " pup already has logins for this site; pick one from the suggestions." : ""}</p>
         ${this.#error ? html`<p class="jira-settings__error" role="alert">${this.#error}</p>` : nothing}
@@ -218,44 +241,40 @@ export class HuiDatadogSettings extends LitElement {
 
   #renderBody(connection: DatadogConnection) {
     if (!connection.cli.installed) {
-      return html`<div class="settings-row">
-        <div class="settings-row__text">
-          <span class="settings-row__title">Datadog CLI not found</span>
-          <span class="settings-row__desc">HUI signs in and reads Datadog through <code>pup</code> on the machine running the HUI gateway. Install it, make sure it is on the gateway's <code>PATH</code>, then check again.</span>
-        </div>
-        <div class="settings-row__control jira-settings__actions">
-          <a class="btn btn--sm" href=${DATADOG_CLI_URL} target="_blank" rel="noopener noreferrer">Install pup ${icons.externalLink}</a>
-          <button type="button" class="btn btn--sm" @click=${() => void this.#refresh()}>Check again</button>
-        </div>
-      </div>`;
+      return renderSettingsRow({
+        title: "Datadog CLI not found",
+        description: html`HUI signs in and reads Datadog through <code>pup</code> on the machine running the HUI gateway. Install it, make sure it is on the gateway's <code>PATH</code>, then check again.`,
+        controlClassName: "jira-settings__actions",
+        control: html`<a class="btn btn--sm" href=${DATADOG_CLI_URL} target="_blank" rel="noopener noreferrer">Install pup ${icons.externalLink}</a>${renderSettingsAction({ label: "Check again", size: "sm", onClick: () => void this.#refresh() })}`,
+      });
     }
     return html`
       ${this.#renderLogin(connection)}
       ${connection.orgs.length
         ? connection.orgs.map((org) => this.#renderOrg(connection, org))
-        : html`<div class="settings-row"><div class="settings-row__text">
-            <span class="settings-row__title">No orgs yet</span>
-            <span class="settings-row__desc">Share links preview without one. Add the pup orgs whose dashboard links HUI should draw; a link tries the orgs of its site in this order.</span>
-          </div></div>`}
+        : renderSettingsRow({
+            title: "No orgs yet",
+            description: "Share links preview without one. Add the pup orgs whose dashboard links HUI should draw; a link tries the orgs of its site in this order.",
+          })}
       ${this.#renderAddDialog(connection)}`;
   }
 
   override render() {
     const connection = this.#connection;
-    return html`
-      <section class="settings-section" data-integration="datadog">
-        <div class="settings-section__header"><div class="settings-section__copy">
-          <h2 class="settings-section__heading">Datadog</h2>
-          <p class="settings-section__desc">Chat cards for Datadog share links and dashboard widgets come from the Datadog CLI (<code>pup</code>) of the machine running HUI. Tokens stay in pup; HUI keeps only org names and sites.</p>
-        </div>
-        <div class="settings-section__actions">
-          ${this.#renderStatus(connection)}
-          ${connection?.cli.installed ? html`<button type="button" class="btn primary btn--sm" ?disabled=${this.#busy} @click=${() => this.#openAdd()}>Add org</button>` : nothing}
-        </div></div>
+    return renderSettingsSection({
+      data: { "data-integration": "datadog" },
+      card: "none",
+      reason: "the section's failure and notice lines sit between its header and its card, so the body draws the card itself",
+      heading: "Datadog",
+      description: html`Chat cards for Datadog share links and dashboard widgets come from the Datadog CLI (<code>pup</code>) of the machine running HUI. Tokens stay in pup; HUI keeps only org names and sites.`,
+      actions: html`${this.#renderStatus(connection)}${connection?.cli.installed
+        ? renderSettingsAction({ label: "Add org", variant: "primary", size: "sm", disabled: this.#busy, onClick: () => this.#openAdd() })
+        : nothing}`,
+      body: html`
         ${this.#error && !this.#adding ? html`<p class="jira-settings__error" role="alert">${this.#error}</p>` : nothing}
         ${this.#notice ? html`<p class="jira-settings__notice" role="status">${this.#notice}</p>` : nothing}
-        <div class="settings-group">${this.#loading || !connection ? nothing : this.#renderBody(connection)}</div>
-      </section>`;
+        ${renderSettingsGroup({ body: this.#loading || !connection ? nothing : this.#renderBody(connection) })}`,
+    });
   }
 }
 

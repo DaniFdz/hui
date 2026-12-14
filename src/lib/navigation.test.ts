@@ -13,9 +13,8 @@ import { HUI_PAGES } from "./pages.ts";
 import routes from "./navigation.fixture.json";
 
 test("every route kind, page and settings area is covered by the production reload fixture", () => {
-  const targets: { [K in NavigationTarget["kind"]]: readonly Extract<NavigationTarget, { kind: K }>[] } = {
+  const targets: { [K in Exclude<NavigationTarget["kind"], "extension-page">]: readonly Extract<NavigationTarget, { kind: K }>[] } = {
     home: [{ kind: "home" }],
-    kanban: [{ kind: "kanban" }],
     page: HUI_PAGES.map((page) => ({ kind: "page", page })),
     settings: ROUTABLE_SETTINGS_PAGES.map((page) => ({ kind: "settings", page })),
     session: [{ kind: "session", id: "fixture" }, { kind: "session", id: "4f0c2d9e-7a1b-4c3d-9e8f-0a1b2c3d4e5f" }],
@@ -26,14 +25,16 @@ test("every route kind, page and settings area is covered by the production relo
   for (const path of routes.files) assert.deepEqual(resolveNavigation(path), { target: { kind: "home" }, path: "/" });
 });
 
-test("home has a stable canonical route", () => {
-  assert.deepEqual(resolveNavigation("/"), { target: { kind: "home" }, path: "/" });
+test("an extension page is served only under /ext/<id>", () => {
+  assert.deepEqual(resolveNavigation("/ext/contributions"), { target: { kind: "extension-page", id: "contributions" }, path: "/ext/contributions" });
+  assert.equal(navigationPath({ kind: "extension-page", id: "contributions" }), "/ext/contributions");
+  for (const path of ["/ext", "/ext/", "/ext/Bad", "/ext/a/b", "/ext/../settings"]) {
+    assert.deepEqual(resolveNavigation(path), { target: { kind: "home" }, path: "/" }, path);
+  }
 });
 
-test("the Kanban board has its own canonical route", () => {
-  assert.deepEqual(resolveNavigation("/kanban"), { target: { kind: "kanban" }, path: "/kanban" });
-  assert.equal(navigationPath({ kind: "kanban" }), "/kanban");
-  assert.deepEqual(resolveNavigation("/kanban/extra"), { target: { kind: "home" }, path: "/" });
+test("home has a stable canonical route", () => {
+  assert.deepEqual(resolveNavigation("/"), { target: { kind: "home" }, path: "/" });
 });
 
 test("every page is served at its own top-level route", () => {
@@ -53,7 +54,7 @@ test("page routing survives a structurally equivalent page from an older HMR mod
 });
 
 test("the removed capability catalogue and placeholder pages resolve home", () => {
-  for (const path of ["/capabilities", "/capabilities/skills", "/chat", "/permissions", "/question", "/secrets", "/agents", "/dashboards"]) {
+  for (const path of ["/capabilities", "/capabilities/skills", "/chat", "/contributions", "/permissions", "/question", "/secrets", "/agents", "/dashboards"]) {
     assert.deepEqual(resolveNavigation(path), { target: { kind: "home" }, path: "/" }, path);
   }
 });

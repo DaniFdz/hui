@@ -1,5 +1,5 @@
 /**
- * Bots' animated faces (HUI-18), the pure half: what a face shows for a bot's
+ * Bots' animated faces, the pure half: what a face shows for a bot's
  * roster entry, its open chat and its call, and the geometry and colors of
  * the face itself, ported from the prototype the owner approved on
  * 2026-10-06 (OpenAI Dots: a plush shape, two dot eyes, no mouth), and the
@@ -69,7 +69,7 @@ export type ChatFaceInput = {
   streaming: boolean;
   /** A question waits for the operator. */
   question: boolean;
-  /** The turn waits for OptChat to summarize the newest messages. */
+  /** OptChat is building the bot's memory summaries right now. */
   memoryWaiting: boolean;
   /** A tool call of the current turn is running. */
   toolRunning: boolean;

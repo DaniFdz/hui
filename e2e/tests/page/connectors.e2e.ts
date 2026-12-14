@@ -1,8 +1,8 @@
-/** Top-level Connectors page compact list, detail drawer, OAuth banner, and nested composer `+ → Connectors ›` submenu (PAGE-047). */
+/** Top-level Connectors page compact list, detail drawer, OAuth banner, and nested composer `+ → Connectors ›` submenu (PAGE-049). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-test("Connectors page ships preconfigured defaults, adds, filters, inspects in detail drawer and normal chats toggle them from nested + submenu", { tags: ["PAGE-047"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Connectors page ships preconfigured defaults, adds, filters, inspects in detail drawer and normal chats toggle them from nested + submenu", { tags: ["PAGE-049"] }, async ({ screen, hui }) => {
   await hui.open("/connectors");
   await expect(screen.getByLabel("Connectors")).toBeVisible();
   for (const name of ["GitHub", "Atlassian", "Datadog", "Figma"]) {

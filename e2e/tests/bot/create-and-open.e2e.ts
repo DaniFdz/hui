@@ -1,6 +1,7 @@
-/** New bot makes a bot at once and opens its chat on its own first question, and a bot's chat shows its face, name, title and status, its panel and its menu, invites you when empty and marks the bot read (BOT-004, BOT-010). */
+/** New bot makes a bot at once and opens its chat on its own first question, and a bot's chat shows its face, name, title, status and panel, invites you when empty and marks the bot read (BOT-004, BOT-010). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
+import { hideBotPanel, roster } from "./bot-panel.ts";
 
 const NAME_QUESTION = "Hi, I'm new here and I don't have a name yet. What would you like to call me?";
 
@@ -10,6 +11,7 @@ test("New bot creates a bot at once and opens its chat on its centered note and 
   await hui.api("POST", "/__hui/bots", { name: "Zeta", soul: "# Who I am\nA fixture bot.\n" });
   await screen.getByRole("tab", "Bots").tap();
   await expect(screen.getByLabel(/^Zeta,/u)).toBeVisible();
+  const before = (await hui.api<{ bots: unknown[] }>("GET", "/__hui/bots")).bots.length;
 
   const hold = await hui.intercept("POST", /\/__hui\/bots$/u);
   await create.tap();
@@ -32,7 +34,9 @@ test("New bot creates a bot at once and opens its chat on its centered note and 
   }).toEqual({ centered: true, narrower: true });
   await expect(transcript.getByText(NAME_QUESTION)).toBeVisible();
   await expect.poll(async () => (await note.boundingBox())!.y < (await transcript.getByText(NAME_QUESTION).boundingBox())!.y).toBe(true);
-  await expect.poll(async () => (await hui.api<{ bots: { name: string }[] }>("GET", "/__hui/bots")).bots.length).toBe(2);
+  await expect.poll(async () => (await note.boundingBox())!.y < (await transcript.getByText(NAME_QUESTION).boundingBox())!.y).toBe(true);
+  // The roster grows by one: Zeta, the bot HUI ships, and the seeded Chief of Staff are the rest.
+  await expect.poll(async () => (await hui.api<{ bots: { name: string }[] }>("GET", "/__hui/bots")).bots.length).toBe(before + 1);
   const made = screen.getByLabel(/^New Bot,/u);
   await expect(made).toBeVisible();
   await expect.poll(async () => (await made.boundingBox())!.y < (await screen.getByLabel(/^Zeta,/u).boundingBox())!.y).toBe(true);
@@ -46,41 +50,56 @@ test("New bot creates a bot at once and opens its chat on its centered note and 
   expect(await hui.url()).toBe(url);
 });
 
-test("opening a bot's chat shows its name, status, panel and menu, an empty chat invites you, and opening it marks the bot read", { tags: ["BOT-010"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("opening a bot's chat shows its name, status and panel, an empty chat invites you, and opening it marks the bot read", { tags: ["BOT-010"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string; sessionId: string } }>("POST", "/__hui/bots", { name: "Solo", title: "Fixture helper", soul: "# Who I am\nA terse fixture bot.\n" })).bot;
-  const row = screen.getByLabel(/^Solo,/u);
-  await screen.getByRole("tab", "Bots").tap();
-  await expect(row).toBeVisible();
-  await row.tap();
-  await expect.poll(() => hui.url()).toMatch(new RegExp(`/bots/${bot.id}$`, "u"));
-  await expect(screen.getByLabel("Solo: bot panel")).toBeVisible();
-  await screen.getByRole("button", "Hide the bot panel").tap();
-  await expect(screen.getByLabel("Solo: bot panel")).toBeHidden();
-  await expect.poll(() => screen.getByText("Solo", { exact: true }).count()).toBe(2);
-  await expect.poll(async () => (await hui.faces()).map((face) => face.size)).toEqual(["sm", "md", "lg"]);
-  await expect.poll(async () => (await hui.faces()).filter((face) => face.shape !== "")).toHaveLength(3);
-  await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
-  await expect(screen.getByText("Fixture helper · Idle")).toBeVisible();
-  await expect(screen.getByText("Say hi to Solo")).toBeVisible();
+  // HUI ships a bot of its own, and a fresh gateway has also seeded the Chief of Staff, so this test puts every other bot
+  // away for the faces it counts, and back afterwards: the gateway outlives the test, the bots HUI made included.
+  const others = (await hui.api<{ bots: { id: string; hidden?: boolean }[] }>("GET", "/__hui/bots")).bots.filter((other) => other.id !== bot.id);
+  try {
+    for (const other of others) await hui.api("PATCH", `/__hui/bots/${other.id}`, { hidden: true });
+    const row = screen.getByLabel(/^Solo,/u);
+    await hui.open("/");
+    await roster(screen, hui);
+    await expect(row).toBeVisible();
+    await row.tap();
+    await expect.poll(() => hui.url()).toMatch(new RegExp(`/bots/${bot.id}$`, "u"));
 
-  const header = screen.getByTestId("chat-header");
-  await expect(header.getByText("Solo", { exact: true })).toBeVisible();
-  await expect(header.getByText("Fixture helper · Idle")).toBeVisible();
-  await expect(header.getByLabel("Session status: Idle")).toBeVisible();
-  const menu = header.getByRole("button", "Actions for Solo");
-  await expect(menu).toHaveCount(1);
-  await menu.tap();
-  for (const action of ["Edit bot…", "Archive…", "Delete…"]) await expect(screen.getByText(action, { exact: true, visible: true })).toBeVisible();
-  await hui.keyboard.down("Escape");
-  await hui.keyboard.up("Escape");
+    // A wide layout docks the panel open; a phone opens its chat with the panel closed. Either way the chat is behind it.
+    const panel = screen.getByLabel("Solo: bot panel");
+    if (await panel.isVisible()) await hideBotPanel(screen);
+    await expect(panel).toBeHidden();
+    await expect.poll(() => screen.getByText("Solo", { exact: true }).count()).toBe(2);
+    await expect.poll(async () => (await hui.faces()).map((face) => face.size)).toEqual(["sm", "md", "lg"]);
+    await expect.poll(async () => (await hui.faces()).filter((face) => face.shape !== "")).toHaveLength(3);
+    await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+    await expect(screen.getByText("Fixture helper · Idle")).toBeVisible();
+    await expect(screen.getByText("Say hi to Solo")).toBeVisible();
 
-  await screen.getByRole("button", "Show the bot panel").tap();
-  await expect(screen.getByLabel("Solo: bot panel")).toBeVisible();
+    const header = screen.getByTestId("chat-header");
+    await expect(header.getByText("Solo", { exact: true })).toBeVisible();
+    await expect(header.getByText("Fixture helper · Idle")).toBeVisible();
+    await expect(header.getByLabel("Session status: Idle")).toBeVisible();
+    // The header keeps one bot control, its panel toggle; no ⋯ menu sits beside it.
+    await expect(header.getByRole("button", /^Actions for/u)).toHaveCount(0);
+    await expect(header.getByRole("button", "Show the bot panel")).toBeVisible();
 
-  await hui.open("/");
-  await hui.api("POST", `/__hui/bots/${bot.id}/messages`, { text: "E2E_REPLY:UmVhZHkgd2hlbiB5b3UgYXJlLg" });
-  await expect(screen.getByLabel(/^Solo,.*unread$/u)).toBeVisible();
-  await screen.getByLabel(/^Solo,.*unread$/u).tap();
-  await expect(screen.getByTestId("transcript").getByText("Ready when you are.")).toBeVisible();
-  await expect(screen.getByLabel(/unread$/u)).toBeHidden();
+    await screen.getByRole("button", "Show the bot panel").tap();
+    await expect(panel).toBeVisible();
+    // Settings ends with the Manage section: the menu's Archive and Delete entries live there now.
+    await panel.getByRole("button", /^Model /u).tap();
+    await expect(panel.getByLabel("Settings")).toBeVisible();
+    await expect(panel.getByRole("heading", "Manage")).toBeVisible();
+    await expect(panel.getByRole("button", "Archive bot…")).toBeVisible();
+    await expect(panel.getByRole("button", "Delete bot…")).toBeVisible();
+
+    await hui.open("/");
+    await hui.api("POST", `/__hui/bots/${bot.id}/messages`, { text: "E2E_REPLY:UmVhZHkgd2hlbiB5b3UgYXJlLg" });
+    await roster(screen, hui);
+    await expect(screen.getByLabel(/^Solo,.*unread$/u)).toBeVisible();
+    await screen.getByLabel(/^Solo,.*unread$/u).tap();
+    await expect(screen.getByTestId("transcript").getByText("Ready when you are.")).toBeVisible();
+    await expect(screen.getByLabel(/unread$/u)).toBeHidden();
+  } finally {
+    for (const other of others) await hui.api("PATCH", `/__hui/bots/${other.id}`, { hidden: other.hidden ?? false });
+  }
 });

@@ -1,4 +1,4 @@
-/** The PAGE use cases: the routed pages outside sessions and contributions (Automations and Tasks, Activity, Logs,
+/** The PAGE use cases: the routed pages outside sessions (Automations and Tasks, Activity, Logs,
  * Debug, Usage, Labs, Profile, About, Connection, Config, the model, skill and plugin pages and Memory Import). */
 import type { UseCase } from "./types.ts";
 
@@ -10,7 +10,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huiautomation"],
     surfaces: ["page:cron", "page:tasks", "route:GET /__hui/automation"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "PAGE-003",
@@ -19,7 +19,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huiautomation"],
     surfaces: ["page:cron", "route:GET /__hui/automation"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-008",
@@ -28,7 +28,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "SPEC.md#bots"],
     surfaces: ["page:cron"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-014",
@@ -37,7 +37,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#bots", "docs/api.md#get-__huiautomation"],
     surfaces: ["page:cron", "route:GET /__hui/automation"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-015",
@@ -46,7 +46,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#bots", "SPEC.md#schedules-are-a-cli-and-bots-schedule-their-own-routines-2026-10-07"],
     surfaces: ["page:cron"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-016",
@@ -55,7 +55,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huiobservability"],
     surfaces: ["page:activity", "route:GET /__hui/observability"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-017",
@@ -64,7 +64,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huiobservability"],
     surfaces: ["page:logs", "route:GET /__hui/observability"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-018",
@@ -73,7 +73,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huiobservability"],
     surfaces: ["page:activity", "page:logs", "page:debug", "page:usage", "route:GET /__hui/observability"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "PAGE-020",
@@ -82,16 +82,16 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huiobservability", "docs/api.md#get-__huihealth"],
     surfaces: ["page:debug", "route:GET /__hui/observability", "route:GET /__hui/health"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "PAGE-021",
     title: "See recorded token usage and PI cost estimates",
-    behaviour: "Usage opens on **30d** and shows *Total tokens*, *PI cost estimate* and *Sessions* for the sessions whose turns recorded usage. **Today**, **7d**, **30d**, **90d**, **1y** and **All** reload it, **From** and **To** with **Apply range** narrow it to chosen days, and **Time zone** picks *Local* or *UTC*. **Tokens** and **Cost** switch what the chart measures; **Total** and **By type** switch it between one bar per period and the input, output, cache-read and cache-write shares; the chart draws one bar per day up to 32 days, one per week up to 32 weeks, and one per month beyond. Pointing at or focusing a bar names its period, tokens, recorded price, type split and records; selecting a bar selects its own day, week or month and only **Show only <period>** narrows the report to it, so exploring the chart changes no range. Repeated display switches and keyboard focus leave totals unchanged; **Home** and **End** focus the first and last chart days. *Filter sessions* narrows the rows by title, id or model and shows *No sessions match your search.* until **Clear search**; *Sort sessions* orders them *Recent*, *Tokens* or *Cost*; **Refresh** reads the report again; a session's title opens its conversation. A headline strip gives tokens, recorded cost, sessions and error rate against the same window's earlier half. A model donut beside the chart names the five biggest models and the rest, and each legend row filters the page. Overview cards add the range's average recorded cost per usage record, a provider names its share of the range's cost, and *Days with errors* lists the days whose messages failed most often. A range of 60 days or more also draws a daily activity calendar whose cells carry the same hover detail and select a day. **Daily CSV** and **Sessions CSV** download the ranged daily counters and session rows. A range with nothing recorded reads *No usage in this range.*, and a recorded numeric zero reads $0.00 where a missing price reads Unpriced. Compaction spend recorded outside the entries appears separately for all recorded time, leaves ranged totals unchanged, and stays visible in an empty range or after filtering sessions.",
+    behaviour: "Usage opens on **30d** and shows *Total tokens*, *PI cost estimate* and *Sessions* for the sessions whose turns recorded usage. **Today**, **7d**, **30d**, **90d**, **1y** and **All** reload it, **From** and **To** with **Apply range** narrow it to chosen days, and **Time zone** picks *Local* or *UTC*. The calendar button beside **From** and **To** — *Choose dates*, or *Choose dates, <start> to <end>* once a range is set — opens a calendar where a day is picked for each end, both fields then show those days and **Apply range** narrows the report to them; the arrow keys, Home, End, Page Up and Page Down move through the calendar's days, and Escape closes it with focus back on that button. **Tokens** and **Cost** switch what the chart measures; **Total** and **By type** switch it between one bar per period and the input, output, cache-read and cache-write shares; the chart draws one bar per day up to 32 days, one per week up to 32 weeks, and one per month beyond. Pointing at or focusing a bar names its period, tokens, recorded price, type split and records; selecting a bar selects its own day, week or month and only **Show only <period>** narrows the report to it, so exploring the chart changes no range. Repeated display switches and keyboard focus leave totals unchanged; **Home** and **End** focus the first and last chart days. *Filter sessions* narrows the rows by title, id or model and shows *No sessions match your search.* until **Clear search**; *Sort sessions* orders them *Recent*, *Tokens* or *Cost*; **Refresh** reads the report again; a session's title opens its conversation. A headline strip gives tokens, recorded cost, sessions and error rate against the same window's earlier half. A model donut beside the chart names the five biggest models and the rest, and each legend row filters the page. Overview cards add the range's average recorded cost per usage record, a provider names its share of the range's cost, and *Days with errors* lists the days whose messages failed most often. A range of 60 days or more also draws a daily activity calendar whose cells carry the same hover detail and select a day. **Daily CSV** and **Sessions CSV** download the ranged daily counters and session rows. A range with nothing recorded reads *No usage in this range.*, and a recorded numeric zero reads $0.00 where a missing price reads Unpriced. Compaction spend recorded outside the entries appears separately for all recorded time, leaves ranged totals unchanged, and stays visible in an empty range or after filtering sessions.",
     spec: ["SPEC.md#usage-reporting", "docs/api.md#get-__huiusage"],
     surfaces: ["page:usage", "route:GET /__hui/usage"],
     web: "required",
-    ios: { excluded: "The Usage page is the gateway's web page; no iOS screen renders it. The app's own Usage screen proves its use case there when it exists.", decision: "SPEC.md#usage-is-proven-in-the-browser-2026-11-04" },
+    phone: "required",
   },
   {
     id: "PAGE-046",
@@ -100,7 +100,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#usage-reporting", "docs/api.md#post-__huiusageinvestigate"],
     surfaces: ["page:usage", "route:POST /__hui/usage/investigate"],
     web: "required",
-    ios: { excluded: "The Usage page is the gateway's web page; no iOS screen renders it. The app's own Usage screen proves its use case there when it exists.", decision: "SPEC.md#usage-is-proven-in-the-browser-2026-11-04" },
+    phone: "backlog",
   },
   {
     id: "PAGE-022",
@@ -109,7 +109,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#put-__huisettings"],
     surfaces: ["page:labs", "setting:labs.denseObservability", "route:PUT /__hui/settings"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "PAGE-023",
@@ -118,7 +118,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#put-__huisettings"],
     surfaces: ["page:labs", "page:debug", "setting:labs.detailedDebug", "route:PUT /__hui/settings"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "PAGE-024",
@@ -127,16 +127,16 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#put-__huisettings"],
     surfaces: ["page:profile", "setting:profileName", "setting:profileHandle", "route:PUT /__hui/settings"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "PAGE-025",
     title: "See what HUI is running on About",
-    behaviour: "About shows HUI's description and a Runtime list: Gateway status, Transport, Access mode (*Full Access*) and PI ownership. Gateway reads *Unavailable* when health could not be read.",
+    behaviour: "About shows HUI's description and a Runtime list: the gateway's Name, Gateway status, Transport, Access mode (*Full Access*) and PI ownership. Gateway reads *Unavailable* when health could not be read.",
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huihealth"],
     surfaces: ["page:about", "route:GET /__hui/health"],
     web: "required",
-    ios: "backlog",
+    phone: "required",
   },
   {
     id: "PAGE-027",
@@ -146,7 +146,7 @@ const cases: UseCase[] = [
     surfaces: ["page:config", "page:skills", "page:plugins", "page:model-providers", "route:GET /__hui/pi", "page:connection", "page:model-setup", "page:plugin", "page:skill-workshop", "page:memory-import", "route:GET /__hui/health", "route:GET /__hui/workspaces"],
     journeys: ["pi-control-surfaces"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-028",
@@ -155,7 +155,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huipi"],
     surfaces: ["page:config", "route:GET /__hui/pi"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-029",
@@ -164,7 +164,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huipi"],
     surfaces: ["page:model-providers", "route:GET /__hui/pi"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-030",
@@ -173,7 +173,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huipi"],
     surfaces: ["page:model-setup", "route:GET /__hui/pi"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-036",
@@ -183,7 +183,7 @@ const cases: UseCase[] = [
     surfaces: ["page:skills", "page:plugins", "route:GET /__hui/pi/resources/:kind/:id"],
     journeys: ["resource-reader"],
     web: "backlog",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-037",
@@ -192,7 +192,7 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#pi-package-and-skill-mutations"],
     surfaces: ["page:skills", "page:plugins"],
     web: "required",
-    ios: { excluded: "Escape is a keyboard key; Close reader is the visible equivalent.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
+    phone: { excluded: "Escape is a keyboard key; Close reader is the visible equivalent.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
   {
     id: "PAGE-043",
@@ -201,28 +201,46 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huipi"],
     surfaces: ["page:skill-workshop", "route:GET /__hui/pi"],
     web: "required",
-    ios: "backlog",
+    phone: "backlog",
   },
   {
     id: "PAGE-044",
-    title: "Turn the Dashboard on in Labs",
-    behaviour: "The *Dashboard* switch in Labs is off by default: the sidebar has no Dashboard entry and `/dashboard` lands home. Turning it on adds **Dashboard** at the top of the sidebar, which opens the page; the switch keeps its state after a reload, and turning it off removes the entry again.",
-    spec: ["SPEC.md#dashboard-page-behind-labs--dashboard-to-iterate-on-it-2026-10-23", "docs/api.md#put-__huisettings"],
-    surfaces: ["page:labs", "page:dashboard", "setting:labs.dashboard", "route:PUT /__hui/settings"],
+    title: "Open the Dashboard from the sidebar or its address",
+    behaviour: "**Dashboard** is the first sidebar destination on every install, with no Labs switch to turn on: **Primary navigation** reads Dashboard, Sessions and Usage. Opening it from the sidebar, or from `/dashboard`, shows the page under its own title, with no subtitle under it, and a reload keeps it.",
+    spec: ["SPEC.md#the-dashboard-is-on-for-everyone-2026-11-06", "SPEC.md#a-dashboard-row-opens-its-own-status-2026-12-09"],
+    surfaces: ["page:dashboard"],
     web: "required",
-    ios: { excluded: "The Dashboard and its Labs switch are the gateway's web page; no iOS screen renders them.", decision: "SPEC.md#the-dashboard-is-proven-in-the-browser-2026-11-04" },
+    phone: "required",
   },
   {
     id: "PAGE-045",
-    title: "See the sessions in flight and the host's resource use on the Dashboard",
-    behaviour: "Dashboard counts the top-level sessions in flight by status (*Needs input*, *Error*, *Disconnected*, *Reconnecting*, *Running*, *Starting*, *Idle*) and by stage, with the finished ones (idle in Done) only counted after the total, and lists under *Needs you* every session that stopped outside Done, saying why it waits (*Needs input*, *Error*, *Disconnected* or *Idle*, plus *Unread* for an answer nobody read): a question first, then an error, a disconnect, an unread answer and parked work, each longest wait first, then the running, reconnecting and starting ones by status, each with its stage, when it changed and how many subagents it has; a row opens its session, each list shows its first three rows and **Show all** opens it, and with every session running it reads *Nothing needs you.* Below, *Gateway host* and *Workers* are one activity monitor: one chart with a line per shown machine over the last 5, 15 or 30 minutes for the metric its switch names (*CPU*, *Memory*, *Disk*, *GPU*, *Network*, *Process*), with a crosshair, a dot per line and a tooltip naming the time and each machine's reading when the pointer is over it (the arrow keys do the same from the keyboard), a chip per machine that hides or shows its line and its cards, and under the chart the same six cards for each shown machine, three to a row, saying why when it cannot read one (*not connected*, an older HUI release on it, or the error); no configured worker means no *Workers* block.",
-    spec: ["SPEC.md#dashboard-page-behind-labs--dashboard-to-iterate-on-it-2026-10-23", "SPEC.md#dashboard-counts-the-sessions-in-flight-2026-10-27", "SPEC.md#dashboard-lists-show-three-rows-each-2026-10-27", "SPEC.md#needs-you-counts-every-session-that-stopped-2026-10-27", "SPEC.md#needs-you-leads-with-the-longest-wait-2026-11-04", "docs/api.md#get-__huihost-metrics", "docs/api.md#get-__huihost-metricshistory", "docs/api.md#get-__huiworkersmetrics", "docs/api.md#get-__huiworkersmetricshistoryminutesids"],
-    surfaces: ["page:dashboard", "route:GET /__hui/host-metrics", "route:GET /__hui/host-metrics/history", "route:GET /__hui/workers/metrics", "route:GET /__hui/workers/metrics/history"],
+    title: "See the work in flight, answer its decisions, and read the host's metrics on the Dashboard",
+    behaviour: "Dashboard is three views behind the strip named **Dashboard views**: *Work*, which says how many decisions wait beside its name, *Tree*, which draws the live agent and bot forest, and *Host metrics*. *Work* is the view it opens on. Its top is a three-cell strip — *Needs you*, *In flight* and *Ready & Parked* — then **Search sessions** and the *Group*, *Status* and *Worker* pickers, then *n of m sessions* with the decisions counted after it. The lanes hold, in this order: *Needs you*, every decision the shared status board holds that still wants the operator — a card per ask, kind first (*Question*, *Plan*, *Secret*, *Decision*, *Stalled*, *Conflict*, *Failed*, *Report*), with the session's title as a link into it, its group, its pull request and how long it has waited, a chip per pull request that session's own transcript shows it created, reading its number and the state GitHub reported, and a link to that pull request where the question names its number, opening it in a new tab while a number the session never opened stays text — and every stopped session no card speaks for; *In flight*, the running, starting and reconnecting ones, newest first; *Ready & Parked*, the idle ones whether or not their answer was read, and anything a chief recorded as ready. Each lane shows three rows and ends in **Show all**, which opens that lane alone, and the row to pick up first leads: the longest wait, a time HUI cannot read last. A decision is answered where it is written: **Context** opens what it blocks, what the operator asked for, why it is asked, its evidence chips and the whole plan in a scroll box; its options are radio cards with the recommended one marked and each one's description and cost under it; a box takes the operator's own words; **Send Answer** stays disabled until a choice or words are there and says *Sending…* while it posts; a card mirrored from a live questionnaire steps through its questions one at a time, as the chat's own card does — *Step n of m* with a segment per question above the question showing, that question's header, its own options and its own box for the operator's words, **Back** on every step after the first and **Next** on every step before the last — and **Send Answer** on the last step answers them together, one entry per question, while **Next** never waits for an answer; pressed while one of them is still blank it sends nothing and says *Answer “<header>”, or cancel.* in the card, naming the first of them, and a card whose answer its session could not take keeps the operator's pick and words on it; a question that asks yes or no has **Yes** and **No** instead; **Open session** links into the chat; and **Dismiss** puts aside a card the board raised itself, never a live question. A stopped session's row says why it stopped, from the run or the disconnect, and offers **Resume** for an idle session — the only one the runtime can still continue — while one whose runtime is gone keeps its reason and is retried from the session its title opens. No lane draws a plain *Open*: a row's title is its one way into the session. An *In flight* row adds what the board knows: *Planning*, *Executing* or *Blocked*, *ΔN pending* for the contract revisions it has not applied, *auto N/M* for the supervisor's budget, *auto-answered K*, and *after <session>* for what it depends on. A *Ready & Parked* row says *Unread answer* while nobody has read the answer, and its pull request chips. An action the gateway refuses reads as an alert above the lanes until **Dismiss**. Each row's head ends in one toggle, named *Status of <title>*, which opens that row's own status in place and folds it again, in the shape of the chat's Run status popover rather than a dump of the row's fields: the status word in one line, with *Last run failed* beside it when the last run failed, then — only on a worker — the machine's name; its plan as Task progress draws it, *n of m steps* with one marked line per step and the step in hand marked as current (or its first line of notes when it lists no steps, and the plan summary the status board holds with the board's state word beside it when the runtime has written no card), its goal with the metric line reading the baseline, the best run and the change between them, the helpers working under it — its unarchived children, the running ones first — each linking into its own session with its status and six listed before the rest are counted, and why it stopped; no folder, model, timestamp, group or board field is drawn in it. A folded row keeps the board's chips for what the board adds to a session at work, builds none of the panel, and an open row stays open across leaving the page and back. A *Ready & Parked* row archives from one icon button in its head, carrying HUI's own archive glyph and named *Archive <title>*, and a page that cannot archive draws none; the archived sessions the page counts end in **Recover in Sessions**, a button of the page's own size. The pickers narrow every lane together, a decision by its group and words and a session by all four, a choice carrying the count it would show under the filters that are on and shortening a name too long for the row so that count stays readable; **Clear** appears while a filter is set, nothing matching reads *No sessions match these filters.* with **Clear filters**, and the filters survive leaving the page and clear on a reload. **Dashboard** in the sidebar carries the count of decisions waiting on the operator from any page, before the page was ever opened, and a link to */dashboard?ask=<id>* opens *Work* with that card's context open and the card marked. *Host metrics* takes the page on its own: one chart with a line per shown machine over the last 5, 15 or 30 minutes for the metric its switch names (*CPU*, *Memory*, *Disk*, *GPU*, *Network*, *Process*), with a crosshair, a dot per line and a tooltip naming the time and each machine's reading when the pointer is over it (the arrow keys do the same from the keyboard), a chip per machine that hides or shows its line and its cards, and under the chart the same six cards for each shown machine, saying why when it cannot read one (*not connected*, an older HUI release on it, or the error); no configured worker means no extra machine.",
+    spec: ["SPEC.md#a-dashboard-row-opens-its-own-status-2026-12-09", "SPEC.md#dashboard-is-a-queue-of-decisions-2026-11-14", "SPEC.md#the-dashboard-is-on-for-everyone-2026-11-06", "SPEC.md#dashboard-counts-the-sessions-in-flight-2026-10-27", "SPEC.md#dashboard-lists-show-three-rows-each-2026-10-27", "SPEC.md#a-decision-about-a-pull-request-links-it-2026-12-13", "docs/api.md#shapes", "docs/api.md#shared-status-board", "docs/api.md#get-__huicoordination", "docs/api.md#post-__huiasksidanswer", "docs/api.md#post-__huiasksiddismiss", "docs/api.md#post-__huisessionsidquestion", "docs/api.md#post-__huisessionsidresume", "docs/api.md#get-__huihost-metrics", "docs/api.md#get-__huihost-metricshistory", "docs/api.md#get-__huiworkersmetrics", "docs/api.md#get-__huiworkersmetricshistoryminutesids"],
+    surfaces: ["page:dashboard", "route:GET /__hui/coordination", "route:GET /__hui/asks", "route:POST /__hui/asks/:id/answer", "route:POST /__hui/asks/:id/dismiss", "route:GET /__hui/host-metrics", "route:GET /__hui/host-metrics/history", "route:GET /__hui/workers/metrics", "route:GET /__hui/workers/metrics/history", "route:POST /__hui/sessions/:id/question", "route:POST /__hui/sessions/:id/resume"],
     web: "required",
-    ios: { excluded: "The Dashboard is the gateway's web page; no iOS screen renders it. The app's own Dashboard proves its use case there when it exists.", decision: "SPEC.md#the-dashboard-is-proven-in-the-browser-2026-11-04" },
+    phone: "required",
   },
   {
     id: "PAGE-047",
+    title: "Open an extension's page",
+    behaviour: "Settings → Extensions says *Page · <title>* for an extension that declares a page. While it is enabled the sidebar lists the page; opening it renders the extension's entry document in a sandboxed frame whose only channel is the bridge, and its title reports *hello, Ada* from its own route. Disabling the extension removes the sidebar entry, and visiting /ext/hello says the extension is disabled.",
+    spec: ["SPEC.md#gateway-extensions"],
+    surfaces: ["settings-page:extensions"],
+    web: "required",
+    phone: "backlog",
+  },
+  {
+    id: "PAGE-048",
+    title: "A decision card leaves Needs you once its session moved on",
+    behaviour: "A decision card a gateway restart left behind leaves the Dashboard's *Needs you* lane by itself once its session runs again, with nothing dismissed, nothing answered on the board and no reload: the card is gone, and the session's row reads in *Ready & Parked*.",
+    spec: ["SPEC.md#a-decision-card-settles-itself-2026-12-11", "docs/api.md#shared-status-board"],
+    surfaces: ["page:dashboard", "route:GET /__hui/coordination"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "PAGE-049",
     title: "Manage MCP connectors and toggle them per chat",
     behaviour: "**Connectors** in the primary sidebar opens `/connectors`, where the operator can add, edit, probe, filter and delete HTTP or stdio MCP connectors, manage OAuth 2.1 sign-in (with a paste-redirect-URL fallback for remote browsers) and sign-out, toggle *Default on*, and set server or per-tool exposure (`codemode`, `deferred`, `direct`, `hidden`). In a normal chat, the composer **+** menu lists configured connectors to toggle for that session (and links to **Manage connectors…**); bot chats omit Connectors from **+** and manage connector tools in **Bot → Tools**.",
     spec: [
@@ -252,7 +270,7 @@ const cases: UseCase[] = [
       "route:POST /__hui/sessions/:id/connectors",
     ],
     web: "required",
-    ios: { excluded: "Connectors has no native iOS screen yet; when the iPhone app adds one it gets its own use case.", decision: "SPEC.md#connectors-mcp-2026-12-14" },
+    phone: "required",
   },
 ];
 

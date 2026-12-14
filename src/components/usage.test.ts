@@ -12,6 +12,7 @@ import { renderBarTip } from "./usage.ts";
 
 const source = readFileSync(new URL("./usage.ts", import.meta.url), "utf8");
 const grid = readFileSync(new URL("../styles/card-grid.css", import.meta.url), "utf8");
+const styles = readFileSync(new URL("../styles/usage.css", import.meta.url), "utf8");
 
 test("the overview cards and the rankings take their columns from the number of cards they draw", () => {
   assert.match(source, /class="usage-summary-grid hui-card-grid" style=\$\{cardGridStyle\(cards\.length\)\}/u);
@@ -33,6 +34,19 @@ test("the time zone and the session order are HUI's picker, never the browser's 
 test("a session that reported its own cost names the source beside the figure", () => {
   assert.match(source, /session\.reportedCost \? ` · \$\{session\.reportedCost\.source\}` : ""/u, "the row says where its figure came from");
   assert.match(source, /cost\(session\.metrics, session\.reportedCost \? 0 : session\.metrics\.unpricedCalls\)/u, "a reported cost is the whole cost, never a lower bound");
+});
+
+test("the range's labels reach HUI's control as a property, never as an attribute Lit would stringify", () => {
+  // `labels` is declared `attribute: false` (src/components/ui-sdk/date-range.ts): an attribute binding would leave the
+  // property unset and the host carrying `labels="[object Object]"`, and both fields would be named by the default.
+  assert.match(source, /<hui-date-range[^>]*\.labels=\$\{\{ from: "From", to: "To" \}\}/u, "the from and to names are bound to the property");
+  assert.doesNotMatch(source, /\slabels=\$\{/u, "an attribute binding would never reach the control");
+});
+
+test("the range's two fields keep the width the native date inputs had", () => {
+  // The SDK's field is a text input, whose own 20-character box made each end 48px wider than the browser-sized date
+  // input it replaced and pushed the reporting row's controls around.
+  assert.match(styles, /hui-date-range \.usage-date-input \{ inline-size: 133px;/u, "the native date field's own width");
 });
 
 test("every hover or focus detail opens HUI's tooltip, never the browser's", () => {

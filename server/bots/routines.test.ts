@@ -6,8 +6,8 @@ import { test, type TestContext } from "vitest";
 import { botKickoffText, type BotRecord } from "../bots-format.ts";
 import type { BotTurnOrigin } from "../runtimes/turn-origins.ts";
 import type { AutomationTask } from "../automation.ts";
-import { AutomationService } from "../automation.ts";
-import { BotRoutines } from "./routines.ts";
+import { AutomationService, normalizeTaskInput } from "../automation.ts";
+import { BotRoutines, routineDisableBody } from "./routines.ts";
 import { BotConflictError, BotInputError } from "./bots.ts";
 import { BOT_ROUTINE_LIMITS } from "./durable-routines.ts";
 import type { SessionRecord } from "../sessions/sessions.ts";
@@ -219,4 +219,61 @@ test("a routine removed from its own turn goes and that turn finishes; one remov
   assert.equal((await h.as(h.ada, { action: "remove", routine: "Digest" }, "stop the digest")).text, "Removed the routine \"Digest\".");
   await eventually(async () => (await h.automation.snapshot()).runs.find((each) => each.id === waiting.id)?.status === "cancelled", "withdrawn");
   assert.equal((await h.tasks()).length, 0);
+});
+
+test("a routine a bot adds is a prompt task, and the tool takes no script", async (t) => {
+  const h = await harness(t);
+  await h.as(h.ada, { action: "add", name: "Morning", prompt: "Plan the day.", cron: "0 9 * * 1-5" });
+  const routine = (await h.tasks())[0]!;
+  assert.equal(routine.kind, "prompt", "a routine is a prompt task, whatever the operator's tasks may be");
+  assert.equal(routine.script, undefined);
+  // A model cannot make a script routine: `script` is not one of the fields the tool knows.
+  await assert.rejects(
+    h.as(h.ada, { action: "add", name: "Clever", prompt: "x", script: "return {};", every: "1h" }),
+    (error: unknown) => error instanceof BotInputError && /routines does not take script/u.test(error.message),
+  );
+});
+
+test("a bot cannot rewrite a script routine: only the operator can, in Settings → Automation", async (t) => {
+  const h = await harness(t);
+  const script = await h.automation.create({
+    kind: "script", script: "return {};", prompt: "", name: "Quiet", sessionId: h.ada.sessionId,
+    schedule: { kind: "every", everyMs: 3_600_000 },
+  });
+  // The tool sends no kind, so an update would normalize the script routine into a prompt task with no prompt.
+  for (const params of [{ routine: "Quiet", name: "Louder" }, { routine: "Quiet", prompt: "Say something." }, { routine: "Quiet", enabled: false }]) {
+    await assert.rejects(
+      h.as(h.ada, { action: "update", ...params }),
+      (error: unknown) => error instanceof BotInputError && /only the operator can edit a script routine, in Settings → Automation/u.test(error.message),
+      JSON.stringify(params),
+    );
+  }
+  const after = (await h.tasks()).find((task) => task.id === script.id)!;
+  assert.deepEqual([after.kind, after.script, after.name, after.prompt, after.enabled], ["script", "return {};", "Quiet", "", true]);
+});
+
+test("archiving a bot disables its routine without rewriting what the routine is", () => {
+  const scripted: AutomationTask = {
+    id: "task-script", name: "Logs", description: "Reads CI", sessionId: "s-ada", prompt: "", kind: "script",
+    script: "await hui.prompt(\"summarise\")", schedule: { kind: "every", everyMs: 60_000 }, enabled: true,
+    timeoutSeconds: 900, createdAt: "2026-10-05T09:00:00.000Z", updatedAt: "2026-10-05T09:00:00.000Z", nextRunAt: null,
+  };
+  const body = routineDisableBody(scripted);
+  assert.deepEqual(body, {
+    name: "Logs", description: "Reads CI", sessionId: "s-ada", prompt: "", kind: "script",
+    script: "await hui.prompt(\"summarise\")", schedule: { kind: "every", everyMs: 60_000 }, enabled: false, timeoutSeconds: 900,
+  });
+  // The store's own rule: what `routineDisableBody` sends is an update the service accepts, so a script routine is
+  // never rewritten into a prompt task whose prompt is empty.
+  assert.equal(normalizeTaskInput(body).kind, "script");
+  assert.equal(normalizeTaskInput(body).script, "await hui.prompt(\"summarise\")");
+
+  // A prompt routine is unchanged by the same path, and carries no script.
+  const prompted: AutomationTask = {
+    ...scripted, id: "task-prompt", name: "Morning", kind: "prompt", script: undefined, prompt: "Plan the day.",
+  };
+  const promptBody = routineDisableBody(prompted);
+  assert.equal(promptBody.kind, "prompt");
+  assert.equal(promptBody.prompt, "Plan the day.");
+  assert.equal("script" in promptBody, false);
 });

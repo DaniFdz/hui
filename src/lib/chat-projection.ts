@@ -5,6 +5,7 @@
  * the live browser preview goes. Presentation only; PI's transcript keeps the order and the data.
  */
 import type { TranscriptItem } from "../api/sessions.ts";
+import type { BotMemoryStatus } from "../api/schema/bots.ts";
 import type { QuestionnaireQuestion, QuestionnaireResult } from "../api/schema/sessions.ts";
 import { parseSubagentCompletionEvent, type SubagentCompletionItem } from "./subagent-completion.ts";
 import { agentReplyTo, botKickoffName, botTurnOrigin } from "./bots/bots.ts";
@@ -32,18 +33,26 @@ export type MessageSender =
 const INTER_SESSION = /^\[Inter-session message from (.*) \(([^()\s]+)\)\]\n/u;
 /** A subagent's first prompt, its task from the session that spawned it (server/agent-tools/subagents.ts). */
 const SUBAGENT_TASK = "[Subagent Task]\n";
+/**
+ * A header a bot wrote itself into a message HUI delivered untagged: the handle without its `@`, or a note after it.
+ * Presentation only: the gateway judges a turn by HUI's own headers, never by one a bot wrote.
+ */
+const WRITTEN_BOT_TAG = /^\[from @?([a-z0-9-]+)(?: · [^\]\n]*)?\] /u;
 
 /**
  * A message's sender and the text after its header; undefined for the operator's own words. Bots' and sessions' tags,
  * routines and triggers are read by the gateway's own `botTurnOrigin`, so the chat attributes the headers its gated
- * tools refuse to treat as the operator's.
+ * tools refuse to treat as the operator's, plus the near miss a bot wrote before HUI tagged a new session's brief.
  */
 export function attributedMessage(text: string): { sender: MessageSender; body: string } | undefined {
   if (text.startsWith(SUBAGENT_TASK)) return { sender: { kind: "parent" }, body: text.slice(SUBAGENT_TASK.length) };
   const relayed = INTER_SESSION.exec(text);
   if (relayed) return { sender: { kind: "session", title: relayed[1]!, id: relayed[2]! }, body: text.slice(relayed[0].length) };
   const origin = botTurnOrigin(text);
-  if (origin.kind === "operator" || origin.kind === "kickoff" || origin.kind === "imported") return undefined;
+  if (origin.kind === "operator" || origin.kind === "kickoff" || origin.kind === "imported") {
+    const written = WRITTEN_BOT_TAG.exec(text);
+    return written ? { sender: { kind: "bot", handle: written[1]! }, body: text.slice(written[0].length) } : undefined;
+  }
   // A header ends at its first `]` (handles, sanitized titles, trigger names and summaries hold none), a routine's after
   // its name, which may hold one.
   const end = text.indexOf("]", origin.kind === "routine" ? "[routine: ".length + origin.name.length : 0);
@@ -183,18 +192,35 @@ export function activityLabel(items: readonly ChatActivity[], streaming: boolean
   return "Run details";
 }
 
-/** Short, user-facing description for the transient working indicator. */
-export function workingLabel(items: readonly TranscriptItem[]): string {
+/** Longest memory failure reason the working indicator shows before it ellipsizes. */
+const MEMORY_ERROR_CHARS = 90;
+
+/** What a running tool call is doing, by its name; undefined for a name HUI has no words for. */
+function toolWorkingLabel(name: string): string | undefined {
+  const normalized = name.toLocaleLowerCase().replace(/[\s-]+/g, "_");
+  if (/^(read|read_file|file_read|glob|grep|find|search|list|ls)(_|$)/u.test(normalized)) return "Reading files…";
+  if (/^(write|write_file|file_write|edit|apply_patch)(_|$)/u.test(normalized)) return "Editing files…";
+  if (/^(bash|shell|exec|run_command|command|terminal|npm|pnpm|yarn|test)(_|$)/u.test(normalized)) return "Running command…";
+  if (/^git(_|$)/u.test(normalized)) return "Checking git…";
+  return undefined;
+}
+
+/** Short, user-facing description for the transient working indicator. A tool call still running is what the turn is
+ * doing, so it wins over the memory's state; otherwise that state, or the transcript's last item, describes it. */
+export function workingLabel(items: readonly TranscriptItem[], memory?: BotMemoryStatus): string {
   const latest = items.at(-1);
+  const running = latest?.kind === "tool" && (latest.status ?? "running") === "running" ? toolWorkingLabel(latest.name) : undefined;
+  if (running) return running;
+  if (memory?.failing) {
+    const reason = memory.failing.error.replace(/\s+/gu, " ").trim();
+    return `Memory summaries retrying: ${reason.length > MEMORY_ERROR_CHARS ? `${reason.slice(0, MEMORY_ERROR_CHARS).trimEnd()}…` : reason}`;
+  }
+  if (memory?.waiting) {
+    const total = memory.built + memory.pending;
+    return memory.pending > 0 ? `Summarizing memory… ${memory.built} of ${total} summaries` : "Summarizing memory…";
+  }
   if (latest?.kind === "message" && latest.role === "assistant") return "Writing response…";
   if (latest?.kind === "thinking") return "Thinking…";
-  if (latest?.kind === "tool" && (latest.status ?? "running") === "running") {
-    const name = latest.name.toLocaleLowerCase().replace(/[\s-]+/g, "_");
-    if (/^(read|read_file|file_read|glob|grep|find|search|list|ls)(_|$)/u.test(name)) return "Reading files…";
-    if (/^(write|write_file|file_write|edit|apply_patch)(_|$)/u.test(name)) return "Editing files…";
-    if (/^(bash|shell|exec|run_command|command|terminal|npm|pnpm|yarn|test)(_|$)/u.test(name)) return "Running command…";
-    if (/^git(_|$)/u.test(name)) return "Checking git…";
-  }
   return "Working…";
 }
 

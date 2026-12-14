@@ -16,15 +16,15 @@ test("Escape clears the search, then leaves Settings; it closes an open select, 
   await expect(search).toHaveValue("");
   await expect(title).toHaveText("Appearance");
 
-  await screen.getByRole("button", "Message width: Comfortable").tap();
-  const widths = screen.getByRole("listbox", "Message width");
+  await hui.picker(screen, "Message width: Comfortable").tap();
+  const widths = screen.getByTestId("picker-list", { visible: true });
   await expect(widths).toBeVisible();
   await widths.press("Escape");
   await expect(widths).toBeHidden();
   await expect(title).toHaveText("Appearance");
 
   await hui.open("/settings/automation");
-  await screen.getByRole("combobox", "Schedule").tap();
+  await hui.picker(screen, { prefix: "Schedule" }).tap();
   const schedules = screen.getByRole("listbox", "Schedule");
   await expect(schedules).toBeVisible();
   await schedules.press("Escape");

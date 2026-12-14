@@ -1,19 +1,18 @@
 /**
- * What the browser sees of a session: the `SessionView` wire shape built from a registry record and its live state,
- * the grouped session list (with the stages pull requests prove persisted), and worktree sessions still pending
- * creation. `createSessionViews(deps)` takes the gateway services a view reads.
+ * What the browser sees of a session: the `SessionView` wire shape built from a registry record and its live state, the
+ * grouped session list, and worktree sessions still pending creation. `createSessionViews(deps)` takes the gateway
+ * services a view reads.
  */
 import { displayPath } from "../git/working-directories.ts";
-import { liveSessions, type SessionStatusUpdate } from "./live-sessions.ts";
-import { recordDiagnosticEvent } from "../observability.ts";
+import { liveSessions, type HuiQuestion, type SessionStatusUpdate } from "./live-sessions.ts";
 import { pullRequestsFromTranscript, type PullRequestStatuses } from "../integrations/pull-requests.ts";
 import { runtimeMemoryByPid } from "../runtimes/resources.ts";
-import type { TranscriptEntry } from "../runtimes/types.ts";
-import { groupSessions, readSessionRegistry, sessionRegistryWrites, updateRegistry, type SessionRecord, type SubagentRecord } from "./sessions.ts";
+import type { RuntimeQuestion, TranscriptEntry } from "../runtimes/types.ts";
+import { botTurnOrigin } from "../runtimes/turn-origins.ts";
+import { groupSessions, readSessionRegistry, resolveAutonomousMode, sessionRegistryWrites, type SessionRecord, type SubagentRecord } from "./sessions.ts";
 import type { WatcherService } from "../agent-tools/watchers.ts";
 import { workers } from "../workers.ts";
 import type { SessionJiraIssue, SessionStatus, SessionSubagent, SessionView, WorktreeProgress } from "../api/sessions.ts";
-import { effectiveSessionStage, stageRank } from "./session-stages.ts";
 
 /** Worktree sessions whose checkout is still being created, shown in the
  * sidebar before their record exists. Memory only: a restart forgets them. */
@@ -49,34 +48,9 @@ export function publishPendingStatus(update: PendingStatusUpdate): void {
   for (const subscriber of pendingStatusSubscribers) subscriber(update);
 }
 
-/** Pull-request evidence is only visible while a transcript is loaded. Persist
- * each advance it proves so a cold session keeps its column after a restart.
- * Only a changed stage writes; ordinary polling stays read-only. */
-let stagePersistence: Promise<unknown> = Promise.resolve();
 /** The registry write count the last built list saw. */
 let listedWrites = -1;
 let listedPending = -1;
-function persistInferredStages(records: readonly SessionRecord[], views: readonly SessionView[]): void {
-  const stored = new Map(records.map((record) => [record.id, record.stage]));
-  const inferred = new Map(views
-    .filter((view) => view.stageOrigin === "pullRequest" && stored.get(view.id) !== view.stage)
-    .map((view) => [view.id, view.stage]));
-  if (!inferred.size) return;
-  stagePersistence = stagePersistence.then(() => updateRegistry((current) => current.map((record) => {
-    const stage = inferred.get(record.id);
-    if (!stage || record.stageSource === "operator" || record.stage === stage) return record;
-    return stageRank(stage) > stageRank(effectiveSessionStage(record).stage)
-      ? { ...record, stage, stageSource: "pullRequest" }
-      : record;
-  }))).catch((error: unknown) => {
-    recordDiagnosticEvent({
-      area: "session",
-      level: "error",
-      action: "session_stage_persist_failed",
-      summary: error instanceof Error ? error.message : "Could not persist an inferred session stage.",
-    });
-  });
-}
 
 /** Flags sessions whose own turn may be idle while work they started goes on:
  * a running watcher, or a running subagent anywhere below them. */
@@ -99,7 +73,7 @@ function subagentView({ task: _task, summary: _summary, ...view }: SubagentRecor
 }
 
 export type SessionViewDeps = {
-  bots: () => { identity(botId: string): SessionView["bot"] };
+  bots: () => { identity(botId: string): SessionView["bot"]; byHandle(handle: string): SessionView["bot"] };
   botRegistry: { list(): Promise<unknown> };
   pullRequestStatuses: () => Pick<PullRequestStatuses, "view">;
   jiraIssues: (record: SessionRecord, transcript: readonly TranscriptEntry[]) => SessionJiraIssue[];
@@ -111,6 +85,66 @@ export function transcriptRunFailed(transcript: readonly TranscriptEntry[]): boo
   return transcript.findLast((entry) => entry.kind !== "compaction")?.kind === "error";
 }
 
+/** The list caps: a session row shows one line of each, so a long question or
+ * provider error must not grow the payload the list carries every second. A
+ * select's options are bounded by leaving the list out rather than by cutting
+ * one: see `selectOptions`. */
+const MAX_QUESTION_TITLE = 200;
+const MAX_QUESTION_OPTION = 120;
+const MAX_QUESTION_OPTIONS = 8;
+const MAX_FAILURE = 240;
+
+/** One line of text: whitespace runs collapse to a single space, then the text
+ * is cut to `maximum` characters ending in an ellipsis, at a word boundary
+ * when one fits. */
+export function boundedText(value: string, maximum: number): string {
+  const oneLine = value.replace(/\s+/g, " ").trim();
+  if (oneLine.length <= maximum) return oneLine;
+  const room = oneLine.slice(0, maximum - 1);
+  // Back up to the last whole word only when the cut itself would split one.
+  const split = room.length > 0 && oneLine[room.length] !== " ";
+  const wordEnd = split ? room.lastIndexOf(" ") : -1;
+  return `${(wordEnd > 0 ? room.slice(0, wordEnd) : room).trimEnd()}…`;
+}
+
+type QuestionView = NonNullable<SessionView["question"]>;
+
+/** The first options of a select, exactly as the runtime offered them, or none.
+ * The row answers with the string it drew, so an option is either that string
+ * or left out: a list holding one over `MAX_QUESTION_OPTION` is omitted whole
+ * (the row falls back to *Open to answer*), never collapsed, trimmed or cut,
+ * because a renamed choice would answer with text the agent never offered. */
+function selectOptions(options: readonly string[]): string[] | undefined {
+  return options.every((option) => option.length <= MAX_QUESTION_OPTION) ? options.slice(0, MAX_QUESTION_OPTIONS) : undefined;
+}
+
+/** The one question a session row can afford: its identity and title, and the
+ * options only for a select, never a message body, prefill or questionnaire. */
+export function questionView(question: RuntimeQuestion | HuiQuestion): QuestionView {
+  const options = question.method === "select" ? selectOptions(question.options) : undefined;
+  return {
+    id: question.id,
+    method: question.method,
+    title: boundedText(question.title, MAX_QUESTION_TITLE),
+    ...(options ? { options } : {}),
+  };
+}
+
+/** Why the failed run ended: the transcript's last error, or the live run's
+ * report when its settled history has not been refreshed yet. */
+export function runFailureMessage(transcript: readonly TranscriptEntry[], loggedRunError?: string): string | undefined {
+  const message = transcript.findLast((entry) => entry.kind === "error")?.message ?? loggedRunError;
+  return message === undefined ? undefined : boundedText(message, MAX_FAILURE);
+}
+
+/** The mode an Autonomous session runs in, as the view carries it: a bot's chat, a subagent and a session that is not
+ * Autonomous have none, and neither does one the registry holds only as a boolean-true legacy record's opposite. */
+function autonomousView(record: SessionRecord): Pick<SessionView, "autonomousMode"> {
+  if (record.bot || record.subagent) return {};
+  const mode = resolveAutonomousMode(record);
+  return mode === "off" ? {} : { autonomousMode: mode };
+}
+
 export function createSessionViews(deps: SessionViewDeps) {
   function toView(
     record: SessionRecord,
@@ -119,9 +153,22 @@ export function createSessionViews(deps: SessionViewDeps) {
   ): SessionView {
     const transcript = liveSessions.transcript(record.id);
     const runFailed = transcriptRunFailed(transcript);
+    const question = liveSessions.questions(record.id)[0];
+    const failure = runFailed ? runFailureMessage(transcript, liveSessions.loggedRunError(record.id)) : undefined;
     const pullRequests = pullRequestsFromTranscript(transcript).map((ref) => deps.pullRequestStatuses().view(ref));
     const jiraIssues = deps.jiraIssues(record, transcript);
     const bot = record.bot ? deps.bots().identity(record.bot) : undefined;
+    // `createdByBot` is written by every lead a bot starts today; a lead from before it existed has none, so its
+    // creator is read from the transcript it already keeps (its first prompt's `[from @handle] ` tag) instead of a
+    // migration or a backfill write.
+    const legacyCreator = !record.createdByBot && record.lead && !record.bot && !record.subagent
+      ? (() => {
+        const origin = botTurnOrigin(transcript.find((entry): entry is Extract<TranscriptEntry, { kind: "message" }> =>
+          entry.kind === "message" && entry.role === "user")?.text);
+        return origin.kind === "bot" ? deps.bots().byHandle(origin.handle) : undefined;
+      })()
+      : undefined;
+    const createdBy = (record.createdByBot ? deps.bots().identity(record.createdByBot) : undefined) ?? legacyCreator;
     return {
       id: record.id,
       progress: record.progress,
@@ -139,6 +186,8 @@ export function createSessionViews(deps: SessionViewDeps) {
         ? { interrupted: true as const }
         : {}),
       ...(runFailed ? { runFailed: true as const } : {}),
+      ...(question ? { question: questionView(question) } : {}),
+      ...(failure !== undefined ? { failure } : {}),
       ...(record.model ? { model: record.model } : {}),
       ...(record.thinking ? { thinking: record.thinking } : {}),
       ...(record.pinned ? { pinned: true } : {}),
@@ -148,7 +197,10 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(record.parentId ? { parentId: record.parentId } : {}),
       ...(record.subagent ? { subagent: subagentView(record.subagent) } : {}),
       ...(bot ? { bot } : {}),
-      ...effectiveSessionStage(record, pullRequests),
+      // A bot's own forever chat never reports a creator: `createdByBot` on such a record would say the bot started
+      // itself, so the bot field itself, not the roster, decides.
+      ...(createdBy && !bot ? { createdBy } : {}),
+      ...autonomousView(record),
       ...(record.goal ? { goal: record.goal } : {}),
       ...(record.connectors && Object.keys(record.connectors).length ? { connectors: record.connectors } : {}),
       createdAt: record.createdAt,
@@ -192,6 +244,8 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(group.baseRef ? { baseRef: group.baseRef } : {}),
       ...(group.worker ? { worker: group.worker } : {}),
       ...(group.connectors && Object.keys(group.connectors).length ? { connectors: group.connectors } : {}),
+      ...(group.autonomousMode ? { autonomousMode: group.autonomousMode } : {}),
+      ...(group.supervisorMode ? { supervisorMode: group.supervisorMode } : {}),
       sessions: group.sessions.map((record) => {
         const entry = pending.get(record.id);
         return entry ? pendingView(entry) : toView(record, liveSessions.status(record.id), runtimeViews.get(record.id));
@@ -199,7 +253,6 @@ export function createSessionViews(deps: SessionViewDeps) {
     }));
     const all = views.flatMap((group) => group.sessions);
     markBackgroundWork(all, (id) => deps.watchers().list(id).some((watcher) => watcher.state === "running"));
-    persistInferredStages(registry.sessions, all);
     listedWrites = writes;
     listedPending = pendingSessions.revision;
     return views;

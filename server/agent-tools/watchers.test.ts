@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { test, type TestContext } from "vitest";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -27,8 +28,30 @@ async function waitFor(check: () => boolean, timeoutMs = 8_000): Promise<void> {
   assert.fail("condition was not reached before the timeout");
 }
 
-/** The processes of one group, with the command each runs. */
+/** One process's /proc files, or nothing when it exited while they were read: a
+ * group whose members come and go is exactly what these tests watch. */
+function procFiles(pid: number): { stat: string; cmdline: string } | undefined {
+  try {
+    return { stat: readFileSync(`/proc/${pid}/stat`, "utf8"), cmdline: readFileSync(`/proc/${pid}/cmdline`, "utf8") };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The processes of one group, with the command each runs. Linux says so in /proc,
+ * which a Nix-style PATH cannot take away; other machines ask `ps`. */
 function groupMembers(pgid: number): Array<{ pid: number; command: string }> {
+  if (existsSync("/proc/self/stat")) {
+    return readdirSync("/proc").flatMap((name) => {
+      const pid = Number(name);
+      if (!Number.isSafeInteger(pid) || pid <= 0) return [];
+      const files = procFiles(pid);
+      if (!files) return [];
+      // The fields count from the last ")" because `comm` may hold its own.
+      if (Number(files.stat.replace(/^[^]*?\)\s*/u, "").split(/\s+/u)[2]) !== pgid) return [];
+      return [{ pid, command: files.cmdline.replaceAll("\0", " ").trim() }];
+    });
+  }
   return execFileSync("ps", ["-A", "-o", "pid=,pgid=,command="], { encoding: "utf8" }).split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line);
     return match && Number(match[2]) === pgid ? [{ pid: Number(match[1]), command: match[3]! }] : [];
@@ -64,6 +87,12 @@ function conversations(options: { status?: "idle" | "running" | "waiting"; failF
   } as unknown as Pick<LiveSessions, "ensure" | "booted" | "status" | "prompt" | "steer" | "followUp">;
   const readRegistry = async () => [{ id: "alpha" }, { id: "beta" }] as never[];
   return { delivered, sessions, readRegistry };
+}
+
+/** What each delivered event names: the watcher, its purpose and its state, in the order the conversation heard them. */
+function announced(delivered: Conversation[]): Array<[string, string, string]> {
+  const field = (text: string, name: string) => new RegExp(`^${name}: (.+)$`, "mu").exec(text)?.[1]?.trim() ?? "";
+  return delivered.map(({ text }) => [field(text, "id"), field(text, "purpose"), field(text, "state")]);
 }
 
 async function fixture(t: TestContext, options: Partial<WatcherServiceOptions> = {}) {
@@ -178,20 +207,19 @@ test("a live PID the kernel gave to another process is dead, not running", async
   assert.equal((await service.stop("alpha", "reused")).state, "dead");
 });
 
-test("a liveness check that cannot answer reads dead, not running", async (t) => {
-  const { service } = await fixture(t, { launch: () => 424_242, ownsProcess: async () => undefined, signalGroup: () => {}, settleMs: 0 });
-  const watcher = await service.start("alpha", { purpose: "Unprovable", command: "sleep 30" });
-  assert.equal(watcher.state, "dead");
-  // With nothing proven gone, a restart would run the command a second time.
-  await assert.rejects(service.restart("alpha", watcher.id), /cannot prove/u);
-});
-
-test("a stop ends the processes of a watcher whose liveness HUI could not prove", async (t) => {
+test("a liveness check that cannot answer keeps the watcher running and says so, and a stop still ends it", async (t) => {
   const { service } = await fixture(t, { ownsProcess: async () => undefined, settleMs: 0 });
-  const watcher = await service.start("alpha", { purpose: "Unprovable but alive", command: "sleep 30" });
+  const watcher = await service.start("alpha", { purpose: "Unprovable", command: "sleep 30" });
   const pid = watcher.pid!;
-  assert.equal(watcher.state, "dead");
-  assert.equal((await service.stop("alpha", watcher.id)).state, "stopped");
+  // The wait is not over: nothing proved the process gone, so the card says what HUI could not confirm.
+  assert.equal(watcher.state, "running");
+  assert.equal(watcher.liveness, "unconfirmed");
+  assert.equal(watcher.endedAt, undefined);
+  // With nothing proven gone, a restart would run the command a second time.
+  await assert.rejects(service.restart("alpha", watcher.id), /Stop the watcher before restarting it/u);
+  const stopped = await service.stop("alpha", watcher.id);
+  assert.equal(stopped.state, "stopped");
+  assert.equal(stopped.liveness, undefined, "a settled watcher carries no running claim to qualify");
   await waitFor(() => !processGroupAlive(pid));
 });
 
@@ -205,21 +233,50 @@ test("an unanswered liveness check does not run a keep-running watcher's command
     logPath: join(logDir, "listener.log"), pid: 111_111, startedAt: new Date(Date.now() - 60_000).toISOString(), keepRunning: true,
   }] }));
   const launched: string[] = [];
+  let checks = 0;
   const { sessions, readRegistry } = conversations();
   const service = new WatcherService({
     sessions,
     readRegistry,
     file, logDir, pollMs: 10, settleMs: 0,
     launch: (script) => { launched.push(script); return 222_222; },
-    ownsProcess: async () => undefined,
+    ownsProcess: async () => { checks += 1; return undefined; },
     signalGroup: () => {},
   });
   t.onTestFinished(async () => { await service.dispose(); await rm(dir, { recursive: true, force: true }); });
   await service.initialize();
-  assert.equal(service.list("alpha")[0]?.state, "dead");
-  // Several polls later nothing has started a second copy of the command.
-  await delay(200);
+  assert.equal(service.list("alpha")[0]?.state, "running");
+  assert.equal(service.list("alpha")[0]?.liveness, "unconfirmed");
+  // Several polls later nothing has started a second copy of the command: every poll asks the liveness check again,
+  // so twenty of its questions are the window the old 200 ms delay stood for.
+  await waitFor(() => checks >= 20);
   assert.deepEqual(launched, []);
+});
+
+test.skipIf(process.platform !== "linux")("liveness needs no tool from PATH: a ps-less machine keeps a live watcher running and calls a gone one dead", async (t) => {
+  // A Nix-style PATH can carry no `ps` at all; /proc is what answers instead.
+  const bin = await mkdtemp(join(tmpdir(), "hui-watchers-pathless-"));
+  const sleep = execFileSync("/bin/sh", ["-c", "command -v sleep"], { encoding: "utf8" }).trim();
+  await symlink(sleep, join(bin, "sleep"));
+  const before = process.env["PATH"];
+  const restore = () => { if (before === undefined) delete process.env["PATH"]; else process.env["PATH"] = before; };
+  process.env["PATH"] = bin;
+  t.onTestFinished(async () => { restore(); await rm(bin, { recursive: true, force: true }); });
+  const { service } = await fixture(t, { settleMs: 0 });
+  const watcher = await service.start("alpha", { purpose: "Wait without ps", command: "printf 'waiting\\n'; sleep 30" });
+  const pid = watcher.pid!;
+  t.onTestFinished(() => { try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ } });
+  // The shell that just started is proven by its own command line, with no tool to ask.
+  assert.equal(watcher.state, "running");
+  assert.equal(watcher.liveness, undefined);
+  // A poll answered the same way rather than falling back on the launch itself.
+  await waitFor(() => service.list("alpha")[0]?.lastLine === "waiting");
+  assert.equal(service.list("alpha")[0]?.state, "running");
+  assert.equal(service.list("alpha")[0]?.liveness, undefined);
+  // Killed with no exit status, the same check says the process is not there.
+  process.kill(-pid, "SIGKILL");
+  await waitFor(() => service.list("alpha")[0]?.state === "dead");
+  assert.equal(service.list("alpha")[0]?.liveness, undefined, "a proven death is not an unconfirmed one");
 });
 
 test("initialize tells each session about its watchers once the registry is read", async (t) => {
@@ -570,7 +627,7 @@ test("after a gateway restart only the keep-running watchers that died start aga
 
 test("a watcher that ends tells its conversation once", async (t) => {
   const { service, delivered } = await fixture(t);
-  await service.start("alpha", { purpose: "Quick failure", command: "printf 'boom\\n'; exit 3" });
+  const first = await service.start("alpha", { purpose: "Quick failure", command: "printf 'boom\\n'; exit 3" });
   await waitFor(() => delivered.length > 0);
   assert.equal(delivered.length, 1);
   assert.equal(delivered[0]!.sessionId, "alpha");
@@ -579,9 +636,14 @@ test("a watcher that ends tells its conversation once", async (t) => {
   assert.match(delivered[0]!.text, /state: failed/u);
   assert.match(delivered[0]!.text, /exit_code: 3/u);
   assert.match(delivered[0]!.text, /last_output: boom/u);
-  // One event per settle: later polls do not repeat it.
-  await delay(300);
-  assert.equal(delivered.length, 1);
+  // One event per settle: the second watcher's announcement is the proof polling kept going past the first, and it
+  // arrives after the first's own, which is not repeated.
+  const second = await service.start("alpha", { purpose: "Quick success", command: "printf 'later\\n'" });
+  await waitFor(() => delivered.length > 1);
+  assert.deepEqual(announced(delivered), [
+    [first.id, "Quick failure", "failed"],
+    [second.id, "Quick success", "done"],
+  ]);
 });
 
 test("a busy conversation is steered instead of prompted", async (t) => {
@@ -619,17 +681,24 @@ test("a settle from before this gateway started is announced again only when it 
   t.onTestFinished(async () => { await service.dispose(); await rm(dir, { recursive: true, force: true }); });
   await service.initialize();
   await waitFor(() => delivered.length > 0);
-  await delay(200);
   assert.equal(delivered.length, 1);
   assert.match(delivered[0]!.text, /id: found/u);
+  // Only the interrupted settle is announced, never the ones HUI already told or never saw end: a later settle is
+  // announced after it, and the list names exactly these two.
+  const later = await service.start("alpha", { purpose: "Later settle", command: "printf 'later\\n'" });
+  await waitFor(() => delivered.length > 1);
+  assert.deepEqual(announced(delivered), [["found", "found", "done"], [later.id, "Later settle", "done"]]);
 });
 
 test("an operator stop announces nothing", async (t) => {
   const { service, delivered } = await fixture(t);
   const watcher = await service.start("alpha", { purpose: "Stopped by hand", command: "sleep 30" });
   await service.stop("alpha", watcher.id);
-  await delay(300);
-  assert.deepEqual(delivered, []);
+  // An operator stop is not a settle: the next watcher's own settle is the only event the conversation ever hears.
+  const later = await service.start("alpha", { purpose: "Later settle", command: "printf 'later\\n'" });
+  await waitFor(() => delivered.length > 0);
+  assert.deepEqual(announced(delivered), [[later.id, "Later settle", "done"]]);
+  assert.equal(delivered[0]!.via, "prompt");
 });
 
 test("a keep-running watcher that starts again announces nothing", async (t) => {
@@ -648,8 +717,12 @@ test("a keep-running watcher that starts again announces nothing", async (t) => 
   t.onTestFinished(async () => { await service.dispose(); await rm(dir, { recursive: true, force: true }); });
   await service.initialize();
   await waitFor(() => service.list("alpha")[0]?.state === "running");
-  await delay(200);
-  assert.deepEqual(delivered, []);
+  // A keep-running watcher starting again is not a settle: the next watcher's own settle, read from the exit its
+  // wrapper would record, is the only event the conversation ever hears.
+  const later = await service.start("alpha", { purpose: "Later settle", command: "sleep 30" });
+  await writeFile(join(logDir, `${later.id}.exit`), "0\n");
+  await waitFor(() => delivered.length > 0);
+  assert.deepEqual(announced(delivered), [[later.id, "Later settle", "done"]]);
 });
 
 test("an event nobody could take yet is delivered on a later poll", async (t) => {

@@ -52,7 +52,8 @@ test("Expand fills the bot's view and Show the chat beside brings it back with t
   await expect(header).toBeVisible();
   await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBe(344);
   await expect(transcript.getByText(REPLY)).toBeVisible();
-  await expect(screen.getByLabel("Message")).toHaveValue("A draft I have not sent");
+  // The form field keeps the draft's source; the visible editor draws the Slack markers away.
+  await expect(screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown")).toHaveValue("A draft I have not sent");
   await expect.poll(async () => Math.round((await anchor.boundingBox())!.y)).toBe(Math.round(scrolled));
 
   await screen.getByRole("button", "Expand the panel").tap();
