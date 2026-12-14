@@ -46,7 +46,7 @@ hui-browser-pane {
   height: 32px;
   margin: -16px 0 0 -16px;
   pointer-events: none;
-  animation: hui-browser-pointer-fade 1.6s ease-in forwards;
+  animation: hui-browser-pointer-fade 1.6s var(--ease-out) forwards;
 }
 .hui-browser-pointer::before,
 .hui-browser-pointer::after { content: ""; position: absolute; border-radius: 50%; }
@@ -54,7 +54,7 @@ hui-browser-pane {
   inset: 0;
   border: 2px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 18%, transparent);
-  animation: hui-browser-pointer-ring 1.6s ease-out forwards;
+  animation: hui-browser-pointer-ring 1.6s var(--ease-out) forwards;
 }
 .hui-browser-pointer::after {
   inset: 11px;
@@ -100,7 +100,7 @@ hui-browser-preview { display: block; width: 100%; max-width: 560px; margin-top:
   background: color-mix(in srgb, var(--muted) 12%, transparent);
 }
 .hui-browser-preview__chip--live { color: var(--ok, #1a7f37); background: color-mix(in srgb, var(--ok, #1a7f37) 12%, transparent); }
-.hui-browser-preview__dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: hui-browser-live 1.6s ease-in-out infinite; }
+.hui-browser-preview__dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: hui-browser-live 1.6s var(--ease-in-out) infinite; }
 @keyframes hui-browser-live {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }

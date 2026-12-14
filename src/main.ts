@@ -70,7 +70,7 @@ async function resolveAppearance(): Promise<void> {
   // The gateway's settings no longer carry appearance, but every page reads them, so they still load beside the
   // theme files rather than after the first render.
   await Promise.all([loadThemes(), loadSettings()]);
-  applyThemeMode(appearance.themeMode, (await applyTheme(appearance.theme)) ?? "both");
+  applyThemeMode(appearance.themeMode, (await applyTheme(appearance.theme, { transition: false })) ?? "both");
   rememberBootLook(appearance.themeMode);
 }
 

@@ -6,7 +6,8 @@
  */
 import { readAppearance } from "../appearance/store.ts";
 import { fetchThemeFile, fetchThemeList, postThemeImport, type ThemeRef } from "../../api/themes.ts";
-import { applyThemeMode, type ThemeMode, type ThemeVariant } from "./theme.ts";
+import { rememberBootLook } from "../boot-screen.ts";
+import { applyThemeMode, applyWithViewTransition, type ThemeMode, type ThemeVariant } from "./theme.ts";
 import { accentSurfaces, mapTheme, swatchesFor, type AccentSurfaces, type ShadcnTheme, type ThemeSwatches } from "./shadcn-theme.ts";
 
 export { accentSurfaces, type AccentSurfaces } from "./shadcn-theme.ts";
@@ -133,7 +134,10 @@ export async function loadThemes(): Promise<readonly ThemeRef[]> {
  * not resolve — in which case nothing is committed, so the previous theme stays
  * fully in place instead of half-applied.
  */
-export async function applyTheme(id: string): Promise<ThemeVariant | undefined> {
+export async function applyTheme(
+  id: string,
+  { transition = true }: { transition?: boolean } = {},
+): Promise<ThemeVariant | undefined> {
   const theme = themes.find((candidate) => candidate.id === id) ?? themes[0];
   if (!theme) {
     return undefined;
@@ -143,28 +147,41 @@ export async function applyTheme(id: string): Promise<ThemeVariant | undefined> 
   if (!mapped) {
     return undefined;
   }
-  // Built-ins use the complete version-pinned CSS, including shadows/focus.
-  // Preview JSON is not a substitute. A user file with the same id stays custom.
-  const palette = builtinPalette(theme);
-  const tokens = palette ? {} : mapped.tokens;
-  applyTokens(tokens);
-  selectedTokens = tokens;
-  selectedSurfaces = accentSurfaces(mapped.modes);
-  applyAccent(readAppearance().accent);
-  document.documentElement.dataset["themeFamily"] = theme.id;
-  document.documentElement.dataset["themePalette"] = palette ?? "custom";
+  // The picker reads the selection back as soon as this resolves, a frame before the page repaints.
   selectedId = theme.id;
   selectedVariant = mapped.variant;
-  // The variant is what decides the forced color-scheme, so it is re-applied
-  // here rather than left to each caller. Forgetting it is how a dark-only
-  // theme ends up under light native controls.
-  applyThemeMode(readAppearance().themeMode, selectedVariant);
+  const paint = () => {
+    // Built-ins use the complete version-pinned CSS, including shadows/focus.
+    // Preview JSON is not a substitute. A user file with the same id stays custom.
+    const palette = builtinPalette(theme);
+    const tokens = palette ? {} : mapped.tokens;
+    applyTokens(tokens);
+    selectedTokens = tokens;
+    selectedSurfaces = accentSurfaces(mapped.modes);
+    applyAccent(readAppearance().accent);
+    document.documentElement.dataset["themeFamily"] = theme.id;
+    document.documentElement.dataset["themePalette"] = palette ?? "custom";
+    // The variant is what decides the forced color-scheme, so it is re-applied
+    // here rather than left to each caller. Forgetting it is how a dark-only
+    // theme ends up under light native controls.
+    applyThemeMode(readAppearance().themeMode, selectedVariant);
+    // From the painted document; a write after the callback caches the colours it replaced.
+    rememberBootLook();
+  };
+  if (transition) {
+    applyWithViewTransition(paint);
+  } else {
+    paint();
+  }
   return selectedVariant;
 }
 
 /** Applies the mode against the active theme's variant, never in isolation. */
 export function applyMode(mode: ThemeMode): void {
-  applyThemeMode(mode, selectedVariant);
+  applyWithViewTransition(() => {
+    applyThemeMode(mode, selectedVariant);
+    rememberBootLook();
+  });
 }
 
 /**

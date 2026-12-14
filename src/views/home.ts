@@ -76,6 +76,7 @@ import { parseSlackLink } from "../lib/markdown/slack-link.ts";
 import { expandedSkillText, splitSkillBlock } from "../lib/skill-block.ts";
 import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingLabel, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
 import { activityTrail, usefulReference } from "../lib/activity-trail.ts";
+import { foldClosed } from "../lib/fold-motion.ts";
 import { conversationMarkers } from "./chat/position-rail-model.ts";
 import { positionRail } from "./chat/position-rail.ts";
 import { stickyPrompt } from "./chat/sticky-prompt.ts";
@@ -1462,7 +1463,8 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
               // then closes on its own, until the trail is opened again.
               if (details.open) for (const key of groupKeys) props.onActivityExpanded(activityGroupClosedKey(key), false);
             }}>
-            <summary class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head" data-testid="activity-trail">
+            <summary class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head" data-testid="activity-trail"
+              @click=${(event: Event) => foldClosed((event.currentTarget as Element).closest("details"), event)}>
               <span class="chat-activity-group__icon" aria-hidden="true">${chevronDownIcon}</span>
               <span class=${live ? "chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live" : "chat-activity-group__label chat-activity-trail__label"}>${trail.label}</span>
               ${trail.failed ? html`<span class="chat-activity-trail__failed"><span class="chat-activity-trail__failed-mark" aria-hidden="true">${icons.alertTriangle}</span>${trail.failed === 1 ? "failed" : `${trail.failed} failed`}</span>` : nothing}
