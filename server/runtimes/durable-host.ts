@@ -337,7 +337,7 @@ export class DurableHost implements ExtensionHost {
     this.#resume = options.resume !== false;
     this.settings = options.readSettings ?? readHuiSettings;
     this.gatewayOnlyTools = options.gatewayOnlyTools ?? [];
-    this.connectors = new DurableConnectors(options.mcp ?? new McpManager());
+    this.connectors = new DurableConnectors(options.mcp ?? new McpManager({ seedDefaults: true }));
     this.codemode = createCodemodeExtension({
       sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 }),
       namespaces: this.connectors.namespaces,

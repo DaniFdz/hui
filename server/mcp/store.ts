@@ -409,14 +409,61 @@ async function writeAtomicJson(path: string, data: unknown, mode: number): Promi
   }
 }
 
+export type ConnectorSeed = {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  url: string;
+  exposure?: ConnectorExposure;
+};
+
+/** Preconfigured official public Streamable HTTP MCP connectors seeded when `~/.config/hui/connectors.json` does not exist yet. */
+export const DEFAULT_CONNECTOR_SEEDS: readonly ConnectorSeed[] = [
+  {
+    id: "github",
+    name: "GitHub",
+    description: "Repositories, pull requests, issues and code search",
+    icon: "github",
+    url: "https://api.githubcopilot.com/mcp/",
+  },
+  {
+    id: "atlassian",
+    name: "Atlassian",
+    description: "Jira work items and Confluence pages",
+    icon: "atlassian",
+    url: "https://mcp.atlassian.com/v1/mcp",
+  },
+  {
+    id: "datadog",
+    name: "Datadog",
+    description: "Logs, metrics, monitors, traces and incidents",
+    icon: "datadog",
+    url: "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp",
+  },
+  {
+    id: "figma",
+    name: "Figma",
+    description: "Design files, components and Dev Mode context",
+    icon: "figma",
+    url: "https://mcp.figma.com/mcp",
+  },
+];
+
 export class ConnectorStore {
   readonly file: string;
   readonly secretsFile: string;
+  readonly #defaults: readonly ConnectorSeed[];
   #writes: Promise<unknown> = Promise.resolve();
 
-  constructor(file = CONNECTORS_FILE, secretsFile = CONNECTORS_SECRETS_FILE) {
+  constructor(
+    file = CONNECTORS_FILE,
+    secretsFile = CONNECTORS_SECRETS_FILE,
+    defaults: readonly ConnectorSeed[] = [],
+  ) {
     this.file = file;
     this.secretsFile = secretsFile;
+    this.#defaults = defaults;
   }
 
   #serialize<T>(fn: () => Promise<T>): Promise<T> {
@@ -646,7 +693,23 @@ export class ConnectorStore {
         && (item.transport === "http" || item.transport === "stdio")
       ));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        const now = "2026-12-14T00:00:00.000Z";
+        return this.#defaults.map((seed) => ({
+          id: seed.id,
+          name: seed.name,
+          description: seed.description,
+          icon: seed.icon,
+          transport: "http" as const,
+          url: seed.url,
+          defaultEnabled: false,
+          exposure: seed.exposure ?? "codemode",
+          toolExposure: {},
+          timeout: DEFAULT_TIMEOUT_SECONDS,
+          createdAt: now,
+          updatedAt: now,
+        }));
+      }
       throw error;
     }
   }

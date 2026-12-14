@@ -2,10 +2,12 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-test("Connectors page adds, filters, inspects in detail drawer and normal chats toggle them from nested + submenu", { tags: ["PAGE-047"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Connectors page ships preconfigured defaults, adds, filters, inspects in detail drawer and normal chats toggle them from nested + submenu", { tags: ["PAGE-047"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.open("/connectors");
   await expect(screen.getByLabel("Connectors")).toBeVisible();
-  await expect(screen.getByText("No MCP connectors yet")).toBeVisible();
+  for (const name of ["GitHub", "Atlassian", "Datadog", "Figma"]) {
+    await expect(screen.getByText(name, { exact: true })).toBeVisible();
+  }
 
   // Open and close the Add connector modal via its close button.
   await screen.getByRole("button", "Add connector").first().tap();
@@ -26,13 +28,6 @@ test("Connectors page adds, filters, inspects in detail drawer and normal chats 
   await expect(screen.getByLabel("Connector details")).toBeHidden();
 
   // Exercise the status segmented filter and search filter.
-  await hui.api("POST", "/__hui/connectors", {
-    name: "Alpha",
-    transport: "http",
-    url: "http://127.0.0.1:1/mcp",
-    defaultEnabled: false,
-  });
-  await hui.reload();
   const statusFilter = screen.getByLabel("Connector status filter");
   await expect(statusFilter).toBeVisible();
   await statusFilter.getByRole("button", "Active").tap();
@@ -41,8 +36,8 @@ test("Connectors page adds, filters, inspects in detail drawer and normal chats 
 
   const filter = screen.getByLabel("Filter connectors");
   await expect(filter).toBeVisible();
-  await filter.fill("Alpha");
-  await expect(screen.getByText("Alpha")).toBeVisible();
+  await filter.fill("Figma");
+  await expect(screen.getByText("Figma")).toBeVisible();
   await expect(screen.getByText("Docs MCP")).toBeHidden();
   await filter.fill("");
 
@@ -84,8 +79,6 @@ test("Connectors page adds, filters, inspects in detail drawer and normal chats 
     return found?.connectors?.["docs-mcp"];
   }).toBe(false);
 
-  // Clean up test connectors.
-  for (const id of ["alpha", "docs-mcp"]) {
-    await hui.api("DELETE", `/__hui/connectors/${id}`);
-  }
+  // Clean up test connector.
+  await hui.api("DELETE", "/__hui/connectors/docs-mcp");
 });

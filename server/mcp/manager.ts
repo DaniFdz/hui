@@ -24,6 +24,7 @@ import { ConnectorAuthStore, ConnectorOAuthService } from "./oauth.ts";
 import {
   ConnectorInputError,
   ConnectorStore,
+  DEFAULT_CONNECTOR_SEEDS,
   connectorToolName,
   matchToolExposure,
   oauthViewOf,
@@ -153,6 +154,8 @@ export type McpManagerOptions = {
   file?: string;
   secretsFile?: string;
   authFile?: string;
+  /** Seed HUI's built-in preconfigured connectors when `connectors.json` does not exist yet. */
+  seedDefaults?: boolean;
   createTransport?: McpTransportFactory;
   onChange?: () => void;
 };
@@ -167,7 +170,11 @@ export class McpManager {
   #closed = false;
 
   constructor(options: McpManagerOptions = {}) {
-    this.store = new ConnectorStore(options.file ?? CONNECTORS_FILE, options.secretsFile ?? CONNECTORS_SECRETS_FILE);
+    this.store = new ConnectorStore(
+      options.file ?? CONNECTORS_FILE,
+      options.secretsFile ?? CONNECTORS_SECRETS_FILE,
+      options.seedDefaults ? DEFAULT_CONNECTOR_SEEDS : [],
+    );
     this.oauth = new ConnectorOAuthService(new ConnectorAuthStore(options.authFile ?? CONNECTORS_AUTH_FILE), (id) => {
       void this.#onOAuthSignedIn(id);
     });

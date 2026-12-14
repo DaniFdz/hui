@@ -6,6 +6,7 @@ import { afterEach, describe, it } from "vitest";
 import {
   ConnectorInputError,
   ConnectorStore,
+  DEFAULT_CONNECTOR_SEEDS,
   connectorToolName,
   matchToolExposure,
   resolveConnectorEnv,
@@ -131,5 +132,17 @@ describe("ConnectorStore", () => {
     assert.deepEqual(resolveEffectiveConnectorIds(connectors), ["a", "c"]);
     assert.deepEqual(resolveEffectiveConnectorIds(connectors, { a: false, b: true }), ["b", "c"]);
     assert.deepEqual(resolveEffectiveConnectorIds(connectors, { a: false, b: true }, { a: true, c: false }), ["a", "b"]);
+  });
+
+  it("seeds default preconfigured connectors when connectors.json is absent and never resurrects deleted ones", async () => {
+    const dir = await tempDir();
+    const store = new ConnectorStore(join(dir, "connectors.json"), join(dir, "connectors-secrets.json"), DEFAULT_CONNECTOR_SEEDS);
+    const seeded = await store.list();
+    assert.deepEqual(seeded.map((c) => c.id), ["github", "atlassian", "datadog", "figma"]);
+    assert.ok(seeded.every((c) => c.defaultEnabled === false && c.exposure === "codemode"));
+
+    assert.ok(await store.remove("figma"));
+    const afterDelete = await store.list();
+    assert.deepEqual(afterDelete.map((c) => c.id), ["github", "atlassian", "datadog"]);
   });
 });

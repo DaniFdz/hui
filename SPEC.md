@@ -4172,7 +4172,10 @@ and on synced remote workers, which receive those files in their mirror under
 disables PI's per-session `builtin:mcp` in Durable sessions.
 
 - **Top-level Connectors page (`/connectors`)**: reachable from the primary sidebar
-  alongside Dashboard, Contributions, Sessions and Usage. Supports adding, editing,
+  alongside Dashboard, Contributions, Sessions and Usage. Ships preconfigured (off by
+  default until enabled or signed in) with **GitHub**, **Atlassian**, **Datadog**, and
+  **Figma** official public Streamable HTTP endpoints when `~/.config/hui/connectors.json`
+  does not exist yet. Supports adding, editing,
   probing/reconnecting and deleting Streamable HTTP and stdio connectors, toggling
   `defaultEnabled`, choosing `codemode` (default, auto-falling back to `deferred` via
   `tool_search` when Codemode is off), `deferred` or `direct` exposure, overriding
