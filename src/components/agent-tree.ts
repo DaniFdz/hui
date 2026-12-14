@@ -49,7 +49,7 @@ function cardSummary(node: AgentTreeNode): string {
   if (session.failure) return session.failure;
   if (session.question?.title) return session.question.title;
   if (session.initialPrompt && !session.initialPrompt.startsWith("E2E_")) return session.initialPrompt;
-  if (session.bot) return `@${session.bot.handle} · ${session.group}`;
+  if (session.bot) return session.group ? `@${session.bot.handle} · ${session.group}` : `@${session.bot.handle}`;
   if (coordination?.prLabel) return `${session.group} · PR ${coordination.prLabel} (${coordination.state})`;
   if (coordination) return `${session.group} · ${coordination.state}`;
   return session.subagent ? `Subagent in ${session.group}` : session.group || session.displayCwd;

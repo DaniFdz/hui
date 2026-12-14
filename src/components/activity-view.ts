@@ -171,7 +171,8 @@ export class HuiActivityView extends HuiElement {
               span.timed ? formatCompactDuration(span.durationMs) : "",
               span.costUsd !== undefined && span.costUsd > 0 ? formatUsd(span.costUsd) : "",
             ].filter(Boolean).join(" · ") || (span.tokens ? `${compactTokens(span.tokens)} tok` : "");
-            const placeRight = span.offsetPercent + span.widthPercent < 72;
+            const insideBar = span.widthPercent >= 65;
+            const placeRight = !insideBar && span.offsetPercent + span.widthPercent < 72;
             return html`<li>
               <button type="button" class="wf-row ${selectedSpan?.id === span.id ? "wf-row--selected" : ""}"
                 data-testid="activity-trace-span"
@@ -185,10 +186,12 @@ export class HuiActivityView extends HuiElement {
                   <span class="wf-row__grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
                   <span class="wf-bar wf-bar--${span.kind} ${span.failed ? "wf-bar--failed" : ""} ${span.running ? "wf-bar--running" : ""}"
                     style=${`left: ${span.offsetPercent.toFixed(1)}%; width: ${span.widthPercent.toFixed(1)}%`}></span>
-                  ${inlineMeta ? html`<span class="wf-bar__meta"
-                    style=${placeRight
-                      ? `left: calc(${(span.offsetPercent + span.widthPercent).toFixed(1)}% + 6px)`
-                      : `right: calc(${(100 - span.offsetPercent).toFixed(1)}% + 6px)`}>${inlineMeta}</span>` : nothing}
+                  ${inlineMeta ? html`<span class="wf-bar__meta ${insideBar ? "wf-bar__meta--inside" : ""}"
+                    style=${insideBar
+                      ? `right: calc(${(100 - span.offsetPercent - span.widthPercent).toFixed(1)}% + 8px)`
+                      : placeRight
+                        ? `left: calc(${(span.offsetPercent + span.widthPercent).toFixed(1)}% + 6px)`
+                        : `right: calc(${(100 - span.offsetPercent).toFixed(1)}% + 6px)`}>${inlineMeta}</span>` : nothing}
                 </span>
               </button>
             </li>`;
