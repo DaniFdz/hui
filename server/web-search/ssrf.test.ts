@@ -26,7 +26,9 @@ const RANGES: readonly { range: string; inside: readonly string[]; outside: read
   // inside is that public address.
   { range: "::/96", inside: ["::2", "::127.0.0.1", "::10.0.0.5", "::192.168.1.1"], outside: ["::8.8.8.8"] },
   { range: "::ffff:0:0:0/96", inside: ["::ffff:0:127.0.0.1", "::ffff:0:10.0.0.5"], outside: ["::ffff:0:8.8.8.8"] },
-  { range: "64:ff9b:1::/48", inside: ["64:ff9b:1::127.0.0.1", "64:ff9b:1::192.168.1.1"], outside: ["64:ff9b:1::8.8.8.8"] },
+  // The local-use NAT64 prefix is refused whole: its IPv4 address is not in the last four bytes, and it only names a
+  // target inside the network that runs it.
+  { range: "64:ff9b:1::/48", inside: ["64:ff9b:1::1", "64:ff9b:1:7f00:0:100:808:808", "64:ff9b:1::8.8.8.8"], outside: ["64:ff9b:2::1", "64:ff9a:1::1"] },
   { range: "100::/64", inside: ["100::1", "100::ffff:ffff:ffff:ffff"], outside: ["101::1", "2001:100::1"] },
   { range: "2001:db8::/32", inside: ["2001:db8::1", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff"], outside: ["2001:db9::1"] },
   { range: "2001::/32", inside: ["2001::1", "2001:0:ffff:ffff:ffff:ffff:ffff:ffff"], outside: ["2001:1::1"] },
@@ -49,10 +51,12 @@ test("every refused range is refused, and the address just outside it is not", (
 
 test("an IPv6 range is refused for what it is, and a form wrapping an IPv4 address for the address it wraps", () => {
   const refused: readonly { raw: string; host: string; why: RegExp }[] = [
-    // The four forms whose last four bytes are the IPv4 address HUI would reach.
+    // The IPv4 forms whose last four bytes are the IPv4 address HUI would reach.
     { raw: "http://[::127.0.0.1]/", host: "::7f00:1", why: /loopback/u },
     { raw: "http://[::ffff:0:10.0.0.5]/", host: "::ffff:0:a00:5", why: /private network/u },
-    { raw: "http://[64:ff9b:1::192.168.1.1]/", host: "64:ff9b:1::c0a8:101", why: /private network/u },
+    // The local-use NAT64 prefix is refused for what it is, wherever its IPv4 address sits in it.
+    { raw: "http://[64:ff9b:1::192.168.1.1]/", host: "64:ff9b:1::c0a8:101", why: /local-use NAT64/u },
+    { raw: "http://[64:ff9b:1:7f00:0:100:808:808]/", host: "64:ff9b:1:7f00:0:100:808:808", why: /local-use NAT64/u },
     // The ranges with no IPv4 address to check inside them.
     { raw: "http://[100::1]/", host: "100::1", why: /discard/u },
     { raw: "http://[2001:db8::1]/", host: "2001:db8::1", why: /documentation/u },
@@ -68,7 +72,26 @@ test("an IPv6 range is refused for what it is, and a form wrapping an IPv4 addre
   }
   // A public address inside one of the wrapping forms is that public address, and is fetched.
   assert.equal(isBlockedAddress("::ffff:0:8.8.8.8"), false);
-  assert.equal(isBlockedAddress("64:ff9b:1::8.8.8.8"), false);
+  assert.equal(isBlockedAddress("64:ff9b::8.8.8.8"), false);
+  // A public IPv6 address is fetched, and the local-use NAT64 prefix does not swallow the global one it is beside.
+  for (const address of ["2606:4700::1", "2a00:1450::1"]) assert.equal(isBlockedAddress(address), false, address);
+  assert.equal(assertFetchableUrl("http://[2606:4700::1]/").hostname, "[2606:4700::1]");
+  assert.equal(assertFetchableUrl("http://[2a00:1450::1]/").hostname, "[2a00:1450::1]");
+});
+
+test("the local-use NAT64 prefix is refused whole, and public IPv6 addresses beside it are fetched", () => {
+  // Every address in 64:ff9b:1::/48 is refused, including this one whose IPv4 bytes sit in the /48 positions.
+  const measured = "64:ff9b:1:7f00:0:100:808:808";
+  assert.equal(isBlockedAddress(measured), true);
+  assert.throws(
+    () => assertFetchableUrl(`http://[${measured}]/`),
+    (error: unknown) => error instanceof SsrfError && error.message.includes(measured) && /local-use NAT64/u.test(error.message),
+  );
+
+  for (const host of ["2606:4700::1", "2a00:1450::1"]) {
+    assert.equal(isBlockedAddress(host), false, `${host} is a public address`);
+    assert.equal(assertFetchableUrl(`http://[${host}]/`).hostname, `[${host}]`, `${host} is a page HUI may ask for`);
+  }
 });
 
 test("a public address and a string that is not an address are not addresses HUI refuses", () => {

@@ -20,6 +20,9 @@ import { clip } from "./text.ts";
 import { MAX_PASSAGES, PAGE_CACHE_CHARS, PAGE_CACHE_PAGES, PAGE_CACHE_SESSIONS, PAGE_CACHE_TOTAL_CHARS, PASSAGE_CHARS } from "./types.ts";
 import type { CachedPage, Passage } from "./types.ts";
 
+/** The most characters one line of a passage may take: the passage's own bound, less its two newlines, split three ways. */
+const LINE_CHARS = Math.floor((PASSAGE_CHARS - 2) / 3);
+
 /** One page as the cache holds it: every canonical spelling that finds it, its size, and when it was last read. */
 type Entry = { keys: string[]; page: CachedPage; chars: number; used: number };
 
@@ -162,10 +165,11 @@ export class PageStore {
  * The passages of a page that hold a query: the Markdown is split into lines, a passage starts at the first line that
  * holds one of the terms, and that line and the two after it — the same three-line window the match was decided in —
  * are its passage: its terms are checked in exactly the lines the reader is then shown (case-insensitively, in any
- * order, and never a match starting above the terms it found), and the passage is clipped to `PASSAGE_CHARS`.
- * Passages never overlap — the scan resumes past the last line a passage took — `total` counts every match in the page
- * and `passages` is cut to `count` and to `MAX_PASSAGES`. An empty `find` finds nothing, because a search for nothing
- * is a listing, not a search.
+ * order, and never a match starting above the terms it found). Each of those lines is clipped on its own to a third of
+ * `PASSAGE_CHARS`, so a long line cannot spend the budget of the lines below it; a line longer than its share is
+ * clipped around the first query term it holds, so the term that made the match stays visible. Passages never overlap —
+ * the scan resumes past the last line a passage took — `total` counts every match in the page and `passages` is cut to
+ * `count` and to `MAX_PASSAGES`. An empty `find` finds nothing, because a search for nothing is a listing, not a search.
  */
 export function findInPage(page: CachedPage, find: string, count: number): { total: number; passages: Passage[] } {
   const terms = find.toLowerCase().split(/\s+/u).filter((term) => term !== "");
@@ -190,10 +194,32 @@ export function findInPage(page: CachedPage, find: string, count: number): { tot
     }
     total++;
     if (passages.length < wanted) {
-      passages.push({ line: index + 1, text: clip(lines.slice(index, to).join("\n"), PASSAGE_CHARS) });
+      passages.push({ line: index + 1, text: passageOf(lines.slice(index, to), folded.slice(index, to), terms) });
     }
     // The passage took the three lines the match was decided in, so the next match starts after them.
     index = Math.max(index + 1, to);
   }
   return { total, passages };
+}
+
+/**
+ * One passage's text: the three lines of the matched window, each clipped to its own share of the passage budget. A line
+ * within its share is shown whole; a longer one is clipped around the earliest query term it holds, so no term is lost
+ * because the line above it was long.
+ */
+function passageOf(lines: readonly string[], folded: readonly string[], terms: readonly string[]): string {
+  const shown = lines.map((line, offset) => clipLine(line, folded[offset] ?? "", terms));
+  return shown.join("\n");
+}
+
+/** One line of a passage, clipped to its share around the first term it holds: at most `LINE_CHARS` characters. */
+function clipLine(line: string, folded: string, terms: readonly string[]): string {
+  if (line.length <= LINE_CHARS) return line;
+  let at = -1;
+  for (const term of terms) {
+    const found = folded.indexOf(term);
+    if (found >= 0 && (at < 0 || found < at)) at = found;
+  }
+  const start = at < 0 ? 0 : Math.min(at, line.length - LINE_CHARS);
+  return clip(line.slice(start), LINE_CHARS);
 }

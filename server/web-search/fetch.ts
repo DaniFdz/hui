@@ -16,14 +16,12 @@
  */
 import { detectAntibotChallenge } from "../browser/antibot.ts";
 import { canonicalUrl } from "./canonical.ts";
-import { HttpFailure, MAX_REDIRECTS, type HttpOptions } from "./http.ts";
+import { HttpFailure, MAX_REDIRECTS, mediaType, type HttpOptions } from "./http.ts";
 import { extractReadable } from "./readable.ts";
 import { assertFetchableUrl, SsrfError } from "./ssrf.ts";
 import { clip, fenceFor } from "./text.ts";
-import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, PAGE_CACHE_CHARS, WebFetchError, type CachedPage, type HttpRequest, type HttpResponse } from "./types.ts";
+import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, HTML_TYPES, PAGE_CACHE_CHARS, WebFetchError, type CachedPage, type HttpRequest, type HttpResponse } from "./types.ts";
 
-/** The content types that are a document, and therefore Markdown once `readable.ts` has read them. */
-const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
 /** The types HUI hands over as they are, because they are already prose rather than markup. */
 const TEXT_TYPES = new Set(["text/plain", "text/markdown", "application/json"]);
 /**
@@ -76,21 +74,29 @@ export function createFetcher(deps: FetchDeps): (url: string, options: { signal?
     const address = canonicalUrl(target.href) || target.href;
     /** The address the page was served from: the last hop of any redirect, with its own spelling kept canonical. */
     const served = canonicalUrl(response.url) || response.url || address;
-    if ((response.status < 200 || response.status >= 300) && !CHALLENGE_STATUSES.has(response.status)) {
-      throw httpStatus(served, response.status);
-    }
+    // The status is decided before the type: a refusal served as a PDF is a refusal, not an unsupported type.
+    const statusIsChallenge = CHALLENGE_STATUSES.has(response.status);
+    if (!statusIsChallenge && (response.status < 200 || response.status >= 300)) throw httpStatus(served, response.status);
 
     const type = mediaType(response.headers["content-type"]);
-    if (type !== "" && !HTML_TYPES.has(type) && !TEXT_TYPES.has(type)) {
+    /** A document, which `readable.ts` turns into Markdown and the challenge detector reads as HTML. */
+    const document = type === "" || HTML_TYPES.has(type);
+    /** A type the detector may read: HTML-like, plain text (which a host may mislabel an interstitial as) or absent. */
+    const challengeable = document || type === "text/plain";
+    if (!document && !TEXT_TYPES.has(type)) {
+      // A challenge status with a type that is no document is still the status, not an unsupported type: there is no
+      // page either way, and the refusal is what the target said.
+      if (statusIsChallenge) throw httpStatus(served, response.status);
       throw new WebFetchError("unsupported-type", `${served} is ${type}, and HUI reads HTML and text pages: open it with the browser tool instead.`);
     }
+    if (statusIsChallenge && !challengeable) throw httpStatus(served, response.status);
 
     let title = "";
     let publishedAt: string | null = null;
     let markdown = "";
     let shell = false;
     let challenge: string | undefined;
-    if (HTML_TYPES.has(type) || type === "") {
+    if (document) {
       // A document that names no type is read as a page: the alternative is refusing a page a server mislabelled.
       const readable = extractReadable(response.body, served);
       title = readable.title;
@@ -100,14 +106,24 @@ export function createFetcher(deps: FetchDeps): (url: string, options: { signal?
       // The body is read even when the answer was a content status: Cloudflare answers 200 with a managed challenge.
       const detected = detectAntibotChallenge({ url: served, status: response.status, headers: response.headers, html: response.body });
       if (detected !== null) challenge = detected.kind;
+    } else if (challengeable) {
+      // `text/plain` may be an interstitial a host mislabelled: the detector reads it, and only a plain page becomes text.
+      const detected = detectAntibotChallenge({ url: served, status: response.status, headers: response.headers, html: response.body });
+      if (detected !== null) {
+        challenge = detected.kind;
+      } else {
+        markdown = response.body;
+        title = nameOf(served);
+      }
     } else {
       markdown = type === "application/json" ? fenced(response.body) : response.body;
       title = nameOf(served);
     }
 
     // A status kept for the challenge check that turned out to be no challenge is an ordinary HTTP failure: a plain
-    // 403 is not a page, and returning its body as content would report a refusal as a read.
-    if (challenge === undefined && (response.status < 200 || response.status >= 300)) throw httpStatus(served, response.status);
+    // 403 or 429 is not a page, and neither is a 202, whose body is only an acknowledgement and never content HUI read.
+    const accepted = response.status >= 200 && response.status < 300 && response.status !== 202;
+    if (challenge === undefined && !accepted) throw httpStatus(served, response.status);
 
     // The copy the cache keeps is the cache's cap, never the call's budget: `find` reads this copy, so cutting it to
     // `MAX_MARKDOWN_CHARS` here is what would hide the words a long page holds.
@@ -166,12 +182,6 @@ function transportFailure(error: unknown, refusal: string | undefined): Error {
     return error;
   }
   return error instanceof Error ? error : new Error(String(error));
-}
-
-/** A `content-type` down to its media type: `Text/HTML; charset=utf-8` is `text/html`. */
-function mediaType(header: string | undefined): string {
-  if (header === undefined) return "";
-  return header.split(";")[0]?.trim().toLowerCase() ?? "";
 }
 
 /** A JSON answer as Markdown: one fenced block, in a fence longer than any run of backticks the body already holds. */

@@ -210,3 +210,19 @@ test("a passage is clipped to PASSAGE_CHARS and an empty query finds nothing", (
   assert.deepEqual(findInPage(page, "", 5), { total: 0, passages: [] });
   assert.deepEqual(findInPage(page, "   \t ", 5), { total: 0, passages: [] });
 });
+
+test("a long matched line cannot spend the budget of the lines below it, so every term stays in the passage", () => {
+  // The first line is 426 characters with its term at offset 300; the second term sits two lines below it. Clipping the
+  // whole window would cut the third line away; each line is clipped on its own instead.
+  const long = `${"x".repeat(300)}needle${"x".repeat(120)}`;
+  assert.equal(long.length, 426);
+  const page = cached("https://example.com/long", `${long}\nline 2: filler\nline 3: beta sits here\nline 4: tail`);
+
+  const found = findInPage(page, "needle beta", 1);
+
+  assert.equal(found.total, 1);
+  const text = found.passages[0]?.text ?? "";
+  assert.ok(text.includes("needle"), "the term in the long first line survives its clipping");
+  assert.ok(text.includes("beta sits here"), "and the term two lines below is not cut away by it");
+  assert.ok(text.length <= PASSAGE_CHARS, "the passage still fits the passage budget");
+});

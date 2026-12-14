@@ -54,11 +54,14 @@ const IPV4_REFUSED: readonly Refusal[] = [
 
 /**
  * The IPv6 ranges HUI refuses for what they are, without an IPv4 address to check inside them. The ones that carry an
- * IPv4 address are the prefixes below this table, checked as the IPv4 address they reach.
+ * IPv4 address in their last four bytes are the prefixes below this table, checked as the IPv4 address they reach; the
+ * local-use NAT64 prefix is refused whole here instead, because its IPv4 address does not sit in those bytes and it never
+ * names a public page's address.
  */
 const IPV6_REFUSED: readonly Refusal[] = [
   { octets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 128, why: "it is the unspecified address" }, // ::
   { octets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], bits: 128, why: "it is this machine's loopback address" }, // ::1
+  { octets: [0, 0x64, 0xff, 0x9b, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 48, why: "it is a local-use NAT64 prefix, which only names an IPv4 target inside its own network" }, // 64:ff9b:1::/48
   { octets: [0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 64, why: "it is a discard-only address" }, // 100::/64
   { octets: [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 32, why: "it is a documentation address" }, // 2001:db8::/32
   { octets: [0x20, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 32, why: "it is a Teredo tunnel address" }, // 2001::/32
@@ -76,8 +79,6 @@ const IPV4_COMPATIBLE: Prefix = { octets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 const IPV4_TRANSLATABLE: Prefix = { octets: [0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0], bits: 96 };
 /** `64:ff9b::/96`: the NAT64 well-known prefix, whose last four bytes are the IPv4 address HUI would reach. */
 const NAT64_WELL_KNOWN: Prefix = { octets: [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 96 };
-/** `64:ff9b:1::/48`: the local-use NAT64 prefix of RFC 8215, whose last four bytes are the IPv4 address HUI would reach. */
-const NAT64_LOCAL: Prefix = { octets: [0, 0x64, 0xff, 0x9b, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 48 };
 /** `2002::/16`: 6to4, whose bytes 2 to 5 are the IPv4 address the tunnel reaches. */
 const SIX_TO_FOUR: Prefix = { octets: [0x20, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bits: 16 };
 
@@ -162,8 +163,7 @@ function refusal(address: string): string | undefined {
     within(v6, IPV4_MAPPED) ||
     within(v6, IPV4_COMPATIBLE) ||
     within(v6, IPV4_TRANSLATABLE) ||
-    within(v6, NAT64_WELL_KNOWN) ||
-    within(v6, NAT64_LOCAL);
+    within(v6, NAT64_WELL_KNOWN);
   if (wrapsIpv4) return ipv4Refusal(v6.slice(12));
   if (within(v6, SIX_TO_FOUR)) return ipv4Refusal(v6.slice(2, 6));
   return undefined;

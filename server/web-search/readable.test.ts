@@ -5,7 +5,8 @@
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { extractReadable } from "./readable.ts";
+import { extractReadable, MAX_RENDERED_CHARS } from "./readable.ts";
+import { PAGE_CACHE_CHARS } from "./types.ts";
 
 const URL = "https://example.com/blog/rust-borrows";
 
@@ -203,33 +204,92 @@ test("junk, an empty document and unclosed tags are answered, never thrown", () 
   assert.equal(unclosed.markdown, "## Unclosed heading\n\nparagraph 1 < 2\n\n- item\n- second");
 });
 
-test("a document larger than the readable cap is cut at the cap", () => {
+test("a document longer than the stored copy's cap renders no more of it than the cache needs", () => {
   const page = extractReadable(`<body><main><p>${"word ".repeat(300_000)}</p></main></body>`, URL);
-  assert.ok(page.markdown.length <= 1_000_000, `markdown was ${page.markdown.length} characters`);
-  assert.ok(page.markdown.length > 900_000, "the cap must be the reason it was cut, not an early stop");
+  assert.ok(page.markdown.length <= MAX_RENDERED_CHARS, `markdown was ${page.markdown.length} characters`);
+  // Longer than the copy the cache keeps, which is how the fetcher knows the page is longer than what it stores.
+  assert.ok(page.markdown.length > PAGE_CACHE_CHARS, "the page is cut at the cache's bound, not earlier");
+  assert.ok(page.markdown.startsWith("word word"), "the page's own text is what was rendered");
 });
 
 test("markup that never balances is paired in linear time, not in the square of its nesting", { timeout: 5_000 }, () => {
-  // A hundred thousand opens and a hundred thousand closes of a name that is open nowhere: the pathological shape that
-  // made pairing walk the whole open stack per close token and block the gateway's event loop for half a minute.
-  const hostile = ("<a>".repeat(125_000) + "</b>".repeat(125_000)).slice(0, 1_000_000);
+  // A hundred thousand opens of one name and a hundred thousand closes of another: every close is a name that is open
+  // nowhere, the pathological shape that made pairing walk the whole open stack per close token and block the gateway's
+  // event loop for half a minute. The paragraph is the assertion that matters: a caught exception returns the empty
+  // page, so a non-empty Markdown holding the document's own words is something a refusal cannot produce.
+  const hostile = `<body><main><p>The actual words.</p>${"<a>".repeat(99_000)}${"</span>".repeat(99_000)}</main></body>`;
   const page = extractReadable(hostile, URL);
-  assert.equal(typeof page.markdown, "string", "the document is read rather than refused");
+  assert.equal(page.markdown, "The actual words.", "the document is read, not refused");
 
   // The same shape nested the other way: every close matches the innermost open frame, which is still one pass.
   const deep = `<body><main><p>${"<div>".repeat(40_000)}deep text${"</div>".repeat(40_000)}</p></main></body>`;
   const nested = extractReadable(deep, URL);
-  assert.ok(nested.markdown.includes("deep text"));
+  assert.equal(nested.markdown, "deep text");
 });
 
 test("an empty application mount is found in one pass however many of them a document repeats", { timeout: 5_000 }, () => {
-  // Sixty-five thousand mount elements, the last with text in it: deciding each one by scanning its own subtree is the
-  // square of the count. The reverse pass decides all of them at once.
-  const page = extractReadable("<div id=root>".repeat(65_000) + "some text", URL);
+  // Seventy-one thousand unclosed mounts, then ninety-five thousand more unclosed opens, then the only text: every
+  // mount's range reaches the end of the document, so deciding each one by scanning its own subtree is the square of
+  // the token count (23 s on the old code, at the 1 MB cap). The reverse pass decides all of them at once.
+  const page = extractReadable(`${"<i id=app>".repeat(71_000)}${"<b>".repeat(95_000)}some text`, URL);
   assert.equal(page.looksLikeShell, false, "the text sits inside every one of the mounts");
+  assert.ok(page.markdown.includes("some text"), "the document was read rather than refused");
 
   const empty = extractReadable("<div id=root>".repeat(65_000), URL);
   assert.equal(empty.looksLikeShell, true, "a mount with nothing in it is still an empty mount");
+});
+
+test("a document of unclosed <h1> is titled without scanning every heading", { timeout: 5_000 }, () => {
+  // 249 996 unclosed headings after real prose: the title asks each heading for its text, and an unclosed heading's
+  // range runs to the end of the token array — 47.9 s at the 1 MB cap on the old code. Only the first three headings
+  // are candidates, and each is read through at most a title's worth of characters.
+  const page = extractReadable(`<p>Some words.</p>${"<h1>".repeat(249_996)}`, URL);
+  assert.equal(page.markdown, "Some words.");
+  assert.equal(page.title, "rust-borrows", "no heading holds text, so the title falls back to the URL's last segment");
+
+  // What the bound must not change: an empty first heading is skipped, and the next one still names the page.
+  const second = extractReadable("<h1></h1><h1>The second heading</h1><p>Text.</p>", URL);
+  assert.equal(second.title, "The second heading");
+});
+
+test("a document of unclosed <noscript> is judged without reading the ones after the first few", { timeout: 5_000 }, () => {
+  // Seventy-one thousand unclosed <noscript>, then ninety-five thousand more unclosed opens: every noscript's range
+  // reaches the end of the document, the same quadratic shape (6.4 s at the 1 MB cap on the old code). Three candidates
+  // are read, each through at most a few kilobytes.
+  const page = extractReadable(`<p>Some words.</p>${"<noscript>".repeat(71_000)}${"<b>".repeat(95_000)}`, URL);
+  assert.equal(page.markdown, "Some words.");
+  assert.equal(page.looksLikeShell, false, "no <noscript> names JavaScript, so the page is not a shell");
+
+  // The check still reads a page that does mention it, which is what makes it a shell.
+  const scripted = extractReadable(`<div id="root"></div><noscript>You need to enable JavaScript.</noscript>`, URL);
+  assert.equal(scripted.looksLikeShell, true);
+});
+
+test("a deeply nested blockquote renders a bounded prefix and a bounded document", { timeout: 5_000 }, () => {
+  // Twenty thousand nested blockquotes: the old builder wrote a two-character prefix per level on every line —
+  // 400 079 998 characters of Markdown in 8.9 s (a gigabyte of RSS) from 320 000 characters of HTML. The prefix stops
+  // widening at the depth cap, and the document stops at the cache's bound.
+  const page = extractReadable("<blockquote><p>x".repeat(20_000), URL);
+  const lines = page.markdown.split("\n");
+  assert.equal(lines[0], "> x");
+  assert.equal(lines[30], `${"> ".repeat(16)}x`, "the sixteenth quoted line is drawn at the cap");
+  assert.ok(page.markdown.includes(`${"> ".repeat(16)}x`), "the content of a deep quote still renders at the cap");
+  assert.ok(!page.markdown.includes(`${"> ".repeat(17)}x`), "past the cap no line widens its prefix");
+  assert.ok(page.markdown.length > PAGE_CACHE_CHARS, "longer than the cache stores, so the fetcher reports it cut");
+  assert.ok(page.markdown.length <= MAX_RENDERED_CHARS, `markdown was ${page.markdown.length} characters`);
+});
+
+test("a deeply nested list renders a bounded indent and a bounded document", { timeout: 5_000 }, () => {
+  // The same shape as a list: `<ul><li>x` twenty thousand times made 400 059 999 characters of Markdown from 180 000
+  // characters of HTML. Indentation stops widening at the depth cap, and the document stops at the cache's bound.
+  const page = extractReadable("<ul><li>x".repeat(20_000), URL);
+  const lines = page.markdown.split("\n");
+  assert.equal(lines[0], "- x");
+  assert.equal(lines[15], `${"  ".repeat(15)}- x`, "the sixteenth item is indented fifteen levels deep");
+  assert.ok(page.markdown.includes(`${"  ".repeat(16)}- x`), "a deeper item keeps that indent");
+  assert.ok(!page.markdown.includes(`${"  ".repeat(17)}- x`), "past the cap no item is indented further");
+  assert.ok(page.markdown.length > PAGE_CACHE_CHARS, "longer than the cache stores, so the fetcher reports it cut");
+  assert.ok(page.markdown.length <= MAX_RENDERED_CHARS, `markdown was ${page.markdown.length} characters`);
 });
 
 test("a fenced block is fenced in one backtick more than the longest run its body holds", () => {

@@ -4,8 +4,12 @@
  * prose. One hand-written tokenizer, one linear pass per job, no library and no regex over the whole document.
  *
  * What bounds it: at most `MAX_CHARS` (1,000,000) characters of the HTML are examined and at most `MAX_TOKENS`
- * (250,000) tokens are kept, so a 10 MB document costs what a 1 MB one does; everything past either cap is ignored,
- * and the module never throws — a document it cannot read is the empty page below.
+ * (250,000) tokens are kept, so a 10 MB document costs what a 1 MB one does; the Markdown it renders stops at
+ * `MAX_RENDERED_CHARS` (the page cache's cap plus a margin, so the fetcher stores a cut copy and reports it as cut);
+ * a title and a `<noscript>` verdict are read from their first three candidates, at most `TITLE_CHARS` (4,096) and
+ * `NOSCRIPT_CHARS` (4,096) characters each; a blockquote or list prefix is drawn at most `MAX_PREFIX_DEPTH` (16)
+ * deep; and every other job is one linear pass over the tokens. Everything past a cap is ignored, and the module never
+ * throws — a document it cannot read is the empty page below.
  *
  * What it leaves to another module: entity decoding, whitespace folding and clipping are `./text.ts`'s; the shape it
  * returns is `./types.ts`'s; the download, its size limit, the anti-bot check and the clipping of the Markdown that
@@ -23,7 +27,8 @@
  * title.
  */
 
-import { collapse, decodeEntities, fenceFor } from "./text.ts";
+import { clip, collapse, decodeEntities, fenceFor } from "./text.ts";
+import { PAGE_CACHE_CHARS } from "./types.ts";
 import type { ExtractedPage } from "./types.ts";
 
 /** The characters of HTML this module examines; the rest of a larger document is never read. */
@@ -32,6 +37,31 @@ const MAX_CHARS = 1_000_000;
 const MAX_TOKENS = 250_000;
 /** Under this much rendered prose a document may be an application shell rather than a page. */
 const SHELL_PROSE_CHARS = 400;
+/**
+ * The most Markdown one page renders: the page cache's own cap plus a small margin. The margin is what makes the cut
+ * visible — the fetcher stores `PAGE_CACHE_CHARS` of a page and calls it cut when the Markdown is longer, so a document
+ * that reaches this bound is one the conversation is told was cut, not one that quietly ends early.
+ */
+export const MAX_RENDERED_CHARS = PAGE_CACHE_CHARS + 4_096;
+/**
+ * The `<h1>`s read as title candidates: a logo heading or an empty wrapper commonly comes before the real one, and the
+ * fourth heading of a real page is not its title. Bounding the count is what keeps an unclosed `<h1>` document from
+ * being scanned once per heading.
+ */
+const TITLE_CANDIDATES = 3;
+/** The characters one heading may hand to the title: a title is one line a reader sees, so a few kilobytes is already
+ *  far past one, and the bound stops a candidate's text from costing the rest of the document. */
+const TITLE_CHARS = 4_096;
+/** The `<noscript>`s read for a JavaScript mention: a page has one, or one per head and body, and a document that
+ *  repeats them is answered by the first few. */
+const NOSCRIPT_CANDIDATES = 3;
+/** The characters one `<noscript>` may contribute to that check, for the same reason as `TITLE_CHARS`. */
+const NOSCRIPT_CHARS = 4_096;
+/**
+ * The deepest blockquote or list prefix a line is drawn with. Past this a document is not a page anyone reads, and a
+ * prefix repeated per line would let its nesting, not its text, decide how much Markdown it costs.
+ */
+const MAX_PREFIX_DEPTH = 16;
 
 /** The page a document that renders nothing yields: no title, no date, no Markdown, not a shell. */
 const EMPTY: ExtractedPage = { title: "", publishedAt: null, markdown: "", looksLikeShell: false };
@@ -299,15 +329,23 @@ function pairTags(tokens: Token[]): Int32Array {
   return ends;
 }
 
-/** The raw, undecoded text of the tokens in `[from, to)`, so a title or a `<noscript>` can be read from its element. */
-function textBetween(tokens: Token[], from: number, to: number): string {
-  let text = "";
+/**
+ * The raw, undecoded text of the tokens in `[from, to)`, at most `maxChars` of it: a title or a `<noscript>` is read
+ * from the first few kilobytes of its element, never from the rest of a document that never closes it.
+ */
+function textBetween(tokens: Token[], from: number, to: number, maxChars: number): string {
   const stop = Math.min(to, tokens.length);
-  for (let i = Math.max(0, from); i < stop; i++) {
+  const pieces: string[] = [];
+  let length = 0;
+  for (let i = Math.max(0, from); i < stop && length < maxChars; i++) {
     const token = tokens[i];
-    if (token !== undefined && token.kind === "text") text += ` ${token.text}`;
+    if (token === undefined || token.kind !== "text") continue;
+    const room = maxChars - length;
+    const piece = ` ${token.text}`;
+    pieces.push(piece.length > room ? clip(piece, room) : piece);
+    length += Math.min(piece.length, room);
   }
-  return text;
+  return pieces.join("");
 }
 
 /** A `<div >` is chrome when its class or id names one of the hints; the words are the attribute split word-ish. */
@@ -408,6 +446,10 @@ class Markdown {
   private table: TableState | null = null;
   private hanging = "";
   private trimNext = false;
+  /** The characters already pushed into `lines`, each line counted with its newline. */
+  private spent = 0;
+  /** True once the rendered Markdown reached `MAX_RENDERED_CHARS`: nothing more is rendered. */
+  private stopped = false;
   /** The page's address, which every relative `href` and `src` is resolved against. */
   private readonly base: string;
 
@@ -415,8 +457,36 @@ class Markdown {
     this.base = base;
   }
 
+  /** True when the document's own size no longer decides how much Markdown is built from it. */
+  get full(): boolean {
+    return this.stopped;
+  }
+
+  /**
+   * One finished line, or the part of it that still fits, after which nothing else is rendered: the Markdown a
+   * document can make a reader wait for is bounded by the page cache's cap, not by how deeply it nests.
+   */
+  private push(line: string): void {
+    if (this.stopped) return;
+    const room = MAX_RENDERED_CHARS - this.spent;
+    if (line.length + 1 > room) {
+      const kept = Math.max(0, room - 1);
+      if (kept > 0) this.lines.push(clip(line, kept));
+      this.stopped = true;
+      // Nothing pending can reach the output any more, so the buffers it was being built in are let go.
+      this.inline = new Run();
+      this.link = null;
+      this.table = null;
+      this.pre = null;
+      return;
+    }
+    this.lines.push(line);
+    this.spent += line.length + 1;
+  }
+
   /** Folded text from the document, or verbatim text inside a `<pre>`. */
   text(raw: string): void {
+    if (this.stopped) return;
     if (this.pre !== null) {
       this.pre += decodeEntities(raw);
       return;
@@ -426,7 +496,7 @@ class Markdown {
 
   /** One run of inline text, put where the innermost open element keeps it. */
   write(chunk: string): void {
-    if (chunk === "") return;
+    if (chunk === "" || this.stopped) return;
     if (this.pre !== null) {
       this.pre += chunk;
       return;
@@ -472,9 +542,11 @@ class Markdown {
     this.inline = new Run();
     if (text === "") return;
     const frame = this.lists.at(-1);
-    const indent = "  ".repeat(Math.max(0, this.lists.length - 1));
+    // A prefix is drawn from the first `MAX_PREFIX_DEPTH` levels only: deeper than that the content keeps the depth it
+    // had, rather than the document spending a new prefix per line on nesting no reader follows.
+    const indent = "  ".repeat(Math.max(0, Math.min(MAX_PREFIX_DEPTH, this.lists.length - 1)));
     const marker = frame !== undefined && frame.marker !== "" ? frame.marker : this.hanging;
-    this.lines.push(`${"> ".repeat(this.quote)}${indent}${marker}${text}`);
+    this.push(`${"> ".repeat(Math.min(MAX_PREFIX_DEPTH, this.quote))}${indent}${marker}${text}`);
   }
 
   /** One blank line, at most one in a row: a block boundary, never a run of them. */
@@ -482,13 +554,13 @@ class Markdown {
     this.flush();
     // A `#` prefix left open by an unclosed heading never leaks into the block that follows it.
     if (this.hanging.startsWith("#")) this.hanging = "";
-    if (this.lines.length > 0 && this.lines.at(-1) !== "") this.lines.push("");
+    if (this.lines.length > 0 && this.lines.at(-1) !== "") this.push("");
   }
 
   /** A line that is already Markdown, such as a fence or a table row, after whatever was being written. */
   line(text: string): void {
     this.flush();
-    this.lines.push(text);
+    this.push(text);
   }
 
   startPre(): void {
@@ -503,7 +575,7 @@ class Markdown {
     const fence = fenceFor(body);
     this.blank();
     this.line(fence);
-    for (const line of body.split("\n")) this.lines.push(line);
+    if (!this.stopped) for (const line of body.split("\n")) this.push(line);
     this.line(fence);
     this.blank();
   }
@@ -848,6 +920,8 @@ function renderMarkdown(tokens: Token[], ends: Int32Array, start: number, end: n
   const stop = Math.min(end, tokens.length - 1);
   let i = Math.max(0, start);
   while (i <= stop) {
+    // The page's Markdown is full: the rest of the document cannot add a character a reader would be given.
+    if (md.full) break;
     const token = tokens[i];
     if (token === undefined) break;
     if (token.kind === "text") {
@@ -948,17 +1022,19 @@ function urlTitle(url: string): string {
   }
 }
 
-/** The title: `<title>`, else the first `<h1>`, else the URL — and a URL only names a document that shows something. */
+/** The title: `<title>`, else the first few `<h1>`, else the URL — and a URL only names a document that shows something. */
 function titleOf(tokens: Token[], ends: Int32Array, url: string, hasContent: boolean): string {
   for (const token of tokens) {
     if (token.kind !== "raw" || token.name !== "title") continue;
     const title = collapse(decodeEntities(token.text));
     if (title !== "") return trimSiteSuffix(title, url);
   }
-  for (let i = 0; i < tokens.length; i++) {
+  let candidates = 0;
+  for (let i = 0; i < tokens.length && candidates < TITLE_CANDIDATES; i++) {
     const token = tokens[i];
     if (token === undefined || token.kind !== "open" || token.name !== "h1") continue;
-    const text = collapse(decodeEntities(textBetween(tokens, i + 1, ends[i] ?? tokens.length)));
+    candidates++;
+    const text = collapse(decodeEntities(textBetween(tokens, i + 1, ends[i] ?? tokens.length, TITLE_CHARS)));
     if (text !== "") return trimSiteSuffix(text, url);
   }
   return hasContent ? urlTitle(url) : "";
@@ -1055,11 +1131,13 @@ function hasEmptyMount(tokens: Token[], ends: Int32Array): boolean {
 
 /** Whether a `<noscript>` tells the reader to turn JavaScript on, which is a page that needs it to render. */
 function noscriptMentionsJavaScript(tokens: Token[], ends: Int32Array): boolean {
-  for (let i = 0; i < tokens.length; i++) {
+  let candidates = 0;
+  for (let i = 0; i < tokens.length && candidates < NOSCRIPT_CANDIDATES; i++) {
     const token = tokens[i];
     if (token === undefined || token.kind !== "open" || token.name !== "noscript") continue;
-    const text = textBetween(tokens, i + 1, Math.min(ends[i] ?? tokens.length, tokens.length)).toLowerCase();
-    if (text.includes("javascript")) return true;
+    candidates++;
+    const stop = Math.min(ends[i] ?? tokens.length, tokens.length);
+    if (textBetween(tokens, i + 1, stop, NOSCRIPT_CHARS).toLowerCase().includes("javascript")) return true;
   }
   return false;
 }

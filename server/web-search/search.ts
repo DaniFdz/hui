@@ -19,9 +19,9 @@ import { detectAntibotChallenge } from "../browser/antibot.ts";
 import type { AdapterQuery, SearchSource } from "./adapters.ts";
 import type { Breaker, BreakerSignal } from "./breaker.ts";
 import type { TtlCache } from "./cache.ts";
-import { HttpFailure } from "./http.ts";
+import { HttpFailure, mediaType } from "./http.ts";
 import { fuse } from "./rank.ts";
-import { WebFetchError, type HttpRequest, type HttpResponse, type SearchHit, type SearchOutcome, type SearchRequest, type SkippedSource } from "./types.ts";
+import { HTML_TYPES, WebFetchError, type HttpRequest, type HttpResponse, type SearchHit, type SearchOutcome, type SearchRequest, type SkippedSource } from "./types.ts";
 
 /** One engine's own deadline: an engine slower than this costs its hits, not the call's whole budget. */
 const SOURCE_TIMEOUT_MS = 8_000;
@@ -31,9 +31,10 @@ const SOURCE_MAX_BYTES = 2 * 1024 * 1024;
 const CALL_TIMEOUT_MS = 15_000;
 /**
  * The statuses that mean the engine answered and will not answer HUI again soon: a challenge, a refusal, a rate limit.
- * `202` is a success by number, which is why it is named here rather than left to the range check.
+ * `202` is a success by number, which is why it is named here rather than left to the range check. A challenge may hide
+ * in one of these answers, so the body is checked before the status is taken for the whole story.
  */
-const HARD_STATUSES = new Set([202, 403, 429]);
+const CHALLENGE_STATUSES = new Set([202, 403, 429]);
 
 export type SearchDeps = {
   /** The engines a call may ask, in the order it asks them; a call uses the ones whose categories hold its own. */
@@ -118,8 +119,29 @@ export function createSearch(deps: SearchDeps): (request: SearchRequest, signal?
           signal: call.signal,
         }));
         if (!open) return;
-        // `202` is a status in the 2xx range and still a refusal, which is why it is checked before the range.
-        if (HARD_STATUSES.has(response.status) || response.status < 200 || response.status >= 300) {
+        const type = mediaType(response.headers["content-type"]);
+        // Only an HTML document can be a challenge page: a JSON or feed answer is never one, however many challenge
+        // markers its titles and snippets quote, and a challenge served as RSS is not something a reader can be shown.
+        // The detector reads only the first `ANTIBOT_HEAD_BYTES`, so this costs a fixed slice of any answer.
+        const htmlLike = type === "" || HTML_TYPES.has(type);
+        // The address that served the answer, not the one it asked for: a followed redirect is where a challenge's own
+        // URL signal lives.
+        const served = response.url === "" ? made.url : response.url;
+        // `202` is a status in the 2xx range and still a refusal, which is why it is checked before the range. A challenge
+        // served as one of these is the answer, not a status: it is named as a challenge and the answer is not cached.
+        if (CHALLENGE_STATUSES.has(response.status)) {
+          const detected = htmlLike
+            ? detectAntibotChallenge({ url: served, status: response.status, headers: response.headers, html: response.body })
+            : null;
+          if (detected !== null) {
+            challenged = true;
+            failed(source.id, { challenge: true, status: response.status, reason: `answered a ${detected.kind} challenge` });
+          } else {
+            failed(source.id, { status: response.status, reason: `answered ${response.status}` });
+          }
+          return;
+        }
+        if (response.status < 200 || response.status >= 300) {
           failed(source.id, { status: response.status, reason: `answered ${response.status}` });
           return;
         }
@@ -127,7 +149,9 @@ export function createSearch(deps: SearchDeps): (request: SearchRequest, signal?
          * A challenge is served as a 200 as often as not, so the body is read before the engine is called healthy: a
          * source that answered with Cloudflare's interception answered HUI nothing, and its hits are not contributed.
          */
-        const detected = detectAntibotChallenge({ url: made.url, status: response.status, headers: response.headers, html: response.body });
+        const detected = htmlLike
+          ? detectAntibotChallenge({ url: served, status: response.status, headers: response.headers, html: response.body })
+          : null;
         if (detected !== null) {
           challenged = true;
           failed(source.id, { challenge: true, reason: `answered a ${detected.kind} challenge` });

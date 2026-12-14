@@ -19,6 +19,8 @@ export const MAX_RESULTS = 20;
 export const DEFAULT_RESULTS = 8;
 /** A snippet is a citation's text, not the page: this bounds what one result can cost a conversation. */
 export const MAX_SNIPPET_CHARS = 300;
+/** The content types that are an HTML document, and so the only ones an antibot challenge can hide in. */
+export const HTML_TYPES: ReadonlySet<string> = new Set(["text/html", "application/xhtml+xml"]);
 /** How long a source stays skipped after it answers a challenge, and how long a soft failure cluster skips it. */
 export const HARD_COOLDOWN_MS = 12 * 60_000;
 export const SOFT_COOLDOWN_MS = 2 * 60_000;
@@ -29,6 +31,8 @@ export const SEARCH_CACHE_ENTRIES = 200;
 export const FETCH_TIMEOUT_MS = 20_000;
 export const FETCH_MAX_BYTES = 4 * 1024 * 1024;
 export const DEFAULT_MARKDOWN_CHARS = 20_000;
+/** The least a call may ask for, which is also the floor the docs state for `maxChars`. */
+export const MIN_MARKDOWN_CHARS = 500;
 /** How much of a page one call may hand back: a call asking for more is cut to here whatever the copy holds. */
 export const MAX_MARKDOWN_CHARS = 60_000;
 /**
@@ -125,8 +129,9 @@ export type CachedPage = {
   fetchedAt: number;
 };
 
-/** One match `find` found: the line the match starts on, and the passage — that line and the two after it, the
- *  three lines the match was decided in. */
+/** One match `find` found: the line the match starts on, and the passage — that line and the two after it, the three
+ *  lines the match was decided in. Each line is clipped to its share of `PASSAGE_CHARS`, and a line longer than that
+ *  share is clipped around the first query term it holds, so a term that made the match is not lost to a long line. */
 export type Passage = { line: number; text: string };
 
 /** The HTTP request an adapter or the fetcher makes. A rate-limited engine is paced by the caller, not here. */

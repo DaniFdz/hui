@@ -237,6 +237,90 @@ test("a find that answers nothing on a cut copy says how far the copy reached, n
   assert.match(result.text, /^No passage of the copy HUI holds holds those words: the copy is limited to 512000 characters of the page\.$/mu);
 });
 
+test("maxChars is clamped to the 500 the docs state, and at its ceiling the answer only offers find", async () => {
+  const body = Array.from({ length: 40 }, (_, index) => `<p>Paragraph ${index + 1}: ${"text ".repeat(30)}</p>`).join("");
+  const { web } = tools({ page: () => response({ body: html("<title>Long</title>", `<main>${body}</main>`) }) });
+
+  // A schema refuses this, and a caller that reaches the tool anyway gets the documented floor rather than one character.
+  const floored = await web.fetch({ url: "https://example.com/long", maxChars: 1 }, { sessionId: "s1" });
+  assert.equal(floored.details["returnedChars"], 500);
+  assert.match(floored.text, /^The page was cut to 500 characters: ask for more with maxChars \(up to 60000\), or find inside it with find\.$/mu);
+
+  // A copy longer than the most one call may return: asking for more cannot help, so only `find` is offered.
+  const filler = Array.from({ length: 1_200 }, (_, index) => `<p>Filler paragraph ${index + 1}: ${"padding ".repeat(12)}</p>`).join("");
+  const long = tools({ page: () => response({ body: html("<title>Long</title>", `<main>${filler}</main>`) }) });
+  const atCeiling = await long.web.fetch({ url: "https://example.com/very-long", maxChars: 60_000 }, { sessionId: "s1" });
+  assert.equal(atCeiling.details["returnedChars"], 60_000);
+  assert.match(atCeiling.text, /^The page was cut to 60000 characters: find inside it with find\.$/mu);
+  assert.doesNotMatch(atCeiling.text, /ask for more with maxChars/u, "a call at the ceiling has nothing more to ask for");
+});
+
+test("a source that answered one query and refused another is Incomplete, not Skipped", async () => {
+  const source: SearchSource = {
+    id: "wikipedia",
+    label: "Wikipedia",
+    categories: ["general"],
+    pacingMs: 0,
+    request(query) {
+      if (query.query === "refused") throw new WebFetchError("bad-url", "this engine has no host for that language");
+      return { url: `https://wikipedia.example/s?q=${encodeURIComponent(query.query)}`, method: "GET" };
+    },
+    parse: () => [hit("Answered", "https://example.com/a", "wikipedia", 1, "snippet", null)],
+  };
+  const web = createWebTools({
+    pages: new PageStore(),
+    labels: new Map([["wikipedia", "Wikipedia"]]),
+    search: {
+      sources: [source],
+      request: async () => response({ headers: { "content-type": "application/json" }, body: "{}" }),
+      breaker: new Breaker(),
+      cache: new TtlCache<SearchOutcome>({ ttlMs: 10 * 60_000, maxEntries: 10 }),
+      pace: async () => {},
+      limit: <T,>(task: () => Promise<T>) => task(),
+      now: () => 0,
+    },
+    fetch: {
+      request: async () => {
+        throw new Error("nothing is fetched in this test");
+      },
+      vet: async () => ({ address: "93.184.216.34", family: 4 as const }),
+      now: () => 0,
+    },
+  });
+
+  const result = await web.search({ queries: ["answered", "refused"] }, { sessionId: "s1" });
+
+  // The engine answered, so its results are here; the query it refused is stated under Incomplete, not beside them as
+  // a source that contributed nothing.
+  assert.match(result.text, /^web_search: "answered", "refused" — 1 result from Wikipedia$/mu);
+  assert.match(result.text, /^Incomplete: Wikipedia \(this engine has no host for that language\)\.$/mu);
+  assert.doesNotMatch(result.text, /^Skipped:/mu);
+  assert.deepEqual(result.details["engines"], ["Wikipedia"]);
+  assert.deepEqual(result.details["skipped"], [{ engine: "Wikipedia", reason: "this engine has no host for that language" }]);
+});
+
+test("a find's returnedChars counts the passage text, not HUI's line labels", async () => {
+  const { web, pages, fetched } = tools();
+  const markdown = ["needle one", "filler two", "filler three", "needle four", "filler five", "filler six", "tail"].join("\n");
+  pages.put("s1", {
+    url: "https://example.com/held",
+    finalUrl: "https://example.com/held",
+    title: "Held",
+    publishedAt: null,
+    markdown,
+    truncated: false,
+    fetchedAt: 0,
+  });
+
+  const result = await web.fetch({ url: "https://example.com/held", find: "needle" }, { sessionId: "s1" });
+
+  const first = "needle one\nfiller two\nfiller three".length;
+  const second = "needle four\nfiller five\nfiller six".length;
+  assert.equal(result.details["returnedChars"], first + second, "the passage texts, without `[line N] ` or the blank line between them");
+  assert.ok(result.text.length > first + second, "the rendered answer is longer than the page text it carries");
+  assert.equal(fetched.length, 0, "the held copy answered without a request");
+});
+
 test("a page a redirect landed on is reported, framed and found under the address that served it", async () => {
   const { web, fetched } = tools({
     page: () => response({

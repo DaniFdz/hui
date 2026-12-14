@@ -127,6 +127,72 @@ test("a source that answers 202 is skipped for the hard cooldown and named, and 
   assert.equal(outcome.results.length, 1, "the source that answered still fills the answer");
 });
 
+test("a JSON answer whose snippet quotes challenge markers is answered normally and cached", async () => {
+  const h = harness();
+  // A query about bot protection is an ordinary search: these markers appear in titles and snippets, and only an HTML
+  // answer can be a challenge page.
+  const markers = "`_pxcaptcha`, `__cf_chl_opt` and `Akamai Reference #18.abcdef` are the markers.";
+  h.engine("wikipedia", () => response({ headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ snippet: markers }) }), {
+    hits: (_body, query) => [hit("How bot protection works", "https://example.com/bot", "wikipedia", 1, query.query, null, markers)],
+  });
+  const search = createSearch(h.deps);
+
+  const first = await search(request());
+
+  assert.deepEqual(first.skipped, [], "a JSON answer is never a challenge page");
+  assert.deepEqual(first.engines, ["wikipedia"]);
+  assert.equal(first.results.length, 1);
+  assert.deepEqual(h.deps.breaker.verdict("wikipedia", h.at()), { open: false }, "the engine stays healthy");
+
+  const second = await search(request());
+  assert.equal(second.cached, true, "and the answer is cached like any other");
+  assert.equal(h.requests.length, 1, "no engine was asked a second time");
+  assert.deepEqual(second.results, first.results);
+});
+
+test("a challenge served as a 202, 403 or 429 is skipped as a challenge, and the answer is not cached", async () => {
+  for (const status of [202, 403, 429]) {
+    const h = harness();
+    const challengePage = "<html><head><title>Just a moment...</title></head><body><p>Checking your browser.</p></body></html>";
+    h.engine("bing", () => response({ status, headers: { "content-type": "text/html" }, body: challengePage }), {
+      // A parser that would have found hits in the challenge body, so the answer would carry them if it were trusted.
+      hits: (_body, query) => [hit("Challenge junk", "https://example.com/challenge", "bing", 1, query.query)],
+    });
+    h.engine("wikipedia", () => response({ headers: { "content-type": "application/json" }, body: "{}" }), {
+      hits: (_body, query) => [hit("Example", "https://example.com/a", "wikipedia", 1, query.query)],
+    });
+    const search = createSearch(h.deps);
+
+    const first = await search(request());
+
+    assert.deepEqual(first.skipped, [{ engine: "bing", reason: "answered a bot challenge" }], `a ${status} challenge names the challenge, not the status`);
+    assert.deepEqual(first.engines, ["wikipedia"]);
+    assert.deepEqual(first.results.map((result) => result.url), ["https://example.com/a"]);
+
+    const second = await search(request());
+
+    assert.equal(second.cached, false, `an answer a source challenged with ${status} is not remembered`);
+    assert.deepEqual(second.skipped, [{ engine: "bing", reason: "answered a bot challenge" }]);
+    assert.equal(h.requests.filter((url) => url.includes("wikipedia")).length, 2, "the healthy source answered a second time");
+  }
+});
+
+test("a challenge is detected from the address that served the answer, not the one that was asked for", async () => {
+  const h = harness();
+  h.engine("bing", () => response({
+    // The transport followed a redirect to Google's block: the answer's own address is the one that carries the signal.
+    url: "https://www.google.com/sorry/index?continue=https%3A%2F%2Fexample.com",
+    headers: { "content-type": "text/html" },
+    body: "<html><head><title>Sorry...</title></head><body><p>Our systems have detected unusual traffic.</p></body></html>",
+  }));
+
+  const outcome = await createSearch(h.deps)(request());
+
+  assert.deepEqual(outcome.skipped, [{ engine: "bing", reason: "answered a bot challenge" }], "the /sorry/ path of the address that answered was read");
+  assert.deepEqual(outcome.engines, []);
+  assert.equal(h.deps.breaker.verdict("bing", h.at()).open, true, "the challenge opens the hard cooldown");
+});
+
 test("a source that answers a challenge page as a 200 is skipped and named, and the answer is not cached", async () => {
   const h = harness();
   // Cloudflare answers an interception as a 200 with its interstitial: the body is the challenge, not the feed.

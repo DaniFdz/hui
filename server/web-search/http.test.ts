@@ -287,6 +287,22 @@ test("a request already aborted, or aborted while its hop is resolved, is never 
     reason,
   );
   assert.deepEqual(seen, [], "no request reached the server for either of them");
+
+  // A lookup that aborts the signal synchronously and then never settles: the abort is attached before the lookup is
+  // invoked, so it is the answer rather than a hop waiting forever on a promise that will not settle.
+  const stuck = new AbortController();
+  const stuckVetted: NonNullable<HttpOptions["vetted"]> = {
+    lookup: async () => {
+      stuck.abort(reason);
+      return await new Promise<never>(() => {});
+    },
+  };
+  const settled = await Promise.race([
+    httpRequest({ url: `${origin}/stuck`, method: "GET" }, { timeoutMs: 30_000, maxBytes: 1_024, vetted: stuckVetted, signal: stuck.signal }).catch((error: unknown) => error),
+    new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 1_000)),
+  ]);
+  assert.equal(settled, reason, "the abort answers the pin instead of waiting for a lookup that never settles");
+  assert.deepEqual(seen, [], "no request reached the server for it either");
 });
 
 test("the pacer keeps one engine's calls in order and never makes another engine wait", async () => {

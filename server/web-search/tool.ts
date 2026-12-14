@@ -24,12 +24,14 @@ import {
   MAX_MARKDOWN_CHARS,
   MAX_PASSAGES,
   MAX_SNIPPET_CHARS,
+  MIN_MARKDOWN_CHARS,
   searchRequestFrom,
   WebFetchError,
   type CachedPage,
   type SearchOutcome,
   type SearchRequest,
   type SearchResult,
+  type SkippedSource,
 } from "./types.ts";
 
 /** How much of a page a `find` may look for: a phrase, not a paragraph. */
@@ -59,7 +61,7 @@ export function createWebTools(deps: { search: SearchDeps; fetch: FetchDeps; pag
       if (url === "") throw new WebFetchError("bad-url", "web_fetch needs a URL to read.");
       const find = findIn(params["find"]);
       const count = countOf(params["count"], MAX_PASSAGES, MAX_PASSAGES);
-      const maxChars = countOf(params["maxChars"], DEFAULT_MARKDOWN_CHARS, MAX_MARKDOWN_CHARS);
+      const maxChars = Math.max(MIN_MARKDOWN_CHARS, countOf(params["maxChars"], DEFAULT_MARKDOWN_CHARS, MAX_MARKDOWN_CHARS));
 
       // A `find` reads the page this session already has; only a page it has not read costs a request.
       let page = find === undefined ? undefined : deps.pages.get(context.sessionId, url);
@@ -82,9 +84,14 @@ function writeSearch(request: SearchRequest, outcome: SearchOutcome, label: (id:
     ? engines.length === 0 ? "no results, and no source answered" : `no results from ${engines.join(", ")}`
     : `${found} result${found === 1 ? "" : "s"} from ${engines.join(", ")}`;
   const lines = [`web_search: ${queries} — ${summary}${outcome.cached ? " (cached)" : ""}`];
-  if (outcome.skipped.length > 0) {
-    lines.push(`Skipped: ${outcome.skipped.map(({ engine, reason }) => `${label(engine)} (${reason})`).join(", ")}.`);
-  }
+  // A source that answered one query and refused another is in both lists: it is not `Skipped:` beside its own results,
+  // which reads as if it contributed nothing, and `Skipped:` stays for the engines this answer got nothing from.
+  const answered = new Set(outcome.engines);
+  const absent = outcome.skipped.filter(({ engine }) => !answered.has(engine));
+  const incomplete = outcome.skipped.filter(({ engine }) => answered.has(engine));
+  const named = (source: SkippedSource): string => `${label(source.engine)} (${source.reason})`;
+  if (absent.length > 0) lines.push(`Skipped: ${absent.map(named).join(", ")}.`);
+  if (incomplete.length > 0) lines.push(`Incomplete: ${incomplete.map(named).join(", ")}.`);
   // The marker's origin is a host for a page — the one that served it — and this tool's own name for a mixed answer,
   // since a fused result is assembled from several sites and belongs to none of them.
   if (found > 0) lines.push(fenced("web-search", outcome.results.map((result, index) => entry(result, index + 1, label)).join("\n")));
@@ -121,12 +128,19 @@ function writePage(page: CachedPage, options: { cached: boolean; find: string | 
   }
 
   let shown = "";
+  /** The characters of the page this answer returns: a `find` counts its passage texts, never HUI's own line labels. */
+  let returned = 0;
   let found: Record<string, unknown> = {};
   if (find === undefined) {
     // The stored copy is the cache's; what comes back is this call's budget clipped out of it.
     shown = clip(page.markdown, maxChars);
+    returned = shown.length;
     if (shown.length < page.markdown.length) {
-      lines.push(`The page was cut to ${shown.length} characters: ask for more with maxChars (up to ${MAX_MARKDOWN_CHARS}), or find inside it with find.`);
+      // Asking for more only helps while the call's budget is below its ceiling: at the ceiling there is nothing more
+      // to ask for, and the only way further is `find` inside the stored copy.
+      lines.push(maxChars < MAX_MARKDOWN_CHARS
+        ? `The page was cut to ${shown.length} characters: ask for more with maxChars (up to ${MAX_MARKDOWN_CHARS}), or find inside it with find.`
+        : `The page was cut to ${shown.length} characters: find inside it with find.`);
     }
   } else {
     const result = findInPage(page, find, count);
@@ -142,6 +156,7 @@ function writePage(page: CachedPage, options: { cached: boolean; find: string | 
         lines.push(`This answer carries ${result.passages.length} of them: ask for more with count (up to ${MAX_PASSAGES} passages).`);
       }
       shown = result.passages.map((passage) => `[line ${passage.line}] ${passage.text}`).join("\n\n");
+      returned = result.passages.reduce((total, passage) => total + passage.text.length, 0);
     }
     found = { find: { query: find, total: result.total, lines: result.passages.map((passage) => passage.line) } };
   }
@@ -160,7 +175,9 @@ function writePage(page: CachedPage, options: { cached: boolean; find: string | 
       publishedAt: page.publishedAt,
       /** The stored copy's length, and how much of the page this answer handed back. */
       markdownChars: page.markdown.length,
-      returnedChars: shown.length,
+      /** How many characters of page text this answer returned: the Markdown for a page, the passage texts for a
+       *  `find`, without HUI's own line labels or the `title:` line. */
+      returnedChars: returned,
       /** The stored copy was cut, either by the cache's cap or by the byte cap of the download. */
       truncated: page.truncated,
       /** What came back is shorter than the stored copy, because the call's `maxChars` cut it. */

@@ -119,6 +119,54 @@ test("a 403 that is not a challenge is an HTTP status failure, not a page", asyn
   });
 });
 
+test("a challenge status served as a type HUI cannot read is the status, not the type", async () => {
+  // A refusal is decided before the type rule: a 403 or 429 served as a PDF or an image is a refusal either way.
+  const pdf = fetcher(() => response({ status: 403, headers: { "content-type": "application/pdf" }, body: "%PDF-1.7" }));
+  await assert.rejects(pdf.fetch("https://example.com/denied.pdf", {}), (error: unknown) => {
+    assert.ok(error instanceof WebFetchError);
+    assert.equal(error.code, "http-status");
+    assert.match(error.message, /403/u);
+    return true;
+  });
+
+  const png = fetcher(() => response({ status: 429, headers: { "content-type": "image/png" }, body: "\u0089PNG" }));
+  await assert.rejects(png.fetch("https://example.com/limited.png", {}), (error: unknown) => {
+    assert.ok(error instanceof WebFetchError);
+    assert.equal(error.code, "http-status");
+    assert.match(error.message, /429/u);
+    return true;
+  });
+});
+
+test("a plain 202 is an HTTP status failure, and a 202 challenge is still a challenge", async () => {
+  // 202 is an acknowledgement, not content HUI read: the status is the answer, not a page titled 202.
+  const accepted = fetcher(() => response({ status: 202, headers: { "content-type": "text/html" }, body: "accepted, here is some text" }));
+  await assert.rejects(accepted.fetch("https://example.com/accepted", {}), (error: unknown) => {
+    assert.ok(error instanceof WebFetchError);
+    assert.equal(error.code, "http-status");
+    assert.match(error.message, /202/u);
+    return true;
+  });
+
+  const challenged = fetcher(() => response({
+    status: 202,
+    body: html("<title>Just a moment...</title>", "<p>Checking your browser before accessing the site.</p>"),
+  }));
+  assert.equal((await challenged.fetch("https://example.com/protected", {})).page.challenge, "cloudflare");
+});
+
+test("a text/plain body that is Cloudflare's interstitial is a challenge, not text", async () => {
+  const { fetch } = fetcher(() => response({
+    headers: { "content-type": "text/plain; charset=utf-8" },
+    body: html("<title>Just a moment...</title>", "<p>Checking your browser before accessing the site.</p>"),
+  }));
+
+  const { page } = await fetch("https://example.com/mislabelled", {});
+
+  assert.equal(page.challenge, "cloudflare");
+  assert.equal(page.markdown, "", "a challenge verdict is not handed over as content");
+});
+
 test("a challenge served as a 403 comes back as a page with the challenge named", async () => {
   const { fetch } = fetcher(() => response({
     status: 403,

@@ -2,8 +2,8 @@
  * The one transport under the gateway's web tools: what HUI sends an engine or a page, read to a byte cap, decoded and
  * bounded, with redirects followed by hand and every hop's address pinned to the one that was checked.
  *
- * It owns connecting, the timeout, the byte caps, decompression, redirects and the pacing of an engine that asks for
- * it. It does not decide which addresses are allowed — that is `ssrf.ts`, asked through `options.vetted` — and it does
+ * It owns connecting, the timeout, the byte caps, decompression, redirects, the media type an answer declares, and the
+ * pacing of an engine that asks for it. It does not decide which addresses are allowed — that is `ssrf.ts`, asked through `options.vetted` — and it does
  * not read a page (`readable.ts`) or shape a citation (`search.ts`). Cookies are never sent: one agent reads every
  * page, so no page ever answers as the person reading the conversation.
  */
@@ -157,6 +157,12 @@ export function createPacer(): { pace(engine: string, gapMs: number, now?: numbe
   };
 }
 
+/** A response's `content-type` down to its media type: `Text/HTML; charset=utf-8` is `text/html`. */
+export function mediaType(header: string | undefined): string {
+  if (header === undefined) return "";
+  return header.split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
 /** A URL HUI may ask, from its scheme alone: which hosts and addresses are allowed is `ssrf.ts`'s rule. */
 function parseTarget(raw: string): URL {
   let url: URL;
@@ -215,6 +221,13 @@ async function pin(
  */
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
+    // The lookup may abort the signal synchronously, before this promise ever attaches its listener: the abort is
+    // already the answer then, and a lookup that never settles must not outlast it.
+    if (signal.aborted) {
+      work.catch(() => undefined);
+      reject(signal.reason);
+      return;
+    }
     const onAbort = (): void => {
       reject(signal.reason);
     };
