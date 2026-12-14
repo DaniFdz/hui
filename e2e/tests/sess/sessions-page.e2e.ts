@@ -87,14 +87,14 @@ test("Search session registry filters by title, directory, runtime and group, an
 
   const registry = screen.getByText("REGISTRY TEAM", { exact: true, visible: true });
   const project = screen.getByText(basename(repo.path), { exact: true, visible: true });
-  await expect(registry).toHaveCount(1);
+  await expect(registry).toHaveCount(0);
   await expect(project).toHaveCount(0);
   await screen.getByRole("button", "Group").tap();
-  await expect(registry).toHaveCount(2);
+  await expect(registry).toHaveCount(1);
   await expect(screen.getByText("3 sessions", { exact: true })).toBeVisible();
   await expect(screen.getByText("1 session", { exact: true })).toBeVisible();
   await screen.getByRole("button", "Project").tap();
-  await expect(registry).toHaveCount(1);
+  await expect(registry).toHaveCount(0);
   await expect(project).toHaveCount(1);
   await expect(screen.getByText("3 sessions", { exact: true })).toBeVisible();
   await expect(screen.getByText("1 session", { exact: true })).toBeVisible();

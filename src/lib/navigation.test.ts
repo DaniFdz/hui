@@ -16,6 +16,7 @@ test("every route kind, page and settings area is covered by the production relo
   const targets: { [K in NavigationTarget["kind"]]: readonly Extract<NavigationTarget, { kind: K }>[] } = {
     home: [{ kind: "home" }],
     kanban: [{ kind: "kanban" }],
+    bots: [{ kind: "bots" }],
     page: HUI_PAGES.map((page) => ({ kind: "page", page })),
     settings: ROUTABLE_SETTINGS_PAGES.map((page) => ({ kind: "settings", page })),
     session: [{ kind: "session", id: "fixture" }, { kind: "session", id: "4f0c2d9e-7a1b-4c3d-9e8f-0a1b2c3d4e5f" }],
@@ -90,13 +91,15 @@ test("session ids are encoded and decoded without changing identity", () => {
   assert.deepEqual(resolveNavigation(path), { target, path });
 });
 
-test("a bot's chat has its own route, distinct from its session's", () => {
+test("a bot's chat has its own route, distinct from its session's, under the Bots destination", () => {
   const target = { kind: "bot", id: "4f0c bot?#" } as const;
   const path = navigationPath(target);
   assert.equal(path, "/bots/4f0c%20bot%3F%23");
   assert.deepEqual(resolveNavigation(path), { target, path });
   assert.deepEqual(resolveNavigation("/bots/scout/"), { target: { kind: "bot", id: "scout" }, path: "/bots/scout" });
-  for (const invalid of ["/bots", "/bots/scout/memory", "/bots/%E0%A4%A"]) {
+  assert.deepEqual(resolveNavigation("/bots"), { target: { kind: "bots" }, path: "/bots" });
+  assert.equal(navigationPath({ kind: "bots" }), "/bots");
+  for (const invalid of ["/bots/scout/memory", "/bots/%E0%A4%A"]) {
     assert.deepEqual(resolveNavigation(invalid), { target: { kind: "home" }, path: "/" }, invalid);
   }
   assert.deepEqual(settingsReturnTarget({ kind: "bot", id: "scout" }), { kind: "bot", id: "scout" });

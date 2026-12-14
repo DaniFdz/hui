@@ -21,7 +21,7 @@ test("the Settings chord on a bot's chat opens the panel on Settings and pressed
 test("Edit bot… in a roster row's menu or the chat header's, or Edit on the overview, opens the chat with the panel on Settings, and a Setup row opens Settings at its own section", { tags: ["BOT-026"], platforms: ["web"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string } }>("POST", "/__hui/bots", { name: "Solo", title: "Fixture helper", soul: "# Who I am\nA fixture bot.\n" })).bot;
   await hui.open("/");
-  await screen.getByRole("tab", "Bots").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true }).tap();
   const row = screen.getByLabel(/^Solo,/u);
   const panel = screen.getByLabel("Solo: bot panel");
   const header = screen.getByTestId("chat-header");
@@ -35,7 +35,8 @@ test("Edit bot… in a roster row's menu or the chat header's, or Edit on the ov
   await expect(panel.getByRole("textbox", "Name")).toHaveValue("Solo");
 
   await hui.open("/");
-  await expect(screen.getByRole("tab", "Bots")).toBeVisible();
+  await expect(screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true })).toBeVisible();
+  await screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true }).tap();
   await screen.getByLabel(/^Solo,/u).tap();
   await expect(screen.getByLabel("About Solo")).toBeVisible();
   await header.getByRole("button", "Actions for Solo").tap();

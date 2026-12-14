@@ -69,14 +69,13 @@ function workspace(app: HuiApp) {
   return { template, props };
 }
 
-test("the Agents list always excludes bot chats, and the sidebar keeps the chosen tab", () => {
+test("the Agents list always excludes bot chats, and the bot roster keeps its own search", () => {
   const app = setup();
-  app["bots"].selectTab("bots");
   const normal = { id: "normal", title: "Work" } as SessionView;
   app["sessions"].groups = [{ label: "g1", sessions: [SESSION, normal] }];
-  assert.equal(app["shellBotsProps"]().tab, "bots");
+  app["botSearch"] = "sco";
+  assert.equal(app["shellBotsProps"]().search, "sco");
   assert.deepEqual(app["listedGroups"][0]?.sessions, [normal]);
-  assert.equal(localStorage.getItem("hui.sidebar-tab"), "bots");
 });
 
 test("session links open the bot, and an embedded pane sends a bot route home", () => {

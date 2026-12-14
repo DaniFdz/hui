@@ -12,26 +12,26 @@ test("Labs → Dashboard adds the Dashboard to the sidebar and keeps it across a
   const toggle = screen.getByRole("switch", "Dashboard");
 
   await hui.open("/dashboard");
-  await expect(navigation.getByText("Usage")).toBeVisible();
-  await expect(navigation.getByText("Dashboard")).toBeHidden();
+  await expect(navigation.getByLabel("Usage", { exact: true })).toBeVisible();
+  await expect(navigation.getByLabel("Dashboard", { exact: true })).toBeHidden();
   await expect(dashboard).toBeHidden();
 
   await hui.open("/labs");
   await expect(toggle).toBeChecked({ checked: false });
   await toggle.tap({ position: { x: 8, y: 8 } });
-  await expect(navigation.getByText("Dashboard")).toBeVisible();
+  await expect(navigation.getByLabel("Dashboard", { exact: true })).toBeVisible();
   await expect.poll(async () => (await hui.api<Labs>("GET", "/__hui/settings")).labs.dashboard).toBe(true);
 
   await hui.reload();
   await expect(toggle).toBeChecked();
-  await navigation.getByText("Dashboard").tap();
+  await navigation.getByLabel("Dashboard", { exact: true }).tap();
   await expect(dashboard).toBeVisible();
   await expect(screen.getByText("The sessions in flight and the resource use of the machines that run them.")).toBeVisible();
 
   await hui.open("/labs");
   await toggle.tap({ position: { x: 8, y: 8 } });
   await expect(toggle).toBeChecked({ checked: false });
-  await expect(navigation.getByText("Dashboard")).toBeHidden();
+  await expect(navigation.getByLabel("Dashboard", { exact: true })).toBeHidden();
 });
 
 test("Dashboard lists a running session, opens it, and shows the host's metrics", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -51,7 +51,7 @@ test("Dashboard lists a running session, opens it, and shows the host's metrics"
   await screen.getByLabel("Message").fill("E2E_REPLAY");
   await screen.getByRole("button", "Send message").tap();
   await hui.provider.held();
-  await screen.getByTestId("primary-navigation").getByText("Dashboard").tap();
+  await screen.getByTestId("primary-navigation").getByLabel("Dashboard", { exact: true }).tap();
   await expect(active.getByText("Dashboard running")).toBeVisible();
   await expect(active).toContainText("Running");
   await expect(active).toContainText("Investigation");

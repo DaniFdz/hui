@@ -10,7 +10,7 @@ test("+ → Import bot… opens the import dialog and a bot's ⋯ → Export… 
   assert.match(between(roster, "function botRow(", "function archivedRow("), /<span class="session-menu__text">Export…<\/span>/u);
   assert.match(between(roster, "function botRow(", "function archivedRow("), /if \(action === "export"\) \{ drawer\.dialog\(event\); props\.onExport\(bot\); \}/u);
   assert.match(roster, /class="btn btn--sm bot-roster__import"[^\n]*props\.onImport\(\);/u, "the empty roster offers it too");
-  assert.match(read("./shell.ts"), /onImport: botsTab\.onImport,/u);
+  assert.match(read("./shell.ts"), /onImport: props\.bots\.onImport,/u);
 });
 
 test("the preview shows every imported text as plain text, says it is untrusted, and Create is the only way to make the bot", () => {

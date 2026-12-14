@@ -45,7 +45,7 @@ import { resolveLaunchModel } from "./lib/model-selection.ts";
 import { parseUpdateCommand, skillCommands } from "./lib/composer/slash-commands.ts";
 import { isListFilterShortcut } from "./components/list-filter.ts";
 import { withLiveChats, withoutBotSessions, type BotView } from "./lib/bots/bots.ts";
-import { isBotSettingsShortcut, type BotPanelView, type SidebarTab } from "./lib/bots/roster.ts";
+import { isBotSettingsShortcut, type BotPanelView } from "./lib/bots/roster.ts";
 import { BacklogController } from "./controllers/backlog-controller.ts";
 import { LaunchController } from "./controllers/launch-controller.ts";
 import { SessionsController } from "./controllers/sessions-controller.ts";
@@ -106,7 +106,7 @@ import { workerAction } from "./api/workers.ts";
 import { hasOpenWebAwesomePopup } from "./lib/web-awesome.ts";
 import { APP_SHELL_DRAWER_MEDIA, closeDrawerOnEscape, renderMain, renderSidebar, toggleNavigationDrawer, type GroupDropTarget, type GroupMenuAction, type NavId, type SessionCopyAction, type SessionOpenAction, type ShellBotsProps } from "./views/shell.ts";
 import { writeClipboardText } from "./lib/clipboard.ts";
-import { renderSettingsPage, SETTINGS_PAGES, type SettingsPage } from "./views/settings.ts";
+import { renderSettingsMainContent, renderSettingsSidebar, SETTINGS_PAGES, type SettingsPage, type SettingsProps } from "./views/settings.ts";
 import { clampSuggestionIndex, taskSuggestionPrompt } from "./lib/task-suggestions.ts";
 import type { Watcher } from "./api/watchers.ts";
 import {
@@ -566,7 +566,7 @@ export class HuiApp extends HuiElement {
         void this.control.refreshGatewayHealth();
       }
       // Roster times ("2m") age while nothing else re-renders the sidebar.
-      if (!this.embeddedPane && !document.hidden && this.bots.tab === "bots" && ++this.botRosterTick % 10 === 0) {
+      if (!this.embeddedPane && !document.hidden && (this.view === "bot" || this.view === "bots") && ++this.botRosterTick % 10 === 0) {
         this.requestUpdate();
       }
     }, 3000);
@@ -730,7 +730,8 @@ export class HuiApp extends HuiElement {
       const activeSessionTitle = this.settingsOpen ? undefined
         : this.view === "home" ? this.conversation.selected?.title
           : this.view === "bot" ? this.activeBot()?.name
-            : undefined;
+            : this.view === "bots" ? "Bots"
+              : undefined;
       if (!this.embeddedPane) document.title = documentTitle(activeSessionTitle);
     }
     this.bots.showDialogs();
@@ -885,6 +886,21 @@ export class HuiApp extends HuiElement {
 
     this.settingsOpen = false;
     this.automation.stopPolling();
+    if (target.kind === "bots") {
+      if (this.embeddedPane) {
+        this.navigate({ kind: "home" }, true);
+        return;
+      }
+      this.conversation.suspend();
+      this.resetSessionEphemeral();
+      this.pendingSessionId = "";
+      this.activePage = undefined;
+      this.activeBotId = "";
+      this.view = "bots";
+      this.ensureBots();
+      this.syncBotPanelData();
+      return;
+    }
     if (target.kind === "bot") {
       // An embedded pane has no bots: a bot's address lands on the normal home there.
       if (this.embeddedPane) {
@@ -903,7 +919,6 @@ export class HuiApp extends HuiElement {
       }
       this.activeBotId = target.id;
       this.view = "bot";
-      this.setSidebarTab("bots");
       this.ensureBots();
       this.syncBotPanelData();
       return;
@@ -982,10 +997,6 @@ export class HuiApp extends HuiElement {
       this.navigate({ kind: "home" }, true);
     }
   }
-
-  private selectView = (_view: NavId) => {
-    this.navigate({ kind: "home" });
-  };
 
   private openCommandPalette() {
     if (this.renderRoot.querySelector("dialog[open]")) return;
@@ -1899,9 +1910,17 @@ export class HuiApp extends HuiElement {
     this.launcher.loadWorkers();
   }
 
-  private setSidebarTab = (tab: SidebarTab) => {
+  private openAgents = () => {
     this.botMenuFor = "";
-    if (this.bots.selectTab(tab) && tab === "bots") this.ensureBots();
+    const target = resolveNavigation(window.location.pathname).target;
+    if (target.kind === "home" && !this.settingsOpen) return;
+    this.navigate({ kind: "home" });
+  };
+
+  private openBots = () => {
+    this.botMenuFor = "";
+    if (this.view === "bots" && !this.settingsOpen) return;
+    this.navigate({ kind: "bots" });
   };
 
   private selectBot = (bot: BotView) => {
@@ -1913,8 +1932,6 @@ export class HuiApp extends HuiElement {
 
   private shellBotsProps(): ShellBotsProps {
     return {
-      tab: this.bots.tab,
-      onTab: this.setSidebarTab,
       search: this.botSearch,
       onSearch: (value) => { this.botSearch = value; },
       onNew: () => this.createNewBot(),
@@ -2046,7 +2063,7 @@ export class HuiApp extends HuiElement {
     if (this.botPanelShows("overview", "routines")) {
       this.automation.load();
       this.automation.startPolling();
-    } else if (this.view === "bot") {
+    } else if (this.view === "bot" || this.view === "bots") {
       this.automation.stopPolling();
     }
     this.botTriggers.sync(this.botTriggersVisible() ? this.activeBot() : undefined);
@@ -2121,6 +2138,18 @@ export class HuiApp extends HuiElement {
     const placeholder = (title: string, message: string, tone: "status" | "alert", onRetry?: () => void, actionLabel?: string) => renderBotPlaceholder({
       title, message, tone, mobileNav: this.mobileNavLayout, onToggleNavigation: toggleNavigationDrawer, ...(onRetry ? { onRetry } : {}), ...(actionLabel ? { actionLabel } : {}),
     });
+    if (this.view === "bots") {
+      if (this.bots.error) return placeholder("Bots", this.bots.error, "alert", this.bots.retry);
+      if (!this.bots.loaded) return placeholder("Bots", "Loading bots…", "status");
+      const hasBot = this.bots.list.some((candidate) => !candidate.archived);
+      return placeholder(
+        "Bots",
+        hasBot ? "Choose a bot from the sidebar, or create a new one." : "No bots yet. Create a bot to give it a name, memory and a workspace.",
+        "status",
+        () => this.createNewBot(),
+        "New bot",
+      );
+    }
     if (!bot) {
       if (!this.bots.loaded) {
         return this.bots.error
@@ -2746,7 +2775,7 @@ export class HuiApp extends HuiElement {
   }
 
   override render() {
-    const noticesInert = this.mobileNavLayout && Boolean(this.renderRoot.querySelector('.sidebar[data-open="true"], .settings-sidebar[data-open="true"]'));
+    const noticesInert = this.mobileNavLayout && Boolean(this.renderRoot.querySelector('.sidebar[data-open="true"]'));
     return html`<div class="hui-application">
       ${this.embeddedPane ? null : renderUpdateNotice({
         release: this.updates.release(),
@@ -2969,13 +2998,12 @@ export class HuiApp extends HuiElement {
       return html`<div class="hui-embedded-session">${this.conversation.selected ? renderHome(this.homeProps()) : html`<p role="status">Opening session…</p>`}${this.renderJiraCreateDialog()}${this.renderForkDialog()}</div>`;
     }
 
-    if (this.settingsOpen) {
-      return html`<div class="shell shell--settings settings-shell ${this.mobileNavLayout ? "shell--mobile-nav" : ""} ${this.floatingCall() ? "shell--call-bar" : ""}">
-        ${renderSettingsPage({
+    const settingsProps: SettingsProps | undefined = this.settingsOpen
+      ? {
           page: this.settingsPage,
           worktrees: {
             ...this.sessions.worktreesProps(),
-            onOpenSession: (id) => this.navigate({ kind: "session", id }),
+            onOpenSession: (id: string) => this.navigate({ kind: "session", id }),
             onCopyPath: this.copyPath,
           },
           ...this.control.props(),
@@ -2988,19 +3016,17 @@ export class HuiApp extends HuiElement {
           },
           onClose: this.closeSettings,
           ...this.automationProps(),
-        })}
-        ${this.renderFloatingCallBar()}
-        ${this.commandPalette()}
-        ${renderUpdateDialog(this.updates.dialogProps())}
-        ${renderPiResourceReader(this.control.piResourceReader, this.control.closePiResourceReader, this.control.copyPiResource)}
-      </div>`;
-    }
+        }
+      : undefined;
 
     const props = {
       view: this.view,
       activePage: this.activePage,
       pages: availablePages(this.control.settings.labs),
-      selectedSessionId: this.view === "bot" ? "" : this.conversation.selected?.id ?? "",
+      settingsOpen: this.settingsOpen,
+      settingsSidebar: settingsProps ? renderSettingsSidebar(settingsProps) : undefined,
+      settingsHref: navigationPath({ kind: "settings", page: this.settingsPage }),
+      selectedSessionId: this.view === "bot" || this.view === "bots" ? "" : this.conversation.selected?.id ?? "",
       splitSessionId: "",
       openSessionIds: new Set(this.work.layout && sessionPanes(this.work.layout).length > 1 ? sessionPanes(this.work.layout).map(({ sessionId }) => sessionId) : []),
       groups: this.listedGroups,
@@ -3037,7 +3063,8 @@ export class HuiApp extends HuiElement {
       onReorderGroup: this.reorderGroup,
       onSessionOptions: this.updateSessionOptions,
       onNewGroup: () => this.openGroupAction("new"),
-      onSelectView: this.selectView,
+      onOpenAgents: this.openAgents,
+      onOpenBots: this.openBots,
       onOpenKanban: () => this.navigate({ kind: "kanban" }),
       onOpenPage: this.openPage,
       onSelectSession: this.selectSession,
@@ -3083,13 +3110,105 @@ export class HuiApp extends HuiElement {
       onSearch: this.updateSearch,
     };
 
-    const chatLikeRoute =
-      (this.view === "home" && Boolean(this.conversation.selected)) ||
+    const showSidebar =
+      this.settingsOpen ||
+      this.view === "home" ||
       this.view === "bot" ||
+      this.view === "bots" ||
       (this.view === "surface" && this.activePage?.id === "new-session");
 
+    const chatLikeRoute = !this.settingsOpen && (
+      (this.view === "home" && Boolean(this.conversation.selected)) ||
+      this.view === "bot" ||
+      this.view === "bots" ||
+      (this.view === "surface" && this.activePage?.id === "new-session")
+    );
+
+    const mainBody = settingsProps
+      ? renderSettingsMainContent(settingsProps)
+      : this.view === "home"
+        ? this.renderSessionMultiplex()
+        : this.view === "bot" || this.view === "bots"
+          ? this.renderBotWorkspace()
+        : this.view === "kanban"
+          ? renderKanbanPage({
+              groups: this.listedGroups,
+              loading: this.sessions.loading,
+              error: this.sessions.error,
+              query: this.backlog.query,
+              options: this.backlog.options,
+              movePendingId: this.kanbanMovePendingId,
+              draggingId: this.backlog.draggingId,
+              dropTarget: this.backlog.dropTarget,
+              onQuery: this.backlog.setQuery,
+              onOptions: this.backlog.setOptions,
+              onOpen: this.selectSession,
+              onMove: this.moveKanbanSession,
+              onDragStart: this.backlog.dragStart,
+              onDragEnd: this.backlog.dragEnd,
+              onDragOver: this.backlog.dragOver,
+              onRefresh: () => { void this.refreshSessions(); void this.backlog.refresh(true); },
+              backlog: this.backlog.items,
+              backlogLoading: this.backlog.loading,
+              backlogError: this.backlog.error,
+              backlogJira: this.backlog.jira,
+              backlogPendingId: this.backlog.pendingId,
+              onBacklogGroup: this.backlog.setGroup,
+              onBacklogStart: this.backlog.openStart,
+              onBacklogAction: this.backlog.cardAction,
+              onSessionAction: this.kanbanSessionAction,
+            })
+          : this.view === "surface" && this.activePage
+            ? dedicatedPageRenderer(this.activePage.id)?.(this.dedicatedPageProps()) ?? (
+                isPiSurface(this.activePage)
+                  ? renderPiSurface({
+                      page: this.activePage,
+                      pi: this.control.pi,
+                      health: this.control.health,
+                      workspaces: this.control.workspaceInspection,
+                      loading: this.control.controlLoading,
+                      error: this.control.controlSurfaceError(this.activePage),
+                      onRefresh: () => this.control.loadControlSurfaceData(true),
+                      onOpenSettings: this.openSurfaceSettings,
+                      onSessions: () => this.openPageById("sessions"),
+                      operation: this.control.piOperation,
+                      removeCandidate: this.control.piRemoveCandidate,
+                      onInstallPackage: this.control.installPiPackage,
+                      onRequestRemovePackage: this.control.requestPiPackageRemoval,
+                      onCancelRemovePackage: this.control.cancelPiPackageRemoval,
+                      onConfirmRemovePackage: this.control.removePiPackage,
+                      onInstallSkill: this.control.installPiSkill,
+                      disabledSkills: this.control.settings.disabledSkills,
+                      onSetSkillEnabled: this.control.setPiSkillEnabled,
+                      disabledPlugins: this.control.settings.disabledPlugins,
+                      onSetPluginEnabled: this.control.setPiPluginEnabled,
+                      onReadSkill: (skill) => this.control.readPiResource("skill", skill),
+                      onReadPlugin: (resource) => this.control.readPiResource("plugin", resource),
+                    })
+                  : isObservabilitySurface(this.activePage)
+                    ? renderObservabilitySurface({
+                        page: this.activePage,
+                        snapshot: this.control.observability,
+                        health: this.control.health,
+                        loading: this.control.observabilityLoading,
+                        error: this.control.observabilityError,
+                        dense: this.control.settings.labs.denseObservability,
+                        detailedDebug: this.control.settings.labs.detailedDebug,
+                        onRefresh: () => this.loadOperationalData(true),
+                        onExport: this.control.exportDiagnostics,
+                      })
+                    : isOwnedSurface(this.activePage)
+                      ? renderOwnedSurface({
+                          page: this.activePage,
+                          settings: this.control.settings,
+                          health: this.control.health,
+                          onSettings: this.control.patchOwnedSettings,
+                        })
+                  : html``)
+            : html``;
+
     return html`<div
-      class="shell app-shell ${this.mobileNavLayout ? "shell--mobile-nav" : ""} ${chatLikeRoute ? "shell--chat" : ""} ${chatLikeRoute && this.mobileNavLayout ? "shell--merged-chat-chrome" : ""} ${this.floatingCall() ? "shell--call-bar" : ""}"
+      class="shell app-shell ${this.settingsOpen ? "shell--settings" : ""} ${this.mobileNavLayout ? "shell--mobile-nav" : ""} ${chatLikeRoute ? "shell--chat" : ""} ${chatLikeRoute && this.mobileNavLayout ? "shell--merged-chat-chrome" : ""} ${showSidebar ? "" : "shell--no-nav"} ${this.floatingCall() ? "shell--call-bar" : ""}"
       @keydown=${closeDrawerOnEscape}
     >
       ${renderSidebar(props)}
@@ -3104,91 +3223,10 @@ export class HuiApp extends HuiElement {
       ${this.commandPalette()}
       ${renderUpdateDialog(this.updates.dialogProps())}
       ${renderPiResourceReader(this.control.piResourceReader, this.control.closePiResourceReader, this.control.copyPiResource)}
-      ${renderMain(
-        props,
-        this.view === "home"
-          ? this.renderSessionMultiplex()
-          : this.view === "bot"
-            ? this.renderBotWorkspace()
-          : this.view === "kanban"
-            ? renderKanbanPage({
-                groups: this.listedGroups,
-                loading: this.sessions.loading,
-                error: this.sessions.error,
-                query: this.backlog.query,
-                options: this.backlog.options,
-                movePendingId: this.kanbanMovePendingId,
-                draggingId: this.backlog.draggingId,
-                dropTarget: this.backlog.dropTarget,
-                onQuery: this.backlog.setQuery,
-                onOptions: this.backlog.setOptions,
-                onOpen: this.selectSession,
-                onMove: this.moveKanbanSession,
-                onDragStart: this.backlog.dragStart,
-                onDragEnd: this.backlog.dragEnd,
-                onDragOver: this.backlog.dragOver,
-                onRefresh: () => { void this.refreshSessions(); void this.backlog.refresh(true); },
-                backlog: this.backlog.items,
-                backlogLoading: this.backlog.loading,
-                backlogError: this.backlog.error,
-                backlogJira: this.backlog.jira,
-                backlogPendingId: this.backlog.pendingId,
-                onBacklogGroup: this.backlog.setGroup,
-                onBacklogStart: this.backlog.openStart,
-                onBacklogAction: this.backlog.cardAction,
-                onSessionAction: this.kanbanSessionAction,
-              })
-            : this.view === "surface" && this.activePage
-              ? dedicatedPageRenderer(this.activePage.id)?.(this.dedicatedPageProps()) ?? (
-                  isPiSurface(this.activePage)
-                    ? renderPiSurface({
-                        page: this.activePage,
-                        pi: this.control.pi,
-                        health: this.control.health,
-                        workspaces: this.control.workspaceInspection,
-                        loading: this.control.controlLoading,
-                        error: this.control.controlSurfaceError(this.activePage),
-                        onRefresh: () => this.control.loadControlSurfaceData(true),
-                        onOpenSettings: this.openSurfaceSettings,
-                        onSessions: () => this.openPageById("sessions"),
-                        operation: this.control.piOperation,
-                        removeCandidate: this.control.piRemoveCandidate,
-                        onInstallPackage: this.control.installPiPackage,
-                        onRequestRemovePackage: this.control.requestPiPackageRemoval,
-                        onCancelRemovePackage: this.control.cancelPiPackageRemoval,
-                        onConfirmRemovePackage: this.control.removePiPackage,
-                        onInstallSkill: this.control.installPiSkill,
-                        disabledSkills: this.control.settings.disabledSkills,
-                        onSetSkillEnabled: this.control.setPiSkillEnabled,
-                        disabledPlugins: this.control.settings.disabledPlugins,
-                        onSetPluginEnabled: this.control.setPiPluginEnabled,
-                        onReadSkill: (skill) => this.control.readPiResource("skill", skill),
-                        onReadPlugin: (resource) => this.control.readPiResource("plugin", resource),
-                      })
-                    : isObservabilitySurface(this.activePage)
-                      ? renderObservabilitySurface({
-                          page: this.activePage,
-                          snapshot: this.control.observability,
-                          health: this.control.health,
-                          loading: this.control.observabilityLoading,
-                          error: this.control.observabilityError,
-                          dense: this.control.settings.labs.denseObservability,
-                          detailedDebug: this.control.settings.labs.detailedDebug,
-                          onRefresh: () => this.loadOperationalData(true),
-                          onExport: this.control.exportDiagnostics,
-                        })
-                      : isOwnedSurface(this.activePage)
-                        ? renderOwnedSurface({
-                            page: this.activePage,
-                            settings: this.control.settings,
-                            health: this.control.health,
-                            onSettings: this.control.patchOwnedSettings,
-                          })
-                    : html``)
-            : html``,
-      )}
+      ${renderMain(props, mainBody)}
     </div>`;
   }
+
 }
 
 /** Upgrades the page's `<hui-app>`, which renders at once. */

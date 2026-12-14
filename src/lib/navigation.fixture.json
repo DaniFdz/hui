@@ -2,6 +2,7 @@
   "app": [
     "/",
     "/kanban",
+    "/bots",
     "/about",
     "/activity",
     "/config",

@@ -554,8 +554,8 @@ export const test = base.extend<{ hui: Hui }>({
           }
         },
         settingsPages: async () => {
-          const close = fixtures.screen.getByRole("button", "Close settings navigation", { visible: true });
-          const open = fixtures.screen.getByRole("button", "Open settings navigation", { visible: true });
+          const close = fixtures.screen.getByRole("button", "Close navigation", { visible: true });
+          const open = fixtures.screen.getByRole("button", "Open navigation", { visible: true });
           if (await close.count() === 0 && await open.count() > 0) await open.tap();
         },
         sessionMenu: async (title) => {

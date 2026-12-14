@@ -1,7 +1,7 @@
 /**
  * `BotsController` keeps the bot roster outside `hui-app.ts`: the list, its loading and error state, and the gateway's
  * bot stream that pushes it, with reads by GET as the fallback for a gateway without
- * the stream. It also owns the sidebar's Agents | Bots choice, the bot panel's state with the browser-remembered open
+ * the stream. It also owns the bot panel's state with the browser-remembered open
  * state and width, the Settings page's saves, and the roster's actions: creating a bot, hiding, archiving (with its
  * confirmation and its Restore toast), restoring and deleting one, and whether GPT-Live calls can run. A top-level app
  * only: an embedded pane never reads bots.
@@ -15,7 +15,7 @@ import type { CallsStatus } from "../api/schema/calls.ts";
 import { closeModal, ensureModal } from "../lib/modal-dialog.ts";
 import type { NavigationTarget } from "../lib/navigation.ts";
 import { applyBotsUpdate, botChangePatch, botSettingChange, isNewBotsFrame, upsertBot, type BotView } from "../lib/bots/bots.ts";
-import { archivedBotCount, hiddenBotCount, readBotPanel, readSidebarTab, writeBotPanel, writeSidebarTab, type BotPanelState, type BotPanelView, type SidebarTab } from "../lib/bots/roster.ts";
+import { archivedBotCount, hiddenBotCount, readBotPanel, writeBotPanel, type BotPanelState, type BotPanelView } from "../lib/bots/roster.ts";
 import { NO_BOT_SETTINGS_SAVES, type BotSettingKey, type BotSettingsProps, type BotSettingsSaves, type BotSettingValue } from "../views/bot-settings.ts";
 import type { SettingsController } from "./settings-controller.ts";
 
@@ -50,8 +50,6 @@ export class BotsController implements ReactiveController {
   loaded = false;
   error = "";
   streamLive = false;
-  /** The sidebar's Agents | Bots choice, remembered by the browser. */
-  tab: SidebarTab = readSidebarTab();
   panel: BotPanelState = readBotPanel();
   /** The page the panel shows: the bot's overview, or one its rows opened. Each bot opens on its overview. */
   panelView: BotPanelView = "overview";
@@ -186,15 +184,6 @@ export class BotsController implements ReactiveController {
       }
     })();
     return this.#inFlight;
-  }
-
-  /** False when the tab was already showing. */
-  selectTab(tab: SidebarTab): boolean {
-    if (this.tab === tab) return false;
-    this.tab = tab;
-    writeSidebarTab(tab);
-    this.#host.requestUpdate();
-    return true;
   }
 
   #setPanel(next: Partial<BotPanelState>): void {

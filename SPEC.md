@@ -13,11 +13,12 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 | OpenClaw region | HUI |
 |---|---|
 | `sidebar-agent-card` — identity card at the top | removed; HUI has no agent identity selector |
-| `sidebar-brand` — brand line with actions | the collapse toggle at the top-left (wide layout), then the Agents and Bots switch; session search is the field below it |
-| `sidebar-nav` — page destinations | Contributions, Kanban, Sessions, then Settings; no Home entry. Automations, Plugins and Skills live in Settings. Other retained pages stay reachable by URL and the command palette; dropped OpenClaw routes are absent |
-| `sidebar-online` / session sections — collapsible groups of rows | groups, flattened, with session rows |
-| `sidebar-footer-bar` — identity + connection state | removed; Settings is the last sidebar destination |
-| main region — header, body, composer | session header, transcript, composer |
+| `sidebar-nav` — page destinations | HUI's leftmost icon rail: New session (the PI brand), Agents, Bots, Dashboard while Labs enables it, Contributions, Kanban, Sessions and Usage, with Settings pinned at the bottom. Links are icon-only, with accessible names and tooltips; Automations, Plugins and Skills live in Settings, and other retained pages stay reachable by URL and the command palette |
+| `sidebar-brand` — brand line with actions | the auxiliary sidebar header: the collapse toggle at the top-left (wide layout) and the active context's title (Agents, Bots or Settings); session and bot search are the always-visible fields below it |
+| `sidebar-online` / session sections — collapsible groups of rows | the contextual auxiliary sidebar: session groups in Agents, the bot roster in Bots and the Settings pages in Settings; page destinations without a list give their width to the content |
+| `sidebar-footer-bar` — identity + connection state | removed; Settings is the last rail destination |
+| main region — header, body, composer | session header, transcript, composer; the right-hand Work or bot panel sits beside it |
+| right-hand panel | the Work pane and the bot panel share one chrome: the same header height and title style, icon buttons, resizer and surface, with the same collapse rail and narrow presentation |
 
 ## Behaviour
 
@@ -32,20 +33,30 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   remain absent; HUI never estimates per-fragment tokens or historical duration.
   Live timings survive browser reconnects, not a PI runtime/gateway restart.
 
-- Session search is the field directly below the sidebar header; it filters the
-  session list and is not duplicated in the Sessions toolbar or a bottom footer.
-  The mobile top bar's Search opens it, and Ctrl+K (⌘K) finds sessions in the
-  command palette. The header holds the collapse toggle, at its top-left, where
-  the restore control appears while the sidebar is collapsed, so toggling needs
-  no mouse travel, and then the Agents and Bots switch (the owner dropped the
-  header's New session and Search buttons on 2026-10-06; new sessions start from
-  a group's +). Settings is the last primary-navigation destination, not a
-  header button.
-- The wide layout's sidebar can be widened or narrowed by dragging the boundary
-  at its right edge, between 200px and 460px, and the browser keeps that width
-  for the next visit. The boundary is a separator named *Resize sidebar* that
-  the arrow keys also move, 16px a press and 48px with Shift. Narrow screens
-  show the drawer at its own width, with no boundary.
+- The shell is three columns: an icon-only rail of destinations, a contextual
+  auxiliary sidebar and the main area. Selecting Agents shows the session list,
+  with **Search sessions** always visible directly below the sidebar header;
+  selecting Bots opens `/bots` with the roster, **Search bots**, New bot and its
+  menu; selecting Settings keeps the rail visible and lists the Settings pages;
+  page destinations such as Usage let the content take the auxiliary sidebar's
+  width. Session search filters the session list and is not duplicated in the
+  Sessions toolbar or a bottom footer; the mobile top bar's Search opens it, and
+  Ctrl+K (⌘K) finds sessions in the command palette. The sidebar header holds
+  the collapse toggle, at its top-left, and the context title; the restore
+  control appears where the collapse toggle was while the sidebar is hidden, so
+  toggling needs no mouse travel, and the rail stays visible. There is no Agents
+  or Bots switch and no Settings footer.
+- The wide layout's auxiliary sidebar can be widened or narrowed by dragging the
+  boundary at its right edge, between 200px and 460px, and the browser keeps that
+  width for the next visit. The boundary is a separator named *Resize sidebar*
+  that the arrow keys also move, 16px a press and 48px with Shift. Narrow screens
+  show one navigation drawer holding the rail beside the auxiliary sidebar, at
+  its own width, with no boundary. Settings uses that same drawer.
+- The right-hand Work pane and the bot panel share the same panel chrome: a 48px
+  header with the page title or tabs, the same icon buttons for Expand/Maximize
+  and Close/Hide, the same resizable left edge, surface and narrow-screen
+  controls. Their content (Work tabs and views; the bot overview and its pages)
+  and their open/closed behavior stay their own.
 - Appearance includes the native OpenClaw Miami palette in light, dark and
   system modes. Theme, accent, interface-font and chat-prose-font preferences
   persist in HUI settings. A custom or imported theme's colors must read where
@@ -2470,6 +2481,35 @@ everything the Bots tab can, through the same routes.
 The contract is [docs/api.md#bots](docs/api.md#bots).
 
 ## Decisions
+
+### The shell has an icon rail, an auxiliary sidebar and one right-panel chrome (2026-12-14)
+
+The owner asked to rebuild the UI "similar to Hermes and Openclaw": a compact
+leftmost rail of options ("Agents, Bots, Settings..." — with the names removed
+so only icons remain), a contextual auxiliary sidebar (session groups in
+Agents, bot names in Bots, Settings pages in Settings) and the existing
+right-hand panel, unified between bots and sessions.
+
+- **Icon rail.** The rail holds New session (the PI brand), Agents, Bots,
+Dashboard while Labs enables it, Contributions, Kanban, Sessions, Usage, and
+Settings pinned at the bottom. Links are icons only, with accessible names and
+HUI tooltips; there is no Agents | Bots tab strip or Settings footer.
+- **Contextual auxiliary sidebar.** Agents shows Search sessions, Filter & sort,
+New group and the session groups; Bots opens `/bots` with Search bots, New bot
+and the roster; Settings keeps the rail visible and lists the Settings pages.
+Page destinations without a list use the width themselves. The sidebar stays
+resizable and collapsible; collapsing hides only the auxiliary column, not the
+rail, and the restore control sits where the collapse toggle was.
+- **Bots destination.** `/bots` is a route of its own: its landing explains that
+a bot can be chosen from the sidebar or created; `/bots/<id>` opens a bot's
+chat with Bots marked current on the rail.
+- **Shared right-panel chrome.** The Work pane and the bot panel use the same
+`hui-side-panel` header, title, icon buttons, left-edge resizer and surface
+(`styles/side-panel.css`): a 48px header, the same control sizes and the same
+narrow treatment. Their content and open/closed behavior stay their own.
+- **One narrow drawer.** Below the drawer breakpoint the rail and the active
+auxiliary sidebar slide in together from **Open navigation**; Settings uses the
+same drawer. Choosing a rail destination or a list row closes it.
 
 ### A bot's prompt is four files, and only two of them travel (2026-10-25)
 

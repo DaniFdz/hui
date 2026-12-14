@@ -5,7 +5,7 @@ import { test } from "../../fixtures/hui.ts";
 test("Hide takes a bot off the roster, Show hidden lists it with a Hidden tag, Unhide puts it back and its toggle goes, and every bot hidden says so", { tags: ["BOT-013"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.api("POST", "/__hui/bots", { name: "Napper", soul: "# Who I am\nA terse fixture bot.\n" });
   await hui.open("/");
-  await screen.getByRole("tab", "Bots").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true }).tap();
   const row = screen.getByLabel(/^Napper,/u);
   const menu = screen.getByRole("button", "Actions for Napper");
   await expect(row).toBeVisible();

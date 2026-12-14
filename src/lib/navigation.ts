@@ -29,7 +29,9 @@ export type NavigationTarget =
   | { kind: "page"; page: HuiPage }
   | { kind: "settings"; page: RoutableSettingsPage }
   | { kind: "session"; id: string }
-  /** A bot's one permanent chat, opened from the sidebar's Bots tab. */
+  /** The Bots destination, before a bot is chosen. */
+  | { kind: "bots" }
+  /** A bot's one permanent chat, opened from the Bots sidebar. */
   | { kind: "bot"; id: string };
 
 export type NavigationResolution = {
@@ -58,6 +60,10 @@ export function resolveNavigation(pathname: string): NavigationResolution {
 
   if (segments.length === 1 && segments[0] === "kanban") {
     return { target: { kind: "kanban" }, path: "/kanban" };
+  }
+
+  if (segments.length === 1 && segments[0] === "bots") {
+    return { target: { kind: "bots" }, path: "/bots" };
   }
 
   // Worktrees moved into Settings; keep old links working.
@@ -103,6 +109,8 @@ export function navigationPath(target: NavigationTarget): string {
       return "/";
     case "kanban":
       return "/kanban";
+    case "bots":
+      return "/bots";
     case "page":
       return `/${encodeURIComponent(target.page.id)}`;
     case "settings":

@@ -11,7 +11,7 @@ test("the roster lists bots by latest activity with a face or an emoji, a previe
   await hui.api("PATCH", `/__hui/bots/${zeta.id}`, { title: "Night owl" });
 
   await hui.open("/");
-  await screen.getByRole("tab", "Bots").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true }).tap();
   const alphaRow = screen.getByLabel(/^Alpha,/u);
   const zetaRow = screen.getByLabel(/^Zeta,/u);
   await expect(alphaRow).toBeVisible();

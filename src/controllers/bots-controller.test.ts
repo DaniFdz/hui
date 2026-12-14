@@ -163,19 +163,14 @@ test("disconnecting stops the stream", () => {
   assert.equal(controller.streamLive, false);
 });
 
-test("the Agents | Bots choice and the panel's open state and width are remembered by the browser; the rest is not", () => {
+test("the panel's open state and width are remembered by the browser; the rest is not", () => {
   const { controller, host } = setup();
-  assert.equal(controller.tab, "sessions");
-  assert.equal(controller.selectTab("bots"), true);
-  assert.equal(controller.selectTab("bots"), false, "already showing");
-  assert.equal(localStorage.getItem("hui.sidebar-tab"), "bots");
   controller.closePanel(false);
   controller.resizePanel(420);
   const width = controller.panel.width;
   controller.openPanel(false);
   assert.deepEqual(JSON.parse(localStorage.getItem("hui.bot-panel")!), { open: true, width }, "docked, it opens at the width it had");
   const next = setup().controller;
-  assert.equal(next.tab, "bots");
   assert.deepEqual(next.panel, { open: true, width });
   controller.openPanel(true);
   controller.expandPanel(true);

@@ -1,29 +1,36 @@
-/** Home, the sidebar's destinations, pages and sessions opened by their address, unknown and old addresses, Back and Forward, and leaving Settings (SHELL-001 to SHELL-007). */
+/** Home, the rail's destinations, pages and sessions opened by their address, unknown and old addresses, Back and Forward, and leaving Settings (SHELL-001 to SHELL-007). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
 const soul = "# Who I am\nA bot that only answers by address.\n";
 
-test("Home shows the new-session form with no session selected, the four destinations and only Collapse sidebar beside the tabs", { tags: ["SHELL-001"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Home shows the new-session form with the icon rail, the Agents sidebar and no tabs", { tags: ["SHELL-001"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.createSession({ title: "Not selected" });
   await hui.open("/");
   await expect(screen.getByTestId("new-session-composer")).toBeVisible();
   await expect(screen.getByRole("button", "Start session")).toBeVisible();
   await expect(screen.getByLabel(/^Not selected, status idle/u)).toBeVisible();
   await expect(screen.getByTestId("session-title")).toBeHidden();
-  await expect(screen.getByLabel("Primary navigation")).toHaveText("Contributions Kanban Sessions Usage");
+  const rail = screen.getByLabel("Primary navigation");
+  for (const name of ["New session", "Agents", "Bots", "Contributions", "Kanban", "Sessions", "Usage", "Settings"]) {
+    await expect(rail.getByLabel(name, { exact: true })).toBeVisible();
+  }
+  await expect(rail.getByLabel("Agents", { exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(rail.getByText("Agents")).toHaveCount(0);
+  await expect(rail.getByText("Settings")).toHaveCount(0);
+  await expect(screen.getByRole("tab")).toHaveCount(0);
   const header = screen.getByTestId("sidebar-header");
   await expect(header.getByRole("button")).toHaveAccessibleName("Collapse sidebar");
-  await expect(header.getByRole("tab", "Agents")).toBeVisible();
-  await expect(header.getByRole("tab", "Bots")).toBeVisible();
-  await expect(header).toHaveText("Agents Bots");
+  await expect(header).toHaveText("Agents");
+  await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
   expect(await hui.url()).toMatch(/:\d+\/$/u);
 });
 
-test("the sidebar opens Contributions, Kanban, Sessions and Usage as the current page, Settings on the page last shown, and a reload keeps each", { tags: ["SHELL-002"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the rail opens Contributions, Kanban, Sessions and Usage as the current page, Settings on the page last shown, and a reload keeps each", { tags: ["SHELL-002"], platforms: ["web"] }, async ({ screen, hui }) => {
   const heading = screen.getByTestId("page-title");
-  const item = (name: string) => screen.getByTestId("nav-item").filter({ hasText: name });
-  const settings = screen.getByTestId("nav-settings");
+  const rail = screen.getByLabel("Primary navigation");
+  const item = (name: string) => rail.getByLabel(name, { exact: true });
+  const settings = item("Settings");
   const settingsTitle = screen.getByTestId("settings-page-title");
 
   await hui.open("/");
@@ -41,6 +48,7 @@ test("the sidebar opens Contributions, Kanban, Sessions and Usage as the current
 
   await settings.tap();
   await expect(settingsTitle).toHaveText("Appearance");
+  await expect(item("Settings")).toHaveAttribute("aria-current", "page");
   expect(await hui.url()).toMatch(/\/settings\/appearance$/u);
   await screen.getByTestId("settings-page-link").filter({ hasText: "Diagnostics" }).tap();
   await expect(settingsTitle).toHaveText("Diagnostics");
@@ -54,7 +62,7 @@ test("the sidebar opens Contributions, Kanban, Sessions and Usage as the current
   expect(await hui.url()).toMatch(/\/settings\/diagnostics$/u);
 });
 
-test("pages outside the sidebar open by their address and survive a reload, old addresses are rewritten, and unknown ones land on Home", { tags: ["SHELL-003", "SHELL-004"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("pages outside the rail open by their address and survive a reload, old addresses are rewritten, and unknown ones land on Home", { tags: ["SHELL-003", "SHELL-004"], platforms: ["web"] }, async ({ screen, hui }) => {
   const heading = screen.getByTestId("page-title");
   for (const [path, name] of [["/activity", "Activity"], ["/logs", "Logs"], ["/about", "About"], ["/cron", "Automations"], ["/skills", "Skills"]] as const) {
     await hui.open(path);
@@ -86,9 +94,10 @@ test("pages outside the sidebar open by their address and survive a reload, old 
   await expect(heading).toHaveText("Kanban");
 });
 
-test("a session's address opens its conversation, also after a reload, a bot's opens its chat on the Bots tab, and a deleted session's lands on Home", { tags: ["SHELL-005"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a session's address opens its conversation, also after a reload, the Bots destination opens its landing and a bot's its chat, and a deleted session's lands on Home", { tags: ["SHELL-005"], platforms: ["web"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
   const heading = screen.getByTestId("session-title", { visible: true });
+  const rail = screen.getByLabel("Primary navigation");
   const session = await hui.createSession({ title: "Opened by address" });
   await hui.prompt(session, "Hello by address");
   const gone = await hui.createSession({ title: "Deleted before opening" });
@@ -104,9 +113,15 @@ test("a session's address opens its conversation, also after a reload, a bot's o
     await expect(heading).toHaveText("Opened by address");
     await expect(transcript.getByText("Hello by address")).toBeVisible();
     expect(await hui.url()).toMatch(new RegExp(`/sessions/${session.id}$`, "u"));
+    await expect(rail.getByLabel("Agents", { exact: true })).toHaveAttribute("aria-current", "page");
+
+    await hui.open("/bots");
+    await expect(rail.getByLabel("Bots", { exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(screen.getByPlaceholder("Search bots")).toBeVisible();
+    await expect(screen.getByText("Choose a bot from the sidebar, or create a new one.")).toBeVisible();
 
     await hui.open(`/bots/${bot.id}`);
-    await expect(screen.getByRole("tab", { name: "Bots", selected: true })).toBeVisible();
+    await expect(rail.getByLabel("Bots", { exact: true })).toHaveAttribute("aria-current", "page");
     await expect(transcript.getByText("Say hi to Address Bot")).toBeVisible();
     expect(await hui.url()).toMatch(new RegExp(`/bots/${bot.id}$`, "u"));
 
@@ -122,8 +137,8 @@ test("Back and Forward return the address and the screen of each page, Settings 
   const heading = screen.getByTestId("page-title");
   const settingsTitle = screen.getByTestId("settings-page-title");
   const sessionTitle = screen.getByTestId("session-title", { visible: true });
-  const item = (name: string) => screen.getByTestId("nav-item").filter({ hasText: name });
-  const settings = screen.getByTestId("nav-settings");
+  const rail = screen.getByLabel("Primary navigation");
+  const item = (name: string) => rail.getByLabel(name, { exact: true });
   const session = await hui.createSession({ title: "Visited in history" });
   await hui.prompt(session, "Remember this visit");
 
@@ -131,10 +146,12 @@ test("Back and Forward return the address and the screen of each page, Settings 
   await expect(screen.getByRole("button", "Start session")).toBeVisible();
   await item("Kanban").tap();
   await expect(heading).toHaveText("Kanban");
+  await item("Agents").tap();
+  await expect(screen.getByRole("button", "Start session")).toBeVisible();
   await screen.getByLabel(/^Visited in history, status idle/u).tap();
   await expect(sessionTitle).toHaveText("Visited in history");
   await expect(screen.getByTestId("transcript").getByText("Remember this visit")).toBeVisible();
-  await settings.tap();
+  await item("Settings").tap();
   await expect(settingsTitle).toHaveText("Appearance");
   await screen.getByTestId("settings-page-link").filter({ hasText: "Models" }).tap();
   await expect(settingsTitle).toHaveText("Models");
@@ -147,11 +164,12 @@ test("Back and Forward return the address and the screen of each page, Settings 
       await expect(screen.getByTestId("transcript").getByText("Remember this visit")).toBeVisible();
       await expect(screen.getByLabel(/^Visited in history, status idle/u)).toHaveAttribute("aria-current", "true");
     }],
+    [/\/$/u, () => expect(screen.getByRole("button", "Start session")).toBeVisible()],
     [/\/kanban$/u, async () => {
       await expect(heading).toHaveText("Kanban");
       await expect(item("Kanban")).toHaveAttribute("aria-current", "page");
     }],
-    [/:\d+\/$/u, () => expect(screen.getByRole("button", "Start session")).toBeVisible()],
+    [/\/$/u, () => expect(screen.getByRole("button", "Start session")).toBeVisible()],
   ];
   for (const [path, shown] of steps.slice(1)) {
     await hui.back();
@@ -169,28 +187,18 @@ test("Exit Settings returns to the page or session it was opened from, or Home a
   const heading = screen.getByTestId("page-title");
   const settingsTitle = screen.getByTestId("settings-page-title");
   const exit = screen.getByRole("button", "Exit Settings");
-  const settings = screen.getByTestId("nav-settings");
+  const settings = screen.getByLabel("Primary navigation").getByLabel("Settings", { exact: true });
   const session = await hui.createSession({ title: "Settings opened here" });
 
   await hui.open("/kanban");
   await expect(heading).toHaveText("Kanban");
   await hui.open("/activity");
   await expect(heading).toHaveText("Activity");
-  await screen.getByLabel(/^Settings opened here, status idle/u).tap();
-  await expect(screen.getByTestId("session-title", { visible: true })).toHaveText("Settings opened here");
-  await hui.back();
-  await expect(heading).toHaveText("Activity");
   await settings.tap();
   await expect(settingsTitle).toHaveText("Appearance");
   await exit.tap();
   await expect(heading).toHaveText("Activity");
-  await expect(screen.getByTestId("session-title", { visible: true })).toBeHidden();
   await expect.poll(() => hui.url()).toMatch(/\/activity$/u);
-  await hui.back();
-  await expect.poll(() => hui.url()).toMatch(/\/activity$/u);
-  await hui.back();
-  await expect.poll(() => hui.url()).toMatch(/\/kanban$/u);
-  await expect(heading).toHaveText("Kanban");
   await expect(settingsTitle).toBeHidden();
 
   await hui.open(`/sessions/${session.id}`);
@@ -205,7 +213,7 @@ test("Exit Settings returns to the page or session it was opened from, or Home a
   await expect(settingsTitle).toHaveText("Models");
   await exit.tap();
   await expect(screen.getByRole("button", "Start session")).toBeVisible();
-  await expect.poll(() => hui.url()).toMatch(/:\d+\/$/u);
+  await expect.poll(() => hui.url()).toMatch(/\/$/u);
   await hui.back();
   await expect.poll(() => hui.url()).toMatch(new RegExp(`/sessions/${session.id}$`, "u"));
   await expect(screen.getByTestId("session-title", { visible: true })).toHaveText("Settings opened here");

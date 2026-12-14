@@ -1,14 +1,15 @@
-/** On a narrow screen the sidebar and Settings' page list are drawers that hide what is behind them and close on a choice, a tap outside, Escape or a wider window, and on a wide screen the sidebar collapses and expands (SHELL-011 to SHELL-015). */
+/** On a narrow screen one drawer holds the rail and its auxiliary sidebar (sessions, bots or Settings pages), hides what is behind it, and closes on a choice, a tap outside, Escape or a wider window; on a wide screen the sidebar collapses beside the rail and expands again (SHELL-011 to SHELL-015). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
 const release = { version: "99.0.0", tag: "v99.0.0", url: "https://example.com/hui/v99.0.0" };
 const available = JSON.stringify({ currentVersion: "0.1.5", check: { currentVersion: "0.1.5", latest: release, status: "available", canInstall: true, message: "" }, job: null });
 
-test("on a phone held either way Open navigation shows the drawer over unreachable content and update notice, a choice or a tap outside closes it, and nothing scrolls sideways", { tags: ["SHELL-011"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("on a phone held either way Open navigation shows the rail and sidebar drawer over unreachable content and update notice, a choice or a tap outside closes it, and nothing scrolls sideways", { tags: ["SHELL-011"], platforms: ["web"] }, async ({ screen, hui }) => {
   const open = screen.getByRole("button", "Open navigation");
   const close = screen.getByRole("button", { name: "Close navigation", expanded: true });
-  const sessions = screen.getByTestId("nav-item").filter({ hasText: "Sessions" });
+  const rail = screen.getByLabel("Primary navigation");
+  const sessions = rail.getByLabel("Sessions", { exact: true });
   const review = screen.getByRole("button", "Review update");
 
   for (const orientation of ["portrait", "landscape"] as const) {
@@ -26,6 +27,8 @@ test("on a phone held either way Open navigation shows the drawer over unreachab
     await open.tap();
     await expect(close).toBeVisible();
     await expect(sessions).toBeVisible();
+    await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
+    await expect(rail.getByLabel("Agents", { exact: true })).toBeVisible();
     await expect.poll(() => hui.reachable(screen.getByRole("button", "Start session"))).toBe(false);
     await expect.poll(() => hui.reachable(review)).toBe(false);
     expect(await hui.overflowsSideways()).toBe(false);
@@ -46,25 +49,26 @@ test("on a phone held either way Open navigation shows the drawer over unreachab
   }
 });
 
-test("on a phone Open settings navigation names the page, hides it behind the drawer, opens a chosen page with focus on its heading, and a tap outside stays", { tags: ["SHELL-012"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const open = screen.getByRole("button", "Open settings navigation");
+test("on a phone Settings opens its pages in the shared navigation drawer, a chosen page closes it with focus on the heading, and a tap outside stays", { tags: ["SHELL-012"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const open = screen.getByRole("button", "Open navigation");
   const title = screen.getByTestId("settings-page-title");
   const width = screen.getByRole("button", "Message width: Comfortable");
   const pages = screen.getByLabel("Settings pages");
 
   const phone = await hui.phoneScreen();
   await hui.open("/settings/appearance");
-  await expect(open).toContainText("Appearance");
+  await expect(open).toBeVisible();
+  await expect(open).toHaveAttribute("aria-expanded", "false");
   await expect.poll(() => hui.reachable(width)).toBe(true);
   await open.tap();
-  await expect(screen.getByRole("button", { name: "Close settings navigation", expanded: true })).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
   await expect(pages).toBeVisible();
+  await expect(screen.getByLabel("Primary navigation").getByLabel("Settings", { exact: true })).toBeVisible();
   await expect.poll(() => hui.reachable(width)).toBe(false);
   await screen.getByTestId("settings-page-link").filter({ hasText: "Diagnostics" }).tap();
   await expect(title).toHaveText("Diagnostics");
   await expect(title).toBeFocused();
   await expect(open).toHaveAttribute("aria-expanded", "false");
-  await expect(open).toContainText("Diagnostics");
   expect(await hui.url()).toMatch(/\/settings\/diagnostics$/u);
 
   await hui.open("/settings/appearance");
@@ -87,7 +91,6 @@ test("on a phone held either way Escape closes a menu in the navigation drawer b
     { trigger: screen.getByRole("button", "Group options for Team"), item: screen.getByRole("menuitem", "Rename group") },
     { trigger: screen.getByRole("button", "Actions for Grouped"), item: screen.getByRole("menuitem", "Rename…") },
   ];
-  const openSettings = screen.getByRole("button", "Open settings navigation");
   const width = screen.getByRole("button", "Message width: Comfortable");
   await hui.createSession({ title: "Grouped", group: "Team" });
 
@@ -112,19 +115,19 @@ test("on a phone held either way Escape closes a menu in the navigation drawer b
     }
 
     await hui.open("/settings/appearance");
-    await openSettings.tap();
-    await expect(screen.getByRole("button", { name: "Close settings navigation", expanded: true })).toBeVisible();
+    await open.tap();
+    await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
     await expect.poll(() => hui.reachable(width)).toBe(false);
     await screen.getByTestId("settings-page-link").filter({ hasText: "Diagnostics" }).press("Escape");
-    await expect(openSettings).toBeFocused();
-    await expect(openSettings).toHaveAttribute("aria-expanded", "false");
+    await expect(open).toBeFocused();
+    await expect(open).toHaveAttribute("aria-expanded", "false");
     await expect.poll(() => hui.reachable(width)).toBe(true);
     await expect(screen.getByTestId("settings-page-title")).toHaveText("Appearance");
     expect(await hui.url()).toMatch(/\/settings\/appearance$/u);
   }
 });
 
-test("widening the window with either drawer open closes it and leaves the desktop layout usable", { tags: ["SHELL-014"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("widening the window with the drawer open closes it and leaves the desktop layout usable", { tags: ["SHELL-014"], platforms: ["web"] }, async ({ screen, hui }) => {
   const start = screen.getByRole("button", "Start session");
   const width = screen.getByRole("button", "Message width: Comfortable");
 
@@ -140,29 +143,31 @@ test("widening the window with either drawer open closes it and leaves the deskt
   await expect(screen.getByRole("button", "Open navigation")).toHaveAttribute("aria-expanded", "false");
   await expect.poll(() => hui.reachable(start)).toBe(true);
   await hui.wideScreen();
-  await screen.getByTestId("nav-item").filter({ hasText: "Kanban" }).tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Kanban", { exact: true }).tap();
   await expect(screen.getByTestId("page-title")).toHaveText("Kanban");
 
   await hui.phoneScreen();
   await hui.open("/settings/appearance");
-  await screen.getByRole("button", "Open settings navigation").tap();
-  await expect(screen.getByRole("button", { name: "Close settings navigation", expanded: true })).toBeVisible();
+  await screen.getByRole("button", "Open navigation").tap();
+  await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
   await expect.poll(() => hui.reachable(width)).toBe(false);
   await hui.wideScreen();
   await expect(screen.getByRole("button", "Exit Settings")).toBeVisible();
   await expect.poll(() => hui.reachable(width)).toBe(true);
   await hui.phoneScreen();
-  await expect(screen.getByRole("button", "Open settings navigation")).toHaveAttribute("aria-expanded", "false");
+  await expect(screen.getByRole("button", "Open navigation")).toHaveAttribute("aria-expanded", "false");
   await expect.poll(() => hui.reachable(width)).toBe(true);
   await hui.wideScreen();
   await width.tap();
   await expect(screen.getByRole("listbox", "Message width")).toBeVisible();
 });
 
-test("Collapse sidebar and Expand sidebar swap in one spot with focus, below an update notice and clear of the chat title, and a phone has neither", { tags: ["SHELL-015"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Collapse sidebar hides the auxiliary sidebar beside the rail and Expand sidebar swaps in its spot with focus, below an update notice and clear of the chat title, and a phone has neither", { tags: ["SHELL-015"], platforms: ["web"] }, async ({ screen, hui }) => {
   const collapse = screen.getByRole("button", "Collapse sidebar");
   const expand = screen.getByRole("button", "Expand sidebar");
-  const sessions = screen.getByTestId("nav-item").filter({ hasText: "Sessions" });
+  const rail = screen.getByLabel("Primary navigation");
+  const sessions = rail.getByLabel("Sessions", { exact: true });
+  const search = screen.getByPlaceholder("Search sessions");
   const settled = async (target: typeof collapse) => {
     let last = "";
     await expect.poll(async () => last === (last = JSON.stringify(await target.boundingBox()))).toBe(true);
@@ -181,7 +186,8 @@ test("Collapse sidebar and Expand sidebar swap in one spot with focus, below an 
   const collapsed = await settled(collapse);
   await collapse.tap();
   await expect(expand).toBeFocused();
-  await expect(sessions).toBeHidden();
+  await expect(search).toBeHidden();
+  await expect(sessions).toBeVisible();
   const heading = await settled(title);
   const restore = await settled(expand);
   expect(Math.abs(restore.x - collapsed.x)).toBeLessThan(collapsed.width);
@@ -193,7 +199,7 @@ test("Collapse sidebar and Expand sidebar swap in one spot with focus, below an 
 
   await expand.press("Enter");
   await expect(collapse).toBeFocused();
-  await expect(sessions).toBeVisible();
+  await expect(search).toBeVisible();
   await expect(expand).toBeHidden();
 
   await hui.phoneScreen();

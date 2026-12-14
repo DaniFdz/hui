@@ -5,7 +5,7 @@ const cases: UseCase[] = [
   {
     id: "SET-001",
     title: "Open a Settings page",
-    behaviour: "Settings lists its pages in groups (Connections, Agents & Tools, Privacy & Security, System) and shows the chosen one under its title; /settings/<page> opens that page directly and the old /worktrees link opens Settings → Worktrees. The chosen page is marked current and a reload keeps it. On a narrow screen “Open settings navigation” opens the page list as a drawer, and “Exit Settings” leaves Settings.",
+    behaviour: "Settings lists its pages in groups (Connections, Agents & Tools, Privacy & Security, System) and shows the chosen one under its title; /settings/<page> opens that page directly and the old /worktrees link opens Settings → Worktrees. The chosen page is marked current and a reload keeps it. The rail stays visible beside the Settings pages, and on a narrow screen “Open navigation” opens the rail and page list as one drawer; “Exit Settings” leaves Settings.",
     spec: ["SPEC.md#behaviour", "SPEC.md#worktrees"],
     surfaces: ["nav:settings"],
     journeys: ["gateway-settings", "shell-navigation", "visual-parity-2026-09-24"],

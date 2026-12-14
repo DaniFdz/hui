@@ -18,10 +18,9 @@ test("settings render the OpenClaw takeover regions", () => {
   assert.doesNotMatch(settingsSource, /settingsGlyph/);
   assert.match(settingsSource, /settings-sidebar__back-icon[^\n]*icons\.arrowLeft/);
   assert.match(settingsSource, /settings-sidebar__search-icon[^\n]*icons\.search/);
-  assert.match(settingsSource, /aside class="shell-nav settings-sidebar settings-nav"/);
-  assert.match(settingsSource, /main class="content settings-main"/);
+  assert.match(settingsSource, /class="sidebar-brand sidebar-brand--settings" data-testid="sidebar-header"/);
+  assert.match(settingsSource, /export function renderSettingsMainContent/u);
   assert.match(settingsSource, /class="settings-workspace"><div class="settings-workspace__body"/);
-  assert.match(settingsSource, /header class="settings-sidebar__header"/);
   assert.match(settingsSource, /class="settings-sidebar__search" role="search"/);
   assert.match(settingsSource, /class="settings-sidebar__nav settings-nav__list"/);
   assert.match(settingsSource, /footer class="settings-sidebar__footer"/);

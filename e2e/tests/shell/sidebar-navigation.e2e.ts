@@ -1,9 +1,9 @@
-/** The sidebar's work destinations, and the Settings footer both of its lists end with (SHELL-001, SHELL-002). */
+/** The rail's icon-only work destinations, Settings pinned at the bottom, and the Bots destination showing its roster (SHELL-001, SHELL-002). */
 import assert from "node:assert/strict";
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-/** Each destination, and text only its own page shows: the label alone also exists in the sidebar. */
+/** Each page destination, and text only its own page shows. */
 const DESTINATIONS = [
   ["Contributions", "Commits and pull requests of the GitHub accounts signed in to"],
   ["Kanban", "Backlog items and where each session is in development."],
@@ -11,53 +11,57 @@ const DESTINATIONS = [
   ["Usage", "Recorded tokens and PI cost estimates."],
 ] as const;
 
-test("the sidebar lists its work destinations above a Settings footer", { tags: ["SHELL-001", "smoke"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the rail lists compact icon destinations with Settings at the bottom, and Bots opens its roster", { tags: ["SHELL-001", "smoke"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.open("/");
-  const navigation = screen.getByTestId("primary-navigation");
+  const rail = screen.getByLabel("Primary navigation");
+  const link = (name: string) => rail.getByLabel(name, { exact: true });
 
-  await expect(navigation).toBeVisible();
-  await expect(navigation.getByText("Home")).toHaveCount(0);
-  // Destinations in reading order: each row starts below the one before it.
+  await expect(rail).toBeVisible();
   let previous = -Infinity;
-  for (const [label] of DESTINATIONS) {
-    const row = navigation.getByText(label);
-    await expect(row).toBeVisible();
-    const box = await row.boundingBox();
+  for (const name of ["Agents", "Bots", "Contributions", "Kanban", "Sessions", "Usage"]) {
+    const item = link(name);
+    await expect(item).toBeVisible();
+    const box = await item.boundingBox();
     assert(box);
     expect(box.y).toBeGreaterThan(previous);
     previous = box.y;
   }
-
-  // Settings closes the sidebar instead of sitting among the destinations, so the tab panel cannot scroll it away.
-  await expect(navigation.getByText("Settings")).toHaveCount(0);
-  const settings = screen.getByTestId("nav-settings");
-  await expect(settings).toBeVisible();
-  const settingsBox = await settings.boundingBox();
+  await expect(link("New session")).toBeVisible();
+  await expect(link("Settings")).toBeVisible();
+  const settingsBox = await link("Settings").boundingBox();
   assert(settingsBox);
   expect(settingsBox.y).toBeGreaterThan(previous);
-  await expect(screen.getByLabel("Collapse sidebar")).toBeVisible();
+  // The rail is icon-only: names are accessible labels and tooltips, never rendered text.
+  await expect(rail.getByText("Contributions")).toHaveCount(0);
+  await expect(rail.getByText("Settings")).toHaveCount(0);
 
-  // The Bots list shows no destinations, and keeps Settings.
-  await screen.getByRole("tab", "Bots").tap();
-  await expect(navigation).toBeHidden();
-  await expect(settings).toBeVisible();
+  await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
+  await expect(link("Agents")).toHaveAttribute("aria-current", "page");
+  await link("Bots").tap();
+  await expect(link("Bots")).toHaveAttribute("aria-current", "page");
+  await expect(screen.getByPlaceholder("Search bots")).toBeVisible();
+  await expect(screen.getByPlaceholder("Search sessions")).toBeHidden();
+  await expect(link("Settings")).toBeVisible();
+  expect(await hui.url()).toMatch(/\/bots$/u);
 
-  await screen.getByRole("tab", "Agents").tap();
-  await expect(navigation).toBeVisible();
-  await expect(settings).toBeVisible();
+  await link("Agents").tap();
+  await expect(link("Agents")).toHaveAttribute("aria-current", "page");
+  await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
+  await expect(screen.getByPlaceholder("Search bots")).toBeHidden();
 });
 
 test("a destination opens its page and keeps it across a reload", { tags: ["SHELL-002"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.open("/");
+  const rail = screen.getByLabel("Primary navigation");
 
   for (const [label, page] of DESTINATIONS) {
-    await screen.getByTestId("primary-navigation").getByText(label).tap();
+    await rail.getByLabel(label, { exact: true }).tap();
     await expect(screen.getByText(page, { exact: false }).first()).toBeVisible();
     await hui.reload();
     await expect(screen.getByText(page, { exact: false }).first()).toBeVisible();
   }
 
-  await screen.getByTestId("nav-settings").tap();
+  await rail.getByLabel("Settings", { exact: true }).tap();
   await expect(screen.getByText("HUI and PI preferences for this workspace.").first()).toBeVisible();
   await hui.reload();
   await expect(screen.getByText("HUI and PI preferences for this workspace.").first()).toBeVisible();

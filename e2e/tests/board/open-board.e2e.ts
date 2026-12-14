@@ -16,8 +16,9 @@ test("Kanban, directly below Contributions, opens /kanban with the five columns 
   await hui.createSession({ title: "Board repository", cwd: repo.path });
 
   await hui.open("/");
-  const contributions = await screen.getByText("Contributions", { visible: true }).boundingBox();
-  const kanban = screen.getByText("Kanban", { visible: true });
+  const navigation = screen.getByLabel("Primary navigation");
+  const contributions = await navigation.getByLabel("Contributions", { exact: true }).boundingBox();
+  const kanban = navigation.getByLabel("Kanban", { exact: true });
   const below = await kanban.boundingBox();
   expect(below!.y).toBeGreaterThanOrEqual(contributions!.y + contributions!.height);
   expect(below!.y).toBeLessThan(contributions!.y + 2 * contributions!.height);

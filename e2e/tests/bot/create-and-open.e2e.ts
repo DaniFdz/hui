@@ -5,10 +5,10 @@ import { test } from "../../fixtures/hui.ts";
 const NAME_QUESTION = "Hi, I'm new here and I don't have a name yet. What would you like to call me?";
 
 test("New bot creates a bot at once and opens its chat on its centered note and its first question, lists it first and shows a refusal in the roster", { tags: ["BOT-004"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const create = screen.getByRole("button", "New bot");
-  const item = screen.getByText("New bot", { exact: true, visible: true });
+  const create = screen.getByTestId("shell-sidebar").getByRole("button", "New bot");
+  const item = screen.getByTestId("shell-sidebar").getByText("New bot", { exact: true, visible: true });
   await hui.api("POST", "/__hui/bots", { name: "Zeta", soul: "# Who I am\nA fixture bot.\n" });
-  await screen.getByRole("tab", "Bots").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true }).tap();
   await expect(screen.getByLabel(/^Zeta,/u)).toBeVisible();
 
   const hold = await hui.intercept("POST", /\/__hui\/bots$/u);
@@ -49,7 +49,7 @@ test("New bot creates a bot at once and opens its chat on its centered note and 
 test("opening a bot's chat shows its name, status, panel and menu, an empty chat invites you, and opening it marks the bot read", { tags: ["BOT-010"], platforms: ["web"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string; sessionId: string } }>("POST", "/__hui/bots", { name: "Solo", title: "Fixture helper", soul: "# Who I am\nA terse fixture bot.\n" })).bot;
   const row = screen.getByLabel(/^Solo,/u);
-  await screen.getByRole("tab", "Bots").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true }).tap();
   await expect(row).toBeVisible();
   await row.tap();
   await expect.poll(() => hui.url()).toMatch(new RegExp(`/bots/${bot.id}$`, "u"));
@@ -78,6 +78,7 @@ test("opening a bot's chat shows its name, status, panel and menu, an empty chat
   await expect(screen.getByLabel("Solo: bot panel")).toBeVisible();
 
   await hui.open("/");
+  await screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true }).tap();
   await hui.api("POST", `/__hui/bots/${bot.id}/messages`, { text: "E2E_REPLY:UmVhZHkgd2hlbiB5b3UgYXJlLg" });
   await expect(screen.getByLabel(/^Solo,.*unread$/u)).toBeVisible();
   await screen.getByLabel(/^Solo,.*unread$/u).tap();

@@ -36,8 +36,8 @@ test("Settings opens the page chosen from its grouped list, a direct link or the
   await expect(title).toBeHidden();
 });
 
-test("on a phone Open settings navigation shows the page list as a drawer, and Exit Settings leaves from it", { tags: ["SET-001"], platforms: ["web"] }, async ({ screen, hui }) => {
-  const open = screen.getByRole("button", "Open settings navigation");
+test("on a phone Open navigation shows the Settings page list in the shared drawer, and Exit Settings leaves from it", { tags: ["SET-001"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const open = screen.getByRole("button", "Open navigation");
   const title = screen.getByTestId("settings-page-title");
 
   await hui.phoneScreen();
@@ -45,7 +45,7 @@ test("on a phone Open settings navigation shows the page list as a drawer, and E
   await expect(title).toHaveText("Models");
   await expect(screen.getByRole("button", "Exit Settings")).toBeHidden();
   await open.tap();
-  await expect(screen.getByRole("button", { name: "Close settings navigation", expanded: true })).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
   await screen.getByTestId("settings-page-link").filter({ hasText: "Diagnostics" }).tap();
   await expect(title).toHaveText("Diagnostics");
   await expect(open).toBeVisible();

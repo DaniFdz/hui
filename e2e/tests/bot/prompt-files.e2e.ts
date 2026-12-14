@@ -13,7 +13,7 @@ test("a bot's export carries SOUL.md and its BOOTSTRAP.md, never USER.md or MEMO
   });
 
   await hui.open("/");
-  await screen.getByRole("tab", "Bots").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true }).tap();
   await screen.getByText("Quill").hover();
   await screen.getByRole("button", "Actions for Quill").tap();
   await screen.getByText("Export…").tap();
@@ -37,7 +37,7 @@ test("an import's memories become MEMORY.md, which its preview shows as never ex
   });
 
   await hui.open("/");
-  await screen.getByRole("tab", "Bots").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true }).tap();
   await screen.getByRole("button", "Import bot…").tap();
   await screen.getByLabel("Paste").tap();
   await screen.getByRole("textbox", "Template").fill(card);

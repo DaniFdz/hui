@@ -49,7 +49,7 @@ test("Search sessions filters by title, directory and group, opens collapsed gro
 
   await search.fill("");
   await hui.phoneScreen();
-  await screen.getByRole("button", "Search sessions").tap();
+  await screen.getByRole("button", "Focus search").tap();
   await expect(search).toBeVisible();
   await expect(search).toBeFocused();
 });

@@ -1,0 +1,97 @@
+/* Shared chrome for the right-hand side panels beside a chat: the Work pane and the bot panel both use these
+ * classes so their headers, titles, resizers and icon controls match. Each panel's own stylesheet keeps its
+ * content layout and width rules. */
+
+.hui-side-panel {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.hui-side-panel__header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
+}
+
+.hui-side-panel__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-left: 4px;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: calc(13px * var(--control-ui-text-scale, 1));
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hui-side-panel__spacer { flex: 1; }
+
+.hui-side-panel__icon-btn {
+  flex: none;
+  min-width: 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+.hui-side-panel__icon-btn:hover { color: var(--text); background: var(--bg-hover); }
+
+.hui-side-panel__icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.hui-side-panel__resizer {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.hui-side-panel__resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 150ms ease-out;
+}
+
+.hui-side-panel__resizer:hover::after,
+.hui-side-panel--resizing .hui-side-panel__resizer::after,
+.bot-panel--resizing .hui-side-panel__resizer::after,
+.work-pane--resizing .hui-side-panel__resizer::after,
+.hui-side-panel__resizer:focus-visible::after { background: var(--accent); }
+
+.hui-side-panel__resizer:focus-visible { outline: none; }
+
+@media (pointer: coarse) {
+  .hui-side-panel__header .hui-side-panel__icon-btn {
+    min-width: 44px;
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hui-side-panel__resizer::after { transition: none; }
+}

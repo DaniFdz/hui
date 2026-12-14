@@ -14,8 +14,7 @@ const cases: UseCase[] = [
   {
     id: "SHELL-001",
     title: "Open Home",
-    behaviour:
-      "Loading `/` shows the sidebar and, in the main area, the new-session form with no session selected. **Primary navigation** lists Contributions, Kanban, Sessions and Usage in that order, with no Home entry. Settings closes the sidebar below the session list, for the Agents and the Bots lists alike, and the sidebar header holds only **Collapse sidebar** beside the Agents and Bots tabs.",
+    behaviour: "Loading `/` shows the app shell and, in the main area, the new-session form with no session selected. The left icon rail lists New session, Agents, Bots, Dashboard (while Labs enables it), Contributions, Kanban, Sessions and Usage, with Settings pinned at the bottom; the links carry only icons with accessible names and tooltips, and there are no Agents or Bots tabs. Agents marks the current destination and the auxiliary sidebar shows **Collapse sidebar** beside the Agents title, an always-visible **Search sessions** field and the session groups.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:home"],
     journeys: ["shell-navigation", "sidebar-toolbar"],
@@ -24,9 +23,8 @@ const cases: UseCase[] = [
   },
   {
     id: "SHELL-002",
-    title: "Go to a destination from the sidebar",
-    behaviour:
-      'Selecting Contributions, Kanban, Sessions or Usage opens `/contributions`, `/kanban`, `/sessions` or `/usage` with that page\'s heading, and the selected item has `aria-current="page"`. Settings opens the Settings page last shown (Appearance at first). Reloading keeps each route.',
+    title: "Go to a destination from the rail",
+    behaviour: "Selecting Contributions, Kanban, Sessions or Usage on the rail opens `/contributions`, `/kanban`, `/sessions` or `/usage` with that page's heading and full-width content without an auxiliary sidebar, and the selected rail item has `aria-current=\"page\"`. Settings opens the Settings page last shown (Appearance at first) with the rail still visible and the Settings pages in the auxiliary sidebar. Reloading keeps each route.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:page", "nav:kanban", "nav:settings"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],
@@ -37,7 +35,7 @@ const cases: UseCase[] = [
     id: "SHELL-003",
     title: "Open a page that has no sidebar entry by its address",
     behaviour:
-      "Loading the address of a page outside the sidebar, such as `/activity`, `/logs`, `/about`, `/cron`, `/usage` or `/skills`, shows that page with its heading, and a reload stays there. Old addresses are rewritten: `/worktrees` becomes `/settings/worktrees` and `/settings/sessions` becomes `/sessions`.",
+      "Loading the address of a page outside the rail, such as `/activity`, `/logs`, `/about`, `/cron`, `/usage` or `/skills`, shows that page with its heading, and a reload stays there. Old addresses are rewritten: `/worktrees` becomes `/settings/worktrees` and `/settings/sessions` becomes `/sessions`.",
     spec: [BEHAVIOUR, LAYOUT, "docs/api.md#gateway-lifecycle-boundary"],
     surfaces: ["nav:page", "nav:settings"],
     journeys: [
@@ -61,9 +59,8 @@ const cases: UseCase[] = [
   },
   {
     id: "SHELL-005",
-    title: "Open a session or a bot's chat from its address",
-    behaviour:
-      "Loading `/sessions/<id>` opens that session's conversation, and a reload brings back the same conversation; `/bots/<id>` opens that bot's chat with the Bots tab selected. An address whose session no longer exists lands on Home once the session list has loaded.",
+    title: "Open a session, the Bots destination or a bot's chat from its address",
+    behaviour: "Loading `/sessions/<id>` opens that session's conversation, and a reload brings back the same conversation; `/bots` opens the Bots destination with Bots current on the rail, its landing in the main area and the roster in the sidebar; `/bots/<id>` opens that bot's chat with Bots current. An address whose session no longer exists lands on Home once the session list has loaded.",
     spec: [BEHAVIOUR, "docs/api.md#gateway-lifecycle-boundary"],
     surfaces: ["nav:session", "nav:bot", "route:POST /__hui/sessions/:id/open"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],
@@ -99,8 +96,7 @@ const cases: UseCase[] = [
   {
     id: "SHELL-011",
     title: "Use the navigation drawer on a narrow screen",
-    behaviour:
-      "On a phone-sized or short landscape screen the sidebar is hidden behind **Open navigation**. Opening it shows the drawer, the button reads **Close navigation**, and the content and any update notice behind it cannot be reached; choosing a destination such as Sessions closes the drawer and opens it, and tapping outside the drawer closes it and returns focus to **Open navigation**. Nothing overflows horizontally.",
+    behaviour: "On a phone-sized or short landscape screen the navigation drawer is hidden behind **Open navigation**. Opening it shows the icon rail beside the active auxiliary sidebar (sessions, bots or Settings pages), and the button reads **Close navigation**; the content and any update notice behind it cannot be reached. Choosing a rail destination or a list row closes the drawer and opens that screen; tapping outside the drawer closes it and returns focus to **Open navigation**. Nothing overflows horizontally.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:page"],
     journeys: [
@@ -114,9 +110,8 @@ const cases: UseCase[] = [
   },
   {
     id: "SHELL-012",
-    title: "Use the Settings drawer on a narrow screen",
-    behaviour:
-      "On a narrow screen Settings shows **Open settings navigation** with the current page's name. Opening it shows the Settings pages and makes the page behind unreachable; choosing a page closes the drawer, opens that page and moves focus to its heading, and tapping outside closes it, returning focus to the trigger without leaving the current page.",
+    title: "Open Settings navigation on a narrow screen",
+    behaviour: "On a narrow screen Settings uses the same navigation drawer: **Open navigation** opens the icon rail beside the Settings page list and makes the page behind unreachable; choosing a page closes the drawer, opens that page and moves focus to its heading, and tapping outside closes it, returning focus to the trigger without leaving the current page.",
     spec: [BEHAVIOUR],
     surfaces: ["nav:settings"],
     journeys: [
@@ -163,8 +158,7 @@ const cases: UseCase[] = [
   {
     id: "SHELL-015",
     title: "Collapse and expand the sidebar",
-    behaviour:
-      "**Collapse sidebar** hides the sidebar and **Expand sidebar** appears in the same spot with focus on it, so a second press undoes the first; expanding brings the sidebar back. The expand control sits below an update notice and does not cover the session's title in the chat header. Narrow screens use the drawer instead and do not show the control.",
+    behaviour: "**Collapse sidebar** hides the auxiliary sidebar while the icon rail stays, and **Expand sidebar** appears in the collapse control's spot with focus on it, so a second press undoes the first; expanding brings the sidebar back. The expand control sits below an update notice and does not cover the session's title in the chat header. Narrow screens use the drawer instead and do not show the control.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: [],
     journeys: [
@@ -547,6 +541,17 @@ const cases: UseCase[] = [
     journeys: ["sidebar-toolbar", "shell-navigation"],
     web: "required",
     ios: { excluded: "The iPhone app is always narrow, so its sidebar is the drawer, which has no boundary.", decision: "SPEC.md#browser-and-wide-layout-mechanics-stay-on-the-web-2026-10-21" },
+  },
+  {
+    id: "SHELL-049",
+    title: "Use the shared chrome of the right-hand panels",
+    behaviour:
+      "The Work pane beside a chat and the bot panel beside a bot's chat share one chrome: the same 48px header and title style, the same icon controls for Expand/Maximize and Close/Hide, the same left-edge resizer and surface. Their content stays their own: Work tabs and views in a conversation, the bot overview and its pages beside a bot.",
+    spec: [LAYOUT, "SPEC.md#the-bot-panel-is-a-profile-you-can-resize-and-expand-2026-10-16"],
+    surfaces: [],
+    journeys: ["work-pane", "bots"],
+    web: "required",
+    ios: "backlog",
   },
 ];
 
