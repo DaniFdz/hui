@@ -1492,12 +1492,29 @@ type SubagentRecord = {
   completionDelivery?: "pending" | "delivered"; // absent for legacy tasks
   collect?: true; // collected by the parent with agents_wait (Swarm)
 };
+type SubagentProgress = {
+  step?: string;       // what the child says it is doing now
+  done?: number;       // checks finished so far; absent with total when none were reported
+  total?: number;
+  updatedAt: string;
+};
 type SubagentTaskView = Omit<SubagentRecord, "status" | "task"> & {
   status: SubagentStatus | "queued"; // queued: a collected child waiting for a slot
   summary?: string;    // the report's first 280 characters, for the card's one-line preview
   sessionId: string;
   parentSessionId: string;
   title: string;
+  progress?: SubagentProgress; // report_progress, see Agent findings
+};
+type AgentFinding = {
+  id: string; taskId: string; sessionId: string; title: string;
+  severity: "critical" | "warning" | "note"; location?: string; at: string;
+};
+type AgentConsensus = {
+  id: string; question: string;
+  options: readonly { id: string; label: string; detail?: string }[];
+  votes: readonly { agent: string; option: string; reason?: string }[]; // agent is the child's task id
+  quorum: number; round: number; openedAt: string;
 };
 
 // `url` is present for images whose bytes the gateway can serve:
@@ -1585,6 +1602,8 @@ type SessionSnapshot = {
   queue: RuntimeQueue;
   questions: readonly RuntimeQuestion[];
   subagents: readonly SubagentTaskView[];
+  findings?: readonly AgentFinding[]; // the latest batch's findings, newest first; absent when none (Agent findings)
+  consensus?: AgentConsensus;         // the open question its subagents are voting on; absent when none (Agent consensus)
   // A running compaction, or one that ended without writing a summary. Without
   // flags it blocks (PI): the session is busy and Stop cancels it.
   // `blocking: false`: the runtime runs it beside the conversation (Durable),
@@ -1883,6 +1902,10 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 | `session_transcript` | Read the caller's **own** transcript, including the turns a compaction dropped from the summary the model was given. `{ action: "search", query, limit? }` returns `{ query, matches: [{ id, role: "user" \| "assistant", excerpt }], more, partial }`: matching turns newest first, `query` 2-200 characters (trimmed), `limit` 1-10 with 5 by default, an excerpt of about 160 characters around the match with the `…` convention, `more: true` when at least one older matching turn exists beyond the ones returned, and `partial: true` when the scan stopped at the newest 2,000 turns without reaching the conversation's start (or the call was aborted first), so older turns were not searched at all; `more` and `partial` are independent, and a search that returned its `limit` before either bound covered what it was asked for. `{ action: "read", id }` returns `{ id, role, text, truncated }`: that turn's text capped at 4,000 characters, `truncated: true` when it was cut. It reads the transcript of the caller's own registry record, a Durable conversation or a PI session file, at any point since the conversation's latest `/clear`; the caller is the HUI session the runtime bound the call to, never an argument, so another session's turns are never in it and its ids are unknown to it. A `read` scans the same newest 2,000 turns, so it finds only ids a search could have returned. A session imported from PI keeps the context edits its transcript recorded: a turn PI hid from the chat is still in the stored history and still findable here, as the Sessions page search has always read it. An unknown action, a query under 2 characters or over 200, a `limit` outside 1-10, an unknown id, a caller with no registry record, and a session on a remote worker ("This conversation runs on <machine>; its transcript cannot be read here.") are errors the model reads. The summary's line naming the tool is unconditional — a conversation on a worker, or a bot's chat that turned the tool off, still carries it — and this call is where a worker conversation says why it cannot answer here, while a turned-off tool is offered again with `request_access`. Replayed after a Durable crash |
 | `sessions_send` | Prompt or queue a message to a visible session; `timeoutSeconds: 0` is fire-and-forget, otherwise waits up to 120 seconds for the correlated reply |
 | `subagents` | List visible spawned tasks, steer a running child, or cancel an active child |
+| `report_progress` | A subagent's `{ step?, done?, total? }`: its current step and checks done of total, shown in its parent's Run status Findings section. At least one field is required, `done` and `total` are passed together (`0 <= done <= total <= 10000`), and a later call keeps whatever it omits. A session that is not a subagent is refused ([Agent findings](#agent-findings)) |
+| `report_finding` | A subagent's `{ title ≤200, severity: "critical" \| "warning" \| "note", location? ≤300 }`: records a finding for its parent's latest batch, newest first; at most 50 per child and 200 per parent, with the refusal telling the child to summarize the rest ([Agent findings](#agent-findings)) |
+| `convene_consensus` | Any session's `{ question ≤200, options: 2-6 (label ≤60 or { label, detail? ≤120 }), quorum? 0-1, round? 1-99 }`: opens or replaces a decision for its subagents, assigning option ids `option-1` … and clearing votes; `quorum` defaults to 0.5 and `round` to 1 ([Agent consensus](#agent-consensus)) |
+| `cast_vote` | A subagent's `{ option (label or id), reason? ≤500 }`: casts or replaces its latest vote on its parent's open question, clearing an omitted reason; refused when no question is open or the option is unknown ([Agent consensus](#agent-consensus)) |
 | `record_goal_attempt` `{ hypothesis, value?, decision, metric?, note?, commit? }` | Append one measured attempt to the caller's own goal, and return it with the run number the log gave it. The first call is the baseline and must carry `metric` `{ label, unit?, direction: "lower" \| "higher" }`; that metric is fixed from then on. Every later call records one hypothesis with the value it measured — required on every decision except `running` — and a `decision` of `baseline`, `kept`, `reverted`, `discarded` or `running`. Refused with text naming what to correct, never thrown: no goal, a complete goal, an empty hypothesis, an unknown decision, a non-finite value, a settled attempt without a value, a second baseline, a settled attempt before the baseline, a metric on a later call, and text over its bound (hypothesis 200 characters, note 200, commit 40, metric label 80, unit 8). A paused or blocked goal still accepts attempts, and each recorded one advances the goal's `updatedAt`. Append only: nothing edits, deletes or reorders an attempt, and the log keeps the baseline plus the newest 49, numbering each run in sequence so the baseline stays run 1 |
 
 The tools do not use `/__hui/` browser routes. Each PI child inherits an
@@ -1923,6 +1946,46 @@ child starts again in spawn order. Once a terminal result has been delivered,
 HUI closes the child's runtime process without deleting its registry row or PI
 transcript. Cleanup waits for an active browser reader to leave; later navigation
 reopens the same durable session normally.
+
+## Agent findings
+
+Run status's **Findings** section draws from a conversation's latest batch of subagents when one of them reported
+progress or a finding through `report_progress` or `report_finding`; both tools are offered to every session but the
+gateway refuses a caller that is not a subagent. The latest progress is on each child's `SubagentTaskView.progress`;
+the parent's `SessionSnapshot.findings` holds the batch's findings newest first, each attributed to its child's task
+id. Both live in gateway memory with the subagent service: the limits are 50 findings per child and 200 per parent,
+and a gateway restart or deleting the session tree drops them. No `/__hui/` route serves the reports; they travel
+only on the session snapshot, and a report calls `notifySnapshot` on the parent so an open browser receives one
+snapshot frame without the transcript.
+
+The section is titled **Findings** with the checks and non-zero severity counts beside it (`3 of 4 checks · 1
+warning`); a child's row shows its title, current step, progress bar and `done/total` count, and toggles itself as an
+`aria-pressed` button that filters the **Latest findings** feed. The feed is a `role="log" aria-live="polite"` list of
+the newest four findings of the batch, each with its severity in words, title, child title, location and relative
+time; a location that parses as `path:line` renders as `<hui-file-ref>`, so it opens in the Files view, and stays
+plain when files cannot be shown. Empty-feed copy is `No findings yet.`, `All agents are filtered out.` or `No
+findings from the selected agents.`. A panel narrower than about 330px hides the check counts. The section adds no
+backdrop blur and never changes the Helpers section's rows, counts or opening of children. See [Agent
+findings](SPEC.md#agent-findings) for the product contract.
+
+## Agent consensus
+
+Run status's **Consensus** section draws while a conversation's latest subagent batch exists and the parent has an
+open question from `convene_consensus`. `SessionSnapshot.consensus` carries the question, its options, the one latest
+vote per child (keyed by `agent`, the child's task id), `quorum`, `round` and `openedAt`; `cast_vote` is refused for
+non-subagents, an unknown option, or a parent with no open question. Calling `convene_consensus` again replaces the
+question and clears the votes. Consensus and votes are gateway memory with the subagent service, dropped on a gateway
+restart or when the parent is deleted; deleting a child removes its vote.
+
+The board computes its outcome on the client: the option with the unique most votes whose share of **all** helpers in
+the latest batch is more than `quorum` is the consensus (`2 of 3 agree`); a tie for the most is no consensus
+(`No consensus`). The section shows the round and answered count (`Round 1 · 3 of 3 answered`), the question, the
+badge, one fixed 34px row per helper and per option, and a coloured cubic connector from each voted helper to its
+option; a helper's pick is also in the accessibility tree, and a visually hidden `role="status" aria-live="polite"`
+line announces the outcome. A panel narrower than about 330px hides the connectors and shows each helper's pick in
+its row with the options stacked beneath. The **Dissent** list names every helper whose pick is not the consensus and
+its reason, or every reason given when there is no consensus. The board is read-only and has no focusable controls.
+See [Agent consensus](SPEC.md#agent-consensus) for the product contract.
 
 ## Rich Markdown embeds
 

@@ -7,6 +7,7 @@ import {
   type SubagentTaskView,
 } from "../sessions/live-sessions.ts";
 import type { SessionStatus } from "../api/sessions.ts";
+import type { AgentConsensus, AgentFinding, AgentFindingSeverity, ConsensusOption, ConsensusVote, SubagentProgress } from "../api/session-events.ts";
 import type { Settings } from "../api/settings.ts";
 import { recordDiagnosticEvent } from "../observability.ts";
 import {
@@ -36,6 +37,19 @@ const MAX_RUNNING_COLLECTED = 32;
 /** …and at most this many are queued, starting or running; more are refused. */
 const MAX_LIVE_COLLECTED = 50;
 const MAX_WAIT_IDS = 100;
+/** Structured reports a subagent leaves on its parent's Run status: bounded so a run cannot grow the snapshot without limit. */
+const MAX_PROGRESS_ENTRIES = 500;
+const MAX_FINDINGS_PER_PARENT = 200;
+const MAX_FINDINGS_PER_TASK = 50;
+const MAX_FINDING_TITLE = 200;
+const MAX_FINDING_LOCATION = 300;
+const MAX_CONSENSUS_QUESTION = 200;
+const MAX_CONSENSUS_OPTIONS = 6;
+const MAX_OPTION_LABEL = 60;
+const MAX_OPTION_DETAIL = 120;
+const MAX_CONSENSUS_REASON = 500;
+const MAX_PROGRESS_STEP = 200;
+const MAX_CHECKS = 10_000;
 /** A boot after a restart waits for Durable's resume, which holds every start for up to 30 seconds. */
 const READY_TIMEOUT_MS = 60_000;
 const CARD_SUMMARY_CHARS = 280;
@@ -61,6 +75,7 @@ type SessionAccess = Pick<
   | "prompt"
   | "release"
   | "resumesRun"
+  | "setAgentReportsProvider"
   | "setSubagentSnapshotProvider"
   | "snapshot"
   | "status"
@@ -185,6 +200,12 @@ export class SubagentService {
    * reaches the model only once the tool round ends, so it does not end another wait of the same round (a script
    * waiting in a loop would spin). */
   #steeredWaits = new Map<string, string>();
+  /** A child's latest reported step and check counts, by task ID. Gateway memory only, like the findings and consensus below. */
+  #progress = new Map<string, SubagentProgress>();
+  /** Findings a parent's latest batch reported, newest first, by parent session ID. */
+  #findings = new Map<string, AgentFinding[]>();
+  /** The decision a parent's subagents are voting on, by parent session ID. */
+  #consensus = new Map<string, AgentConsensus>();
   /**
    * The group a chat's bot belongs to, by its bot id: a chief works in its own folder, so the child it starts belongs to
    * the project and machine the group states (`group-session-defaults.ts`). `services.ts` answers from its registries;
@@ -210,9 +231,17 @@ export class SubagentService {
     this.now = now;
     this.uuid = uuid;
     sessions.setSubagentSnapshotProvider((parentId) => this.snapshot(parentId));
+    sessions.setAgentReportsProvider((parentId) => ({
+      findings: this.findings(parentId),
+      consensus: this.consensus(parentId),
+    }));
   }
 
   async initialize(): Promise<void> {
+    // Reports belong to the live batch: a gateway restart interrupts it and leaves no stale board behind.
+    this.#progress.clear();
+    this.#findings.clear();
+    this.#consensus.clear();
     const now = this.now().toISOString();
     const records = await this.registryUpdater((current) => current.map((record) =>
       record.subagent && ACTIVE_STATUSES.has(record.subagent.status) && !this.sessions.resumesRun(record)
@@ -271,7 +300,25 @@ export class SubagentService {
   }
 
   snapshot(parentId: string): readonly SubagentTaskView[] {
-    return (this.#tasks.get(parentId) ?? []).map((task) => this.#queue.has(task.taskId) ? { ...task, status: "queued" } : task);
+    return (this.#tasks.get(parentId) ?? []).map((task) => {
+      const progress = this.#progress.get(task.taskId);
+      return {
+        ...task,
+        ...(this.#queue.has(task.taskId) ? { status: "queued" as const } : {}),
+        ...(progress ? { progress: { ...progress } } : {}),
+      };
+    });
+  }
+
+  findings(parentId: string): readonly AgentFinding[] {
+    return [...(this.#findings.get(parentId) ?? [])];
+  }
+
+  consensus(parentId: string): AgentConsensus | undefined {
+    const current = this.#consensus.get(parentId);
+    return current
+      ? { ...current, options: [...current.options], votes: current.votes.map((vote) => ({ ...vote })) }
+      : undefined;
   }
 
   #status(record: SessionRecord): SubagentTaskView["status"] | null {
@@ -281,17 +328,34 @@ export class SubagentService {
 
   /** Drop task projections after a registry subtree was durably removed. */
   forgetSessions(ids: ReadonlySet<string>): void {
+    const removedTasks = new Set<string>();
     for (const [parentId, tasks] of this.#tasks) {
       const kept = tasks.filter((task) => {
         if (!ids.has(parentId) && !ids.has(task.sessionId)) return true;
         this.#admitted.delete(task.taskId);
         this.#queue.delete(task.taskId);
+        removedTasks.add(task.taskId);
         return false;
       });
       if (kept.length === tasks.length) continue;
       if (kept.length) this.#tasks.set(parentId, kept);
       else this.#tasks.delete(parentId);
       if (!ids.has(parentId)) this.sessions.notifySnapshot(parentId);
+    }
+    for (const parentId of ids) {
+      this.#findings.delete(parentId);
+      this.#consensus.delete(parentId);
+    }
+    for (const taskId of removedTasks) this.#progress.delete(taskId);
+    for (const [parentId, current] of this.#findings) {
+      const kept = current.filter((finding) => !ids.has(finding.sessionId) && !removedTasks.has(finding.taskId));
+      if (kept.length === current.length) continue;
+      if (kept.length) this.#findings.set(parentId, kept);
+      else this.#findings.delete(parentId);
+    }
+    for (const [parentId, current] of this.#consensus) {
+      const votes = current.votes.filter((vote) => !removedTasks.has(vote.agent));
+      if (votes.length !== current.votes.length) this.#consensus.set(parentId, { ...current, votes });
     }
     // A wait on a deleted child ends now, naming it.
     if (this.#waiters.size) void this.registryReader().then((records) => { for (const waiter of this.#waiters) waiter(records); }, () => undefined);
@@ -311,8 +375,159 @@ export class SubagentService {
       case "sessions_history": return this.#history(callerSessionId, params);
       case "sessions_send": return this.#send(callerSessionId, params);
       case "subagents": return this.#subagents(callerSessionId, params);
+      case "report_progress": return this.#reportProgress(callerSessionId, params);
+      case "report_finding": return this.#reportFinding(callerSessionId, params);
+      case "convene_consensus": return this.#conveneConsensus(callerSessionId, params);
+      case "cast_vote": return this.#castVote(callerSessionId, params);
       default: throw new AgentToolInputError(`Unknown agent tool action: ${action}`);
     }
+  }
+
+  /** The direct parent and task of the subagent making a report, or why this caller may not report. */
+  async #reportingChild(callerId: string, refusal: string): Promise<{ parentId: string; taskId: string; sessionId: string }> {
+    const caller = (await this.registryReader()).find((record) => record.id === callerId);
+    if (!caller) throw new AgentToolInputError("Conversation no longer exists.");
+    if (!caller.subagent || !caller.parentId) throw new AgentToolInputError(refusal);
+    return { parentId: caller.parentId, taskId: caller.subagent.taskId, sessionId: callerId };
+  }
+
+  async #reportProgress(callerId: string, params: Record<string, unknown>) {
+    const child = await this.#reportingChild(callerId, "Only a subagent can report progress to its parent.");
+    const step = text(params, "step", MAX_PROGRESS_STEP, true);
+    const hasDone = params["done"] !== undefined;
+    const hasTotal = params["total"] !== undefined;
+    if (hasDone !== hasTotal) throw new AgentToolInputError("Pass done and total together.");
+    let done: number | undefined;
+    let total: number | undefined;
+    if (hasDone) {
+      done = integer(params, "done", 0, 0, MAX_CHECKS);
+      total = integer(params, "total", 1, 1, MAX_CHECKS);
+      if (done > total) throw new AgentToolInputError("done must not exceed total.");
+    }
+    if (step === undefined && !hasDone) throw new AgentToolInputError("Pass step, or done and total.");
+    const previous = this.#progress.get(child.taskId);
+    const nextStep = step ?? previous?.step;
+    const nextDone = hasDone ? done : previous?.done;
+    const nextTotal = hasTotal ? total : previous?.total;
+    const progress: SubagentProgress = {
+      ...(nextStep !== undefined ? { step: nextStep } : {}),
+      ...(nextDone !== undefined && nextTotal !== undefined ? { done: nextDone, total: nextTotal } : {}),
+      updatedAt: this.now().toISOString(),
+    };
+    this.#progress.delete(child.taskId);
+    this.#progress.set(child.taskId, progress);
+    while (this.#progress.size > MAX_PROGRESS_ENTRIES) {
+      const oldest = this.#progress.keys().next().value;
+      if (oldest === undefined) break;
+      this.#progress.delete(oldest);
+    }
+    this.sessions.notifySnapshot(child.parentId);
+    return { status: "recorded", taskId: child.taskId, ...progress };
+  }
+
+  async #reportFinding(callerId: string, params: Record<string, unknown>) {
+    const child = await this.#reportingChild(callerId, "Only a subagent can report a finding to its parent.");
+    const title = text(params, "title", MAX_FINDING_TITLE)!;
+    const rawSeverity = params["severity"];
+    if (rawSeverity !== "critical" && rawSeverity !== "warning" && rawSeverity !== "note") {
+      throw new AgentToolInputError('severity must be "critical", "warning" or "note".');
+    }
+    const severity = rawSeverity as AgentFindingSeverity;
+    const location = text(params, "location", MAX_FINDING_LOCATION, true);
+    const current = this.#findings.get(child.parentId) ?? [];
+    if (current.length >= MAX_FINDINGS_PER_PARENT) {
+      throw new AgentToolInputError(`This conversation already has ${MAX_FINDINGS_PER_PARENT} findings; summarize the rest in your result.`);
+    }
+    if (current.filter((finding) => finding.taskId === child.taskId).length >= MAX_FINDINGS_PER_TASK) {
+      throw new AgentToolInputError(`This agent already reported ${MAX_FINDINGS_PER_TASK} findings; summarize the rest in your result.`);
+    }
+    const finding: AgentFinding = {
+      id: this.uuid(),
+      taskId: child.taskId,
+      sessionId: child.sessionId,
+      title,
+      severity,
+      ...(location ? { location } : {}),
+      at: this.now().toISOString(),
+    };
+    this.#findings.set(child.parentId, [finding, ...current]);
+    this.sessions.notifySnapshot(child.parentId);
+    return finding;
+  }
+
+  async #conveneConsensus(callerId: string, params: Record<string, unknown>) {
+    const caller = (await this.registryReader()).find((record) => record.id === callerId);
+    if (!caller) throw new AgentToolInputError("Conversation no longer exists.");
+    const question = text(params, "question", MAX_CONSENSUS_QUESTION)!;
+    const rawOptions = params["options"];
+    if (!Array.isArray(rawOptions) || rawOptions.length < 2 || rawOptions.length > MAX_CONSENSUS_OPTIONS) {
+      throw new AgentToolInputError(`options must be 2-${MAX_CONSENSUS_OPTIONS} named choices.`);
+    }
+    const options: ConsensusOption[] = [];
+    const labels = new Set<string>();
+    rawOptions.forEach((raw, index) => {
+      let label: string | undefined;
+      let detail: string | undefined;
+      if (typeof raw === "string") label = raw.trim();
+      else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        const entry = raw as Record<string, unknown>;
+        if (typeof entry["label"] === "string") label = entry["label"].trim();
+        const rawDetail = entry["detail"];
+        if (rawDetail !== undefined) {
+          if (typeof rawDetail !== "string" || !rawDetail.trim() || rawDetail.trim().length > MAX_OPTION_DETAIL) {
+            throw new AgentToolInputError(`options[${index}].detail must be 1-${MAX_OPTION_DETAIL} characters.`);
+          }
+          detail = rawDetail.trim();
+        }
+      }
+      if (!label || label.length > MAX_OPTION_LABEL) {
+        throw new AgentToolInputError(`options[${index}] must be a label of 1-${MAX_OPTION_LABEL} characters.`);
+      }
+      const key = label.toLocaleLowerCase();
+      if (labels.has(key)) throw new AgentToolInputError(`options must be distinct; "${label}" appears twice.`);
+      labels.add(key);
+      options.push({ id: `option-${index + 1}`, label, ...(detail ? { detail } : {}) });
+    });
+    const rawQuorum = params["quorum"];
+    let quorum = 0.5;
+    if (rawQuorum !== undefined) {
+      if (typeof rawQuorum !== "number" || !Number.isFinite(rawQuorum) || rawQuorum < 0 || rawQuorum > 1) {
+        throw new AgentToolInputError("quorum must be a number from 0 to 1.");
+      }
+      quorum = rawQuorum;
+    }
+    const round = integer(params, "round", 1, 1, 99);
+    const consensus: AgentConsensus = {
+      id: this.uuid(),
+      question,
+      options,
+      votes: [],
+      quorum,
+      round,
+      openedAt: this.now().toISOString(),
+    };
+    this.#consensus.set(callerId, consensus);
+    this.sessions.notifySnapshot(callerId);
+    return { ...consensus, options: options.map((option) => ({ ...option })) };
+  }
+
+  async #castVote(callerId: string, params: Record<string, unknown>) {
+    const child = await this.#reportingChild(callerId, "Only a subagent can vote on its parent's consensus.");
+    const consensus = this.#consensus.get(child.parentId);
+    if (!consensus) throw new AgentToolInputError("Your parent has not opened a consensus question yet. Ask it to call convene_consensus first.");
+    const requested = text(params, "option", MAX_OPTION_LABEL)!;
+    const needle = requested.toLocaleLowerCase();
+    const option = consensus.options.find((entry) => entry.id === requested || entry.id.toLocaleLowerCase() === needle || entry.label.toLocaleLowerCase() === needle);
+    if (!option) {
+      throw new AgentToolInputError(`Unknown option: ${requested}. The options are ${consensus.options.map((entry) => entry.label).join(", ")}.`);
+    }
+    const reason = text(params, "reason", MAX_CONSENSUS_REASON, true);
+    const vote: ConsensusVote = { agent: child.taskId, option: option.id, ...(reason ? { reason } : {}) };
+    const index = consensus.votes.findIndex((entry) => entry.agent === child.taskId);
+    const votes = index === -1 ? [...consensus.votes, vote] : consensus.votes.map((entry, at) => at === index ? vote : entry);
+    this.#consensus.set(child.parentId, { ...consensus, votes });
+    this.sessions.notifySnapshot(child.parentId);
+    return { status: "recorded", consensusId: consensus.id, agent: child.taskId, option: option.id, label: option.label, ...(reason ? { reason } : {}) };
   }
 
   async #spawn(callerId: string, params: Record<string, unknown>) {

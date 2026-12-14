@@ -3580,6 +3580,8 @@ export class HuiApp extends HuiElement {
       bots: this.mentionable(),
       onOpenBot: this.embeddedPane ? this.onPaneOpenBot : this.openBot,
       subagents: this.conversation.subagents,
+      findings: this.conversation.findings,
+      consensus: this.conversation.consensus,
       childSessions: this.childSessions,
       runStatusPanelOpen: this.runStatusOpenFor === this.conversation.selected?.id,
       onRunStatusPanelOpenChange: (open) => {

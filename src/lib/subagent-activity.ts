@@ -62,3 +62,19 @@ export function latestSubagentBatch<T extends SubagentTiming>(tasks: readonly T[
   }
   return end + FINISHED_BATCH_VISIBLE_MS > now ? batch : [];
 }
+
+/** The fixed palette a helper's row and its connector take, cycled by its place in the batch. */
+export const AGENT_COLOR_VARS = [
+  "var(--session-color-blue)",
+  "var(--session-color-purple)",
+  "var(--session-color-pink)",
+  "var(--session-color-orange)",
+  "var(--session-color-cyan)",
+  "var(--session-color-green)",
+  "var(--session-color-yellow)",
+  "var(--session-color-red)",
+] as const;
+
+export function agentColor(index: number): string {
+  return AGENT_COLOR_VARS[((index % AGENT_COLOR_VARS.length) + AGENT_COLOR_VARS.length) % AGENT_COLOR_VARS.length]!;
+}

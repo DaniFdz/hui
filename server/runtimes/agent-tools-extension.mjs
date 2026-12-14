@@ -127,6 +127,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       "Use sessions_spawn only for a concrete bounded task that can run independently.",
       "Continue useful non-overlapping work after spawning; the child reports back when finished.",
       "To fan work out over many helpers (about five or more) and combine their answers, spawn them with collect: true from one codemode script and await agents_wait with their taskIds there: their results return to the script, not the conversation. Up to 32 run at once and more queue; prefer Promise.allSettled-style handling so one failed helper keeps the others' results. Each tool result in a script is JSON text: JSON.parse it.",
+      "When parallel helpers check, audit or verify something, tell each in its task to call report_progress and report_finding so the parent's Run status shows a Findings section. When they answer the same question among named options, call convene_consensus first and tell each to call cast_vote.",
     ],
     parameters: Type.Object({
       task: Type.String({ minLength: 1, maxLength: 20_000 }),
@@ -491,6 +492,76 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
     async execute(_toolCallId, params) {
       return output(await invoke("subagents", params));
     },
+  });
+
+  pi.registerTool({
+    name: "report_progress",
+    label: "Report progress",
+    description: "Tell the parent conversation's Run status what you are doing now and how many checks of the total are done. Use it as a subagent when you audit, verify or review something in parallel: call it when you start a step and as checks finish so the parent's Findings section follows each helper.",
+    promptSnippet: "Report a subagent's current step and checks done of total to its parent",
+    promptGuidelines: [
+      "Use report_progress only from a subagent: pass step, or done and total, and call it again as the work moves on; your latest step and counts stay with your parent's latest batch.",
+      "When you spawn parallel subagents to check, audit or verify something, tell each in its task to call report_progress and report_finding so the parent conversation's Run status shows a Findings section.",
+    ],
+    parameters: Type.Object({
+      step: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "What you are doing now, a few words." })),
+      done: Type.Optional(Type.Integer({ minimum: 0, maximum: 10_000, description: "Checks finished so far; pass with total." })),
+      total: Type.Optional(Type.Integer({ minimum: 1, maximum: 10_000, description: "Checks planned in all; pass with done." })),
+    }),
+    async execute(_toolCallId, params) { return output(await invoke("report_progress", params)); },
+  });
+
+  pi.registerTool({
+    name: "report_finding",
+    label: "Report finding",
+    description: "Record a finding for the parent conversation's Run status: a short title, its severity and where it was seen. Use it from a subagent as soon as you confirm something so the parent's Findings section shows what the parallel helpers found while they work.",
+    promptSnippet: "Report a subagent's finding to its parent's Findings section",
+    promptGuidelines: [
+      "Use report_finding only from a subagent when it confirms a problem or result worth the operator's attention. Use critical, warning or note, and give location as path:line when the finding points to a file.",
+      "Do not repeat a finding you already reported; your final result still goes to the parent as usual.",
+    ],
+    parameters: Type.Object({
+      title: Type.String({ minLength: 1, maxLength: 200, description: "Short one-line finding the operator can scan." }),
+      severity: Type.Union([Type.Literal("critical"), Type.Literal("warning"), Type.Literal("note")]),
+      location: Type.Optional(Type.String({ minLength: 1, maxLength: 300, description: "Where it is, as path:line when known." })),
+    }),
+    async execute(_toolCallId, params) { return output(await invoke("report_finding", params)); },
+  });
+
+  pi.registerTool({
+    name: "convene_consensus",
+    label: "Convene consensus",
+    description: "Open a decision for this conversation's subagents: one question with 2-6 named options. Tell each helper to call cast_vote with one option and, when it disagrees, why; the parent's Run status shows the live board with a consensus when an option passes the quorum. Calling it again replaces the question and clears the votes.",
+    promptSnippet: "Open a question with named options for this conversation's subagents to vote on",
+    promptGuidelines: [
+      "Use convene_consensus when several parallel subagents should answer the same question among named options — which fix, which plan, which approach — and you want to see where they agree. Pass question, the 2-6 options, and optionally quorum (default 0.5: more than this share must pick the option) and round.",
+      "Use it together with sessions_spawn: convene the question, then tell each helper in its task to call cast_vote with one of the option labels and a short reason when it disagrees. The result lists the option ids and labels.",
+    ],
+    parameters: Type.Object({
+      question: Type.String({ minLength: 1, maxLength: 200 }),
+      options: Type.Array(Type.Union([
+        Type.String({ minLength: 1, maxLength: 60 }),
+        Type.Object({ label: Type.String({ minLength: 1, maxLength: 60 }), detail: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })) }),
+      ]), { minItems: 2, maxItems: 6 }),
+      quorum: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "Share of the batch that must pick an option for it to be the consensus; more than this share wins. Default 0.5." })),
+      round: Type.Optional(Type.Integer({ minimum: 1, maximum: 99, description: "Debate round, shown in the board's status. Default 1." })),
+    }),
+    async execute(_toolCallId, params) { return output(await invoke("convene_consensus", params)); },
+  });
+
+  pi.registerTool({
+    name: "cast_vote",
+    label: "Cast vote",
+    description: "Vote on the question your parent conversation opened with convene_consensus. Pass one of its option labels (or ids) and, when you disagree with the likely majority, a short reason the operator will see. Calling it again changes your pick; your latest vote counts.",
+    promptSnippet: "Vote on your parent's consensus question, with a reason when you disagree",
+    promptGuidelines: [
+      "Use cast_vote only from a subagent when your parent opened a consensus question and told you to vote. Your latest pick replaces your previous one; a reason is shown beside your pick when it differs from the consensus.",
+    ],
+    parameters: Type.Object({
+      option: Type.String({ minLength: 1, maxLength: 60, description: "Option label or id from the parent's question." }),
+      reason: Type.Optional(Type.String({ minLength: 1, maxLength: 500, description: "Short reason, shown when your pick differs from the consensus." })),
+    }),
+    async execute(_toolCallId, params) { return output(await invoke("cast_vote", params)); },
   });
 
   pi.registerTool({

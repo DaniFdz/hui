@@ -19,6 +19,8 @@ import { renderPowerNotice, type PowerNoticeProps } from "./power-notice.ts";
 import { matchesModelSearch, modelSearchText, formatModelDisplayName, groupModelsByProvider } from "../lib/model-selection.ts";
 import { sessionGroupLabel, unreachableHost } from "../lib/session/sessions.ts";
 import type {
+  AgentConsensus,
+  AgentFinding,
   Attachment,
   RuntimeModel,
   RuntimeUsage,
@@ -325,6 +327,9 @@ export type HomeProps = {
   findSession: (id: string) => SessionView | undefined;
   transcript: readonly TranscriptItem[];
   subagents: readonly SubagentTaskView[];
+  /** Structured reports from the latest subagent batch, shown in Run status. */
+  findings?: readonly AgentFinding[];
+  consensus?: AgentConsensus;
   /** Waiting on the server to open or start the runtime. */
   opening: boolean;
   /** The open request failed, so there is no transcript to show; onRetry asks again. */
@@ -2985,6 +2990,9 @@ function renderHeader(props: HomeProps, session: SessionView) {
             session,
             loading: props.opening || session.status === "starting",
             subagents: props.subagents,
+            ...(props.findings ? { findings: props.findings } : {}),
+            ...(props.consensus ? { consensus: props.consensus } : {}),
+            filesSessionId: props.fileLinks && session ? session.id : undefined,
             ...(props.watchers ? { watchers: props.watchers } : {}),
             streaming: props.streaming,
             waiting: Boolean(props.question),

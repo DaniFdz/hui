@@ -2627,6 +2627,74 @@ session a `lead` record with no `createdByBot` predates the field; it is still c
 prompt's `[from @handle] ` bot tag from the transcript PI already keeps, resolved against the bot roster at read
 time rather than backfilled into the registry (see [Shapes](docs/api.md#shapes)).
 
+## Agent findings
+
+Parallel subagents can tell their parent's Run status what they are checking and what they found. The HUI tools
+`report_progress` and `report_finding` are offered to every session and enforced to subagents: a child with a
+`parentId` and a subagent task reports against its own task, and a session that is not a subagent is refused. A child
+of another batch may still report, but its report is shown only while it belongs to the parent's latest batch.
+
+- `report_progress { step?, done?, total? }` records the child's current step and/or its checks done of total. `done`
+  and `total` are passed together, `0 <= done <= total <= 10000`; a later call that omits the step keeps the previous
+  step, and one that omits the counts keeps them. At least one of `step` or the count pair is required. The latest
+  progress is a `progress` field on
+  the child's `SubagentTaskView` in the parent's snapshot.
+- `report_finding { title, severity, location? }` records a finding attributed to the child: a one-line title up to
+  200 characters, `severity` one of `critical`, `warning` or `note`, and an optional `location` up to 300 characters
+  (`path:line` when it points to a file). Findings are stored newest first on the parent's snapshot as `findings`, at
+  most 50 per child and 200 per parent; beyond that the call is refused and tells the child to summarize the rest.
+
+Both stores live in gateway memory with the subagent service, like task suggestions: they are bounded, dropped when a
+gateway restart interrupts the batch, and cleaned up when a session tree is deleted. No registry format changes.
+
+The Run status popover's **Findings** section appears for the latest batch only when one of its children reported
+progress or a finding. Its header prints the batch's checks (`done of total checks` summed over the children that
+reported counts) and its non-zero severities. One row per child shows its colour, title, current step (its reported
+step, else its status's words), a progress bar and `done/total` when it reported counts. The rows are toggle buttons
+(`aria-pressed`) that filter the feed by agent, starting with every agent on. The **Latest findings** feed is a polite
+live log of the newest four findings of the batch: each row carries its severity in words (`Critical`, `Warning` or
+`Note`), its title, the reporting child's title, its location and its relative time. A location that parses as a path
+is a file reference that opens the file at its line in the Files view through the same resolver the chat uses; when
+the conversation cannot show files it stays plain text. The feed says `No findings yet.` before any finding,
+`All agents are filtered out.` when every row is off, and `No findings from the selected agents.` when the remaining
+rows reported none. A panel narrower than about 330px drops the check counts so rows stay one line. The
+section adds no blur (`backdrop-filter`) to the transcript, and leaves the batch's Helpers rows, counts and opening
+of children unchanged. The section stays with the batch: it disappears when the batch is older than its hour or a
+newer batch replaces it, and dropping a session removes its reports.
+
+## Agent consensus
+
+A parent can ask its parallel subagents to choose among named options. `convene_consensus { question, options,
+quorum?, round? }` opens or replaces a decision for the calling session's children. `question` is 1-200 characters;
+`options` is 2-6 distinct labels (each a string or `{ label, detail? }`, labels 1-60 and details 1-120 characters;
+labels differ case-insensitively) and each is assigned an id `option-1` … in order; `quorum` is a share from 0 to 1,
+default 0.5; `round` is an integer from 1 to 99, default 1. Calling it again replaces the question and clears the
+votes.
+
+`cast_vote { option, reason? }` is offered to every session and enforced to a subagent of the parent whose question is
+open: it matches one of the option ids or labels (case-insensitively), stores one latest vote per child, and returns
+when the option is unknown. Voting again replaces the child's previous pick, and a reason left out of that call is
+cleared; `reason` is up to 500 characters. A child whose parent has no open question is refused with a message saying
+so. The parent's snapshot carries the question as `consensus`: its options, `votes` (each `{ agent, option, reason? }`
+with `agent` the child's task id), `quorum`, `round` and `openedAt`. Like findings it is gateway memory, dropped on a
+gateway restart or when the parent is deleted; deleting a child removes its vote.
+
+The Run status popover's **Consensus** section draws whenever the latest batch exists and a question is open. Its head
+prints the round and how many helpers answered (`Round 1 · 2 of 3 answered`), the question, and the outcome badge:
+`No consensus`, or `<n> of <total> agree` when an option has the unique most votes and more than `quorum` of all the
+batch's helpers picked it. A tie for most votes is no consensus even when each share passes the quorum. A visually
+hidden polite status announces the round, the answered count and the outcome when they change; the visible badge and
+meta are not live themselves. The board places the helpers in a left list and the options in a right list, both
+centred on fixed 34px rows, with a coloured cubic connector from each voted helper to its chosen option. Each row is
+coloured from the fixed session palette by its order in the batch, and each helper row also carries its pick in the
+accessibility tree (`Thinking…` while it has none). The option that holds the consensus is marked, but the outcome is
+always also in words. In a panel narrower than about 330px — a phone's — the connectors are hidden and each helper row
+prints its own pick, with the options stacked below the helpers. The **Dissent** list under the board names each
+helper whose pick differs from the consensus and the reason it gave; with no consensus, every reason given is shown.
+The board is read-only: it has no focusable controls of its own, and lines and colours are decoration apart from the
+text and badge. The section follows the latest batch like Findings: it disappears when the batch ages out or a newer
+batch replaces it.
+
 ## Background watchers
 
 Some work is a wait, not a task: a pull request needs approval before `/merge`,

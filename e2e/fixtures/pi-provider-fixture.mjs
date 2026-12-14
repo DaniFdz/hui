@@ -1474,6 +1474,96 @@ const server = createServer(async (request, response) => {
     text(response, `Parent reviewed ${count} subagent result(s) against the task and continued on its own.`);
     return finish(response);
   }
+  // Parallel helpers reporting progress, findings and votes to the parent's Run status (AGENT-082, AGENT-083).
+  // Tool results carry no prompt marker in the last message, so each continuation is keyed by its call id.
+  if (latestToolResult?.id === "tool-e2e-findings-progress-a") {
+    toolUse(response, "tool-e2e-findings-finding-a", "report_finding", { title: "Session index misses archived rows", severity: "warning", location: "fixture.txt:1" });
+    return finish(response, "tool_use");
+  }
+  if (latestToolResult?.id === "tool-e2e-findings-finding-a") {
+    toolUse(response, "tool-e2e-findings-progress-a2", "report_progress", { step: "Checked the call sites", done: 2, total: 2 });
+    return finish(response, "tool_use");
+  }
+  if (latestToolResult?.id === "tool-e2e-findings-progress-a2") {
+    text(response, "Reviewer finished: one warning in the session index.");
+    return finish(response);
+  }
+  if (latestToolResult?.id === "tool-e2e-findings-progress-b") {
+    toolUse(response, "tool-e2e-findings-finding-b", "report_finding", { title: "Guide shows the old route", severity: "note" });
+    return finish(response, "tool_use");
+  }
+  if (latestToolResult?.id === "tool-e2e-findings-finding-b") {
+    toolUse(response, "tool-e2e-findings-progress-b2", "report_progress", { step: "Ran the suite", done: 2, total: 2 });
+    return finish(response, "tool_use");
+  }
+  if (latestToolResult?.id === "tool-e2e-findings-progress-b2") {
+    text(response, "Verifier finished: the suite passed with a docs note.");
+    return finish(response);
+  }
+  if (String(latestToolResult?.id ?? "").startsWith("tool-e2e-findings-spawn-")) {
+    text(response, "The helpers are checking the change.");
+    return finish(response);
+  }
+  if (source.includes("E2E_FINDINGS_CHILD_REVIEWER")) {
+    toolUse(response, "tool-e2e-findings-progress-a", "report_progress", { step: "Checking call sites", done: 1, total: 2 });
+    return finish(response, "tool_use");
+  }
+  if (source.includes("E2E_FINDINGS_CHILD_VERIFIER")) {
+    toolUse(response, "tool-e2e-findings-progress-b", "report_progress", { step: "Running the suite", done: 1, total: 2 });
+    return finish(response, "tool_use");
+  }
+  if (source.includes("E2E_AGENT_FINDINGS")) {
+    toolUse(response, "tool-e2e-findings-spawn-a", "sessions_spawn", { task: "E2E_FINDINGS_CHILD_REVIEWER check the index path", label: "Reviewer", collect: true }, 0);
+    toolUse(response, "tool-e2e-findings-spawn-b", "sessions_spawn", { task: "E2E_FINDINGS_CHILD_VERIFIER check the suite", label: "Verifier", collect: true }, 1);
+    return finish(response, "tool_use");
+  }
+  if (latestToolResult?.id === "tool-e2e-consensus-vote-a") {
+    text(response, "Architect voted for the index.");
+    return finish(response);
+  }
+  if (latestToolResult?.id === "tool-e2e-consensus-vote-b1") {
+    toolUse(response, "tool-e2e-consensus-vote-b2", "cast_vote", { option: "Add the index" });
+    return finish(response, "tool_use");
+  }
+  if (latestToolResult?.id === "tool-e2e-consensus-vote-b2") {
+    text(response, "Verifier changed its vote to the index.");
+    return finish(response);
+  }
+  if (latestToolResult?.id === "tool-e2e-consensus-vote-c") {
+    text(response, "Cost agent voted for pagination.");
+    return finish(response);
+  }
+  if (latestToolResult?.id === "tool-e2e-consensus-open") {
+    toolUse(response, "tool-e2e-consensus-spawn-a", "sessions_spawn", { task: "E2E_CONSENSUS_CHILD_ARCHITECT pick a fix", label: "Architect", collect: true }, 0);
+    toolUse(response, "tool-e2e-consensus-spawn-b", "sessions_spawn", { task: "E2E_CONSENSUS_CHILD_VERIFIER pick a fix", label: "Verifier", collect: true }, 1);
+    toolUse(response, "tool-e2e-consensus-spawn-c", "sessions_spawn", { task: "E2E_CONSENSUS_CHILD_COST pick a fix", label: "Cost agent", collect: true }, 2);
+    return finish(response, "tool_use");
+  }
+  if (String(latestToolResult?.id ?? "").startsWith("tool-e2e-consensus-spawn-")) {
+    text(response, "The panel is voting.");
+    return finish(response);
+  }
+  if (source.includes("E2E_CONSENSUS_CHILD_ARCHITECT")) {
+    toolUse(response, "tool-e2e-consensus-vote-a", "cast_vote", { option: "Add the index" });
+    return finish(response, "tool_use");
+  }
+  if (source.includes("E2E_CONSENSUS_CHILD_VERIFIER")) {
+    toolUse(response, "tool-e2e-consensus-vote-b1", "cast_vote", { option: "Paginate the list", reason: "Not sure yet" });
+    return finish(response, "tool_use");
+  }
+  if (source.includes("E2E_CONSENSUS_CHILD_COST")) {
+    toolUse(response, "tool-e2e-consensus-vote-c", "cast_vote", { option: "Paginate the list", reason: "Avoids a migration on the hot table" });
+    return finish(response, "tool_use");
+  }
+  if (source.includes("E2E_AGENT_CONSENSUS")) {
+    toolUse(response, "tool-e2e-consensus-open", "convene_consensus", {
+      question: "Which fix should we ship?",
+      options: [{ label: "Add the index", detail: "one migration" }, { label: "Paginate the list", detail: "no migration" }],
+      quorum: 0.5,
+      round: 1,
+    });
+    return finish(response, "tool_use");
+  }
   if (source.includes("E2E_SUBAGENTS_COORDINATE")) {
     toolUse(response, "tool-e2e-sessions-list", "sessions_list", {});
     return finish(response, "tool_use");

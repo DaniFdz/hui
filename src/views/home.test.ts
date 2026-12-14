@@ -2114,6 +2114,43 @@ test("the Run status popover counts the latest batch of helpers and folds a batc
   assert.match(succeeded, /Child runs finished\. Check the conversation for the final response\./u);
 });
 
+test("Run status shows the latest batch's findings and consensus sections only when the batch reported them", async () => {
+  const startedAt = new Date(Date.now() - 60_000).toISOString();
+  const task = (taskId: string, title: string, extra: Record<string, unknown> = {}) =>
+    ({ taskId, sessionId: `s-${taskId}`, parentSessionId: "s", title, status: "running", startedAt, updatedAt: startedAt, ...extra });
+  const subagents = [
+    task("a", "Architect", { progress: { step: "Checking call sites", done: 2, total: 2, updatedAt: startedAt } }),
+    task("b", "Cost agent", { progress: { step: "Pricing it", done: 1, total: 2, updatedAt: startedAt } }),
+  ];
+  const findings = [{ id: "f1", taskId: "a", sessionId: "s-a", title: "Missing index", severity: "warning", location: "server/usage.ts:214", at: startedAt }];
+  const consensus = {
+    id: "c1", question: "Which fix should we ship?", options: [{ id: "option-1", label: "Add the index" }, { id: "option-2", label: "Paginate the list" }],
+    votes: [{ agent: "a", option: "option-1" }, { agent: "b", option: "option-1", reason: "Simplest" }], quorum: 0.5, round: 1, openedAt: startedAt,
+  };
+  const html = await renderWorkerSession("idle", { subagents, findings, consensus, fileLinks: true, runStatusPanelOpen: true });
+  assert.match(html, /<hui-agent-findings [^>]*data-hui-files-session=s><\/hui-agent-findings>/u);
+  assert.match(html, /data-testid="agent-consensus"/u);
+  assert.match(html, /Which fix should we ship\?/u);
+  assert.match(html, /2 of 2 agree/u);
+  const helpers = html.indexOf(">Helpers<");
+  const board = html.indexOf('data-testid="agent-consensus"');
+  const card = html.indexOf("<hui-agent-findings");
+  assert.ok(helpers > 0 && board > helpers && card > board, "the reports follow the Helpers section they belong to");
+
+  const progressOnly = await renderWorkerSession("idle", { subagents, runStatusPanelOpen: true });
+  assert.match(progressOnly, /<hui-agent-findings/u, "progress alone draws the Findings section");
+  assert.doesNotMatch(progressOnly, /Which fix should we ship\?/u, "no consensus is drawn without one");
+
+  const otherBatch = await renderWorkerSession("idle", { subagents: [task("c", "Docs")], findings, runStatusPanelOpen: true });
+  assert.doesNotMatch(otherBatch, /<hui-agent-findings/u, "findings from another batch draw nothing");
+  const openQuestion = await renderWorkerSession("idle", { subagents: [task("c", "Docs")], consensus, runStatusPanelOpen: true });
+  assert.match(openQuestion, /data-testid="agent-consensus"/u, "an open question still shows the current batch's agents thinking");
+  assert.match(openQuestion, /0 of 1 answered/u);
+
+  const styles = readStyles("../styles/agent-reports.css");
+  assert.doesNotMatch(styles, /backdrop-filter/u, "the reports add no blurred card to a long chat");
+});
+
 test("messages HUI delivered from bots, sessions and routines show their sender on the left, never as yours", async () => {
   const grace = { id: "b-grace", handle: "grace", name: "Grace", avatar: { color: "#2fc49a" } };
   const fix = { id: "s-fix", title: "Implement retry fix", group: "", cwd: "/repo", tool: "durable", status: "idle" };

@@ -6,6 +6,7 @@ import type { SessionRecord } from "../sessions/sessions.ts";
 import { DEFAULT_SETTINGS } from "../hui-settings.ts";
 import type { Settings } from "../api/settings.ts";
 import { SubagentService } from "./subagents.ts";
+import type { AgentConsensus, AgentFinding } from "../api/session-events.ts";
 import { SUBAGENT_NO_REPLY } from "./subagent-completion.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
 import { chiefGroupLabel } from "../bots/chief-title.ts";
@@ -834,6 +835,102 @@ test("a parent's snapshot shows each child's card, not its whole task and report
   assert.equal(card && "task" in card, false);
   assert.ok(card?.summary?.startsWith("Verified result.") && card.summary.length <= 280);
   assert.equal(state.records()[1]?.subagent?.summary, report, "the record keeps the whole report");
+});
+
+test("subagents report progress and findings to their parent's snapshot, and only a subagent may report", async (t) => {
+  const state = harness([record("parent")], { manual: () => true, ids: ["task-1", "child-1", "task-2", "child-2"] });
+  t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
+  await state.service.initialize();
+  const first = await state.service.handle("parent", "sessions_spawn", { task: "Check the index", label: "Reviewer", collect: true }) as { taskId: string; childSessionKey: string };
+  const second = await state.service.handle("parent", "sessions_spawn", { task: "Check the guide", label: "Verifier", collect: true }) as { taskId: string; childSessionKey: string };
+
+  await assert.rejects(state.service.handle("parent", "report_progress", { step: "Not mine" }), /Only a subagent can report progress/u);
+  await assert.rejects(state.service.handle("parent", "report_finding", { title: "Not mine", severity: "note" }), /Only a subagent can report a finding/u);
+
+  await state.service.handle(first.childSessionKey, "report_progress", { step: "Tracing call sites", done: 1, total: 3 });
+  const progress = () => state.manager.snapshot("parent").subagents.find((task) => task.taskId === first.taskId)?.progress;
+  assert.deepEqual(progress(), { step: "Tracing call sites", done: 1, total: 3, updatedAt: timestamp });
+  await state.service.handle(first.childSessionKey, "report_progress", { done: 2, total: 3 });
+  assert.deepEqual(progress(), { step: "Tracing call sites", done: 2, total: 3, updatedAt: timestamp }, "counts update without losing the step");
+  await state.service.handle(first.childSessionKey, "report_progress", { step: "Checks done" });
+  assert.deepEqual(progress(), { step: "Checks done", done: 2, total: 3, updatedAt: timestamp }, "a step update keeps the counts");
+  await assert.rejects(state.service.handle(first.childSessionKey, "report_progress", { done: 4, total: 3 }), /done must not exceed total/u);
+  await assert.rejects(state.service.handle(first.childSessionKey, "report_progress", { done: 1 }), /Pass done and total together/u);
+  await assert.rejects(state.service.handle(first.childSessionKey, "report_progress", {}), /Pass step, or done and total/u);
+
+  await state.service.handle(first.childSessionKey, "report_finding", { title: "Missing index", severity: "warning", location: "server/usage.ts:214" });
+  await state.service.handle(second.childSessionKey, "report_finding", { title: "Stale guide", severity: "note" });
+  const newest = await state.service.handle(first.childSessionKey, "report_finding", { title: "Unchecked write", severity: "critical" }) as AgentFinding;
+  const findings = state.manager.snapshot("parent").findings ?? [];
+  assert.deepEqual(findings.map((finding) => [finding.title, finding.severity, finding.taskId]), [
+    ["Unchecked write", "critical", first.taskId],
+    ["Stale guide", "note", second.taskId],
+    ["Missing index", "warning", first.taskId],
+  ], "newest first, each attributed to the child that reported it");
+  assert.equal(findings[0]?.id, newest.id);
+  assert.equal(findings[2]?.location, "server/usage.ts:214");
+  assert.equal(findings[2]?.sessionId, first.childSessionKey);
+  await assert.rejects(state.service.handle(first.childSessionKey, "report_finding", { title: "Bad", severity: "fatal" }), /severity must be/u);
+
+  // A gateway restart drops the live reports with the batch it interrupted.
+  await state.service.initialize();
+  assert.equal(state.manager.snapshot("parent").findings, undefined);
+  assert.equal(state.manager.snapshot("parent").subagents.find((task) => task.taskId === first.taskId)?.progress, undefined);
+});
+
+test("a consensus round records each subagent's latest vote and a new question replaces it", async (t) => {
+  const state = harness([record("parent")], { manual: () => true, ids: ["task-1", "child-1", "task-2", "child-2"] });
+  t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
+  await state.service.initialize();
+  const first = await state.service.handle("parent", "sessions_spawn", { task: "Check the fix", label: "Architect", collect: true }) as { taskId: string; childSessionKey: string };
+  const second = await state.service.handle("parent", "sessions_spawn", { task: "Check the cost", label: "Cost agent", collect: true }) as { taskId: string; childSessionKey: string };
+
+  await assert.rejects(state.service.handle(first.childSessionKey, "cast_vote", { option: "Add the index" }), /has not opened a consensus question/u);
+  const opened = await state.service.handle("parent", "convene_consensus", {
+    question: "Which fix should we ship?",
+    options: [{ label: "Add the index", detail: "one migration" }, "Paginate the list"],
+    quorum: 0.6,
+    round: 2,
+  }) as AgentConsensus;
+  assert.deepEqual(opened.options, [
+    { id: "option-1", label: "Add the index", detail: "one migration" },
+    { id: "option-2", label: "Paginate the list" },
+  ]);
+  assert.equal(opened.quorum, 0.6);
+  assert.equal(opened.round, 2);
+
+  await assert.rejects(state.service.handle("parent", "cast_vote", { option: "Add the index" }), /Only a subagent can vote/u);
+  await assert.rejects(state.service.handle(first.childSessionKey, "cast_vote", { option: "No such option" }), /Unknown option: No such option\. The options are Add the index, Paginate the list\./u);
+  await state.service.handle(first.childSessionKey, "cast_vote", { option: "Add the index", reason: "Keeps reads simple" });
+  await state.service.handle(second.childSessionKey, "cast_vote", { option: "option-2", reason: "Avoids a migration" });
+  let current = state.manager.snapshot("parent").consensus!;
+  assert.deepEqual(current.votes, [
+    { agent: first.taskId, option: "option-1", reason: "Keeps reads simple" },
+    { agent: second.taskId, option: "option-2", reason: "Avoids a migration" },
+  ]);
+
+  // The latest pick replaces the previous one; a reason left out is cleared.
+  await state.service.handle(first.childSessionKey, "cast_vote", { option: "paginate the list" });
+  current = state.manager.snapshot("parent").consensus!;
+  assert.deepEqual(current.votes, [
+    { agent: first.taskId, option: "option-2" },
+    { agent: second.taskId, option: "option-2", reason: "Avoids a migration" },
+  ]);
+
+  await assert.rejects(state.service.handle("parent", "convene_consensus", { question: "Q", options: ["Same", "same"] }), /options must be distinct/u);
+  await assert.rejects(state.service.handle("parent", "convene_consensus", { question: "Q", options: ["Only one"] }), /2-6 named choices/u);
+  await assert.rejects(state.service.handle("parent", "convene_consensus", { question: "Q", options: ["A", "B"], quorum: 2 }), /quorum must be/u);
+  const replaced = await state.service.handle("parent", "convene_consensus", { question: "Which plan?", options: ["Plan A", "Plan B"] }) as AgentConsensus;
+  assert.deepEqual(replaced.votes, [], "a new question clears the votes");
+  assert.equal(replaced.quorum, 0.5);
+  assert.equal(replaced.round, 1);
+
+  // Deleting a child drops its vote; deleting the parent drops the question.
+  await state.service.handle(first.childSessionKey, "cast_vote", { option: "Plan A" });
+  state.service.forgetSessions(new Set([first.childSessionKey]));
+  assert.deepEqual(state.manager.snapshot("parent").consensus?.votes ?? [], []);
+  state.service.forgetSessions(new Set(["parent"]));
+  assert.equal(state.manager.snapshot("parent").consensus, undefined);
 });
 
 test("a refused completion remains durable and retries without changing the child result", async (t) => {

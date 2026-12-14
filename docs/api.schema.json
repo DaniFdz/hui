@@ -1,6 +1,97 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "AgentConsensus": {
+      "type": "object",
+      "required": [
+        "id",
+        "question",
+        "options",
+        "votes",
+        "quorum",
+        "round",
+        "openedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConsensusOption"
+          }
+        },
+        "votes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConsensusVote"
+          }
+        },
+        "quorum": {
+          "type": "number"
+        },
+        "round": {
+          "type": "number"
+        },
+        "openedAt": {
+          "type": "string"
+        }
+      }
+    },
+    "AgentFinding": {
+      "type": "object",
+      "required": [
+        "id",
+        "taskId",
+        "sessionId",
+        "title",
+        "severity",
+        "at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/AgentFindingSeverity"
+        },
+        "location": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      }
+    },
+    "AgentFindingSeverity": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "critical"
+        },
+        {
+          "type": "string",
+          "const": "warning"
+        },
+        {
+          "type": "string",
+          "const": "note"
+        }
+      ]
+    },
     "ApiSchemaDocument": {
       "type": "object",
       "required": [
@@ -5045,6 +5136,42 @@
           "const": "overflow"
         }
       ]
+    },
+    "ConsensusOption": {
+      "type": "object",
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "ConsensusVote": {
+      "type": "object",
+      "required": [
+        "agent",
+        "option"
+      ],
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "option": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
     },
     "ContextUsagePart": {
       "type": "object",
@@ -11937,6 +12064,15 @@
             "$ref": "#/$defs/SubagentTaskView"
           }
         },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentFinding"
+          }
+        },
+        "consensus": {
+          "$ref": "#/$defs/AgentConsensus"
+        },
         "suggestions": {
           "type": "array",
           "items": {
@@ -12360,6 +12496,15 @@
           "items": {
             "$ref": "#/$defs/SubagentTaskView"
           }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentFinding"
+          }
+        },
+        "consensus": {
+          "$ref": "#/$defs/AgentConsensus"
         },
         "suggestions": {
           "type": "array",
@@ -13145,6 +13290,26 @@
         }
       }
     },
+    "SubagentProgress": {
+      "type": "object",
+      "required": [
+        "updatedAt"
+      ],
+      "properties": {
+        "step": {
+          "type": "string"
+        },
+        "done": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      }
+    },
     "SubagentStatus": {
       "anyOf": [
         {
@@ -13226,6 +13391,9 @@
         },
         "error": {
           "type": "string"
+        },
+        "progress": {
+          "$ref": "#/$defs/SubagentProgress"
         }
       }
     },
@@ -16789,7 +16957,12 @@
       "WorktreeProgress"
     ],
     "session-events": [
+      "AgentConsensus",
+      "AgentFinding",
+      "AgentFindingSeverity",
       "CompactionReason",
+      "ConsensusOption",
+      "ConsensusVote",
       "ContextUsagePart",
       "QueuedAttachment",
       "QueuedMessage",
@@ -16816,6 +16989,7 @@
       "SessionThinkingRequest",
       "SessionThinkingResponse",
       "SideQuestionResult",
+      "SubagentProgress",
       "SubagentTaskView",
       "TranscriptAttachment",
       "TranscriptEntry"

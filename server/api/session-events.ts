@@ -119,12 +119,49 @@ export const RuntimeCompaction = Type.Object({
 }, { $id: "RuntimeCompaction" });
 export type RuntimeCompaction = Static<typeof RuntimeCompaction>;
 
+export const SubagentProgress = Type.Object({
+  step: Type.Optional(Type.String()),
+  done: Type.Optional(Type.Number()),
+  total: Type.Optional(Type.Number()),
+  updatedAt: Type.String(),
+}, { $id: "SubagentProgress" });
+export type SubagentProgress = Static<typeof SubagentProgress>;
+
 export const SubagentTaskView = Type.Object({
   taskId: Type.String(), sessionId: Type.String(), parentSessionId: Type.String(), title: Type.String(),
   status: Type.Union([SubagentStatus, Type.Literal("queued")]), startedAt: Type.String(), updatedAt: Type.String(),
   endedAt: Type.Optional(Type.String()), summary: Type.Optional(Type.String()), error: Type.Optional(Type.String()),
+  progress: Type.Optional(SubagentProgress),
 }, { $id: "SubagentTaskView" });
 export type SubagentTaskView = Static<typeof SubagentTaskView>;
+
+export const AgentFindingSeverity = Type.Union([
+  Type.Literal("critical"), Type.Literal("warning"), Type.Literal("note"),
+], { $id: "AgentFindingSeverity" });
+export type AgentFindingSeverity = Static<typeof AgentFindingSeverity>;
+
+export const AgentFinding = Type.Object({
+  id: Type.String(), taskId: Type.String(), sessionId: Type.String(), title: Type.String(),
+  severity: AgentFindingSeverity, location: Type.Optional(Type.String()), at: Type.String(),
+}, { $id: "AgentFinding" });
+export type AgentFinding = Static<typeof AgentFinding>;
+
+export const ConsensusOption = Type.Object({
+  id: Type.String(), label: Type.String(), detail: Type.Optional(Type.String()),
+}, { $id: "ConsensusOption" });
+export type ConsensusOption = Static<typeof ConsensusOption>;
+
+export const ConsensusVote = Type.Object({
+  agent: Type.String(), option: Type.String(), reason: Type.Optional(Type.String()),
+}, { $id: "ConsensusVote" });
+export type ConsensusVote = Static<typeof ConsensusVote>;
+
+export const AgentConsensus = Type.Object({
+  id: Type.String(), question: Type.String(),
+  options: Type.Immutable(Type.Array(ConsensusOption)), votes: Type.Immutable(Type.Array(ConsensusVote)),
+  quorum: Type.Number(), round: Type.Number(), openedAt: Type.String(),
+}, { $id: "AgentConsensus" });
+export type AgentConsensus = Static<typeof AgentConsensus>;
 
 export const SessionSnapshot = Type.Object({
   transcript: Type.Immutable(Type.Array(TranscriptEntry)),
@@ -137,6 +174,8 @@ export const SessionSnapshot = Type.Object({
   queue: RuntimeQueue,
   questions: Type.Immutable(Type.Array(SessionQuestion)),
   subagents: Type.Immutable(Type.Array(SubagentTaskView)),
+  findings: Type.Optional(Type.Immutable(Type.Array(AgentFinding))),
+  consensus: Type.Optional(AgentConsensus),
   suggestions: Type.Optional(Type.Immutable(Type.Array(TaskSuggestion))),
   watchers: Type.Optional(Type.Immutable(Type.Array(Watcher))),
   compaction: Type.Optional(RuntimeCompaction),

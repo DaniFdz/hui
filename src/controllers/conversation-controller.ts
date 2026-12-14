@@ -7,7 +7,7 @@
  * frames that belong to the composer, the task suggestions and the sidebar.
  */
 import type { LitElement, ReactiveController, ReactiveControllerHost } from "lit";
-import { loadModels, openSession, setSessionAutonomous, setSessionFast, setSessionModel, setSessionThinking, subscribeSession, type AutonomousMode, type RuntimeCompaction, type RuntimeEvent, type RuntimeModel, type RuntimeQuestion, type RuntimeUsage, type SessionConnection, type SessionStatus, type SessionStreamSnapshot, type SessionView, type SubagentTaskView, type TranscriptItem } from "../api/sessions.ts";
+import { loadModels, openSession, setSessionAutonomous, setSessionFast, setSessionModel, setSessionThinking, subscribeSession, type AgentConsensus, type AgentFinding, type AutonomousMode, type RuntimeCompaction, type RuntimeEvent, type RuntimeModel, type RuntimeQuestion, type RuntimeUsage, type SessionConnection, type SessionStatus, type SessionStreamSnapshot, type SessionView, type SubagentTaskView, type TranscriptItem } from "../api/sessions.ts";
 import { loadSessionModelMetric } from "../api/model-metrics.ts";
 import type { ModelMetric } from "../api/schema/model-metrics.ts";
 import { isGatewayUnavailable, GatewayHttpError } from "../api/request.ts";
@@ -71,6 +71,9 @@ export class ConversationController implements ReactiveController {
   selected: SessionView | undefined;
   transcript: readonly TranscriptItem[] = [];
   subagents: readonly SubagentTaskView[] = [];
+  /** Structured reports from the latest subagent batch, as the parent's snapshot carries them. */
+  findings: readonly AgentFinding[] = [];
+  consensus: AgentConsensus | undefined;
   opening = false;
   /** Why the selected session's open request failed; its view offers a retry. */
   openError = "";
@@ -193,6 +196,8 @@ export class ConversationController implements ReactiveController {
     const empty = emptySessionPresentation();
     this.transcript = empty.transcript;
     this.subagents = [];
+    this.findings = [];
+    this.consensus = undefined;
     this.#clearSubagentExpiry();
     this.opening = empty.opening;
     this.openError = "";
@@ -222,6 +227,8 @@ export class ConversationController implements ReactiveController {
     this.#setStreaming(false);
     this.transcript = [];
     this.subagents = [];
+    this.findings = [];
+    this.consensus = undefined;
     this.connectionNote = "";
     this.savedCopy = undefined;
     this.connection = "reconnecting";
@@ -437,6 +444,8 @@ export class ConversationController implements ReactiveController {
     }
     const previousTasks = this.subagents.map((task) => `${task.sessionId}:${task.status}:${task.updatedAt}`).join("|");
     this.subagents = snapshot.subagents ?? [];
+    this.findings = snapshot.findings ?? [];
+    this.consensus = snapshot.consensus;
     this.#scheduleSubagentExpiry();
     const nextTasks = this.subagents.map((task) => `${task.sessionId}:${task.status}:${task.updatedAt}`).join("|");
     this.#deps.adoptSnapshot(snapshot);

@@ -12,7 +12,7 @@ import type {
 export type QuestionnaireReply = { selected: readonly string[]; custom?: string };
 import type { CallRecord } from "./schema/calls.ts";
 import type { ModelMetric } from "./schema/model-metrics.ts";
-import type { RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionThinkingResponse, SideQuestionResult, SubagentTaskView } from "./schema/session-events.ts";
+import type { AgentConsensus, AgentFinding, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionThinkingResponse, SideQuestionResult, SubagentTaskView } from "./schema/session-events.ts";
 import type { TaskSuggestion } from "./schema/task-suggestions.ts";
 import type { Watcher } from "./schema/watchers.ts";
 import { CLIENT_HEADERS, fetchEventStream, fetchJson, RESPONSE_TIMEOUT_MS, trackedFetch } from "./request.ts";
@@ -22,7 +22,8 @@ import { GatewayHttpError, isGatewayUnavailable } from "./gateway-error.ts";
 
 export type { AutonomousMode, GroupSupervisorMode, ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
 export type {
-  QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SubagentTaskView,
+  AgentConsensus, AgentFinding, AgentFindingSeverity, ConsensusOption, ConsensusVote, QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel,
+  RuntimeQueue as QueueSnapshot, RuntimeUsage, SubagentProgress, SubagentTaskView,
 } from "./schema/session-events.ts";
 
 const SESSIONS_URL = "/__hui/sessions";
@@ -147,6 +148,10 @@ export type SessionSnapshot = {
   queue: QueueSnapshot;
   questions: RuntimeQuestion[];
   subagents: SubagentTaskView[];
+  /** Stage-reported findings for this conversation's latest subagent batch; absent when there are none. */
+  findings?: AgentFinding[];
+  /** The decision this conversation's subagents are voting on; absent when none is open. */
+  consensus?: AgentConsensus;
   /** Pending `suggest_task` cards; absent when there are none. */
   suggestions?: TaskSuggestion[];
   /** HUI-run background watchers; absent when there are none. */

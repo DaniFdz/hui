@@ -22,7 +22,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { ref } from "lit/directives/ref.js";
 import { keyed } from "lit/directives/keyed.js";
-import type { SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
+import type { AgentConsensus, AgentFinding, SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
 import { compactRelativeTime } from "../../lib/bots/roster.ts";
 import { mountEditorAtEnd } from "../../lib/composer/textarea.ts";
 import { formatChangePercent, formatMetricValue, formatSignedValue, goalMeasure } from "../../lib/goal-attempts.ts";
@@ -51,6 +51,9 @@ import { relativeTime } from "../../lib/message-metadata.ts";
 import { subagentElapsed, subagentVisualState, type SubagentVisualState } from "../../lib/subagent-activity.ts";
 import { icons } from "../../lib/icons.ts";
 import { renderWatcherRows, type WatcherActivityProps } from "./watcher-activity.ts";
+import { hasAgentFindings } from "../../lib/agent-findings.ts";
+import { renderAgentConsensus } from "./agent-consensus.ts";
+import "../../components/agent-findings.ts";
 
 /** The goal editor's transient state: whether the objective is being retyped and why a save was refused. */
 export type GoalPanelState = { editing: boolean; error: string };
@@ -64,6 +67,12 @@ export type RunStatusProps = {
   /** Lazy rows follow the popover's own show/after-hide events, retaining content through its close morph. */
   panelOpen: boolean;
   onPanelOpenChange: (open: boolean) => void;
+  /** Findings the latest batch's helpers reported; absent when none reported any. */
+  findings?: readonly AgentFinding[];
+  /** The decision the latest batch's helpers are voting on; absent when none is open. */
+  consensus?: AgentConsensus;
+  /** The conversation whose files the findings' locations open, when the pane can show files. */
+  filesSessionId?: string;
   /** Background watchers, when this conversation has any. */
   watchers?: WatcherActivityProps;
   /** The conversation is still opening/starting: nothing live to report yet. */
@@ -219,6 +228,20 @@ function sessionRow(props: RunStatusProps, item: RunStatusSessionRow) {
     </span>
     ${age ? html`<span class="chat-run-status__helper-time">${age}</span>` : nothing}
   </button>`;
+}
+
+function renderAgentConsensusSection(props: RunStatusProps, model: RunStatusModel, id: string) {
+  const tasks = model.helpers?.tasks;
+  if (!tasks?.length || !props.consensus) return nothing;
+  return renderAgentConsensus({ tasks, consensus: props.consensus, idPrefix: `${id}-agent-consensus` });
+}
+
+function renderAgentFindingsSection(props: RunStatusProps, model: RunStatusModel) {
+  const tasks = model.helpers?.tasks;
+  const findings = props.findings ?? [];
+  if (!tasks?.length || !hasAgentFindings(tasks, findings)) return nothing;
+  return html`<hui-agent-findings .tasks=${tasks} .findings=${findings}
+    data-hui-files-session=${props.filesSessionId ?? nothing}></hui-agent-findings>`;
 }
 
 /**
@@ -937,6 +960,8 @@ export function renderRunStatus(props: RunStatusProps) {
           ${renderGoal(props, model, panelId)}
           ${renderPlan(props, model, panelId)}
           ${renderHelpers(props, model, panelId)}
+          ${renderAgentConsensusSection(props, model, panelId)}
+          ${renderAgentFindingsSection(props, model)}
           ${renderChildSessions(props, model)}
           ${renderWatchers(props)}
         </div>

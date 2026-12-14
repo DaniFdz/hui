@@ -24,7 +24,7 @@ import type { Watcher } from "../api/watchers.ts";
 import type { SecretQuestion } from "../agent-tools/secret-requests.ts";
 import type { QuestionnairePrompt } from "../agent-tools/questionnaires.ts";
 import type { AutonomousMode, ProgressCard, SessionStatus } from "../api/sessions.ts";
-import type { QueuedAttachment } from "../api/session-events.ts";
+import type { AgentConsensus, AgentFinding, QueuedAttachment, SubagentProgress } from "../api/session-events.ts";
 import type { ModelMetric } from "../api/model-metrics.ts";
 
 /** A question HUI itself asks: a `secret_request` or an `ask_user_question` card. */
@@ -96,6 +96,7 @@ export type SubagentTaskView = {
   endedAt?: string;
   summary?: string;
   error?: string;
+  progress?: SubagentProgress;
 };
 
 export type SessionSnapshot = {
@@ -114,6 +115,10 @@ export type SessionSnapshot = {
   /** The runtime's questions, then HUI's own pending ones. */
   questions: readonly (RuntimeQuestion | HuiQuestion)[];
   subagents: readonly SubagentTaskView[];
+  /** Stage-reported findings for this conversation's latest subagent batch; omitted when there are none. */
+  findings?: readonly AgentFinding[];
+  /** The decision this conversation's subagents are voting on; omitted when none is open. */
+  consensus?: AgentConsensus;
   /** Pending `suggest_task` cards; omitted when there are none. */
   suggestions?: readonly TaskSuggestion[];
   /** HUI-run background watchers for this conversation; omitted when none. */
@@ -354,6 +359,7 @@ export class LiveSessions {
   #subagentSnapshot: (parentId: string) => readonly SubagentTaskView[] = () => [];
   #suggestionSnapshot: (sessionId: string) => readonly TaskSuggestion[] = () => [];
   #watcherSnapshot: (sessionId: string) => readonly Watcher[] = () => [];
+  #agentReportsSnapshot: (sessionId: string) => { findings?: readonly AgentFinding[]; consensus?: AgentConsensus } = () => ({});
   #huiQuestions: (sessionId: string) => readonly HuiQuestion[] = () => [];
   /** Told when a session's pending question cards may have changed, so a durable ask can follow each card. */
   #questionWatchers = new Set<(id: string, questions: readonly (RuntimeQuestion | HuiQuestion)[]) => void>();
@@ -488,6 +494,10 @@ export class LiveSessions {
 
   setWatcherProvider(provider: (sessionId: string) => readonly Watcher[]): void {
     this.#watcherSnapshot = provider;
+  }
+
+  setAgentReportsProvider(provider: (sessionId: string) => { findings?: readonly AgentFinding[]; consensus?: AgentConsensus }): void {
+    this.#agentReportsSnapshot = provider;
   }
 
   /** HUI's own pending questions (`secret_request`, `ask_user_question`): shown and
@@ -641,6 +651,7 @@ export class LiveSessions {
         queue: { steering: [], followUp: [] },
         questions: [],
         subagents: [...this.#subagentSnapshot(id)],
+        ...this.#agentReportsField(id),
         ...this.#suggestionField(id),
         ...this.#watcherField(id),
         ...(modelMetric ? { modelMetric } : {}),
@@ -660,6 +671,7 @@ export class LiveSessions {
       queue: this.#queueSnapshot(live),
       questions: [...live.questions.values(), ...this.#huiQuestions(id)],
       subagents: [...this.#subagentSnapshot(id)],
+      ...this.#agentReportsField(id),
       ...this.#suggestionField(id),
       ...this.#watcherField(id),
       ...(live.compaction ? { compaction: live.compaction } : {}),
@@ -675,6 +687,14 @@ export class LiveSessions {
   #watcherField(id: string): { watchers?: readonly Watcher[] } {
     const watchers = this.#watcherSnapshot(id);
     return watchers.length ? { watchers: [...watchers] } : {};
+  }
+
+  #agentReportsField(id: string): { findings?: readonly AgentFinding[]; consensus?: AgentConsensus } {
+    const { findings, consensus } = this.#agentReportsSnapshot(id);
+    return {
+      ...(findings?.length ? { findings: [...findings] } : {}),
+      ...(consensus ? { consensus } : {}),
+    };
   }
 
   /** Installs the listener and captures its first paint in one synchronous
