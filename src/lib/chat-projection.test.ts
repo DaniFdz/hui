@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { formatSubagentCompletionEvent } from "./subagent-completion.ts";
-import { activityLabel, attributedMessage, browserPreviewRow, projectChatTranscript, rowOfMessage, transcriptWindowStart, TRANSCRIPT_WINDOW_ROWS, workingLabel } from "./chat-projection.ts";
+import { activityLabel, attributedMessage, browserPreviewRow, projectChatTranscript, rowOfMessage, transcriptWindowStart, TRANSCRIPT_WINDOW_ROWS, workingLabel, workingStatus } from "./chat-projection.ts";
 import type { BotMemoryStatus } from "../api/schema/bots.ts";
 
 test("a message HUI delivered names its sender and keeps only what they wrote", () => {
@@ -180,6 +180,30 @@ test("working labels stay contextual without exposing thinking content", () => {
   assert.equal(workingLabel([{ kind: "tool", id: "t", name: "apply_patch", status: "running" }]), "Editing files…");
   assert.equal(workingLabel([{ kind: "tool", id: "t", name: "bash", status: "running" }]), "Running command…");
   assert.equal(workingLabel([{ kind: "message", id: "a", role: "assistant", text: "partial" }]), "Writing response…");
+});
+
+test("a working status names the phase it took, in the order the phases occur", () => {
+  const tool = [{ kind: "tool" as const, id: "t", name: "read_file", status: "running" as const }];
+  const thinking = [...tool, { kind: "thinking" as const, id: "r", text: "private reasoning" }];
+  const writing = [...thinking, { kind: "message" as const, id: "a", role: "assistant" as const, text: "partial" }];
+  const memory = (extra: Partial<BotMemoryStatus>): BotMemoryStatus => ({
+    messages: 0, built: 0, pending: 0, viewBytes: 0, viewLines: 0,
+    usage: { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, ...extra,
+  });
+
+  assert.equal(workingStatus(tool).phase, "tool");
+  assert.equal(workingStatus(thinking).phase, "thinking");
+  assert.equal(workingStatus(writing).phase, "writing");
+  assert.equal(workingStatus(writing, memory({ waiting: true })).phase, "memory");
+  assert.equal(workingStatus(writing, memory({ failing: { node: "1+4", error: "boom", since: "2026-10-05T08:59:00.000Z" } })).phase, "memory-failing");
+  assert.equal(workingStatus([]).phase, "working");
+  // A tool that names nothing HUI has words for is not the phase the turn is in, exactly as the label alone said before.
+  assert.equal(workingStatus([{ kind: "tool", id: "t", name: "mcp__thing", status: "running" }]).phase, "working");
+
+  assert.equal(workingStatus(tool).label, workingLabel(tool), "the phase comes with the label it always had");
+  assert.equal(workingStatus(thinking).label, workingLabel(thinking));
+  assert.equal(workingStatus(writing).label, workingLabel(writing));
+  assert.equal(workingStatus(writing, memory({ waiting: true })).label, workingLabel(writing, memory({ waiting: true })));
 });
 
 test("a bot's working label says its memory is summarizing", () => {

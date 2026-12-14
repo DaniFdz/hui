@@ -1552,7 +1552,7 @@ test("the primary runtime working state is contextual and child activity remains
   const runStatus = readFileSync(new URL("./chat/run-status.ts", import.meta.url), "utf8");
 
   assert.match(source, /renderWorkingIndicator\(props\)/);
-  assert.match(source, /class="chat-working-indicator__label"/);
+  assert.match(source, /<hui-working-label \.label=\$\{status\.label\} \.phase=\$\{status\.phase\}><\/hui-working-label>/u);
   assert.match(source, /role="status"/);
   assert.doesNotMatch(source, /hui-run-elapsed/);
   assert.match(source, /class="chat-subagents__row/);

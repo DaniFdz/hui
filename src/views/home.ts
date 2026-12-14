@@ -60,6 +60,7 @@ import { dismissRunStatusPanel, renderRunStatus, type GoalPanelState } from "./c
 import { forkPoint } from "../lib/fork-point.ts";
 import { renderAgentMarkdown, renderMarkdown } from "../lib/markdown/markdown.ts";
 import "../components/file-link.ts";
+import "../components/working-label.ts";
 import "../components/session-ref.ts";
 import "../components/github-embeds.ts";
 import "../components/datadog-embeds.ts";
@@ -74,7 +75,7 @@ import type { RunErrorNotice } from "../lib/run-error.ts";
 import { renderProviderBrandIcon } from "../lib/provider-icons.ts";
 import { parseSlackLink } from "../lib/markdown/slack-link.ts";
 import { expandedSkillText, splitSkillBlock } from "../lib/skill-block.ts";
-import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingLabel, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
+import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingStatus, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
 import { activityTrail, usefulReference } from "../lib/activity-trail.ts";
 import { foldClosed } from "../lib/fold-motion.ts";
 import { conversationMarkers } from "./chat/position-rail-model.ts";
@@ -1625,12 +1626,12 @@ function renderLiveCompaction(compaction: RuntimeCompaction | undefined, onCance
 
 function renderWorkingIndicator(props: HomeProps) {
   if (!props.streaming || props.question || compactionBlocks(props.compaction)) return nothing;
-  const label = workingLabel(props.transcript, props.bot?.bot.memory);
+  const status = workingStatus(props.transcript, props.bot?.bot.memory);
   return html`<div class="chat-group assistant chat-group--working" aria-live="polite">
     <div class="chat-group-messages">
-      <div class="chat-working-indicator" role="status" aria-label=${`Agent activity: ${label}`}>
+      <div class="chat-working-indicator" role="status" aria-label=${`Agent activity: ${status.label}`}>
         <span class="chat-working-indicator__mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span class="chat-working-indicator__label">${label}</span>
+        <hui-working-label .label=${status.label} .phase=${status.phase}></hui-working-label>
       </div>
     </div>
   </div>`;

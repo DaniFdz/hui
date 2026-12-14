@@ -205,23 +205,33 @@ function toolWorkingLabel(name: string): string | undefined {
   return undefined;
 }
 
-/** Short, user-facing description for the transient working indicator. A tool call still running is what the turn is
- * doing, so it wins over the memory's state; otherwise that state, or the transcript's last item, describes it. */
-export function workingLabel(items: readonly TranscriptItem[], memory?: BotMemoryStatus): string {
+/** Which of the working indicator's phases a transcript is in, in the order `workingStatus` tries them. */
+export type WorkingPhase = "tool" | "memory-failing" | "memory" | "writing" | "thinking" | "working";
+
+/** The transient working indicator: its phase, and the short user-facing description of it. A tool call still running is
+ * what the turn is doing, so it wins over the memory's state; otherwise that state, or the transcript's last item,
+ * describes it. */
+export function workingStatus(items: readonly TranscriptItem[], memory?: BotMemoryStatus): { phase: WorkingPhase; label: string } {
   const latest = items.at(-1);
   const running = latest?.kind === "tool" && (latest.status ?? "running") === "running" ? toolWorkingLabel(latest.name) : undefined;
-  if (running) return running;
+  if (running) return { phase: "tool", label: running };
   if (memory?.failing) {
     const reason = memory.failing.error.replace(/\s+/gu, " ").trim();
-    return `Memory summaries retrying: ${reason.length > MEMORY_ERROR_CHARS ? `${reason.slice(0, MEMORY_ERROR_CHARS).trimEnd()}…` : reason}`;
+    const label = reason.length > MEMORY_ERROR_CHARS ? `${reason.slice(0, MEMORY_ERROR_CHARS).trimEnd()}…` : reason;
+    return { phase: "memory-failing", label: `Memory summaries retrying: ${label}` };
   }
   if (memory?.waiting) {
     const total = memory.built + memory.pending;
-    return memory.pending > 0 ? `Summarizing memory… ${memory.built} of ${total} summaries` : "Summarizing memory…";
+    return { phase: "memory", label: memory.pending > 0 ? `Summarizing memory… ${memory.built} of ${total} summaries` : "Summarizing memory…" };
   }
-  if (latest?.kind === "message" && latest.role === "assistant") return "Writing response…";
-  if (latest?.kind === "thinking") return "Thinking…";
-  return "Working…";
+  if (latest?.kind === "message" && latest.role === "assistant") return { phase: "writing", label: "Writing response…" };
+  if (latest?.kind === "thinking") return { phase: "thinking", label: "Thinking…" };
+  return { phase: "working", label: "Working…" };
+}
+
+/** The working indicator's label alone; `workingStatus` adds the phase that produced it. */
+export function workingLabel(items: readonly TranscriptItem[], memory?: BotMemoryStatus): string {
+  return workingStatus(items, memory).label;
 }
 
 /** Where the chat shows its live browser preview: the index of the activity row
