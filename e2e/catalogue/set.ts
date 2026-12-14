@@ -1077,6 +1077,17 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "SET-110",
+    title: "Search and read the web without the managed browser",
+    behaviour:
+      "HUI ships two more tools of its own, “web_search” and “web_fetch”. Settings → Tool catalog lists each under the HUI source as a row of its own — its name, its own description and its tag — and counts both in the shipped-tool total. “Search tools” filters those rows: typing “web_search” leaves the “web_search” row drawn and hides the “web_fetch” one, and clearing the field draws both again.",
+    spec: ["SPEC.md#web-search-and-fetch", "docs/api.md#web-search-and-fetch-tools"],
+    surfaces: ["tool:web_search", "tool:web_fetch"],
+    journeys: ["gateway-settings"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

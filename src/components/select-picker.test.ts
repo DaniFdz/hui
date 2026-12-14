@@ -306,3 +306,33 @@ test("a custom row is selectable like an option, and its value comes back", () =
   (element as unknown as { pick(value: string): void }).pick("feature/x");
   assert.deepEqual(heard, ["feature/x"]);
 });
+
+test("a new SDK option fires onChange once even when its click bubbles after valuechange, while re-picking the chosen row still fires", () => {
+  const heard: string[] = [];
+  const element = picker({
+    value: "pane:1",
+    options: [
+      { value: "pane:1", label: "Chat" },
+      { value: "launch:diff", label: "Diff" },
+    ],
+    onChange: (value) => void heard.push(value),
+  });
+  const priv = element as unknown as {
+    handleSdkOpenChange(event: Event): void;
+    handleSdkValueChange(event: Event): void;
+    handleSdkItemClick(event: { target: { closest(sel: string): { getAttribute(name: string): string } } }): void;
+  };
+  const clickTarget = (val: string) => ({
+    target: { closest: () => ({ getAttribute: () => val }) },
+    stopPropagation() {},
+  });
+
+  priv.handleSdkOpenChange(new CustomEvent("openchange", { detail: { value: true } }));
+  priv.handleSdkValueChange(new CustomEvent("valuechange", { detail: { value: "launch:diff" } }));
+  priv.handleSdkItemClick(clickTarget("launch:diff"));
+  assert.deepEqual(heard, ["launch:diff"], "the bubbling click after valuechange does not launch a second view");
+
+  priv.handleSdkOpenChange(new CustomEvent("openchange", { detail: { value: true } }));
+  priv.handleSdkItemClick(clickTarget("launch:diff"));
+  assert.deepEqual(heard, ["launch:diff", "launch:diff"], "re-opening and pressing the already-chosen row still picks it");
+});

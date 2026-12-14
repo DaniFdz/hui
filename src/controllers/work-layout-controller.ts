@@ -28,6 +28,7 @@ import { extensionWorkViewKind } from "../views/work/extension.ts";
 import { filesViewToReveal, filesWorkViewKind, type FilesWorkViewRef } from "../views/work/files.ts";
 import { screenWorkViewKind } from "../views/work/screen.ts";
 import { sideChatWorkViewKind } from "../views/work/side-chat.ts";
+import { activityWorkViewKind } from "../views/work/activity.ts";
 import { terminalWorkViewKind } from "../views/work/terminal.ts";
 import { vscodeWorkViewKind } from "../views/work/vscode.ts";
 
@@ -141,6 +142,7 @@ export class WorkLayoutController {
     registerWorkViewKind(vscodeWorkViewKind);
     registerWorkViewKind(diffWorkViewKind);
     registerWorkViewKind(extensionWorkViewKind);
+    registerWorkViewKind(activityWorkViewKind);
     registerWorkViewKind(sideChatWorkViewKind);
     // `/btw` is typed in a chat pane, but its exchange is a Work view: a new question brings that view forward.
     this.#stopSideChat?.();

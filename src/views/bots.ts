@@ -55,6 +55,9 @@ import { botCallsLabel, botModelLabel, botTaggingLabel, renderBotSettings, type 
 import { renderBotToolsTab, type BotToolsProps } from "./bot-tools.ts";
 import { agoLabel, renderBotTriggers, TRIGGER_RUN_LABELS, type BotTriggersProps } from "./bot-triggers.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import type { AgentTreeNode } from "../lib/agent-tree.ts";
+import "../components/activity-view.ts";
+import "../components/agent-tree.ts";
 import "../components/ui-sdk/menu.ts";
 
 loadViewAssets(() => import("../styles/bots.css"));
@@ -408,8 +411,15 @@ export type BotPanelProps = {
   /** Its width beside the chat, as the operator left it. */
   width: number;
   timezone: string;
-  /** What the bot started, in the overview's Work lanes, and whether its rows past the cap are open. */
-  work: { queue: WorkQueue; expanded: boolean; onToggle: () => void };
+  /** What the bot started, in the overview's Work lanes or foldable tree, and whether its rows past the cap are open. */
+  work: {
+    queue: WorkQueue;
+    expanded: boolean;
+    onToggle: () => void;
+    tree?: AgentTreeNode;
+    mode?: "lanes" | "tree";
+    onMode?: (mode: "lanes" | "tree") => void;
+  };
   /** A Work row's session: opens its chat in the app. */
   onOpenSession: (sessionId: string) => void;
   /** The profile's Call, while the bot can be called: the same call the chat header's ⋯ menu holds (`Call <bot>` /
@@ -444,7 +454,7 @@ export type BotPanelProps = {
   settings: Omit<BotSettingsProps, "bot" | "id" | "face">;
 };
 
-const VIEW_TITLES: Record<Exclude<BotPanelView, "overview">, string> = { routines: "Routines", triggers: "Triggers", tools: "Tools & skills", settings: "Settings", facts: "Memory" };
+const VIEW_TITLES: Record<Exclude<BotPanelView, "overview">, string> = { activity: "Activity", routines: "Routines", triggers: "Triggers", tools: "Tools & skills", settings: "Settings", facts: "Memory" };
 
 const playIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>`;
 /** Lucide maximize-2 and minimize-2, as the Work pane's. */
@@ -681,22 +691,33 @@ function renderWorkRow(props: BotPanelProps, row: WorkRow, now: number) {
 /** What the bot started, first on the overview: what needs the operator, what is being worked on, then what finished,
  * newest first, with the rest behind Show more. Nothing started says so in one line. */
 function renderWorkSummary(props: BotPanelProps, now: number) {
-  const { queue, expanded, onToggle } = props.work;
+  const { queue, expanded, onToggle, tree, mode = "lanes", onMode } = props.work;
   const { rows, more } = workQueueRows(queue, expanded);
   const lanes = workLanes(rows);
+  const hasTree = Boolean(tree && tree.children.length > 0 && onMode);
+  const showTree = hasTree && mode === "tree";
   return html`<section class="bot-overview__section" aria-labelledby=${`${props.id}-overview-work`}>
-    ${overviewHead(props, "work", "Work", undefined, workQueueHeadline(queue.counts))}
-    ${lanes.length
-      ? html`${lanes.map((group) => {
-          const labelId = `${props.id}-work-${group.lane}`;
-          return html`<div class="bot-work__lane">
-            <h4 class="bot-work__lane-label" id=${labelId}>${group.label}</h4>
-            <ul class="bot-overview__list" aria-labelledby=${labelId}>${group.rows.map((row) => renderWorkRow(props, row, now))}</ul>
-          </div>`;
-        })}
-        ${more ? html`<button type="button" class="btn btn--sm btn--ghost bot-work__more" aria-expanded=${String(expanded)}
-          @click=${onToggle}>${expanded ? "Show less" : `Show ${more} more`}<span class="bot-work__chevron" aria-hidden="true">${icons.chevronDown}</span></button>` : nothing}`
-      : html`<p class="bot-panel__hint">Nothing yet. Sessions ${props.bot.name} starts show here.</p>`}
+    <div class="bot-overview__head">
+      <h3 class="bot-panel__heading" id=${`${props.id}-overview-work`}>Work</h3>
+      ${workQueueHeadline(queue.counts) ? html`<span class="bot-overview__counts">${workQueueHeadline(queue.counts)}</span>` : nothing}
+      ${hasTree ? html`<span class="bot-work__mode">
+        <button type="button" class="bot-work__mode-btn" aria-pressed=${String(!showTree)} @click=${() => onMode!("lanes")}>Lanes</button>
+        <button type="button" class="bot-work__mode-btn" aria-pressed=${String(showTree)} @click=${() => onMode!("tree")}>Tree</button>
+      </span>` : nothing}
+    </div>
+    ${showTree && tree
+      ? html`<hui-agent-tree .roots=${[tree]} .activeSessionId=${props.bot.sessionId} .now=${now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`
+      : lanes.length
+        ? html`${lanes.map((group) => {
+            const labelId = `${props.id}-work-${group.lane}`;
+            return html`<div class="bot-work__lane">
+              <h4 class="bot-work__lane-label" id=${labelId}>${group.label}</h4>
+              <ul class="bot-overview__list" aria-labelledby=${labelId}>${group.rows.map((row) => renderWorkRow(props, row, now))}</ul>
+            </div>`;
+          })}
+          ${more ? html`<button type="button" class="btn btn--sm btn--ghost bot-work__more" aria-expanded=${String(expanded)}
+            @click=${onToggle}>${expanded ? "Show less" : `Show ${more} more`}<span class="bot-work__chevron" aria-hidden="true">${icons.chevronDown}</span></button>` : nothing}`
+        : html`<p class="bot-panel__hint">Nothing yet. Sessions ${props.bot.name} starts show here.</p>`}
   </section>`;
 }
 
@@ -815,6 +836,7 @@ function renderSetup(props: BotPanelProps) {
   return html`<section class="bot-overview__section" aria-labelledby=${`${props.id}-overview-setup`}>
     ${overviewHead(props, "setup", "Setup")}
     <div class="bot-overview__list">
+      ${row("activity", "activity", "Inspector", "Tree, trace & context")}
       ${row("settings-tagging", "settings", "Tagging", botTaggingLabel(bot), bot.description ?? botTaggingLabel(bot))}
       ${row("settings-model", "settings", "Model", botModelLabel(bot, props.settings.models))}
       ${row("tools", "tools", "Tools & skills", botToolsOffLabel(bot))}
@@ -845,6 +867,7 @@ function renderOverview(props: BotPanelProps) {
 function renderPanelView(props: BotPanelProps) {
   switch (props.view) {
     case "overview": return renderOverview(props);
+    case "activity": return html`<hui-activity-view .sessionId=${props.bot.sessionId} compact></hui-activity-view>`;
     case "facts": return props.facts ? renderBotFacts(props.facts) : nothing;
     case "routines": return renderRoutinesView(props);
     case "triggers": return renderBotTriggers({ bot: props.bot, now: Date.now(), ...props.triggers, adding: props.openedFrom === "triggers-add" });

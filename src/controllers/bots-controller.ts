@@ -69,6 +69,7 @@ export class BotsController implements ReactiveController {
   /** The panel's Work queue shows every row instead of its first eight. Browser-local, and reset when another bot
    * opens. */
   panelWorkExpanded = false;
+  panelWorkMode: "lanes" | "tree" = "lanes";
   /** Narrow layouts open the panel as a sheet only on request; never remembered. */
   sheetOpen = false;
   /** The Settings page's saves, per bot: each change is one PATCH, sent in order, and a newer change to the same row
@@ -241,6 +242,7 @@ export class BotsController implements ReactiveController {
     this.panelOpenedFrom = "";
     this.panelExpanded = false;
     this.panelWorkExpanded = false;
+    this.panelWorkMode = "lanes";
     this.#host.requestUpdate();
   }
 
@@ -296,6 +298,12 @@ export class BotsController implements ReactiveController {
   /** Show more of the open bot's Work queue, or fold it back to its first rows. */
   togglePanelWork = (): void => {
     this.panelWorkExpanded = !this.panelWorkExpanded;
+    this.#host.requestUpdate();
+  };
+
+  setPanelWorkMode = (mode: "lanes" | "tree"): void => {
+    if (this.panelWorkMode === mode) return;
+    this.panelWorkMode = mode;
     this.#host.requestUpdate();
   };
 

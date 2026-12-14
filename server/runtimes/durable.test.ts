@@ -1195,8 +1195,9 @@ test("the meter's split counts the messages Durable sends, not a repeated tool r
     { message: message({ role: "toolResult", toolCallId: "call-1", content: "x".repeat(35_000), timestamp: 4 }), summary: false },
     { message: message({ role: "assistant", content: [{ type: "text", text: "done" }], timestamp: 5 }), summary: false },
   ], false);
-  assert.equal(parts.messages, 3, "one result per call, and both answers");
-  assert(parts.conversation < 100, "the repeated result is not part of the context");
+  assert.equal(parts.messages, 2, "both assistant answers stay in conversation");
+  assert.equal(parts.toolResultCount, 1, "one tool output per call");
+  assert(parts.conversation < 100 && parts.toolResults < 100, "the repeated result is not part of the context");
   assert.equal(parts.system, 1_000, "the prompt is its own part");
   assert.deepEqual([parts.toolsCount, parts.tools > 0], [1, true], "and the tools it declares another");
   const open = contextParts([
@@ -1204,7 +1205,7 @@ test("the meter's split counts the messages Durable sends, not a repeated tool r
     { message: message({ role: "toolResult", toolCallId: "call-2", content: "ok", timestamp: 2 }), summary: false },
     { message: message({ role: "toolResult", toolCallId: "call-2", content: "y".repeat(35_000), timestamp: 3 }), summary: false },
   ], false);
-  assert.deepEqual([open.messages, open.conversation < 100], [2, true], "an open round is ordered the same way");
+  assert.deepEqual([open.messages, open.toolResultCount, open.toolResults < 100], [1, 1, true], "an open round is ordered the same way");
   // A memory chat's stored messages are not its request: what the prompt and the tools leave of the reported context is
   // its memory's view of the chat.
   const memory = contextParts([

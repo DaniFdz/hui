@@ -151,6 +151,10 @@ import "./components/extension-page.ts";
 import { scrollSettingsSection } from "./lib/settings-section-scroll.ts";
 import "./components/work-pane.ts";
 import "./components/side-chat-view.ts";
+import "./components/activity-view.ts";
+import "./components/agent-tree.ts";
+import { sessionAgentTree } from "./lib/agent-tree.ts";
+import { syncActivityGlobal, syncActivitySession } from "./lib/session/activity-store.ts";
 import "./components/terminal-pane.ts";
 import "./components/browser-pane.ts";
 import { SessionMultiplexer, type PanePresentation } from "./components/session-multiplexer.ts";
@@ -2471,6 +2475,14 @@ export class HuiApp extends HuiElement {
 
   /** A session in a bot's Work queue: opens its chat in the app, as its own row does. */
   private openWorkSession = (sessionId: string) => this.navigate({ kind: "session", id: sessionId });
+  private compactActiveSession = () => this.composer.props().onCompact();
+  private syncActivity(): void {
+    syncActivityGlobal({
+      groups: this.sessions.groups,
+      board: this.dashboard.board,
+      onOpenSession: this.openWorkSession,
+    });
+  }
 
   private shellBotsProps(): ShellBotsProps {
     return {
@@ -2719,6 +2731,7 @@ export class HuiApp extends HuiElement {
     const sheet = this.mobileNavLayout;
     const panelOpen = sheet ? this.bots.sheetOpen : this.bots.panel.open;
     const panelId = `bot-panel-${bot.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+    if (panelOpen) this.syncActivity();
     const paneBot: PaneBot = {
       bot: {
         id: bot.id, name: bot.name, ...(bot.title ? { title: bot.title } : {}), ...(bot.avatar ? { avatar: bot.avatar } : {}),
@@ -2774,7 +2787,14 @@ export class HuiApp extends HuiElement {
         expanded,
         width: this.bots.panel.width,
         timezone: localTimezone(),
-        work: { queue: this.botWorkQueue(bot.id), expanded: this.bots.panelWorkExpanded, onToggle: this.bots.togglePanelWork },
+        work: {
+          queue: this.botWorkQueue(bot.id),
+          expanded: this.bots.panelWorkExpanded,
+          onToggle: this.bots.togglePanelWork,
+          tree: sessionAgentTree(this.sessions.groups, bot.sessionId, this.dashboard.board),
+          mode: this.bots.panelWorkMode,
+          onMode: this.bots.setPanelWorkMode,
+        },
         onOpenSession: this.openWorkSession,
         ...(paneCall ? { call: renderCallButton({ botName: bot.name, inCall: paneCall.inCall, onCall: this.paneCallAction(bot) }) } : {}),
         onView: this.selectBotPanelView,
@@ -3429,6 +3449,20 @@ export class HuiApp extends HuiElement {
 
   private homeProps(): HomeProps {
     const sessionId = this.conversation.selected?.id;
+    if (!this.embeddedPane) this.syncActivity();
+    if (sessionId) {
+      const canCompact = !this.paneBot
+        && this.conversation.connection === "live"
+        && !this.conversation.streaming
+        && this.conversation.compaction?.status !== "running";
+      syncActivitySession(sessionId, {
+        transcript: this.conversation.transcript,
+        subagents: this.conversation.subagents,
+        usage: this.conversation.usage,
+        compactable: !this.paneBot,
+        ...(canCompact ? { onCompact: this.compactActiveSession } : {}),
+      });
+    }
     const launchModels = this.control.pi?.model.catalog ?? [];
     const launchModel = resolveLaunchModel(
       launchModels,
@@ -3632,6 +3666,7 @@ export class HuiApp extends HuiElement {
     if (!this.conversation.selected || !this.work.layout) return renderHome(this.homeProps());
     const panes = sessionPanes(this.work.layout);
     const workSessionId = activeSessionPane(this.work.layout).sessionId;
+    this.syncActivity();
     const work = sessionWorkPane(this.work.panes, workSessionId);
     this.work.retained = retainWorkSessions(this.work.retained, workSessionId, this.work.panes);
     const workShown = this.work.narrow && this.work.narrowShown;
@@ -3732,6 +3767,7 @@ export class HuiApp extends HuiElement {
       }),
       dashboard: () => ({
         groups: this.listedGroups,
+        allGroups: this.sessions.groups,
         sessionsLoading: this.sessions.loading,
         sessionsError: this.sessions.error,
         board: this.dashboard.board,
