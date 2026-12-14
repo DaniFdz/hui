@@ -626,7 +626,9 @@ can return; drafts survive that reload too.
 Open **Settings → Models** and choose **Connect a provider**. The wizard moves through five steps: the provider,
 the way you sign in, the provider's own sign-in, the model you want to start with, and a check of that model with
 a real reply. HUI stores these connections under `~/.config/hui/providers/` (or
-`$XDG_CONFIG_HOME/hui/providers/`), separately from PI. Credentials are not returned by status/config APIs.
+`$XDG_CONFIG_HOME/hui/providers/`), separately from PI, along with `models-store.json`, the pi.dev model catalog
+HUI fetched so a model released upstream appears without a HUI release. Credentials are not returned by
+status/config APIs.
 
 **ChatGPT.** Choose **OpenAI** and then one of its two connections:
 
