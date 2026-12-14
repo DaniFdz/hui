@@ -1,0 +1,121 @@
+/*
+ * Agent & Bot Activity visuals: the Live Agent & Bot Tree (`<hui-agent-tree>`), the Run Trace Waterfall and the
+ * Living Context Map (`<hui-activity-view>`), shared across the Work pane, the Bots panel and the Dashboard Tree tab.
+ * Zero backdrop-filter so long chats and phone views stay fast; every transition honors prefers-reduced-motion.
+ */
+
+/* --- Activity view shell --- */
+.agent-activity { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; height: 100%; padding: var(--space-3); box-sizing: border-box; overflow-y: auto; }
+.agent-activity--compact { padding: 0; height: auto; overflow: visible; }
+.agent-activity__tabs { display: flex; align-items: center; gap: 2px; min-width: 0; border-block-end: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.agent-activity__tab { display: flex; flex: 0 0 auto; align-items: center; min-height: 36px; padding: 0 var(--space-3); border: 1px solid transparent; border-block-end: 2px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--muted); font-size: var(--control-ui-text-sm); transition: color 150ms var(--ease-out, ease-out), background 150ms var(--ease-out, ease-out); }
+.agent-activity__tab:hover { color: var(--text); background: var(--bg-hover); }
+.agent-activity__tab--active { border-block-end-color: var(--accent); color: var(--text-strong); }
+.agent-activity__tab-btn { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.agent-activity__tab-btn:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
+.agent-activity__tab-count { padding: 0 6px; border-radius: var(--radius-full); background: var(--bg-hover); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.agent-activity__body { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.agent-activity__empty { margin: 0; padding: var(--space-3); border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--muted); font-size: var(--control-ui-text-sm); line-height: 1.5; }
+.agent-activity__summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); font-size: var(--control-ui-text-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.agent-activity__summary strong { color: var(--text-strong); font-weight: 600; }
+
+/* --- Live Agent & Bot Tree --- */
+.agent-tree { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.agent-tree__list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.agent-tree__children { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0 14px; padding: 0 0 0 12px; border-inline-start: 1.5px solid var(--border); list-style: none; min-width: 0; }
+.agent-tree__node { display: flex; flex-direction: column; min-width: 0; }
+.agent-tree__card { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); transition: border-color 150ms var(--ease-out, ease-out), background 150ms var(--ease-out, ease-out); }
+.agent-tree__card:hover { border-color: var(--border-strong, var(--accent)); background: var(--bg-hover); }
+.agent-tree__card--active { border-color: var(--accent); }
+.agent-tree__toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; transition: transform 180ms var(--ease-out, ease-out), background 140ms var(--ease-out, ease-out), color 140ms var(--ease-out, ease-out); }
+.agent-tree__toggle:hover { background: var(--bg-hover); color: var(--text-strong); }
+.agent-tree__toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.agent-tree__toggle svg { transition: transform 180ms var(--ease-out, ease-out); }
+.agent-tree__leaf-spacer { flex: none; width: 10px; }
+.agent-tree__link { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: start; text-decoration: none; cursor: pointer; }
+.agent-tree__link:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
+.agent-tree__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tree-tone, var(--muted)); }
+.agent-tree__card[data-tone="busy"] { --tree-tone: var(--ok); }
+.agent-tree__card[data-tone="busy"] .agent-tree__dot { animation: agent-tree-pulse 1.6s ease-in-out infinite; }
+.agent-tree__card[data-tone="warn"] { --tree-tone: var(--warn); }
+.agent-tree__card[data-tone="danger"] { --tree-tone: var(--danger); }
+.agent-tree__card[data-tone="rest"] { --tree-tone: color-mix(in srgb, var(--muted) 60%, transparent); }
+.agent-tree__title { flex: 1 1 120px; min-width: 0; overflow: hidden; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.agent-tree__chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline-start: auto; }
+.agent-tree__chip { display: inline-flex; align-items: center; padding: 1px 6px; border: 1px solid var(--border); border-radius: var(--radius-full); font-size: 11px; line-height: 1.45; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agent-tree__chip--bot { border-color: color-mix(in srgb, var(--info) 45%, transparent); color: var(--info); }
+.agent-tree__chip--subagent { border-color: color-mix(in srgb, var(--accent) 40%, transparent); color: var(--accent); }
+.agent-tree__chip--warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-subtle, color-mix(in srgb, var(--warn) 14%, transparent)); color: var(--warn); }
+.agent-tree__chip--danger { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
+.agent-tree__chip--ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); color: var(--ok); }
+.agent-tree__chip--mono { font-family: var(--font-mono); }
+
+/* --- Run Trace Waterfall --- */
+.agent-trace { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.agent-trace__turns { display: flex; flex-wrap: wrap; gap: 4px; }
+.agent-trace__turn-btn { max-width: 210px; overflow: hidden; padding: 4px 9px; border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--card); color: var(--muted); font-size: var(--control-ui-text-xs); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: border-color 140ms var(--ease-out, ease-out), color 140ms var(--ease-out, ease-out); }
+.agent-trace__turn-btn:hover { color: var(--text-strong); border-color: var(--border-strong, var(--accent)); }
+.agent-trace__turn-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--text-strong); background: var(--bg-hover); }
+.agent-trace__rows { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.agent-trace__row { display: grid; grid-template-columns: minmax(104px, 148px) minmax(0, 1fr) 54px; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: inherit; font: inherit; text-align: start; cursor: pointer; transition: border-color 140ms var(--ease-out, ease-out), background 140ms var(--ease-out, ease-out); }
+.agent-trace__row:hover, .agent-trace__row--selected { border-color: var(--accent); background: var(--bg-hover); }
+.agent-trace__label { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: var(--control-ui-text-xs); color: var(--text-strong); }
+.agent-trace__label-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-trace__slow { flex: none; padding: 0 5px; border-radius: var(--radius-full); background: var(--warn-subtle, color-mix(in srgb, var(--warn) 16%, transparent)); color: var(--warn); font-size: 10px; font-weight: 600; }
+.agent-trace__track { position: relative; height: 14px; border-radius: 4px; background: var(--bg-hover); overflow: hidden; }
+.agent-trace__bar { position: absolute; top: 2px; bottom: 2px; min-width: 4px; border-radius: 3px; background: var(--span-color, var(--accent)); transition: width 260ms var(--ease-out, ease-out), left 260ms var(--ease-out, ease-out); }
+.agent-trace__bar--thinking { --span-color: var(--accent); }
+.agent-trace__bar--tool { --span-color: var(--info); }
+.agent-trace__bar--subagent { --span-color: var(--warn); }
+.agent-trace__bar--message { --span-color: var(--ok); }
+.agent-trace__bar--compaction { --span-color: color-mix(in srgb, var(--danger) 70%, var(--muted)); }
+.agent-trace__bar--call { --span-color: var(--info); }
+.agent-trace__bar--error, .agent-trace__bar--failed { --span-color: var(--danger); }
+.agent-trace__dur { font-family: var(--font-mono); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.agent-trace__detail { display: flex; flex-direction: column; gap: 6px; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); font-size: var(--control-ui-text-xs); }
+.agent-trace__detail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.agent-trace__detail-meta { display: flex; flex-wrap: wrap; gap: 8px; color: var(--muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.agent-trace__detail-preview { margin: 0; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.agent-trace__note { margin: 0; color: var(--muted); font-size: 11px; font-style: italic; }
+
+/* --- Expanded Living Context Map --- */
+.agent-context { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.agent-context__bar { display: flex; height: 34px; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); overflow: hidden; }
+.agent-context__seg { flex-basis: 0; min-width: 0; height: 100%; border: 1.5px solid transparent; border-radius: 4px; background: color-mix(in srgb, var(--part-color, var(--muted)) 34%, var(--card)); color: var(--text-strong); font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; padding: 0; cursor: pointer; transition: flex-grow 360ms var(--ease-out, ease-out), border-color 140ms var(--ease-out, ease-out), opacity 140ms var(--ease-out, ease-out); }
+.agent-context__seg:hover { opacity: 0.9; }
+.agent-context__seg--selected { border-color: var(--accent); }
+.agent-context__seg--remaining { background: transparent; cursor: default; }
+.agent-context__seg--system, .agent-context__row--system { --part-color: var(--info); }
+.agent-context__seg--tools, .agent-context__row--tools { --part-color: color-mix(in srgb, var(--info) 55%, var(--accent)); }
+.agent-context__seg--toolResults, .agent-context__row--toolResults { --part-color: var(--warn); }
+.agent-context__seg--conversation, .agent-context__row--conversation { --part-color: var(--ok); }
+.agent-context__seg--summary, .agent-context__row--summary,
+.agent-context__seg--memory, .agent-context__row--memory { --part-color: color-mix(in srgb, var(--danger) 70%, var(--muted)); }
+.agent-context__list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.agent-context__row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: inherit; font: inherit; font-size: var(--control-ui-text-xs); text-align: start; cursor: pointer; transition: border-color 140ms var(--ease-out, ease-out); }
+.agent-context__row--selected, .agent-context__row:hover { border-color: var(--accent); }
+.agent-context__row--static { cursor: default; }
+.agent-context__row--static:hover { border-color: var(--border); }
+.agent-context__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--part-color, var(--muted)); }
+.agent-context__label { color: var(--text-strong); font-weight: 500; }
+.agent-context__detail { color: var(--muted); }
+.agent-context__val { margin-inline-start: auto; font-family: var(--font-mono); color: var(--text-strong); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agent-context__pct { min-width: 30px; font-family: var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; text-align: end; }
+.agent-context__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+
+/* --- Bot Work inline mode switch --- */
+.bot-work__mode { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.bot-work__mode-btn { padding: 2px 7px; border: 0; border-radius: calc(var(--radius-sm) - 2px); background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
+.bot-work__mode-btn[aria-pressed="true"] { background: var(--bg-hover); color: var(--text-strong); font-weight: 500; }
+
+/* --- Dashboard Tree tab --- */
+.dashboard-tree { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+
+@keyframes agent-tree-pulse { 50% { opacity: 0.35; } }
+@media (max-width: 440px) {
+  .agent-trace__row { grid-template-columns: 92px minmax(0, 1fr) 46px; }
+  .agent-tree__children { margin-inline-start: 10px; padding-inline-start: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-activity *, .agent-tree *, .agent-trace *, .agent-context * { transition: none !important; animation: none !important; }
+}

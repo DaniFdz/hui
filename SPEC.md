@@ -6105,3 +6105,20 @@ The default is now **Off**.
   nothing away from an operator who chose one. Only a value never saved, or one HUI does not know, falls to Off.
 - **A group's own Default autonomy still wins.** A group that states one starts its sessions in it, Off included, and
   **Use global default** is the choice that follows Settings.
+
+### Agent and bot activity visuals: Context Map, Trace Waterfall and Live Tree (2026-12-14)
+
+Multi-agent and bot workflows grew harder to inspect through flat lists and a single fullness percentage: operators
+wanted to see what actually fills a context window (especially large tool outputs), where a turn spent its time and
+cost, and how bots, started sessions and nested subagents connect.
+
+- **Tool outputs split out of Conversation.** Durable's `usage.breakdown` reports `toolResults` ("Tool outputs")
+  separately from `conversation` messages, with smooth segment transitions that honor `prefers-reduced-motion`.
+- **One Activity view in the Work pane (`Mod+Alt+Shift+A`) and in a bot's side panel.** **Tree**, **Trace** and
+  **Context** share one `<hui-tabs>` strip (`Activity views`) so both regular sessions and bots inspect their live
+  hierarchy, per-turn waterfall timeline (flagging the slowest step and falling back gracefully when reopened history
+  lacks live tool timings) and proportional context map without extra polling or background blur.
+- **Live Agent & Bot Tree on the Dashboard and in each bot's Work section.** Dashboard adds a **Tree** tab beside
+  **Work** and **Host metrics** connecting bots to the sessions they started and sessions to their subagents, with
+  collapsible branches that keep rolled-up counts on one line; a bot's panel also toggles its **Work** section between
+  **Lanes** and **Tree**.

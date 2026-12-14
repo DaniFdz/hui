@@ -5119,6 +5119,10 @@
             },
             {
               "type": "string",
+              "const": "toolResults"
+            },
+            {
+              "type": "string",
               "const": "conversation"
             },
             {

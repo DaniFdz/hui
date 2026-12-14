@@ -276,13 +276,15 @@ function detailOf(markup: string): string {
   return markup.slice(start, next < 0 ? undefined : next);
 }
 
-test("the page is two views behind one tab strip: Work, with the decisions it holds, and Host metrics", () => {
+test("the page is three views behind one tab strip: Work, Tree and Host metrics", () => {
   const tabs = strip(view({ board: board([], [ask("a1"), ask("a2")]) }));
-  assert.deepEqual(tabs.map((tab) => tab.value), ["work", "host"], "Work leads and the machines follow");
+  assert.deepEqual(tabs.map((tab) => tab.value), ["work", "tree", "host"], "Work leads, Tree sits beside it and Host metrics follows");
   assert.equal(plain(tabs[0]!.label), "Work2", "the Work tab says how many decisions wait on the operator");
-  assert.equal(tabs[1]!.label, "Host metrics");
+  assert.equal(tabs[1]!.label, "Tree");
+  assert.equal(tabs[2]!.label, "Host metrics");
   assert.match(tabs[0]!.boxClass ?? "", /dashboard-tab--active/u, "the view in front is the one the strip marks");
   assert.doesNotMatch(tabs[1]!.boxClass ?? "", /--active/u);
+  assert.doesNotMatch(tabs[2]!.boxClass ?? "", /--active/u);
   assert.match(text(view({ tab: "host" })), /aria-label="Dashboard views"/u, "the strip is HUI's own tab wrapper, named for a reader");
 
   const empty = strip(view());
@@ -292,6 +294,17 @@ test("the page is two views behind one tab strip: Work, with the decisions it ho
   assert.match(hostPage(), /data-testid="dashboard-activity"/u);
   assert.doesNotMatch(hostPage(), /data-testid="dashboard-work"/u, "one view at a time");
   assert.match(hostPage(), /settings-section__heading">Host metrics</u);
+
+  const treeMarkup = text(view({
+    tab: "tree",
+    groups: listed(
+      session("bot-1", { title: "Chief", bot: { id: "chief", handle: "chief", name: "Chief" } }),
+      session("lead-1", { title: "PR Lead", status: "running", createdBy: { id: "chief", handle: "chief", name: "Chief" } }),
+    ),
+  }));
+  assert.match(treeMarkup, /data-testid="dashboard-tree"/u);
+  assert.match(treeMarkup, /data-testid="dashboard-tree-summary"/u);
+  assert.match(treeMarkup, /<hui-agent-tree/u);
 });
 
 test("picking a tab reports which one, and nothing else", () => {
@@ -299,9 +312,10 @@ test("picking a tab reports which one, and nothing else", () => {
   const render = view({ onTab: (tab) => picked.push(tab) });
   const stripHandler = actions(render, "@hui-tab-select=");
   assert.equal(stripHandler.length, 1, "the strip reports one selection, on <hui-tabs> itself");
+  stripHandler[0]!.handler({ detail: { value: "tree" } });
   stripHandler[0]!.handler({ detail: { value: "host" } });
   stripHandler[0]!.handler({ detail: { value: "elsewhere" } });
-  assert.deepEqual(picked, ["host", "work"], "a value the strip does not know falls back to the work view");
+  assert.deepEqual(picked, ["tree", "host", "work"], "a value the strip does not know falls back to the work view");
 });
 
 test("the page header draws the title alone, with no subtitle under it", () => {

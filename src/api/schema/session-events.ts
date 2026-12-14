@@ -7,7 +7,7 @@ import type { Watcher } from "./watchers.ts";
 
 export type CompactionReason = ("manual") | ("threshold") | ("overflow");
 
-export type ContextUsagePart = { "id": ("system") | ("tools") | ("conversation") | ("summary") | ("memory"); "tokens": number; "count"?: number; };
+export type ContextUsagePart = { "id": ("system") | ("tools") | ("toolResults") | ("conversation") | ("summary") | ("memory"); "tokens": number; "count"?: number; };
 
 export type QueuedAttachment = { "name": string; "kind": ("image") | ("file"); "mimeType"?: string; };
 

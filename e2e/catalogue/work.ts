@@ -865,6 +865,16 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "WORK-088",
+    title: "Inspect live agent and bot trees, turn traces and context maps",
+    behaviour: "Activity in the Work pane's + menu (or Mod+Alt+Shift+A) opens a single-instance Activity view with an Activity views tab strip holding Tree, Trace and Context: Tree draws the connected bot, session and subagent hierarchy with collapsible branches; Trace draws each turn's reasoning, tool call and subagent bars with duration, tokens, cost and the slowest step marked; Context draws the proportional breakdown including Tool outputs and Free headroom. Dashboard adds a Tree tab beside Work and Host metrics showing the filtered agent and bot forest, and a bot's side panel exposes the same Inspector page (and a Lanes/Tree toggle in Work when it started sessions).",
+    spec: ["SPEC.md#agent-and-bot-activity-visuals-context-map-trace-waterfall-and-live-tree-2026-12-14", "docs/api.md#shapes"],
+    surfaces: ["work-view:activity", "shortcut:activity"],
+    journeys: ["work-pane"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

@@ -13,10 +13,18 @@ export type ContextBreakdownRow = {
 const LABELS: Record<ContextUsagePart["id"], string> = {
   system: "System prompt",
   tools: "Tool definitions",
+  toolResults: "Tool outputs",
   conversation: "Conversation",
   summary: "Summarized conversation",
   memory: "Memory view",
 };
+
+function partDetail(id: ContextUsagePart["id"], count: number | undefined): string | undefined {
+  if (count === undefined) return undefined;
+  if (id === "tools") return `${count.toLocaleString()} ${count === 1 ? "tool" : "tools"}`;
+  if (id === "toolResults") return `${count.toLocaleString()} ${count === 1 ? "output" : "outputs"}`;
+  return `${count.toLocaleString()} ${count === 1 ? "message" : "messages"}`;
+}
 
 /**
  * The rows to draw, in the runtime's order. The runtime's parts are estimates of each kind of content, so they are
@@ -24,6 +32,13 @@ const LABELS: Record<ContextUsagePart["id"], string> = {
  * the figure the meter shows. Each share is of the window, or of the total when the context holds more than the window,
  * which is what the bar draws. A part with no tokens is left out.
  */
+/** Short human token figure: "420", "14.2k", "128k", "1.2m". */
+export function compactTokens(value: number): string {
+  if (value < 1_000) return String(Math.round(value));
+  if (value < 1_000_000) return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}k`;
+  return `${(value / 1_000_000).toFixed(1)}m`;
+}
+
 export function contextBreakdown(parts: readonly ContextUsagePart[], total: number, window: number): ContextBreakdownRow[] {
   const shown = parts.filter((part) => part.tokens > 0);
   const estimated = shown.reduce((sum, part) => sum + part.tokens, 0);
@@ -40,7 +55,7 @@ export function contextBreakdown(parts: readonly ContextUsagePart[], total: numb
       label: LABELS[part.id],
       tokens,
       percent: (tokens / Math.max(total, window)) * 100,
-      ...(part.count === undefined ? {} : { detail: part.id === "tools" ? `${part.count.toLocaleString()} tools` : `${part.count.toLocaleString()} messages` }),
+      ...(partDetail(part.id, part.count) ? { detail: partDetail(part.id, part.count) } : {}),
     };
   });
 }
