@@ -16,6 +16,7 @@ import type {
   ConnectorView,
 } from "../api/connectors.ts";
 import { connectorStateLabel, connectorStateTone, formatKeyValueLines, parseKeyValueLines } from "../lib/connectors.ts";
+import { closeModal } from "../lib/modal-dialog.ts";
 import { icons } from "../lib/icons.ts";
 import { renderPicker, renderSettingsPicker } from "./settings-picker.ts";
 import { renderSettingsToggle } from "./settings-toggle.ts";
@@ -407,21 +408,27 @@ function renderConnectorDialog(props: ConnectorsPageProps) {
   const draft = props.dialog;
   if (!draft) return nothing;
   const editing = Boolean(draft.editingId);
+  const dismiss = (event: Event) => {
+    const dialog = (event.currentTarget as HTMLElement).closest("dialog");
+    if (dialog instanceof HTMLDialogElement) closeModal(dialog);
+    props.onCloseDialog();
+  };
   return html`
     <dialog
       class="hui-modal-dialog connector-dialog"
-      open
       aria-labelledby="connector-dialog-title"
-      @cancel=${(event: Event) => { event.preventDefault(); props.onCloseDialog(); }}
+      @cancel=${(event: Event) => { event.preventDefault(); dismiss(event); }}
+      @click=${(event: MouseEvent) => { if (event.target === event.currentTarget) dismiss(event); }}
     >
-      <div class="hui-modal-dialog__header">
-        <h2 id="connector-dialog-title">${editing ? `Edit connector “${draft.name}”` : "Add connector"}</h2>
-        <button type="button" class="btn btn--sm" aria-label="Close connector dialog" @click=${props.onCloseDialog}>${icons.close}</button>
-      </div>
-      <form class="connector-form" @submit=${(event: Event) => {
-        event.preventDefault();
-        props.onSubmitDialog(buildConnectorInput(draft), draft.editingId);
-      }}>
+      <div class="connector-dialog__card">
+        <div class="connector-dialog__header">
+          <h2 id="connector-dialog-title" class="connector-dialog__title">${editing ? `Edit connector “${draft.name}”` : "Add connector"}</h2>
+          <button type="button" class="btn btn--sm" aria-label="Close connector dialog" @click=${dismiss}>${icons.close}</button>
+        </div>
+        <form class="connector-form" @submit=${(event: Event) => {
+          event.preventDefault();
+          props.onSubmitDialog(buildConnectorInput(draft), draft.editingId);
+        }}>
         ${draft.error ? html`<p class="connector-card__error" role="alert">${draft.error}</p>` : nothing}
 
         <div class="connector-form__row">
@@ -567,10 +574,11 @@ function renderConnectorDialog(props: ConnectorsPageProps) {
         </div>
 
         <div class="connector-form__actions">
-          <button type="button" class="btn" @click=${props.onCloseDialog}>Cancel</button>
+          <button type="button" class="btn" @click=${dismiss}>Cancel</button>
           <button type="submit" class="btn primary" ?disabled=${draft.saving}>${draft.saving ? "Saving…" : editing ? "Save changes" : "Add connector"}</button>
         </div>
       </form>
+      </div>
     </dialog>
   `;
 }

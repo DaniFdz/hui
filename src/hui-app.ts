@@ -788,9 +788,11 @@ export class HuiApp extends HuiElement {
       else focus();
     }
     const groupDialog = this.groupAction ? this.renderRoot.querySelector?.(".group-action-dialog") : null;
+    const connectorDialog = this.connectorDialog ? this.renderRoot.querySelector?.(".connector-dialog") : null;
     const updateDialog = this.updates.open ? this.renderRoot.querySelector?.(".hui-update-dialog") : null;
     if (updateDialog instanceof HTMLDialogElement) ensureModal(updateDialog);
     if (groupDialog instanceof HTMLDialogElement) ensureModal(groupDialog);
+    if (connectorDialog instanceof HTMLDialogElement) ensureModal(connectorDialog);
     const resourceReader = this.control.piResourceReader ? this.renderRoot.querySelector?.(".pi-resource-reader-modal") : null;
     if (resourceReader instanceof HTMLDialogElement) ensureModal(resourceReader);
     const commandPalette = this.commandPaletteOpen ? this.renderRoot.querySelector?.(".command-palette-dialog") : null;
@@ -2856,7 +2858,11 @@ export class HuiApp extends HuiElement {
       onQuery: (query) => { this.connectorQuery = query; },
       onOpenAdd: () => { this.connectorDialog = emptyConnectorDraft(); },
       onOpenEdit: (connector) => { this.connectorDialog = connectorDraftFromView(connector); },
-      onCloseDialog: () => { this.connectorDialog = undefined; },
+      onCloseDialog: () => {
+        const dialog = this.renderRoot.querySelector?.(".connector-dialog");
+        if (dialog instanceof HTMLDialogElement) closeModal(dialog);
+        this.connectorDialog = undefined;
+      },
       onChangeDialog: (patch) => {
         if (this.connectorDialog) this.connectorDialog = { ...this.connectorDialog, ...patch, error: "" };
       },
@@ -2865,8 +2871,11 @@ export class HuiApp extends HuiElement {
         this.connectorDialog = { ...this.connectorDialog, saving: true, error: "" };
         const op = editingId ? this.connectors.update(editingId, input) : this.connectors.create(input);
         void op.then((saved) => {
-          if (saved) this.connectorDialog = undefined;
-          else if (this.connectorDialog) {
+          if (saved) {
+            const dialog = this.renderRoot.querySelector?.(".connector-dialog");
+            if (dialog instanceof HTMLDialogElement) closeModal(dialog);
+            this.connectorDialog = undefined;
+          } else if (this.connectorDialog) {
             this.connectorDialog = { ...this.connectorDialog, saving: false, error: this.connectors.error || "Could not save connector." };
           }
         });
