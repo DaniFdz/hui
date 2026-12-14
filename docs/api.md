@@ -585,8 +585,9 @@ returned. When the short-lived catalog cache expires, the model catalog is
 obtained through a single-flight ephemeral worker with an in-memory session,
 empty resource settings and extensions/skills/context disabled, so concurrent
 reads share one probe and it neither creates a transcript nor executes
-workspace/package code or installs packages. CLI fallback probes use the legacy
-`--no-session --no-extensions --no-skills --no-context-files` flags.
+workspace/package code or installs packages. The probe's own PI process can make
+the pi.dev catalog requests any PI model runtime makes. CLI fallback probes use
+the legacy `--no-session --no-extensions --no-skills --no-context-files` flags.
 
 The `tools` field reports shipped PI/HUI definitions (`kind: builtin | hui`), not
 configured packages. Package labels remain under `settings.packages` and
@@ -683,6 +684,28 @@ keeps a selected/default model only if it is in the returned catalog, otherwise
 chooses its first entry. With no catalog it retains PI-default startup behavior.
 Model search matches all whitespace-separated terms across display name, provider,
 ID and full `provider/id` reference, case-insensitively.
+
+The catalog is PI's pinned model data plus a newer pi.dev catalog. HUI fetches it
+in the background, only for providers that hold a credential. The pass a session's
+runtime starts never fetches a provider PI's `models.json` configures, so neither
+its `!command` key nor its `!command` header runs for the catalog; a provider HUI
+connects itself is composed from HUI's configuration, so it is fetched like any
+other. Settings → Models runs its own pass, which loads no `models.json`, and
+fetches every provider whose credential — HUI's or the environment's — it can
+resolve. A `models.json` HUI cannot read as plain JSON turns a session runtime's
+pass off, because PI's own parser may see a command HUI does not. A pass starts
+when a model runtime is built: opening Settings → Models, starting a session or
+reopening one, and pi.dev's four-hour window then bounds the requests those
+passes make. The result is kept in the HUI
+providers directory, and a list read of a runtime built without `models.json` — a
+session that has a HUI connection — only restores what a pass already saved, and
+never while a pass of the same gateway is running, without a network. A session
+runtime that loads PI's `models.json` keeps the catalog it started with until it
+is reopened, since refreshing it would reload that file under the session. Either
+way, models released upstream appear without a HUI release. HUI-managed providers
+still show only the models ticked for them, and nothing is selected
+automatically.
+`HUI_MODEL_CATALOG_URL` points the refresh at another catalog server.
 
 ### HUI-managed model providers
 

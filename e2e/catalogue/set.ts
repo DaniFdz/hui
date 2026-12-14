@@ -406,6 +406,15 @@ const cases: UseCase[] = [
     phone: "backlog",
   },
   {
+    id: "SET-109",
+    title: "See the models a newer upstream catalog added",
+    behaviour: "A card's Models disclosure lists HUI's own copy of the pi.dev catalog as well as the models the pinned Pi data ships, restored without a network: an OpenAI model released upstream after that data is listed with its context and output limits beside the pinned models, and is ticked, saved and offered like any of them.",
+    spec: ["docs/api.md#model-catalog-selection", "docs/api.md#hui-managed-model-providers"],
+    surfaces: ["settings-page:models", "route:GET /__hui/providers"],
+    web: "required",
+    phone: "backlog",
+  },
+  {
     id: "SET-038",
     title: "Remove a provider connection",
     behaviour: "“Remove” on a card asks whether to remove the HUI connection and its saved credentials; “Confirm removal” removes the card with “Connection removed. PI configuration is unchanged.” and models PI configures itself stay available, while “Keep connection” leaves it as it was.",

@@ -1047,7 +1047,11 @@ or Retry-After are respected, with a one-minute retry cooldown when unavailable.
 The highest-priority ready account is reconsidered for every new request.
 A HUI selection overrides only the matching provider; an empty HUI model list
 selects nothing. Remaining PI models follow the operator's `models.json`
-provider/model selection using the `model-name` extension's rules. HUI owns three model roles over that catalog: **primary** starts
+provider/model selection using the `model-name` extension's rules. The catalog
+itself follows pi.dev: HUI refreshes its own copy of the upstream model list in
+the background for providers that hold a credential, so a model released
+upstream appears without a HUI release. A new model is never selected for the
+operator. HUI owns three model roles over that catalog: **primary** starts
 normal sessions, **fallback** is derived from it and always equal to it — the key
 stays in the settings document only for compatibility, so no separately chosen retry
 model survives a read, and the model-switch retry that once handed a failed turn to a

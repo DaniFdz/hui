@@ -1,6 +1,7 @@
 /** HUI connections overlay PI's runtime without writing PI configuration, its models.json `!command` keys run
- * without blocking the process, a request for a local model server waits while a manual start is in progress, and a
- * gateway request says HUI rather than the terminal agent the shared models.json names. */
+ * without blocking the process, a request for a local model server waits while a manual start is in progress, a
+ * gateway request says HUI rather than the terminal agent the shared models.json names, and the model catalog follows
+ * pi.dev without a new HUI release. */
 import { exec } from "node:child_process";
 import { readFile, mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,6 +13,7 @@ import { credentialStore, type CredentialStore, ProviderAccounts } from "../pi/p
 import { accountRouting } from "./provider-account-routing.ts";
 import { PROVIDERS_DIR } from "../paths.ts";
 import { localProviders, type LocalModelGate } from "../pi/local-providers.ts";
+import { allowCatalogRestore, catalogBaseUrl, catalogStore, refreshModelCatalog } from "./model-catalog.ts";
 
 /** A remote worker points its PI processes at the mirrored HUI providers. */
 export { PROVIDERS_DIR };
@@ -57,14 +59,33 @@ async function resolveKeyCommand(command: string, signal?: AbortSignal): Promise
   return "";
 }
 
-export async function keyCommands(agentDir: string, selections: ProviderSelections): Promise<Map<string, string>> {
+/** What PI's models.json configures: the providers, which a catalog pass leaves alone unless HUI manages the same
+ * provider itself, because pi resolves their `!command` keys and headers synchronously on the gateway's event loop;
+ * and the commands HUI runs off the request path. `undefined` when the file cannot be parsed as JSON: PI accepts
+ * comments there, so a provider HUI cannot see may still run a command, and the caller runs no catalog pass at all. */
+async function modelsJsonConfig(agentDir: string, selections: ProviderSelections) {
+  let raw: string;
+  try { raw = await readFile(join(agentDir, "models.json"), "utf8"); }
+  catch { return { providers: new Set<string>(), commands: new Map<string, string>() }; }
   let providers: unknown;
-  try { providers = (JSON.parse(await readFile(join(agentDir, "models.json"), "utf8")) as { providers?: unknown }).providers; }
-  catch { return new Map(); }
-  return new Map(Object.entries(providers ?? {}).flatMap(([id, config]) => {
-    const key: unknown = (config as { apiKey?: unknown } | null)?.apiKey;
-    return typeof key === "string" && key.startsWith("!") && !Object.hasOwn(selections, id) ? [[id, key.slice(1)] as const] : [];
-  }));
+  try { providers = (JSON.parse(raw) as { providers?: unknown }).providers; }
+  catch { return undefined; }
+  // A provider HUI connects is composed from HUI's own registry, which carries none of models.json's key, headers or
+  // base URL, so its catalog fetch is safe and it gains the upstream models like any other HUI provider.
+  const entries = Object.entries(providers && typeof providers === "object" ? providers : {}).filter(([id]) => !Object.hasOwn(selections, id));
+  return {
+    providers: new Set(entries.map(([id]) => id)),
+    commands: new Map(entries.flatMap(([id, config]) => {
+      const key: unknown = (config as { apiKey?: unknown } | null)?.apiKey;
+      return typeof key === "string" && key.startsWith("!") ? [[id, key.slice(1)] as const] : [];
+    })),
+  };
+}
+
+/** The models.json `!command` keys HUI runs off the request path, for a caller that has nothing to say about the
+ * catalog. Empty when the file is absent, or when PI's comments keep HUI from reading it as JSON. */
+export async function keyCommands(agentDir: string, selections: ProviderSelections): Promise<Map<string, string>> {
+  return (await modelsJsonConfig(agentDir, selections))?.commands ?? new Map();
 }
 
 class KeyCommandError extends ModelsError {}
@@ -117,8 +138,19 @@ function tagGatewayRequests(runtime: ModelRuntime): ModelRuntime {
   return runtime;
 }
 
-export function createHuiModelRuntime(dir = PROVIDERS_DIR) {
-  return ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, allowModelNetwork: false });
+async function buildHuiModelRuntime(dir: string) {
+  const runtime = await ModelRuntime.create({
+    authPath: join(dir, "auth.json"), modelsPath: null, modelsStore: catalogStore(dir), catalogBaseUrl: catalogBaseUrl(),
+    allowModelNetwork: false,
+  });
+  allowCatalogRestore(runtime, dir);
+  return runtime;
+}
+
+export async function createHuiModelRuntime(dir = PROVIDERS_DIR) {
+  const runtime = await buildHuiModelRuntime(dir);
+  refreshModelCatalog(runtime);
+  return runtime;
 }
 
 /** Model requests whose options carry `transformHeaders`; the gate uses it because it is awaited before the provider
@@ -162,10 +194,18 @@ export async function createSessionModelRuntime(
 ) {
   const gate = options.gate ?? localProviders;
   const selections = await readProviderSelections(dir);
-  const pi = await ModelRuntime.create({ credentials: credentialStore(join(agentDir, "auth.json")), modelsPath: join(agentDir, "models.json") });
-  const commands = await keyCommands(agentDir, selections);
-  if (!Object.keys(selections).length) return withLocalModelGate(tagGatewayRequests(runKeyCommandsAsync(pi, commands)), gate);
-  const managed = await createHuiModelRuntime(dir);
+  const modelsJson = await modelsJsonConfig(agentDir, selections);
+  const commands = modelsJson?.commands ?? new Map<string, string>();
+  const catalog = catalogStore(dir);
+  const pi = await ModelRuntime.create({
+    credentials: credentialStore(join(agentDir, "auth.json")), modelsPath: join(agentDir, "models.json"),
+    modelsStore: catalog, catalogBaseUrl: catalogBaseUrl(),
+  });
+  if (!Object.keys(selections).length) {
+    if (modelsJson) refreshModelCatalog(pi, modelsJson.providers);
+    return withLocalModelGate(tagGatewayRequests(runKeyCommandsAsync(pi, commands)), gate);
+  }
+  const managed = await buildHuiModelRuntime(dir);
   const accounts = new ProviderAccounts(dir);
   const routing = await accountRouting(accounts, options);
   const huiStore = routing.credentials;
@@ -180,7 +220,9 @@ export async function createSessionModelRuntime(
       ...(await piStore.list(options)).filter((entry) => !Object.hasOwn(selections, entry.providerId)),
     ],
   };
-  const combined = await ModelRuntime.create({ credentials, modelsPath: null, refreshOnCreate: false });
+  const combined = await ModelRuntime.create({
+    credentials, modelsPath: null, refreshOnCreate: false, modelsStore: catalog, catalogBaseUrl: catalogBaseUrl(),
+  });
   for (const provider of pi.getProviders()) {
     if (!Object.hasOwn(selections, provider.id)) combined.registerNativeProvider(provider);
   }
@@ -191,5 +233,9 @@ export async function createSessionModelRuntime(
   }
   routing.install(combined, new Set(Object.keys(selections)));
   await combined.refresh({ allowNetwork: false });
+  allowCatalogRestore(combined, dir);
+  // The pass runs on the runtime that holds HUI's accounts, PI's store and the environment keys at once, and that may
+  // restore what it saves.
+  if (modelsJson) refreshModelCatalog(combined, modelsJson.providers);
   return withLocalModelGate(tagGatewayRequests(runKeyCommandsAsync(combined, commands)), gate);
 }

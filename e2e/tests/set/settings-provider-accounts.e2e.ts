@@ -1,4 +1,6 @@
-/** Settings → Models account priority and the models a connection offers: removing the connection (SET-038), adding and removing accounts (SET-043) and choosing the models a provider offers (SET-037). */
+/** Settings → Models account priority and the models a connection offers: removing the connection (SET-038), adding and removing accounts (SET-043), choosing the models a provider offers (SET-037) and the models a newer upstream catalog added (SET-109). */
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, type Screen } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -58,6 +60,18 @@ const addProvider = async (screen: Screen, hui: Hui, name: string) => {
 const addAccount = async (screen: Screen, name: string, key: string) => {
   await screen.getByRole("button", "Add account").tap();
   await signIn(screen, name, key);
+};
+
+/** A pi.dev catalog newer than the pinned Pi data, which HUI keeps in its own providers directory and restores
+ * without a network. */
+const LAST_MODIFIED = Date.parse("2100-01-01T00:00:00Z");
+const UPSTREAM = { id: "gpt-upstream-e2e", name: "GPT Upstream E2E", provider: PROVIDER, api: "openai-responses",
+  baseUrl: "https://api.openai.com/v1", reasoning: false, contextWindow: 400_000, maxTokens: 100_000, input: ["text"],
+  cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } };
+/** Writes HUI's copy of the upstream catalog, the file it reads a provider's overlay from. */
+const writeStore = async (hui: Hui, catalog: unknown) => {
+  await mkdir(join(hui.configDir, "providers"), { recursive: true });
+  await writeFile(join(hui.configDir, "providers", "models-store.json"), JSON.stringify(catalog));
 };
 
 test("Remove asks before dropping a provider connection, Keep connection leaves it, and Confirm removal keeps the models PI configures itself", { tags: ["SET-038"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -210,6 +224,31 @@ test("a provider's Models disclosure lists its models with their limits, filters
     await expect(rows.filter({ hasText: catalog[2]!.name })).toHaveCount(0);
     await expect(screen.getByText("No model matches that search.", { exact: true })).toBeVisible();
   } finally {
+    await disconnect(hui);
+  }
+});
+
+test("a provider's Models list also holds a model only a newer upstream catalog has, restored from HUI's saved copy without a network", { tags: ["SET-109"], platforms: ["web"] }, async ({ screen, hui }) => {
+  try {
+    // The pinned Pi data alone decides the list before HUI has a newer catalog to add.
+    const pinned = (await configured(hui))!.models;
+    expect(pinned.map((model) => model.id)).not.toContain(UPSTREAM.id);
+    await writeStore(hui, { [PROVIDER]: { models: [UPSTREAM], lastModified: LAST_MODIFIED, checkedAt: Date.now() } });
+
+    await addProvider(screen, hui, "Personal");
+    const catalog = (await configured(hui))!.models;
+    expect(catalog.length).toBe(pinned.length + 1);
+    expect(catalog.map((model) => model.id)).toContain(UPSTREAM.id);
+
+    // The card's Models disclosure lists it beside the pinned models, with its own context and output limits.
+    const disclosure = screen.getByText(/^Models (?:(?:\d+) selected|Choose models)$/u);
+    await expect(disclosure).toBeVisible();
+    await disclosure.tap();
+    await expect.poll(() => screen.getByRole("checkbox").count()).toBe(catalog.length);
+    await expect(screen.getByRole("checkbox", labels([UPSTREAM])[0]!, { exact: true })).toBeVisible();
+    await expect(screen.getByRole("checkbox", labels([pinned[0]!])[0]!, { exact: true })).toBeVisible();
+  } finally {
+    await writeStore(hui, {});
     await disconnect(hui);
   }
 });
