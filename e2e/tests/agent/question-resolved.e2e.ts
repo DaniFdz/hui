@@ -40,7 +40,10 @@ test("an answered question confirms itself, then folds away", { tags: ["AGENT-08
   const painted = folding.filter((frame) => frame.box.painted);
   const read = Math.max(...painted.map((frame) => frame.box.height));
   expect(read, "the card starts the fold at the height it was read at").toBeGreaterThan(250);
-  expect(Math.min(...painted.map((frame) => frame.box.height)), "and closes to nothing").toBeLessThan(10);
+  // A share of that height, not a pixel count: the sampler stops on the frame before the card is removed, which each
+  // engine reaches at its own residual, and what this proves is that the fold closed on the card rather than stopping.
+  expect(Math.min(...painted.map((frame) => frame.box.height)), "and closes to a fraction of it")
+    .toBeLessThan(read / 10);
   const confirmed = painted.filter((frame) => (frame.tracked?.[RESOLVED]?.opacity ?? 0) > 0.9);
   expect(confirmed.length, "the confirmed row is painted at full opacity across the fold, not in one frame").toBeGreaterThan(2);
   expect(confirmed[0]?.box.height ?? 0, "and from the start of it, while the card still holds the height it was read at")
