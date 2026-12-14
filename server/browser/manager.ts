@@ -38,6 +38,8 @@ import type { Readable, Writable } from "node:stream";
 
 import type { BrowserStatus, BrowserViewAction, BrowserViewControl, BrowserViewState } from "../api/browser.ts";
 import type { BrowserSettings } from "../hui-settings.ts";
+import { antibotLine } from "./antibot.ts";
+import { readAntibotChallenge } from "./antibot-probe.ts";
 import { CdpConnection, CdpError, CdpInputTimeoutError, type CdpEvent, type CdpLateSettlement } from "./cdp.ts";
 import { defaultExecutableProbe, resolveBrowserExecutable, type BrowserExecutable, type ExecutableProbe } from "./executable.ts";
 import { deviceMetrics, userAgentOverride, type WindowPlacement } from "./identity.ts";
@@ -3107,12 +3109,14 @@ export class ManagedBrowser {
     const lines = [lead, this.#header(tab)];
     const blocked = this.#blockedLine(tab);
     if (blocked) lines.push(blocked);
+    const antibot = await readAntibotChallenge(instance.connection, tab.session, tab.url);
+    if (antibot) lines.push(antibotLine(antibot));
     if (!outcome.loaded) lines.push("The page was still loading when the timeout elapsed; this is its current state.");
     lines.push("", pageBoundary(nonce, origin, snapshot.text || "(The page has no accessible content yet.)"));
     if (snapshot.truncated) lines.push(TRUNCATED_NOTE);
     return {
       text: lines.join("\n"),
-      details: { action, tab: this.#tabDetails(tab), loaded: outcome.loaded, truncated: snapshot.truncated, boundary: { nonce, origin } },
+      details: { action, tab: this.#tabDetails(tab), loaded: outcome.loaded, truncated: snapshot.truncated, boundary: { nonce, origin }, ...(antibot ? { antibot } : {}) },
     };
   }
 
