@@ -1,6 +1,7 @@
 /* Bots tab (PR "Bots tab UI"): the sidebar's Agents | Bots switch, the roster (with what each bot started in flight
- * and, opened, the sessions it started) and the bot view with its panel (the overview, Work first, and its Routines,
- * Triggers, Tools and Settings pages; Tools' and Triggers' own rules are in bot-tools.css and bot-triggers.css).
+ * and, opened, the sessions it started) and the bot view with its panel (the overview — Work first, then the chat's
+ * Run status — and its Routines, Triggers, Tools and Settings pages; Tools' and Triggers' own rules are in
+ * bot-tools.css and bot-triggers.css).
  * Rows, menus, inputs and dialogs reuse the shell/session/settings classes;
  * only what bots add lives here, on the shared tokens. */
 
@@ -427,6 +428,20 @@
   --hui-pane-chrome-inset: var(--shell-chrome-safe-area-left);
 }
 .bot-workspace__message { flex: 1; }
+/* A closed panel's toggle carries the run's state: the bot's chat draws no Run status pill of its own, so a question,
+   a failure or work under way is a 6px dot in the control's corner rather than a second control in the row. */
+.bot-panel-toggle { position: relative; }
+.bot-panel-toggle__dot {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+.bot-panel-toggle__dot[data-tone="waiting"] { background: var(--warn); }
+.bot-panel-toggle__dot[data-tone="attention"] { background: var(--danger); }
 /* The header names the bot beside its avatar: name above role and status. */
 .transcript__head .chat-pane__crumbs.bot-chat-identity {
   display: grid;
@@ -662,28 +677,45 @@
 .bot-work__lane { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .bot-work__lane-label { margin: 0; padding-inline-start: 2px; color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 600; }
 .bot-work__row { padding-inline-end: 0; }
-/* A session's row: its dot, its title and when it last moved, never wider than the panel. */
+/* A session's row: a state glyph, what it is and how far it got, and when it last moved, never wider than the panel. */
 .bot-work__link {
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   flex: 1;
-  align-items: center;
+  align-items: start;
   gap: 8px;
   min-width: 0;
-  padding: 8px 12px;
+  padding: 8px 10px;
   color: inherit;
   text-decoration: none;
 }
-.bot-work__link:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ring) 80%, transparent); }
+.bot-work__link:focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 80%, transparent); outline-offset: -2px; }
+/* A row holding a question or a failure carries its tint and a rule down its leading edge, deepening while the pointer
+   or a key is on the row; an unreachable machine shares the lane and keeps a plain row. */
+.bot-work__link[data-work-tone="question"] { background: color-mix(in srgb, var(--warn) 8%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--warn) 70%, transparent); }
+.bot-work__link[data-work-tone="error"] { background: color-mix(in srgb, var(--danger) 8%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--danger) 70%, transparent); }
 @media (hover: hover) {
   .bot-work__link:hover { background: color-mix(in srgb, var(--bg-hover) 70%, transparent); }
+  .bot-work__link[data-work-tone="question"]:hover { background: color-mix(in srgb, var(--warn) 14%, transparent); }
+  .bot-work__link[data-work-tone="error"]:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); }
 }
-.bot-work__dot { flex: none; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--muted); }
-.bot-work__link[data-work-tone="question"] .bot-work__dot { background: var(--warn); }
-.bot-work__link[data-work-tone="error"] .bot-work__dot { background: var(--danger); }
-.bot-work__link[data-work-tone="away"] .bot-work__dot { background: var(--warn); }
-.bot-work__link[data-work-tone="busy"] .bot-work__dot { background: var(--accent); animation: bot-work-pulse 1.4s var(--ease-in-out) infinite; }
-.bot-work__title { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
-.bot-work__time { flex: none; color: var(--muted); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; }
+.bot-work__link[data-work-tone="question"]:focus-visible { background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.bot-work__link[data-work-tone="error"]:focus-visible { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.bot-work__link[data-work-tone="error"] .bot-work__title { color: var(--danger); }
+.bot-work__icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--border-strong); }
+.bot-work__icon svg { width: 14px; height: 14px; }
+.bot-work__icon .session-run-spinner { width: 11px; height: 11px; }
+.bot-work__icon[data-kind="waiting"] { color: var(--warn); }
+.bot-work__icon[data-kind="failed"] { color: var(--danger); }
+.bot-work__icon[data-kind="away"] { color: var(--status-stopped); }
+.bot-work__icon[data-kind="running"] { color: var(--accent); }
+.bot-work__unread-dot { width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--accent); }
+.bot-work__copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.bot-work__title { min-width: 0; overflow: hidden; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.bot-work__title--unread { font-weight: 650; }
+.bot-work__sub { display: flex; min-width: 0; overflow: hidden; white-space: nowrap; }
+.bot-work__detail { min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--control-ui-text-xs); text-overflow: ellipsis; }
+.bot-work__time { color: var(--muted); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; }
 /* A session row's status in words, in both bot lists: plain toned text on one line, ellipsised when the whole word does
    not fit. It shares the row's width with the title on the same terms, both shrinking and ellipsising together, the word
    capped at just under half the row while the roster's title keeps a floor of a few characters. */
@@ -692,14 +724,24 @@
 .bot-status-word[data-tone="away"] { color: var(--warn); }
 .bot-status-word[data-tone="error"] { color: var(--danger); }
 .bot-status-word[data-tone="busy"] { color: var(--accent); }
+/* On a Work row's own line the word keeps its whole self: it shares that line with the one detail after it, which is
+   what gives way, so a two-line row never cuts "Waiting for your answer" at the roster's half-width cap. */
+.bot-work__sub .bot-status-word { flex: none; max-width: none; }
 .bot-work__more { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; color: var(--muted); }
 .bot-work__more .bot-work__chevron { display: flex; }
 .bot-work__more svg { width: 14px; height: 14px; transition: transform var(--duration-fast) var(--ease-out); }
 .bot-work__more[aria-expanded="true"] svg { transform: rotate(180deg); }
-@keyframes bot-work-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {
-  .bot-work__link[data-work-tone="busy"] .bot-work__dot { animation: none; }
   .bot-work__more svg { transition: none; }
+}
+
+/* ── Run status under Work: a bot chat's goal, plan, helpers and watchers, in the panel that replaces its pill ── */
+/* One card, as every other overview section's rows are: the sections inside keep the dividers they draw in the popover. */
+.bot-run-status {
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--card);
 }
 
 /* ── routines ── */

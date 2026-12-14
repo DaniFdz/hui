@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { hideBotPanel, panelOverview, roster } from "./bot-panel.ts";
+import type { Settings } from "../../../src/api/schema/settings.ts";
 
 const call = (name: string, input: unknown) => `E2E_CALL:${Buffer.from(JSON.stringify({ name, input })).toString("base64url")}`;
 const question = { questions: [{ header: "Lane", question: "Which lane next?", options: [{ label: "Needs you", description: "Ask me." }, { label: "Working", description: "Keep going." }] }] };
@@ -38,6 +39,12 @@ test("a bot's panel queues the sessions it started and its roster row counts and
     await expect.poll(() => find(title), { timeout: 30_000 }).toBeTruthy();
   };
   try {
+    // HUI writes the chat's plan with the utility model; this instance points it at the fixture.
+    const settings = await hui.api<Settings>("GET", "/__hui/settings");
+    await hui.api("PUT", "/__hui/settings", { ...settings, models: { ...settings.models, utility: "hui-e2e/fixture" } });
+    // The chat's own plan is what the panel's Run status card draws under Work. It is asked for before the children
+    // start, so the held child of the lane checks below is still running when they read it.
+    await promptChief("E2E_PROGRESS");
     // Nine sessions the chief started: one held running, one waiting for an answer, and seven that finished.
     await start("Work running", "E2E_REPLAY");
     await hui.provider.held();
@@ -70,6 +77,17 @@ test("a bot's panel queues the sessions it started and its roster row counts and
     const waitingWord = panel.getByRole("link", { name: /^Work waiting/u }).getByText("Waiting for your answer", { exact: true });
     await expect(waitingWord).toBeVisible();
     await expect(waitingWord).toHaveAttribute("class", "bot-status-word");
+    // The waiting row's second line says what it asks, in the same line the Run status section prints for it.
+    await expect(panel.getByRole("link", { name: /^Work waiting/u }).getByText("Which lane next?", { exact: false })).toBeVisible();
+
+    // The chat's own run sits right under Work: a bot's chat draws no Run status pill, so its plan is read here.
+    const run = panel.getByTestId("bot-run-status");
+    await expect(run).toBeVisible();
+    await expect.poll(async () => (await run.getByTestId("task-progress").count()), { timeout: 30_000 }).toBe(1);
+    await expect(run.getByTestId("task-progress-step").first()).toBeVisible();
+    await expect.poll(async () => (await lane("Needs you").boundingBox())!.y)
+      .toBeLessThan((await run.boundingBox())!.y);
+    await expect(screen.getByTestId("run-status-trigger")).toHaveCount(0);
 
     // Show more draws the ninth row in place, without leaving the bot.
     const before = await hui.url();
@@ -136,6 +154,8 @@ test("a bot's panel queues the sessions it started and its roster row counts and
     await expect(empty.getByText(`Nothing yet. Sessions ${idle.name} starts show here.`, { exact: true })).toBeVisible();
     await expect(rows(empty)).toHaveCount(0);
     await expect(empty.getByText("Needs you", { exact: true })).toHaveCount(0);
+    // And a chat with no goal, plan, helpers or watchers adds no card under the empty Work either.
+    await expect(empty.getByTestId("bot-run-status")).toHaveCount(0);
   } finally {
     await rm(ask, { force: true });
     await hui.provider.release().catch(() => undefined);

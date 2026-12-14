@@ -16,7 +16,7 @@ const BADGE = `${TRIGGER} .chat-run-status__activity-dot`;
 const PING = `${BADGE} .chat-run-status__activity-ping`;
 const HEAD_BADGE = ".chat-run-status__head .chat-run-status__activity-dot";
 const HEAD_PING = `${HEAD_BADGE} .chat-run-status__activity-ping`;
-const controls = [".bot-panel-toggle", "[aria-label='Continue without a prompt']", ".chat-pane__close-pane"];
+const controls = ["[aria-label='Continue without a prompt']", ".chat-pane__close-pane"];
 
 async function utility(hui: Hui, enabled = true) {
   const settings = await hui.api<Settings>("GET", "/__hui/settings");
@@ -145,8 +145,9 @@ test("live watcher detail counts only running watchers and does not repeat the g
 
 test("growing live helper counts leave every control to the right fixed without clipping", { tags: ["AGENT-075"], platforms: ["web"] }, async ({ screen, hui }) => {
   await utility(hui);
-  const bot = (await hui.api<{ bot: { id: string } }>("POST", "/__hui/bots", { name: "Layout helper", soul: "# Who I am\nA fixture bot.\n" })).bot;
-  await hui.open(`/bots/${bot.id}`);
+  // An ordinary session draws the pill, and a PI one draws Continue after it: that order is what the growth must keep.
+  const session = await hui.createSession({ title: "Layout helper", tool: "pi" });
+  await hui.open(`/sessions/${session.id}`);
   const check = async (scope: string) => {
     const trigger = screen.getByTestId("run-status-trigger", { visible: true });
     const send = async (text: string) => {
@@ -221,18 +222,11 @@ test("growing live helper counts leave every control to the right fixed without 
     await expect.poll(() => hui.drawn(`${scope} ${BADGE}`)).toBe(false);
   };
   const header = "[data-testid='chat-header']";
-  const botHeader = screen.getByTestId("chat-header");
-  // A bot's chat header draws no Call and no actions menu of its own: its one bot control is the panel toggle, and the
-  // chat's call is its composer's round button, which the row must leave in its own place.
-  await expect(botHeader.getByRole("button", "Call Layout helper")).toHaveCount(0);
-  await expect(screen.getByRole("button", "Start a live call")).toBeVisible();
-  await expect(botHeader.getByRole("button", { name: /^(?:Show|Hide) the bot panel$/u })).toBeVisible();
-  await expect(botHeader.getByRole("button", /^Actions for/u)).toHaveCount(0);
   await check(header);
   await hui.phoneScreen();
-  // A fresh bot has no earlier helpers: the phone exercises the same 0 → 1 live count.
-  const phoneBot = (await hui.api<{ bot: { id: string } }>("POST", "/__hui/bots", { name: "Phone layout", soul: "# Who I am\nA fixture bot.\n" })).bot;
-  await hui.open(`/bots/${phoneBot.id}`);
+  // A fresh session has no earlier helpers: the phone exercises the same 0 → 1 live count.
+  const phoneSession = await hui.createSession({ title: "Phone layout", tool: "pi" });
+  await hui.open(`/sessions/${phoneSession.id}`);
   await expect(screen.getByRole("button", "Open navigation")).toBeVisible();
   await check(header);
 });

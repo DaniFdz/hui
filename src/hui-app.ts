@@ -68,6 +68,8 @@ import { BotUsageController } from "./controllers/bot-usage-controller.ts";
 import { BotToolsController } from "./controllers/bot-tools-controller.ts";
 import { BotTriggersController } from "./controllers/bot-triggers-controller.ts";
 import { renderBotArchiveDialog, renderBotDeleteDialog, renderBotPanel, renderBotPlaceholder } from "./views/bots.ts";
+import type { RunStatusProps } from "./views/chat/run-status.ts";
+import { runStatus, runStatusIndicator } from "./lib/chat/run-status.ts";
 import { renderBotExportDialog, renderBotImportDialog } from "./views/bot-import.ts";
 import { BotImportController } from "./controllers/bot-import-controller.ts";
 import { renderUpdateDialog } from "./views/update-dialog.ts";
@@ -187,6 +189,14 @@ type PaneCall = { botId: string; inCall: boolean };
  * pane callback). Compared by value: the parent rebuilds it on every render. */
 type PaneBot = Omit<HomeBot, "onTogglePanel">;
 const paneBotProperty = { attribute: false, hasChanged: (value: unknown, old: unknown) => JSON.stringify(value) !== JSON.stringify(old) };
+
+/** The inputs a pane's reported Run status reads: only a changed one sends a report, never a rebuilt props object. */
+function paneRunStatusInputs(props: RunStatusProps): readonly unknown[] {
+  return [
+    props.session, props.subagents, props.watchers?.watchers, props.watchers?.pendingId, props.watchers?.log, props.watchers?.expanded,
+    props.loading, props.streaming, props.waiting, props.sending, props.connectionLive, props.goalPanel, props.progressRefresh,
+  ];
+}
 
 /** The shell's bots in a pane: Lit stores each new list, but only a change of what its chat shows of them (name, face)
  * renders it again, not a bot's status or latest message. */
@@ -400,6 +410,8 @@ export class HuiApp extends HuiElement {
   private botUsage = new BotUsageController(this);
   /** The bot's triggers, read while its overview or Triggers page shows. */
   private botTriggers = new BotTriggersController(this, { visible: () => this.botTriggersVisible() });
+  /** The open bot chat's Run status, reported by its pane: the bot panel draws it under Work. */
+  @state() private botPaneRunStatus: RunStatusProps | undefined;
   private botRosterTick = 0;
   private transcriptClockTick = 0;
   /** Set on the bot route's embedded pane: header identity and panel state. */
@@ -407,6 +419,11 @@ export class HuiApp extends HuiElement {
   /** What that pane's bot has cost, so its chat's meter can say it: the shell app reads it. */
   @property(paneBotCostProperty) paneBotCost: HomeProps["botCost"];
   @property(paneCallback) onPaneBotPanel: (() => void) | undefined;
+  /** A bot pane's Run status sections: the pane builds them for its own conversation and the shell's bot panel draws
+   * them under Work. The pane reports only a changed state, so an idle conversation never re-renders the shell. */
+  @property(paneCallback) onPaneRunStatus: ((state: RunStatusProps | undefined) => void) | undefined;
+  /** The last state this pane reported, compared field by field before the next report goes out. */
+  #reportedPaneRunStatus: RunStatusProps | undefined;
   private readonly work = new WorkLayoutController(this, {
     followedSession: () => this.workSessionId(),
     showSession: (id) => this.showSession(id),
@@ -1121,6 +1138,8 @@ export class HuiApp extends HuiElement {
       this.activePage = undefined;
       if (this.view !== "bot" || this.activeBotId !== target.id) {
         this.bots.resetPanel();
+        // A previous bot's run state never leaks into another bot's panel or its toggle's dot.
+        this.botPaneRunStatus = undefined;
         this.botTools.reset(target.id);
         this.botTriggers.reset(target.id);
         this.botFacts.reset(target.id);
@@ -2431,6 +2450,26 @@ export class HuiApp extends HuiElement {
     return this.botWork().get(botId) ?? EMPTY_WORK_QUEUE;
   }
 
+  /**
+   * The dot a bot's closed panel toggle carries: a question first, then a failure, then work under way, read from the
+   * same run its Run status sections print and the same queue its Work section draws, so the dot cannot name a state the
+   * panel has stopped showing.
+   */
+  private botPanelIndicator(queue: WorkQueue, run: RunStatusProps | undefined): HomeBot["indicator"] {
+    const model = runStatus({
+      goal: run?.session.goal,
+      progress: run?.session.progress,
+      subagents: run?.subagents ?? [],
+      childSessions: queue.rows.map((row) => row.session),
+      watchers: run?.watchers?.watchers,
+      streaming: run?.streaming ?? false,
+      waiting: run?.waiting ?? false,
+    });
+    // A child the sections leave out of their live count — one starting, reconnecting or in the background — is still
+    // work under way for the bot's own queue.
+    return runStatusIndicator(model) ?? (queue.counts.working ? "running" : undefined);
+  }
+
   /** Session lists never show bot chats; the Bots tab lists their bots. The
    * unfiltered registry stays in `groups` so a bot pane can open its chat. */
   private listedGroupsSource: readonly SessionGroup[] | undefined;
@@ -2732,6 +2771,10 @@ export class HuiApp extends HuiElement {
     const panelOpen = sheet ? this.bots.sheetOpen : this.bots.panel.open;
     const panelId = `bot-panel-${bot.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
     if (panelOpen) this.syncActivity();
+    const queue = this.botWorkQueue(bot.id);
+    // The panel's Run status belongs to the conversation it was reported for: another bot never inherits it.
+    const botRunStatus = this.botPaneRunStatus?.session.id === bot.sessionId ? this.botPaneRunStatus : undefined;
+    const indicator = this.botPanelIndicator(queue, botRunStatus);
     const paneBot: PaneBot = {
       bot: {
         id: bot.id, name: bot.name, ...(bot.title ? { title: bot.title } : {}), ...(bot.avatar ? { avatar: bot.avatar } : {}),
@@ -2739,6 +2782,7 @@ export class HuiApp extends HuiElement {
       },
       panelOpen,
       panelId,
+      ...(indicator ? { indicator } : {}),
     };
     const call = this.voice.call?.bot.id === bot.id ? this.voice.call : undefined;
     const settingsCall = this.bots.settingsCall();
@@ -2764,6 +2808,7 @@ export class HuiApp extends HuiElement {
           .paneBot=${paneBot}
           .paneBotCost=${this.botCost()}
           .onPaneBotPanel=${this.toggleBotPanel}
+          .onPaneRunStatus=${(state: RunStatusProps | undefined) => { this.botPaneRunStatus = state; }}
           .onPaneNavigate=${(id: string) => {
             const target = this.listedSession(id);
             if (target && id !== bot.sessionId) this.selectSession(target);
@@ -2788,13 +2833,14 @@ export class HuiApp extends HuiElement {
         width: this.bots.panel.width,
         timezone: localTimezone(),
         work: {
-          queue: this.botWorkQueue(bot.id),
+          queue,
           expanded: this.bots.panelWorkExpanded,
           onToggle: this.bots.togglePanelWork,
           tree: sessionAgentTree(this.sessions.groups, bot.sessionId, this.dashboard.board),
           mode: this.bots.panelWorkMode,
           onMode: this.bots.setPanelWorkMode,
         },
+        ...(botRunStatus ? { runStatus: botRunStatus } : {}),
         onOpenSession: this.openWorkSession,
         ...(paneCall ? { call: renderCallButton({ botName: bot.name, inCall: paneCall.inCall, onCall: this.paneCallAction(bot) }) } : {}),
         onView: this.selectBotPanelView,
@@ -3447,6 +3493,44 @@ export class HuiApp extends HuiElement {
     };
   }
 
+  /**
+   * A bot pane's Run status, built from its own conversation: the pane owns its goal editor, its plan refresh and its
+   * watchers, so the shell cannot build it. Only a changed input goes out, and never inside the render that found it.
+   */
+  private reportPaneRunStatus(props: HomeProps): void {
+    const session = props.session;
+    if (!this.embeddedPane || !this.paneBot || !this.onPaneRunStatus || !session) return;
+    const next: RunStatusProps = {
+      id: `${this.paneId}-bot-run-status`,
+      session,
+      subagents: props.subagents,
+      // The bot panel's Work section already lists what the bot started; these four sections are what it adds.
+      childSessions: [],
+      // The sidebar is the panel: its rows and its goal's attempts are drawn, with nothing folded behind a popover.
+      panelOpen: true,
+      onPanelOpenChange: () => {},
+      ...(props.watchers ? { watchers: props.watchers } : {}),
+      loading: props.opening || session.status === "starting",
+      streaming: props.streaming,
+      waiting: Boolean(props.question),
+      sending: props.sending,
+      connectionLive: props.connection === "live",
+      goalPanel: props.goalPanel,
+      progressRefresh: props.progressRefresh,
+      onRecomputeProgress: props.onRecomputeProgress,
+      onGoalChange: props.onGoalChange,
+      onGoalEdit: props.onGoalEdit,
+      onGoalSave: props.onGoalSave,
+      onGoalCancelEdit: props.onGoalCancelEdit,
+      onSelectSubagent: props.onSelectSubagent,
+    };
+    const previous = this.#reportedPaneRunStatus && paneRunStatusInputs(this.#reportedPaneRunStatus);
+    const inputs = paneRunStatusInputs(next);
+    if (previous && previous.every((input, index) => input === inputs[index])) return;
+    this.#reportedPaneRunStatus = next;
+    queueMicrotask(() => this.onPaneRunStatus?.(next));
+  }
+
   private homeProps(): HomeProps {
     const sessionId = this.conversation.selected?.id;
     if (!this.embeddedPane) this.syncActivity();
@@ -3469,7 +3553,7 @@ export class HuiApp extends HuiElement {
       this.launcher.model,
       `${this.control.pi?.model.defaultProvider}/${this.control.pi?.model.defaultModel}`,
     );
-    return {
+    const props: HomeProps = {
       session: this.conversation.selected,
       // File references open in the Work pane, which only multiplexed chat panes have (not a bot's chat).
       fileLinks: this.embeddedPane && this.paneCanAccessFiles(),
@@ -3600,6 +3684,8 @@ export class HuiApp extends HuiElement {
       worktreeError: this.paneCreationError,
       onOpenBranchPrefixSettings: () => requestOpenSettings(this, { page: "worktrees", section: "branch-prefix" }),
     };
+    this.reportPaneRunStatus(props);
+    return props;
   }
 
   private automationProps(): AutomationProps {
