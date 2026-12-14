@@ -1,6 +1,6 @@
 /** The chat's model chip names the model and the thinking level it runs at, opens the session's models with a search
- * that reaches every provider's, switches the session without losing its transcript, is remembered, waits during a run,
- * reports a refusal and says when the runtime has no catalog (CHAT-053). */
+ * that reaches every provider's, switches the session without losing its transcript, is remembered, switches again while
+ * a run is held, reports a refusal and says when the runtime has no catalog (CHAT-053). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -14,7 +14,7 @@ const MULTI_PROVIDER = JSON.stringify({ models: [
   { provider: "openai-codex", id: "gpt-6-codex", name: "GPT-6 Codex", contextWindow: 200_000 },
 ] });
 
-test("the model chip opens the session's models, searches every provider, switches, is remembered, waits during a run and reports a refusal", { tags: ["CHAT-053"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the model chip opens the session's models, searches every provider, switches, is remembered, switches during a run and reports a refusal", { tags: ["CHAT-053"], platforms: ["web"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
   const message = screen.getByLabel("Message");
   const idle = screen.getByLabel("Session status: Idle");
@@ -64,30 +64,36 @@ test("the model chip opens the session's models, searches every provider, switch
   await hui.reload();
   await expect(picker).toHaveAccessibleName(/^Model: HUI Route Fixture · Thinking: High$/u);
 
-  // A busy run leaves the choice alone: the popover still opens, and every model in it is disabled.
+  // A run does not take the choice away: the popover still opens, every model in it stays enabled, and choosing one
+  // switches the session under the turn still running.
   await message.fill("E2E_REPLAY");
   await screen.getByRole("button", "Send message").tap();
   await hui.provider.held();
   await picker.tap();
-  await expect(option("Opus fixture")).toBeDisabled();
-  await expect(option("HUI Route Fixture")).toBeDisabled();
-  await picker.tap();
+  await expect(option("Opus fixture")).toBeEnabled();
+  await expect(option("HUI Route Fixture")).toBeEnabled();
+  await option("Opus fixture").tap();
+  await expect(popover).toBeHidden();
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High$/u);
   await hui.provider.release();
   await expect(idle).toBeVisible();
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High$/u, { timeout: 15_000 });
+  await hui.reload();
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High$/u);
 
   // A switch the gateway refuses says why, and keeps the session on its model.
   const held = await hui.intercept("POST", /\/__hui\/sessions\/[^/]+\/model$/u);
   await picker.tap();
-  await option("Opus fixture").tap();
+  await option("HUI Route Fixture").tap();
   await held.reject(500, REFUSED);
   await expect(screen.getByText(REFUSED, { exact: true })).toBeVisible();
-  await expect(picker).toHaveAccessibleName(/^Model: HUI Route Fixture · Thinking: High$/u);
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High$/u);
   await screen.getByRole("button", "Dismiss notification").tap();
 
   // Without a catalog the chip names the model, says the runtime reported none, and the popover offers only reasoning.
   const stub = await hui.answerAll("GET", /\/__hui\/sessions\/[^/]+\/models$/u, JSON.stringify({ models: [] }));
   await hui.reload();
-  await expect(picker).toHaveAccessibleName(/^Model: HUI Route Fixture\. No model catalog available · Thinking: High$/u);
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture\. No model catalog available · Thinking: High$/u);
   await picker.tap();
   await expect(popover.getByText("PI has not reported a model catalog", { exact: true })).toBeVisible();
   await expect(search()).toHaveCount(0);

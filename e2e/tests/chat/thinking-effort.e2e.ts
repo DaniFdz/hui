@@ -66,4 +66,20 @@ test("the effort slider offers the model's levels and Ultra, applies a choice li
   await expect(screen.getByTestId("model-picker-trigger")).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Low$/u);
   await screen.getByTestId("model-picker-trigger").tap();
   await expect(screen.getByLabel("Thinking effort")).toHaveAttribute("aria-valuetext", "Low");
+
+  // A run under way does not take the effort away: a level chosen while the run is held reads on the chip, and the
+  // session keeps it once the run ends and the page reloads.
+  // The popover is open from the check above, so this tap closes it and the composer takes the message.
+  await picker.tap();
+  await screen.getByLabel("Message").fill("E2E_REPLAY");
+  await screen.getByRole("button", "Send message").tap();
+  await hui.provider.held();
+  await picker.tap();
+  await expect(slider).toBeEnabled();
+  await slider.fill("2");
+  await expect(picker).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High$/u);
+  await hui.provider.release();
+  await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+  await hui.reload();
+  await expect(screen.getByTestId("model-picker-trigger")).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High$/u);
 });

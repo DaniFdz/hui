@@ -156,7 +156,7 @@ function userEntryId(session: DurableSession, prefix: string): string {
   return entry.entryId;
 }
 
-type ProviderRequest = { system?: unknown; messages?: unknown; speed?: unknown };
+type ProviderRequest = { system?: unknown; messages?: unknown; speed?: unknown; model?: string; thinking?: unknown };
 async function providerRequests(log: string): Promise<ProviderRequest[]> {
   return completeLines(await readFile(log, "utf8")).map((line) => JSON.parse(line) as ProviderRequest);
 }
@@ -313,6 +313,28 @@ test("fast mode asks a Claude Opus model for speed: fast, while the session has 
   await session.setFast(false);
   await turns(session, ["hello standard"]);
   assert.deepEqual(await speeds(), ["fast", "standard", "standard"]);
+});
+
+test("a model, an effort and a speed chosen while a tool runs reach the turn's next request", { timeout: 45_000 }, async (t) => {
+  const max = { low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" };
+  const f = await fixture(t, { models: ["fixture", "claude-opus-5-5"], thinkingLevelMaps: { "claude-opus-5-5": max }, contextWindow: 200_000 });
+  const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-mid-turn", model: "hui-e2e/fixture", thinking: "low" }, f.host());
+  await session.prompt("E2E_COMMAND_RUNNING hold the command");
+  assert.equal((await f.control("/control/wait-replay-ready")).status, 200, "bash is running the held command");
+
+  await session.setModel("hui-e2e", "claude-opus-5-5");
+  await session.setThinking("max");
+  await session.setFast(true);
+  await f.control("/control/release-replay", "POST");
+  await transcriptWhere(session, (entries) => answered("Tool complete")(entries) && !session.isStreaming);
+
+  const requests = (await providerRequests(f.log)).filter((request) => !summarizing(request));
+  assert.equal(requests.length, 2, "the held call's request, then the one that followed its result");
+  const [before, after] = requests;
+  assert.deepEqual([before?.model, before?.speed], ["fixture", undefined], "the turn started on the session's own model at standard speed");
+  assert.deepEqual([after?.model, after?.speed], ["claude-opus-5-5", "fast"], "the next request in the same turn carries the switch");
+  const budget = (request: ProviderRequest | undefined) => (request?.thinking as { budget_tokens?: number } | undefined)?.budget_tokens ?? 0;
+  assert.ok(budget(after) > budget(before), `the effort rose from Low's ${budget(before)} to Max's ${budget(after)}`);
 });
 
 test("a switch to a model without the chosen thinking level lowers it for that model only", { timeout: 45_000 }, async (t) => {

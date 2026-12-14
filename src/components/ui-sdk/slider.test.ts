@@ -239,3 +239,34 @@ test("a value that arrived while the bounds were narrower is said again, so the 
   (settled as unknown as { updated(): void }).updated();
   assert.equal(held.writes, 0);
 });
+
+test("a thumb a pointer holds keeps the position the pointer gave it, and adopts the parent's value only when the pointer left it alone", () => {
+  // The parent re-renders with a new value while the pointer holds the thumb: the draw waits for the drag to end rather
+  // than pulling the thumb out from under the pointer.
+  const element = upgraded(slider({ value: 2, min: 0, max: 5 }));
+  const root = withRoot(element, 2);
+  withStyle(element);
+  handlers(element.render(), "@pointerdown=")[0]?.({});
+  element.value = 3;
+  assert.deepEqual(bound(element.render(), ".value="), [2], "the library is handed the value the drag began at, not the parent's");
+  (element as unknown as { updated(): void }).updated();
+  assert.deepEqual([root.value, root.writes], [2, 0], "and the draw writes nothing while the pointer holds the thumb");
+  handlers(element.render(), "@pointerup=")[0]?.({});
+  assert.deepEqual([root.value, root.writes], [3, 1], "letting go adopts the value the parent set during the drag");
+  // The pointer moved the thumb to 4 before the parent set its own 3: letting go leaves the position the pointer chose,
+  // because the library's own commit that follows is the value the session settled on.
+  const moved = upgraded(slider({ value: 2, min: 0, max: 5 }));
+  const pointed = withRoot(moved, 4);
+  withStyle(moved);
+  handlers(moved.render(), "@pointerdown=")[0]?.({});
+  moved.value = 3;
+  handlers(moved.render(), "@pointerup=")[0]?.({});
+  assert.deepEqual([pointed.value, pointed.writes], [4, 0], "the pointer's position stands, for the commit that follows");
+  // A drag the parent never moved during keeps its own position: only a value that changed is adopted.
+  const steady = upgraded(slider({ value: 2, min: 0, max: 5 }));
+  const quiet = withRoot(steady, 4);
+  withStyle(steady);
+  handlers(steady.render(), "@pointerdown=")[0]?.({});
+  handlers(steady.render(), "@pointerup=")[0]?.({});
+  assert.deepEqual([quiet.value, quiet.writes], [4, 0]);
+});

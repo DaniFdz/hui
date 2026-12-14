@@ -13,6 +13,7 @@ const fake = vi.hoisted(() => ({
   modelChanges: [] as { id: string; provider: string; modelId: string; resolve: (model: { provider: string; id: string; name: string } | null) => void }[],
   metricReads: [] as { session: string; resolve: (value: ModelMetricSession) => void }[],
   thinking: [] as { id: string; level: string; resolve: (level: string) => void }[],
+  fast: [] as { id: string; fast: boolean; resolve: (fast: boolean) => void }[],
   opens: [] as { id: string; signal?: AbortSignal; resolve: (status: SessionStatus, snapshot?: Partial<SessionSnapshot>) => void; reject: (error: unknown) => void }[],
   prompts: [] as { id: string; text: string; mode: string }[],
   streams: [] as { id: string; handlers: SessionStreamHandlers; heldRevision?: number; stopped: boolean }[],
@@ -26,6 +27,7 @@ vi.mock("../api/sessions.ts", () => ({
     return [{ provider: "gw", id: "opus", name: "Opus" }];
   },
   setSessionThinking: (id: string, level: string) => new Promise((resolve) => fake.thinking.push({ id, level, resolve })),
+  setSessionFast: (id: string, fast: boolean) => new Promise((resolve) => fake.fast.push({ id, fast, resolve })),
   setSessionModel: (id: string, provider: string, modelId: string) => new Promise((resolve) => fake.modelChanges.push({ id, provider, modelId, resolve })),
   sendPrompt: async (id: string, text: string) => { fake.prompts.push({ id, text, mode: "prompt" }); return { duplicate: false }; },
   followUpSession: async (id: string, text: string) => { fake.prompts.push({ id, text, mode: "follow-up" }); return { duplicate: false }; },
@@ -60,6 +62,7 @@ beforeEach(() => {
   fake.modelChanges = [];
   fake.metricReads = [];
   fake.thinking = [];
+  fake.fast = [];
   fake.opens = [];
   fake.prompts = [];
   fake.streams = [];
@@ -124,22 +127,25 @@ test("models are requested once per selection once the runtime is ready, and aga
   assert.deepEqual(controller.props().models, []);
 });
 
-test("thinking waits while the session runs and only follows the session still selected", async () => {
+test("a level and a speed chosen while the session runs are sent, and only the session still selected takes them", async () => {
   const { controller } = conversation({ selected: { id: "s1" } as SessionView, streaming: true });
   controller.props().onSelectThinking("high");
-  assert.equal(fake.thinking.length, 0);
-
-  controller.streaming = false;
-  controller.props().onSelectThinking("high");
+  controller.props().onSelectFast(true);
+  assert.deepEqual(fake.thinking.map(({ id, level }) => `${id}:${level}`), ["s1:high"], "the level is sent while the turn runs");
+  assert.deepEqual(fake.fast.map(({ id, fast }) => `${id}:${fast}`), ["s1:true"], "and so is the speed");
   fake.thinking[0]?.resolve("high");
+  fake.fast[0]?.resolve(true);
   await settle();
-  assert.equal(controller.props().thinking, "high");
+  assert.deepEqual([controller.props().thinking, controller.props().fast], ["high", true]);
 
+  // A switch still in flight when the reader moves to another session is dropped, as every streamed answer is.
   controller.props().onSelectThinking("low");
+  controller.props().onSelectFast(false);
   controller.select({ id: "s2" } as SessionView);
   fake.thinking[1]?.resolve("low");
+  fake.fast[1]?.resolve(false);
   await settle();
-  assert.equal(controller.props().thinking, "high");
+  assert.deepEqual([controller.props().thinking, controller.props().fast], ["high", true]);
 });
 
 test("only the session still selected opens and streams; its status frames reach the shell", async () => {

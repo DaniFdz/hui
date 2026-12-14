@@ -184,6 +184,16 @@ test("the panel leaves out Effort, Speed or Autonomy where the model or the sess
   assert.doesNotMatch(one, /Speed|Autonomy/u);
 });
 
+test("a disabled Autonomy leaves Effort and Speed usable", () => {
+  const body = markup(renderEffortPanelBody({
+    label: "Thinking", level: "high", levels: ["off", "low", "high"], disabled: false,
+    fast: { on: false, onSelect: () => {} }, autonomy: { mode: "off", onSelect: () => {}, disabled: true }, onSelect: () => {},
+  })).replace(/\s+/gu, " ");
+  assert.match(body, /label="Thinking effort"[^>]*\?disabled=false/u);
+  assert.match(body, /aria-label="Speed">[^<]*<button[^>]*\?disabled=false/u);
+  assert.match(body, /aria-label="Autonomy">[^<]*<button[^>]*\?disabled=true/u);
+});
+
 test("the gauge reads a level at a glance and carries the bolt only in fast mode", () => {
   const slow = markup(renderEffortGauge(effortState("high", ["off", "low", "high"]), false)).replace(/\s+/gu, " ");
   assert.match(slow, /class="chat-controls__effort-gauge [^"]*" style=--effort-fill: 1 data-effort-boost=max aria-hidden="true"/u);

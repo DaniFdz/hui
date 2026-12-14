@@ -1,6 +1,6 @@
-/** The model chip's reasoning controls offer Off, Plan-first and Full-auto, keep the choice with the session, start New
- * Session on Settings' own default, reach a worker, and a session a Chief of Staff starts runs Autonomous under it
- * (CHAT-088). */
+/** The model chip's reasoning controls offer Off, Plan-first and Full-auto, keep the choice with the session, wait for a
+ * run to settle, start New Session on Settings' own default, reach a worker, and a session a Chief of Staff starts runs
+ * Autonomous under it (CHAT-088). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -67,6 +67,18 @@ test("Autonomous is chosen in the model chip's reasoning controls, stays with th
   await picker.tap();
   await autonomy().getByRole("radio", { name: "Off" }).tap();
   await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High$/u);
+
+  // A run under way does not let the mode change under it: the three choices wait for the turn to settle.
+  // The popover is open from the check above, so this tap closes it and the composer takes the message.
+  await picker.tap();
+  await screen.getByLabel("Message").fill("E2E_REPLAY");
+  await screen.getByRole("button", "Send message").tap();
+  await hui.provider.held();
+  await picker.tap();
+  for (const name of ["Off", "Plan-first", "Full-auto"]) await expect(autonomy().getByRole("radio", { name })).toBeDisabled();
+  await hui.provider.release();
+  await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+  for (const name of ["Off", "Plan-first", "Full-auto"]) await expect(autonomy().getByRole("radio", { name })).toBeEnabled();
 });
 
 test("New Session opens on Settings' default each time and carries the mode it was given", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {

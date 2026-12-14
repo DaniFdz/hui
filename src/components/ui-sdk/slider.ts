@@ -67,6 +67,11 @@ export class HuiSlider extends LitElement {
   #connected = false;
   /** The wait for this slider to be on screen, dropped when it leaves the page. */
   #view: FirstView | undefined;
+  /**
+   * The value the parent held when a pointer took the thumb, while it is held. The parent's own re-renders must not move a
+   * thumb the operator is dragging: the pointer owns the position until it lifts.
+   */
+  #drag: number | undefined;
 
   constructor() {
     super();
@@ -174,6 +179,22 @@ export class HuiSlider extends LitElement {
   #valueCommit = (event: Event) => {
     const value = this.#reported((event as CustomEvent<SliderDetail>).detail);
     if (value !== undefined) this.#emit("hui-change", value);
+    this.#endDrag();
+  };
+
+  #dragStart = () => {
+    this.#drag = this.value;
+  };
+
+  /**
+   * The pointer let go of the thumb. A value the parent sent during the drag is adopted now, unless the pointer moved the
+   * thumb to a position of its own: that one waits for the library's commit, which says what the session settled on.
+   */
+  #endDrag = () => {
+    const held = this.#drag;
+    if (held === undefined) return;
+    this.#drag = undefined;
+    if (held !== this.value && this.querySelector<UiSliderRoot>("ui-slider")?.value === held) this.#resync();
   };
 
   /** HUI's current control: one native range, named by its caller. */
@@ -197,14 +218,19 @@ export class HuiSlider extends LitElement {
    * which the library moves onto the range input inside it, and `format` is what a screen reader reads as the value.
    */
   #sdk() {
+    const value = this.#drag ?? this.value;
     return html`<ui-slider
       min=${this.min}
       max=${this.max}
       step=${this.step}
       large-step=${this.largeStep ?? nothing}
       ?disabled=${this.disabled}
-      .value=${this.value}
+      .value=${value}
       .format=${this.valueText}
+      @pointerdown=${this.#dragStart}
+      @pointerup=${this.#endDrag}
+      @pointercancel=${this.#endDrag}
+      @lostpointercapture=${this.#endDrag}
       @valuechange=${this.#valueChange}
       @valuecommit=${this.#valueCommit}
     >
@@ -223,6 +249,7 @@ export class HuiSlider extends LitElement {
    * drawn thumb is never left on the level a narrower scale allowed.
    */
   #resync(): void {
+    if (this.#drag !== undefined) return;
     const root = this.querySelector<UiSliderRoot>("ui-slider");
     if (root && root.value !== this.value) root.value = this.value;
   }
