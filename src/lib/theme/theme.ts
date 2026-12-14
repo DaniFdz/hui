@@ -92,6 +92,9 @@ export function applyThemeMode(mode: ThemeMode, variant: ThemeVariant): void {
   }
 }
 
+/** The reveal still running: Chromium skips an older one, whose `finished` settles while the newer one runs. */
+let newest: ViewTransition | undefined;
+
 /** Reveals a recolour with base.css's circular theme transition. The browser
  * snapshots the page around the callback, so the change has to happen inside it. */
 export function applyWithViewTransition(update: () => void): void {
@@ -102,8 +105,9 @@ export function applyWithViewTransition(update: () => void): void {
   const classes = document.documentElement.classList;
   classes.add("theme-transition");
   const transition = document.startViewTransition(update);
+  newest = transition;
   // Skipping the reveal (a second change mid-transition) rejects `ready`, and nothing else would catch it.
   void transition.ready.catch(() => {});
-  const clear = () => classes.remove("theme-transition");
+  const clear = () => { if (newest === transition) classes.remove("theme-transition"); };
   void transition.finished.then(clear, clear);
 }

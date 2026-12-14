@@ -6,6 +6,7 @@
  */
 import { readAppearance } from "../appearance/store.ts";
 import { fetchThemeFile, fetchThemeList, postThemeImport, type ThemeRef } from "../../api/themes.ts";
+import { rememberBootLook } from "../boot-screen.ts";
 import { applyThemeMode, applyWithViewTransition, type ThemeMode, type ThemeVariant } from "./theme.ts";
 import { accentSurfaces, mapTheme, swatchesFor, type AccentSurfaces, type ShadcnTheme, type ThemeSwatches } from "./shadcn-theme.ts";
 
@@ -164,6 +165,8 @@ export async function applyTheme(
     // here rather than left to each caller. Forgetting it is how a dark-only
     // theme ends up under light native controls.
     applyThemeMode(readAppearance().themeMode, selectedVariant);
+    // From the painted document; a write after the callback caches the colours it replaced.
+    rememberBootLook();
   };
   if (transition) {
     applyWithViewTransition(paint);
@@ -175,7 +178,10 @@ export async function applyTheme(
 
 /** Applies the mode against the active theme's variant, never in isolation. */
 export function applyMode(mode: ThemeMode): void {
-  applyWithViewTransition(() => applyThemeMode(mode, selectedVariant));
+  applyWithViewTransition(() => {
+    applyThemeMode(mode, selectedVariant);
+    rememberBootLook();
+  });
 }
 
 /**
