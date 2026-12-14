@@ -19,7 +19,7 @@ const cases: UseCase[] = [
     surfaces: ["nav:home"],
     journeys: ["shell-navigation", "sidebar-toolbar"],
     web: "required",
-    ios: "backlog",
+    ios: { excluded: "The rail, auxiliary sidebar and shared drawer are the web app's layout; the iPhone app keeps its own native navigation, Settings screen and panels.", decision: "SPEC.md#the-three-sidebar-shell-is-the-web-layout-2026-12-14" },
   },
   {
     id: "SHELL-002",
@@ -29,7 +29,7 @@ const cases: UseCase[] = [
     surfaces: ["nav:page", "nav:kanban", "nav:settings"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],
     web: "required",
-    ios: "backlog",
+    ios: { excluded: "The rail, auxiliary sidebar and shared drawer are the web app's layout; the iPhone app keeps its own native navigation, Settings screen and panels.", decision: "SPEC.md#the-three-sidebar-shell-is-the-web-layout-2026-12-14" },
   },
   {
     id: "SHELL-003",
@@ -44,7 +44,7 @@ const cases: UseCase[] = [
       "webawesome-controls",
     ],
     web: "required",
-    ios: "backlog",
+    ios: { excluded: "The rail, auxiliary sidebar and shared drawer are the web app's layout; the iPhone app keeps its own native navigation, Settings screen and panels.", decision: "SPEC.md#the-three-sidebar-shell-is-the-web-layout-2026-12-14" },
   },
   {
     id: "SHELL-004",
@@ -65,7 +65,7 @@ const cases: UseCase[] = [
     surfaces: ["nav:session", "nav:bot", "route:POST /__hui/sessions/:id/open"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],
     web: "required",
-    ios: "backlog",
+    ios: { excluded: "The rail, auxiliary sidebar and shared drawer are the web app's layout; the iPhone app keeps its own native navigation, Settings screen and panels.", decision: "SPEC.md#the-three-sidebar-shell-is-the-web-layout-2026-12-14" },
   },
   {
     id: "SHELL-006",
@@ -106,7 +106,7 @@ const cases: UseCase[] = [
       "visual-parity-2026-09-24",
     ],
     web: "required",
-    ios: "backlog",
+    ios: { excluded: "The rail, auxiliary sidebar and shared drawer are the web app's layout; the iPhone app keeps its own native navigation, Settings screen and panels.", decision: "SPEC.md#the-three-sidebar-shell-is-the-web-layout-2026-12-14" },
   },
   {
     id: "SHELL-012",
@@ -121,7 +121,7 @@ const cases: UseCase[] = [
       "sidebar-toolbar",
     ],
     web: "required",
-    ios: "backlog",
+    ios: { excluded: "The rail, auxiliary sidebar and shared drawer are the web app's layout; the iPhone app keeps its own native navigation, Settings screen and panels.", decision: "SPEC.md#the-three-sidebar-shell-is-the-web-layout-2026-12-14" },
   },
   {
     id: "SHELL-013",
@@ -551,7 +551,7 @@ const cases: UseCase[] = [
     surfaces: [],
     journeys: ["work-pane", "bots"],
     web: "required",
-    ios: "backlog",
+    ios: { excluded: "The rail, auxiliary sidebar and shared drawer are the web app's layout; the iPhone app keeps its own native navigation, Settings screen and panels.", decision: "SPEC.md#the-three-sidebar-shell-is-the-web-layout-2026-12-14" },
   },
 ];
 

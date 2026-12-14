@@ -12,7 +12,7 @@ test("Home shows the new-session form with the icon rail, the Agents sidebar and
   await expect(screen.getByLabel(/^Not selected, status idle/u)).toBeVisible();
   await expect(screen.getByTestId("session-title")).toBeHidden();
   const rail = screen.getByLabel("Primary navigation");
-  for (const name of ["New session", "Agents", "Bots", "Contributions", "Kanban", "Sessions", "Usage", "Settings"]) {
+  for (const name of ["PI", "Agents", "Bots", "Contributions", "Kanban", "Sessions", "Usage", "Settings"]) {
     await expect(rail.getByLabel(name, { exact: true })).toBeVisible();
   }
   await expect(rail.getByLabel("Agents", { exact: true })).toHaveAttribute("aria-current", "page");

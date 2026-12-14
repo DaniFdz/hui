@@ -771,7 +771,7 @@ function renderRail(props: ShellProps) {
     <a
       class="rail-brand"
       href="/"
-      aria-label="New session"
+      aria-label="PI"
       draggable="false"
       @click=${(event: MouseEvent) => railLink(event, props.onOpenAgents)}
     >

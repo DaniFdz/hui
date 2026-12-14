@@ -10,7 +10,7 @@ const cases: UseCase[] = [
     surfaces: ["nav:settings"],
     journeys: ["gateway-settings", "shell-navigation", "visual-parity-2026-09-24"],
     web: "required",
-    ios: "backlog",
+    ios: { excluded: "The rail, auxiliary sidebar and shared drawer are the web app's layout; the iPhone app keeps its own native navigation, Settings screen and panels.", decision: "SPEC.md#the-three-sidebar-shell-is-the-web-layout-2026-12-14" },
   },
   {
     id: "SET-002",

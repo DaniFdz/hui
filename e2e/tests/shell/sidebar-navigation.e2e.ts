@@ -26,7 +26,7 @@ test("the rail lists compact icon destinations with Settings at the bottom, and 
     expect(box.y).toBeGreaterThan(previous);
     previous = box.y;
   }
-  await expect(link("New session")).toBeVisible();
+  await expect(link("PI")).toBeVisible();
   await expect(link("Settings")).toBeVisible();
   const settingsBox = await link("Settings").boundingBox();
   assert(settingsBox);

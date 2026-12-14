@@ -115,7 +115,7 @@ test("the rail lists compact icon destinations with Settings at the bottom", () 
   const nav = rendered.slice(rendered.indexOf('<nav class="shell-rail"'), rendered.indexOf("</nav>", rendered.indexOf('<nav class="shell-rail"')));
   const items = nav.slice(nav.indexOf(">") + 1);
   const labels = [...items.matchAll(/aria-label=(?:"([^"]+)"|([^\s>]+))/gu)].map((match) => match[1] ?? match[2]);
-  assert.deepEqual(labels, ["New session", "Agents", "Bots", "Dashboard", "Contributions", "Kanban", "Sessions", "Usage", "Settings"]);
+  assert.deepEqual(labels, ["PI", "Agents", "Bots", "Dashboard", "Contributions", "Kanban", "Sessions", "Usage", "Settings"]);
   assert.doesNotMatch(nav, /rail-item__label|nav-item__text|sidebar-tabs|>Agents<|>Settings</u, "the rail keeps only icons; names are accessible labels and tooltips");
   assert.match(nav, /rail-spacer[\s\S]*aria-label=(?:"Settings"|Settings)/u, "Settings sits at the bottom, after a spacer");
   assert.match(nav, /data-testid="nav-settings"/);

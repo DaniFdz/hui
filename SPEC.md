@@ -2482,6 +2482,10 @@ The contract is [docs/api.md#bots](docs/api.md#bots).
 
 ## Decisions
 
+### The three-sidebar shell is the web layout (2026-12-14)
+
+The icon rail, the auxiliary sidebar, the shared Settings drawer and the right-panel chrome are the gateway web app's layout. The iPhone app keeps its own native navigation, Back, Settings screen and panels, so the web-layout shell use cases (opening Home and reducing it to the rail, the rail's destinations, the rail and auxiliary drawer on a narrow screen, and the shared right-panel chrome) are excluded on iOS rather than left on its backlog.
+
 ### The shell has an icon rail, an auxiliary sidebar and one right-panel chrome (2026-12-14)
 
 The owner asked to rebuild the UI "similar to Hermes and Openclaw": a compact

@@ -12,7 +12,7 @@ const cases: UseCase[] = [
     surfaces: ["route:GET /__hui/bots", "route:GET /__hui/bots/events", "nav:bot", "nav:bots"],
     journeys: ["bots"],
     web: "required",
-    ios: "backlog",
+    ios: { excluded: "The rail, auxiliary sidebar and shared drawer are the web app's layout; the iPhone app keeps its own native navigation, Settings screen and panels.", decision: "SPEC.md#the-three-sidebar-shell-is-the-web-layout-2026-12-14" },
   },
   {
     id: "BOT-003",
@@ -77,7 +77,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-009",
     title: "Tell what each bot is doing from the roster",
-    behaviour: "A bot with nothing running and nothing unread sleeps with closed eyes and a z; one that finished a turn nobody read shows a green dot and marks the Bots rail destination while Agents shows; one at work has no badge. Waiting for an answer shows a hand and \"Waiting for your answer\", a failed or unreachable one a warning or a plug, and the bot whose chat is open stays awake with no badge, even when a list read arrives after its turn ended.",
+    behaviour: "A bot with nothing running and nothing unread sleeps with closed eyes and a z; one that finished a turn nobody read shows a green dot and marks the Bots tab while Agents shows; one at work has no badge. Waiting for an answer shows a hand and \"Waiting for your answer\", a failed or unreachable one a warning or a plug, and the bot whose chat is open stays awake with no badge, even when a list read arrives after its turn ended.",
     spec: ["SPEC.md#bots", "SPEC.md#resting-bots-sleep-and-a-green-dot-means-done-2026-10-19", "SPEC.md#bots-have-animated-faces-2026-10-06"],
     surfaces: ["route:GET /__hui/bots/events"],
     journeys: ["bot-faces"],
@@ -177,7 +177,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-019",
     title: "Read a bot's overview",
-    behaviour: "The overview, under a shared right-panel header naming it with Expand and Close, shows the bot's face, name, title and what it is doing with Edit; Routines and Triggers with a switch each and a + that opens their page on its add form; Activity, the latest runs of both, newest first; and Setup rows for Tagging, Model, Tools & skills, Memory, Calls and Workspace. Each row opens its page, whose Back returns to the overview with the focus on that row; a wide panel splits it in two columns.",
+    behaviour: "The overview shows the bot's face, name, title and what it is doing with Edit; Routines and Triggers with a switch each and a + that opens their page on its add form; Activity, the latest runs of both, newest first; and Setup rows for Tagging, Model, Tools & skills, Memory, Calls and Workspace. Each row opens its page, whose Back returns to the overview with the focus on that row; a wide panel splits it in two columns.",
     spec: ["SPEC.md#bots", "SPEC.md#the-bot-panel-is-a-profile-you-can-resize-and-expand-2026-10-16"],
     surfaces: ["route:GET /__hui/automation", "route:GET /__hui/bots/:id/triggers"],
     journeys: ["bots"],
