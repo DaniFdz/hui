@@ -27,6 +27,10 @@ import { waitFor } from "../test-support/wait-for.ts";
 const root = await mkdtemp(join(tmpdir(), "hui-durable-home-"));
 process.env["HOME"] = root;
 process.env["XDG_CONFIG_HOME"] = join(root, "config");
+// The fixture providers answer on 127.0.0.1, so no catalog pass of this file needs the network: offline, a pass settles
+// the store without leaving a fetch in flight for a list read. Set before any runtime is built, which is when a runtime
+// reads it.
+process.env["PI_OFFLINE"] = "1";
 afterAll(() => rm(root, { recursive: true, force: true }));
 const { DurableHost, durableContext, harnessSettings, registryCaller } = await import("./durable-host.ts");
 const { createDurableBots } = await import("../bots/durable-access.ts");
@@ -41,6 +45,8 @@ const { recordUsage } = await import(new URL("./harness/usage.js", import.meta.r
 const { estimateTextTokens } = await import("@earendil-works/pi-ai/utils/estimate");
 const { getCurrentSystemPrompt, getCurrentTools } = await import("@earendil-works/pi-ai/utils/transcript");
 const { contextParts, durableConversationId, durableReference, expandSkill, startDurable } = await import("./durable.ts");
+const { catalogStore } = await import("./model-catalog.ts");
+const { PROVIDERS_DIR, writeProviderSelections } = await import("./hui-models.ts");
 const { autonomousSection, DurablePrompt, projectContextFile } = await import("./durable-prompt.ts");
 const { importPiSession } = await import("./pi-import.ts");
 const { searchTranscripts } = await import("./transcript-search.ts");
@@ -1461,6 +1467,28 @@ test("transcript search finds a text in a Durable conversation and in a PI file,
   ]);
   assert.deepEqual(await searchTranscripts(host, [source, moved], "warp drive"), [], "an inlined skill is not what the chat shows");
   assert.equal((await searchTranscripts(host, [moved], "any NEWS"))[0]?.snippet, "Any news?");
+});
+
+test("a Durable model list restores the catalog a pass saved after its runtime was built", { timeout: 30_000 }, async (t) => {
+  const f = await fixture(t);
+  const models = JSON.parse(await readFile(join(f.agentDir, "models.json"), "utf8"));
+  models.providers.anthropic = {};
+  await writeFile(join(f.agentDir, "models.json"), JSON.stringify(models));
+  await writeFile(join(f.agentDir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "fixture-key" } }), { mode: 0o600 });
+  // The runtime that restores HUI's catalog is the combined one a HUI connection configures; a session runtime that only
+  // loads PI's models.json keeps the models it started with until it is reopened.
+  await writeProviderSelections({ openai: { models: [] } });
+  t.onTestFinished(() => rm(join(PROVIDERS_DIR, "models.json"), { force: true }));
+  const session = await startDurable({ cwd: f.cwd, model: "hui-e2e/fixture", thinking: "low" }, f.host());
+  const before = await session.listModels();
+  assert(before.some((model) => model.provider === "anthropic"), "the connected provider's pinned models are listed");
+  assert(!before.some((model) => model.id === "claude-from-the-catalog"));
+
+  await catalogStore().write("anthropic", { models: [{
+    id: "claude-from-the-catalog", name: "Claude From The Catalog", provider: "anthropic", api: "anthropic-messages", baseUrl: "https://api.anthropic.com", reasoning: false,
+    contextWindow: 200_000, maxTokens: 8_192, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  }], lastModified: Date.parse("2100-01-01T00:00:00Z") });
+  await waitFor("the catalog the store gained", async () => (await session.listModels()).some((model) => model.provider === "anthropic" && model.id === "claude-from-the-catalog" && model.contextWindow === 200_000));
 });
 
 test("model and thinking changes persist on the conversation", { timeout: 30_000 }, async (t) => {

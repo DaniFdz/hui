@@ -406,6 +406,15 @@ const cases: UseCase[] = [
     phone: "backlog",
   },
   {
+    id: "SET-109",
+    title: "See the models a newer upstream catalog added",
+    behaviour: "A card's Models disclosure lists HUI's own copy of the pi.dev catalog as well as the models the pinned Pi data ships, restored without a network: an OpenAI model released upstream after that data is listed with its context and output limits beside the pinned models, and is ticked, saved and offered like any of them.",
+    spec: ["docs/api.md#model-catalog-selection", "docs/api.md#hui-managed-model-providers"],
+    surfaces: ["settings-page:models", "route:GET /__hui/providers"],
+    web: "required",
+    phone: "backlog",
+  },
+  {
     id: "SET-038",
     title: "Remove a provider connection",
     behaviour: "“Remove” on a card asks whether to remove the HUI connection and its saved credentials; “Confirm removal” removes the card with “Connection removed. PI configuration is unchanged.” and models PI configures itself stay available, while “Keep connection” leaves it as it was.",
@@ -617,8 +626,8 @@ const cases: UseCase[] = [
   {
     id: "SET-107",
     title: "Choose how HUI's supervisor decides, and how a new session starts",
-    behaviour: "Settings → Tools → Supervisor → “How HUI's supervisor decides” offers Auto (the default) and Rules only and is kept after a reload: Auto asks the supervisor route, or the utility model when no such route is set, what an Autonomous session that stopped should do next; Rules only resumes a run HUI lost and raises its cards without spending a model call. The same section's “How new sessions start” offers Plan-first (the default) and Full-auto for a session nobody picks a mode for: Plan-first asks the session to submit its plan and stop until the operator or its Chief approve it, Full-auto records the plan on the dashboard and lets the session carry on to a draft pull request. Both are kept after a reload, and New Session opens on the one chosen.",
-    spec: ["docs/api.md#the-supervisor"],
+    behaviour: "Settings → Tools → Supervisor → “How HUI's supervisor decides” offers Auto (the default) and Rules only and is kept after a reload: Auto asks the supervisor route, or the utility model when no such route is set, what an Autonomous session that stopped should do next; Rules only resumes a run HUI lost and raises its cards without spending a model call. The same section's “How new sessions start” offers Off (the default), Plan-first and Full-auto for a session nobody picks a mode for: Off leaves the session to the operator with no supervisor behind it, Plan-first asks the session to submit its plan and stop until the operator or its Chief approve it, Full-auto records the plan on the dashboard and lets the session carry on to a draft pull request. Each setting is kept after a reload, and New Session opens on the chosen mode.",
+    spec: ["docs/api.md#the-supervisor", "SPEC.md#off-is-the-default-a-new-session-starts-on-2026-12-14"],
     surfaces: ["setting:sessions.supervisorMode", "setting:sessions.autonomousDefault"],
     journeys: ["gateway-settings"],
     web: "required",
@@ -1069,7 +1078,7 @@ const cases: UseCase[] = [
     phone: "required",
   },
   {
-    id: "SET-109",
+    id: "SET-110",
     title: "Search and read the web without the managed browser",
     behaviour:
       "HUI ships two more tools of its own, “web_search” and “web_fetch”. Settings → Tool catalog lists each under the HUI source as a row of its own — its name, its own description and its tag — and counts both in the shipped-tool total. “Search tools” filters those rows: typing “web_search” leaves the “web_search” row drawn and hides the “web_fetch” one, and clearing the field draws both again.",

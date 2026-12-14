@@ -496,8 +496,9 @@
   opacity: 1;
 }
 
+/* A chief's face beside a group's ＋ and ⋯ is a drawing, not an icon: it keeps the size its own rule gives it. */
 .app-shell .sidebar-recent-sessions__toolbar svg,
-.app-shell .sidebar-session-group-actions svg {
+.app-shell .sidebar-session-group-actions svg:not(.bot-face) {
   width: 14px;
   height: 14px;
 }

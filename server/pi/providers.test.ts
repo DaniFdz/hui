@@ -43,9 +43,15 @@ expectTypeOf<ProviderSnapshot>().toEqualTypeOf<OriginalProviderSnapshot>();
 expectTypeOf<ProviderTest>().toEqualTypeOf<OriginalProviderTest>();
 expectTypeOf<ProviderQuota>().toEqualTypeOf<OriginalProviderQuota>();
 import { ProviderService, ProviderInputError, stoppedLogin } from "./providers.ts";
+import { catalogStore } from "../runtimes/model-catalog.ts";
 import { createSessionModelRuntime, readProviderSelections, writeProviderSelections } from "../runtimes/hui-models.ts";
 import { filterConfiguredModels } from "../runtimes/pi-models.ts";
 import { waitFor } from "../test-support/wait-for.ts";
+
+// Sign-in is local here, so no catalog pass of this file needs the network: offline, a pass settles the store without
+// leaving a fetch in flight for the snapshot that must restore what another writer saved. Set before any runtime is
+// built, since that is when a runtime reads it.
+process.env["PI_OFFLINE"] = "1";
 
 async function fixture(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "hui-provider-test-"));
@@ -62,6 +68,21 @@ async function until<T extends object>(read: () => Promise<T>, predicate: (value
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const fixtureCredential = { type: "oauth" as const, access: "fixture-access", refresh: "fixture-refresh", expires: Date.now() + 3600_000 };
+
+test("a snapshot lists the model the persisted catalog gained after its runtime was built", async (t) => {
+  const { dir, service } = await fixture(t);
+  await writeFile(join(dir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "hui-key" } }), { mode: 0o600 });
+  const before = (await service.snapshot()).providers.find((provider) => provider.id === "anthropic")!;
+  assert.equal(before.authenticated, true);
+  assert(!before.models.some((model) => model.id === "claude-from-the-catalog"));
+  await catalogStore(dir).write("anthropic", { models: [{
+    id: "claude-from-the-catalog", name: "Claude From The Catalog", provider: "anthropic", api: "anthropic-messages", baseUrl: "https://api.anthropic.com", reasoning: false,
+    contextWindow: 200_000, maxTokens: 8_192, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  }], lastModified: Date.parse("2100-01-01T00:00:00Z") });
+  // A snapshot restores the store once the pass that started with the runtime is done, never during it.
+  await until(() => service.snapshot(), (snapshot) => snapshot.providers.find((provider) => provider.id === "anthropic")!
+    .models.some((model) => model.id === "claude-from-the-catalog" && model.contextWindow === 200_000));
+});
 
 test("built-in API key login stores credentials only in HUI and redacts snapshots", async (t) => {
   const { dir, service } = await fixture(t);

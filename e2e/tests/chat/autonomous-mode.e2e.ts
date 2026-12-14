@@ -1,6 +1,6 @@
 /** The model chip's reasoning controls offer Off, Plan-first and Full-auto, keep the choice with the session, wait for a
- * run to settle, start New Session on Settings' own default, reach a worker, and a session a Chief of Staff starts runs
- * Autonomous under it (CHAT-088). */
+ * run to settle, start New Session on Settings' own default, draw that mode as a switch on New Session's form itself in
+ * step with the chip, reach a worker, and a session a Chief of Staff starts runs Autonomous under it (CHAT-088). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -87,9 +87,9 @@ test("New Session opens on Settings' default each time and carries the mode it w
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Start on Full-auto");
-  // Settings ships plan-first as the default, and the form may choose another mode before it starts the session.
+  // Settings ships Off as the default, and the form may choose another mode before it starts the session.
   await picker.tap();
-  await expect(autonomy().getByRole("radio", { name: "Plan-first" })).toHaveAttribute("aria-checked", "true");
+  await expect(autonomy().getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
   await autonomy().getByRole("radio", { name: "Full-auto" }).tap();
   await expect(picker).toHaveAccessibleName(/^Model: .+ · Thinking: .+, full-auto$/u);
   await picker.tap();
@@ -103,7 +103,34 @@ test("New Session opens on Settings' default each time and carries the mode it w
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Back to the default");
   await picker.tap();
-  await expect(autonomy().getByRole("radio", { name: "Plan-first" })).toHaveAttribute("aria-checked", "true");
+  await expect(autonomy().getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+});
+
+test("New Session draws the mode it starts on as a three-way switch, and the switch and the model picker stay in step", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const autonomySwitch = screen.getByTestId("new-session-autonomy-switch");
+  const picker = screen.getByTestId("model-picker-trigger");
+  const autonomy = () => screen.getByRole("radiogroup", { name: "Autonomy" });
+  const option = (name: string) => autonomySwitch.getByRole("button", { name });
+  await hui.open("/");
+  await screen.getByPlaceholder("~/").fill(hui.workspace);
+  await screen.getByPlaceholder("What should this session work on?").fill("Start on Full-auto");
+
+  // The mode is on the form itself, so it is read and changed without opening the model chip first: one tap switches it.
+  await expect(autonomySwitch).toBeVisible();
+  await expect(autonomySwitch).toHaveAccessibleName("Choose autonomy mode");
+  await expect(option("Off")).toHaveAttribute("aria-pressed", "true");
+  await option("Full-auto").tap();
+  await expect(option("Full-auto")).toHaveAttribute("aria-pressed", "true");
+  await expect(option("Plan-first")).toHaveAttribute("aria-pressed", "false");
+
+  // One choice, two controls: the model chip opens on the mode the form shows, and its own choice moves the switch.
+  await picker.tap();
+  await expect(autonomy().getByRole("radio", { name: "Full-auto" })).toHaveAttribute("aria-checked", "true");
+  await autonomy().getByRole("radio", { name: "Off" }).tap();
+  await expect(option("Off")).toHaveAttribute("aria-pressed", "true");
+  await expect(option("Full-auto")).toHaveAttribute("aria-pressed", "false");
+  await picker.tap();
+  await expect(picker).toHaveAccessibleName(/^Model: .+ · Thinking: .+$/u);
 });
 
 test("Full-auto reaches a session on a worker, and stays with it", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {

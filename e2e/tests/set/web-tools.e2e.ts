@@ -1,11 +1,11 @@
-/** Settings → Tool catalog lists HUI's own web search and web fetch tools beside the other shipped tools (SET-109). */
+/** Settings → Tool catalog lists HUI's own web search and web fetch tools beside the other shipped tools (SET-110). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
 type Tool = { name: string; source: string; description: string; defaultEnabled: boolean };
 type Tools = { tools: Tool[] };
 
-test("The Tool catalog lists HUI's web search and web fetch tools", { tags: ["SET-109"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("The Tool catalog lists HUI's web search and web fetch tools", { tags: ["SET-110"], platforms: ["web"] }, async ({ screen, hui }) => {
   const catalog = await hui.api<Tools>("GET", "/__hui/tools");
   const webTools = catalog.tools.filter((tool) => tool.name === "web_search" || tool.name === "web_fetch");
   expect(webTools.map((tool) => tool.name).sort()).toEqual(["web_fetch", "web_search"]);

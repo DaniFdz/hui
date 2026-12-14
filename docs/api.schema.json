@@ -926,6 +926,10 @@
       "anyOf": [
         {
           "type": "string",
+          "const": "off"
+        },
+        {
+          "type": "string",
           "const": "plan-first"
         },
         {

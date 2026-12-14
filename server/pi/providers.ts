@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { ModelRuntime, readStoredCredential } from "@earendil-works/pi-coding-agent";
 import type { ProviderLogin, ProviderLoginFailure, ProviderLoginFlow, ProviderQuota, ProviderSnapshot, ProviderSummary, ProviderTest } from "../api/providers.ts";
 import { createHuiModelRuntime, PROVIDERS_DIR, readProviderSelections, writeProviderSelections } from "../runtimes/hui-models.ts";
+import { restoreModelCatalog } from "../runtimes/model-catalog.ts";
 import { ProviderAccounts, credentialStore } from "./provider-accounts.ts";
 import { credentialEmail } from "./provider-identity.ts";
 import { fetchProviderQuota } from "./provider-quota.ts";
@@ -105,6 +106,7 @@ export class ProviderService {
   }
   async snapshot(): Promise<ProviderSnapshot> {
     const runtime = await this.runtime();
+    await restoreModelCatalog(runtime);
     const selections = await readProviderSelections(this.dir);
     const allAccounts = await this.accounts.all();
     const providers: ProviderSummary[] = await Promise.all(runtime.getProviders().filter((provider) => provider.auth.apiKey?.login || provider.auth.oauth).map(async (provider) => ({

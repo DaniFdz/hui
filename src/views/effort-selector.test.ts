@@ -169,6 +169,18 @@ test("the panel body is placement-free, so the model picker and Settings draw th
   assert.match(body, /aria-checked=true[^>]*>Off<\/button>/u);
   assert.match(body, /aria-checked=false[^>]*>Plan-first<\/button>/u);
   assert.match(body, /aria-checked=false[^>]*>Full-auto<\/button>/u);
+  // Each one names its own mode, so the sheet can tint the two Autonomous choices apart from Off and from Speed.
+  for (const mode of ["off", "plan-first", "full-auto"]) {
+    assert.match(body, new RegExp(`class="chat-controls__speed-option" data-autonomy-option=${mode} `, "u"));
+  }
+  assert.equal(body.split("data-autonomy-option=").length - 1, 3, "the Speed pair is not an Autonomy choice");
+  // The pressed option keeps the panel's neutral card and a stronger edge, and only its text names the mode, so Autonomy
+  // reads as quietly as Speed beside it.
+  for (const [mode, tone] of [["plan-first", "--link"], ["full-auto", "--warn"]] as const) {
+    const rule = new RegExp(`\\.chat-controls__speed-option\\[aria-checked="true"\\]\\[data-autonomy-option="${mode}"\\] \\{([^}]*)\\}`, "u").exec(styles)?.[1] ?? "";
+    assert.match(rule, new RegExp(`border-color: var\\(--border-strong\\);\\s*color: var\\(${tone}\\);`, "u"), `${mode} takes the stronger edge and its own text colour`);
+    assert.doesNotMatch(rule, /background/u, "no tinted box under the pressed mode");
+  }
   // The same body, unaltered, is what the standalone trigger holds.
   const standalone = markup(renderEffortSelector({
     label: "Thinking", level: "high", levels: ["off", "low", "medium", "high"], disabled: false,

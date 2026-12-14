@@ -1047,7 +1047,11 @@ or Retry-After are respected, with a one-minute retry cooldown when unavailable.
 The highest-priority ready account is reconsidered for every new request.
 A HUI selection overrides only the matching provider; an empty HUI model list
 selects nothing. Remaining PI models follow the operator's `models.json`
-provider/model selection using the `model-name` extension's rules. HUI owns three model roles over that catalog: **primary** starts
+provider/model selection using the `model-name` extension's rules. The catalog
+itself follows pi.dev: HUI refreshes its own copy of the upstream model list in
+the background for providers that hold a credential, so a model released
+upstream appears without a HUI release. A new model is never selected for the
+operator. HUI owns three model roles over that catalog: **primary** starts
 normal sessions, **fallback** is derived from it and always equal to it — the key
 stays in the settings document only for compatibility, so no separately chosen retry
 model survives a read, and the model-switch retry that once handed a failed turn to a
@@ -5986,8 +5990,9 @@ the session that records its plan and carries on. The record keeps `autonomous: 
 that carries only the older boolean reads as Plan-first.
 
 - **A new session starts where Settings says.** Settings → Tools → Supervisor gains **How new sessions start**,
-  `sessions.autonomousDefault`: Plan-first unless the operator saves Full-auto. Off is never a default, only a choice on
-  the form, so a session nobody chose a mode for still asks before it writes code.
+  `sessions.autonomousDefault`: Off unless the operator saves Plan-first or Full-auto, so an untouched HUI never supervises
+  a session nobody made Autonomous. Its own rule is
+  [Off is the default a new session starts on](#off-is-the-default-a-new-session-starts-on-2026-12-14).
 - **The plan is a card, not a stopping reply.** `submit_plan` writes the plan, its digest, the files it reserves, the
   sessions it builds on and the contract revision it was written against into the session's row on the shared board, and
   returns at once. In Off and Plan-first it raises one `plan` ask the operator can answer after a reload; in Full-auto it
@@ -6162,3 +6167,35 @@ card now links the pull requests the session that asked it created.
   keeps that label and that address in its head, as it drew them before.
 - **A link opens GitHub in a new tab**, carrying `noreferrer noopener`, and leaves HUI where it was:
   the card's options, its box for words, **Open session**, **Dismiss** and its context are unchanged.
+
+### New Session names its autonomy mode on the form (2026-12-14)
+
+The owner started a chat without noticing which Autonomy mode it would run in: the choice existed only inside the model
+chip's popover, so the form looked the same whichever mode it was about to start.
+
+- **The mode is a switch on the form itself.** New Session draws `Off`, `Plan-first` and `Full-auto` side by side in the
+  row that holds the group and checkout picks, in the reasoning panel's own order and words, with the mode it will start
+  on pressed. The operator reads the choice without opening anything and changes it with one click rather than through a
+  menu.
+- **Two controls, one value.** The switch and the model chip's Autonomy control both read and write the form's mode: a
+  choice in either moves the other, and the session starts on what both show.
+- **The two Autonomous modes read apart.** The pressed Plan-first and Full-auto options carry the accent and warning
+  text colours the reasoning panel already gives them, and Off stays neutral, so a mode that writes code without asking
+  is not a button that looks like the others.
+- **The switch stays quiet.** Its untouched options are muted text in a plain track, and only the pressed one is a raised
+  pill, so the three choices sit beside the other picks rather than above them.
+
+### Off is the default a new session starts on (2026-12-14)
+
+The owner asked that an HUI nobody has touched never supervise a session: Plan-first was the default, so New Session
+opened on a mode the operator never chose, and HUI's supervisor went on driving a session nobody had made Autonomous.
+The default is now **Off**.
+
+- **Three choices, Off first.** Settings → Tools → Supervisor → **How new sessions start** offers the same three modes
+  the session's own form does: Off, Plan-first and Full-auto, and New Session opens on whichever one is saved. Off has
+  no supervisor behind it, Plan-first submits a plan and stops for approval, and Full-auto records the plan and carries
+  on to a draft pull request.
+- **A saved choice is kept.** A gateway whose settings name Plan-first or Full-auto keeps it, so the change takes
+  nothing away from an operator who chose one. Only a value never saved, or one HUI does not know, falls to Off.
+- **A group's own Default autonomy still wins.** A group that states one starts its sessions in it, Off included, and
+  **Use global default** is the choice that follows Settings.

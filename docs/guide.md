@@ -626,7 +626,9 @@ can return; drafts survive that reload too.
 Open **Settings → Models** and choose **Connect a provider**. The wizard moves through five steps: the provider,
 the way you sign in, the provider's own sign-in, the model you want to start with, and a check of that model with
 a real reply. HUI stores these connections under `~/.config/hui/providers/` (or
-`$XDG_CONFIG_HOME/hui/providers/`), separately from PI. Credentials are not returned by status/config APIs.
+`$XDG_CONFIG_HOME/hui/providers/`), separately from PI, along with `models-store.json`, the pi.dev model catalog
+HUI fetched so a model released upstream appears without a HUI release. Credentials are not returned by
+status/config APIs.
 
 **ChatGPT.** Choose **OpenAI** and then one of its two connections:
 
@@ -773,17 +775,20 @@ choices are kept per session and apply to its next model request; a proxy that
 does not support fast mode serves the request at standard speed or refuses it.
 
 Under Speed, **Autonomy** chooses how much the session decides on its own: **Off**,
-**Plan-first** or **Full-auto**, in the composer and on New Session. Plan-first and
-Full-auto make the session drive its task to a draft pull request at whatever Effort
-you picked, and it follows the staff pack's own `chief-mode` skill in its own
-checkout. It investigates, then submits its plan with `submit_plan`: one card on the
-dashboard with the plan in it and three answers — approve and hand it to the group's
-Chief, approve and keep it in this chat, or ask for changes. Plan-first changes
-nothing until you or its chief answer; Full-auto records the same plan on the
-dashboard and carries on. The plan takes the form that explains the change: a
-before/after card for a screen or control change, a diagram for an architecture or
-flow change, a table or chart for numbers, and a short text plan when nothing visual
-helps; a session its chief started writes it in its reply, because the chief reads
+**Plan-first** or **Full-auto**, in the composer and on New Session. New Session's
+form carries the same three modes as a small switch beside the group and checkout
+picks, so the mode it will start on is on screen before you open the model chip and
+one tap changes it; either control changes the same choice. Plan-first and Full-auto
+make the session drive its task to a draft pull request at whatever Effort you
+picked, and it follows the staff pack's own `chief-mode` skill in its own checkout.
+It investigates, then submits its plan with `submit_plan`: one card on the dashboard
+with the plan in it and three answers — approve and hand it to the group's Chief,
+approve and keep it in this chat, or ask for changes. Plan-first changes nothing
+until you or its chief answer; Full-auto records the same plan on the dashboard and
+carries on. The plan takes the form that explains the change: a before/after card for
+a screen or control change, a diagram for an architecture or flow change, a table or
+chart for numbers, and a short text plan when nothing visual helps; a session its
+chief started writes it in its reply, because the chief reads
 text. After approval it
 gives every step to a subagent, one task each, and the subagents work in the
 session's own checkout, so the branch and the pull request are the session's and a
@@ -803,8 +808,9 @@ stops watching it, unless the gateway restarted since. HUI's supervisor keeps a
 stalled session moving inside the gateway: it continues one that stopped, answers a
 question that is the session's own, and leaves your decisions on the dashboard.
 New Session opens on Settings → Tools → Supervisor's **How new sessions start**,
-which ships as Plan-first; Full-auto is the other choice there, and Off is always a
-choice on the form.
+which ships as Off, so no supervisor continues a session you did not make Autonomous.
+Plan-first and Full-auto are the other choices there, and the form always offers Off
+too.
 
 ## Bots
 

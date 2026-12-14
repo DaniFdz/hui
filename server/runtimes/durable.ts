@@ -31,6 +31,7 @@ import { QuestionBox, type QuestionDraft } from "./question-box.ts";
 import { DurableExtensions, ExtensionMessageEntry, isCustomInput, reportedSessionCost, sessionCostOf, type CustomMessage, type ExtensionSession } from "./durable-extensions.ts";
 import { filterConfiguredModels } from "./pi-models.ts";
 import { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX, withRecallFooter } from "./compaction-recall.ts";
+import { restoreModelCatalog } from "./model-catalog.ts";
 import { fitThinking, modelControls, piThinking } from "./model-controls.ts";
 import {
   fileFromMessages, imageFromMessages, latestRunUsage, promptPayload, restoreAttachmentNames, toolOutput, transcriptFrom,
@@ -1433,6 +1434,7 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
   }
 
   async listModels(): Promise<readonly RuntimeModel[]> {
+    await restoreModelCatalog(this.#host.models);
     const catalog = (await this.#host.models.getAvailable()).map((model) => ({
       provider: model.provider, id: model.id, name: model.name,
       ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
