@@ -11,13 +11,20 @@
  * charge: a stop becomes `ask_operator`, and a question becomes `escalate_dashboard`. So does an answer that would take
  * an action only the operator may take (`OPERATOR_ONLY_CATEGORIES` in `supervisor-guards.ts`), which is the one list
  * both prompts and that post-check read.
+ *
+ * A call that produced nothing at all (HUI's own timeout, an empty answer, a reasoning-only one) is asked once more with
+ * the same prompt before it fails closed, because a provider stall has decided nothing and the card it would raise is
+ * the operator's work. Any other failure, such as a refusal or a rejected key, is not asked twice: it would fail the
+ * same way.
  */
 import type { Settings } from "../api/settings.ts";
-import { runPiUtilityPrompt } from "../runtimes/pi.ts";
+import { isRetryableUtilityError, runPiUtilityPrompt } from "../runtimes/pi.ts";
 import { OPERATOR_ONLY_CATEGORIES, operatorOnlyCategoriesIn, type OperatorOnlyCategory } from "./supervisor-guards.ts";
 
-/** The model gets 25 s: a supervisor that hangs would hold the session's turn end behind it. */
+/** The model gets 25 s per attempt: a supervisor that hangs would hold the session's turn end behind it. */
 export const SUPERVISOR_JUDGE_TIMEOUT_MS = 25_000;
+/** How many times one verdict is asked. A second attempt at most, so a stalled provider costs a minute and not a card. */
+export const SUPERVISOR_JUDGE_ATTEMPTS = 2;
 /** The most of a digest's last assistant reply the prompt carries: enough to read the stop, never a whole plan. */
 export const SUPERVISOR_DIGEST_REPLY_MAX = 1_200;
 
@@ -212,7 +219,14 @@ export function createSupervisorJudge(options: {
   const timeoutMs = options.timeoutMs ?? SUPERVISOR_JUDGE_TIMEOUT_MS;
 
   async function ask(request: { model: string; cwd: string; prompt: string }): Promise<string> {
-    return run({ cwd: request.cwd, model: request.model, prompt: request.prompt, timeoutMs });
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await run({ cwd: request.cwd, model: request.model, prompt: request.prompt, timeoutMs });
+      } catch (error) {
+        // Only a failure the utility call marked retryable is asked again: the same digest, a fresh 25 s.
+        if (attempt >= SUPERVISOR_JUDGE_ATTEMPTS || !isRetryableUtilityError(error)) throw error;
+      }
+    }
   }
 
   return {
