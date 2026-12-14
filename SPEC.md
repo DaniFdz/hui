@@ -560,6 +560,60 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 
 ---
 
+## Motion
+
+HUI moves in one language, and the surfaces that used to jump arrive instead.
+
+- **Six tokens, one source.** `openclaw-reference/base.css` defines the easings
+  `--ease-out`, `--ease-in-out` and `--ease-spring`, and the durations
+  `--duration-fast` (100ms), `--duration-normal` (180ms) and `--duration-slow`
+  (300ms). Every `transition` and `animation` in HUI's own stylesheets names its
+  easing as one of those tokens, or as `linear` or `steps()` where a shimmer or a
+  stepped reveal is deliberate, and every `transition` takes its length from a
+  duration token. A loop keeps its own speed: a 1.45s skeleton or a 2.4s breather
+  is a designed pace, not chrome. `src/styles/motion.test.ts` enforces this and
+  that every animated keyframe is still defined, so a rename cannot silently stop
+  a loop.
+- **The pinned OpenClaw snapshot stays verbatim** except two sheets the motion
+  work had to reach: `base.css` names one duration for the theme reveal's group
+  and its image, because Chromium otherwise ends the transition at the group's
+  250ms default and clips the circle at two thirds, and `select-picker.css` adds
+  the list's arrival. `manifest.json` records both as excerpts, with their source
+  hashes, and `reference.test.ts` holds the counts.
+- **Reduced motion is a still page, not a broken one.** A universal reset under
+  `prefers-reduced-motion: reduce` collapses every animation and transition to
+  0.01ms, so nothing loops. What each looping indicator then shows is its still
+  state: a spinner keeps a static ring, a shimmering label keeps its plain ink, a
+  pulse dot holds full opacity. An indicator never freezes into something that
+  looks broken or disappears.
+- **A fold moves both ways and stays lazy.** Opening the activity trail or the
+  card of calls it holds draws its body with a short rise and fade. Closing it
+  plays that motion back over the body before the fold closes, through the Web
+  Animations API, so the body is on screen for the close it is animating; a fold
+  that cannot play — no Web Animations, a page asking for reduced motion, a body
+  the page is not painting — takes the browser's own toggle and closes at once.
+  A closed fold still draws no body and no call rows, and the keyboard's click
+  takes the same path.
+- **A widget card eases to the height its widget reports** instead of jumping,
+  including when the widget is promoted to full screen, and a card whose widget
+  has not reported yet keeps its placeholder height.
+- **A modal box arrives** — transparent, a few pixels down and slightly smaller,
+  settling over 180ms with its backdrop fading behind it — and it leaves that way
+  only where the box outlives `close()`. HUI's views unmount a closed dialog in
+  the same update, so today the entry is what is seen; the exit needs a view that
+  holds the node until the transition ends. Reduced motion keeps the box instant.
+- **The picker's list arrives instead of blinking**, on both the library's path
+  and HUI's fallback, with a slight rise and scale over 100ms. Its exit is the
+  library's: both paths take the menu out of layout the moment it closes, so
+  there is no state left to animate, and the close stays instant.
+- **A theme change is one circular reveal.** The recolour paints inside
+  `document.startViewTransition` with `theme-transition` on the root, so the new
+  theme grows out of the middle of the window over 300ms rather than cutting. A
+  browser without that API, a page asking for reduced motion, and the boot paint
+  all recolour directly; a second change during a reveal applies at once.
+
+---
+
 ## Usage reporting
 
 Usage follows OpenClaw's reporting layout with HUI's recorded data:
