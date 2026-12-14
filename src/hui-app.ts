@@ -15,7 +15,7 @@ import { renderDirectoryPicker } from "./views/directory-picker.ts";
 import { renderSessionPane } from "./views/session-pane.ts";
 import { sessionTreeIds } from "./lib/session/tree.ts";
 import { forgetConversation } from "./lib/session/offline-store.ts";
-import { isSubagentActive, latestSubagentBatch, subagentVisualState } from "./lib/subagent-activity.ts";
+import { isSubagentActive, latestSubagentBatch } from "./lib/subagent-activity.ts";
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import type { QuestionnaireCard } from "./components/questionnaire-card.ts";
 import { ToastRelay, ToastSurface, type ToastPort } from "./components/ui-sdk/toast.ts";
@@ -69,6 +69,7 @@ import { BotToolsController } from "./controllers/bot-tools-controller.ts";
 import { BotTriggersController } from "./controllers/bot-triggers-controller.ts";
 import { renderBotArchiveDialog, renderBotDeleteDialog, renderBotPanel, renderBotPlaceholder } from "./views/bots.ts";
 import type { RunStatusProps } from "./views/chat/run-status.ts";
+import { runStatus, runStatusIndicator } from "./lib/chat/run-status.ts";
 import { renderBotExportDialog, renderBotImportDialog } from "./views/bot-import.ts";
 import { BotImportController } from "./controllers/bot-import-controller.ts";
 import { renderUpdateDialog } from "./views/update-dialog.ts";
@@ -2451,18 +2452,22 @@ export class HuiApp extends HuiElement {
 
   /**
    * The dot a bot's closed panel toggle carries: a question first, then a failure, then work under way, read from the
-   * same queue the panel's Work section draws and the same run its Run status sections show.
+   * same run its Run status sections print and the same queue its Work section draws, so the dot cannot name a state the
+   * panel has stopped showing.
    */
   private botPanelIndicator(queue: WorkQueue, run: RunStatusProps | undefined): HomeBot["indicator"] {
-    const needsYou = queue.rows.filter((row) => row.lane === "needs-you");
-    const helpers = run?.subagents.map((task) => subagentVisualState(task.status)) ?? [];
-    const watchers = run?.watchers?.watchers.map((watcher) => watcher.state) ?? [];
-    if (run?.waiting || needsYou.some((row) => row.session.status === "waiting")) return "waiting";
-    if (needsYou.length || helpers.includes("failed") || helpers.includes("cancelled") || watchers.some((state) => state === "failed" || state === "dead")) return "attention";
-    if (run?.streaming || queue.counts.working
-      || ["running", "starting", "reconnecting"].includes(run?.session.status ?? "")
-      || helpers.includes("running") || helpers.includes("queued") || watchers.includes("running")) return "running";
-    return undefined;
+    const model = runStatus({
+      goal: run?.session.goal,
+      progress: run?.session.progress,
+      subagents: run?.subagents ?? [],
+      childSessions: queue.rows.map((row) => row.session),
+      watchers: run?.watchers?.watchers,
+      streaming: run?.streaming ?? false,
+      waiting: run?.waiting ?? false,
+    });
+    // A child the sections leave out of their live count — one starting, reconnecting or in the background — is still
+    // work under way for the bot's own queue.
+    return runStatusIndicator(model) ?? (queue.counts.working ? "running" : undefined);
   }
 
   /** Session lists never show bot chats; the Bots tab lists their bots. The

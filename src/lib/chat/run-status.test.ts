@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { ProgressCard, SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
 import { FINISHED_BATCH_VISIBLE_MS } from "../subagent-activity.ts";
-import { goalSectionStatus, goalStatusLabel, runStatus, runStatusHeadCopyTiming, runStatusMorphBoxes, runStatusMorphPhase, runStatusMorphTiming, runStatusPanelChosen, runStatusPanelOpen, runStatusSessions, runStatusTriggerPainted, type RunStatusPanelState } from "./run-status.ts";
+import { goalSectionStatus, goalStatusLabel, runStatus, runStatusHeadCopyTiming, runStatusIndicator, runStatusMorphBoxes, runStatusMorphPhase, runStatusMorphTiming, runStatusPanelChosen, runStatusPanelOpen, runStatusSessions, runStatusTriggerPainted, type RunStatusPanelState } from "./run-status.ts";
 
 const now = Date.parse("2026-11-14T12:00:00.000Z");
 const startedAt = new Date(now - 60_000).toISOString();
@@ -433,6 +433,22 @@ test("a finished batch leaves the trigger once it has been gone for an hour", ()
   const expired = runStatus({ goal: undefined, progress: undefined, subagents: [old], streaming: false, waiting: false, now });
   assert.equal(expired.visible, false);
   assert.equal(expired.helpers, undefined);
+});
+
+test("a closed surface's dot reads the run's own model, so a state its cards stopped showing leaves no dot", () => {
+  const child = (status: SessionView["status"]) => ({ id: `child-${status}`, title: "Child", parentId: "s", status } as SessionView);
+  const indicator = (options: Partial<Parameters<typeof runStatus>[0]>) => runStatusIndicator(runStatus({ goal: undefined, progress: undefined, subagents: [], streaming: false, waiting: false, now, ...options }));
+  const long = new Date(now - FINISHED_BATCH_VISIBLE_MS - 60_000).toISOString();
+  const expired = { ...task("a", "failed"), startedAt: new Date(now - FINISHED_BATCH_VISIBLE_MS - 120_000).toISOString(), updatedAt: long };
+  assert.equal(indicator({ waiting: true }), "waiting", "a question outranks everything");
+  assert.equal(indicator({ childSessions: [child("waiting")] }), "waiting", "and so does a child's question");
+  assert.equal(indicator({ goal: goal("blocked") }), "attention");
+  assert.equal(indicator({ subagents: [task("a", "failed")] }), "attention", "a failed helper in the batch the card still shows");
+  assert.equal(indicator({ subagents: [expired] }), undefined, "a failure the card dropped an hour ago asks for nothing");
+  assert.equal(indicator({ childSessions: [child("error")] }), "attention");
+  assert.equal(indicator({ streaming: true }), "running");
+  assert.equal(indicator({ childSessions: [child("running")] }), "running");
+  assert.equal(indicator({}), undefined, "a run with nothing live and nothing wrong carries no dot");
 });
 
 test("a new conversation draws the pill with its panel closed", () => {

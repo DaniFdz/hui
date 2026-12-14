@@ -7,7 +7,7 @@ import type { RunStatusProps } from "./chat/run-status.ts";
 import type { WatcherActivityProps } from "./chat/watcher-activity.ts";
 import type { BotView } from "../lib/bots/bots.ts";
 import { botWorkQueue, botWorkQueues, EMPTY_WORK_QUEUE } from "../lib/bots/work-queue.ts";
-import type { SessionView } from "../api/sessions.ts";
+import type { SessionGoal, SessionView } from "../api/sessions.ts";
 import type { AutomationRun } from "../api/schema/automation.ts";
 import { formatTimestamp } from "./settings-automation.ts";
 
@@ -702,6 +702,18 @@ test("the overview draws a bot chat's Run status under Work, and nothing at all 
   assert.doesNotMatch(empty, /bot-run-status|data-testid="bot-run-status"/u);
   // The sections are the popover's own rows, so a helper row closes a popover only when it sits in one.
   assert.match(read("./chat/run-status.ts"), /closest\("wa-popover"\)[\s\S]{0,90}?\?\.hide\?\.\(\)/u);
+});
+
+test("a bot panel's Goal section names the goal's own state, because no popover head sits above it", () => {
+  const page = (status: SessionGoal["status"]) => markup(renderBotPanel({
+    ...overviewProps({ queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} }),
+    runStatus: runStatusProps({
+      session: startedSession("chat-b1", "Ada", { goal: { objective: "Cut the build in half", status, createdAt: at(1), continuations: 0 } as SessionView["goal"] }),
+      streaming: false,
+    }),
+  }));
+  assert.match(page("paused"), /data-status=paused>Goal paused</u);
+  assert.match(page("blocked"), /data-status=blocked>Goal blocked</u);
 });
 
 test("a session row's status word shares the row with its title, which keeps a readable floor", () => {

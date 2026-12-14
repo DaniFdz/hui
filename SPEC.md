@@ -4335,8 +4335,9 @@ leading edge — a message mark for a question, an alert for a failure, an alert
 spinner for a turn at work, an unread dot, a quiet ring at rest — then the session's title, and under it its status in
 words ("Running", "Waiting for your answer", "Error", "Idle") followed by the one line the Run status section prints
 for the same session: the question it holds, why it stopped, the worktree it is preparing, its plan's done of total and
-current step, or its latest pull request. How long ago it last moved keeps the row's end. A row that needs the operator
-carries its tint and a rule down that leading edge, deepening under the pointer or the keyboard, and an unread row's
+current step, or its latest pull request. How long ago it last moved keeps the row's end. A row holding a question or a
+failure carries its tint and a rule down that leading edge, deepening under the pointer or the keyboard; a machine HUI
+cannot reach sits in the same lane and keeps a plain row, because it is nothing the operator can clear. An unread row's
 title is heavy. Its link is `/sessions/<id>`, and a plain click or Enter opens that chat in the app,
 while a new-tab or new-window click (and Ctrl, ⌘, Shift or a middle click) keeps the bare link. The queue draws its
 first eight rows and **Show N more** draws the rest in place, per bot and never remembered.
@@ -4348,17 +4349,20 @@ background watchers. The header pill that drew them on an ordinary conversation 
 not the trigger and not the popover — because the panel beside that chat is the surface, and the two would have said the
 same thing twice. The panel's overview draws those same four sections, in that order, in one card directly under
 **Work**: the goal with its controls and its measured runs, the plan with its steps, Recompute and total, the helper rows
-and the watcher rows, all the markup the popover holds and none of its own. A conversation with none of the four adds no
-card. The card follows the chat live, without the panel being reopened: a helper that starts, a plan that moves or a
-watcher that settles redraws it. A helper row opens that subagent's session as it does in the popover, and closes a
-popover only when it sits in one. The panel's content is built by the chat's own pane, which owns that conversation's
-goal editor, its plan refresh and its watchers, and it reports a change to the shell only when one of those inputs
-changes: an idle conversation redraws nothing. The docked panel stays open by default on a wide window and a phone opens
-it as a sheet (see [The bot panel is a profile you can resize and
+and the watcher rows, all the markup the popover holds and none of its own. Its Goal section names the goal's own state
+in every case (*Goal paused*, *Goal blocked*) rather than leaving the word to a head, because the sidebar has no popover
+head above it. A conversation with none of the four adds no card. The card follows the chat live, without the panel being
+reopened: a helper that starts, a plan that moves or a watcher that settles redraws it. A helper row opens that
+subagent's session as it does in the popover, and closes a popover only when it sits in one. The panel's content is built
+by the chat's own pane, which owns that conversation's goal editor, its plan refresh and its watchers, and it skips its
+report — and so the shell's redraw of the panel — while one of those inputs matches the last one it sent, so a chat that
+redraws for its own reasons never redraws the panel. The docked panel stays open by default on a wide window and a phone
+opens it as a sheet (see [The bot panel is a profile you can resize and
 expand](#the-bot-panel-is-a-profile-you-can-resize-and-expand-2026-10-16)); a previous bot's run never paints on another
 bot's panel. With the panel closed, the bot-panel toggle carries the state as a 6px dot in its corner — the warn tone
-for a question, the danger tone for a failure, the accent while work is under way — and its accessible name stays
-*Show the bot panel*.
+for a question, the danger tone for what the run flags (a blocked goal, a failed helper, watcher or session), the accent
+while work is under way — read from the same run the panel's own sections print, so a failure their batch has stopped
+showing leaves no dot behind. Its accessible name stays *Show the bot panel*.
 
 ### A bot's roster row counts and lists the work it started (2026-11-25)
 

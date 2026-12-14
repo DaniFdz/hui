@@ -509,3 +509,14 @@ export function runStatus(options: {
     summary: `Run status: ${parts.join(", ")}`,
   };
 }
+
+/**
+ * The dot a closed surface carries for this run — the bot panel's toggle — read from the model the run's own sections
+ * print, so the dot cannot name a state no card shows: the same question first, then what needs attention, then work
+ * under way.
+ */
+export function runStatusIndicator(model: Pick<RunStatusModel, "tone" | "attention">): "waiting" | "attention" | "running" | undefined {
+  if (model.tone === "waiting") return "waiting";
+  if (model.attention) return "attention";
+  return model.tone === "running" ? "running" : undefined;
+}
