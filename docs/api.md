@@ -4785,6 +4785,19 @@ recent request the same way, because a failed answer stays out of the model's
 context and a bare nudge leaves it nothing to resume. Any other session returns
 400. Running, queued or waiting sessions return 409.
 
+### `GET /__hui/sessions/:id/time-split`
+
+Returns `SessionTimeSplit`: `{ "workingMs": number, "toolMs": number, "waitingMs": number, "idleMs": number }` for the session's current Durable conversation, read newest first in pages (20, then 200) with a macrotask yield between pages. Only user, assistant and tool-result messages with a finite non-negative timestamp are read; system, compaction, reset, call and extension entries are skipped, so earlier work stays counted across a `/clear`. A rewind continues in a new conversation and reads only its history.
+
+The four parts are disjoint and sum to the recorded span, from the first counted timestamp to the last entry's end (an answer's `timestamp + durationMs` when that is later). There is no trailing wait after the last entry.
+
+- **workingMs** is the sum of assistant message `durationMs`. When an answer that used tools has no duration, it runs to the earliest start its declared tool results prove (`timestamp - durationMs`, or the result's timestamp without one); an answer with no duration and no tool result adds no working time.
+- **toolMs** is the union of `[timestamp - durationMs, timestamp]` over tool results, so overlapping parallel calls count once. A result without a duration runs from the end of the answer that declared it to its own timestamp.
+- **waitingMs** is the time from the end of a finished non-tool answer to the next operator message. HUI control prompts, subagent completion events, supervisor continuations, routines, triggers, other bots and other agents' messages are not the operator; the pause before one of those is idle.
+- **idleMs** is the rest of the span, including gaps no recorded duration proves and pauses before non-operator input. Where intervals overlap, Working wins over Tool calls, which wins over Waiting on you.
+
+Sessions on a remote worker, or still on PI's worker without a `durable:<id>` reference, return 409 with `SessionError` and are not read here; a PI session appears once `hui doctor --fix` moves it. An unknown session returns 404 and an unreadable Durable store returns 502. Nothing is cached or persisted.
+
 ### `GET /__hui/sessions/:id/models`
 
 Returns `{ "models": RuntimeModel[] }` from the live runtime. A session that is

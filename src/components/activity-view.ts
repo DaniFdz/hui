@@ -1,28 +1,32 @@
 /**
  * `<hui-activity-view>`: the Activity inspector for any agent or bot session, hosted in the Work pane (`views/work/activity.ts`)
- * and in a bot's side panel (`views/bots.ts`). Renders three affectUI-inspired surfaces behind `<hui-tabs>`:
- * spatial Live Agent & Bot Tree, Trace Waterfall (KPI strip + time-axis ruler + bordered bars) and 2D squarified
- * Context Map (gliding pastel tiles + hatched Free headroom). State arrives from `lib/session/activity-store.ts`.
+ * and in a bot's side panel (`views/bots.ts`). Renders four affectUI-inspired surfaces behind `<hui-tabs>`:
+ * spatial Live Agent & Bot Tree, Trace Waterfall (KPI strip + time-axis ruler + bordered bars), 2D squarified
+ * Context Map (gliding pastel tiles + hatched Free headroom) and the Agent Time Split card. State arrives from
+ * `lib/session/activity-store.ts`; the Time split is read from `GET /__hui/sessions/:id/time-split` when opened.
  */
 import { html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { HuiElement } from "../lit/hui-element.ts";
 import { buildSessionTrace, type SessionTrace, type TraceInputEntry, type TraceSpan, type TraceSpanKind, type TraceTurn } from "../lib/agent-trace.ts";
+import { formatActivityTimeSplitDuration } from "../lib/agent-time-split.ts";
 import { formatCompactDuration, sessionAgentTree, type AgentTreeNode } from "../lib/agent-tree.ts";
 import { compactTokens, contextBreakdown } from "../lib/context-breakdown.ts";
 import { activityGlobalState, activitySessionState, subscribeActivity } from "../lib/session/activity-store.ts";
+import { loadSessionTimeSplit, type SessionTimeSplit } from "../api/sessions.ts";
 import { buildContextTiles, type ContextMapTile } from "../lib/treemap.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import type { CoordinationSnapshot } from "../api/schema/coordination.ts";
 import type { SubagentTaskView } from "../api/schema/session-events.ts";
 import type { SessionGroup } from "../api/schema/sessions.ts";
+import "./agent-time-split.ts";
 import "./agent-tree.ts";
 import "./ui-sdk/tabs.ts";
 import type { HuiTab } from "./ui-sdk/tabs.ts";
 
 loadViewAssets(() => import("../styles/agent-activity.css"));
 
-export type ActivitySubTab = "tree" | "trace" | "context";
+export type ActivitySubTab = "tree" | "trace" | "context" | "time";
 
 const sparkleIcon = html`<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2 14.4 9.6 22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4Z" /></svg>`;
 const gridIcon = html`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>`;
@@ -60,6 +64,8 @@ export class HuiActivityView extends HuiElement {
   @state() private selectedTileId = "";
   #stop: (() => void) | undefined;
   #subscribedFor = "";
+  #time: { sessionId: string; loading: boolean; data?: SessionTimeSplit; error?: string; request: number; statusKey: string } | undefined;
+  #queuedTimeLoad = false;
   #treeCache: { groups: readonly SessionGroup[]; sessionId: string; board: CoordinationSnapshot | undefined; root: AgentTreeNode | undefined } | undefined;
   #traceCache: { transcript: readonly TraceInputEntry[]; subagents: readonly SubagentTaskView[]; trace: SessionTrace } | undefined;
 
@@ -80,6 +86,7 @@ export class HuiActivityView extends HuiElement {
     this.#stop?.();
     this.#stop = undefined;
     this.#subscribedFor = "";
+    this.#time = undefined;
     super.disconnectedCallback();
   }
 
@@ -89,7 +96,64 @@ export class HuiActivityView extends HuiElement {
       this.selectedTurn = -1;
       this.selectedSpanId = "";
       this.selectedTileId = "";
+      this.#time = undefined;
     }
+  }
+
+  override updated() {
+    if (!this.visible || this.tab !== "time") return;
+    const sessionId = this.sessionId;
+    if (!sessionId) return;
+    const time = this.#time;
+    if (!time || time.sessionId !== sessionId || (!time.loading && time.statusKey !== this.#sessionStatus())) this.#scheduleTimeLoad();
+  }
+
+  /** Reads the split after the update finishes, so the element does not schedule another update inside its own. */
+  #scheduleTimeLoad(): void {
+    if (this.#queuedTimeLoad) return;
+    this.#queuedTimeLoad = true;
+    queueMicrotask(() => {
+      this.#queuedTimeLoad = false;
+      if (!this.isConnected || !this.visible || this.tab !== "time" || !this.sessionId) return;
+      const time = this.#time;
+      if (!time || time.sessionId !== this.sessionId) this.#loadTime();
+      else if (!time.loading && time.statusKey !== this.#sessionStatus()) this.#loadTime();
+    });
+  }
+
+  #sessionStatus(): string {
+    for (const group of activityGlobalState().groups) {
+      const found = group.sessions.find((session) => session.id === this.sessionId);
+      if (found) return found.status;
+    }
+    return "";
+  }
+
+  #loadTime(): void {
+    const sessionId = this.sessionId;
+    if (!sessionId) return;
+    const previous = this.#time?.sessionId === sessionId ? this.#time : undefined;
+    const request = (previous?.request ?? 0) + 1;
+    const statusKey = this.#sessionStatus();
+    this.#time = {
+      sessionId, loading: true, error: "", request, statusKey,
+      ...(previous?.data ? { data: previous.data } : {}),
+    };
+    this.requestUpdate();
+    void loadSessionTimeSplit(sessionId).then((data) => {
+      const held = this.#time;
+      if (!held || held.request !== request || held.sessionId !== sessionId) return;
+      this.#time = { sessionId, loading: false, data, error: "", request, statusKey };
+      this.requestUpdate();
+    }).catch((error: unknown) => {
+      const held = this.#time;
+      if (!held || held.request !== request || held.sessionId !== sessionId) return;
+      this.#time = {
+        ...held, loading: false,
+        error: error instanceof Error ? error.message : "Could not read this session's time split.",
+      };
+      this.requestUpdate();
+    });
   }
 
   #cachedTree(groups: readonly SessionGroup[], board: CoordinationSnapshot | undefined): AgentTreeNode | undefined {
@@ -123,6 +187,7 @@ export class HuiActivityView extends HuiElement {
       mk("tree", "Tree", treeCount > 1 ? String(treeCount) : undefined),
       mk("trace", "Trace", turnCount > 0 ? String(turnCount) : undefined),
       mk("context", "Context", percent !== null && percent !== undefined ? `${Math.round(percent)}%` : undefined),
+      mk("time", "Time"),
     ];
   }
 
@@ -318,6 +383,44 @@ export class HuiActivityView extends HuiElement {
     </div>`;
   }
 
+  private renderTime() {
+    const sessionId = this.sessionId;
+    const time = this.#time?.sessionId === sessionId ? this.#time : undefined;
+    if (!time || (!time.data && time.loading)) {
+      return html`<p class="agent-activity__empty" data-testid="activity-time-loading" role="status">Reading this session's recorded time…</p>`;
+    }
+    if (!time.data) {
+      return html`<div class="callout danger" role="alert" data-testid="activity-time-error">${time.error || "Could not read this session's time split."}
+        <button type="button" class="btn btn--sm" @click=${() => { this.#loadTime(); }}>Retry</button></div>`;
+    }
+    const data = time.data;
+    const slices = [
+      { id: "working", label: "Working", ms: data.workingMs },
+      { id: "tool", label: "Tool calls", ms: data.toolMs },
+      { id: "waiting", label: "Waiting on you", ms: data.waitingMs },
+      { id: "idle", label: "Idle", ms: data.idleMs },
+    ];
+    if (data.workingMs + data.toolMs + data.waitingMs + data.idleMs <= 0) {
+      return html`<p class="agent-activity__empty" data-testid="activity-time-empty">No recorded time yet. This session's time split appears once a turn has run.</p>`;
+    }
+    const live = this.#sessionStatus() === "running" || this.#sessionStatus() === "starting" || this.#sessionStatus() === "reconnecting";
+    return html`<div class="activity-time" data-testid="activity-time" aria-busy=${String(time.loading)}>
+      <hui-agent-time-split
+        .slices=${slices}
+        .live=${live}
+        heading="Time split"
+        .formatDuration=${formatActivityTimeSplitDuration}
+        actionLabel=${time.loading ? "Refreshing…" : "Refresh"}
+        .busy=${time.loading}
+        .onAction=${() => { this.#loadTime(); }}
+      ></hui-agent-time-split>
+      ${time.error
+        ? html`<p class="callout warning activity-time__error" role="alert" data-testid="activity-time-error">${time.error}
+          <button type="button" class="btn btn--sm" @click=${() => { this.#loadTime(); }}>Retry</button></p>`
+        : nothing}
+    </div>`;
+  }
+
   override render() {
     if (!this.visible) return nothing;
     const global = activityGlobalState();
@@ -330,14 +433,16 @@ export class HuiActivityView extends HuiElement {
         .tabs=${this.tabs(root?.rollup.total ?? 0, trace.turns.length, session?.usage?.percent)}
         @hui-tab-select=${(event: CustomEvent<{ value: string }>) => {
           const next = event.detail.value;
-          if (next === "tree" || next === "trace" || next === "context") this.tab = next;
+          if (next === "tree" || next === "trace" || next === "context" || next === "time") this.tab = next;
         }}></hui-tabs>
       <div class="agent-activity__body">
         ${this.tab === "tree"
           ? this.renderTree(root, global.onOpenSession)
           : this.tab === "trace"
             ? this.renderTrace(trace.turns, global.onOpenSession)
-            : this.renderContext(session)}
+            : this.tab === "time"
+              ? this.renderTime()
+              : this.renderContext(session)}
       </div>
     </div>`;
   }

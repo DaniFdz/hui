@@ -146,6 +146,7 @@ const CASES: Case[] = [
   ["DELETE /__hui/sessions/missing/watchers/w1", 404, ["error"], true],
   ["DELETE /__hui/sessions/missing", 404, ["error"], true],
   ["POST /__hui/sessions/missing/prompt", 404, ["error"], true],
+  ["GET /__hui/sessions/missing/time-split", 404, ["error"], true],
   ["GET /__hui/themes/file/missing", 404, ["error"], true],
   ["GET /__hui/coordination", 200, ["asks", "counts", "groups", "revision"], false],
   ["GET /__hui/asks", 200, ["asks", "counts", "revision"], false],
@@ -199,7 +200,7 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (path.startsWith("/__hui/datadog")) expectSchema(DatadogError, body);
     if (path.startsWith("/__hui/asks") || /^\/__hui\/coordination\/sessions\//u.test(path)) expectSchema(CoordinationError, body);
     if (path.startsWith("/__hui/jira") || /\/jira(?:\/|$)/u.test(path)) expectSchema(JiraError, body);
-    if (/^\/__hui\/(?:session-groups(?:\/[^/]+)?|sessions(?:\/[^/]+(?:\/(?:prompt|steer|follow-up|continue|compact|reload|abort|rewind|resume|question|fork|fast|connect))?)?)$/u.test(path)) expectSchema(SessionError, body);
+    if (/^\/__hui\/(?:session-groups(?:\/[^/]+)?|sessions(?:\/[^/]+(?:\/(?:prompt|steer|follow-up|continue|compact|reload|abort|rewind|resume|question|fork|fast|connect|time-split))?)?)$/u.test(path)) expectSchema(SessionError, body);
   }
   if (response.status === 200) {
     if (path === "/__hui/health") expectSchema(GatewayHealth, body);

@@ -10,7 +10,8 @@ import type { BotService } from "../bots/service.ts";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import type { RouteSchema } from "../api/index.ts";
 import { SessionTools, ToolsError, routeSchemas as toolsRouteSchemas } from "../api/tools.ts";
-import { isAutonomousMode, SessionAutonomousResponse, SessionConnectResponse, SessionError, SessionFastResponse, SessionOk, SessionPromptResponse, SessionResponse, sessionActionRouteSchemas, type AutonomousMode } from "../api/sessions.ts";
+import { isAutonomousMode, SessionAutonomousResponse, SessionConnectResponse, SessionError, SessionFastResponse, SessionOk, SessionPromptResponse, SessionResponse, SessionTimeSplit, sessionActionRouteSchemas, type AutonomousMode } from "../api/sessions.ts";
+import { readSessionTimeSplit, SessionTimeSplitError } from "../sessions/time-split.ts";
 import { SessionClearResponse, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionOpenResponse, SessionThinkingResponse, SideQuestionResult, routeSchemas as sessionEventRouteSchemas } from "../api/session-events.ts";
 
 import { readHuiSettings } from "../hui-settings.ts";
@@ -40,7 +41,7 @@ export const routeSchemas: RouteSchema[] = [
 
 /** Session actions and live catalogs, all addressed by HUI's own session id. */
 const SESSION_ACTION =
-  /^\/__hui\/sessions\/([^/]+)\/(open|prompt|continue|resume|steer|steer-now|follow-up|btw|queue|events|connect|models|commands|tools|model|thinking|fast|autonomous|question|abort|clear|reload|compact|rewind|fork|goal|progress)$/;
+  /^\/__hui\/sessions\/([^/]+)\/(open|prompt|continue|resume|steer|steer-now|follow-up|btw|queue|events|connect|models|commands|time-split|tools|model|thinking|fast|autonomous|question|abort|clear|reload|compact|rewind|fork|goal|progress)$/;
 
 export function createSessionActionRoutes(deps: {
   lifecycle: Pick<ReturnType<typeof createSessionLifecycle>, "updateSession" | "forkRequest" | "forkFromSession">;
@@ -348,6 +349,15 @@ export function createSessionActionRoutes(deps: {
           return reply(SessionError, {
             error: error instanceof Error ? error.message : `The runtime could not list its ${action[2]}.`,
           }, error instanceof SessionBusyError ? 409 : 400);
+        }
+      }
+      if (action[2] === "time-split" && method === "GET") {
+        try {
+          return reply(SessionTimeSplit, await readSessionTimeSplit(record));
+        } catch (error) {
+          return reply(SessionError, {
+            error: error instanceof Error ? error.message : "Could not read this session's time split.",
+          }, error instanceof SessionTimeSplitError ? 409 : 502);
         }
       }
       if (action[2] === "model" && method === "POST") {

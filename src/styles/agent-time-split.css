@@ -1,0 +1,278 @@
+/*
+ * affectUI-inspired Agent Time Split card (`<hui-agent-time-split>`): thin tick
+ * strip under the total, coloured parts with times and shares, hover/focus
+ * dimming, a live shimmer on the last working tick, container-query legend
+ * under 420px and reduced-motion support. No blur layers.
+ */
+.ats-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  container-type: inline-size;
+}
+
+.ats-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--card) 88%, var(--bg-hover));
+}
+
+.ats-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ats-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--session-color-purple);
+}
+
+.ats-action {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 140ms var(--ease-out, ease-out), border-color 140ms var(--ease-out, ease-out);
+}
+
+.ats-action:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong, var(--accent));
+}
+
+.ats-action:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.ats-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ats-body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+}
+
+.ats-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.ats-total {
+  color: var(--text-strong);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ats-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.ats-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: opacity 140ms var(--ease-out, ease-out);
+}
+
+.ats-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--slice-color, var(--muted));
+}
+
+.ats-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 22px;
+  min-width: 0;
+}
+
+.ats-tick {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 1.5px;
+  background: var(--slice-color, var(--muted));
+  transform-origin: bottom;
+  animation: ats-tick-in 320ms var(--ease-out, ease-out) both;
+  animation-delay: min(calc(var(--ats-tick-order, 0) * 5ms), 360ms);
+  transition: opacity 140ms var(--ease-out, ease-out);
+}
+
+.ats-tick--live {
+  animation: ats-tick-in 320ms var(--ease-out, ease-out) both, ats-tick-live 1.5s ease-in-out 360ms infinite;
+}
+
+.ats-tick--dim,
+.ats-legend__item--dim,
+.ats-part--dim {
+  opacity: 0.24;
+}
+
+.ats-parts {
+  display: grid;
+  grid-template-columns: repeat(var(--ats-parts, 1), minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.ats-part {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  padding: 1px 0 1px 9px;
+  border: 0;
+  border-left: 2px solid var(--slice-color, var(--muted));
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: default;
+  transition: opacity 140ms var(--ease-out, ease-out);
+}
+
+.ats-part:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.ats-part__value {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ats-part__share {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.ats-part__label {
+  display: none;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+@keyframes ats-tick-in {
+  from { opacity: 0; transform: scaleY(0.2); }
+  to { opacity: 1; transform: scaleY(1); }
+}
+
+@keyframes ats-tick-live {
+  0%, 100% { opacity: 1; transform: scaleY(1); }
+  50% { opacity: 0.4; transform: scaleY(0.72); }
+}
+
+@container (max-width: 420px) {
+  .ats-legend {
+    display: none;
+  }
+
+  .ats-part__label {
+    display: block;
+  }
+
+  .ats-parts {
+    gap: 8px;
+  }
+
+  .ats-part {
+    padding-left: 7px;
+  }
+
+  .ats-head {
+    padding: 9px 12px;
+  }
+
+  .ats-body {
+    padding: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ats-tick,
+  .ats-tick--live {
+    animation: none;
+  }
+
+  .ats-tick,
+  .ats-legend__item,
+  .ats-part,
+  .ats-action {
+    transition: none;
+  }
+}
+
+.activity-time {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.activity-time__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
