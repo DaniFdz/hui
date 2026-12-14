@@ -98,7 +98,7 @@ test("the styles fill, grow and animate with the level; Ultra moves differently 
   assert.match(styles, /\[data-effort-boost="ultra"\] \.chat-controls__effort-gauge-orbit\s*\{\s*animation: chat-effort-ultra-orbit 2\.6s linear infinite;/su);
   assert.match(styles, /\[data-effort-boost="max"\] \.chat-controls__effort-gauge-arc\s*\{\s*animation: chat-effort-max-breathe/su);
   assert.match(styles, /\[data-effort-boost="ultra"\] \.chat-controls__reasoning-spectrum::after\s*\{\s*animation: chat-effort-ultra-shine 2\.6s linear infinite;/su);
-  assert.match(styles, /\.chat-controls__reasoning-slider\[data-effort-boost="ultra"\] \.chat-controls__reasoning-range ui-slider-thumb\s*\{\s*animation: chat-effort-ultra-thumb 1\.8s ease-in-out infinite;/su);
+  assert.match(styles, /\.chat-controls__reasoning-slider\[data-effort-boost="ultra"\] \.chat-controls__reasoning-range ui-slider-thumb\s*\{\s*animation: chat-effort-ultra-thumb 1\.8s var\(--ease-in-out\) infinite;/su);
   // Every stop still reads: passed, current, ahead.
   for (const state of ["passed", "current", "ahead"]) assert.match(styles, new RegExp(`\\.chat-controls__reasoning-dot\\[data-state="${state}"\\] \\{`, "u"));
   assert.match(styles, /@media \(prefers-reduced-motion: no-preference\)/u);

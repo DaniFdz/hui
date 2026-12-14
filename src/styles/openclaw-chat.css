@@ -259,8 +259,8 @@
 .chat-working-indicator { display: flex; align-items: center; gap: 10px; min-height: 36px; padding-block: 8px; color: var(--muted); font-size: 13px; line-height: 20px; }
 /* HUI's H: two breathing uprights connected by a steady central bridge. */
 .chat-working-indicator__mark { display: inline-grid; grid-template-columns: 3px 8px 3px; align-items: center; width: 14px; height: 16px; flex: none; color: var(--accent); }
-.chat-working-indicator__mark i { display: block; height: 16px; border-radius: 2px; background: currentColor; animation: huiWorkingUpright 1.8s ease-in-out infinite; }
-.chat-working-indicator__mark i:nth-child(2) { height: 3px; border-radius: 0; animation: huiWorkingBridge 1.8s ease-in-out infinite; }
+.chat-working-indicator__mark i { display: block; height: 16px; border-radius: 2px; background: currentColor; animation: huiWorkingUpright 1.8s var(--ease-in-out) infinite; }
+.chat-working-indicator__mark i:nth-child(2) { height: 3px; border-radius: 0; animation: huiWorkingBridge 1.8s var(--ease-in-out) infinite; }
 .chat-working-indicator__mark i:nth-child(3) { animation-delay: -.9s; }
 .chat-working-indicator__label { min-width: 0; }
 @keyframes huiWorkingUpright { 0%, 100% { transform: scaleY(1); opacity: 1; } 50% { transform: scaleY(.55); opacity: .6; } }
@@ -273,7 +273,7 @@
 .chat-text--collapsed { max-height: 13.5em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent); mask-image: linear-gradient(to bottom, #000 60%, transparent); }
 .chat-prompt-toggle { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 2px 0; border: 0; background: transparent; color: var(--muted); font: 500 var(--control-ui-text-sm)/1.4 var(--font-body); cursor: pointer; }
 .chat-prompt-toggle:hover, .chat-prompt-toggle:focus-visible { color: var(--text-strong); }
-.chat-prompt-toggle__icon { display: inline-flex; width: 14px; height: 14px; transition: transform .15s; }
+.chat-prompt-toggle__icon { display: inline-flex; width: 14px; height: 14px; transition: transform var(--duration-normal); }
 .chat-prompt-toggle__icon svg { width: 100%; height: 100%; }
 .chat-prompt-toggle__icon.is-open { transform: rotate(180deg); }
 .chat-send-status { display: block; margin-top: 6px; color: var(--muted); font-size: var(--control-ui-text-sm); }
@@ -556,10 +556,10 @@
    own ink, and the part the value fills sits inside either one. */
 .agent-chat__creating hui-progress :is(.hui-progress__track, [data-slot="progress-track"]) { position: relative; display: flex; width: 100%; height: 4px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--text-strong) 10%, transparent); }
 .agent-chat__creating hui-progress ui-progress { display: block; width: 100%; }
-.agent-chat__creating hui-progress :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { background: var(--accent); transition: width 200ms var(--ease-out); }
+.agent-chat__creating hui-progress :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { background: var(--accent); transition: width var(--duration-normal) var(--ease-out); }
 /* Nothing can say how far the work is: a half-track sweeps across it, as Web Awesome's own bar did, until a percent
    arrives and the indicator becomes that share of the track. */
-.agent-chat__creating hui-progress[data-indeterminate] :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { position: absolute; inset-block: 0; inset-inline-start: -50%; width: 50%; animation: hui-progress-indeterminate 2.5s infinite cubic-bezier(0.37, 0, 0.63, 1); }
+.agent-chat__creating hui-progress[data-indeterminate] :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { position: absolute; inset-block: 0; inset-inline-start: -50%; width: 50%; animation: hui-progress-indeterminate 2.5s infinite var(--ease-in-out); }
 @keyframes hui-progress-indeterminate {
   0% { inset-inline-start: -50%; }
   75%, 100% { inset-inline-start: 100%; }
@@ -635,7 +635,7 @@
   opacity: 0;
   pointer-events: none;
   transform: translateY(2px);
-  transition: opacity 100ms ease-out, transform 100ms ease-out;
+  transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
 }
 /* Anchor to the 14px glyph, not the larger accessible touch target. */
 .chat-action-tooltip {
@@ -701,7 +701,7 @@ hui-widget-card { display: block; width: 100%; }
 .hui-widget-card__icon svg { width: 16px; height: 16px; }
 .hui-widget-card__toggle svg { width: 15px; height: 15px; }
 .hui-widget-card__body { position: relative; min-height: 64px; padding: var(--widget-frame-inset, 12px); }
-.hui-widget-card__frame { display: block; width: 100%; height: var(--hui-widget-height, 160px); border: 0; background: transparent; }
+.hui-widget-card__frame { display: block; width: 100%; height: var(--hui-widget-height, 160px); border: 0; background: transparent; transition: height var(--duration-normal) var(--ease-out); }
 .hui-widget-card__loading,
 .hui-widget-card__placeholder { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .hui-widget-card__loading { position: absolute; inset: 0; background: var(--chat-attachment-surface, var(--bg)); }
@@ -1097,7 +1097,7 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
   display: grid; grid-template-columns: 16px fit-content(45%) minmax(0, 1fr) auto; align-items: center; gap: 8px;
   width: 100%; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 8px;
   background: transparent; color: var(--muted); text-align: left; font: inherit; cursor: pointer; list-style: none;
-  transition: background var(--duration-fast, .12s) ease, color var(--duration-fast, .12s) ease;
+  transition: background var(--duration-fast, .12s) var(--ease-out), color var(--duration-fast, .12s) var(--ease-out);
 }
 .chat-subagents__summary::-webkit-details-marker { display: none; }
 .chat-subagents__row:hover, .chat-subagents__row:focus-visible, .chat-subagents__summary:hover {
@@ -1108,7 +1108,7 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 .chat-subagents__label { overflow: hidden; color: var(--text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .chat-subagents__snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-subagents__time { color: var(--muted); font-variant-numeric: tabular-nums; }
-.chat-subagents__chevron { display: inline-flex; width: 14px; transition: transform .15s ease; transform: rotate(-90deg); }
+.chat-subagents__chevron { display: inline-flex; width: 14px; transition: transform var(--duration-normal) var(--ease-out); transform: rotate(-90deg); }
 .chat-subagents__chevron svg { width: 14px; height: 14px; }
 .chat-subagents--group[open] .chat-subagents__chevron { transform: none; }
 .chat-subagents__list { display: grid; gap: 1px; margin: 2px 0 0 15px; padding-left: 6px; border-left: 1px solid var(--border-subtle, var(--border)); }
@@ -1241,7 +1241,7 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
   color: var(--text); font-size: 12.5px; font-weight: 600;
   text-overflow: ellipsis; white-space: nowrap;
 }
-.chat-suggestion__chevron { display: inline-flex; flex: 0 0 auto; color: var(--muted); transition: transform 140ms var(--ease-out, ease-out); }
+.chat-suggestion__chevron { display: inline-flex; flex: 0 0 auto; color: var(--muted); transition: transform var(--duration-normal) var(--ease-out); }
 .chat-suggestion__chevron svg { width: 12px; height: 12px; }
 .chat-suggestion[open] .chat-suggestion__chevron { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .chat-suggestion__chevron { transition: none; } }
@@ -1421,7 +1421,7 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   border-radius: var(--radius-full);
   background: var(--accent);
   box-shadow: 0 1px 3px color-mix(in srgb, var(--text-strong) 28%, transparent);
-  transition: box-shadow 160ms var(--ease-out);
+  transition: box-shadow var(--duration-normal) var(--ease-out);
 }
 
 /* The ring the native input drew around its box now sits on the thumb: the range that takes the focus is inside it. */
@@ -1778,7 +1778,7 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
 
 .chat-controls__effort-gauge-arc {
   stroke: currentColor;
-  transition: stroke-dashoffset 200ms ease, stroke 200ms ease;
+  transition: stroke-dashoffset var(--duration-normal) var(--ease-out), stroke var(--duration-normal) var(--ease-out);
 }
 
 .chat-controls__effort-gauge--off .chat-controls__effort-gauge-arc {
@@ -1825,7 +1825,7 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
     color-mix(in srgb, var(--accent) 86%, white) 100%
   );
   clip-path: inset(0 calc((1 - var(--effort-fill, 0)) * 100%) 0 0);
-  transition: clip-path 180ms ease;
+  transition: clip-path var(--duration-normal) var(--ease-out);
   content: "";
 }
 
@@ -1868,7 +1868,7 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   border-radius: var(--radius-full);
   background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  transition: width 180ms ease, height 180ms ease;
+  transition: width var(--duration-normal) var(--ease-out), height var(--duration-normal) var(--ease-out);
 }
 
 .chat-controls__reasoning-range--unset ui-slider-thumb {
@@ -1919,7 +1919,7 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   border-radius: var(--radius-full);
   background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  transition: width 180ms ease, height 180ms ease;
+  transition: width var(--duration-normal) var(--ease-out), height var(--duration-normal) var(--ease-out);
 }
 
 .chat-controls__reasoning-range > input[type="range"]::-moz-range-thumb {
@@ -1930,7 +1930,7 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   border-radius: var(--radius-full);
   background: linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 92%, white), var(--text-strong));
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  transition: width 180ms ease, height 180ms ease;
+  transition: width var(--duration-normal) var(--ease-out), height var(--duration-normal) var(--ease-out);
 }
 
 .chat-controls__reasoning-range--unset > input[type="range"]::-webkit-slider-thumb {
@@ -1947,7 +1947,7 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
 }
 
 .chat-controls__reasoning-dot {
-  transition: width 160ms ease, height 160ms ease, background 160ms ease, box-shadow 160ms ease;
+  transition: width var(--duration-normal) var(--ease-out), height var(--duration-normal) var(--ease-out), background var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out);
 }
 
 .chat-controls__reasoning-dot[data-state="passed"] {
@@ -2128,11 +2128,11 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
 
 @media (prefers-reduced-motion: no-preference) {
   .chat-controls__effort-gauge[data-effort-boost="max"] .chat-controls__effort-gauge-arc {
-    animation: chat-effort-max-breathe 4s ease-in-out infinite alternate;
+    animation: chat-effort-max-breathe 4s var(--ease-in-out) infinite alternate;
   }
 
   .chat-controls__effort-gauge[data-effort-boost="ultra"] {
-    animation: chat-effort-ultra-gauge 2.4s ease-in-out infinite;
+    animation: chat-effort-ultra-gauge 2.4s var(--ease-in-out) infinite;
   }
 
   .chat-controls__effort-gauge[data-effort-boost="ultra"] .chat-controls__effort-gauge-orbit {
@@ -2141,7 +2141,7 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
 
   .chat-controls__reasoning-slider[data-effort-boost="max"] .chat-controls__reasoning-spectrum::before {
     background-size: 180% 100%;
-    animation: chat-effort-max-shimmer 5s ease-in-out infinite alternate;
+    animation: chat-effort-max-shimmer 5s var(--ease-in-out) infinite alternate;
   }
 
   .chat-controls__reasoning-slider[data-effort-boost="ultra"] .chat-controls__reasoning-spectrum::after {
@@ -2149,7 +2149,7 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   }
 
   .chat-controls__reasoning-slider[data-effort-boost="ultra"] .chat-controls__reasoning-range ui-slider-thumb {
-    animation: chat-effort-ultra-thumb 1.8s ease-in-out infinite;
+    animation: chat-effort-ultra-thumb 1.8s var(--ease-in-out) infinite;
   }
 }
 
@@ -2317,7 +2317,7 @@ card draws, so a temp or missing path reads as the text it is. */
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-    animation: tool-call-shimmer 1.6s ease-in-out infinite;
+    animation: tool-call-shimmer 1.6s var(--ease-in-out) infinite;
   }
 }
 
@@ -2374,7 +2374,7 @@ own toggle still closes it. */
 .tool-call-group__mark svg { width: 12px; height: 12px; }
 .tool-call-group__mark--more { color: var(--muted); font-family: var(--mono); font-size: 9px; }
 .tool-call-group__label { color: color-mix(in srgb, var(--text) 88%, transparent); }
-.tool-call-group__chevron { display: grid; place-items: center; margin-left: auto; width: 14px; height: 14px; color: var(--muted); transition: transform 180ms var(--ease-out, cubic-bezier(.32,.72,0,1)); }
+.tool-call-group__chevron { display: grid; place-items: center; margin-left: auto; width: 14px; height: 14px; color: var(--muted); transition: transform var(--duration-normal) var(--ease-out); }
 .tool-call-group__chevron svg { width: 14px; height: 14px; }
 .tool-call-group__disclosure[open] > .tool-call-group__head .tool-call-group__chevron { transform: rotate(180deg); }
 
@@ -2436,7 +2436,7 @@ own toggle still closes it. */
 .tool-call-row__status--done { color: var(--ok); }
 .tool-call-row__status--failed { color: var(--danger); }
 .tool-call-row__chevron { display: grid; place-items: center; color: var(--muted); }
-.tool-call-row__chevron svg { width: 14px; height: 14px; transition: transform 180ms var(--ease-out, cubic-bezier(.32,.72,0,1)); }
+.tool-call-row__chevron svg { width: 14px; height: 14px; transition: transform var(--duration-normal) var(--ease-out); }
 .tool-call-row__toggle.is-open .tool-call-row__chevron svg { transform: rotate(180deg); }
 
 .tool-call-row[data-status="failed"] .tool-call-row__title { color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
@@ -2457,6 +2457,11 @@ own toggle still closes it. */
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* A fold draws its body only while it is open, so its arrival is the whole of its motion; the close plays these frames
+     back from `lib/fold-motion.ts`. */
+  .chat-activity-group__body,
+  .tool-call-group__rows { animation: chat-fold-unfold var(--duration-normal) var(--ease-out); }
+
   .tool-call-row__title--live,
   .tool-call-group__label--live {
     background: linear-gradient(90deg, color-mix(in srgb, var(--text) 62%, transparent) 0%, var(--text-strong) 40%, color-mix(in srgb, var(--text) 62%, transparent) 70%);
@@ -2464,8 +2469,13 @@ own toggle still closes it. */
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-    animation: tool-call-shimmer 1.6s ease-in-out infinite;
+    animation: tool-call-shimmer 1.6s var(--ease-in-out) infinite;
   }
+}
+
+@keyframes chat-fold-unfold {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes tool-call-shimmer {

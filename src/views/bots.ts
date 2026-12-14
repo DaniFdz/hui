@@ -47,6 +47,8 @@ import {
 import { botRecentRuns, botRoutineRuns, botRoutines, routineFacts, routineSchedule, RoutineFormError, ROUTINE_WEEKDAYS } from "../lib/bots/routines.ts";
 import { workLanes, workQueueHeadline, workQueueRows, type WorkQueue, type WorkRow } from "../lib/bots/work-queue.ts";
 import { sessionGlyph, sessionStatusLabel } from "../lib/session/labels.ts";
+import { childSessionDetail, type RunStatusSessionKind } from "../lib/chat/run-status.ts";
+import { renderRunStatusSections, type RunStatusProps } from "./chat/run-status.ts";
 import { botToolsOffLabel } from "../lib/bots/tools.ts";
 import { describeRoutineSchedule, formatTimestamp } from "./settings-automation.ts";
 import { renderPicker } from "./settings-picker.ts";
@@ -420,6 +422,8 @@ export type BotPanelProps = {
     mode?: "lanes" | "tree";
     onMode?: (mode: "lanes" | "tree") => void;
   };
+  /** The bot chat's Run status, reported by its own pane: its Goal, Plan, Helpers and Watchers, drawn under Work. */
+  runStatus?: RunStatusProps;
   /** A Work row's session: opens its chat in the app. */
   onOpenSession: (sessionId: string) => void;
   /** The profile's Call, while the bot can be called: the same call the chat header's ⋯ menu holds (`Call <bot>` /
@@ -669,20 +673,45 @@ function statusWord(tone: string, label: string) {
   return html`<span class="bot-status-word" data-tone=${tone}>${label}</span>`;
 }
 
-/** A session the bot started: its status, its title and the time it last moved. A plain click opens it in the app, as a
+/** The glyph a Work row leads with, read from the lane the queue already put it in: a question, a failure or a machine
+ * out of reach, a turn at work, an unread result, or a quiet rest. */
+function workKind(row: WorkRow): RunStatusSessionKind {
+  if (row.lane === "working") return "running";
+  if (row.lane === "needs-you") {
+    if (row.session.status === "waiting") return "waiting";
+    return row.session.status === "disconnected" ? "away" : "failed";
+  }
+  return row.session.unread ? "unread" : "idle";
+}
+
+function workKindIcon(kind: RunStatusSessionKind) {
+  if (kind === "waiting") return icons.messageSquare;
+  if (kind === "failed" || kind === "away") return icons.alertTriangle;
+  if (kind === "running") return html`<span class="session-run-spinner" aria-hidden="true"></span>`;
+  if (kind === "unread") return html`<span class="bot-work__unread-dot" aria-hidden="true"></span>`;
+  return icons.circle;
+}
+
+/** A session the bot started, two lines the operator can scan: what it is and how far it got, then its state word and
+ * the one line the Run status section's rows print for the same session. A plain click opens it in the app, as a
  * session row's does; a key, Ctrl, ⌘, Shift or middle click keeps the link's own behaviour. */
 function renderWorkRow(props: BotPanelProps, row: WorkRow, now: number) {
   const { session } = row;
+  const tone = workDotTone(row);
+  const kind = workKind(row);
+  const detail = childSessionDetail(session, row.lane === "recent" ? "idle" : row.lane);
   return html`<li class="bot-overview__row bot-work__row" data-lane=${row.lane}>
-    <a class="bot-work__link" href=${navigationPath({ kind: "session", id: session.id })} data-work-tone=${workDotTone(row)}
+    <a class="bot-work__link" href=${navigationPath({ kind: "session", id: session.id })} data-work-tone=${tone}
       @click=${(event: MouseEvent) => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         props.onOpenSession(session.id);
       }}>
-      <span class="bot-work__dot" aria-hidden="true"></span>
-      <span class="bot-work__title">${session.title}</span>
-      ${statusWord(workDotTone(row), sessionStatusLabel(session))}
+      <span class="bot-work__icon" data-kind=${kind} aria-hidden="true">${workKindIcon(kind)}</span>
+      <span class="bot-work__copy">
+        <span class="bot-work__title ${kind === "unread" ? "bot-work__title--unread" : ""}">${session.title}</span>
+        <span class="bot-work__sub">${statusWord(tone, sessionStatusLabel(session))}${detail ? html`<span class="bot-work__detail"> · ${detail}</span>` : nothing}</span>
+      </span>
       <time class="bot-work__time" datetime=${session.updatedAt}>${compactRelativeTime(Date.parse(session.updatedAt), now)}</time>
     </a>
   </li>`;
@@ -855,6 +884,7 @@ function renderOverview(props: BotPanelProps) {
     ${renderProfile(props)}
     <div class="bot-overview__does">
       ${renderWorkSummary(props, now)}
+      ${props.runStatus ? renderRunStatusSections(props.runStatus) : nothing}
       ${renderRoutinesSummary(props)}
       ${renderTriggersSummary(props, now)}
       ${renderActivity(props, now)}

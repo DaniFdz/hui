@@ -78,6 +78,7 @@ import { parseSlackLink } from "../lib/markdown/slack-link.ts";
 import { expandedSkillText, splitSkillBlock } from "../lib/skill-block.ts";
 import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingLabel, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
 import { activityTrail, usefulReference } from "../lib/activity-trail.ts";
+import { foldClosed } from "../lib/fold-motion.ts";
 import { conversationMarkers } from "./chat/position-rail-model.ts";
 import { positionRail } from "./chat/position-rail.ts";
 import { stickyPrompt } from "./chat/sticky-prompt.ts";
@@ -531,11 +532,14 @@ export type HomeProps = {
   onOpenBot?: (botId: string) => void;
 };
 
-/** The bot view's header: who the bot is and the toggle for its panel (Routines, Triggers, Tools, Memory and Settings). */
+/** The bot view's header: who the bot is and the toggle for its panel (Routines, Triggers, Tools, Memory and Settings).
+ * A closed panel's toggle carries the run's state as a dot, because the bot's chat draws no Run status pill of its own. */
 export type HomeBot = {
   bot: Pick<BotView, "id" | "name" | "title" | "avatar" | "memory" | "worker">;
   panelOpen: boolean;
   panelId: string;
+  /** What the closed panel would answer: a question, a failure, or work under way. */
+  indicator?: "waiting" | "attention" | "running";
   onTogglePanel: () => void;
 };
 
@@ -1464,7 +1468,8 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
               // then closes on its own, until the trail is opened again.
               if (details.open) for (const key of groupKeys) props.onActivityExpanded(activityGroupClosedKey(key), false);
             }}>
-            <summary class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head" data-testid="activity-trail">
+            <summary class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head" data-testid="activity-trail"
+              @click=${(event: Event) => foldClosed((event.currentTarget as Element).closest("details"), event)}>
               <span class="chat-activity-group__icon" aria-hidden="true">${chevronDownIcon}</span>
               <span class=${live ? "chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live" : "chat-activity-group__label chat-activity-trail__label"}>${trail.label}</span>
               ${trail.failed ? html`<span class="chat-activity-trail__failed"><span class="chat-activity-trail__failed-mark" aria-hidden="true">${icons.alertTriangle}</span>${trail.failed === 1 ? "failed" : `${trail.failed} failed`}</span>` : nothing}
@@ -3024,7 +3029,7 @@ function renderHeader(props: HomeProps, session: SessionView) {
         <div class="chat-pane__actions chat-pane__header-actions">
           ${renderSuggestedTasksToggle(props)}
           ${renderModelChip(props)}
-          ${renderRunStatus({
+          ${props.bot ? nothing : renderRunStatus({
             id: sessionControlId(props, "run-status"),
             session,
             loading: props.opening || session.status === "starting",
@@ -3049,7 +3054,8 @@ function renderHeader(props: HomeProps, session: SessionView) {
           ${props.bot ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-panel-toggle"
             aria-label=${props.bot.panelOpen ? "Hide the bot panel" : "Show the bot panel"} title="Bot panel"
             aria-expanded=${String(props.bot.panelOpen)} aria-controls=${props.bot.panelOpen ? props.bot.panelId : nothing}
-            @click=${props.bot.onTogglePanel}>${icons.panelRightOpen}</button>` : nothing}
+            @click=${props.bot.onTogglePanel}>${icons.panelRightOpen}${!props.bot.panelOpen && props.bot.indicator
+              ? html`<span class="bot-panel-toggle__dot" data-tone=${props.bot.indicator} aria-hidden="true"></span>` : nothing}</button>` : nothing}
           ${session.tool === "pi" ? html`<button type="button" class="btn btn--ghost btn--sm session-history-action" ?disabled=${props.connection !== "live" || props.opening || props.streaming || props.continuing || props.transcript.length === 0} @click=${props.onContinue} aria-label="Continue without a prompt">
             <span class="session-history-action__icon">${continueIcon}</span><span class="session-history-action__label">${props.continuing ? "Continuing…" : "Continue"}</span>
           </button>` : nothing}

@@ -729,10 +729,7 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
     markdown: "Plan", steps: [{ step: "Verify", status: "in_progress" }],
   } };
   const subagents = [{ taskId: "a", sessionId: "child", parentSessionId: "s", title: "Helper", status: "running", startedAt: new Date().toISOString() }];
-  const html = await renderWorkerSession("idle", { session, subagents, mobileNavLayout: true,
-    bot: { bot: { id: "b", name: "Ada" }, panelOpen: false, onTogglePanel: () => {} },
-    onClosePane: () => {},
-  });
+  const html = await renderWorkerSession("idle", { session, subagents, mobileNavLayout: true, onClosePane: () => {} });
   assert.equal(html.match(/class="chat-run-status__activity-dot" aria-hidden="true"/gu)?.length, 2);
   assert.equal(html.match(/class="chat-run-status__count"> · 1 helper</gu)?.length, 2);
   assert.doesNotMatch(html, /side task active|1 active/u);
@@ -751,15 +748,13 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   assert.match(css, /\.chat-run-status__activity-ping \{[^}]*position: absolute;/su);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.chat-run-status__activity-ping \{ animation: none;/su);
   const actions = html.slice(html.indexOf('class="chat-pane__actions chat-pane__header-actions"'));
-  const controls = ['data-testid="run-status-trigger"', 'bot-panel-toggle', 'aria-label="Continue without a prompt"', 'aria-label="Close session pane"'];
+  const controls = ['data-testid="run-status-trigger"', 'aria-label="Continue without a prompt"', 'aria-label="Close session pane"'];
   let previous = -1;
   for (const control of controls) {
     const index = actions.indexOf(control);
     assert.ok(index > previous, "header control follows its predecessor: " + control);
     previous = index;
   }
-  assert.doesNotMatch(actions, /bot-call-toggle/u, "a bot chat's header draws no Call of its own: Call is the composer's round button and the panel profile's");
-  assert.doesNotMatch(actions, /bot-header-menu/u, "and no second menu sits beside the panel toggle");
   const leading = html.slice(html.indexOf('class="chat-pane__header-leading"'), html.indexOf('class="chat-pane__header-trailing"'));
   assert.match(leading, /class="chat-pane__header-leading">\s*<button class="btn btn--ghost btn--icon chat-icon-btn chat-pane__nav-toggle"/u, "navigation leads the header");
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
@@ -772,6 +767,36 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   const moveAt = movable.indexOf('aria-label="Move panel"');
   assert.ok(navigationAt > 0 && moveAt > 0 && navigationAt < moveAt, "navigation comes before the pane handle");
   assert.doesNotMatch(await renderWorkerSession("idle", { mobileNavLayout: false }), /Open navigation/u, "a wide window draws no navigation toggle");
+});
+
+test("a bot chat draws no Run status pill: its panel toggle carries the run as a dot", async () => {
+  const session = { id: "s", title: "Build", group: "", cwd: "/repo", tool: "durable", status: "running", progress: {
+    markdown: "Plan", steps: [{ step: "Verify", status: "in_progress" }],
+  } };
+  const bot = (panelOpen: boolean, indicator?: "waiting" | "attention" | "running") => ({
+    bot: { id: "b", name: "Ada" }, panelOpen, panelId: "panel", ...(indicator ? { indicator } : {}), onTogglePanel: () => {},
+  });
+  const live = { session, streaming: true };
+  const closed = await renderWorkerSession("running", { ...live, bot: bot(false, "waiting") });
+  // The pill and its panel are gone whatever the conversation holds: a bot chat's run lives in the panel beside it.
+  assert.doesNotMatch(closed, /data-testid="run-status-trigger"|data-testid="run-status"|chat-run-status__trigger/u);
+  const header = headerOf(closed);
+  assert.match(header, /class="btn btn--ghost btn--icon chat-icon-btn bot-panel-toggle" aria-label=Show the bot panel/u, "the toggle keeps its clean name");
+  assert.match(closed, /<span class="bot-panel-toggle__dot" data-tone=waiting aria-hidden="true"><\/span>/u, "the closed panel says what it holds");
+  // An open panel already shows the run, and a chat with nothing to report marks nothing.
+  assert.doesNotMatch(await renderWorkerSession("running", { ...live, bot: bot(true, "waiting") }), /bot-panel-toggle__dot/u);
+  assert.doesNotMatch(await renderWorkerSession("running", { ...live, bot: bot(false) }), /bot-panel-toggle__dot/u);
+  const css = readStyles("../styles/bots.css");
+  assert.match(css, /\.bot-panel-toggle \{ position: relative; \}/u);
+  const dot = css.slice(css.indexOf(".bot-panel-toggle__dot {"), css.indexOf("}", css.indexOf(".bot-panel-toggle__dot {")));
+  assert.match(dot, /top: 4px;/u);
+  assert.match(dot, /inset-inline-end: 4px;/u);
+  assert.match(dot, /width: 6px;/u);
+  assert.match(dot, /height: 6px;/u);
+  assert.match(dot, /border-radius: var\(--radius-full\);/u);
+  assert.match(dot, /background: var\(--accent\);/, "a run with nothing to name is the accent");
+  assert.match(css, /\.bot-panel-toggle__dot\[data-tone="waiting"\] \{ background: var\(--warn\); \}/u);
+  assert.match(css, /\.bot-panel-toggle__dot\[data-tone="attention"\] \{ background: var\(--danger\); \}/u);
 });
 
 test("a bot chat's header keeps the panel toggle and no ⋯ menu", async () => {
@@ -814,30 +839,68 @@ test("a phone's chat column keeps space above its header, and no wider layout mo
 test("Run status counts live child sessions while closed and draws capped session rows only while open", async () => {
   const { childSessionsByParent } = await import("../lib/session/sidebar-sessions.ts");
   const childSessions = childSessionsByParent([{ label: "", sessions: Array.from({ length: 10 }, (_, i) => ({
-    id: `child-${i}`, title: `Operator child ${i}`, parentId: "s", status: i === 9 ? "running" : "idle",
+    id: `child-${i}`, title: `Operator child ${i}`, parentId: "s", status: i === 9 ? "running" : i === 8 ? "waiting" : i === 7 ? "error" : "idle",
     tool: "durable", cwd: "/repo", displayCwd: "", group: "", createdAt: "", updatedAt: "",
+    ...(i === 8 ? { question: { id: "q", method: "select", title: "Which branch?" } } : {}),
+    ...(i === 7 ? { failure: "Provider refused" } : {}),
+    ...(i === 6 ? { unread: true } : {}),
   })) }]).get("s")!;
   const subagents = [{ taskId: "a", sessionId: "helper", parentSessionId: "s", title: "Helper title", status: "running", startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
   const watchers = { expanded: new Set(), pending: new Set(), errors: {}, onExpanded: () => {}, onAction: () => {}, watchers: [{ id: "w", purpose: "Watcher purpose", target: "", outcome: "", command: "true", pid: null, logPath: "", state: "running", startedAt: new Date().toISOString(), lastLine: "" }] };
   const closed = await renderWorkerSession("idle", { childSessions, subagents, watchers });
-  assert.match(closed, /class="chat-run-status__count"> · 1 helper · 1 session · 1 watcher</u);
+  assert.match(closed, /class="chat-run-status__count"> · 1 helper · 1 session · 1 waiting · 1 failed · 1 watcher</u);
   assert.match(closed, /1 session running/u);
+  assert.match(closed, /1 session waiting, 1 session failed/u, "a child the operator owes an answer is announced while the pill is closed");
   assert.doesNotMatch(closed, /Operator child|aria-label="Sessions"/u, "closed panels do not construct child rows");
   const open = await renderWorkerSession("idle", { childSessions, subagents, watchers, runStatusPanelOpen: true });
   const helper = open.indexOf('>Helpers<');
   const sessions = open.indexOf('aria-label="Sessions"');
   const watcher = open.indexOf('>Watchers<');
   assert.ok(helper > 0 && sessions > helper && watcher > sessions, "Sessions sits between Helpers and Watchers");
-  assert.equal(open.match(/aria-label=Open session Operator child/gu)?.length, 8);
-  assert.ok(open.indexOf('>Operator child 9<') < open.indexOf('>Operator child 0<'), "running child sorts first");
-  assert.match(open, />Running</u);
-  assert.match(open, />Idle</u);
-  assert.match(open, /class="chat-run-status__note">\+2 more</u);
-  assert.doesNotMatch(open, />Operator child [78]</u);
+
+  // The section's own head says what the children add up to, and its tint says whether that is a question or a failure.
+  assert.match(open, /<span class="chat-run-status__meta" data-status=waiting>2 need you<\/span>/u);
+
+  // A question, then a failure, then the running child: what the operator owes comes before what is still going.
+  const ask = open.indexOf(">Operator child 8<");
+  const failed = open.indexOf(">Operator child 7<");
+  const running = open.indexOf(">Operator child 9<");
+  assert.ok(ask > 0 && failed > ask && running > failed, `needs-you rows come first: ${ask}, ${failed}, ${running}`);
+  assert.match(open, /data-session-kind=waiting data-lane=needs-you/u);
+  assert.match(open, /<span class="chat-run-status__helper-icon chat-run-status__session-icon" data-kind=waiting>/u, "a question draws the message mark");
+  assert.match(open, /<span class="chat-run-status__session-state" data-tone=warn>Waiting<\/span><span class="chat-run-status__session-detail"> · Which branch\?<\/span>/u);
+  assert.match(open, /aria-label=Open session Operator child 8, Waiting, Which branch\?/u, "a row's name carries what its second line says");
+  assert.match(open, /<span class="chat-run-status__helper-icon chat-run-status__session-icon" data-kind=failed>/u, "a failure draws the alert mark");
+  assert.match(open, /<span class="chat-run-status__session-state" data-tone=danger>Error<\/span><span class="chat-run-status__session-detail"> · Provider refused<\/span>/u);
+  assert.match(open, /data-session-kind=running data-lane=working/u);
+  assert.match(open, /data-kind=running><span class="session-run-spinner" aria-hidden="true"><\/span><\/span>/u, "a running child draws the spinner");
+  assert.match(open, /<span class="chat-run-status__session-state" data-tone=accent>Running<\/span>/u);
+
+  // Its rows are built only while the popover is open; the idle ones sit behind one quiet fold, unread first.
+  assert.equal(open.match(/aria-label=Open session Operator child/gu)?.length, 10);
+  assert.match(open, /<details class="chat-run-status__children chat-run-status__sessions-fold" data-testid="run-status-sessions-idle-fold">/u);
+  assert.match(open, /<span class="chat-run-status__sessions-fold-dot" aria-hidden="true"><\/span><span class="chat-run-status__sessions-fold-label">7 idle · 1 unread<\/span>/u);
+  assert.match(open, /data-session-kind=unread data-lane=idle/u, "the unread idle child leads its lane");
+  assert.match(open, /<span class="chat-run-status__session-unread-dot" aria-hidden="true"><\/span>/u);
+  assert.match(open, /<span class="chat-run-status__session-state" data-tone=accent>Unread<\/span>/u);
+  assert.ok(open.indexOf(">Operator child 6<") < open.indexOf(">Operator child 0<"), "an unread idle child sorts first in its fold");
+  assert.doesNotMatch(open, /chat-run-status__note">\+/u, "the fold, not the warning note, carries what it hides");
   assert.doesNotMatch(await renderWorkerSession("idle", { runStatusPanelOpen: true, subagents }), /aria-label="Sessions"/u);
 
+  // Past both caps the section says how many rows it folded away, and what it could not list at all.
+  const many = await renderWorkerSession("idle", {
+    childSessions: Array.from({ length: 30 }, (_, i) => ({ id: `busy-${i}`, title: `Busy child ${i}`, parentId: "s", status: "running", tool: "durable", cwd: "/repo", displayCwd: "", group: "", createdAt: "", updatedAt: "" })),
+    runStatusPanelOpen: true,
+  });
+  assert.equal(many.match(/aria-label=Open session Busy child/gu)?.length, 24, "eight open rows and sixteen folded ones");
+  assert.match(many, /<span class="chat-run-status__meta">30 running<\/span>/u, "a head with nothing urgent prints no state at all");
+  assert.doesNotMatch(many, /data-status=>/u, "not even an empty one");
+  assert.match(many, /data-testid="run-status-sessions-active-fold">/u);
+  assert.match(many, /<span class="chat-run-status__sessions-fold-label">22 more active<\/span>/u);
+  assert.match(many, /<p class="chat-run-status__sessions-more">\+6 more<\/p>/u);
+
   // A bot's own chat lists what it started through create_session too: Run status draws it under the same
-  // Sessions section, merged into the same cap-8 list and counted in the pill, with no idea where the row came from.
+  // Sessions section, at the head of the working lane and counted in the pill, with no idea where the row came from.
   const { mergeChildAndStartedSessions, startedSessionsByBot } = await import("../lib/session/sidebar-sessions.ts");
   const started = startedSessionsByBot([{ label: "", sessions: [{
     id: "bot-started", title: "Bot started session", createdBy: { id: "bot-x", handle: "bot-x", name: "Bot X" },
@@ -845,12 +908,12 @@ test("Run status counts live child sessions while closed and draws capped sessio
   }] }]).get("bot-x") ?? [];
   const merged = mergeChildAndStartedSessions(childSessions, started);
   const openWithStarted = await renderWorkerSession("idle", { childSessions: merged, subagents, watchers, runStatusPanelOpen: true });
-  assert.match(openWithStarted, /class="chat-run-status__count"> · 1 helper · 2 sessions · 1 watcher</u);
+  assert.match(openWithStarted, /class="chat-run-status__count"> · 1 helper · 2 sessions · 1 waiting · 1 failed · 1 watcher</u);
   assert.match(openWithStarted, /2 sessions running/u);
-  assert.match(openWithStarted, /aria-label=Open session Bot started session/u);
+  assert.match(openWithStarted, /aria-label=Open session Bot started session, Running, now/u);
   assert.ok(openWithStarted.indexOf(">Bot started session<") < openWithStarted.indexOf(">Operator child 9<"),
     "the newest running session sorts first, whether it came from a parent's children or a bot's started list");
-  assert.match(openWithStarted, /class="chat-run-status__note">\+3 more</u, "the merged session counts toward the same cap");
+  assert.match(openWithStarted, /<span class="chat-run-status__sessions-fold-label">7 idle · 1 unread<\/span>/u, "the merged session shares the section's own fold");
 });
 
 test("Plan recompute exposes pending, connection and failure without discarding steps", async () => {
@@ -901,8 +964,8 @@ test("the chat header keeps one row under 70px and gives a phone's row to the ch
   assert.doesNotMatch(styles, /\.chat-pane__model-chip \{[^}]*min-width: 104px;/su, "no rigid floor the chat's name has to pay for");
   assert.match(styles, /@container session-header \(max-width: 420px\) \{\s*(?:\/\*[\s\S]*?\*\/\s*)?\.chat-pane__model-chip \.chat-controls__inline-select-label \{ display: none; \}/u, "a phone's header writes one name, the chat's own");
 
-  // A bot chat carries the panel toggle too, and still leads with the model chip; the context ring moved to the
-  // composer, so the header no longer draws it.
+  // A bot chat carries the panel toggle and no Run status pill of its own, and still leads with the model chip; the
+  // context ring moved to the composer, so the header no longer draws it.
   const bot = await renderWorkerSession("running", {
     session: { ...SESSION_STARTED_BY_ADA, status: "running", bot: { id: "bot-ada", handle: "ada", name: "Ada" } },
     bot: { bot: ADA, panelOpen: false, panelId: "panel", onTogglePanel: () => {} },
@@ -912,7 +975,8 @@ test("the chat header keeps one row under 70px and gives a phone's row to the ch
   const header = headerOf(bot);
   assert.match(header, /data-testid="chat-model-chip"/u);
   assert.doesNotMatch(header, /data-testid="chat-context-chip"/u, "the ring is a composer control now");
-  assert.ok(header.indexOf("chat-run-status__trigger") < header.indexOf("bot-panel-toggle"), "the run's pill leads the bot's own control");
+  assert.doesNotMatch(header, /chat-run-status__trigger/u, "a bot's run state is the panel beside its chat, never a second pill");
+  assert.match(header, /bot-panel-toggle/u, "the panel toggle is the one bot control in the row");
 });
 
 test("the header's pickers and the composer's share one exclusive picker pattern", () => {
@@ -1354,6 +1418,7 @@ test("one activity disclosure holds a stretch, closed until the user asks to ins
   assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body" role="group" aria-label="Activity trail" tabindex="0" \$\{ref\(scrollTrailToEnd\)\}>\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
   // The summary is the one place the chips are drawn, and only the trail's own body runs the tool card.
   assert.match(source, /<span class="chat-activity-trail__chips" @click=\$\{\(event: Event\) => event\.stopPropagation\(\)\}>\$\{chips\}<\/span>/);
+  assert.match(source, /<summary class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head" data-testid="activity-trail"\s+@click=\$\{\(event: Event\) => foldClosed\(\(event\.currentTarget as Element\)\.closest\("details"\), event\)\}>/u);
   assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body"[^>]*>[\s\S]*?renderActivityTrailItems/u);
 });
 

@@ -97,7 +97,7 @@ hui-side-chat-view[hidden] { display: none; }
 .work-pane__empty-hint { margin: 0; color: var(--muted); font-size: 12px; }
 
 .work-pane__resizer { position: absolute; z-index: 2; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; touch-action: none; }
-.work-pane__resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background 150ms ease-out; }
+.work-pane__resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background var(--duration-normal) var(--ease-out); }
 .work-pane__resizer:hover::after, .work-pane--resizing .work-pane__resizer::after { background: var(--accent); }
 .work-pane__resizer:focus-visible { outline: none; }
 .work-pane__resizer:focus-visible::after { background: var(--accent); }
