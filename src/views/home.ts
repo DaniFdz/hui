@@ -8,10 +8,12 @@
  */
 import { formatCount, metricSummary, relativeTime, replyDraft } from "../lib/message-metadata.ts";
 import { contextBreakdown } from "../lib/context-breakdown.ts";
+import { CONTEXT_WINDOW_FULL, CONTEXT_WINDOW_WARN, contextWindowCells, contextWindowLevel, contextWindowPartShare, contextWindowRemaining } from "../lib/context-window.ts";
 import { metricCache, metricCount, metricPrefillRate, metricRate, metricSeconds, metricSecondsCompact } from "../lib/model-metrics.ts";
 import { messageShare, nativeShell, type NativeShell } from "../lib/native-shell.ts";
 import { renderDirectoryPicker } from "./directory-picker.ts";
 import { html, nothing, type TemplateResult } from "lit";
+import { ifDefined } from "lit/directives/if-defined.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import { renderPaneMoveHandle } from "./pane-move-handle.ts";
@@ -2331,44 +2333,88 @@ function sessionTotalText(total: NonNullable<RuntimeUsage["sessionTotal"]>): str
   return `${compactTokens(total.tokens)} tokens · ${total.usd === null ? "unpriced" : `$${total.usd.toFixed(2)}`}`;
 }
 
-/** `onCompact` is absent while the session is busy; `compactable` is false
- * for a bot's permanent chat, whose memory summarizes older messages itself. */
-function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => void, compactable = true, botCost?: HomeProps["botCost"], modelMetric?: ModelMetric) {
+/** What the context popover draws. `onCompact` is absent while the session is busy; `compactable` is false for a
+ * bot's permanent chat, whose memory summarizes older messages itself. */
+type ContextPickerProps = {
+  usage: RuntimeUsage | undefined;
+  currentModel: RuntimeModel | undefined;
+  compaction: RuntimeCompaction | undefined;
+  onCompact?: () => void;
+  compactable?: boolean;
+  botCost?: HomeProps["botCost"];
+  modelMetric?: ModelMetric;
+};
+
+/** The context picker: the ring, then HUI's Context Window card (`lib/context-window.ts`) with the window's field,
+ * occupancy figure, estimated split, remaining-space caption and Compact now, then the latest request's measurement and
+ * the spend sections. */
+function renderContextPicker({ usage, currentModel, compaction, onCompact, compactable = true, botCost, modelMetric }: ContextPickerProps) {
   const percent = usage?.percent;
+  const knownPercent = typeof percent === "number" && Number.isFinite(percent) ? percent : null;
+  const level = contextWindowLevel(knownPercent);
   const label = percent === null || percent === undefined
     ? (usage?.contextWindow ? `Context window: ${compactTokens(usage.contextWindow)} · usage unavailable` : "Context usage unavailable")
     : `Context window: ${Math.round(percent)}% used`;
   const circumference = 2 * Math.PI * 6.5;
-  const warningMix = Math.min(1, Math.max(0, ((percent ?? 0) - 85) / 10));
-  const color = (percent ?? 0) >= 85 ? `color-mix(in srgb, var(--warn) ${(1 - warningMix) * 100}%, var(--danger))` : "var(--muted)";
-  const breakdown = contextBreakdown(usage?.breakdown ?? [], usage?.contextTokens ?? 0, usage?.contextWindow ?? 0);
-  const remaining = usage ? usage.contextWindow - (usage.contextTokens ?? 0) : 0;
-  const bar = breakdown.length
-    ? [...breakdown.map((row) => html`<span class="context-usage__bar-segment context-usage__bar-segment--${row.id}" style=${`flex-grow: ${row.tokens}`}></span>`),
-      ...(remaining > 0 ? [html`<span class="context-usage__bar-remaining" style=${`flex-grow: ${remaining}`}></span>`] : [])]
-    : html`<span style=${`width: ${percent ?? 0}%`}></span>`;
-  return html`<div class="context-usage" style=${`--ctx-color: ${color}`}><details class="chat-controls__context-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
+  // The dial warns from 80% and turns to the danger ink at 95%, mixing between them as the ring fills.
+  const warningMix = Math.min(1, Math.max(0, ((percent ?? 0) - CONTEXT_WINDOW_WARN * 100) / ((CONTEXT_WINDOW_FULL - CONTEXT_WINDOW_WARN) * 100)));
+  const color = level === "full" ? "var(--danger)" : level === "warn" ? `color-mix(in srgb, var(--warn) ${(1 - warningMix) * 100}%, var(--danger))` : "var(--muted)";
+  const windowTokens = usage?.contextWindow ?? 0;
+  const reported = usage?.contextTokens ?? null;
+  const total = typeof reported === "number" && Number.isFinite(reported) ? reported : null;
+  // A split fits the occupancy the runtime reported: with no total there is nothing to fit it to, so no rows.
+  const breakdown = total === null ? [] : contextBreakdown(usage?.breakdown ?? [], total, windowTokens);
+  const cells = contextWindowCells(breakdown, total ?? 0, windowTokens);
+  const compacting = compaction?.status === "running";
+  const totalValue = total === null ? "—" : compactTokens(total);
+  const totalUnit = windowTokens > 0 ? `of ${compactTokens(windowTokens)} tokens` : "usage unavailable";
+  const percentText = knownPercent === null ? "—" : `${Math.round(knownPercent)}%`;
+  // One sentence for assistive tech carries what the decorative figure and rolling rows draw.
+  const sentence = total !== null
+    ? `${compactTokens(total)} of ${compactTokens(windowTokens)} tokens used, ${Math.round(percent ?? 0)} percent`
+    : usage ? "Context occupancy unavailable" : "Context usage unavailable";
+  const caption = compacting ? "Compacting…" : !usage ? "" : total === null ? "Occupancy unavailable" : contextWindowRemaining(percent, total, windowTokens);
+  return html`<div class="context-usage" data-level=${level} style=${`--ctx-color: ${color}`}><details class="chat-controls__context-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
     <summary class="context-ring" aria-label=${label} data-hui-tooltip=${label} @click=${prepareComposerPicker}>
       <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, percent ?? 0)) / 100)).toFixed(2)} /></svg>
     </summary>
     <section class="context-usage__popover chat-composer__context-popover" popover="manual" aria-label="Context usage">
-      <div class="context-usage__header"><span class="context-usage__title">Context window</span><strong class="context-usage__context-value">${usage?.contextTokens === null || usage?.contextTokens === undefined ? (usage?.contextWindow ? `${compactTokens(usage.contextWindow)} · occupancy unavailable` : "Unavailable") : `${compactTokens(usage.contextTokens)} / ${compactTokens(usage.contextWindow)} · ${Math.round(percent ?? 0)}%`}</strong></div>
-      <div class="context-usage__bar ${breakdown.length ? "context-usage__bar--breakdown" : ""}" role="progressbar" aria-label="Context window used" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent === null || percent === undefined ? nothing : String(Math.round(percent))}>${bar}</div>
-      ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}"><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${Math.round(row.percent)}%</span></li>`)}</ul>
-        <p class="context-usage__note">Category breakdown is estimated</p>` : nothing}
-        ${renderModelMetricSection(modelMetric)}
-        ${!usage ? html`<p>The runtime has not reported usage for this session yet.</p>` : usage.sessionTotal || botCost ? nothing : html`
-          <div class="context-usage__section-label">Latest run tokens</div>
-          <dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : `$${usage.costUsd.toFixed(2)}`}</dd></div></dl>`}
-        ${botCost ? html`<div class="context-usage__section-label">Bot cost</div>
-          <dl class="context-usage__stats"><div><dt>${botCost.remote ? "Kept on" : botCost.reading ? "Reading" : botCost.unavailable ? "Could not read" : botCost.subagents ? (botCost.subagents === 1 ? "Includes one subagent" : `Includes ${botCost.subagents} subagents`) : "Chat, subagents and memory"}</dt><dd>${botCost.remote ?? (botCost.reading ? "cost…" : botCost.unavailable ? "Unavailable" : botCost.usd === null || (botCost.usd === undefined && !botCost.memory) ? "Not reported" : `$${((botCost.usd ?? 0) + (botCost.memory ?? 0)).toFixed(2)}`)}</dd></div></dl>` : nothing}
-        ${usage?.sessionTotal && !botCost ? html`<div class="context-usage__section-label">Session total</div>
-          <dl class="context-usage__stats"><div><dt>All model calls</dt><dd>${sessionTotalText(usage.sessionTotal)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionTotal.asOf)}</dd></div></dl>` : nothing}
-        ${usage?.sessionCost ? html`<div class="context-usage__section-label">Session cost</div>
-          <dl class="context-usage__stats"><div><dt>${usage.sessionCost.source}</dt><dd>$${usage.sessionCost.usd.toFixed(2)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionCost.asOf)}</dd></div></dl>` : nothing}
-        ${compactable ? html`<button type="button" class="btn btn--ghost btn--sm context-usage__compact" ?disabled=${!onCompact}
-          @click=${(event: Event) => { (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open"); onCompact?.(); }}>Compact now</button>` : nothing}
-      </section>
+      <div class="context-window${compacting ? " context-window--compacting" : ""}" role="group" aria-label="Context window" data-level=${level}>
+        <div class="context-window__head">
+          <span class="context-window__title">Context window</span>
+          ${currentModel ? html`<span class="context-window__model">${renderProviderIcon(currentModel.provider, true)}<span class="context-window__model-name">${currentModel.name}</span></span>` : nothing}
+        </div>
+        <div class="context-window__figure" aria-hidden="true">
+          <div class="context-window__roll">
+            <span class="context-window__roll-row context-window__roll-row--total"><span class="context-window__roll-value">${totalValue}</span><span class="context-window__roll-unit">${totalUnit}</span></span>
+            ${breakdown.map((row) => html`<span class="context-window__roll-row" data-part=${row.id}><span class="context-window__roll-value">${compactTokens(row.tokens)}</span><span class="context-window__roll-unit">${row.label}</span></span>`)}
+          </div>
+          <span class="context-window__percent">${percentText}</span>
+        </div>
+        <span class="sr-only">${sentence}</span>
+        ${cells.length ? html`<div class="context-window__field" aria-hidden="true">${cells.map((cell) => html`<span class="context-window__cell context-window__cell--${cell.part}" data-part=${ifDefined(cell.part === "used" || cell.part === "empty" ? undefined : cell.part)} style=${`--cell-index: ${cell.index}`}></span>`)}</div>` : nothing}
+        ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}" data-part=${row.id}><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${Math.round(row.percent)}%</span></li>`)}</ul>
+          <p class="context-usage__note">Category breakdown is estimated</p>` : nothing}
+        <div class="context-window__tray">
+          <div class="context-window__caption" aria-live="polite">
+            <span class="context-window__caption-line context-window__caption-line--summary">${caption}</span>
+            ${breakdown.map((row) => html`<span class="context-window__caption-line" data-part=${row.id} aria-hidden="true">${`${row.label} · ${contextWindowPartShare(row.tokens, windowTokens)}% of the window`}</span>`)}
+          </div>
+          ${compactable ? html`<button type="button" class="btn btn--ghost btn--sm context-usage__compact" ?disabled=${!onCompact}
+            @click=${() => onCompact?.()}>Compact now</button>` : nothing}
+        </div>
+      </div>
+      ${renderModelMetricSection(modelMetric)}
+      ${!usage ? html`<p>The runtime has not reported usage for this session yet.</p>` : usage.sessionTotal || botCost ? nothing : html`
+        <div class="context-usage__section-label">Latest run tokens</div>
+        <dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : `$${usage.costUsd.toFixed(2)}`}</dd></div></dl>`}
+      ${botCost ? html`<div class="context-usage__section-label">Bot cost</div>
+        <dl class="context-usage__stats"><div><dt>${botCost.remote ? "Kept on" : botCost.reading ? "Reading" : botCost.unavailable ? "Could not read" : botCost.subagents ? (botCost.subagents === 1 ? "Includes one subagent" : `Includes ${botCost.subagents} subagents`) : "Chat, subagents and memory"}</dt><dd>${botCost.remote ?? (botCost.reading ? "cost…" : botCost.unavailable ? "Unavailable" : botCost.usd === null || (botCost.usd === undefined && !botCost.memory) ? "Not reported" : `$${((botCost.usd ?? 0) + (botCost.memory ?? 0)).toFixed(2)}`)}</dd></div></dl>` : nothing}
+      ${usage?.sessionTotal && !botCost ? html`<div class="context-usage__section-label">Session total</div>
+        <dl class="context-usage__stats"><div><dt>All model calls</dt><dd>${sessionTotalText(usage.sessionTotal)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionTotal.asOf)}</dd></div></dl>` : nothing}
+      ${usage?.sessionCost ? html`<div class="context-usage__section-label">Session cost</div>
+        <dl class="context-usage__stats"><div><dt>${usage.sessionCost.source}</dt><dd>$${usage.sessionCost.usd.toFixed(2)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionCost.asOf)}</dd></div></dl>` : nothing}
+    </section>
   </details></div>`;
 }
 
@@ -2917,17 +2963,20 @@ function renderModelChip(props: HomeProps) {
   </div>`;
 }
 
-/** The composer's context ring, just before the microphone: what the window holds, and the latest request's own speed
- * and timings. It is a composer picker, so its popover opens above the bar rather than below its trigger. */
+/** The composer's context ring, just before the microphone: HUI's Context Window card (its field, occupancy figure,
+ * estimated split, room left and Compact now), the latest request's own speed and timings, and the spend. It is a
+ * composer picker, so its popover opens above the bar rather than below its trigger. */
 function renderContextChip(props: HomeProps) {
   return html`<div class="agent-chat__composer-context" data-testid="chat-context-chip">
-    ${renderContextPicker(
-      props.usage,
-      props.connection !== "live" || props.streaming || props.compaction?.status === "running" ? undefined : props.onCompact,
-      !props.session?.bot,
-      props.botCost,
-      props.modelMetric,
-    )}
+    ${renderContextPicker({
+      usage: props.usage,
+      currentModel: props.currentModel,
+      compaction: props.compaction,
+      onCompact: props.connection !== "live" || props.streaming || props.compaction?.status === "running" ? undefined : props.onCompact,
+      compactable: !props.session?.bot,
+      botCost: props.botCost,
+      modelMetric: props.modelMetric,
+    })}
   </div>`;
 }
 

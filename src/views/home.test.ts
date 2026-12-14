@@ -1085,17 +1085,99 @@ test("a bot's chat says what the bot has cost, and how much of it is its subagen
 test("the context popover splits the meter into what the context carries", async () => {
   const breakdown = [{ id: "system", tokens: 400 }, { id: "tools", tokens: 200, count: 12 }, { id: "conversation", tokens: 300, count: 40 }, { id: "summary", tokens: 100 }];
   const usage = { percent: 10, contextTokens: 1_000, contextWindow: 10_000, inputTokens: 10, outputTokens: 2, costUsd: 0.01, breakdown };
+  const cells = (html: string) => html.match(/class="context-window__cell [^"]*"/gu) ?? [];
+  const cellsOf = (html: string, part: string) => cells(html).filter((cell) => cell.includes(`context-window__cell--${part}"`)).length;
   const html = await renderWorkerSession("idle", { usage });
-  assert.match(html, /context-usage__bar--breakdown/u);
-  assert.match(html, /context-usage__bar-segment--system" style=flex-grow: 400/u);
-  assert.match(html, /context-usage__bar-segment--summary" style=flex-grow: 100/u, "each part takes its share of the bar");
-  assert.match(html, /context-usage__bar-remaining" style=flex-grow: 9000/u, "the rest of the window stays empty");
+
+  // The card is one named group, ahead of the spend sections, with the model tag only once a model is reported.
+  assert.match(html, /class="context-window" role="group" aria-label="Context window" data-level=normal>/u, "the card is one named group");
+  assert.ok(html.indexOf('aria-label="Context window"') < html.indexOf("Latest run tokens"), "the card leads the popover, the spend follows it");
+  assert.doesNotMatch(html, /context-window__model/u, "no model reported, no tag");
+  const tagged = await renderWorkerSession("idle", { usage, currentModel: { provider: "openai", id: "gpt", name: "GPT-5.6" } });
+  assert.match(tagged, /class="context-window__model">/u);
+  const tag = tagged.slice(tagged.indexOf('class="context-window__model">'), tagged.indexOf('class="context-window__figure"'));
+  assert.match(tag, /chat-controls__trigger-provider-icon/u, "the tag carries the provider's mark");
+  assert.match(tag, /<span class="context-window__model-name">GPT-5\.6<\/span>/u, "and the model's name");
+
+  // The figure: the total's row, one row per part, and the occupancy percent, all decorative.
+  assert.match(html, /class="context-window__figure" aria-hidden="true">/u);
+  assert.match(html, /class="context-window__roll-row context-window__roll-row--total"><span class="context-window__roll-value">1\.0k<\/span><span class="context-window__roll-unit">of 10\.0k tokens<\/span>/u, "the total sits in the roll");
+  assert.match(html, /class="context-window__roll-row" data-part=system><span class="context-window__roll-value">400<\/span><span class="context-window__roll-unit">System prompt<\/span>/u, "each part rolls its own tokens");
+  assert.match(html, /class="context-window__roll-row" data-part=summary><span class="context-window__roll-value">100<\/span><span class="context-window__roll-unit">Summarized conversation<\/span>/u);
+  assert.match(html, /class="context-window__percent">10%<\/span>/u);
+  assert.match(html, /class="sr-only">1\.0k of 10\.0k tokens used, 10 percent<\/span>/u, "one sentence says what the figure draws");
+
+  // The field: 216 cells, each row of the split drawing its own run and the rest of the window left empty.
+  assert.match(html, /class="context-window__field" aria-hidden="true">/u);
+  assert.equal(cells(html).length, 216, "the field is 216 cells");
+  assert.equal(cellsOf(html, "system"), 9);
+  assert.equal(cellsOf(html, "tools"), 4);
+  assert.equal(cellsOf(html, "conversation"), 7);
+  assert.equal(cellsOf(html, "summary"), 2);
+  assert.equal(cellsOf(html, "empty"), 194, "the rest of the window stays empty");
+  assert.match(html, /class="context-window__cell context-window__cell--system" data-part=system style=--cell-index: 0>/u, "a part's cells name it for the hover rules");
+  assert.doesNotMatch(html, /context-window__cell--(?:used|empty)" data-part=[a-z]/u, "only a real part names itself on a cell");
+
+  // The rows keep their detail, tokens and percent, with the estimate's note, and the tray carries the room left.
   assert.match(html, /System prompt<\/span><span class="context-usage__part-tokens">400<\/span><span class="context-usage__part-percent">4%<\/span>/u);
   assert.match(html, /Tool definitions<\/span><span class="context-usage__part-detail">12 tools<\/span>/u);
   assert.match(html, /Conversation<\/span><span class="context-usage__part-detail">40 messages<\/span>/u);
   assert.match(html, /Summarized conversation/u);
   assert.match(html, /Category breakdown is estimated/u);
-  assert.doesNotMatch(await renderWorkerSession("idle", { usage: { ...usage, breakdown: undefined } }), /Category breakdown is estimated/u, "a runtime that reports no split keeps the plain bar");
+  assert.match(html, /class="context-window__caption" aria-live="polite">/u);
+  assert.match(html, /class="context-window__caption-line context-window__caption-line--summary">9\.0k left<\/span>/u, "the tray reads how much room is left");
+  assert.match(html, /class="context-window__caption-line" data-part=conversation aria-hidden="true">Conversation · 3% of the window<\/span>/u, "and a part's own share for when the figure rolls");
+  assert.match(html, /class="context-window__tray">/u);
+  assert.ok(html.indexOf("Category breakdown is estimated") < html.indexOf("context-window__tray"), "the tray closes the card");
+
+  // The warning level: amber from 80%, the danger ink and "Window full" from 95%.
+  const warn = await renderWorkerSession("idle", { usage: { ...usage, percent: 82, contextTokens: 8_200 } });
+  assert.match(warn, /class="context-window" role="group" aria-label="Context window" data-level=warn>/u);
+  assert.match(warn, /style=--ctx-color: color-mix\(in srgb, var\(--warn\)/u, "the ring mixes towards the danger ink over 80–95%");
+  assert.match(warn, /context-window__caption-line--summary">1\.8k left<\/span>/u);
+  const full = await renderWorkerSession("idle", { usage: { ...usage, percent: 96, contextTokens: 9_600 } });
+  assert.match(full, /class="context-window" role="group" aria-label="Context window" data-level=full>/u);
+  assert.match(full, /style=--ctx-color: var\(--danger\)/u, "a full window is the danger ink");
+  assert.match(full, /context-window__caption-line--summary">Window full<\/span>/u);
+
+  // While compaction runs the summarisable cells shimmer and the tray says so.
+  const compacting = await renderWorkerSession("idle", { usage, compaction: { status: "running" } });
+  assert.match(compacting, /class="context-window context-window--compacting" role="group" aria-label="Context window"/u);
+  assert.match(compacting, /context-window__caption-line--summary">Compacting…<\/span>/u);
+  assert.match(compacting, /context-usage__compact" \?disabled=true/u);
+
+  // A runtime that reports no split draws the plain used cells with no rows and no note.
+  const plain = await renderWorkerSession("idle", { usage: { ...usage, breakdown: undefined } });
+  assert.doesNotMatch(plain, /Category breakdown is estimated/u, "a runtime that reports no split keeps the plain field");
+  assert.equal(cells(plain).length, 216);
+  assert.equal(cellsOf(plain, "used"), 22, "the plain field draws the occupancy as one used run");
+  assert.equal(cellsOf(plain, "empty"), 194);
+  assert.doesNotMatch(plain, /context-usage__part--/u, "and no split rows");
+  assert.doesNotMatch(plain, /data-part=[a-z]/u, "nor any part to hover");
+
+  // A window with no reported occupancy keeps its figure and its window, says the occupancy is unknown and draws
+  // the whole field empty; a session with no usage at all says the usage is unavailable and draws no field.
+  const fresh = await renderWorkerSession("idle", { usage: { percent: null, contextTokens: null, contextWindow: 200_000, inputTokens: 0, outputTokens: 0, costUsd: null } });
+  assert.match(fresh, /class="sr-only">Context occupancy unavailable<\/span>/u);
+  assert.match(fresh, /context-window__roll-unit">of 200k tokens<\/span>/u);
+  assert.match(fresh, /context-window__percent">—<\/span>/u);
+  assert.match(fresh, /context-window__caption-line--summary">Occupancy unavailable<\/span>/u);
+  assert.equal(cellsOf(fresh, "empty"), 216, "an unknown occupancy leaves the whole field empty");
+  const none = await renderWorkerSession("idle");
+  assert.match(none, /class="sr-only">Context usage unavailable<\/span>/u);
+  assert.match(none, /context-window__roll-value">—<\/span><span class="context-window__roll-unit">usage unavailable<\/span>/u);
+  assert.doesNotMatch(none, /context-window__field/u, "no window, no field");
+
+  // The card's geometry, its hover-driven roll and its shimmer live in the sheet, not in per-cell script.
+  const styles = readStyles("../styles/openclaw-chat.css");
+  assert.match(styles, /\.chat-composer__context-popover \{[^}]*width: 344px;/u);
+  assert.match(styles, /\.context-window \{ container-type: inline-size;/u);
+  assert.match(styles, /\.context-window__field \{ display: grid; grid-template-columns: repeat\(36, 1fr\);/u);
+  assert.match(styles, /@media \(hover: hover\) \{[^@]*\.context-window:not\(\.context-window--compacting\):has\(/su, "hover names a part without JavaScript state");
+  assert.match(styles, /@container \(max-width: 310px\) \{/u);
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{ \.context-window \*/u);
+  assert.match(styles, /@keyframes context-window-shimmer/u);
+  assert.doesNotMatch(styles, /context-usage__bar--breakdown/u, "the old stacked bar is gone");
 });
 
 test("a bot's own message offers Rewind to here, and a bot's chat offers no fork or compaction", async () => {

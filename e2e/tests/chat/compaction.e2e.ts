@@ -88,20 +88,34 @@ test("The context ring opens Context usage with occupancy over the estimate of w
   const session = await startSession(screen, hui, "Check context usage", ["A short turn E2E_SLOW_TTFT"]);
 
   await ring.tap();
-  await expect(usage).toHaveText(/Context window\s*\S+ \/ \S+ · \d+%.*System prompt\s+\S+\s+\d+%.*Tool definitions\s+\d[\d,]* tools\s+\S+\s+\d+%.*Conversation\s+\d+ messages\s+\S+\s+\d+%.*Category breakdown is estimated.*Session total\s*All model calls\s*\S+ tokens · \$\d+\.\d\d\s*Checked\s*.+?\s*Compact now/isu);
+  await expect(usage).toBeVisible();
+  await expect(usage).toContainText("Context window");
+  await expect(usage).toContainText("Category breakdown is estimated");
+  await expect(usage).toContainText(/Tool definitions\s+\d[\d,]* tools/u);
+  await expect(usage).toContainText(/Conversation\s+\d+ messages?/u);
+  await expect(usage).toContainText(/\d+(?:\.\d)?k left|Window full/u);
+  await expect(usage).toContainText("Session total");
+  await expect(usage).toContainText("All model calls");
+  await expect(usage).toContainText("Checked");
+  await expect(usage).toContainText("Compact now");
   // The same popover carries the latest request HUI measured itself: its decode speed and its wait to the first token,
   // then the prompt rate, cache split and call detail behind them.
   await expect(usage).toContainText(/Last model request\s*Speed\s*\d+(?:\.\d)? tok\/s\s*TTFT\s*(?:\d+\.\d+|\d+) s/iu);
   await expect(usage).toContainText(/Prefill\s*\S+ tok\/s prompt \(est\.\)/iu);
   await expect(usage).toContainText(/Duration\s*\S+ s\s*Status\s*OK/iu);
   await expect(compactNow).toBeEnabled();
+  // Compact now keeps the popover open, so the summary the compaction landed is read in the field it rewrote.
   await compactNow.tap();
   await expect(chat(screen).compacted).toBeVisible();
-  await ring.tap();
+  await expect(usage).toBeVisible();
+  await expect(usage).toContainText("Summarized conversation");
+  await expect(usage).toContainText(/\d+(?:\.\d)?k left|Window full/u);
   await compactNow.tap();
   await expect(failed).toBeVisible();
   await expect(transcript).toHaveText(/Compaction failed\s*Nothing to compact \(session too small\)\s*$/su);
   await expect(idle).toBeVisible();
+  await ring.tap();
+  await expect(usage).toBeHidden();
 
   await send(screen, "E2E_REPLAY");
   await hui.provider.held();
