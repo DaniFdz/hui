@@ -612,7 +612,11 @@ class Markdown {
     table.cell = null;
   }
 
-  /** The table as pipe rows: every row padded to the widest one, the first row repeated as the header separator. */
+  /** The table as pipe rows: one cell per column of the widest row, the first row repeated as its separator. The
+   * padding is drawn per row as it is written, never as a grid of `rows × columns` strings in memory: a page whose one
+   * wide row is followed by thousands of narrow ones is a page anyone can write, and a table that allocates its widest
+   * row against every row it holds is how a 300 KB document became a gigabyte of strings. The loop also stops once the
+   * Markdown is full, so a table costs what the answer can hold and not what the document asked for. */
   endTable(): void {
     const table = this.table;
     this.table = null;
@@ -625,12 +629,21 @@ class Markdown {
       return;
     }
     const width = Math.max(...rows.map((row) => row.length));
-    const padded = rows.map((row) => [...row, ...Array.from({ length: width - row.length }, () => "")]);
-    const line = (row: string[]) => `| ${row.join(" | ")} |`;
+    /** One pipe row of `columns` cells: a row shorter than the widest one is padded with empty cells as it is drawn. */
+    const line = (row: readonly string[], columns: number): string => {
+      let text = "|";
+      for (let column = 0; column < columns; column++) text += ` ${row[column] ?? ""} |`;
+      return text;
+    };
+    // The separator needs the header's own columns, so a wide body row does not widen it.
+    const header = Math.max(1, rows[0]?.length ?? 1);
     this.blank();
-    this.line(line(padded[0] ?? []));
-    this.line(`| ${Array.from({ length: width }, () => "---").join(" | ")} |`);
-    for (let index = 1; index < padded.length; index++) this.line(line(padded[index] ?? []));
+    this.line(line(rows[0] ?? [], header));
+    this.line(`| ${Array.from({ length: header }, () => "---").join(" | ")} |`);
+    for (let index = 1; index < rows.length; index++) {
+      if (this.full) return;
+      this.line(line(rows[index] ?? [], width));
+    }
     this.blank();
   }
 

@@ -108,6 +108,17 @@ test("a table becomes pipe rows with a header separator", () => {
   assert.equal(page.markdown, ["| Name | Year |", "| --- | --- |", "| Rust | 2015 |", "| Go | 2009 |"].join("\n"));
 });
 
+test("a table is drawn as it is written, not as a grid of every row against its widest one", { timeout: 5_000 }, () => {
+  // One wide row followed by thousands of narrow ones: padding the whole table to its widest row is rows × columns
+  // in memory, which took a 750 KB document to a heap out of memory before the rows were drawn one at a time.
+  const html = `<body><main><table><tr>${"<td>x</td>".repeat(20_000)}</tr>${"<tr><td>y</td></tr>".repeat(5_000)}</table></main></body>`;
+  const page = extractReadable(html, "https://example.com/wide");
+  // The answer is bounded like any other page, and what it holds is the table's own start, not an empty document.
+  assert.equal(page.markdown.length, 516_095);
+  assert(page.markdown.startsWith("| x | x | x |"));
+  assert(page.markdown.includes("| --- |"));
+});
+
 test("entities are decoded and whitespace is folded per line", () => {
   const page = extractReadable(
     `<body><main><p>Tom &amp; Jerry&#39;s &nbsp;cat &mdash; a &quot;mouse&quot;.</p><p>   Spread\n\t over   lines.   </p></main></body>`,
