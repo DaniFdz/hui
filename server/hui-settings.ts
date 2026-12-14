@@ -64,8 +64,8 @@ export const DEFAULT_PUSH_SETTINGS: PushSettings = { enabled: false, subject: ""
 /** Dictation runs on whichever provider can answer, with `whisper-1`, in whatever language the provider detects. */
 export const DEFAULT_DICTATION_SETTINGS: DictationSettings = { provider: "auto", model: "", language: "", command: "" };
 /** HUI drives Autonomous sessions by itself until the operator asks for its own rules alone, and a session nobody chose
- * a mode for plans first: the operator sees the plan before any code moves. */
-export const DEFAULT_SESSION_SETTINGS: SessionDefaults = { supervisorMode: "auto", autonomousDefault: "plan-first" };
+ * a mode for stays off: the operator drives it, and no supervisor continues it. */
+export const DEFAULT_SESSION_SETTINGS: SessionDefaults = { supervisorMode: "auto", autonomousDefault: "off" };
 const VSCODE_PROVIDERS: readonly VscodeProviderPreference[] = ["auto", "configured", "desktop", "managed", "path"];
 /** PI's provider-id form, as `pi/providers.ts` and its neighbours write it: what a dictation provider may name. */
 const DICTATION_PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,100}$/u;
@@ -143,13 +143,14 @@ export function normalizeDictation(value: unknown): DictationSettings {
   };
 }
 
-/** A supervisor mode HUI does not know reads as `auto`: the gateway drives Autonomous sessions unless told otherwise. */
+/** A supervisor mode or autonomy default HUI does not know reads as its default: the gateway drives Autonomous sessions
+ * unless told otherwise, and a session nobody chose a mode for stays off. */
 export function normalizeSessionDefaults(value: unknown): SessionDefaults {
   const source = isRecord(value) ? value : {};
+  const mode = source["autonomousDefault"];
   return {
     supervisorMode: source["supervisorMode"] === "rules-only" ? "rules-only" : "auto",
-    // Only full-auto is a choice here: off is never a default a session nobody picked would fall into.
-    autonomousDefault: source["autonomousDefault"] === "full-auto" ? "full-auto" : "plan-first",
+    autonomousDefault: mode === "plan-first" || mode === "full-auto" ? mode : "off",
   };
 }
 

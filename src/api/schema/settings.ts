@@ -1,6 +1,6 @@
 /** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */
 
-export type AutonomousDefault = ("plan-first") | ("full-auto");
+export type AutonomousDefault = ("off") | ("plan-first") | ("full-auto");
 
 export type BrowserSettings = { "enabled": boolean; "headless": boolean; "executablePath": string; "mirrorState": boolean; "allowedOrigins": Array<string>; };
 

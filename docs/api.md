@@ -1087,8 +1087,8 @@ or 60 is saved.
 
 It also holds `sessions: { supervisorMode, autonomousDefault }` (Settings → Tools → Supervisor): `supervisorMode` is
 `"auto"` unless the operator saves `"rules-only"`, which makes HUI's supervisor resume a lost run and raise its cards
-without spending a model call ([The supervisor](#the-supervisor)); `autonomousDefault` is `"plan-first"` unless the
-operator saves `"full-auto"`, and is the mode New session opens on for a session nobody picks one for
+without spending a model call ([The supervisor](#the-supervisor)); `autonomousDefault` is `"off"` unless the operator
+saves `"plan-first"` or `"full-auto"`, and is the mode New session opens on for a session nobody picks one for
 ([Autonomous mode](#post-__huisessionsidautonomous)).
 
 It also includes `calls: { voice }` (Settings → Models → Calls): the GPT-Live

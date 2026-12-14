@@ -87,9 +87,9 @@ test("New Session opens on Settings' default each time and carries the mode it w
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Start on Full-auto");
-  // Settings ships plan-first as the default, and the form may choose another mode before it starts the session.
+  // Settings ships Off as the default, and the form may choose another mode before it starts the session.
   await picker.tap();
-  await expect(autonomy().getByRole("radio", { name: "Plan-first" })).toHaveAttribute("aria-checked", "true");
+  await expect(autonomy().getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
   await autonomy().getByRole("radio", { name: "Full-auto" }).tap();
   await expect(picker).toHaveAccessibleName(/^Model: .+ · Thinking: .+, full-auto$/u);
   await picker.tap();
@@ -103,7 +103,7 @@ test("New Session opens on Settings' default each time and carries the mode it w
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Back to the default");
   await picker.tap();
-  await expect(autonomy().getByRole("radio", { name: "Plan-first" })).toHaveAttribute("aria-checked", "true");
+  await expect(autonomy().getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
 });
 
 test("New Session draws the mode it starts on as a three-way switch, and the switch and the model picker stay in step", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -118,7 +118,7 @@ test("New Session draws the mode it starts on as a three-way switch, and the swi
   // The mode is on the form itself, so it is read and changed without opening the model chip first: one tap switches it.
   await expect(autonomySwitch).toBeVisible();
   await expect(autonomySwitch).toHaveAccessibleName("Choose autonomy mode");
-  await expect(option("Plan-first")).toHaveAttribute("aria-pressed", "true");
+  await expect(option("Off")).toHaveAttribute("aria-pressed", "true");
   await option("Full-auto").tap();
   await expect(option("Full-auto")).toHaveAttribute("aria-pressed", "true");
   await expect(option("Plan-first")).toHaveAttribute("aria-pressed", "false");

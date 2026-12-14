@@ -782,10 +782,10 @@ function renderToolsPage(props: SettingsProps) {
           onChange: (value) => props.onChangeSessions({ ...props.settings.sessions, supervisorMode: value === "rules-only" ? "rules-only" : "auto" }) }),
       })}${renderSettingsRow({
         title: "How new sessions start",
-        description: "What New session offers a session nobody picks a mode for. Plan-first asks the session to submit its plan and stop until you or its Chief approve it. Full-auto records the plan on your dashboard and lets the session carry on to completion without waiting for approval. Off is never a default: it is a choice on the form.",
+        description: "What New session offers a session nobody picks a mode for. Off is the default: the session waits for you, and no supervisor continues it. Plan-first asks the session to submit its plan and stop until you or its Chief approve it. Full-auto records the plan on your dashboard and lets the session carry on to completion without waiting for approval.",
         control: renderSettingsChoice({ label: "Autonomous mode for new sessions", value: props.settings.sessions.autonomousDefault,
-          options: [{ value: "plan-first", label: "Plan-first" }, { value: "full-auto", label: "Full-auto" }],
-          onChange: (value) => props.onChangeSessions({ ...props.settings.sessions, autonomousDefault: value === "full-auto" ? "full-auto" : "plan-first" }) }),
+          options: [{ value: "off", label: "Off" }, { value: "plan-first", label: "Plan-first" }, { value: "full-auto", label: "Full-auto" }],
+          onChange: (value) => props.onChangeSessions({ ...props.settings.sessions, autonomousDefault: value === "plan-first" || value === "full-auto" ? value : "off" }) }),
       })}`,
     })}
     <hui-dictation-settings .settings=${props.settings.dictation} .onChange=${props.onChangeDictation}></hui-dictation-settings>
