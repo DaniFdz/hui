@@ -4671,8 +4671,8 @@ result). Prompt-cache refreshes are PI `usage` entries outside the conversation;
 they count toward the observability totals, not this per-run figure. Missing context or
 cost remains `null`/absent rather than being estimated by HUI.
 `usage.breakdown` is the one estimated figure, and only a Durable session reports it: its
-`system` prompt and the `tools` its context declares, the `conversation` and the `summary`
-compaction left, each with its estimated `tokens` and, for tools and messages, the `count` it
+`system` prompt and the `tools` its context declares, the `toolResults` tool outputs, the `conversation` and the `summary`
+compaction left, each with its estimated `tokens` and, for tools, tool outputs and messages, the `count` it
 covers. A chat whose memory rewrites its request reports `memory` where the others report a
 conversation: what the prompt and the tools leave of the context is the view the request carries. The prompt and tools come from the system entries the conversation's context stores,
 so a conversation a restarted gateway or a fork reopened still splits, and a model that takes

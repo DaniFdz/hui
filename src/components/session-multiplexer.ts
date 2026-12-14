@@ -335,7 +335,7 @@ export class SessionMultiplexer extends HuiElement {
               class="chat-split-view__cell ${split && active ? "chat-split-view__cell--active" : ""} ${!visible ? this.narrow ? "chat-split-view__cell--narrow-hidden" : "chat-split-view__cell--tab-hidden" : ""} ${rect.left === 0 && rect.top === 0 ? "chat-split-view__cell--origin" : ""}"
               id="hui-pane-${pane.id}" data-session-pane=${pane.id} data-testid="session-pane" aria-current=${split && active ? "true" : nothing}
               style=${rectStyle(rect)}
-              @pointerdown=${() => this.onFocusPane(pane.id)} @focusin=${() => this.onFocusPane(pane.id)}
+              @pointerdown=${() => { if (!this.narrow) this.onFocusPane(pane.id); }} @focusin=${() => { if (!this.narrow) this.onFocusPane(pane.id); }}
             >${!this.narrow && spot?.tabs ? this.renderTabs(spotTabs(spot), pane.id) : nothing}<div class="chat-pane-cache">
               ${repeat(slots.get(pane.id) ?? [], (id) => id, (id) => {
                 const current = id === pane.sessionId;
