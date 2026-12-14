@@ -117,8 +117,10 @@ export class ComposerController {
    * otherwise read as the operator typing and take away the card the write just set. */
   #rewriteApplying = false;
   /** The questionnaire the operator answered, on screen until its fold ends: the dock draws it while `question` is
-   * already clear, so the working indicator and the waiting badge come back at once. */
+   * already clear, so the working indicator and the waiting badge come back at once. It belongs to the session it was
+   * asked in, which is why that session's id is kept beside it. */
   #resolvingQuestion: RuntimeQuestion | undefined;
+  #resolvedSessionId: string | undefined;
   #resolvedHold: ReturnType<typeof setTimeout> | undefined;
 
   constructor(host: ComposerHost, deps: ComposerDeps) {
@@ -1197,7 +1199,7 @@ export class ComposerController {
     this.#host.requestUpdate();
     const answered = answerQuestionRequest(session.id, question.id, answer);
     // The hold is set up only once the answer is on its way, and nothing in it waits on that request.
-    this.#holdAnswered(question);
+    this.#holdAnswered(question, session.id);
     void answered
       .then(() => {
         // The next question may already be showing (parallel calls): leave focus in it.
@@ -1215,13 +1217,15 @@ export class ComposerController {
 
   /** Keeps an answered questionnaire on screen for its fold. Only a questionnaire has one to play: every other question
    * goes as it always did, and a window that asked for less motion never waits at all. */
-  #holdAnswered(question: RuntimeQuestion): void {
+  #holdAnswered(question: RuntimeQuestion, sessionId: string): void {
     this.#endHold();
     if (question.method !== "questionnaire" || prefersReducedMotion()) return;
     this.#resolvingQuestion = question;
+    this.#resolvedSessionId = sessionId;
     this.#resolvedHold = setTimeout(() => {
       this.#resolvedHold = undefined;
       this.#resolvingQuestion = undefined;
+      this.#resolvedSessionId = undefined;
       this.#host.requestUpdate();
     }, RESOLVED_QUESTION_HOLD_MS);
   }
@@ -1231,6 +1235,7 @@ export class ComposerController {
   #endHold(redraw = true): void {
     clearTimeout(this.#resolvedHold);
     this.#resolvedHold = undefined;
+    this.#resolvedSessionId = undefined;
     if (this.#resolvingQuestion === undefined) return;
     this.#resolvingQuestion = undefined;
     if (redraw) this.#host.requestUpdate();
@@ -1245,7 +1250,7 @@ export class ComposerController {
       sending,
       rewindPending: this.rewindPending,
       forkPending: Boolean(this.forkTarget),
-      resolvedQuestion: this.#resolvingQuestion,
+      resolvedQuestion: conversation.selected?.id === this.#resolvedSessionId ? this.#resolvingQuestion : undefined,
       onSendPrompt: this.send,
       onContinueInterrupted: this.continueStoppedRun,
       onAbort: this.abort,

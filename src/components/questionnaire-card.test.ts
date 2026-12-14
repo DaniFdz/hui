@@ -119,7 +119,8 @@ test("an answered card says what it recorded: the pick, the words, the number, o
 test("the resolved card draws one confirmed row, with no control left on it", () => {
   const resolved = source.slice(source.indexOf("#renderResolved() {"), source.indexOf("protected override render()"));
   assert.match(resolved, /data-resolved="true"/u, "the stylesheet folds the card on this attribute");
-  assert.match(resolved, /<p class="questionnaire-card__resolved" role="status" data-testid="question-resolved">/u, "the row announces itself once");
+  assert.match(resolved, /<p class="questionnaire-card__resolved" data-testid="question-resolved">/u, "the row carries what was recorded and nothing else");
+  assert.doesNotMatch(resolved, /role="status"/u, "the chat dock around the card is the live region that announces it, once");
   assert.match(resolved, /this\.#cancelled \? "Cancelled" : several \? "Answers sent" : "Answer sent"/u,
     "a cancel says so, a card of several questions says so, and one answer says it was sent");
   assert.match(resolved, /questionnaire-card__resolved-detail">\$\{recorded\}/u, "what was recorded rides beside it");
@@ -131,6 +132,9 @@ test("the resolved card draws one confirmed row, with no control left on it", ()
   const focused = source.slice(source.indexOf("protected override willUpdate"), source.indexOf("A snapshot re-sends the same card"));
   assert.match(focused, /if \(focused instanceof HTMLElement && this\.contains\(focused\)\) focused\.blur\(\);/u,
     "focus leaves before the card has nothing left to hold it");
+  assert.match(focused, /if \(!this\.resolved && this\.#resolvedHeight !== undefined\)/u, "a card whose answer was refused knows it is back");
+  assert.match(focused, /this\.#resolvedHeight = undefined;\s*void this\.updateComplete\.then\(\(\) => this\.focusCurrent\(\)\);/u,
+    "and the control the operator was on takes the focus the confirmation took away");
 });
 
 test("a resolved card takes no second answer, no key and no fold", () => {
@@ -139,10 +143,14 @@ test("a resolved card takes no second answer, no key and no fold", () => {
     "Escape cannot cancel an answer already sent");
   assert.match(source, /#fold\(folded: boolean\): void \{\s*if \(this\.resolved \|\| this\.collapsed === folded\) return;/u);
   assert.match(source, /if \(this\.resolved\) return this\.#renderResolved\(\);/u);
-  // The cancel paths remember that nothing was answered, which is what the confirmed row says.
+  // The cancel paths remember that nothing was answered, which is what the confirmed row says. Only a cancel marks it:
+  // an answer the card sends is never one, however it got there.
   const cancel = source.slice(source.indexOf("#cancel(): void {"), source.indexOf("#keydown("));
   assert.match(cancel, /this\.#cancelled = true;\s*this\.onAnswer\(\{ cancelled: true \}\);/u);
   assert.equal(source.match(/this\.#cancel\(\)/gu)?.length, 2, "the Cancel button and Escape both go through it");
+  const submit = source.slice(source.indexOf("#submit(): void {"), source.indexOf("#cancel(): void {"));
+  assert.match(submit, /this\.#cancelled = false;\s*this\.onAnswer\(/u,
+    "a submit clears a mark a cancel that never left HUI, or a refused answer, left behind");
 });
 
 test("the stylesheet folds a resolved card away, and nothing at all when motion is reduced", () => {

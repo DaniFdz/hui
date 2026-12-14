@@ -11,7 +11,8 @@
  * one request id per ask and answer, so a resend after a failure is the same decision rather than a second one, and both
  * a settled answer and a dismissal read the board again instead of waiting for the next poll. A card the gateway
  * delivered the answer to is not pulled out from under its own fold: it stays on the board, confirming itself, until the
- * fold has played, and that read is what removes it. A window that asked for less motion gets it gone at once.
+ * fold has played, and that read is what removes it: a read that would land during the fold waits for it, whether it has
+ * not started yet or is already on its way. A window that asked for less motion gets the card gone at once.
  *
  * A card answers every question it draws: a live questionnaire carries one per question, and any other ask is the one
  * question it always was. A questionnaire is stepped through one question at a time, as the chat's own card is, and the
@@ -607,7 +608,9 @@ export class DashboardController implements ReactiveController {
   }
 
   #beginBoardRead(): void {
-    if (this.#pendingBoard) return;
+    // A card confirming itself is still on the board, so a poll that read now would take it away before its fold has
+    // played: the read waits for it, and `#releaseResolving` asks for the one that removes it.
+    if (this.#pendingBoard || this.resolvingAskIds.size) return;
     this.#pendingBoard = this.#readCoordination().finally(() => { this.#pendingBoard = undefined; });
   }
 
@@ -721,6 +724,9 @@ export class DashboardController implements ReactiveController {
    * was given, for a card this page holds no draft for: a reload, or a card whose delivery failed, draws what the
    * operator chose. A draft the operator already has is never overwritten. */
   #applyBoard(board: CoordinationSnapshot): boolean {
+    // A card confirming itself is on the board this page holds, and a read that left before the answer settled lacks it:
+    // applying that one would cut the fold short. The fold's own read applies the board that removes it.
+    if (this.resolvingAskIds.size) return false;
     const changed = Boolean(this.boardError) || board.revision !== this.board?.revision;
     this.boardError = "";
     const seeded = this.#seedAskDrafts(board.asks);

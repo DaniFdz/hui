@@ -1308,8 +1308,8 @@ test("a delivered card confirms itself where it stands, and folds away", () => {
   assert.match(resolving, /dashboard-chip--kind/u, "the head still names what was decided");
   assert.match(resolving, /dashboard-ask__session/u);
   assert.match(resolving, /dashboard-ask__title">Which scope\?/u);
-  assert.doesNotMatch(resolving, /dashboard-option|dashboard-ask__send|dashboard-ask__dismiss|dashboard-ask__actions|dashboard-ask__text|<input/u,
-    "nothing is left on it to answer, dismiss or type into");
+  assert.doesNotMatch(resolving, /dashboard-option|dashboard-ask__send|dashboard-ask__dismiss|dashboard-ask__actions|dashboard-ask__text|dashboard-ask__context-toggle|<input|<button/u,
+    "nothing is left on it to answer, dismiss, type into or open with a keyboard");
   assert.doesNotMatch(resolving, /dashboard-ask__question/u, "the question itself has gone with them");
 });
 

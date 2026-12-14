@@ -45,6 +45,9 @@ test("an answered question confirms itself, then folds away", { tags: ["AGENT-08
   expect(confirmed.length, "the confirmed row is painted at full opacity across the fold, not in one frame").toBeGreaterThan(2);
   expect(confirmed[0]?.box.height ?? 0, "and from the start of it, while the card still holds the height it was read at")
     .toBeGreaterThan(150);
+  // The row has words, not just a box: a confirmation that folded away empty would pass every read above.
+  expect([...new Set(confirmed.map((frame) => frame.tracked?.[RESOLVED]?.text ?? ""))],
+    "the row reads the answer was sent and the pick it recorded, on every frame it is painted").toEqual(["Answer sent Postgres"]);
 
   // Nothing is left on it to answer, type into or decline.
   await expect(card.getByTestId("question-option")).toHaveCount(0);

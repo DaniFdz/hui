@@ -41,7 +41,3 @@ hui-working-label {
   from { background-position: 130% 0; }
   to { background-position: -30% 0; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .hui-working-label::after { animation: none; opacity: 0; }
-}

@@ -927,6 +927,52 @@ test("a delivered card folds where it is before the board is read again, and eve
   assert.equal(boardReads.length, 0, "and its fold reads nothing once the page is gone");
 });
 
+test("a poll during a card's fold asks the board nothing, and the fold's own read is what removes it", async () => {
+  vi.useFakeTimers();
+  const { controller, askAnswers, boardReads } = setup();
+  const ask = durableAsk("a1");
+  controller.selectAskOption("a1", 0, "right");
+  controller.answerDurableAsk(ask);
+  askAnswers[0]!.resolve(delivered(ask));
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual([...controller.resolvingAskIds], [["a1", "Answer sent"]], "the card confirms itself where it stands");
+
+  controller.refresh();
+  controller.refresh();
+  assert.equal(boardReads.length, 0, "a poll that lands mid-fold leaves the card there to finish it");
+
+  await vi.advanceTimersByTimeAsync(ASK_RESOLVED_HOLD_MS);
+  assert.equal(boardReads.length, 1, "and the read the fold ends with is the one that takes the card off the lane");
+});
+
+test("a board read that left before the answer settled never takes the folding card away", async () => {
+  vi.useFakeTimers();
+  const { controller, askAnswers, boardReads } = setup();
+  const ask = durableAsk("a1");
+  controller.refresh();
+  boardReads[0]!.resolve(board(1, [ask]));
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual(controller.asks.map((each) => each.id), ["a1"], "the card is on the page to answer");
+
+  // The poll's read is in flight when the answer lands, and the gateway serves it after delivering: the board it carries
+  // no longer holds the card.
+  controller.refresh();
+  controller.selectAskOption("a1", 0, "right");
+  controller.answerDurableAsk(ask);
+  askAnswers[0]!.resolve(delivered(ask));
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual([...controller.resolvingAskIds], [["a1", "Answer sent"]]);
+
+  boardReads[1]!.resolve(board(2));
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual(controller.asks.map((each) => each.id), ["a1"], "the card stays where it is, confirming itself, for the fold");
+
+  await vi.advanceTimersByTimeAsync(ASK_RESOLVED_HOLD_MS);
+  boardReads[2]!.resolve(board(3));
+  await vi.advanceTimersByTimeAsync(0);
+  assert.deepEqual(controller.asks, [], "and the read the fold ends with still takes it away");
+});
+
 test("a window that asked for less motion gets the answered card gone at once, as it always was", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });

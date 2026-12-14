@@ -807,7 +807,8 @@ function measureAskCard(event: Event): void {
 }
 
 /** What a delivered card says in place of its question and its actions: the head above still names what was decided, so
- * one row saying it was is all that is left to read while the card folds away. */
+ * one row saying it was is all that is left to read while the card folds away. It keeps the `role="status"`: nothing
+ * around the Dashboard's cards is a live region. */
 function askResolved(words: string) {
   return html`<p class="dashboard-ask__resolved" role="status">
     <span class="dashboard-ask__resolved-mark" aria-hidden="true">${icons.check}</span>
@@ -856,8 +857,8 @@ function askCard(ask: DurableAsk, props: DashboardProps, sessions: ReadonlyMap<s
       ${group === nothing ? nothing : html`<span class="dashboard-ask__group">${group}</span>`}
       ${pr}
       ${ago("waiting", ask.createdAt, props.now)}
-      <button class="dashboard-ask__context-toggle" type="button" aria-expanded=${String(expanded)} aria-controls=${contextId}
-        @click=${() => props.onToggleAskContext(ask.id)}>${expanded ? "Hide context" : "Context"}</button>
+      ${resolved === undefined ? html`<button class="dashboard-ask__context-toggle" type="button" aria-expanded=${String(expanded)} aria-controls=${contextId}
+        @click=${() => props.onToggleAskContext(ask.id)}>${expanded ? "Hide context" : "Context"}</button>` : nothing}
     </div>
     ${ask.title.trim() && ask.title.trim() !== ask.question.trim() ? html`<p class="dashboard-ask__title">${ask.title}</p>` : nothing}
     ${resolved === undefined ? html`

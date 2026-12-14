@@ -71,9 +71,10 @@ function summary(title: string, value: string | TemplateResult, description: str
   return html`<article class="stat usage-summary-card"><span class="usage-summary-title">${title}</span><strong class="usage-summary-value">${value}</strong><small class="usage-summary-sub">${description}</small></article>`;
 }
 
-/** A reported count, which travels from the figure it showed to this one instead of jumping to it. */
+/** A reported count, which travels from the figure it showed to this one instead of jumping to it. Every count is
+ * whole, so the frames on the way are read as one at every step. */
 const counted = (value: number, format: (value: number) => string) =>
-  html`<hui-count .value=${value} .format=${format}>${format(value)}</hui-count>`;
+  html`<hui-count .value=${value} .format=${(frame: number) => format(Math.round(frame))}>${format(value)}</hui-count>`;
 
 function skeleton() {
   return html`<section class="settings-group usage-panel usage-loading-card" data-testid="usage-loading">

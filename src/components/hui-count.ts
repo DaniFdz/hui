@@ -1,11 +1,12 @@
 /**
  * `<hui-count>`: a number in a view that travels to its new value instead of jumping to it. The view writes the
- * formatted number inside the element, so the number is there before this module runs and stays the number the static
- * markup reads; a later change of `value` counts from the number before it to the new one in one loop of about 420ms,
- * and an idle page runs none. The element formats nothing itself — it calls the `format` it was handed — and writes
- * into the view's own text node rather than `textContent`, because that node belongs to the view: replacing it would
- * leave the view writing into a node detached from the page, and the number would freeze. A reader who asked for no
- * motion gets the final value where it is, with no loop started.
+ * formatted number inside the element — the element expects its number as its text, and animates the first text node that
+ * holds one — so the number is there before this module runs and stays the number the static markup reads; a later change
+ * of `value` counts from the number before it to the new one in one loop of about 420ms, and an idle page runs none. The
+ * element formats nothing itself — it calls the `format` it was handed — and writes into the view's own text node rather
+ * than `textContent`, because that node belongs to the view: replacing it would leave the view writing into a node
+ * detached from the page, and the number would freeze. A reader who asked for no motion gets the final value where it is,
+ * with no loop started.
  */
 import { prefersReducedMotion } from "../lib/motion.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
@@ -73,9 +74,12 @@ export class HuiCount extends Base {
     this.#frame = 0;
   }
 
-  /** The text node the view wrote inside the element; a view that draws a binding leaves its own marker before it. */
+  /** The text node the view wrote its number in: a view that draws a binding leaves its own marker before it, and a
+   * newline or an indent before the number is never what a count animates. */
   #text(): Text | null {
-    for (let node = this.firstChild; node; node = node.nextSibling) if (node.nodeType === TEXT_NODE) return node as Text;
+    for (let node = this.firstChild; node; node = node.nextSibling) {
+      if (node.nodeType === TEXT_NODE && node.nodeValue?.trim()) return node as Text;
+    }
     return null;
   }
 

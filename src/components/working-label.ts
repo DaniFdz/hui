@@ -10,7 +10,6 @@
  */
 import { html, type PropertyValues } from "lit";
 import { HuiElement } from "../lit/hui-element.ts";
-import type { WorkingPhase } from "../lib/chat-projection.ts";
 import { prefersReducedMotion } from "../lib/motion.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 
@@ -19,18 +18,15 @@ loadViewAssets(() => import("../styles/working-label.css"));
 export class HuiWorkingLabel extends HuiElement {
   static override properties = {
     label: { attribute: false },
-    phase: { attribute: false },
   };
   declare label: string;
-  /** The phase the label came from, kept on the box as `data-phase`. */
-  declare phase: WorkingPhase;
 
   /** The label the box shows now, so a render that hands back the same one draws nothing. */
   #shown: string | undefined;
   #roll: Animation[] = [];
 
   override render() {
-    return html`<span class="hui-working-label" data-phase=${this.phase}
+    return html`<span class="hui-working-label"
       ><span class="hui-working-label__line hui-working-label__line--from" aria-hidden="true"
       ></span><span class="hui-working-label__line hui-working-label__line--to"></span
     ></span>`;

@@ -1167,3 +1167,24 @@ test("a newer question takes the dock back, and a window that asked for less mot
   await vi.advanceTimersByTimeAsync(RESOLVED_QUESTION_HOLD_MS);
   assert.equal(controller.props().resolvedQuestion, undefined);
 });
+
+test("a card folding in one session never shows in another", async () => {
+  vi.useFakeTimers();
+  const selected = { current: { id: "s1", status: "running" } as SessionView };
+  const { controller, conversation } = composer(selected);
+  const question: RuntimeQuestion = { id: "q1", method: "questionnaire", title: "Storage", questions: [{ header: "Storage", question: "Which store?", multiSelect: false, options: [], input: "options" }] };
+  const live = conversation as unknown as { question: RuntimeQuestion | undefined };
+  live.question = question;
+  controller.props().onAnswerQuestion({ answers: [{ selected: ["Postgres"] }] });
+  assert.equal(controller.props().resolvedQuestion, question, "the session that was answered keeps its card for the fold");
+
+  selected.current = { id: "s2", status: "idle" } as SessionView;
+  assert.equal(controller.props().resolvedQuestion, undefined, "and another chat never draws a confirmation it never asked for");
+  selected.current = { id: "s1", status: "running" } as SessionView;
+  assert.equal(controller.props().resolvedQuestion, question, "coming back before the fold ends shows it where it was");
+
+  await vi.advanceTimersByTimeAsync(RESOLVED_QUESTION_HOLD_MS);
+  selected.current = { id: "s2", status: "idle" } as SessionView;
+  selected.current = { id: "s1", status: "running" } as SessionView;
+  assert.equal(controller.props().resolvedQuestion, undefined, "and the session it answered is forgotten with the fold");
+});

@@ -1635,7 +1635,7 @@ function renderWorkingIndicator(props: HomeProps) {
     <div class="chat-group-messages">
       <div class="chat-working-indicator" role="status" aria-label=${`Agent activity: ${status.label}`}>
         <span class="chat-working-indicator__mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <hui-working-label .label=${status.label} .phase=${status.phase}></hui-working-label>
+        <hui-working-label .label=${status.label}></hui-working-label>
       </div>
     </div>
   </div>`;

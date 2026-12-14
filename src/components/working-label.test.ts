@@ -1,7 +1,7 @@
 /**
  * `<hui-working-label>` in Node, which has no DOM: the shape of the roll, the guard that keeps the view's own
  * re-renders from animating, the one cross-fade a label change starts and the reduced-motion path that starts none,
- * and the stylesheet's shimmer with the block that stops it.
+ * and the stylesheet's shimmer, which its own motion gate leaves still.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -39,10 +39,13 @@ test("the live region reads the current label alone", () => {
 
 test("the shimmer moves only for a reader who allows motion, and stands still for one who does not", () => {
   const gate = styles.indexOf("@media (prefers-reduced-motion: no-preference)");
-  const reduced = styles.slice(styles.indexOf("@media (prefers-reduced-motion: reduce)"));
-  assert.match(styles.slice(gate, styles.indexOf("@media (prefers-reduced-motion: reduce)")), /animation: huiWorkingLabelSweep 4\.2s ease-in-out infinite;/u);
+  assert.ok(gate > 0, "the sweep is gated on the reader allowing motion");
+  assert.match(styles.slice(gate), /animation: huiWorkingLabelSweep 4\.2s ease-in-out infinite;/u);
   assert.doesNotMatch(styles.slice(0, gate), /animation:/u, "nothing sweeps outside the gate");
-  assert.match(reduced, /\.hui-working-label::after \{ animation: none; opacity: 0; \}/u);
-  assert.doesNotMatch(reduced, /infinite/u, "no endless animation is left under reduced motion");
+  assert.doesNotMatch(styles, /prefers-reduced-motion: reduce/u, "a block that only repeated the box's own still state is gone");
   assert.doesNotMatch(styles, /backdrop-filter/u);
+});
+
+test("the element draws one box, with no attribute of its own", () => {
+  assert.doesNotMatch(source, /data-phase|WorkingPhase|phase: \{ attribute: false \}/u, "the phase nothing drew or read is gone, not kept for later");
 });

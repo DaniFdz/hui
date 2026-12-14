@@ -15,7 +15,9 @@
  * Once the answer is sent the card is `resolved`: it draws one confirmed row
  * in place of the question and its footer — what was recorded, and that it
  * was — touches nothing and takes no second answer, and the stylesheet folds
- * it away from the height it was read at.
+ * it away from the height it was read at. The row carries no `role="status"`
+ * of its own: the chat's dock around the card is the live region that
+ * announces it, once.
  */
 import { html, nothing, type PropertyValues } from "lit";
 import { live } from "lit/directives/live.js";
@@ -162,12 +164,18 @@ export class QuestionnaireCard extends HuiElement {
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has("resolved") && this.resolved && this.#resolvedHeight === undefined) {
-      // The render that draws the confirmation cannot measure the card it replaces, so the height it folds from is read
-      // here, while the question is still on screen. Focus leaves with it, before the card has nothing to hold it.
-      this.#resolvedHeight = this.querySelector("form")?.getBoundingClientRect().height;
-      const focused = document.activeElement;
-      if (focused instanceof HTMLElement && this.contains(focused)) focused.blur();
+    if (changed.has("resolved")) {
+      if (this.resolved && this.#resolvedHeight === undefined) {
+        // The render that draws the confirmation cannot measure the card it replaces, so the height it folds from is
+        // read here, while the question is still on screen. Focus leaves with it, before the card has nothing to hold it.
+        this.#resolvedHeight = this.querySelector("form")?.getBoundingClientRect().height;
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && this.contains(focused)) focused.blur();
+      } else if (!this.resolved && this.#resolvedHeight !== undefined) {
+        // A refused answer puts the questions back as they were, so the control they left with takes the focus again.
+        this.#resolvedHeight = undefined;
+        void this.updateComplete.then(() => this.focusCurrent());
+      }
     }
     // A snapshot re-sends the same card; only a new one starts over.
     if (this.prompt.id === this.#promptId) return;
@@ -177,6 +185,7 @@ export class QuestionnaireCard extends HuiElement {
     this.previewed = this.questions.map((question) => Math.max(0, question.options.findIndex((option) => optionPreview(option))));
     // A new call's questions open in full: only this card's operator folds it.
     this.collapsed = false;
+    this.#cancelled = false;
   }
 
   /** The control the card focuses when it opens or changes question. */
@@ -238,6 +247,9 @@ export class QuestionnaireCard extends HuiElement {
   #submit(): void {
     if (this.resolved) return;
     if (!this.drafts.some((draft, index) => answered(this.questions[index]!, draft))) return;
+    // A cancel that never left HUI, or an answer that was refused and restored, leaves the mark behind: this one is an
+    // answer, and the row it confirms says so.
+    this.#cancelled = false;
     this.onAnswer({ answers: this.drafts.map((draft, index) => draftReply(this.questions[index]!, draft)) });
   }
 
@@ -343,7 +355,7 @@ export class QuestionnaireCard extends HuiElement {
     const recorded = this.#cancelled ? "" : recordedAnswer(this.questions, this.drafts);
     return html`<form class="session-question-card chat-question-panel questionnaire-card" data-testid="question-card" data-resolved="true"
       style=${this.#resolvedHeight === undefined ? nothing : `--questionnaire-card-height: ${this.#resolvedHeight}px`}>
-      <p class="questionnaire-card__resolved" role="status" data-testid="question-resolved">
+      <p class="questionnaire-card__resolved" data-testid="question-resolved">
         <span class="questionnaire-card__resolved-mark" aria-hidden="true">${icons.check}</span>
         <span class="questionnaire-card__resolved-label">${label}</span>
         ${recorded ? html`<span class="questionnaire-card__resolved-detail">${recorded}</span>` : nothing}

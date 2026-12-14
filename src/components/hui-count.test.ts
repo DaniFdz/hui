@@ -60,6 +60,8 @@ test("the count writes the view's own text node, never the element's text", () =
   assert.equal(change.match(/node\.nodeValue = /gu)?.length, 4, "every write of the count goes through that node");
   assert.match(source, /#text\(\): Text \| null \{/u);
   assert.match(source, /node\.nodeType === TEXT_NODE/u, "only a text node is written, and anything else is left to the view");
+  assert.match(source, /node\.nodeType === TEXT_NODE && node\.nodeValue\?\.trim\(\)/u,
+    "a newline or an indent before the number is never the text a count animates in place of it");
 });
 
 test("nothing animates outside a change of value", () => {
