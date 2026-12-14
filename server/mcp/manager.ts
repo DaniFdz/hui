@@ -543,6 +543,7 @@ export class McpManager {
       id: record.id,
       name: record.name,
       ...(record.description ? { description: record.description } : {}),
+      ...(record.icon ? { icon: record.icon } : {}),
       transport: record.transport,
       ...(record.url ? { url: record.url } : {}),
       ...(record.headers ? { headers: record.headers } : {}),

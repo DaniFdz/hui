@@ -12,6 +12,7 @@ import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { ConnectorLogin, ConnectorView } from "../api/connectors.ts";
 import { connectorStateTone, effectiveSessionConnectorEnabled, sessionConnectorsNeedingAuth } from "../lib/connectors.ts";
+import { renderConnectorIconGlyph, resolveConnectorIcon } from "../lib/connector-icons.ts";
 import { renderPaneMoveHandle } from "./pane-move-handle.ts";
 import { matchesModelSearch, modelSearchText } from "../lib/model-selection.ts";
 import { sessionGroupLabel, unreachableHost } from "../lib/session/sessions.ts";
@@ -1814,8 +1815,14 @@ function renderAttachmentPicker(props: HomeProps, disabled: boolean) {
               >
                 <span class="agent-chat__connector-option">
                   <span class="agent-chat__connector-name">
-                    <span class="agent-chat__connector-dot agent-chat__connector-dot--${tone}" aria-hidden="true"></span>
+                    <span class="agent-chat__connector-icon" style=${(() => {
+                      const ic = resolveConnectorIcon(connector);
+                      return ic.accent ? `color:${ic.accent}` : "";
+                    })()}>${renderConnectorIconGlyph(resolveConnectorIcon(connector))}</span>
                     <span>${connector.name}</span>
+                    ${tone === "ok" || tone === "warn" || tone === "danger"
+                      ? html`<span class="agent-chat__connector-dot agent-chat__connector-dot--${tone}" aria-hidden="true"></span>`
+                      : nothing}
                   </span>
                   <span class="agent-chat__mini-switch ${enabled ? "agent-chat__mini-switch--on" : ""}" aria-hidden="true"></span>
                 </span>

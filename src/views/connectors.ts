@@ -15,6 +15,7 @@ import type {
   ConnectorView,
 } from "../api/connectors.ts";
 import { connectorStateLabel, connectorStateTone, formatKeyValueLines, parseKeyValueLines } from "../lib/connectors.ts";
+import { CONNECTOR_ICON_PRESETS, renderConnectorIconGlyph, resolveConnectorIcon } from "../lib/connector-icons.ts";
 import { closeModal } from "../lib/modal-dialog.ts";
 import { icons } from "../lib/icons.ts";
 import { renderPicker } from "./settings-picker.ts";
@@ -36,6 +37,7 @@ export type ConnectorFormDraft = {
   name: string;
   id: string;
   description: string;
+  icon: string;
   transport: ConnectorTransport;
   url: string;
   headersText: string;
@@ -101,6 +103,7 @@ export function emptyConnectorDraft(): ConnectorFormDraft {
     name: "",
     id: "",
     description: "",
+    icon: "",
     transport: "http",
     url: "",
     headersText: "",
@@ -132,6 +135,7 @@ export function connectorDraftFromView(connector: ConnectorView): ConnectorFormD
     name: connector.name,
     id: connector.id,
     description: connector.description ?? "",
+    icon: connector.icon ?? "",
     transport: connector.transport,
     url: connector.url ?? "",
     headersText: formatKeyValueLines(connector.headers, ":"),
@@ -174,6 +178,7 @@ export function buildConnectorInput(draft: ConnectorFormDraft): ConnectorInput {
     ...(draft.editingId ? {} : draft.id.trim() ? { id: draft.id.trim() } : {}),
     name: draft.name.trim(),
     description: draft.description.trim(),
+    icon: draft.icon.trim(),
     transport: draft.transport,
     defaultEnabled: draft.defaultEnabled,
     exposure: draft.exposure,
@@ -222,19 +227,10 @@ export function buildConnectorInput(draft: ConnectorFormDraft): ConnectorInput {
   };
 }
 
-const TILE_PALETTE = ["#3a7bfa", "#d97706", "#10b981", "#8b5cf6", "#e11d48", "#0284c7"] as const;
-
-function tileColor(id: string): string {
-  let hash = 0;
-  for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
-  return TILE_PALETTE[hash % TILE_PALETTE.length]!;
-}
-
-function tileMonogram(name: string): string {
-  const words = name.trim().split(/[\s_-]+/u).filter(Boolean);
-  if (!words.length) return "M";
-  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
-  return `${words[0]![0] ?? ""}${words[1]![0] ?? ""}`.toUpperCase();
+function renderConnectorTile(connector: Pick<ConnectorView, "id" | "name" | "transport" | "url" | "icon">, large = false) {
+  const icon = resolveConnectorIcon(connector);
+  const style = icon.accent ? `--tile-hue:${icon.accent}` : "";
+  return html`<span class="connector-tile ${large ? "connector-tile--lg" : ""} ${icon.accent ? "connector-tile--tinted" : ""}" style=${style} aria-hidden="true">${renderConnectorIconGlyph(icon)}</span>`;
 }
 
 const EXPOSURE_ITEMS: readonly { value: ConnectorExposure; label: string; hint: string }[] = [
@@ -327,7 +323,7 @@ function renderConnectorRow(props: ConnectorsPageProps, connector: ConnectorView
   return html`
     <div class="connector-row ${selected ? "connector-row--selected" : ""}" data-connector-id=${connector.id}>
       <button type="button" class="connector-row__main" @click=${() => props.onSelect(connector.id)}>
-        <span class="connector-tile" style=${`--tile-hue:${tileColor(connector.id)}`} aria-hidden="true">${tileMonogram(connector.name)}</span>
+        ${renderConnectorTile(connector)}
         <span class="connector-row__copy">
           <span class="connector-row__title-line">
             <span class="connector-row__name">${connector.name}</span>
@@ -374,7 +370,7 @@ function renderDetailDrawer(props: ConnectorsPageProps) {
       <aside class="connector-drawer" role="dialog" aria-label="Connector details">
         <header class="connector-drawer__header">
           <div class="connector-drawer__identity">
-            <span class="connector-tile connector-tile--lg" style=${`--tile-hue:${tileColor(connector.id)}`} aria-hidden="true">${tileMonogram(connector.name)}</span>
+            ${renderConnectorTile(connector, true)}
             <div>
               <h2 class="connector-drawer__title">${connector.name}</h2>
               <p class="connector-drawer__sub">
@@ -588,11 +584,26 @@ function renderConnectorDialog(props: ConnectorsPageProps) {
               `}
             </div>
 
-            <div class="connector-form__field">
-              <label for="connector-desc">Description (optional)</label>
-              <input id="connector-desc" type="text" class="settings-input" placeholder="Short summary shown to the model"
-                .value=${live(draft.description)}
-                @input=${(event: Event) => props.onChangeDialog({ description: (event.currentTarget as HTMLInputElement).value })} />
+            <div class="connector-form__row">
+              <div class="connector-form__field">
+                <label for="connector-desc">Description (optional)</label>
+                <input id="connector-desc" type="text" class="settings-input" placeholder="Short summary shown to the model"
+                  .value=${live(draft.description)}
+                  @input=${(event: Event) => props.onChangeDialog({ description: (event.currentTarget as HTMLInputElement).value })} />
+              </div>
+              <div class="connector-form__field">
+                <label for="connector-icon">Icon (optional)</label>
+                <div class="connector-form__icon-row">
+                  ${renderConnectorTile({ id: draft.id || draft.name || "mcp", name: draft.name || "MCP", transport: draft.transport, url: draft.url, icon: draft.icon })}
+                  <input id="connector-icon" type="text" class="settings-input" placeholder="Auto (or emoji / github / linear…)"
+                    list="connector-icon-presets"
+                    .value=${live(draft.icon)}
+                    @input=${(event: Event) => props.onChangeDialog({ icon: (event.currentTarget as HTMLInputElement).value })} />
+                  <datalist id="connector-icon-presets">
+                    ${CONNECTOR_ICON_PRESETS.filter((p) => p.key).map((p) => html`<option value=${p.key}>${p.label}</option>`)}
+                  </datalist>
+                </div>
+              </div>
             </div>
 
             <div class="connector-form__row">

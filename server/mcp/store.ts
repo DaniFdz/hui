@@ -54,6 +54,8 @@ export type ConnectorRecord = {
   id: string;
   name: string;
   description?: string;
+  /** Optional preset brand/glyph key or emoji; absent auto-detects from URL/name/transport. */
+  icon?: string;
   transport: ConnectorTransport;
   url?: string;
   headers?: Record<string, string>;
@@ -469,6 +471,7 @@ export class ConnectorStore {
       const merged: Record<string, unknown> = {
         name: raw["name"] ?? previous.name,
         description: "description" in raw ? raw["description"] : previous.description,
+        icon: "icon" in raw ? raw["icon"] : previous.icon,
         transport: raw["transport"] ?? previous.transport,
         url: "url" in raw ? raw["url"] : previous.url,
         headers: "headers" in raw ? raw["headers"] : previous.headers,
@@ -543,6 +546,14 @@ export class ConnectorStore {
       const trimmed = raw["description"].trim();
       if (trimmed) description = trimmed;
     }
+    let icon: string | undefined;
+    if (raw["icon"] !== undefined && raw["icon"] !== null) {
+      if (typeof raw["icon"] !== "string" || [...raw["icon"].trim()].length > 24 || /[\r\n]/u.test(raw["icon"])) {
+        throw new ConnectorInputError("Icon must be a short icon key or emoji.");
+      }
+      const trimmedIcon = raw["icon"].trim();
+      if (trimmedIcon) icon = trimmedIcon;
+    }
     const transport = raw["transport"];
     if (transport !== "http" && transport !== "stdio") {
       throw new ConnectorInputError('Transport must be "http" or "stdio".');
@@ -564,6 +575,7 @@ export class ConnectorStore {
       id,
       name,
       ...(description ? { description } : {}),
+      ...(icon ? { icon } : {}),
       transport,
       defaultEnabled,
       exposure,

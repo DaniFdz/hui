@@ -4426,6 +4426,9 @@
         "description": {
           "type": "string"
         },
+        "icon": {
+          "type": "string"
+        },
         "transport": {
           "$ref": "#/$defs/ConnectorTransport"
         },
@@ -4674,6 +4677,9 @@
           "type": "string"
         },
         "description": {
+          "type": "string"
+        },
+        "icon": {
           "type": "string"
         },
         "transport": {
@@ -4928,6 +4934,9 @@
           "type": "string"
         },
         "description": {
+          "type": "string"
+        },
+        "icon": {
           "type": "string"
         },
         "transport": {
