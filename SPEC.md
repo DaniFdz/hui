@@ -564,16 +564,18 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 
 HUI moves in one language, and the surfaces that used to jump arrive instead.
 
-- **Six tokens, one source.** `openclaw-reference/base.css` defines the easings
+- **Seven tokens, one source.** `openclaw-reference/base.css` defines the easings
   `--ease-out`, `--ease-in-out` and `--ease-spring`, and the durations
-  `--duration-fast` (100ms), `--duration-normal` (180ms) and `--duration-slow`
-  (300ms). Every `transition` and `animation` in HUI's own stylesheets names its
-  easing as one of those tokens, or as `linear` or `steps()` where a shimmer or a
-  stepped reveal is deliberate, and every `transition` takes its length from a
-  duration token. A loop keeps its own speed: a 1.45s skeleton or a 2.4s breather
-  is a designed pace, not chrome. `src/styles/motion.test.ts` enforces this and
-  that every animated keyframe is still defined, so a rename cannot silently stop
-  a loop.
+  `--duration-instant` (60ms), `--duration-fast` (100ms), `--duration-normal`
+  (180ms) and `--duration-slow` (300ms). Every `transition` and `animation` in the
+  stylesheets `src/styles/motion.test.ts` scans names its easing as one of those
+  tokens, or as `linear` or `steps()` where a shimmer or a stepped reveal is
+  deliberate, and every `transition` takes its length from a duration token. A
+  loop keeps its own speed: a 1.45s skeleton or a 2.4s breather is a designed
+  pace, not chrome. The guard enforces this and that every animated keyframe is
+  still defined, so a rename cannot silently stop a loop. Two sheets still carry
+  their own easings and join the language once the parallel change that owns them
+  lands: `dashboard.css` and `chat-run-status.css`.
 - **The pinned OpenClaw snapshot stays verbatim** except two sheets the motion
   work had to reach: `base.css` names one duration for the theme reveal's group
   and its image, because Chromium otherwise ends the transition at the group's
@@ -598,10 +600,10 @@ HUI moves in one language, and the surfaces that used to jump arrive instead.
   including when the widget is promoted to full screen, and a card whose widget
   has not reported yet keeps its placeholder height.
 - **A modal box arrives** — transparent, a few pixels down and slightly smaller,
-  settling over 180ms with its backdrop fading behind it — and it leaves that way
-  only where the box outlives `close()`. HUI's views unmount a closed dialog in
-  the same update, so today the entry is what is seen; the exit needs a view that
-  holds the node until the transition ends. Reduced motion keeps the box instant.
+  settling over 180ms with its backdrop fading behind it. It does not animate on
+  the way out: every HUI view unmounts the box at `close()`, so the close is
+  instant. A browser without `@starting-style` keeps today's instant box, and so
+  does reduced motion.
 - **The picker's list arrives instead of blinking**, on both the library's path
   and HUI's fallback, with a slight rise and scale over 100ms. Its exit is the
   library's: both paths take the menu out of layout the moment it closes, so
@@ -610,7 +612,8 @@ HUI moves in one language, and the surfaces that used to jump arrive instead.
   `document.startViewTransition` with `theme-transition` on the root, so the new
   theme grows out of the middle of the window over 300ms rather than cutting. A
   browser without that API, a page asking for reduced motion, and the boot paint
-  all recolour directly; a second change during a reveal applies at once.
+  all recolour directly; a second change during a reveal applies at once and plays
+  its own reveal, the browser having skipped the first.
 
 ---
 
