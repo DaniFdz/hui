@@ -12,7 +12,7 @@ import type {
 export type QuestionnaireReply = { selected: readonly string[]; custom?: string };
 import type { CallRecord } from "./schema/calls.ts";
 import type { ModelMetric } from "./schema/model-metrics.ts";
-import type { RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionThinkingResponse, SideQuestionResult, SubagentTaskView } from "./schema/session-events.ts";
+import type { RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SessionCommandsResponse, SessionFinding, SessionModelResponse, SessionModelsResponse, SessionThinkingResponse, SideQuestionResult, SubagentTaskView } from "./schema/session-events.ts";
 import type { TaskSuggestion } from "./schema/task-suggestions.ts";
 import type { Watcher } from "./schema/watchers.ts";
 import { CLIENT_HEADERS, fetchEventStream, fetchJson, RESPONSE_TIMEOUT_MS, trackedFetch } from "./request.ts";
@@ -22,7 +22,7 @@ import { GatewayHttpError, isGatewayUnavailable } from "./gateway-error.ts";
 
 export type { AutonomousMode, GroupSupervisorMode, ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
 export type {
-  QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SubagentTaskView,
+  QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SessionFinding, SubagentTaskView,
 } from "./schema/session-events.ts";
 
 const SESSIONS_URL = "/__hui/sessions";
@@ -149,6 +149,8 @@ export type SessionSnapshot = {
   subagents: SubagentTaskView[];
   /** Pending `suggest_task` cards; absent when there are none. */
   suggestions?: TaskSuggestion[];
+  /** The conversation tree's aggregated pending findings, newest first; absent when there are none. */
+  findings?: SessionFinding[];
   /** HUI-run background watchers; absent when there are none. */
   watchers?: Watcher[];
   /** A running compaction, or one that ended without a summary. */

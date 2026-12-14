@@ -7,6 +7,13 @@ export type SubagentTiming = {
   updatedAt?: string;
 };
 
+/** What a helper's one-line status reads: the fields its own summary line names. */
+export type SubagentSummarySource = {
+  status: string;
+  summary?: string;
+  error?: string;
+};
+
 const ACTIVE = new Set(["queued", "starting", "running"]);
 
 /** How long a finished batch stays on screen: OpenClaw's retention for finished subagents. */
@@ -36,6 +43,18 @@ export function subagentElapsed(task: SubagentTiming, now = Date.now()): string 
   const end = endSource ? Date.parse(endSource) : now;
   if (!Number.isFinite(end)) return undefined;
   return formatElapsed(end - start);
+}
+
+/** The one line a helper's row prints under its name: the parent's latest summary, or why it stopped. */
+export function subagentSummary(task: SubagentSummarySource): string {
+  if (task.status === "queued") return "Waiting for a free slot…";
+  if (task.status === "starting") return "Starting…";
+  if (task.status === "running") return task.summary?.trim() || "Running…";
+  if (task.status === "completed") return task.summary?.trim() || "Completed";
+  if (task.status === "cancelled") return task.error?.trim() || "Cancelled";
+  if (task.status === "timed_out") return task.error?.trim() || "Timed out";
+  if (task.status === "interrupted") return task.error?.trim() || "Interrupted";
+  return task.error?.trim() || "Failed";
 }
 
 export type SubagentVisualState = "queued" | "running" | "completed" | "failed" | "cancelled";

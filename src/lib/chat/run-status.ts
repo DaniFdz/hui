@@ -1,15 +1,16 @@
 /**
  * The chat header's Run status: the compact summary of a conversation's goal,
- * its Task progress plan, child sessions and the latest batch of helpers, the numbers the
+ * its Task progress plan, child sessions, the latest batch of helpers and the findings its tree holds, the numbers the
  * trigger and its popover print, and whether that popover is open. The view in
  * `views/chat/run-status.ts` owns the markup and the app owns the state behind it.
  * The popover opens only when the operator opens it: a run never opens or closes
  * it, and neither does the width of the window.
  */
-import type { ProgressCard, ProgressStep, SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
+import type { ProgressCard, ProgressStep, SessionFinding, SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
 import type { Watcher } from "../../api/watchers.ts";
 import { formatChangePercent, goalMeasure } from "../goal-attempts.ts";
 import { latestSubagentBatch, subagentVisualState } from "../subagent-activity.ts";
+import { findingCountsPhrase, runStatusFindings, type RunStatusFindings } from "./findings.ts";
 
 export type RunStatusTone = "running" | "waiting" | "paused" | "blocked" | "attention" | "done" | "idle";
 
@@ -58,6 +59,7 @@ export type RunStatusModel = {
   childSessions: readonly SessionView[];
   liveSessions: number;
   watchers: RunStatusWatchers | undefined;
+  findings: RunStatusFindings | undefined;
   activity: RunStatusActivity;
   /** Blocks, failures and an unanswered question: the trigger carries a warn/danger mark. */
   attention: boolean;
@@ -257,6 +259,8 @@ export function runStatus(options: {
   childSessions?: readonly SessionView[];
   /** HUI-run background watchers; a settled one writes its own transcript event and stays here until dismissed. */
   watchers?: readonly Watcher[];
+  /** The conversation tree's aggregated pending findings, as the snapshot carries them. */
+  findings?: readonly SessionFinding[];
   streaming: boolean;
   /** HUI is waiting for the operator's answer to a question or a secret. */
   waiting: boolean;
@@ -273,6 +277,7 @@ export function runStatus(options: {
       finished: options.watchers.filter((watcher) => watcher.state !== "running").length,
     } satisfies RunStatusWatchers
     : undefined;
+  const findings = runStatusFindings(options.findings);
   const childSessions = options.childSessions ?? [];
   const runningSessions = childSessions.filter((session) => session.status === "running");
   const liveSessions = runningSessions.length;
@@ -282,7 +287,7 @@ export function runStatus(options: {
     ...(options.watchers ?? []).filter((watcher) => watcher.state === "running").map((watcher) => `watcher:${watcher.id}`),
   ].sort();
   const activity: RunStatusActivity = { count: activeIds.length, signature: activeIds.join("|") };
-  const visible = Boolean(goal || plan || helpers || childSessions.length || watchers || options.streaming || options.waiting);
+  const visible = Boolean(goal || plan || helpers || childSessions.length || watchers || findings || options.streaming || options.waiting);
   const attention = Boolean(goal?.status === "blocked" || helpers?.failed || watchers?.failed || options.waiting);
 
   let tone: RunStatusTone = "idle";
@@ -334,6 +339,7 @@ export function runStatus(options: {
   if (liveHelpers) details.push(`${liveHelpers} ${liveHelpers === 1 ? "helper" : "helpers"}`);
   if (liveSessions) details.push(`${liveSessions} ${liveSessions === 1 ? "session" : "sessions"}`);
   if (watchers?.running) details.push(`${watchers.running} ${watchers.running === 1 ? "watcher" : "watchers"}`);
+  if (findings) details.push(`${findings.counts.total} ${findings.counts.total === 1 ? "finding" : "findings"}`);
   const detail = details.length ? details.join(" · ") : undefined;
 
   const parts = [label];
@@ -352,6 +358,10 @@ export function runStatus(options: {
       ? `${watchers.running} of ${watchers.total} watchers running`
       : `${watchers.total} ${watchers.total === 1 ? "watcher" : "watchers"}`);
   }
+  if (findings) {
+    const severities = findingCountsPhrase(findings.counts);
+    parts.push(`${findings.counts.total} ${findings.counts.total === 1 ? "finding" : "findings"}${severities ? ` (${severities})` : ""}`);
+  }
   return {
     visible,
     tone,
@@ -363,6 +373,7 @@ export function runStatus(options: {
     childSessions,
     liveSessions,
     watchers,
+    findings,
     activity,
     attention,
     summary: `Run status: ${parts.join(", ")}`,

@@ -668,6 +668,7 @@ const hostMetrics = createHostMetrics();
 sampleInBackground(hostMetrics);
 export const hostMetricsRoutes = createHostMetricsRoutes({ hostMetrics, history: hostMetrics.history });
 liveSessions.setTaskSuggestionProvider((id) => taskSuggestions.list(id));
+liveSessions.setFindingsProvider((id) => taskSuggestions.findings(id));
 /** A goal that is still active gets its next turn from the queue, never from a timer of its own. */
 liveSessions.setGoalContinuation((id) => claimGoalContinuation(id));
 /** The Task progress card is HUI's: the utility model writes it after each settled turn and every five minutes of a
@@ -1106,9 +1107,22 @@ registerAgentToolHandler(async (invocation) => {
   if (invocation.action === BOT_ADMIN_TOOL) return botAdmin.handle(invocation.callerSessionId, invocation.params, invocation.runOrigins);
   if (invocation.action === "triggers") return triggers.service.tool(invocation.callerSessionId, invocation.params);
   if (invocation.action === "suggest_task" || invocation.action === "dismiss_task") {
-    const caller = (await readRegistry()).find(({ id }) => id === invocation.callerSessionId);
+    const records = await readRegistry();
+    const caller = records.find(({ id }) => id === invocation.callerSessionId);
     if (!caller) throw new TaskSuggestionInputError("Conversation no longer exists.");
-    return taskSuggestions.tool(caller.id, invocation.action, invocation.params, caller.cwd, caller.worker);
+    // Findings aggregate up the agent tree: the caller and each ancestor it names by parentId.
+    const byId = new Map(records.map((record) => [record.id, record]));
+    const ancestors: string[] = [];
+    const seen = new Set([caller.id]);
+    let parentId = caller.parentId;
+    while (parentId && !seen.has(parentId)) {
+      const parent = byId.get(parentId);
+      if (!parent) break;
+      seen.add(parent.id);
+      ancestors.push(parent.id);
+      parentId = parent.parentId;
+    }
+    return taskSuggestions.tool(caller.id, invocation.action, invocation.params, caller.cwd, caller.worker, { agent: caller.title, ancestors });
   }
   if (invocation.action === "create_session") {
     return createSessionFromAgent(invocation.callerSessionId, invocation.params);

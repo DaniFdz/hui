@@ -9,7 +9,7 @@ test("browser helpers normalize, locate and describe suggestions", () => {
     { id: "b", title: "", problem: "P", cwd: "/repo" },
     { id: "c", title: "No problem", fix: "F", cwd: "/repo" },
     "junk",
-  ]), [{ id: "a", title: "T", problem: "P", fix: "F", cwd: "/repo", createdAt: "now" }]);
+  ]), [{ id: "a", title: "T", problem: "P", fix: "F", cwd: "/repo", createdAt: "now", severity: "note" }]);
   assert.deepEqual(parseTaskSuggestions(undefined), []);
   assert.equal(taskSuggestionLocation("/home/developer/Projects/HUI/"), "HUI");
   assert.equal(taskSuggestionLocation("/"), "/");
@@ -26,10 +26,21 @@ test("browser helpers normalize, locate and describe suggestions", () => {
 
 
 const fixture: { input: { title: string; problem: string; fix: string }; prompt: string; jira: string }[] = JSON.parse(readFileSync(new URL("./task-suggestions.fixture.json", import.meta.url), "utf8"));
-
 test("task-suggestions preserves the shared runtime fixtures", () => {
   for (const { input, prompt, jira } of fixture) {
     assert.equal(taskSuggestionPrompt(input), prompt);
     assert.equal(taskSuggestionJiraDescription(input), jira);
   }
+});
+
+test("a parsed suggestion keeps its severity and a trimmed, bounded location", () => {
+  assert.deepEqual(parseTaskSuggestions([
+    { id: "a", title: "T", problem: "P", cwd: "/repo", severity: "critical", location: "  Vault.sol:142  " },
+    { id: "b", title: "T", problem: "P", cwd: "/repo", severity: "loud", location: "   " },
+    { id: "c", title: "T", problem: "P", cwd: "/repo", severity: "warning", location: ` ${"x".repeat(240)} ` },
+  ]), [
+    { id: "a", title: "T", problem: "P", fix: "", cwd: "/repo", createdAt: "", severity: "critical", location: "Vault.sol:142" },
+    { id: "b", title: "T", problem: "P", fix: "", cwd: "/repo", createdAt: "", severity: "note" },
+    { id: "c", title: "T", problem: "P", fix: "", cwd: "/repo", createdAt: "", severity: "warning", location: "x".repeat(200) },
+  ]);
 });

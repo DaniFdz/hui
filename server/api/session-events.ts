@@ -2,7 +2,7 @@
 import { Type, type Static } from "typebox";
 import { QuestionnaireQuestion, SessionConnectResponse, SessionStatus, SessionView, SubagentStatus, TranscriptMetrics, ThinkingLevel } from "./sessions.ts";
 import { CallRecord } from "./calls.ts";
-import { TaskSuggestion } from "./task-suggestions.ts";
+import { FindingSeverity, TaskSuggestion } from "./task-suggestions.ts";
 import { Watcher } from "./watchers.ts";
 import { ModelMetric } from "./model-metrics.ts";
 
@@ -126,6 +126,12 @@ export const SubagentTaskView = Type.Object({
 }, { $id: "SubagentTaskView" });
 export type SubagentTaskView = Static<typeof SubagentTaskView>;
 
+export const SessionFinding = Type.Object({
+  id: Type.String(), sessionId: Type.String(), agent: Type.String(), title: Type.String(),
+  severity: FindingSeverity, location: Type.Optional(Type.String()), createdAt: Type.String(),
+}, { $id: "SessionFinding" });
+export type SessionFinding = Static<typeof SessionFinding>;
+
 export const SessionSnapshot = Type.Object({
   transcript: Type.Immutable(Type.Array(TranscriptEntry)),
   status: SessionStatus,
@@ -138,6 +144,8 @@ export const SessionSnapshot = Type.Object({
   questions: Type.Immutable(Type.Array(SessionQuestion)),
   subagents: Type.Immutable(Type.Array(SubagentTaskView)),
   suggestions: Type.Optional(Type.Immutable(Type.Array(TaskSuggestion))),
+  /** Aggregated pending findings from this session and its descendants. */
+  findings: Type.Optional(Type.Immutable(Type.Array(SessionFinding))),
   watchers: Type.Optional(Type.Immutable(Type.Array(Watcher))),
   compaction: Type.Optional(RuntimeCompaction),
   /** The session's latest measured model request; absent when it has measured none, never an empty object. */

@@ -1,18 +1,24 @@
 /** Normalizes task suggestions and previews session and Jira prompts. A suggestion is marked in the transcript the
  * way its rows are: its open state and its "Copied task" confirmation both read the `suggestion:<id>` marker. */
-import type { TaskSuggestion } from "../api/schema/task-suggestions.ts";
-export type { TaskSuggestion, TaskSuggestionStartMode } from "../api/schema/task-suggestions.ts";
+import type { FindingSeverity, TaskSuggestion } from "../api/schema/task-suggestions.ts";
+export type { FindingSeverity, TaskSuggestion, TaskSuggestionStartMode } from "../api/schema/task-suggestions.ts";
 
 const TASK_SUGGESTION_LIMITS = {
   title: 120,
   problem: 12_000,
   fix: 8_000,
   cwd: 4_096,
+  location: 200,
   perSession: 20,
 } as const;
 
 function text(value: unknown, maximum: number): string {
   return typeof value === "string" ? value.trim().slice(0, maximum) : "";
+}
+
+/** Only `critical`, `warning` and `note`; anything else reads as a note, as a card's own severity does. */
+function severity(value: unknown): FindingSeverity {
+  return value === "critical" || value === "warning" || value === "note" ? value : "note";
 }
 
 /** Browser-side normalization of the snapshot field; drops malformed rows. */
@@ -28,8 +34,11 @@ export function parseTaskSuggestions(value: unknown): TaskSuggestion[] {
       fix: text(row["fix"], TASK_SUGGESTION_LIMITS.fix),
       cwd: text(row["cwd"], TASK_SUGGESTION_LIMITS.cwd),
       createdAt: text(row["createdAt"], 40),
+      severity: severity(row["severity"]),
     };
-    return suggestion.id && suggestion.title && suggestion.problem && suggestion.cwd ? [suggestion] : [];
+    const location = text(row["location"], TASK_SUGGESTION_LIMITS.location);
+    if (!suggestion.id || !suggestion.title || !suggestion.problem || !suggestion.cwd) return [];
+    return [location ? { ...suggestion, location } : suggestion];
   });
 }
 

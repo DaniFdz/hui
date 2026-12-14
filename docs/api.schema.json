@@ -6923,6 +6923,22 @@
         }
       }
     },
+    "FindingSeverity": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "critical"
+        },
+        {
+          "type": "string",
+          "const": "warning"
+        },
+        {
+          "type": "string",
+          "const": "note"
+        }
+      ]
+    },
     "GatewayHealth": {
       "type": "object",
       "required": [
@@ -11220,6 +11236,40 @@
         }
       }
     },
+    "SessionFinding": {
+      "type": "object",
+      "required": [
+        "id",
+        "sessionId",
+        "agent",
+        "title",
+        "severity",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/FindingSeverity"
+        },
+        "location": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      }
+    },
     "SessionGoal": {
       "type": "object",
       "required": [
@@ -12011,6 +12061,12 @@
             "$ref": "#/$defs/TaskSuggestion"
           }
         },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionFinding"
+          }
+        },
         "watchers": {
           "type": "array",
           "items": {
@@ -12433,6 +12489,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/TaskSuggestion"
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionFinding"
           }
         },
         "watchers": {
@@ -13355,7 +13417,8 @@
         "problem",
         "fix",
         "cwd",
-        "createdAt"
+        "createdAt",
+        "severity"
       ],
       "properties": {
         "id": {
@@ -13377,6 +13440,12 @@
           "type": "string"
         },
         "createdAt": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/FindingSeverity"
+        },
+        "location": {
           "type": "string"
         }
       }
@@ -16875,6 +16944,7 @@
       "SessionCommandsResponse",
       "SessionCostReport",
       "SessionEvent",
+      "SessionFinding",
       "SessionModelRequest",
       "SessionModelResponse",
       "SessionModelsResponse",
@@ -17067,6 +17137,7 @@
       "TriggerMatch"
     ],
     "task-suggestions": [
+      "FindingSeverity",
       "TaskSuggestion",
       "TaskSuggestionError",
       "TaskSuggestionStartMode",

@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { beforeEach, test, vi } from "vitest";
 import * as sessionsApi from "./api/sessions.ts";
-import type { RuntimeCompaction, RuntimeQuestion, SessionGroup, SessionView } from "./api/sessions.ts";
+import type { RuntimeCompaction, RuntimeQuestion, SessionFinding, SessionGroup, SessionView, SubagentTaskView } from "./api/sessions.ts";
 import type { PowerStatus } from "./api/schema/power.ts";
 import type { ComposerController } from "./controllers/composer-controller.ts";
 import type { ConversationController } from "./controllers/conversation-controller.ts";
 import type { LaunchController } from "./controllers/launch-controller.ts";
 import type { SessionsController } from "./controllers/sessions-controller.ts";
+import type { SuggestionController } from "./controllers/suggestion-controller.ts";
 import type { SettingsController } from "./controllers/settings-controller.ts";
 import type { WorkLayoutController } from "./controllers/work-layout-controller.ts";
 import type { PanePresentation } from "./components/session-multiplexer.ts";
 import { NEW_SESSION_DRAFT_KEY, sessionDraftKey } from "./lib/composer/drafts.ts";
+import { pendingFindingReveal, settleFindingReveal } from "./lib/chat/finding-reveal.ts";
 import { HUI_PAGES } from "./lib/pages.ts";
 import type { NavigationTarget } from "./lib/navigation.ts";
 import { sessionPanes, singleSessionLayout, splitSessionPane, type SessionPane } from "./lib/session/multiplexer.ts";
@@ -83,6 +85,9 @@ vi.mock("./api/control-surfaces.ts", async (importOriginal) => ({
 
 type Shell = {
   embeddedPane: boolean;
+  expandedActivityIds: ReadonlySet<string>;
+  suggestions: SuggestionController;
+  openFinding: (finding: SessionFinding) => void;
   paneVisible: boolean;
   paneGroups: readonly SessionGroup[] | undefined;
   paneSession: SessionView | undefined;
@@ -93,7 +98,7 @@ type Shell = {
   paneActive: boolean;
   onPaneDraftChange: ((sessionId: string, hasDraft: boolean) => void) | undefined;
   onPaneNavigate: ((id: string) => void) | undefined;
-  renderRoot: { querySelector: (selector: string) => unknown };
+  renderRoot: { querySelector: (selector: string) => unknown; querySelectorAll?: (selector: string) => unknown[] };
   updateComplete: Promise<boolean>;
   settingsOpen: boolean;
   pendingSessionId: string;
@@ -320,6 +325,104 @@ test("clearing a pane's last plan from another screen drops lazy rows before lat
   app.willUpdate(new Map([["paneGroups", previous]]));
   assert.equal(app.homeProps().childSessions.length, 1);
   assert.equal(app.homeProps().runStatusPanelOpen, false, "new children do not reuse the removed popover's open flag");
+});
+
+const finding = (id: string, sessionId: string): SessionFinding => ({
+  id, sessionId, agent: "Slow auditor", title: "Return value of transfer not checked", severity: "critical", location: "Token.sol:88",
+  createdAt: "2026-01-01T00:00:00Z",
+});
+
+test("a finding filter is cleared once no finding and no active helper names that agent", () => {
+  vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [], documentElement: { style: {} } });
+  const app = shell();
+  const now = new Date().toISOString();
+  const helper = (status: SubagentTaskView["status"]): SubagentTaskView => ({
+    taskId: "t1", sessionId: "helper", parentSessionId: "own", title: "Helper", status, startedAt: now, updatedAt: now,
+  });
+  app.conversation.select(session("own"));
+  app.conversation.findings = [finding("f-helper", "helper")];
+  app.conversation.subagents = [helper("running")];
+  app.willUpdate(new Map());
+  app.homeProps().onRunStatusPanelOpenChange(true);
+  app.homeProps().onFindingsFilterChange?.("helper");
+  assert.equal(app.homeProps().findingsFilter, "helper");
+
+  // The helper is still running with no findings of its own: its toggle stays drawn, so the filter stands.
+  app.conversation.findings = [];
+  app.willUpdate(new Map());
+  assert.equal(app.homeProps().findingsFilter, "helper", "an active helper keeps its toggle in the section");
+
+  // The helper settles holding nothing: no finding and no active helper names it, so the filter falls away for good.
+  app.conversation.subagents = [helper("completed")];
+  app.willUpdate(new Map());
+  assert.equal(app.homeProps().findingsFilter, "", "the stale filter is cleared");
+  app.conversation.findings = [finding("f-later", "helper")];
+  app.willUpdate(new Map());
+  assert.equal(app.homeProps().findingsFilter, "", "a later finding from that agent does not engage the cleared filter again");
+});
+
+/** The card a reveal scrolls and focuses, recording both in the order they happen. */
+function revealableCard(suggestionId: string, calls: string[]) {
+  return {
+    getAttribute: (name: string) => name === "data-suggestion-id" ? suggestionId : null,
+    scrollIntoView: () => calls.push(`scroll:${suggestionId}`),
+    querySelector: (selector: string) => selector === "summary" ? { focus: () => calls.push(`focus:${suggestionId}`) } : null,
+  };
+}
+
+test("a finding from a helper's session leaves its card reveal to the app that draws that session", async () => {
+  vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [], documentElement: { style: {} } });
+  const source = shell();
+  source.embeddedPane = true;
+  source.paneVisible = true;
+  source.conversation.select(session("parent"));
+  const navigated: string[] = [];
+  source.onPaneNavigate = (id) => navigated.push(id);
+  source.sessions.groups = [{ label: "", sessions: [session("parent"), session("helper")] }];
+  source.openFinding(finding("f-helper", "helper"));
+  assert.deepEqual(navigated, ["helper"], "the helper's session opens");
+  assert.equal(source.expandedActivityIds.has("suggestion:f-helper"), false, "the source app expands no card it does not draw");
+  assert.equal(pendingFindingReveal("helper")?.suggestionId, "f-helper", "the target app is handed the card to open");
+
+  const target = shell();
+  target.embeddedPane = true;
+  target.conversation.select(session("helper"));
+  target.suggestions.items = [{
+    id: "f-helper", title: "Return value of transfer not checked", problem: "The transfer call's return value is never checked.",
+    fix: "", cwd: "/tmp", createdAt: "2026-01-01T00:00:00Z", severity: "critical", location: "Token.sol:88",
+  }];
+  const calls: string[] = [];
+  target.renderRoot = { querySelector: () => null, querySelectorAll: () => [revealableCard("f-helper", calls)] } as unknown as Shell["renderRoot"];
+  Object.defineProperty(target, "updateComplete", { get: () => Promise.resolve(true) });
+
+  // A retained pane that is hidden keeps the reveal for the moment it shows the session again.
+  target.paneVisible = false;
+  target.willUpdate(new Map());
+  assert.equal(target.expandedActivityIds.has("suggestion:f-helper"), false);
+  assert.equal(pendingFindingReveal("helper")?.suggestionId, "f-helper");
+
+  // Showing the session consumes it: the card opens, scrolls to the transcript's centre and takes focus.
+  target.paneVisible = true;
+  target.willUpdate(new Map());
+  assert.equal(target.expandedActivityIds.has("suggestion:f-helper"), true);
+  assert.equal(pendingFindingReveal("helper"), undefined, "the reveal is settled once the card opens");
+  await settle();
+  assert.deepEqual(calls, ["scroll:f-helper", "focus:f-helper"]);
+});
+
+test("a finding in this session's own Run status expands its card in place and focuses its summary", async () => {
+  vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [], documentElement: { style: {} } });
+  const app = shell();
+  app.conversation.select(session("own"));
+  const calls: string[] = [];
+  app.renderRoot = { querySelector: () => null, querySelectorAll: () => [revealableCard("f-own", calls)] } as unknown as Shell["renderRoot"];
+  Object.defineProperty(app, "updateComplete", { get: () => Promise.resolve(true) });
+  app.openFinding(finding("f-own", "own"));
+  assert.equal(app.expandedActivityIds.has("suggestion:f-own"), true);
+  await settle();
+  assert.deepEqual(calls, ["scroll:f-own", "focus:f-own"]);
+  assert.equal(pendingFindingReveal("own"), undefined, "this session's own finding leaves no reveal behind");
+  settleFindingReveal("own", "f-own");
 });
 
 test("a pane's sleep notice dismisses and turns the lid switch off through the app that owns them", async () => {

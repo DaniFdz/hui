@@ -548,3 +548,20 @@ test("the one-shot sample read never replaces a newer sample", async () => {
   await settle();
   assert.equal(saved.controller.props().modelMetric?.at, 3_000, "the read is kept for a page the stream cannot fill");
 });
+
+test("a snapshot's findings are the tree's, and a snapshot without them or a clear drops every row", () => {
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  const findings = [
+    { id: "a", sessionId: "s1", agent: "Build", title: "Fix the picker", severity: "critical" as const, location: "Picker.ts:42", createdAt: "2026-11-14T12:00:00.000Z" },
+    { id: "b", sessionId: "child", agent: "Helper", title: "Drop the native select", severity: "note" as const, createdAt: "2026-11-14T11:00:00.000Z" },
+  ];
+  controller.applySnapshot({ status: "idle", queue: { steering: [], followUp: [] }, questions: [], subagents: [], findings });
+  assert.deepEqual(controller.findings.map((finding) => finding.id), ["a", "b"], "the snapshot's aggregated findings are adopted whole");
+  controller.applySnapshot({ status: "idle", queue: { steering: [], followUp: [] }, questions: [], subagents: [] });
+  assert.deepEqual(controller.findings, [], "a snapshot with no findings field holds none");
+  controller.applySnapshot({ status: "idle", queue: { steering: [], followUp: [] }, questions: [], subagents: [], findings: [] });
+  assert.deepEqual(controller.findings, [], "and neither does an empty list");
+  controller.applySnapshot({ status: "idle", queue: { steering: [], followUp: [] }, questions: [], subagents: [], findings });
+  controller.clear();
+  assert.deepEqual(controller.findings, [], "clearing the conversation clears its findings");
+});

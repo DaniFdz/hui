@@ -386,7 +386,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
   pi.registerTool({
     name: "suggest_task",
     label: "Suggest follow-up task",
-    description: "Record a bug or problem found along the way as a suggestion card in HUI instead of ignoring it, fixing it inline, or only mentioning it in prose. Describe the problem and, only if you already know it, how it could be fixed. Nothing starts: the operator can start it in a new session, file it as a Jira work item, or dismiss it. The card must stand alone because whoever picks it up never sees this conversation.",
+    description: "Record a bug or problem found along the way as a suggestion card in HUI instead of ignoring it, fixing it inline, or only mentioning it in prose. Describe the problem and, only if you already know it, how it could be fixed. severity is critical, warning or note (default note); location is the file/line or short symbol when known. Nothing starts: the operator can start it in a new session, file it as a Jira work item, or dismiss it. The card must stand alone because whoever picks it up never sees this conversation.",
     promptSnippet: "Record a problem found along the way as a HUI suggestion card",
     promptGuidelines: [
       "Use suggest_task when work you were not asked to do surfaces along the way: dead code, stale docs, missing coverage, a confirmed TODO, or a security issue spotted in passing. Whenever you would write 'Follow-up:' in a reply, call suggest_task instead.",
@@ -394,6 +394,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       "Requests to stay scoped apply to doing the work, not to flagging it. When flagging on your own initiative, do not flag vague code-smell observations or low-confidence hunches.",
       "Write title as a short imperative under 60 characters. problem (Markdown) describes the bug or problem: what happens, where (file paths), the evidence and why it matters.",
       "fix (Markdown) describes how we think it could be fixed. Include it only when a fix is actually known or strongly supported; otherwise omit it rather than guessing. Do not restate the problem as step-by-step instructions.",
+      "severity is critical for security, data-loss or broken-build findings, warning for defects worth fixing soon, and note otherwise (the default). location is the file/line or short symbol when known, for example \"Vault.sol:142\".",
       "cwd defaults to this session's directory.",
       "Use dismiss_task with the returned taskId when your own pending suggestion becomes stale or superseded.",
     ],
@@ -402,6 +403,10 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       problem: Type.String({ minLength: 1, maxLength: 12_000 }),
       fix: Type.Optional(Type.String({ maxLength: 8_000 })),
       cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 4_096 })),
+      severity: Type.Optional(Type.Union([
+        Type.Literal("critical"), Type.Literal("warning"), Type.Literal("note"),
+      ], { description: "How urgent the finding is: critical, warning or note (default note)." })),
+      location: Type.Optional(Type.String({ maxLength: 200, description: "The file/line or short symbol when known, e.g. Vault.sol:142." })),
     }),
     async execute(_toolCallId, params) {
       const result = await invoke("suggest_task", params);

@@ -2897,3 +2897,233 @@ test("the chat shows a working rewrite, its Undo card and its failure card where
   });
   assert.match(launch, />Prompt rewritten</u, "New Session's composer offers the same Undo");
 });
+
+const findingAgo = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000).toISOString();
+
+/** A running session whose tree holds findings from itself and one child, with a live helper beside them. */
+function findingsFixture() {
+  const session = {
+    id: "s", title: "Build", group: "", cwd: "/repo", displayCwd: "devbox:/repo", tool: "durable", status: "running",
+    worker: { id: "w", name: "devbox" },
+    progress: { markdown: "Keep going", steps: [
+      { step: "Read the brief", status: "completed" },
+      { step: "Verify the build", status: "in_progress" },
+    ] },
+  };
+  const subagents = [{
+    taskId: "t1", sessionId: "helper-active", parentSessionId: "s", title: "Active helper",
+    status: "running", startedAt: findingAgo(120), updatedAt: findingAgo(30),
+  }];
+  const childSessions = [{
+    id: "child", title: "Child session", group: "", cwd: "/repo", displayCwd: "devbox:/repo", tool: "durable",
+    status: "running", worker: { id: "w", name: "devbox" },
+    progress: { markdown: "", steps: [{ step: "Check the tests", status: "in_progress" }, { step: "Report", status: "pending" }] },
+  }];
+  const findings = [
+    { id: "f1", sessionId: "s", agent: "Build", title: "Fix the picker", severity: "critical", location: "Picker.ts:42", createdAt: findingAgo(120) },
+    { id: "f2", sessionId: "child", agent: "Helper", title: "Drop the native select", severity: "warning", createdAt: findingAgo(240) },
+    { id: "f3", sessionId: "child", agent: "Helper", title: "Third finding", severity: "note", createdAt: findingAgo(300) },
+    { id: "f4", sessionId: "child", agent: "Helper", title: "Fourth finding", severity: "note", createdAt: findingAgo(360) },
+    { id: "f5", sessionId: "child", agent: "Helper", title: "Fifth finding", severity: "note", createdAt: findingAgo(420) },
+    { id: "f6", sessionId: "child", agent: "Helper", title: "Sixth finding", severity: "note", createdAt: findingAgo(480) },
+  ];
+  return { session, subagents, childSessions, findings };
+}
+
+test("Run status draws the tree's findings with totals, agent toggles and a capped feed", async () => {
+  const { session, subagents, childSessions, findings } = findingsFixture();
+  const html = await renderWorkerSession("running", { session, subagents, childSessions, findings, runStatusPanelOpen: true, streaming: true });
+  // The pill names the findings right after the watchers, with the severity phrase beside their count.
+  assert.match(html, /class="chat-run-status__count"> · 1 helper · 1 session · 6 findings</u);
+  assert.match(html, /aria-label=Run status: Working, 1 of 2 steps done, 1 of 1 helpers active, 1 session running, 6 findings \(1 critical · 1 warning · 4 notes\)/u);
+
+  const section = html.slice(html.indexOf('data-testid="run-status-findings"'), html.indexOf(">Helpers<"));
+  assert.match(html, /<section class="chat-run-status__section chat-run-status__findings" data-testid="run-status-findings" aria-labelledby=run-status-s-panel-findings-title>/u);
+  assert.match(section, />Findings</u);
+  // The totals name only the severities the tree holds, critical first, joined by a muted separator.
+  assert.match(section, /<span class="chat-run-status__meta chat-run-status__finding-totals">\s*<span class="chat-run-status__severity-total" data-severity=critical>1 critical<\/span><span class="chat-run-status__severity-separator" aria-hidden="true"> · <\/span><span class="chat-run-status__severity-total" data-severity=warning>1 warning<\/span><span class="chat-run-status__severity-separator" aria-hidden="true"> · <\/span><span class="chat-run-status__severity-total" data-severity=note>4 notes<\/span>/u);
+
+  // One toggle per agent that holds or runs findings, in the section's own order.
+  assert.match(section, /<div class="chat-run-status__finding-agents" role="group" aria-label="Finding agents">/u);
+  const helperAt = section.indexOf("data-finding-agent=helper-active");
+  const ownAt = section.indexOf("data-finding-agent=s aria-pressed");
+  const childAt = section.indexOf("data-finding-agent=child");
+  assert.ok(helperAt > 0 && ownAt > helperAt && childAt > ownAt, `agent rows order: helper ${helperAt}, own ${ownAt}, child ${childAt}`);
+  assert.match(section, /class="chat-run-status__finding-agent" data-finding-agent=helper-active aria-pressed=false aria-label=Active helper, running, Running…, 2m, no findings/u);
+  assert.match(section, /class="chat-run-status__finding-agent" data-finding-agent=s aria-pressed=false aria-label=This session, running, Verify the build, 1 of 2 steps, 1 critical finding/u);
+  assert.match(section, /class="chat-run-status__finding-agent" data-finding-agent=child aria-pressed=false aria-label=Child session, running, Check the tests, 0 of 2 steps, 1 warning finding, 4 notes/u);
+  // The open session's row carries its plan bar and step count; the helper's carries its clock.
+  assert.match(section, /data-finding-agent=s aria-pressed=false[^>]*>[\s\S]*?chat-run-status__finding-bar"><i style=width: 50%><\/i><\/span><span class="chat-run-status__finding-agent-count">1\/2<\/span>/u);
+  assert.match(section, /data-finding-agent=helper-active[^>]*>[\s\S]*?chat-run-status__finding-agent-elapsed">2m</u);
+
+  // Four rows at most, newest first, with the rest behind one note; the screen reader hears each row whole.
+  assert.match(section, /<div class="chat-run-status__findings-label">Latest findings<\/div>/u);
+  assert.match(section, /<div class="chat-run-status__finding-feed" aria-live="polite" aria-relevant="additions">/u);
+  const feed = section.slice(section.indexOf('class="chat-run-status__finding-feed"'));
+  assert.deepEqual([...feed.matchAll(/data-finding-id=(f\d+)/gu)].map((match) => match[1]), ["f1", "f2", "f3", "f4"], "newest first, capped at four");
+  assert.doesNotMatch(feed, /Fifth finding|Sixth finding/u);
+  assert.match(feed, /data-finding-id=f1 data-finding-session=s data-severity=critical aria-label=Critical finding: Fix the picker, from this session, at Picker\.ts:42, 2m/u);
+  // The severity chip carries the visible word, so the row reads without colour or its accessible name.
+  assert.match(feed, /<span class="chat-run-status__finding-severity" data-severity=critical>Critical<\/span>/u, "the critical row prints its severity word");
+  assert.match(feed, /chat-run-status__finding-title">Fix the picker</u);
+  assert.match(feed, /chat-run-status__finding-source">This session</u);
+  assert.match(feed, /<code class="chat-run-status__finding-location">Picker\.ts:42<\/code>/u);
+  assert.match(feed, /chat-run-status__finding-age">2m</u);
+  assert.match(feed, /<span class="chat-run-status__finding-severity" data-severity=warning>Warning<\/span>/u, "the warning row prints its severity word");
+  assert.match(feed, /<span class="chat-run-status__finding-severity" data-severity=note>Note<\/span>/u, "the note rows print their severity word");
+  assert.match(feed, /data-finding-id=f2 data-finding-session=child data-severity=warning aria-label=Warning finding: Drop the native select, from Helper, 4m/u);
+  // A row without a location leaves the location column out, so the age ends at the row's own right padding.
+  assert.match(feed, /class="chat-run-status__finding chat-run-status__finding--no-location" data-finding-id=f2 /u);
+  assert.match(feed, /class="chat-run-status__finding" data-finding-id=f1 /u, "a row with a location keeps the full grid");
+  assert.doesNotMatch(feed, /chat-run-status__finding-location[^<]*<[^/]*Drop/u, "a finding without a location draws no path");
+  assert.match(section, /class="chat-run-status__note">\+2 more</u);
+  assert.doesNotMatch(section, / title=/, "no new finding control asks a native tooltip to explain it");
+
+  // Goal, Plan, Findings, Helpers, Sessions, Watchers: the findings section sits between the plan and the helpers.
+  const planAt = html.indexOf('data-testid="task-progress"');
+  const findingsAt = html.indexOf('data-testid="run-status-findings"');
+  const helpersAt = html.indexOf(">Helpers<");
+  assert.ok(planAt > 0 && findingsAt > planAt && helpersAt > findingsAt, `plan ${planAt}, findings ${findingsAt}, helpers ${helpersAt}`);
+
+  // The selected agent narrows the feed and marks its own toggle pressed.
+  const filtered = await renderWorkerSession("running", { session, subagents, childSessions, findings, runStatusPanelOpen: true, streaming: true, findingsFilter: "child" });
+  const filteredFindings = filtered.slice(filtered.indexOf('data-testid="run-status-findings"'), filtered.indexOf('>Helpers<'));
+  assert.match(filteredFindings, /data-finding-agent=child aria-pressed=true/u);
+  assert.match(filteredFindings, /data-finding-agent=helper-active aria-pressed=false/u);
+  assert.match(filteredFindings, /data-finding-agent=s aria-pressed=false/u);
+  assert.deepEqual([...filteredFindings.matchAll(/data-finding-id=(f\d+)/gu)].map((match) => match[1]), ["f2", "f3", "f4", "f5"], "only that agent's findings, still capped");
+  assert.match(filteredFindings, /class="chat-run-status__note">\+1 more</u);
+
+  // A filter no agent answers to (its last finding was dismissed) narrows nothing and presses no toggle.
+  const stale = await renderWorkerSession("running", { session, subagents, childSessions, findings, runStatusPanelOpen: true, streaming: true, findingsFilter: "gone" });
+  const staleFindings = stale.slice(stale.indexOf('data-testid="run-status-findings"'), stale.indexOf(">Helpers<"));
+  assert.match(staleFindings, /data-finding-agent=helper-active aria-pressed=false/u);
+  assert.equal([...staleFindings.matchAll(/data-finding-id=/gu)].length, 4);
+
+  // An agent with no findings of its own reports an empty feed, and the tree's totals stay.
+  const emptyAgent = await renderWorkerSession("running", { session, subagents, childSessions, findings, runStatusPanelOpen: true, streaming: true, findingsFilter: "helper-active" });
+  const emptyFindings = emptyAgent.slice(emptyAgent.indexOf('data-testid="run-status-findings"'), emptyAgent.indexOf(">Helpers<"));
+  assert.match(emptyFindings, /<p class="chat-run-status__finding-empty">No findings from this agent yet\.<\/p>/u);
+  assert.match(emptyFindings, /<div class="chat-run-status__finding-feed" aria-live="polite" aria-relevant="additions"><\/div>/u, "the live region is mounted before its first row arrives");
+  assert.doesNotMatch(emptyFindings, /data-finding-id=/u, "an empty filter draws no finding rows");
+  assert.match(emptyFindings, /chat-run-status__severity-total" data-severity=critical>1 critical/u);
+});
+
+test("a closed Run status panel builds no finding section, and an empty tree says so once open", async () => {
+  const { session, subagents, childSessions, findings } = findingsFixture();
+  const closed = await renderWorkerSession("running", { session, subagents, childSessions, findings, runStatusPanelOpen: false, streaming: true });
+  assert.match(closed, /class="chat-run-status__count"> · 1 helper · 1 session · 6 findings</u, "the pill still counts the findings");
+  assert.doesNotMatch(closed, /run-status-findings|data-finding-id|data-finding-agent|Latest findings|chat-run-status__finding/u,
+    "a closed panel constructs no finding rows or feed");
+  const opened = await renderWorkerSession("running", { session, subagents, childSessions, findings, runStatusPanelOpen: true, streaming: true });
+  assert.match(opened, /data-testid="run-status-findings"/u, "the same props open the section");
+
+  // A tree with no findings yet still lists a live helper and says there is nothing to read.
+  const none = await renderWorkerSession("idle", { subagents, runStatusPanelOpen: true });
+  assert.match(none, /data-testid="run-status-findings"/u);
+  assert.match(none, /<span class="chat-run-status__meta chat-run-status__finding-totals">No findings yet<\/span>/u);
+  assert.match(none, /<div class="chat-run-status__finding-feed" aria-live="polite" aria-relevant="additions"><\/div>/u, "the feed's live region is mounted while the section holds no row");
+  assert.match(none, /<p class="chat-run-status__finding-empty">No findings yet\.<\/p>/u);
+  assert.match(none, /aria-label=Active helper, running, Running…, 2m, no findings/u);
+
+  // Without findings or any agent holding them there is no Findings section at all.
+  const bare = await renderWorkerSession("idle", { runStatusPanelOpen: true, streaming: true });
+  assert.doesNotMatch(bare, /run-status-findings|chat-run-status__finding/u);
+});
+
+test("the Findings section draws at most eight agent toggles and still feeds every finding", async () => {
+  const { session } = findingsFixture();
+  const childSessions = Array.from({ length: 10 }, (_, i) => ({
+    id: `child-${i}`, title: `Child agent ${i}`, group: "", cwd: "/repo", displayCwd: "devbox:/repo", tool: "durable", status: "idle",
+  }));
+  const findings = childSessions.map((child, i) => ({
+    id: `g${i}`, sessionId: child.id, agent: `Agent ${i}`, title: `Finding ${i}`, severity: "note",
+    // The last listed child holds the newest finding, so a finding from an agent past the eighth toggle still leads the feed.
+    createdAt: findingAgo(60 + (9 - i) * 60),
+  }));
+  const html = await renderWorkerSession("running", { session, childSessions, findings, runStatusPanelOpen: true, streaming: true });
+  const section = html.slice(html.indexOf('data-testid="run-status-findings"'));
+  assert.equal([...section.matchAll(/class="chat-run-status__finding-agent"/gu)].length, 8, "eight toggles and no more");
+  assert.match(section, /class="chat-run-status__note chat-run-status__finding-agents-more">\+2 more agents</u, "the rest fold behind a muted note");
+  assert.doesNotMatch(section, /data-finding-agent=child-8/u, "the ninth agent's toggle is not drawn");
+  assert.match(section, /chat-run-status__severity-total" data-severity=note>10 notes/u, "the totals still cover every finding");
+  const feed = section.slice(section.indexOf('class="chat-run-status__finding-feed"'));
+  assert.equal([...feed.matchAll(/data-finding-id=g\d+/gu)].length, 4, "the feed keeps its four-row cap");
+  assert.match(feed, /data-finding-id=g9 /u, "a finding from an agent past the eighth toggle still feeds the rows");
+});
+
+test("a finding row opens its suggestion card and an agent toggle hands back the new filter", async () => {
+  const { session, subagents, childSessions, findings } = findingsFixture();
+  const opened: string[] = [];
+  const filters: string[] = [];
+  const { renderHome } = await import("./home.ts");
+  const view = renderHome(await workerSession("running", {
+    session, subagents, childSessions, findings, runStatusPanelOpen: true, streaming: true,
+    onOpenFinding: (finding: { id: string }) => opened.push(finding.id),
+    onFindingsFilterChange: (filter: string) => filters.push(filter),
+  }) as unknown as import("./home.ts").HomeProps);
+  clickHandler(view, "data-finding-agent=")!({} as unknown as MouseEvent);
+  assert.deepEqual(filters, ["helper-active"], "pressing an unpressed agent filters to it");
+  clickHandler(view, "data-finding-id=")!({ currentTarget: { closest: () => null } } as unknown as MouseEvent);
+  assert.deepEqual(opened, ["f1"], "pressing a row opens that finding's card");
+  const pressed = renderHome(await workerSession("running", {
+    session, subagents, childSessions, findings, runStatusPanelOpen: true, streaming: true, findingsFilter: "helper-active",
+    onFindingsFilterChange: (filter: string) => filters.push(filter),
+  }) as unknown as import("./home.ts").HomeProps);
+  assert.match(markup(pressed).replace(/\s+/gu, " "), /data-finding-agent=helper-active aria-pressed=true/u);
+  clickHandler(pressed, "data-finding-agent=")!({} as unknown as MouseEvent);
+  assert.deepEqual(filters, ["helper-active", ""], "pressing the pressed agent clears the filter");
+});
+
+test("the Findings section is built lazily, keyed by finding, animated and quiet under reduced motion", () => {
+  const view = readFileSync(new URL("./chat/run-status.ts", import.meta.url), "utf8");
+  assert.match(view, /import \{ repeat \} from "lit\/directives\/repeat\.js";/u);
+  assert.match(view, /repeat\(capped, \(finding\) => finding\.id, \(finding\) => findingRow\(props, finding\)\)/u);
+  const body = view.slice(view.indexOf("${renderGoal(props, model, panelId)}"), view.indexOf("${renderWatchers(props)}"));
+  const order = ["renderGoal", "renderPlan", "renderFindings", "renderHelpers", "renderChildSessions"].map((name) => body.indexOf(name));
+  assert.ok(order.every((index, i) => index >= 0 && (i === 0 || index > order[i - 1]!)), `section order ${order}`);
+  const findingsSource = view.slice(view.indexOf("function renderFindings("), view.indexOf("function goalEditsMeasurement"));
+  assert.match(findingsSource, /if \(!props\.panelOpen\) return nothing;/u, "a closed panel builds none of the section");
+  assert.doesNotMatch(findingsSource, / title=/u, "no finding control carries a native tooltip");
+  assert.match(findingsSource, /const shownAgents = agents\.slice\(0, FINDING_AGENTS_LIMIT\);/u, "the agent toggles are capped");
+  assert.match(findingsSource, /chat-run-status__finding-feed" aria-live="polite" aria-relevant="additions">\$\{repeat\(capped,/u,
+    "the feed's live region stays mounted with the repeated rows inside it");
+  // A finding's click closes the panel without asking the trigger to take the focus back: its card focuses its summary.
+  assert.match(view, /closeRunStatusPanel\(popover, state, \{ keepFocus: true \}\)/u);
+  const styles = readStyles("../styles/chat-run-status.css");
+  assert.match(styles, /\.chat-run-status__finding-agent \{[^}]*grid-template-columns: 16px minmax\(0, 1fr\) auto auto;[^}]*padding: 5px 4px;[^}]*border-radius: var\(--radius-sm\);[^}]*background: transparent;/s);
+  assert.match(styles, /\.chat-run-status__finding-agent:hover,\s*\.chat-run-status__finding-agent:focus-visible \{[^}]*background: color-mix\(in srgb, var\(--text\) 6%, transparent\);/s);
+  assert.match(styles, /\.chat-run-status__finding-agent:focus-visible \{[^}]*outline: 2px solid var\(--ring\);/s);
+  assert.match(styles, /\.chat-run-status__finding-agent\[aria-pressed="true"\] \{[^}]*border-color: color-mix\(in srgb, var\(--accent\) 45%, transparent\);[^}]*background: color-mix\(in srgb, var\(--accent\) 12%, transparent\);/s);
+  assert.match(styles, /\.chat-run-status__finding-bar \{[^}]*width: 42px;[^}]*height: 4px;[^}]*border-radius: 999px;/s);
+  assert.match(styles, /\.chat-run-status__finding-count \{[^}]*font-size: 10\.5px;[^}]*font-weight: 600;/s);
+  assert.match(styles, /\.chat-run-status__finding \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto auto auto;[^}]*animation: chat-run-status-finding-in 180ms var\(--ease-out, ease-out\) both;/s);
+  assert.match(styles, /\.chat-run-status__finding--no-location \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto auto;/s,
+    "a row without a location leaves its column out");
+  // The severity word is a compact chip in the suggestion card's own type, coloured by severity.
+  assert.match(styles, /\.chat-run-status__finding-severity \{[^}]*font-size: 9\.5px;[^}]*font-weight: 700;[^}]*text-transform: uppercase;/s);
+  assert.match(styles, /\.chat-run-status__finding-severity\[data-severity="critical"\] \{[^}]*var\(--danger\)/s);
+  assert.match(styles, /\.chat-run-status__finding-severity\[data-severity="warning"\] \{[^}]*var\(--warn\)/s);
+  assert.match(styles, /\.chat-run-status__finding-severity\[data-severity="note"\] \{[^}]*var\(--muted\)/s);
+  assert.match(styles, /@keyframes chat-run-status-finding-in \{\s*from \{ opacity: 0; transform: translateY\(-3px\); \}\s*to \{ opacity: 1; transform: translateY\(0\); \}\s*\}/u);
+  const reduced = styles.slice(styles.indexOf("@media (prefers-reduced-motion: reduce) {", styles.indexOf("@keyframes chat-run-status-finding-in")));
+  assert.match(reduced, /\.chat-run-status__finding \{ animation: none; \}/u, "reduced motion drops the entrance animation");
+  const phone = styles.slice(styles.indexOf("@media (max-width: 480px) {"));
+  assert.match(phone, /\.chat-run-status__finding-location,\s*\.chat-run-status__finding-agent-progress \{\s*display: none;\s*\}/u,
+    "a phone keeps each finding on one line");
+  assert.match(phone, /\.chat-run-status__finding \{\s*grid-template-columns: auto minmax\(0, 1fr\) auto auto;\s*\}/u,
+    "a phone drops the hidden location column from the finding grid");
+  assert.match(phone, /\.chat-run-status__finding-agent \{\s*grid-template-columns: 16px minmax\(0, 1fr\) auto;\s*\}/u,
+    "and the hidden progress column from the agent grid");
+  const findingStyles = styles.slice(styles.indexOf("/* Findings:"), styles.indexOf("@keyframes chat-run-status-finding-in"));
+  assert.doesNotMatch(findingStyles, /backdrop-filter|blur\(/u, "no finding surface blurs what is behind it");
+  assert.match(styles, /\.chat-run-status__severity-total\[data-severity="critical"\] \{[^}]*var\(--danger\)/s);
+  assert.match(styles, /\.chat-run-status__severity-total\[data-severity="warning"\] \{[^}]*var\(--warn\)/s);
+  assert.match(styles, /\.chat-run-status__finding-empty \{[^}]*color: var\(--muted\);[^}]*font-size: 11\.5px;/s);
+
+  const suggestionStyles = readStyles("../styles/openclaw-chat.css");
+  assert.match(suggestionStyles, /\.chat-suggestion__severity \{[^}]*color: var\(--muted\);[^}]*text-transform: uppercase;/s);
+  assert.match(suggestionStyles, /\.chat-suggestion__severity\[data-severity="critical"\] \{[^}]*var\(--danger\)/s);
+  assert.match(suggestionStyles, /\.chat-suggestion__severity\[data-severity="warning"\] \{[^}]*var\(--warn\)/s);
+  assert.match(suggestionStyles, /\.chat-suggestion__location \{[^}]*font: 10\.5px var\(--font-mono\);[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/s);
+});

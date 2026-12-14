@@ -1,7 +1,7 @@
 /**
  * The chat header's Run status: the compact trigger and the popover that holds a conversation's
- * goal (with its controls and editor), its Task progress plan, the latest batch of helpers, child
- * sessions and background watchers. The popover is HUI's only home for those surfaces, and it
+ * goal (with its controls and editor), its Task progress plan, the findings its tree holds, the
+ * latest batch of helpers, child sessions and background watchers. The popover is HUI's only home for those surfaces, and it
  * opens only when the operator opens it: a run never opens or closes it, and neither does the
  * width of the window. The trigger stays out of the transcript so a phone keeps the whole
  * conversation. The pill morphs into the panel and back as one painted box: the panel's width and
@@ -21,7 +21,8 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { ref } from "lit/directives/ref.js";
 import { keyed } from "lit/directives/keyed.js";
-import type { SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
+import { repeat } from "lit/directives/repeat.js";
+import type { SessionFinding, SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
 import { sessionStatusLabel } from "../../lib/session/labels.ts";
 import { runStatusChildRows } from "../../lib/session/sidebar-sessions.ts";
 import { mountEditorAtEnd } from "../../lib/composer/textarea.ts";
@@ -45,7 +46,20 @@ import {
 } from "../../lib/chat/run-status.ts";
 import { renderMarkdown } from "../../lib/markdown/markdown.ts";
 import { relativeTime } from "../../lib/message-metadata.ts";
-import { subagentElapsed, subagentVisualState, type SubagentVisualState } from "../../lib/subagent-activity.ts";
+import { subagentElapsed, subagentSummary, subagentVisualState, type SubagentVisualState } from "../../lib/subagent-activity.ts";
+import {
+  FINDING_AGENTS_LIMIT,
+  FINDING_SEVERITIES,
+  FINDING_SEVERITY_LABEL,
+  FINDINGS_FEED_LIMIT,
+  findingAge,
+  findingAgentLabel,
+  findingAgents,
+  findingRowLabel,
+  findingSeverity,
+  findingSeverityCountPhrase,
+  type FindingAgentState,
+} from "../../lib/chat/findings.ts";
 import { icons } from "../../lib/icons.ts";
 import { renderWatcherRows, type WatcherActivityProps } from "./watcher-activity.ts";
 
@@ -63,6 +77,12 @@ export type RunStatusProps = {
   onPanelOpenChange: (open: boolean) => void;
   /** Background watchers, when this conversation has any. */
   watchers?: WatcherActivityProps;
+  /** The conversation tree's aggregated pending findings. */
+  findings: readonly SessionFinding[];
+  /** Selected agent filter in the Findings section; empty for every finding. */
+  findingsFilter: string;
+  onFindingsFilterChange: (filter: string) => void;
+  onOpenFinding: (finding: SessionFinding) => void;
   /** The conversation is still opening/starting: nothing live to report yet. */
   loading: boolean;
   streaming: boolean;
@@ -102,14 +122,7 @@ function renderActivity(model: RunStatusModel) {
 }
 
 function subagentSnippet(task: SubagentTaskView): string {
-  if (task.status === "queued") return "Waiting for a free slot…";
-  if (task.status === "starting") return "Starting…";
-  if (task.status === "running") return task.summary?.trim() || "Running…";
-  if (task.status === "completed") return task.summary?.trim() || "Completed";
-  if (task.status === "cancelled") return task.error?.trim() || "Cancelled";
-  if (task.status === "timed_out") return task.error?.trim() || "Timed out";
-  if (task.status === "interrupted") return task.error?.trim() || "Interrupted";
-  return task.error?.trim() || "Failed";
+  return subagentSummary(task);
 }
 
 function renderSubagentStatusIcon(status: string) {
@@ -231,6 +244,111 @@ function renderPlan(props: RunStatusProps, model: RunStatusModel, id: string) {
     </div>
     ${props.progressRefresh.error ? html`<p class="chat-run-status__note" role="alert">Could not recompute the plan: ${props.progressRefresh.error}</p>` : nothing}
     ${body}
+  </section>`;
+}
+
+/** The mark that reads an agent row's state: a ring while it works, a check when it finished, a warning when it failed. */
+function renderFindingAgentMark(state: FindingAgentState) {
+  if (state === "running") return html`<span class="session-run-spinner"></span>`;
+  if (state === "completed") return icons.check;
+  if (state === "failed" || state === "error") return icons.alertTriangle;
+  if (state === "waiting") return icons.messageSquare;
+  return icons.circle;
+}
+
+/** One finding's row in the feed: its severity chip, title, source, location and age, opening its suggestion card. */
+function findingRow(props: RunStatusProps, finding: SessionFinding) {
+  const severity = findingSeverity(finding.severity);
+  const own = finding.sessionId === props.session.id;
+  const location = finding.location?.trim();
+  return html`<button
+    type="button"
+    class="chat-run-status__finding${location ? "" : " chat-run-status__finding--no-location"}"
+    data-finding-id=${finding.id}
+    data-finding-session=${finding.sessionId}
+    data-severity=${severity}
+    aria-label=${findingRowLabel(finding, props.session.id)}
+    @click=${(event: Event) => {
+      const popover = (event.currentTarget as Element).closest("wa-popover") as RunStatusPopover | null;
+      const state = popover ? popoverStates.get(popover) : undefined;
+      // The finding's click closes the panel and opens its card, which takes the focus: the close must keep the
+      // operator's focus there instead of handing it back to the pill once the card has focused its summary.
+      if (popover && state) closeRunStatusPanel(popover, state, { keepFocus: true });
+      else void popover?.hide();
+      props.onOpenFinding(finding);
+    }}
+  >
+    <span class="chat-run-status__finding-severity" data-severity=${severity}>${FINDING_SEVERITY_LABEL[severity]}</span>
+    <span class="chat-run-status__finding-title">${finding.title}</span>
+    <span class="chat-run-status__finding-source">${own ? "This session" : finding.agent}</span>
+    ${location ? html`<code class="chat-run-status__finding-location">${location}</code>` : nothing}
+    <span class="chat-run-status__finding-age">${findingAge(finding.createdAt)}</span>
+  </button>`;
+}
+
+/**
+ * The Findings section: the tree's pending findings, their severity totals, one toggle per agent that holds or runs
+ * them and the capped feed of the latest rows. Closed panels build none of it, as the sessions and attempts above it.
+ */
+function renderFindings(props: RunStatusProps, model: RunStatusModel, id: string) {
+  if (!props.panelOpen) return nothing;
+  const findings = model.findings?.items ?? [];
+  const agents = findingAgents({
+    session: props.session,
+    subagents: props.subagents,
+    childSessions: model.childSessions,
+    findings,
+  });
+  if (!findings.length && !agents.length) return nothing;
+  // At most eight toggles are drawn; the rest fold behind one note, while the feed and totals still cover every
+  // finding. A filter a new snapshot dropped (the agent's last finding was dismissed), or one naming an agent this
+  // section draws no toggle for, is no filter at all.
+  const shownAgents = agents.slice(0, FINDING_AGENTS_LIMIT);
+  const hiddenAgents = agents.length - shownAgents.length;
+  const activeFilter = shownAgents.some((agent) => agent.id === props.findingsFilter) ? props.findingsFilter : "";
+  const counts = model.findings?.counts ?? { total: 0, critical: 0, warning: 0, note: 0 };
+  const totals = FINDING_SEVERITIES.filter((severity) => counts[severity] > 0).flatMap((severity, index) => [
+    ...(index > 0 ? [html`<span class="chat-run-status__severity-separator" aria-hidden="true"> · </span>`] : []),
+    html`<span class="chat-run-status__severity-total" data-severity=${severity}>${findingSeverityCountPhrase(severity, counts[severity])}</span>`,
+  ]);
+  const agentRows = shownAgents.length
+    ? html`<div class="chat-run-status__finding-agents" role="group" aria-label="Finding agents">${shownAgents.map((agent) => html`<button
+      type="button"
+      class="chat-run-status__finding-agent"
+      data-finding-agent=${agent.id}
+      aria-pressed=${String(activeFilter === agent.id)}
+      aria-label=${findingAgentLabel(agent)}
+      @click=${() => props.onFindingsFilterChange(activeFilter === agent.id ? "" : agent.id)}
+    >
+      <span class="chat-run-status__finding-agent-mark" data-state=${agent.state} aria-hidden="true">${renderFindingAgentMark(agent.state)}</span>
+      <span class="chat-run-status__finding-agent-copy">
+        <span class="chat-run-status__finding-agent-name">${agent.name}</span>
+        ${agent.step ? html`<span class="chat-run-status__finding-agent-step">${agent.step}</span>` : nothing}
+      </span>
+      <span class="chat-run-status__finding-agent-progress" aria-hidden="true">${agent.total > 0
+        ? html`<span class="chat-run-status__finding-bar"><i style=${`width: ${Math.round(Math.min(1, agent.done / agent.total) * 100)}%`}></i></span><span class="chat-run-status__finding-agent-count">${agent.done}/${agent.total}</span>`
+        : agent.elapsed ? html`<span class="chat-run-status__finding-agent-elapsed">${agent.elapsed}</span>` : nothing}</span>
+      <span class="chat-run-status__finding-agent-counts" aria-hidden="true">${FINDING_SEVERITIES.filter((severity) => agent.counts[severity] > 0).map((severity) => html`<span class="chat-run-status__finding-count" data-severity=${severity}>${agent.counts[severity]}</span>`)}</span>
+    </button>`)}</div>`
+    : nothing;
+  const filtered = activeFilter ? findings.filter((finding) => finding.sessionId === activeFilter) : findings;
+  const capped = filtered.slice(0, FINDINGS_FEED_LIMIT);
+  const more = filtered.length - capped.length;
+  // The live region stays mounted from the moment the section opens, even with no row yet, so the first finding to
+  // arrive is an addition a screen reader announces.
+  const feedRows = html`<div class="chat-run-status__finding-feed" aria-live="polite" aria-relevant="additions">${repeat(capped, (finding) => finding.id, (finding) => findingRow(props, finding))}</div>`;
+  const feed = html`${capped.length ? html`<div class="chat-run-status__findings-label">Latest findings</div>` : nothing}${feedRows}${capped.length
+    ? nothing
+    : html`<p class="chat-run-status__finding-empty">${activeFilter ? "No findings from this agent yet." : "No findings yet."}</p>`}`;
+  return html`<section class="chat-run-status__section chat-run-status__findings" data-testid="run-status-findings" aria-labelledby=${`${id}-findings-title`}>
+    <div class="chat-run-status__section-head">
+      <span class="chat-run-status__section-title" id=${`${id}-findings-title`}>Findings</span>
+      <span class="chat-run-status__meta chat-run-status__finding-totals">${totals.length ? totals : "No findings yet"}</span>
+    </div>
+    ${agentRows}
+    ${hiddenAgents > 0 ? html`<p class="chat-run-status__note chat-run-status__finding-agents-more">+${hiddenAgents} more agents</p>` : nothing}
+    ${feed}
+    ${more > 0 ? html`<p class="chat-run-status__note">+${more} more</p>` : nothing}
   </section>`;
 }
 
@@ -679,13 +797,17 @@ function startRunStatusReverse(popover: RunStatusPopover, state: RunStatusPopove
 }
 
 /** Finishes a close once Web Awesome has taken the dialog off screen: the panel gets its flow back, the pill paints
- * again where the box arrived, and the focus a close took from it comes back. */
-function settleRunStatusClose(state: RunStatusPopoverState, trigger: HTMLElement | undefined): void {
+ * again where the box arrived, and the focus a close took from it comes back — unless the page has already put the
+ * focus somewhere else, as a finding's click does when it opens and focuses its card. */
+function settleRunStatusClose(state: RunStatusPopoverState, trigger: HTMLElement | undefined, popover: RunStatusPopover): void {
   releaseRunStatusPainted(state);
   if (trigger) paintRunStatusTrigger(trigger, false);
   const focus = state.returnFocus;
   state.returnFocus = undefined;
-  focus?.focus({ preventScroll: true });
+  if (!focus) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== document.documentElement && active !== focus && !popover.contains(active)) return;
+  focus.focus({ preventScroll: true });
 }
 
 /**
@@ -764,7 +886,7 @@ function driveRunStatusPanel(trigger: Element | undefined, panelId: string, retr
       event.preventDefault();
       startRunStatusReverse(surface, state!, anchor);
     });
-    surface.addEventListener("wa-after-hide", () => settleRunStatusClose(state!, anchored()));
+    surface.addEventListener("wa-after-hide", () => settleRunStatusClose(state!, anchored(), surface));
   }
   applyRunStatusPanel(trigger, panelId, state);
 }
@@ -809,6 +931,7 @@ export function renderRunStatus(props: RunStatusProps) {
     subagents: props.subagents,
     childSessions: props.childSessions,
     ...(props.watchers ? { watchers: props.watchers.watchers } : {}),
+    findings: props.findings,
     streaming: props.streaming,
     waiting: props.waiting,
   });
@@ -870,6 +993,7 @@ export function renderRunStatus(props: RunStatusProps) {
         <div class="chat-run-status__body">
           ${renderGoal(props, model, panelId)}
           ${renderPlan(props, model, panelId)}
+          ${renderFindings(props, model, panelId)}
           ${renderHelpers(props, model, panelId)}
           ${renderChildSessions(props, model)}
           ${renderWatchers(props)}

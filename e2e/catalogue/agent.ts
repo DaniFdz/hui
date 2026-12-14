@@ -18,6 +18,16 @@ const cases: UseCase[] = [
     phone: "required",
   },
   {
+    id: "AGENT-082",
+    title: "Follow agent findings from the status pill",
+    behaviour: "A suggest_task call carries a severity (critical, warning or note, default note) and an optional location, and the recording session and every ancestor read it as a finding named for the recording agent's title; dismissing the card drops its finding from the whole tree. While Run status is open its Findings section, between Plan and Helpers, heads with Findings and the nonzero severity totals (1 critical · 1 warning · 1 note), and Latest findings lists the tree's findings newest first, announcing new rows politely so a finding recorded while the panel stays open arrives on its own: each row shows a severity chip carrying its visible word (Critical, Warning or Note), its title, source (an agent's name or this session), location and age, entering with a short fade that reduced motion removes. Finding agents toggles filter that feed: the latest batch's active helpers, This session when it has findings and each child with findings, each naming its state and finding counts, pressed while its filter is on. The pill and the panel head add N findings to their muted detail and name the count and severities in their accessible summary, a conversation holding only findings keeps the control labelled Status with 1 finding (1 warning), and findings never change its tone or attention. Clicking a finding closes the popover without taking the focus back from the card it opens — this session's own row expands in the transcript, another agent's opens the session that recorded it — and an open card shows its severity chip and location; dismissing that card drops the finding from its ancestors' snapshots. A closed panel builds no Findings rows.",
+    spec: ["SPEC.md#findings-in-run-status-2026-12-14", "docs/api.md#suggested-tasks", "SPEC.md#run-status"],
+    surfaces: ["tool:suggest_task"],
+    journeys: ["task-suggestions"],
+    web: "required",
+    phone: "required",
+  },
+  {
     id: "AGENT-001",
     title: "Answer an agent's question",
     behaviour: "One card opens at the end of the transcript, its last row above the composer, titled with the question's header and 1/1, with radio rows (label, description, number) and a Type something… row, and the session reads Waiting for your answer. The card scrolls with the conversation, so scrolling back for context keeps it where it was asked. Submit stays disabled until an option is chosen or text is typed; typed text replaces a chosen option. After Submit the card closes, the agent continues with the answer, and the transcript keeps a summary of the answer under the header.",

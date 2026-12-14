@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { FINISHED_BATCH_VISIBLE_MS, formatElapsed, latestSubagentBatch, subagentElapsed, subagentVisualState } from "./subagent-activity.ts";
+import { FINISHED_BATCH_VISIBLE_MS, formatElapsed, latestSubagentBatch, subagentElapsed, subagentSummary, subagentVisualState } from "./subagent-activity.ts";
 
 test("formatElapsed matches OpenClaw duration style", () => {
   assert.equal(formatElapsed(6_400), "6s");
@@ -27,6 +27,22 @@ test("subagentVisualState collapses terminal failures", () => {
   assert.equal(subagentVisualState("timed_out"), "failed");
   assert.equal(subagentVisualState("interrupted"), "failed");
   assert.equal(subagentVisualState("cancelled"), "cancelled");
+});
+
+test("subagentSummary says what a helper is doing, or why it stopped", () => {
+  assert.equal(subagentSummary({ status: "queued" }), "Waiting for a free slot…");
+  assert.equal(subagentSummary({ status: "starting" }), "Starting…");
+  assert.equal(subagentSummary({ status: "running" }), "Running…");
+  assert.equal(subagentSummary({ status: "running", summary: "  Reading the file  " }), "Reading the file");
+  assert.equal(subagentSummary({ status: "completed" }), "Completed");
+  assert.equal(subagentSummary({ status: "completed", summary: " All checks pass " }), "All checks pass");
+  assert.equal(subagentSummary({ status: "cancelled" }), "Cancelled");
+  assert.equal(subagentSummary({ status: "cancelled", error: " Stopped by the operator " }), "Stopped by the operator");
+  assert.equal(subagentSummary({ status: "timed_out" }), "Timed out");
+  assert.equal(subagentSummary({ status: "timed_out", error: "No answer in 10m" }), "No answer in 10m");
+  assert.equal(subagentSummary({ status: "interrupted" }), "Interrupted");
+  assert.equal(subagentSummary({ status: "failed" }), "Failed");
+  assert.equal(subagentSummary({ status: "failed", error: "No route" }), "No route");
 });
 
 test("latestSubagentBatch keeps the children spawned while one was active, until an hour after they all ended", () => {

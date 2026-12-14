@@ -11,6 +11,7 @@
  * flight every row's mutating control is disabled, and Copy alone stays live. */
 import { html, nothing } from "lit";
 import { brandIcons } from "../../lib/brand-icons.ts";
+import { FINDING_SEVERITY_LABEL, findingSeverity } from "../../lib/chat/findings.ts";
 import { huiIcons, icons } from "../../lib/icons.ts";
 import { renderMarkdown } from "../../lib/markdown/markdown.ts";
 import type { TaskSuggestion, TaskSuggestionStartMode } from "../../lib/task-suggestions.ts";
@@ -44,10 +45,16 @@ function renderBody(props: TaskSuggestionCardProps, suggestion: TaskSuggestion) 
   // waits for the request in flight; Copy stays live because it is local.
   const held = props.pendingId !== "";
   const copied = props.copiedId === suggestion.id;
+  const severity = findingSeverity(suggestion.severity);
+  const location = suggestion.location?.trim();
   return html`<div class="chat-suggestion__body">
     <div class="chat-suggestion__full-title">${suggestion.title}</div>
     <div class="chat-suggestion__meta">
       <code class="chat-suggestion__path" title=${suggestion.cwd}>${suggestion.cwd}</code>
+      <span class="chat-suggestion__meta-tags">
+        <span class="chat-suggestion__severity" data-severity=${severity}>${FINDING_SEVERITY_LABEL[severity]}</span>
+        ${location ? html`<code class="chat-suggestion__location">${location}</code>` : nothing}
+      </span>
       <span class="chat-suggestion__tools">
         <button type="button" class="task-suggestion__header-action" aria-label=${copied ? "Copied task" : "Copy task"} data-hui-tooltip=${copied ? "Copied" : "Copy problem and fix"} @click=${() => props.onCopy(suggestion)}>${copied ? icons.check : icons.copy}</button>
         <button type="button" class="task-suggestion__header-action" aria-label="Dismiss suggestion" data-hui-tooltip="Dismiss suggestion" ?disabled=${held} @click=${() => props.onDismiss(suggestion)}>${icons.close}</button>
@@ -93,7 +100,7 @@ function renderSuggestion(props: TaskSuggestionCardProps, suggestion: TaskSugges
       const next = (event.currentTarget as HTMLDetailsElement).open;
       if (next !== open) props.onToggle(suggestion, next);
     }}>
-    <summary class="chat-suggestion__row">
+    <summary class="chat-suggestion__row" data-testid="suggestion-summary">
       <span class="chat-suggestion__mark" aria-hidden="true">${huiIcons.flag}</span>
       <span class="chat-suggestion__label">Suggested task</span>
       <strong class="chat-suggestion__title">${suggestion.title}</strong>

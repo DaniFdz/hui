@@ -2,9 +2,15 @@
 import { Type, type Static } from "typebox";
 import { SessionView } from "./sessions.ts";
 
+export const FindingSeverity = Type.Union([
+  Type.Literal("critical"), Type.Literal("warning"), Type.Literal("note"),
+], { $id: "FindingSeverity" });
+export type FindingSeverity = Static<typeof FindingSeverity>;
+
 export const TaskSuggestion = Type.Object({
   id: Type.String(), title: Type.String(), problem: Type.String(), fix: Type.String(), cwd: Type.String(),
   worker: Type.Optional(Type.String()), createdAt: Type.String(),
+  severity: FindingSeverity, location: Type.Optional(Type.String()),
 }, { $id: "TaskSuggestion" });
 export type TaskSuggestion = Static<typeof TaskSuggestion>;
 

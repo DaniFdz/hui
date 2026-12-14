@@ -7,16 +7,22 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { TaskSuggestionsResponse } from "../api/task-suggestions.ts";
+import { SessionOpenResponse } from "../api/session-events.ts";
 import { expectSchema } from "../test-support/api-schema.ts";
 
 test("suggest_task bridge calls feed guarded dismiss and start routes", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "hui-suggestion-routes-"));
+  process.env["HOME"] = dir;
   process.env["XDG_CONFIG_HOME"] = dir;
+  process.env["PI_CODING_AGENT_DIR"] = join(dir, "agent");
+  process.env["HUI_GITHUB_CLI"] = join(dir, "no-gh");
   await mkdir(join(dir, "hui"));
+  await mkdir(join(dir, "agent"));
   const now = new Date().toISOString();
   await writeFile(join(dir, "hui", "sessions.json"), JSON.stringify({ version: 1, sessions: [
-    { id: "alpha", title: "Alpha", tool: "pi", cwd: dir, createdAt: now, updatedAt: now },
-    { id: "beta", title: "Beta", tool: "pi", cwd: dir, createdAt: now, updatedAt: now },
+    { id: "alpha", title: "Alpha", tool: "durable", cwd: dir, createdAt: now, updatedAt: now },
+    { id: "beta", title: "Beta", tool: "durable", cwd: dir, createdAt: now, updatedAt: now },
+    { id: "child", title: "Child agent", tool: "durable", cwd: dir, parentId: "alpha", createdAt: now, updatedAt: now },
   ], groups: [] }));
   const { middleware } = await import("../hui.ts");
   const { stopBackend } = await import("../backend.ts");
@@ -76,4 +82,52 @@ test("suggest_task bridge calls feed guarded dismiss and start routes", async (t
   const agentDismiss = await tool("dismiss_task", { task_id: secondId });
   assert.deepEqual(agentDismiss.body.result, { taskId: secondId, status: "dismissed" });
   assert.equal((await tool("dismiss_task", { task_id: secondId })).status, 400);
+
+  // A child's suggestion is a finding in the child's tree: the child keeps its own card in suggestions and the
+  // parent's snapshot gains the aggregated finding stamped with the child's title.
+  const childEnv = await agentToolEnvironment("child");
+  const childResponse = await fetch(`${childEnv["HUI_AGENT_BRIDGE_URL"]}/invoke`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${childEnv["HUI_AGENT_BRIDGE_TOKEN"]}`, "content-type": "application/json" },
+    body: JSON.stringify({ callerSessionId: "child", action: "suggest_task", params: {
+      title: "Fix the vault leak", problem: "It leaks funds.", severity: "critical", location: "Vault.sol:142",
+    } }),
+  });
+  assert.equal(childResponse.status, 200);
+  const childResult = await childResponse.json() as { result?: { taskId: string } };
+  const childId = childResult.result!.taskId;
+
+  type SnapshotBody = { snapshot: { suggestions?: { id: string; title: string; severity?: string; location?: string }[]; findings?: { id: string; sessionId: string; agent: string; title: string; severity: string; location?: string; createdAt: string }[] } };
+  const openedParent = await route("/__hui/sessions/alpha/open", "POST");
+  assert.equal(openedParent.status, 200);
+  const parentBody: unknown = await openedParent.json();
+  expectSchema(SessionOpenResponse, parentBody);
+  const parentFinding = (parentBody as SnapshotBody).snapshot.findings?.[0];
+  assert.ok(parentFinding);
+  assert.equal(parentFinding.id, childId);
+  assert.equal(parentFinding.sessionId, "child");
+  assert.equal(parentFinding.agent, "Child agent");
+  assert.equal(parentFinding.title, "Fix the vault leak");
+  assert.equal(parentFinding.severity, "critical");
+  assert.equal(parentFinding.location, "Vault.sol:142");
+  assert.equal(typeof parentFinding.createdAt, "string");
+
+  const openedChild = await route("/__hui/sessions/child/open", "POST");
+  assert.equal(openedChild.status, 200);
+  const childBody: unknown = await openedChild.json();
+  expectSchema(SessionOpenResponse, childBody);
+  const childSnapshot = (childBody as SnapshotBody).snapshot;
+  assert.deepEqual(childSnapshot.suggestions?.map(({ id, title, severity, location }) => ({ id, title, severity, location })), [
+    { id: childId, title: "Fix the vault leak", severity: "critical", location: "Vault.sol:142" },
+  ]);
+  assert.deepEqual(childSnapshot.findings?.map(({ id }) => id), [childId]);
+
+  // Dismissing the child's card removes the finding from the parent's feed too.
+  const childBase = "/__hui/sessions/child/suggestions";
+  assert.equal((await route(`${childBase}/${childId}`, "DELETE")).status, 200);
+  const reopenedParent = await route("/__hui/sessions/alpha/open", "POST");
+  assert.equal(reopenedParent.status, 200);
+  const reopenedBody: unknown = await reopenedParent.json();
+  expectSchema(SessionOpenResponse, reopenedBody);
+  assert.equal((reopenedBody as SnapshotBody).snapshot.findings, undefined);
 });

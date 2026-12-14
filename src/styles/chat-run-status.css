@@ -1,7 +1,7 @@
 /**
  * The chat header's Run status: the compact trigger beside the pane's window
  * actions and the popover that holds the goal with its measured attempts, the
- * Task progress plan, helpers, child sessions and watchers.
+ * Task progress plan, the tree's findings, helpers, child sessions and watchers.
  * This is HUI's own surface, so it follows the shell's tokens rather than
  * OpenClaw's composer-attached cards.
  */
@@ -796,6 +796,317 @@
   color: color-mix(in srgb, var(--danger) 65%, var(--text));
 }
 
+/* Findings: the tree's pending findings, one toggle per agent that holds them and the latest few rows of the feed. */
+.chat-run-status__findings {
+  display: grid;
+  gap: 7px;
+}
+
+.chat-run-status__finding-totals {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.chat-run-status__severity-total[data-severity="critical"] {
+  color: color-mix(in srgb, var(--danger) 74%, var(--text));
+}
+
+.chat-run-status__severity-total[data-severity="warning"] {
+  color: color-mix(in srgb, var(--warn) 74%, var(--text));
+}
+
+.chat-run-status__severity-total[data-severity="note"] {
+  color: var(--muted);
+}
+
+.chat-run-status__severity-separator {
+  color: var(--muted);
+}
+
+.chat-run-status__finding-agents {
+  display: grid;
+  gap: 2px;
+}
+
+.chat-run-status__finding-agent {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.chat-run-status__finding-agent:hover,
+.chat-run-status__finding-agent:focus-visible {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.chat-run-status__finding-agent:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+
+.chat-run-status__finding-agent[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.chat-run-status__finding-agent-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.chat-run-status__finding-agent-mark > svg {
+  width: 12px;
+  height: 12px;
+}
+
+.chat-run-status__finding-agent-mark > .session-run-spinner {
+  width: 12px;
+  height: 12px;
+}
+
+.chat-run-status__finding-agent-mark[data-state="running"] {
+  color: var(--accent);
+}
+
+.chat-run-status__finding-agent-mark[data-state="completed"] {
+  color: var(--ok);
+}
+
+.chat-run-status__finding-agent-mark[data-state="failed"],
+.chat-run-status__finding-agent-mark[data-state="error"] {
+  color: var(--danger);
+}
+
+.chat-run-status__finding-agent-mark[data-state="waiting"] {
+  color: var(--info);
+}
+
+.chat-run-status__finding-agent-mark[data-state="queued"],
+.chat-run-status__finding-agent-mark[data-state="idle"] {
+  color: var(--muted);
+}
+
+.chat-run-status__finding-agent-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.chat-run-status__finding-agent-name {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-run-status__finding-agent-step {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-run-status__finding-agent-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-run-status__finding-bar {
+  display: block;
+  width: 42px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+}
+
+.chat-run-status__finding-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.chat-run-status__finding-agent-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.chat-run-status__finding-count {
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+}
+
+.chat-run-status__finding-count[data-severity="critical"] {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: color-mix(in srgb, var(--danger) 74%, var(--text));
+}
+
+.chat-run-status__finding-count[data-severity="warning"] {
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+  color: color-mix(in srgb, var(--warn) 74%, var(--text));
+}
+
+.chat-run-status__finding-count[data-severity="note"] {
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+  color: var(--muted);
+}
+
+.chat-run-status__findings-label {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.chat-run-status__finding-feed {
+  display: grid;
+  gap: 1px;
+}
+
+.chat-run-status__finding {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  animation: chat-run-status-finding-in 180ms var(--ease-out, ease-out) both;
+}
+
+/* A row without a location leaves its column out, so the age ends at the row's own right padding. */
+.chat-run-status__finding--no-location {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+.chat-run-status__finding:hover,
+.chat-run-status__finding:focus-visible {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.chat-run-status__finding:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+
+/* The severity chip carries the word itself, in the suggestion card's own type: compact, uppercase and coloured by
+   severity, so a row reads without relying on colour or the row's accessible name. */
+.chat-run-status__finding-severity {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+
+.chat-run-status__finding-severity[data-severity="critical"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: color-mix(in srgb, var(--danger) 74%, var(--text));
+}
+
+.chat-run-status__finding-severity[data-severity="warning"] {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: color-mix(in srgb, var(--warn) 74%, var(--text));
+}
+
+.chat-run-status__finding-severity[data-severity="note"] {
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  color: var(--muted);
+}
+
+.chat-run-status__finding-title {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-run-status__finding-source {
+  max-width: 30%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-run-status__finding-location {
+  max-width: 28%;
+  overflow: hidden;
+  color: var(--muted);
+  font: 10.5px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-run-status__finding-age {
+  justify-self: end;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.chat-run-status__finding-empty {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+@keyframes chat-run-status-finding-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .chat-run-status__outcome {
   margin: 7px 0 0;
   padding-top: 7px;
@@ -871,10 +1182,26 @@
     margin-inline-start: -11px;
     padding-inline-start: 11px;
   }
+
+  /* A phone keeps each finding on one line: the path and the agent's progress are what give way, and their columns
+     leave the grids with them so no empty gutter trails the row. */
+  .chat-run-status__finding {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+
+  .chat-run-status__finding-agent {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+  }
+
+  .chat-run-status__finding-location,
+  .chat-run-status__finding-agent-progress {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .chat-run-status__activity-ping { animation: none; }
+  .chat-run-status__finding { animation: none; }
   .chat-run-status__trigger-chevron svg,
   .chat-run-status__chevron svg {
     transition: none;

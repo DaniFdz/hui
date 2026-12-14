@@ -653,6 +653,22 @@ const server = createServer(async (request, response) => {
     return finish(response);
   }
 
+  // A finding held before it is recorded: E2E_HOLD_FINDING:<base64url JSON of { name, input }> waits for
+  // POST /control/release-replay before its one tool call, so an open Run status panel can watch a helper's finding
+  // arrive live. The marker is not E2E_CALL's or E2E_HOLD's: those read `E2E_CALL:` and `E2E_HOLD:`, and this one
+  // carries `_FINDING` between the word and the colon.
+  const heldFinding = /E2E_HOLD_FINDING:([A-Za-z0-9_-]+)/u.exec(source)?.[1];
+  if (heldFinding) {
+    if (!(await heldUntilRelease(response))) return;
+    const call = JSON.parse(Buffer.from(heldFinding, "base64url").toString("utf8"));
+    toolUse(response, "tool-e2e-held-finding", call.name, call.input ?? {});
+    return finish(response, "tool_use");
+  }
+  if (latestToolResult?.id === "tool-e2e-held-finding") {
+    text(response, "Finding recorded after the hold.");
+    return finish(response);
+  }
+
   // Tool calls a test chooses: E2E_CALL:<base64url JSON of { name, input }, or an array of them> calls them all in one
   // response, and the next answer quotes every result. E2E_HOLD:<the same> does too, and a `fixture_echo` call among
   // them runs until POST /control/release-replay. E2E_SAY:<base64url text> in the same message answers with that text

@@ -38,8 +38,8 @@ function handlers(value: unknown, attribute: string, found: ((event: unknown) =>
   return found;
 }
 
-const picker: TaskSuggestion = { id: "s1", title: "Fix the picker", problem: "It differs.", fix: "", cwd: "/repo/web", createdAt: "2026-09-26T00:00:00.000Z" };
-const terminal: TaskSuggestion = { id: "s2", title: "Drop the native select", problem: "It ignores the theme.", fix: "Use the HUI picker.", cwd: "/repo/cli", createdAt: "2026-09-26T01:00:00.000Z" };
+const picker: TaskSuggestion = { id: "s1", title: "Fix the picker", problem: "It differs.", fix: "", cwd: "/repo/web", createdAt: "2026-09-26T00:00:00.000Z", severity: "note" };
+const terminal: TaskSuggestion = { id: "s2", title: "Drop the native select", problem: "It ignores the theme.", fix: "Use the HUI picker.", cwd: "/repo/cli", createdAt: "2026-09-26T01:00:00.000Z", severity: "note" };
 
 type Calls = {
   starts: [string, string][];
@@ -87,7 +87,7 @@ test("each suggestion is its own folded row, oldest first", () => {
   assert.equal(html.split('data-testid="suggested-task"').length - 1, 2);
   // The snapshot's newest-first list is reversed, so a new row lands last.
   assert.ok(html.indexOf("Fix the picker") < html.indexOf("Drop the native select"));
-  assert.match(row(html, "s1"), /<summary class="chat-suggestion__row">[\s\S]*>Suggested task<[\s\S]*>Fix the picker</u);
+  assert.match(row(html, "s1"), /<summary class="chat-suggestion__row" data-testid="suggestion-summary">[\s\S]*>Suggested task<[\s\S]*>Fix the picker</u);
   assert.match(row(html, "s1"), /class="chat-suggestion__chevron"/);
   assert.doesNotMatch(row(html, "s1"), / title=/, "a folded summary carries no native hover detail to read it by");
   assert.doesNotMatch(row(html, "s1"), /class="chat-suggestion__body"/);
@@ -189,4 +189,18 @@ test("an in-flight start shows Starting… in place of that row's start label", 
   assert.match(opened, /hui-orbit[\s\S]*Starting…/u);
   const other = row(render({ expanded: new Set(["suggestion:s2"]), pendingId: "s1" }).html, "s2");
   assert.doesNotMatch(other, /Starting…/u);
+});
+
+test("an opened row marks its severity and location, and the folded summary stays calm", () => {
+  const severe: TaskSuggestion = { ...terminal, severity: "critical", location: "Picker.ts:42" };
+  const opened = row(render({ suggestions: [severe], expanded: new Set(["suggestion:s2"]) }).html, "s2");
+  assert.match(opened, /class="chat-suggestion__severity" data-severity=critical>Critical</u);
+  assert.match(opened, /<code class="chat-suggestion__location">Picker\.ts:42<\/code>/u);
+  const folded = row(render({ suggestions: [severe] }).html, "s2");
+  assert.doesNotMatch(folded, /chat-suggestion__severity|chat-suggestion__location|Critical|Picker\.ts:42/u,
+    "a folded row draws neither its severity nor its location");
+  // A suggestion parsed before severities existed reads as a note, and no location draws no path.
+  const note = row(render({ suggestions: [picker], expanded: new Set(["suggestion:s1"]) }).html, "s1");
+  assert.match(note, /class="chat-suggestion__severity" data-severity=note>Note</u);
+  assert.doesNotMatch(note, /chat-suggestion__location/u);
 });

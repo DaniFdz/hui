@@ -40,6 +40,7 @@ import {
   type RuntimeCompaction,
   type RuntimeQuestion,
   type SessionGroup,
+  type SessionFinding,
   type SessionStatus,
   type SessionStatusUpdate,
   type SessionView,
@@ -124,6 +125,7 @@ import { endDrawerEdgeTouch, holdDrawerEdgeDrag, startDrawerSwipe, trackDrawerEd
 import { writeClipboardText } from "./lib/clipboard.ts";
 import { renderSettingsPage, SETTINGS_PAGES, type SettingsPage } from "./views/settings.ts";
 import { suggestionCopyId, taskSuggestionPrompt } from "./lib/task-suggestions.ts";
+import { pendingFindingReveal, requestFindingReveal, settleFindingReveal } from "./lib/chat/finding-reveal.ts";
 import type { Watcher } from "./api/watchers.ts";
 import {
   isCommandPaletteShortcut,
@@ -291,6 +293,8 @@ export class HuiApp extends HuiElement {
   @state() private continuing = false;
   /** Only lazy panel content follows these events; Web Awesome still owns opening and dismissal. */
   @state() private runStatusOpenFor = "";
+  /** The agent the Findings section's feed is filtered to; empty for every finding. */
+  @state() private runStatusFindingsFilter = "";
   @state() private expandedActivityIds: ReadonlySet<string> = new Set();
   @state() private showScrollToBottom = false;
   @state() private launching = false;
@@ -853,11 +857,15 @@ export class HuiApp extends HuiElement {
       else this.withdrawNote();
     }
     // Loading/navigation can remove the popover without an after-hide event: later closed pills retain no rows.
-    if (this.conversation.opening || this.conversation.openError || this.conversation.selected?.status === "starting" || this.view !== "home") this.runStatusOpenFor = "";
+    if (this.conversation.opening || this.conversation.openError || this.conversation.selected?.status === "starting" || this.view !== "home") {
+      this.runStatusOpenFor = "";
+      this.runStatusFindingsFilter = "";
+    }
     // Subagent trees follow the selection: moving elsewhere folds the old tree.
     if (this.updatingSelectedId !== this.conversation.selected?.id) {
       this.updatingSelectedId = this.conversation.selected?.id;
       this.runStatusOpenFor = "";
+      this.runStatusFindingsFilter = "";
       this.sessions.toggledSessionTrees = new Set();
       this.transcriptWindowStart = undefined;
     }
@@ -903,8 +911,24 @@ export class HuiApp extends HuiElement {
     // Check after pane synchronization: removing its last goal/plan also removes the surface without a hide event.
     // Restoring a child later must start closed, not inherit the removed surface's lazy rows.
     if (this.runStatusOpenFor && !this.conversation.selected?.goal && !this.conversation.selected?.progress
-      && !this.childSessions.length && !this.watchers.items.length
-      && !latestSubagentBatch(this.conversation.subagents, Date.now()).length) this.runStatusOpenFor = "";
+      && !this.childSessions.length && !this.watchers.items.length && !this.conversation.findings.length
+      && !latestSubagentBatch(this.conversation.subagents, Date.now()).length) {
+      this.runStatusOpenFor = "";
+      this.runStatusFindingsFilter = "";
+    }
+    // A finding filter outlives neither the agent's last finding nor the active helper that held none yet: once no
+    // finding names that agent and the latest batch has no active helper there, the filter is cleared so a later
+    // finding from that agent starts the feed unfiltered again.
+    if (this.runStatusFindingsFilter && this.runStatusOpenFor && this.runStatusOpenFor === this.conversation.selected?.id) {
+      const shown = new Set(this.conversation.findings.map((finding) => finding.sessionId));
+      for (const task of latestSubagentBatch(this.conversation.subagents, Date.now())) {
+        if (isSubagentActive(task.status)) shown.add(task.sessionId);
+      }
+      if (!shown.has(this.runStatusFindingsFilter)) this.runStatusFindingsFilter = "";
+    }
+    // Another session's finding click hands this app the card to open; check after pane synchronization, so a pane
+    // the selection just switched has asked for its session already.
+    this.revealPendingFinding();
   }
 
   /** Lit cannot autofocus a field that appears on a later render, and typing
@@ -1920,6 +1944,62 @@ export class HuiApp extends HuiElement {
     else next.delete(id);
     this.expandedActivityIds = next;
   };
+
+  /** Opens another session named by this chat's Run status — a helper's or child's chat — from the registry, asking
+   * for a refresh when the list has not caught up with it yet. */
+  private openRelatedSession = (sessionId: string) => {
+    const openBot = this.embeddedPane ? this.onPaneOpenBot : this.openBot;
+    const open = (session: SessionView) => session.bot && openBot ? openBot(session.bot.id) : this.selectSession(session);
+    const session = this.sessions.groups.flatMap((group) => group.sessions)
+      .find((candidate) => candidate.id === sessionId);
+    if (session) open(session);
+    else void this.refreshSessions().then(() => {
+      const refreshed = this.sessions.groups.flatMap((group) => group.sessions)
+        .find((candidate) => candidate.id === sessionId);
+      if (refreshed) open(refreshed);
+    });
+  };
+
+  /** Opens the suggestion card a finding in the Run status popover names: expanded in this chat's transcript when the
+   * finding is this session's own, otherwise in the session that recorded it. That session is drawn by its own
+   * `<hui-app>` — a split pane's retained app, which this one cannot expand — so the reveal is left for it here. */
+  private openFinding = (finding: SessionFinding) => {
+    if (finding.sessionId !== this.conversation.selected?.id) {
+      requestFindingReveal(finding.sessionId, finding.id);
+      this.openRelatedSession(finding.sessionId);
+      return;
+    }
+    this.setActivityExpanded(`suggestion:${finding.id}`, true);
+    void this.updateComplete.then(() => this.revealSuggestionCard(finding.id));
+  };
+
+  /** Scrolls an expanded suggestion card to the middle of the transcript and focuses its summary. */
+  private revealSuggestionCard = (suggestionId: string) => {
+    const card = [...this.renderRoot.querySelectorAll<HTMLElement>(".chat-suggestion[data-suggestion-id]")]
+      .find((element) => element.getAttribute("data-suggestion-id") === suggestionId);
+    if (!card) return;
+    const instant = typeof document !== "undefined" && "scrollBehavior" in document.documentElement.style;
+    card.scrollIntoView({ block: "center", inline: "nearest", ...(instant ? { behavior: "instant" as ScrollBehavior } : {}) });
+    card.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+  };
+
+  /** Another session's finding click left a reveal for the session this app draws: once the snapshot has delivered
+   * that suggestion card, open it and bring it into view. An app that is not showing its chat — a retained pane that
+   * is hidden, or the shell beside its panes — waits until it shows it, so the card that opens is the one on screen. */
+  private revealPendingFinding(): void {
+    const sessionId = this.conversation.selected?.id;
+    if (!sessionId) return;
+    if (this.embeddedPane ? !this.paneVisible : Boolean(this.work.layout)) return;
+    const reveal = pendingFindingReveal(sessionId);
+    if (!reveal) return;
+    if (!this.suggestions.items.some(({ id }) => id === reveal.suggestionId)) return;
+    settleFindingReveal(sessionId, reveal.suggestionId);
+    this.setActivityExpanded(`suggestion:${reveal.suggestionId}`, true);
+    void this.updateComplete.then(() => {
+      if (this.conversation.selected?.id !== sessionId) return;
+      this.revealSuggestionCard(reveal.suggestionId);
+    });
+  }
 
   private transcriptScrolled = (element: HTMLElement) => {
     this.autoFollow = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
@@ -3502,7 +3582,12 @@ export class HuiApp extends HuiElement {
       onRunStatusPanelOpenChange: (open) => {
         if (sessionId !== this.conversation.selected?.id) return;
         this.runStatusOpenFor = open ? sessionId ?? "" : "";
+        if (!open) this.runStatusFindingsFilter = "";
       },
+      findings: this.conversation.findings,
+      findingsFilter: this.runStatusFindingsFilter,
+      onFindingsFilterChange: (filter) => { this.runStatusFindingsFilter = filter; },
+      onOpenFinding: this.openFinding,
       opening: this.conversation.opening,
       openError: this.conversation.openError,
       streaming: this.conversation.streaming,
@@ -3537,18 +3622,7 @@ export class HuiApp extends HuiElement {
       browserPreview: this.conversation.connection === "live" && this.control.settings.browser.enabled
         ? { visible: this.paneVisible, ...(this.onPaneBrowser ? { onExpand: () => this.onPaneBrowser?.() } : {}) }
         : undefined,
-      onSelectSubagent: (sessionId) => {
-        const openBot = this.embeddedPane ? this.onPaneOpenBot : this.openBot;
-        const open = (session: SessionView) => session.bot && openBot ? openBot(session.bot.id) : this.selectSession(session);
-        const session = this.sessions.groups.flatMap((group) => group.sessions)
-          .find((candidate) => candidate.id === sessionId);
-        if (session) open(session);
-        else void this.refreshSessions().then(() => {
-          const refreshed = this.sessions.groups.flatMap((group) => group.sessions)
-            .find((candidate) => candidate.id === sessionId);
-          if (refreshed) open(refreshed);
-        });
-      },
+      onSelectSubagent: this.openRelatedSession,
       taskSuggestions: {
         suggestions: this.suggestions.items,
         pendingId: this.suggestions.pendingId,

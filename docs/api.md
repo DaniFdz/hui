@@ -1585,6 +1585,10 @@ type SessionSnapshot = {
   queue: RuntimeQueue;
   questions: readonly RuntimeQuestion[];
   subagents: readonly SubagentTaskView[];
+  // Pending suggest_task cards owned by this session; omitted when none.
+  suggestions?: TaskSuggestion[];
+  // Aggregated pending findings from this session and its descendants; omitted when none.
+  findings?: SessionFinding[];
   // A running compaction, or one that ended without writing a summary. Without
   // flags it blocks (PI): the session is busy and Stop cancels it.
   // `blocking: false`: the runtime runs it beside the conversation (Durable),
@@ -4745,7 +4749,7 @@ is refused with 403 otherwise. Each text message is
 `{ "event": "snapshot" | "transcript" | "event" | "status" | "model" | "thinking_level" | "fast" | "autonomous" | "heartbeat" | "closed", "data": … }`
 with the SSE payloads above, beginning with the snapshot. An upgrade URL with
 `&slim=1` asks for snapshots without `transcript` when it has not changed: one
-that only updates watchers, task suggestions, questions or subagents. With
+that only updates watchers, task suggestions, findings, questions or subagents. With
 `&revision=<n>` from the `POST …/open` answer as well, the stream starts from
 that state: a snapshot without `transcript` when nothing has changed since, or
 else the frames sent since then, in order, leaving out a snapshot or tool
@@ -6540,15 +6544,31 @@ Regular PI sessions also receive two HUI tools modeled on OpenClaw's
 
 | Tool | Contract |
 |---|---|
-| `suggest_task` `{ title ≤120, problem ≤12000, fix? ≤8000, cwd? }` | `problem` (Markdown) describes the bug or problem found; `fix` (Markdown) how it could be fixed, omitted when not yet known. Used proactively for problems found along the way and when the operator asks for a follow-up ("let's add a follow-up for this"). Records a pending card for the calling session and returns `{ taskId, title, cwd, status: "pending" }`. `cwd` must be an absolute existing directory and defaults to the session's `cwd`. At most 20 pending cards per session. Nothing starts |
+| `suggest_task` `{ title ≤120, problem ≤12000, fix? ≤8000, cwd?, severity?, location? }` | `problem` (Markdown) describes the bug or problem found; `fix` (Markdown) how it could be fixed, omitted when not yet known; `severity` is `critical`, `warning` or `note` (default `note`); `location` is optional free text (at most 200 characters), e.g. `Vault.sol:142` or a short symbol. Used proactively for problems found along the way and when the operator asks for a follow-up ("let's add a follow-up for this"). Records a pending card for the calling session and returns `{ taskId, title, cwd, status: "pending" }`. `cwd` must be an absolute existing directory and defaults to the session's `cwd`. At most 20 pending cards per session. Nothing starts |
 | `dismiss_task` `{ task_id, reason? }` | Withdraws one of the calling session's pending cards; refused while the operator is starting it |
 
 Cards are gateway memory only: no registry or PI transcript format changes,
-they are dropped on gateway restart and when their session is deleted. Pending
-cards appear newest first as an optional `suggestions: TaskSuggestion[]`
-(`{ id, title, problem, fix, cwd, createdAt }`, `fix` empty when unknown) on the session snapshot/SSE
-`snapshot` event, omitted when empty. Operator routes (all require `x-hui`,
-scoped to the owning session; unknown session or card → 404):
+they are dropped on gateway restart and when their session is deleted. Every
+stored suggestion carries a `severity` (`critical`, `warning` or `note`, default
+`note`) and an optional `location`. Pending cards appear newest first as an
+optional `suggestions: TaskSuggestion[]`
+(`{ id, title, problem, fix, cwd, worker?, severity, location?, createdAt }`,
+`fix` empty when unknown) on the recording session's snapshot/SSE `snapshot`
+event, omitted when empty.
+
+Each suggestion is also a finding aggregated up the agent tree: the recording
+session and every ancestor it names by `parentId` see it in an optional
+`findings: SessionFinding[]` on their session snapshot/SSE `snapshot` event,
+newest first and omitted when empty. Each session's aggregated `findings` list
+keeps at most the newest 50 findings of its tree, so a long-lived tree stays
+bounded; the counts HUI prints are of that capped set. A `SessionFinding` is
+`{ id, sessionId, agent, title, severity, location?, createdAt }`: `sessionId`
+is the recording session, `agent` its title, and the rest matches the card. A
+finding is dropped on gateway restart and when its recording session is
+deleted; dismissing, starting or filing the card removes it from the recording
+session's and its ancestors' `findings` at once. Any change to a finding in a
+tree pushes a snapshot to every affected session's stream. Operator routes (all
+require `x-hui`, scoped to the owning session; unknown session or card → 404):
 
 ### `DELETE /__hui/sessions/:id/suggestions/:sid`
 

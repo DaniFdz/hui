@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import type { ProgressCard, SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
+import type { ProgressCard, SessionFinding, SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
 import { FINISHED_BATCH_VISIBLE_MS } from "../subagent-activity.ts";
 import { goalSectionStatus, goalStatusLabel, runStatus, runStatusHeadCopyTiming, runStatusMorphBoxes, runStatusMorphPhase, runStatusMorphTiming, runStatusPanelChosen, runStatusPanelOpen, runStatusTriggerPainted, type RunStatusPanelState } from "./run-status.ts";
 
@@ -489,4 +489,49 @@ test("the morph's timing reads the shell's own tokens and refuses a duration it 
   assert.equal(runStatusMorphTiming("", "ease"), undefined);
   assert.equal(runStatusMorphTiming("normal", "ease"), undefined);
   assert.equal(runStatusMorphTiming("180", "ease"), undefined, "a duration without a unit is not a duration");
+});
+
+test("findings alone keep the pill alive, idle, with their counts in the detail and the name", () => {
+  const finding = (id: string, severity: SessionFinding["severity"], sessionId = "s"): SessionFinding => ({
+    id, sessionId, agent: sessionId, title: `Finding ${id}`, severity, createdAt: new Date(now - 60_000).toISOString(),
+  });
+  const input = { goal: undefined, progress: undefined, subagents: [], streaming: false, waiting: false, now };
+  const one = runStatus({ ...input, findings: [finding("a", "critical")] });
+  assert.equal(one.visible, true);
+  assert.equal(one.tone, "idle");
+  assert.equal(one.label, "Status");
+  assert.equal(one.detail, "1 finding");
+  assert.equal(one.attention, false);
+  assert.deepEqual(one.activity, { count: 0, signature: "" }, "findings are not live work");
+  assert.deepEqual(one.findings?.counts, { total: 1, critical: 1, warning: 0, note: 0 });
+  assert.equal(one.summary, "Run status: Status, 1 finding (1 critical)");
+
+  const notes = runStatus({ ...input, findings: [finding("a", "note")] });
+  assert.equal(notes.detail, "1 finding");
+  assert.equal(notes.summary, "Run status: Status, 1 finding (1 note)");
+
+  const two = runStatus({ ...input, findings: [finding("a", "critical"), finding("b", "warning", "child")] });
+  assert.equal(two.detail, "2 findings");
+  assert.deepEqual(two.findings?.counts, { total: 2, critical: 1, warning: 1, note: 0 });
+  assert.equal(two.summary, "Run status: Status, 2 findings (1 critical · 1 warning)");
+
+  assert.equal(runStatus({ ...input, findings: [] }).visible, false, "an empty findings list is nothing to report");
+  assert.equal(runStatus(input).findings, undefined);
+});
+
+test("findings join the detail after watchers and the name after the watcher facts, without moving the tone", () => {
+  const findings: SessionFinding[] = [
+    { id: "a", sessionId: "s", agent: "s", title: "Fix", severity: "critical", createdAt: new Date(now - 60_000).toISOString() },
+    { id: "b", sessionId: "s", agent: "s", title: "Check", severity: "warning", createdAt: new Date(now - 30_000).toISOString() },
+  ];
+  const watchers = [{ id: "w", purpose: "Watch", target: "", outcome: "", command: "true", pid: null,
+    logPath: "", state: "running" as const, startedAt, lastLine: "" }];
+  const withFindings = runStatus({ goal: goal(), progress, subagents: [task("a", "running")], watchers, findings, streaming: false, waiting: false, now });
+  assert.equal(withFindings.detail, "goal · 1 helper · 1 watcher · 2 findings");
+  assert.match(withFindings.summary, /1 of 1 helpers active, 1 of 1 watchers running, 2 findings \(1 critical · 1 warning\)$/u);
+  const without = runStatus({ goal: goal(), progress, subagents: [task("a", "running")], watchers, streaming: false, waiting: false, now });
+  assert.equal(withFindings.tone, without.tone);
+  assert.equal(withFindings.label, without.label);
+  assert.equal(withFindings.attention, without.attention);
+  assert.deepEqual(withFindings.activity, without.activity, "findings leave the active set alone");
 });

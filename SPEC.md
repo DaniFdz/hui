@@ -215,7 +215,10 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   asks for one ("let's add a follow-up for this"). Unlike OpenClaw's
   instruction prompt, a card describes the problem (what happens, where,
   evidence) and a proposed fix only when one is known; otherwise the fix reads
-  "Not known yet". The open session draws one folded *Suggested task* row per
+  "Not known yet". A `suggest_task` call also names its severity — `critical`, `warning` or
+  `note`, defaulting to `note` — and an optional location of at most 200
+  characters (`Token.sol:88`, `pager.ts:10`); the open card shows both beside
+  its directory. The open session draws one folded *Suggested task* row per
   pending suggestion at the end of the transcript, oldest first, so every row
   reads at once and the newest sits nearest the composer; a flag in the session
   header counts them. Opening a row expands it in place: directory, the problem
@@ -224,7 +227,8 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   first turn is the problem plus the fix, or a request to confirm the root
   cause first; its arrow menu, as in OpenClaw, also offers *Start in a new
   worktree* (same, in a fresh Git worktree) and *Start in this session*; *Create Jira task* opens the Jira dialog prefilled from the card. Either action resolves the card. Cards live only in gateway memory
-  and disappear on restart.
+  and disappear on restart, and the Run status popover gathers them over the
+  whole agent tree (see Findings in Run status).
 - Settings → Integrations → GitHub shows the gateway's GitHub CLI account.
   *Connect GitHub* runs `gh auth login --web` on the HUI machine and shows the
   one-time code (with Copy) and a link to `github.com/login/device`, following
@@ -2232,21 +2236,23 @@ card is registry state, so it is there immediately after a gateway restart.
 ### Run status
 
 The actions group's leftmost control is **Run status**, present whenever the
-conversation has a goal, a plan, a recent batch of helpers, child sessions or background
-watchers; otherwise it is absent. It reads the most urgent state — Waiting for
+conversation has a goal, a plan, a recent batch of helpers, child sessions, background
+watchers or findings; otherwise it is absent. It reads the most urgent state — Waiting for
 your answer, Goal blocked, Working, Watcher failed, Helper failed, Goal paused,
 Goal achieved, Done or Pursuing goal — followed by muted, unit-bearing live detail:
 **goal** when a goal exists and the label does not already name it, then, after that
 goal noun, **N runs** when the goal has attempts and **best ±X%** once a settled run
 beats the baseline, then running or queued **N helper(s)**, running **N session(s)**,
-then running **N watcher(s)**, joined by ** · **.
+then running **N watcher(s)**, then **N finding(s)**, joined by ** · **. A conversation
+that holds only findings keeps the control, which then reads **Status**; findings never
+change the state word, its tone or its attention.
 Only ordinary, unarchived child sessions count here: a child has `parentId` set
 and no `subagent` helper metadata. Idle or waiting children add no live count;
 settling, archiving or deleting a running child removes it from that count and
 from the dot's active-set signature without opening the panel.
 For example, **Working · goal · 2 helpers** or **Working · 1 watcher**.
 A plan alone adds no detail; its done/total belongs only in the Plan section.
-The accessible name retains the goal, plan, helper, live-session, watcher, run
+The accessible name retains the goal, plan, helper, live-session, watcher, finding, run
 count and best facts. A fixed, aria-hidden dot follows live helper/session/watcher detail, whether or not a plan exists;
 there is no second count or “active” word. A changed active set replays one ping;
 streamed output with the same set retains its node and animation. Reduced motion
@@ -2294,15 +2300,16 @@ opens or shuts the panel. A reload starts closed.
 The popover holds **Goal** (the objective, its status note, when it was set, its
 automatic turns, and Pause/Resume, Edit and Clear), **Plan** (the Task progress
 steps and summary, always visible, including completed steps; a non-interactive head
-keeps the current step, done of total and Recompute, with no fold or device preference), **Helpers** (the latest batch, its counts, one dot per child
+keeps the current step, done of total and Recompute, with no fold or device preference), **Findings** (the tree's pending findings, their severity totals, one toggle per agent
+and the latest four rows), **Helpers** (the latest batch, its counts, one dot per child
 and each child's row), **Sessions** (ordinary, unarchived children, each with its
 title and live status; pressing a row opens that session) and **Watchers** (each watcher's purpose, latest output,
 state, details, log tail and Stop/Restart/Dismiss; a list longer than four folds
 its rows behind Watcher details while the section header keeps the running
 count). Sessions orders running first, then waiting, error, idle and all other
 statuses, draws at most eight rows and ends with a muted **+N more** when needed.
-Its rows are built only while the popover is open, not for a closed pill; the
-parent-to-children index is built once per session-list change and shared across
+Their rows — the Sessions rows and every Findings row alike — are built only while the popover is open, never for a
+closed pill; the parent-to-children index is built once per session-list change and shared across
 panes. Empty sections are absent. A state word is written once per box: a
 goal's own word is the head's whenever the head reads it, so the Goal section
 head then prints its title alone, and the section carries the goal's status
@@ -2312,7 +2319,8 @@ the first line of its head — the mark, the state word, the count, the live dot
 head's own padding as one control, with the chevron as its mark — or on Escape or an
 outside click, and never resizes the conversation; its body's own controls, Plan's
 Recompute, the goal's buttons and the helper, session and watcher rows, close
-nothing. None of those
+nothing, and a finding row is the one row that closes it: it opens that finding's
+suggestion card (see Findings in Run status). None of those
 surfaces draws above the composer or in the transcript; a helper or watcher that
 settles still writes its own transcript event.
 
@@ -2340,6 +2348,74 @@ the pill becomes the panel, the head carries the state word and count the pill
 showed, in the panel's own left-aligned title line, written once the box has
 arrived rather than gliding with the growth, with the pill itself not drawn while
 the panel is out, so the state is read once on screen.
+
+### Findings in Run status (2026-12-14)
+
+`suggest_task` may name how serious its problem is and where it is. `severity` is
+`critical`, `warning` or `note`, defaulting to `note`; `location` is free text of at
+most 200 characters, such as `Token.sol:88` or `pager.ts:10`. The recording
+session's own pending cards stay what they were — *Suggested task* rows in its
+transcript, newest nearest the composer — and each card is also a finding the whole
+agent tree can read: the recording session and every ancestor it names by
+`parentId` see it in the snapshot's optional `findings`, newest first, stamped with
+the recording agent's title and its own session id. Every stored suggestion carries
+a `severity`, and each session's aggregated `findings` list keeps at most the newest
+50, so a long-lived tree stays bounded however many descendants record findings; the
+counts the panel and the pill print are of that capped set. Findings live only in
+gateway memory, as cards do; dismissing, starting or filing a card drops its finding
+from the recording session and its ancestors together, deleting a session drops the
+findings it recorded, and `findings` is omitted when a session holds none. Any of
+those changes pushes a fresh snapshot to every session of the tree whose findings
+moved.
+
+The Run status control counts them with the rest of its live detail: **N finding(s)**
+follows the watchers in the pill's and the panel head's muted line, and the accessible
+summary carries the count with the severities it holds (`2 findings (1 warning · 1 note)`). A conversation holding findings alone keeps the control, which then reads
+**Status**; findings never change the state word, the tone or attention.
+
+While the popover is open and the tree holds findings or an active helper, its
+**Findings** section sits between Plan and Helpers, so the sections read Goal, Plan,
+Findings, Helpers, Sessions, Watchers. Its head titles the section **Findings** and
+prints the nonzero severities in their own order — `1 critical · 1 warning · 1 note` —
+or `No findings yet` when none are left. Below it a group named **Finding agents**
+holds at most eight toggles, one per agent: every active helper of the latest batch even
+when it holds no findings yet, **This session** when this conversation recorded findings
+of its own, and each child session that holds them; when more agents hold or run
+findings than that, a muted **+N more agents** follows the group, while the feed and the
+totals still cover every finding. A toggle names its agent, its state (running,
+queued, completed, failed, waiting, idle or error), the plan step and `done of total
+steps` where HUI has them for that session, a helper's elapsed time, and its findings
+as `1 critical finding, 2 warning findings, 1 note` or `no findings`, and it is
+pressed while its filter is on. Pressing one filters the feed to that agent; pressing
+it again shows the whole tree, and a filter the section draws no toggle for (because
+its agent no longer holds a finding or lies past the eight toggles) falls away with it.
+The shell also clears the filter once it names no agent the panel draws — neither a
+session holding a finding nor an active helper of the latest batch — so a later finding
+from that agent starts the feed unfiltered rather than re-engaging a stale filter.
+
+**Latest findings** lists the tree's findings newest first — each row a severity chip
+carrying its visible word (Critical, Warning or Note) in the suggestion card's own
+type, coloured by severity, then its title, the agent that recorded it or **This
+session**, its location and its age (`now`, `5s`, `2m`, `1h`, `2d`) — capped at four
+rows with a muted **+N more** below them. A row without a location leaves the location
+column out, so its age ends at the row's own right padding. The feed is a polite live
+region that is mounted as soon as the section is open, even before its first finding
+arrives, and it announces additions, so a finding recorded while the panel stays open
+enters on its own: the panel is never reopened or touched for it. Each new row fades
+and slides in briefly, blurring nothing behind it, and a window that asks for reduced
+motion gets no entrance at all. At 480px and narrower the location text and a helper's
+progress drop out of the row, leaving its severity chip, title, source and age, and
+their columns leave the grid with them so no empty gutter trails a row.
+Nothing of the section is built while the panel is closed: a closed pill holds no
+finding rows.
+
+Pressing a finding closes the popover and opens the suggestion card it names. The close
+keeps the focus the card takes instead of handing it back to the pill, so the card's
+summary stays focused. This session's own finding expands that card in the transcript,
+scrolled into view at the center of the transcript; another agent's finding opens the
+session that recorded it with that card expanded there. An open card's meta line shows
+a severity chip — Critical, Warning or Note — and the location when the card carries
+one.
 
 ## Goals
 

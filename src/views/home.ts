@@ -32,6 +32,7 @@ import type {
   SessionConnection,
   SessionGroup,
   SessionView,
+  SessionFinding,
   SubagentTaskView,
   TranscriptItem,
   GitCheckoutInfo,
@@ -402,6 +403,12 @@ export type HomeProps = {
   childSessions: readonly SessionView[];
   runStatusPanelOpen: boolean;
   onRunStatusPanelOpenChange: (open: boolean) => void;
+  /** The conversation tree's aggregated pending findings for the Run status popover. */
+  findings?: readonly SessionFinding[];
+  /** Selected agent filter in the Findings section; empty for all of them. */
+  findingsFilter?: string;
+  onFindingsFilterChange?: (filter: string) => void;
+  onOpenFinding?: (finding: SessionFinding) => void;
   /** Pending `suggest_task` rows for the open session, at the transcript's live edge. */
   taskSuggestions?: TaskSuggestionCardProps;
   /** HUI-run background watchers for the open session. */
@@ -2981,6 +2988,10 @@ function renderHeader(props: HomeProps, session: SessionView) {
             loading: props.opening || session.status === "starting",
             subagents: props.subagents,
             ...(props.watchers ? { watchers: props.watchers } : {}),
+            findings: props.findings ?? [],
+            findingsFilter: props.findingsFilter ?? "",
+            onFindingsFilterChange: props.onFindingsFilterChange ?? (() => {}),
+            onOpenFinding: props.onOpenFinding ?? (() => {}),
             streaming: props.streaming,
             waiting: Boolean(props.question),
             sending: props.sending,

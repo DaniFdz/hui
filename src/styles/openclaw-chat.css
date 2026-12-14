@@ -1259,6 +1259,33 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
   background: var(--task-suggestion-path-bg); color: var(--muted);
   font: 11px var(--font-mono); text-overflow: ellipsis; white-space: nowrap;
 }
+.chat-suggestion__meta-tags { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.chat-suggestion__severity {
+  flex: 0 0 auto; padding: 1px 5px;
+  border: 1px solid var(--border); border-radius: 5px;
+  color: var(--muted);
+  font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+}
+.chat-suggestion__severity[data-severity="critical"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: color-mix(in srgb, var(--danger) 74%, var(--text));
+}
+.chat-suggestion__severity[data-severity="warning"] {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: color-mix(in srgb, var(--warn) 74%, var(--text));
+}
+.chat-suggestion__severity[data-severity="note"] {
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  color: var(--muted);
+}
+.chat-suggestion__location {
+  min-width: 0; overflow: hidden;
+  color: var(--muted); font: 10.5px var(--font-mono);
+  text-overflow: ellipsis; white-space: nowrap;
+}
 .chat-suggestion__tools { display: flex; flex: 0 0 auto; align-items: center; }
 .chat-suggestion__field { display: grid; gap: 2px; min-width: 0; }
 .chat-suggestion__body .task-suggestion__section { margin: 0; }

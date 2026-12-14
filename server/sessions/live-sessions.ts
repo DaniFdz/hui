@@ -24,7 +24,7 @@ import type { Watcher } from "../api/watchers.ts";
 import type { SecretQuestion } from "../agent-tools/secret-requests.ts";
 import type { QuestionnairePrompt } from "../agent-tools/questionnaires.ts";
 import type { AutonomousMode, ProgressCard, SessionStatus } from "../api/sessions.ts";
-import type { QueuedAttachment } from "../api/session-events.ts";
+import type { QueuedAttachment, SessionFinding } from "../api/session-events.ts";
 import type { ModelMetric } from "../api/model-metrics.ts";
 
 /** A question HUI itself asks: a `secret_request` or an `ask_user_question` card. */
@@ -116,6 +116,8 @@ export type SessionSnapshot = {
   subagents: readonly SubagentTaskView[];
   /** Pending `suggest_task` cards; omitted when there are none. */
   suggestions?: readonly TaskSuggestion[];
+  /** Aggregated pending findings from this session and its descendants; omitted when there are none. */
+  findings?: readonly SessionFinding[];
   /** HUI-run background watchers for this conversation; omitted when none. */
   watchers?: readonly Watcher[];
   /** A running compaction, or one that ended without a summary; kept until the next turn. */
@@ -353,6 +355,7 @@ export class LiveSessions {
   #readSettings: () => Promise<Settings>;
   #subagentSnapshot: (parentId: string) => readonly SubagentTaskView[] = () => [];
   #suggestionSnapshot: (sessionId: string) => readonly TaskSuggestion[] = () => [];
+  #findingsSnapshot: (sessionId: string) => readonly SessionFinding[] = () => [];
   #watcherSnapshot: (sessionId: string) => readonly Watcher[] = () => [];
   #huiQuestions: (sessionId: string) => readonly HuiQuestion[] = () => [];
   /** Told when a session's pending question cards may have changed, so a durable ask can follow each card. */
@@ -484,6 +487,10 @@ export class LiveSessions {
 
   setTaskSuggestionProvider(provider: (sessionId: string) => readonly TaskSuggestion[]): void {
     this.#suggestionSnapshot = provider;
+  }
+
+  setFindingsProvider(provider: (sessionId: string) => readonly SessionFinding[]): void {
+    this.#findingsSnapshot = provider;
   }
 
   setWatcherProvider(provider: (sessionId: string) => readonly Watcher[]): void {
@@ -642,6 +649,7 @@ export class LiveSessions {
         questions: [],
         subagents: [...this.#subagentSnapshot(id)],
         ...this.#suggestionField(id),
+        ...this.#findingsField(id),
         ...this.#watcherField(id),
         ...(modelMetric ? { modelMetric } : {}),
       };
@@ -661,6 +669,7 @@ export class LiveSessions {
       questions: [...live.questions.values(), ...this.#huiQuestions(id)],
       subagents: [...this.#subagentSnapshot(id)],
       ...this.#suggestionField(id),
+      ...this.#findingsField(id),
       ...this.#watcherField(id),
       ...(live.compaction ? { compaction: live.compaction } : {}),
       ...(modelMetric ? { modelMetric } : {}),
@@ -670,6 +679,11 @@ export class LiveSessions {
   #suggestionField(id: string): { suggestions?: readonly TaskSuggestion[] } {
     const suggestions = this.#suggestionSnapshot(id);
     return suggestions.length ? { suggestions: [...suggestions] } : {};
+  }
+
+  #findingsField(id: string): { findings?: readonly SessionFinding[] } {
+    const findings = this.#findingsSnapshot(id);
+    return findings.length ? { findings: [...findings] } : {};
   }
 
   #watcherField(id: string): { watchers?: readonly Watcher[] } {
