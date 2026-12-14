@@ -4,8 +4,8 @@
  * command menu and the commands it lists; local path and bot mention completion; sending a prompt, a steer, a
  * follow-up or a composer command (`/clear`, `/reload`, `/compact`, `/btw` with its side chat view), with the first prompt
  * of a launched session held until it is idle; stopping a turn, compacting, rewinding to a message, the Fork dialog's
- * target, answering a question and holding the answered questionnaire on screen for its fold, and requesting a fresh
- * progress card; the rewrite of the draft through the gateway's
+ * target, answering a question and keeping the answered questionnaire's confirmed row in the dock for the rest of the
+ * chat, and requesting a fresh progress card; the rewrite of the draft through the gateway's
  * utility model, with the Undo that puts its exact bytes back; and the session's message queue, with the edit of one queued message and the
  * requests that edit, remove, move and steer queued messages, or send the steered ones now. The shell reads its
  * props, hands it the queue from the conversation's snapshots and events, and points it at the mounted rich editor
@@ -26,7 +26,6 @@ import { markdownToSlack, slackToMarkdown } from "../lib/composer/slack-markdown
 import { EMPTY_QUEUE, promptHasContent, streamingAfterSubmission } from "../lib/composer/state.ts";
 import { botMentionSuggestions, completeLocalPath, type LocalPathQuery, type LocalPathSuggestion } from "../lib/local-paths.ts";
 import { isSelectedSession, shouldFlushLaunchPrompt, type NoteLevel } from "../lib/session/ui-state.ts";
-import { prefersReducedMotion } from "../lib/motion.ts";
 import { clearSideChat, settleSideChat, startSideChat } from "../lib/session/side-chat-store.ts";
 import { completeCommandReference, composerCommands, composerSendAction, filterSlashCommands, GOAL_USAGE, parseGoalCommand, slashCommandQuery, type CommandQuery, type ComposerCommand } from "../lib/composer/slash-commands.ts";
 import type { ComposerEditor } from "../lib/composer/editor.ts";
@@ -36,10 +35,6 @@ import type { ConversationController } from "./conversation-controller.ts";
 
 /** The goal editor starts closed; the Run status popover reads it. */
 const CLOSED_GOAL_PANEL: GoalPanelState = { editing: false, error: "" };
-
-/** How long an answered questionnaire stays for its fold. It outlasts the card's own 300ms fold, so the card is never
- * cut off mid-animation, and the answer is already sent while it plays. */
-export const RESOLVED_QUESTION_HOLD_MS = 340;
 
 type ComposerDeps = {
   conversation: ConversationController;
@@ -116,12 +111,10 @@ export class ComposerController {
   /** Set while HUI writes a rewrite into the editor itself: that write fires the editor's own onChange, which would
    * otherwise read as the operator typing and take away the card the write just set. */
   #rewriteApplying = false;
-  /** The questionnaire the operator answered, on screen until its fold ends: the dock draws it while `question` is
-   * already clear, so the working indicator and the waiting badge come back at once. It belongs to the session it was
-   * asked in, which is why that session's id is kept beside it. */
-  #resolvingQuestion: RuntimeQuestion | undefined;
-  #resolvedSessionId: string | undefined;
-  #resolvedHold: ReturnType<typeof setTimeout> | undefined;
+  /** The questionnaire the operator answered, with the session it was asked in, kept in the dock for the rest of the
+   * chat: its confirmed row stays under every later turn while `question` is already clear, so the working indicator
+   * and the waiting badge are back at once, and no other session ever draws a row it did not ask for. */
+  #answered: { question: RuntimeQuestion; sessionId: string } | undefined;
 
   constructor(host: ComposerHost, deps: ComposerDeps) {
     this.#host = host;
@@ -976,7 +969,7 @@ export class ComposerController {
   /** The composer is leaving the page: an unfinished rewrite applies nothing and its state goes with the element. */
   dispose(): void {
     this.#cancelPromptRewrite();
-    this.#endHold(false);
+    this.#forgetAnswered(false);
   }
 
   /** The goal editor; a completed change and a session switch close it. */
@@ -1198,8 +1191,8 @@ export class ComposerController {
     this.#conversation.question = undefined;
     this.#host.requestUpdate();
     const answered = answerQuestionRequest(session.id, question.id, answer);
-    // The hold is set up only once the answer is on its way, and nothing in it waits on that request.
-    this.#holdAnswered(question, session.id);
+    // The row is drawn only once the answer is on its way, and nothing in it waits on that request.
+    this.#rememberAnswered(question, session.id);
     void answered
       .then(() => {
         // The next question may already be showing (parallel calls): leave focus in it.
@@ -1207,50 +1200,38 @@ export class ComposerController {
       })
       .catch((error: unknown) => {
         if (!isSelectedSession(session.id, this.#conversation.selected?.id)) return;
-        // The card comes back exactly as it was, so its confirmation and its fold go at once.
-        this.#endHold();
+        // The card comes back exactly as it was, so its confirmation goes at once.
+        this.#forgetAnswered();
         this.#conversation.question = question;
         this.#host.requestUpdate();
         this.#deps.showNote(error instanceof Error ? error.message : "Could not answer pi.", "error");
       });
   };
 
-  /** Keeps an answered questionnaire on screen for its fold. Only a questionnaire has one to play: every other question
-   * goes as it always did, and a window that asked for less motion never waits at all. */
-  #holdAnswered(question: RuntimeQuestion, sessionId: string): void {
-    this.#endHold();
-    if (question.method !== "questionnaire" || prefersReducedMotion()) return;
-    this.#resolvingQuestion = question;
-    this.#resolvedSessionId = sessionId;
-    this.#resolvedHold = setTimeout(() => {
-      this.#resolvedHold = undefined;
-      this.#resolvingQuestion = undefined;
-      this.#resolvedSessionId = undefined;
-      this.#host.requestUpdate();
-    }, RESOLVED_QUESTION_HOLD_MS);
+  /** Keeps an answered questionnaire for the rest of the chat, where its confirmed row stays under every later turn.
+   * Only a questionnaire has one to draw: every other question goes as it always did. */
+  #rememberAnswered(question: RuntimeQuestion, sessionId: string): void {
+    this.#answered = question.method === "questionnaire" ? { question, sessionId } : undefined;
   }
 
-  /** Drops the fold and its timer: a newer question took the dock back, the answer failed, or the composer is leaving.
+  /** Drops the row: a newer question took the dock back, the answer failed, or the composer is leaving the page.
    * `redraw` is off where the caller is already drawing. */
-  #endHold(redraw = true): void {
-    clearTimeout(this.#resolvedHold);
-    this.#resolvedHold = undefined;
-    this.#resolvedSessionId = undefined;
-    if (this.#resolvingQuestion === undefined) return;
-    this.#resolvingQuestion = undefined;
+  #forgetAnswered(redraw = true): void {
+    if (this.#answered === undefined) return;
+    this.#answered = undefined;
     if (redraw) this.#host.requestUpdate();
   }
 
-  props(): Pick<HomeProps, "sending" | "rewindPending" | "forkPending" | "resolvedQuestion" | "onSendPrompt" | "onContinueInterrupted" | "onAbort" | "onRewind" | "onFork" | "onCompact" | "onCancelCompaction" | "onAnswerQuestion" | "onGoalChange" | "goalPanel" | "progressRefresh" | "onRecomputeProgress" | "onGoalEdit" | "onGoalSave" | "onGoalCancelEdit" | "draft" | "attachments" | "onDraftChange" | "onDraftInput" | "promptRewrite" | "onRewritePrompt" | "onUndoPromptRewrite" | "onRetryPromptRewrite" | "commandMenu" | "onCommandQuery" | "onCommandKeydown" | "localPathMenu" | "onLocalPathQuery" | "onLocalPathKeydown" | "onAddAttachments" | "onRemoveAttachment" | "queue" | "queueEditingId" | "queueEditingText" | "onQueueEdit" | "onQueueEditChange" | "onQueueEditSubmit" | "onQueueEditCancel" | "onQueueRemove" | "onQueueMove" | "onQueueSteer" | "onQueueSteerNow"> {
+  props(): Pick<HomeProps, "sending" | "rewindPending" | "forkPending" | "answeredQuestion" | "onSendPrompt" | "onContinueInterrupted" | "onAbort" | "onRewind" | "onFork" | "onCompact" | "onCancelCompaction" | "onAnswerQuestion" | "onGoalChange" | "goalPanel" | "progressRefresh" | "onRecomputeProgress" | "onGoalEdit" | "onGoalSave" | "onGoalCancelEdit" | "draft" | "attachments" | "onDraftChange" | "onDraftInput" | "promptRewrite" | "onRewritePrompt" | "onUndoPromptRewrite" | "onRetryPromptRewrite" | "commandMenu" | "onCommandQuery" | "onCommandKeydown" | "localPathMenu" | "onLocalPathQuery" | "onLocalPathKeydown" | "onAddAttachments" | "onRemoveAttachment" | "queue" | "queueEditingId" | "queueEditingText" | "onQueueEdit" | "onQueueEditChange" | "onQueueEditSubmit" | "onQueueEditCancel" | "onQueueRemove" | "onQueueMove" | "onQueueSteer" | "onQueueSteerNow"> {
     const conversation = this.#conversation;
-    // A newer question takes the dock back, so the answered card's fold is over: clearing it draws nothing here.
-    if (conversation.question) this.#endHold(false);
+    // A newer question takes the dock back, so the answered card's row is over: clearing it draws nothing here.
+    if (conversation.question) this.#forgetAnswered(false);
     const sending = this.sending;
     return {
       sending,
       rewindPending: this.rewindPending,
       forkPending: Boolean(this.forkTarget),
-      resolvedQuestion: conversation.selected?.id === this.#resolvedSessionId ? this.#resolvingQuestion : undefined,
+      answeredQuestion: this.#answered?.sessionId === conversation.selected?.id ? this.#answered?.question : undefined,
       onSendPrompt: this.send,
       onContinueInterrupted: this.continueStoppedRun,
       onAbort: this.abort,

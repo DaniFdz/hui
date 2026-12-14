@@ -13,17 +13,19 @@
  * left it.
  *
  * Once the answer is sent the card is `resolved`: it draws one confirmed row
- * in place of the question and its footer — what was recorded, and that it
- * was — touches nothing and takes no second answer, and the stylesheet folds
- * it away from the height it was read at. The row carries no `role="status"`
- * of its own: the chat's dock around the card is the live region that
- * announces it, once.
+ * in place of the question, and collapses once to that row's own height. The
+ * row — what was recorded, and that it was — touches nothing and takes no
+ * second answer, and it stays in the dock under every later turn for the rest
+ * of the chat: it is content, not a confirmation that expires. The row carries
+ * no `role="status"` of its own: the chat's dock around the card is the live
+ * region that announces it, once.
  */
 import { html, nothing, type PropertyValues } from "lit";
 import { live } from "lit/directives/live.js";
 import { HuiElement } from "../lit/hui-element.ts";
 import { icons } from "../lib/icons.ts";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
+import { prefersReducedMotion } from "../lib/motion.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import type { QuestionResponse, RuntimeQuestion } from "../api/sessions.ts";
 import type { QuestionnaireOption, QuestionnaireQuestion } from "../api/schema/sessions.ts";
@@ -127,7 +129,7 @@ export class QuestionnaireCard extends HuiElement {
   };
   declare prompt: RuntimeQuestion;
   declare onAnswer: (answer: QuestionResponse) => void;
-  /** The answer is sent: the card confirms it, then the stylesheet folds it away. */
+  /** The answer is sent: the card draws its confirmed row from here on. */
   declare resolved: boolean;
   /** Unique within the page: two panes can show a card each. */
   declare idPrefix: string;
@@ -143,8 +145,9 @@ export class QuestionnaireCard extends HuiElement {
    */
   #hover = typeof matchMedia === "function" ? matchMedia("(hover: hover)") : undefined;
   #promptId = "";
-  /** The height the card was read at, taken once as it resolves: the fold starts there. */
-  #resolvedHeight: number | undefined;
+  /** The height the card was read at: the one collapse starts there and forgets it, so a later render that hands the
+   * card `resolved` again neither restarts it nor grows the card back. */
+  #readHeight: number | undefined;
   /** Whether the answer that settled this card was a cancel, which records nothing. */
   #cancelled = false;
 
@@ -165,15 +168,14 @@ export class QuestionnaireCard extends HuiElement {
 
   protected override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("resolved")) {
-      if (this.resolved && this.#resolvedHeight === undefined) {
-        // The render that draws the confirmation cannot measure the card it replaces, so the height it folds from is
-        // read here, while the question is still on screen. Focus leaves with it, before the card has nothing to hold it.
-        this.#resolvedHeight = this.querySelector("form")?.getBoundingClientRect().height;
+      if (this.resolved && this.#readHeight === undefined) {
+        // The render that draws the confirmation cannot measure the card it replaces, so the height it collapses from
+        // is read here, while the question is still on screen. Focus leaves with it, before the card has nothing to hold it.
+        this.#readHeight = this.querySelector("form")?.getBoundingClientRect().height;
         const focused = document.activeElement;
         if (focused instanceof HTMLElement && this.contains(focused)) focused.blur();
-      } else if (!this.resolved && this.#resolvedHeight !== undefined) {
+      } else if (changed.get("resolved") === true) {
         // A refused answer puts the questions back as they were, so the control they left with takes the focus again.
-        this.#resolvedHeight = undefined;
         void this.updateComplete.then(() => this.focusCurrent());
       }
     }
@@ -186,6 +188,22 @@ export class QuestionnaireCard extends HuiElement {
     // A new call's questions open in full: only this card's operator folds it.
     this.collapsed = false;
     this.#cancelled = false;
+  }
+
+  /** The one collapse from the card the operator answered to the row it keeps: it ends at the row's own measured
+   * height, and that row is what stays on screen. A window that asked for less motion is handed the row at once. */
+  protected override updated(): void {
+    const read = this.#readHeight;
+    const form = read === undefined ? null : this.querySelector("form");
+    if (!form) return;
+    this.#readHeight = undefined;
+    const row = form.getBoundingClientRect().height;
+    if (prefersReducedMotion()) return;
+    // Clipped for the length of the animation only, and with no fill: when it ends the card is its row, at rest.
+    form.style.overflow = "hidden";
+    const collapse = form.animate([{ height: `${read}px` }, { height: `${row}px` }],
+      { duration: 300, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+    void collapse.finished.catch(() => {}).then(() => { form.style.overflow = ""; });
   }
 
   /** The control the card focuses when it opens or changes question. */
@@ -348,13 +366,12 @@ export class QuestionnaireCard extends HuiElement {
   }
 
   /** The card once its answer is sent: one row that says what was recorded, in place of the question and its footer.
-   * It carries no control at all, so nothing on it can be pressed or typed into while the stylesheet folds it away. */
+   * It carries no control at all, so nothing on it can be pressed or typed into, and it is what the card keeps. */
   #renderResolved() {
     const several = this.questions.length > 1;
     const label = this.#cancelled ? "Cancelled" : several ? "Answers sent" : "Answer sent";
     const recorded = this.#cancelled ? "" : recordedAnswer(this.questions, this.drafts);
-    return html`<form class="session-question-card chat-question-panel questionnaire-card" data-testid="question-card" data-resolved="true"
-      style=${this.#resolvedHeight === undefined ? nothing : `--questionnaire-card-height: ${this.#resolvedHeight}px`}>
+    return html`<form class="session-question-card chat-question-panel questionnaire-card" data-testid="question-card">
       <p class="questionnaire-card__resolved" data-testid="question-resolved">
         <span class="questionnaire-card__resolved-mark" aria-hidden="true">${icons.check}</span>
         <span class="questionnaire-card__resolved-label">${label}</span>

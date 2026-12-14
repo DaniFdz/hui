@@ -20,7 +20,7 @@ const cases: UseCase[] = [
   {
     id: "AGENT-001",
     title: "Answer an agent's question",
-    behaviour: "One card opens at the end of the transcript, its last row above the composer, titled with the question's header and 1/1, with radio rows (label, description, number) and a Type something… row, and the session reads Waiting for your answer. The card scrolls with the conversation, so scrolling back for context keeps it where it was asked. Submit stays disabled until an option is chosen or text is typed; typed text replaces a chosen option. After Submit the card confirms the answer in one row saying Answer sent and folds closed before it goes, the session stops reading Waiting for your answer before the card has moved, the agent continues with the answer, and the transcript keeps a summary of the answer under the header.",
+    behaviour: "One card opens at the end of the transcript, its last row above the composer, titled with the question's header and 1/1, with radio rows (label, description, number) and a Type something… row, and the session reads Waiting for your answer. The card scrolls with the conversation, so scrolling back for context keeps it where it was asked. Submit stays disabled until an option is chosen or text is typed; typed text replaces a chosen option. After Submit the card confirms the answer in one row saying Answer sent and collapses to it, the session stops reading Waiting for your answer before the card has moved, the row stays above the composer under the turns that follow, the agent continues with the answer, and the transcript keeps a summary of the answer under the header.",
     spec: [...QUESTIONS, "docs/api.md#post-__huisessionsidquestion"],
     surfaces: ["tool:ask_user_question", "route:POST /__hui/sessions/:id/question"],
     journeys: ["ask-user-question"],
@@ -70,7 +70,7 @@ const cases: UseCase[] = [
   {
     id: "AGENT-006",
     title: "Decline an agent's questions",
-    behaviour: "Cancel closes the card and the agent learns the operator declined (User declined to answer questions) and goes on; the transcript shows You declined to answer.",
+    behaviour: "Cancel declines the questions and the card keeps one row saying Cancelled; the agent learns the operator declined (User declined to answer questions) and goes on; the transcript shows You declined to answer.",
     spec: [...QUESTIONS, "docs/api.md#post-__huisessionsidquestion"],
     surfaces: ["tool:ask_user_question", "route:POST /__hui/sessions/:id/question"],
     journeys: ["ask-user-question"],
@@ -417,8 +417,8 @@ const cases: UseCase[] = [
   },
   {
     id: "AGENT-082",
-    title: "An answered question confirms itself, then folds away",
-    behaviour: "Submitting or cancelling the question card answers at once: the session stops reading Waiting for your answer and the working indicator comes back before the card has moved. The questions and the footer give way to one row saying Answer sent, Answers sent for a card of several questions or Cancelled for a decline, beside what was recorded (the pick, the typed words, a slider's value or N answers). Nothing on that row is a control, so a second submit or a key does nothing, and the row holds still and readable while the card folds closed from the height it was read at and leaves the transcript.",
+    title: "An answered question confirms itself, and its row stays",
+    behaviour: "Submitting or cancelling the question card answers at once: the session stops reading Waiting for your answer and the working indicator comes back before the card has moved. The questions and the footer give way to one row saying Answer sent, Answers sent for a card of several questions or Cancelled for a decline, beside what was recorded (the pick, the typed words, a slider's value or N answers). Nothing on that row is a control, so a second submit or a key does nothing, and the row stays above the composer for the rest of the chat: the card collapses once from the height it was read at to that row's own height, and the row is still there under the turns that follow until a new question takes its place.",
     spec: QUESTIONS,
     surfaces: ["tool:ask_user_question", "route:POST /__hui/sessions/:id/question"],
     journeys: ["ask-user-question"],
