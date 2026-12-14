@@ -1113,6 +1113,7 @@ test("a group with a chief draws that chief in its header as the one link to its
   assert.match(styles, /\.session-group__chief \.bot-avatar--face hui-bot-face \{ --bot-face-size: 18px; \}/u, "a face draws at 18px");
   assert.match(styles, /\.session-group__chief \.bot-avatar--emoji \{ width: 18px; height: 18px; margin: 0; font-size: 11px; \}/u, "an emoji tile reads at that same 18px");
   assert.match(styles, /@media \(hover: none\), \(pointer: coarse\) \{\s*\.app-shell \.session-group__chief \{ width: 32px; height: 32px; \}/u, "and 32px on a phone");
+  assert.match(styles, /\.sidebar-session-group-actions svg:not\(\.bot-face\)/u, "the header's 14px icon size never squashes the face drawn beside it");
   assert.doesNotMatch(styles, /session-row-creator/u, "the row's old mark is gone from the stylesheet too");
 
   // One click on the face opens the chief's chat and never a session.
