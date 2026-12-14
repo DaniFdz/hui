@@ -702,7 +702,7 @@ hui-widget-card { display: block; width: 100%; }
 .hui-widget-card__icon svg { width: 16px; height: 16px; }
 .hui-widget-card__toggle svg { width: 15px; height: 15px; }
 .hui-widget-card__body { position: relative; min-height: 64px; padding: var(--widget-frame-inset, 12px); }
-.hui-widget-card__frame { display: block; width: 100%; height: var(--hui-widget-height, 160px); border: 0; background: transparent; }
+.hui-widget-card__frame { display: block; width: 100%; height: var(--hui-widget-height, 160px); border: 0; background: transparent; transition: height var(--duration-normal) var(--ease-out); }
 .hui-widget-card__loading,
 .hui-widget-card__placeholder { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .hui-widget-card__loading { position: absolute; inset: 0; background: var(--chat-attachment-surface, var(--bg)); }
