@@ -75,7 +75,7 @@ type ContextMessage = { message: Message; summary: boolean };
  * reads it. Estimating re-serializes every tool call, so each message is measured once.
  */
 export function contextParts(collected: readonly ContextMessage[], systemUpdates: boolean, memoryView = false, tokens = 0): Measurement["parts"] {
-  const parts = { system: 0, tools: 0, toolsCount: 0, conversation: 0, summary: 0, memory: 0, messages: 0 };
+  const parts = { system: 0, tools: 0, toolsCount: 0, toolResults: 0, toolResultCount: 0, conversation: 0, summary: 0, memory: 0, messages: 0 };
   const systems: SystemMessage[] = [];
   const summaries = new Set(collected.filter((each) => each.summary).map((each) => each.message));
   // A memory chat's request carries its memory's view of the chat instead of these messages, so only its prompt counts:
@@ -87,6 +87,7 @@ export function contextParts(collected: readonly ContextMessage[], systemUpdates
     if (message.role === "system") { systems.push(message); continue; }
     const tokens = sizeOf(message);
     if (summaries.has(message)) parts.summary += tokens;
+    else if (message.role === "toolResult") { parts.toolResults += tokens; parts.toolResultCount += 1; }
     else { parts.conversation += tokens; parts.messages += 1; }
   }
   const tools = getCurrentTools(systems);
@@ -101,8 +102,8 @@ export function contextParts(collected: readonly ContextMessage[], systemUpdates
   return parts;
 }
 
-/** The size of a context, and what it carries: its prompt and tool declarations, its conversation and its summaries. */
-type Measurement = { tokens: number; parts: { system: number; tools: number; toolsCount: number; conversation: number; summary: number; memory: number; messages: number } };
+/** The size of a context, and what it carries: its prompt, tool declarations, tool outputs, conversation and summaries. */
+type Measurement = { tokens: number; parts: { system: number; tools: number; toolsCount: number; toolResults: number; toolResultCount: number; conversation: number; summary: number; memory: number; messages: number } };
 /** Durable's own ordering of a context's messages: each assistant's tool results follow it in call order, an unmatched
  * result goes and a missing one is synthesized, in the settled history and in the open round alike (`harness/context.js`,
  * not in the package's exports). */
@@ -1427,6 +1428,7 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
       { id: "system", tokens: parts.system },
       ...(parts.toolsCount ? [{ id: "tools" as const, tokens: parts.tools, count: parts.toolsCount }] : []),
       ...(this.#optchat ? [{ id: "memory" as const, tokens: parts.memory }] : [
+        ...(parts.toolResultCount ? [{ id: "toolResults" as const, tokens: parts.toolResults, count: parts.toolResultCount }] : []),
         { id: "conversation" as const, tokens: parts.conversation, count: parts.messages },
         { id: "summary" as const, tokens: parts.summary },
       ]),

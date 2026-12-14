@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { contextBreakdown } from "./context-breakdown.ts";
+import { compactTokens, contextBreakdown } from "./context-breakdown.ts";
 
 test("the breakdown fits its estimated parts to the measured total", () => {
   const rows = contextBreakdown([
@@ -38,8 +38,26 @@ test("a context holding more than the window keeps each row's share of the bar",
   assert.deepEqual(rows.map((row) => row.percent), [50, 50], "half the bar each, not three quarters");
 });
 
+test("tool outputs get their own label and count", () => {
+  const rows = contextBreakdown([
+    { id: "system", tokens: 20 },
+    { id: "toolResults", tokens: 50, count: 3 },
+    { id: "conversation", tokens: 30, count: 1 },
+  ], 1_000, 10_000);
+  assert.deepEqual(rows.map((row) => [row.id, row.label, row.detail, row.tokens]), [
+    ["system", "System prompt", undefined, 200],
+    ["toolResults", "Tool outputs", "3 outputs", 500],
+    ["conversation", "Conversation", "1 message", 300],
+  ]);
+});
+
 test("without a measured total or any estimate there is no breakdown", () => {
   assert.deepEqual(contextBreakdown([{ id: "system", tokens: 5 }], 0, 1_000), []);
   assert.deepEqual(contextBreakdown([{ id: "system", tokens: 0 }], 100, 1_000), []);
   assert.deepEqual(contextBreakdown([], 100, 1_000), []);
+});
+
+test("compactTokens transitions cleanly to millions without 1000k rounding artifacts", () => {
+  assert.equal(compactTokens(999_999), "1.0m");
+  assert.equal(compactTokens(Number.NaN), "0");
 });

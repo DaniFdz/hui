@@ -44,6 +44,8 @@ import type { ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionStat
 import type { WorkerMetrics } from "../api/workers.ts";
 import type { HuiTab } from "../components/ui-sdk/tabs.ts";
 import "../components/ui-sdk/tabs.ts";
+import "../components/agent-tree.ts";
+import { buildAgentForest, forestTotals } from "../lib/agent-tree.ts";
 import { goalStatusLabel } from "../lib/chat/run-status.ts";
 import {
   DASHBOARD_ROWS, DASHBOARD_STATUS_LABELS, askCardQuestions, askDrafts, askQuestionAnswered, askStep, coordinationRowBySession, filterOptions,
@@ -109,7 +111,7 @@ const COORDINATION_STATE_LABELS: Readonly<Record<CoordinationSessionState, strin
   merged: "Merged",
 };
 
-export type DashboardTab = "work" | "host";
+export type DashboardTab = "work" | "tree" | "host";
 
 export type DashboardChartProps = {
   /** The machine this gateway runs on, which the controller keys its samples by. */
@@ -130,6 +132,8 @@ export type DashboardProps = {
   groups: readonly SessionGroup[];
   sessionsLoading: boolean;
   sessionsError: string;
+  /** All groups including bot chats, used by the Tree view to root bot-started sessions under their bot. */
+  allGroups?: readonly SessionGroup[];
   /** The gateway's shared status board: its asks and its rows. */
   board: CoordinationSnapshot | undefined;
   boardError: string;
@@ -975,8 +979,50 @@ function workSection(props: DashboardProps) {
   </section>`;
 }
 
-/** The page's two views, in strip order: the work in flight (with how many decisions wait on the operator) and the
- * machines that run it. */
+/** The live Agent & Bot Tree view: connects bots to started sessions and sessions to subagents, filtered by group/status/worker. */
+function treeSection(props: DashboardProps) {
+  const { filters } = props;
+  const query = filters.query.trim().toLowerCase();
+  const sourceGroups = props.allGroups ?? props.groups;
+  const filteredGroups = sourceGroups
+    .filter((group) => !filters.group || group.label === filters.group)
+    .map((group) => ({
+      ...group,
+      sessions: group.sessions.filter((session) => !filters.worker || (session.worker?.id ?? "gateway") === filters.worker),
+    }));
+  const rawForest = buildAgentForest(filteredGroups, props.board, { onlyActiveOrConnected: !hasFilters(filters) });
+  const matchesTree = (node: ReturnType<typeof buildAgentForest>[number]): boolean => {
+    const selfOk = (!filters.status || node.session.status === filters.status)
+      && (!query || node.session.title.toLowerCase().includes(query) || node.session.group.toLowerCase().includes(query));
+    return selfOk || node.children.some(matchesTree);
+  };
+  const forest = filters.status || query ? rawForest.filter(matchesTree) : rawForest;
+  const totals = forestTotals(forest);
+  const choices = filterOptions(props.groups, props.filters, props.board?.asks ?? []);
+  return html`<section class="settings-section dashboard-tree" data-testid="dashboard-tree">
+    ${props.sessionsError ? html`<div class="callout danger dashboard-callout" role="alert">${props.sessionsError}</div>` : nothing}
+    ${forest.length || hasFilters(props.filters) ? filterBar(props, choices) : nothing}
+    <div class="av-surface">
+      <header class="av-surface__head" data-testid="dashboard-tree-summary">
+        <span class="av-surface__title"><strong>Agents</strong></span>
+        <span class="av-surface__stats">
+          <span>${totals.total} ${totals.total === 1 ? "agent" : "agents"} · ${forest.length} ${forest.length === 1 ? "tree" : "trees"}</span>
+          ${totals.active ? html`<span class="av-pill av-pill--running">${totals.active} running</span>` : nothing}
+          ${totals.waiting ? html`<span class="av-pill av-pill--warn">${totals.waiting} waiting</span>` : nothing}
+          ${totals.failed ? html`<span class="av-pill av-pill--danger">${totals.failed} failed</span>` : nothing}
+        </span>
+      </header>
+      <hui-agent-tree
+        .roots=${forest}
+        .now=${props.now}
+        emptyText=${hasFilters(props.filters) ? "No agent or bot trees match these filters." : "No active agents or bots yet."}
+        .onOpenSession=${props.onOpenSession}
+      ></hui-agent-tree>
+    </div>
+  </section>`;
+}
+
+/** The page's views, in strip order: the work in flight, the live agent & bot tree, and the machines that run it. */
 function viewTabs(props: DashboardProps): readonly HuiTab[] {
   const waiting = summarizeSessions(props.groups, props.filters, props.board?.asks ?? []).lanes[0]?.rows.length ?? 0;
   const tab = (value: DashboardTab, label: unknown): HuiTab => ({
@@ -988,6 +1034,7 @@ function viewTabs(props: DashboardProps): readonly HuiTab[] {
   });
   return [
     tab("work", html`Work${waiting ? html`<span class="settings-count dashboard-tab__count" data-testid="dashboard-tab-count">${waiting}</span>` : nothing}`),
+    tab("tree", "Tree"),
     tab("host", "Host metrics"),
   ];
 }
@@ -996,7 +1043,10 @@ export function renderDashboard(props: DashboardProps): TemplateResult {
   return html`<header class="content-header content-header--settings"><div><div class="page-title" data-testid="page-title">Dashboard</div></div></header>
     <main class="settings-page settings-page--wide dashboard-page" data-testid="dashboard">
       <hui-tabs class="dashboard-tabs" aria-label="Dashboard views" .value=${props.tab} .tabs=${viewTabs(props)}
-        @hui-tab-select=${(event: CustomEvent<{ value: string }>) => props.onTab(event.detail.value === "host" ? "host" : "work")}></hui-tabs>
-      ${props.tab === "host" ? activitySection(props) : workSection(props)}
+        @hui-tab-select=${(event: CustomEvent<{ value: string }>) => {
+          const next = event.detail.value;
+          props.onTab(next === "host" || next === "tree" ? next : "work");
+        }}></hui-tabs>
+      ${props.tab === "host" ? activitySection(props) : props.tab === "tree" ? treeSection(props) : workSection(props)}
     </main>`;
 }

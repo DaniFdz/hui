@@ -50,8 +50,8 @@ export const GATEWAY_MACHINE = "gateway";
 /** A read further apart than this from the last one left a gap the chart cannot fill from its samples. */
 const GAP_MS = 30_000;
 
-/** The page's two views: the work in flight, and the machines that run it. */
-export type DashboardTab = "work" | "host";
+/** The page's views: the work in flight, the live agent & bot tree, and the machines that run it. */
+export type DashboardTab = "work" | "tree" | "host";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 

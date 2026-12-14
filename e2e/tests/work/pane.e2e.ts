@@ -3,7 +3,7 @@ import { expect, type Locator } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { openWork } from "./work-views.ts";
 
-const launchers = ["New terminal", "Browser", "Screen", "Files", "VS Code", "Diff"];
+const launchers = ["New terminal", "Browser", "Screen", "Files", "VS Code", "Diff", "Activity"];
 /** A + menu entry, found by the shortcut only that kind shows. */
 const item = (screen: Pick<Locator, "getByText">, key: string) => screen.getByText(new RegExp(`(?:⌥⇧⌘|Ctrl\\+Alt\\+Shift\\+|Alt\\+Shift\\+Ctrl\\+)${key}`, "u"));
 

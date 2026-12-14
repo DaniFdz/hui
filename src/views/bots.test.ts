@@ -663,3 +663,30 @@ test("a bot's started-session rows close the navigation drawer without taking th
   assert.doesNotMatch(children, /preventDefault/u, "the shell's delegated listener still opens the link");
   assert.match(source, /\$\{expanded && queue \? botStartedSessions\(bot, queue, props\.now, drawer\) : nothing\}/u);
 });
+
+test("the bot panel offers the Inspector activity view and a Work Tree toggle when it started sessions", () => {
+  const started = startedSession("s-lead", "Motion PR", { status: "running", updatedAt: at(2) });
+  const overview = markup(renderBotPanel(overviewProps({
+    queue: botWorkQueue([started]),
+    expanded: false,
+    onToggle: () => {},
+    tree: {
+      session: startedSession("bot-sess", "Chief", { bot: { id: "b1", handle: "chief", name: "Chief" } }),
+      kind: "bot",
+      edge: "root",
+      depth: 0,
+      rollup: { total: 2, active: 1, waiting: 0, failed: 0 },
+      children: [{ session: started, kind: "agent", edge: "created-by-bot", depth: 1, rollup: { total: 1, active: 1, waiting: 0, failed: 0 }, children: [] }],
+    },
+    mode: "tree",
+    onMode: () => {},
+  })));
+  assert.match(overview, /data-panel-link=activity/u);
+  assert.match(overview, /<hui-agent-tree/u);
+
+  const activity = markup(renderBotPanel({
+    ...overviewProps({ queue: botWorkQueue([]), expanded: false, onToggle: () => {} }),
+    view: "activity",
+  }));
+  assert.match(activity, /<hui-activity-view/u);
+});

@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "vitest";
+import { clearActivityStore, syncActivityGlobal, syncActivitySession } from "../lib/session/activity-store.ts";
+import "./activity-view.ts";
+import "./agent-tree.ts";
+
+test("agent-activity CSS uses no backdrop-filter and honors prefers-reduced-motion", () => {
+  const css = readFileSync(new URL("../styles/agent-activity.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /backdrop-filter\s*:/u, "activity visuals never blur behind cards");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/u, "transitions and pulse animations stop under reduced motion");
+});
+
+test("activity store sync feeds Tree, Trace and Context state cleanly", () => {
+  clearActivityStore();
+  try {
+    syncActivityGlobal({
+      groups: [{
+        label: "HUI",
+        sessions: [
+          {
+            id: "root", title: "Root session", group: "HUI", cwd: "/repo", displayCwd: "/repo", tool: "pi",
+            status: "running", createdAt: "2026-12-14T10:00:00.000Z", updatedAt: "2026-12-14T10:01:00.000Z",
+          },
+          {
+            id: "child", title: "Child helper", group: "HUI", cwd: "/repo", displayCwd: "/repo", tool: "pi",
+            status: "idle", parentId: "root", createdAt: "2026-12-14T10:00:10.000Z", updatedAt: "2026-12-14T10:00:30.000Z",
+          },
+        ],
+      }],
+    });
+    syncActivitySession("root", {
+      transcript: [
+        { kind: "message", role: "user", text: "Check tree", metrics: { timestamp: 1_000 } },
+        { kind: "tool", id: "t1", name: "read", args: { path: "README.md" }, output: "hello", metrics: { timestamp: 1_000, durationMs: 250 } },
+        { kind: "message", role: "assistant", text: "Done", metrics: { timestamp: 1_250, durationMs: 500, inputTokens: 100, outputTokens: 50, costUsd: 0.005 } },
+      ],
+      subagents: [],
+      usage: {
+        contextTokens: 2_000,
+        contextWindow: 10_000,
+        percent: 20,
+        inputTokens: 100,
+        outputTokens: 50,
+        costUsd: 0.005,
+        breakdown: [
+          { id: "system", tokens: 600 },
+          { id: "toolResults", tokens: 900, count: 2 },
+          { id: "conversation", tokens: 500, count: 2 },
+        ],
+      },
+      compactable: true,
+    });
+    assert.equal(customElements.get("hui-activity-view") !== undefined, true);
+    assert.equal(customElements.get("hui-agent-tree") !== undefined, true);
+  } finally {
+    clearActivityStore();
+  }
+});

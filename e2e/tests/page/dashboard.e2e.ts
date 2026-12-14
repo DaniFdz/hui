@@ -58,9 +58,9 @@ test("Dashboard queues a parked session and a running one in three lanes, and ch
   await hui.createSession({ title: "Dashboard parked" });
   await hui.open("/dashboard");
 
-  // Work is the view the page opens on, its tab strip naming both of them.
+  // Work is the view the page opens on, its tab strip naming all three views.
   const views = screen.getByLabel("Dashboard views");
-  await expect(views.getByRole("tab")).toHaveText([/^Work/u, "Host metrics"]);
+  await expect(views.getByRole("tab")).toHaveText([/^Work/u, "Tree", "Host metrics"]);
   await expect(screen.getByTestId("dashboard-work")).toBeVisible();
   await expect(screen.getByTestId("dashboard-activity")).toHaveCount(0);
 

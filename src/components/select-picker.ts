@@ -70,6 +70,8 @@ export class SelectPicker<
   private connected = false;
   /** The library's open state, so a close's emptied query is not reported as the caller's search. */
   private sdkOpen = false;
+  /** The value `valuechange` just reported for the current pick, so the bubbling `click` on that same item does not pick it twice. */
+  private sdkPickedValue: string | null = null;
 
   private options(): readonly Option[] {
     const { options } = this.params;
@@ -298,6 +300,7 @@ export class SelectPicker<
     const value = typeof detail?.value === "string" ? detail.value : null;
     if (value === null || this.params.disabled) return;
     if (value !== this.chosen) this.chosen = value;
+    this.sdkPickedValue = value;
     if (this.params.onChangeTarget) {
       this.params.onChangeTarget(value, this);
     } else {
@@ -313,7 +316,13 @@ export class SelectPicker<
   private readonly handleSdkItemClick = (event: MouseEvent) => {
     const item = (event.target as Element | null)?.closest?.("ui-select-item");
     const value = item?.getAttribute("value") ?? null;
-    if (value === null || value !== this.chosen || this.params.disabled) return;
+    if (value === null || this.params.disabled) return;
+    if (this.sdkPickedValue === value) {
+      this.sdkPickedValue = null;
+      event.stopPropagation();
+      return;
+    }
+    if (value !== this.chosen) return;
     this.pick(value);
   };
 
@@ -330,6 +339,7 @@ export class SelectPicker<
     const open = Boolean((event as CustomEvent<{ value?: unknown }>).detail?.value);
     this.sdkOpen = open;
     if (!open) return;
+    this.sdkPickedValue = null;
     this.params.onOpen?.();
     if (this.searches()) {
       void this.updateComplete.then(() => {

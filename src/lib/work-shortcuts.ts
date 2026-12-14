@@ -25,6 +25,8 @@ export const WORK_SHORTCUTS = {
   diff: "Mod+Alt+Shift+KeyD",
   /** S for Screen: no desktop, browser or macOS menu takes Ctrl+Alt+Shift+S or ⌥⇧⌘S. */
   screen: "Mod+Alt+Shift+KeyS",
+  /** A for Activity: live Agent & Bot Tree, Run Trace Waterfall and Living Context Map. */
+  activity: "Mod+Alt+Shift+KeyA",
 } as const;
 
 export type AvoidedShortcut = {
