@@ -46,10 +46,14 @@ function baseProps(overrides: Partial<ConnectorsPageProps> = {}): ConnectorsPage
     error: "",
     notice: "",
     query: "",
+    filter: "all",
+    selectedId: "",
     redirectDraft: "",
     confirmDeleteId: "",
     onRefresh: () => {},
     onQuery: () => {},
+    onFilter: () => {},
+    onSelect: () => {},
     onOpenAdd: () => {},
     onOpenEdit: () => {},
     onCloseDialog: () => {},
@@ -72,12 +76,13 @@ function baseProps(overrides: Partial<ConnectorsPageProps> = {}): ConnectorsPage
 }
 
 describe("Connectors view", () => {
-  it("renders empty state, connector cards with tools, and pending OAuth paste-redirect banner", () => {
+  it("renders frosted empty state, compact list rows, detail drawer with tools, and pending OAuth banner", () => {
     const emptyHtml = flatten(renderConnectorsPage(baseProps()));
-    assert.ok(emptyHtml.includes("No MCP connectors configured"));
+    assert.ok(emptyHtml.includes("No MCP connectors yet"));
 
     const liveHtml = flatten(renderConnectorsPage(baseProps({
       connectors: [fakeConnector({ state: "needs-auth" })],
+      selectedId: "docs",
       login: {
         id: "l1",
         connectorId: "docs",
@@ -90,6 +95,7 @@ describe("Connectors view", () => {
     assert.ok(liveHtml.includes("Docs MCP"));
     assert.ok(liveHtml.includes("Sign-in required"));
     assert.ok(liveHtml.includes("Tools (1)"));
+    assert.ok(liveHtml.includes("Connector details"));
     assert.ok(liveHtml.includes("https://auth.example.test/authorize"));
     assert.ok(liveHtml.includes('aria-label="Paste OAuth redirect URL"'));
   });

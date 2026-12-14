@@ -346,6 +346,7 @@ export type HomeProps = {
   connectorLogin?: ConnectorLogin;
   connectorRedirectDraft?: string;
   onToggleSessionConnector?: (connectorId: string, enabled: boolean) => void;
+  onResetSessionConnectors?: () => void;
   onOpenConnectorsPage?: () => void;
   onStartConnectorOAuth?: (connectorId: string) => void;
   onConnectorRedirectDraft?: (value: string) => void;
@@ -1707,13 +1708,29 @@ function sessionGroupOverrides(props: HomeProps): Record<string, boolean> | unde
   return props.groups.find((group) => group.label === groupLabel)?.connectors;
 }
 
+function setAttachSubmenu(element: Element | null, view: "root" | "connectors") {
+  const details = element?.closest("details");
+  if (!details) return;
+  if (view === "connectors") details.setAttribute("data-attach-view", "connectors");
+  else details.removeAttribute("data-attach-view");
+}
+
 function renderAttachmentPicker(props: HomeProps, disabled: boolean) {
   const isNormalChat = Boolean(props.session && !props.session.bot && !props.bot);
   const connectors = isNormalChat ? (props.connectors ?? []) : [];
   const groupOverrides = isNormalChat ? sessionGroupOverrides(props) : undefined;
   const sessionOverrides = isNormalChat ? props.session?.connectors : undefined;
   const overrideCount = sessionOverrides ? Object.keys(sessionOverrides).length : 0;
-  return html`<details class="agent-chat__attach-picker agent-chat__attach-menu" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
+  const enabledCount = connectors.filter((c) => effectiveSessionConnectorEnabled(c, groupOverrides, sessionOverrides)).length;
+  return html`<details
+    class="agent-chat__attach-picker agent-chat__attach-menu"
+    @keydown=${closeComposerPicker}
+    @toggle=${(event: Event) => {
+      const details = event.currentTarget;
+      if (details instanceof HTMLDetailsElement && !details.open) details.removeAttribute("data-attach-view");
+      positionComposerPicker(event);
+    }}
+  >
     <summary
       class="agent-chat__input-btn agent-chat__input-btn--attach"
       aria-label="Add attachment"
@@ -1726,47 +1743,97 @@ function renderAttachmentPicker(props: HomeProps, disabled: boolean) {
         prepareComposerPicker(event);
       }}
     >${icons.plus}${overrideCount ? html`<span class="agent-chat__attach-badge" aria-hidden="true">${overrideCount}</span>` : nothing}</summary>
-    <div class="agent-chat__attach-popup" popover="manual" role="menu" aria-label="Add attachment">
-      <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
-        @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__camera-input")}><span slot="icon" aria-hidden="true">${icons.camera}</span><span data-part="label">Take photo</span></button>
-      <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
-        @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__photo-input")}><span slot="icon" aria-hidden="true">${icons.image}</span><span data-part="label">Photo</span></button>
-      <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
-        @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__generic-file-input")}><span slot="icon" aria-hidden="true">${icons.folder}</span><span data-part="label">File</span></button>
-      ${isNormalChat && props.onToggleSessionConnector ? html`
-        <div class="agent-chat__attach-separator" role="separator"></div>
-        <div class="agent-chat__attach-section-label">Connectors</div>
-        ${connectors.map((connector) => {
-          const enabled = effectiveSessionConnectorEnabled(connector, groupOverrides, sessionOverrides);
-          const tone = connectorStateTone(connector.state);
-          return html`<button
-            type="button"
-            class="agent-chat__attach-menu-option"
-            role="menuitemcheckbox"
-            aria-checked=${String(enabled)}
-            ?disabled=${disabled}
-            @click=${() => props.onToggleSessionConnector?.(connector.id, !enabled)}
-          >
-            <span class="agent-chat__connector-option">
-              <span class="agent-chat__connector-name">
-                <span class="agent-chat__connector-dot agent-chat__connector-dot--${tone}" aria-hidden="true"></span>
-                <span>${connector.name}</span>
-              </span>
-              <span class="agent-chat__connector-check" aria-hidden="true">${enabled ? "On" : "Off"}</span>
-            </span>
-          </button>`;
-        })}
-        ${props.onOpenConnectorsPage ? html`
+    <div class="agent-chat__attach-popup agent-chat__attach-popup--connectors" popover="manual" role="menu" aria-label="Add attachment">
+      <div class="agent-chat__attach-root-view">
+        <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
+          @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__camera-input")}><span slot="icon" aria-hidden="true">${icons.camera}</span><span data-part="label">Take photo</span></button>
+        <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
+          @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__photo-input")}><span slot="icon" aria-hidden="true">${icons.image}</span><span data-part="label">Photo</span></button>
+        <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
+          @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__generic-file-input")}><span slot="icon" aria-hidden="true">${icons.folder}</span><span data-part="label">File</span></button>
+        ${isNormalChat && props.onToggleSessionConnector ? html`
+          <div class="agent-chat__attach-separator" role="separator"></div>
           <button
             type="button"
             class="agent-chat__attach-menu-option"
             role="menuitem"
+            aria-haspopup="menu"
+            ?disabled=${disabled}
             @click=${(event: Event) => {
-              (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open");
-              props.onOpenConnectorsPage?.();
+              event.stopPropagation();
+              setAttachSubmenu(event.currentTarget as Element, "connectors");
             }}
-          ><span slot="icon" aria-hidden="true">${icons.plug}</span><span data-part="label">Manage connectors…</span></button>
+          >
+            <span class="agent-chat__connector-trigger">
+              <span class="agent-chat__connector-trigger-left">
+                <span slot="icon" aria-hidden="true">${icons.plug}</span>
+                <span data-part="label">Connectors</span>
+              </span>
+              <span class="agent-chat__connector-trigger-meta">${connectors.length ? `${enabledCount} on` : "None"} ›</span>
+            </span>
+          </button>
         ` : nothing}
+      </div>
+      ${isNormalChat && props.onToggleSessionConnector ? html`
+        <div class="agent-chat__attach-connectors-view">
+          <div class="agent-chat__attach-submenu-head">
+            <button
+              type="button"
+              class="agent-chat__attach-back"
+              @click=${(event: Event) => {
+                event.stopPropagation();
+                setAttachSubmenu(event.currentTarget as Element, "root");
+              }}
+            >‹ Connectors</button>
+            ${overrideCount && props.onResetSessionConnectors ? html`
+              <button
+                type="button"
+                class="agent-chat__attach-reset"
+                @click=${(event: Event) => {
+                  event.stopPropagation();
+                  props.onResetSessionConnectors?.();
+                }}
+              >Reset</button>
+            ` : nothing}
+          </div>
+          ${!connectors.length
+            ? html`<div class="agent-chat__attach-menu-option agent-chat__manage-row">No connectors configured</div>`
+            : connectors.map((connector) => {
+              const enabled = effectiveSessionConnectorEnabled(connector, groupOverrides, sessionOverrides);
+              const tone = connectorStateTone(connector.state);
+              return html`<button
+                type="button"
+                class="agent-chat__attach-menu-option"
+                role="menuitemcheckbox"
+                aria-checked=${String(enabled)}
+                ?disabled=${disabled}
+                @click=${(event: Event) => {
+                  event.stopPropagation();
+                  props.onToggleSessionConnector?.(connector.id, !enabled);
+                }}
+              >
+                <span class="agent-chat__connector-option">
+                  <span class="agent-chat__connector-name">
+                    <span class="agent-chat__connector-dot agent-chat__connector-dot--${tone}" aria-hidden="true"></span>
+                    <span>${connector.name}</span>
+                  </span>
+                  <span class="agent-chat__mini-switch ${enabled ? "agent-chat__mini-switch--on" : ""}" aria-hidden="true"></span>
+                </span>
+              </button>`;
+            })}
+          ${props.onOpenConnectorsPage ? html`
+            <div class="agent-chat__attach-separator" role="separator"></div>
+            <button
+              type="button"
+              class="agent-chat__attach-menu-option agent-chat__manage-row"
+              role="menuitem"
+              @click=${(event: Event) => {
+                (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open");
+                props.onOpenConnectorsPage?.();
+              }}
+            ><span slot="icon" aria-hidden="true">${icons.plug}</span><span data-part="label">Manage connectors…</span></button>
+          ` : nothing}
+        </div>
       ` : nothing}
     </div>
     <input type="file" accept="image/*" capture="environment" class="agent-chat__file-input agent-chat__camera-input"

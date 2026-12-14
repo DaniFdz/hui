@@ -88,7 +88,7 @@ import { DashboardController, GATEWAY_MACHINE } from "./controllers/dashboard-co
 import { ConnectorsController } from "./controllers/connectors-controller.ts";
 import type { ConnectorInput, ConnectorLogin, ConnectorToolExposure, ConnectorView } from "./api/connectors.ts";
 import { nextSessionConnectorOverrides } from "./lib/connectors.ts";
-import { connectorDraftFromView, emptyConnectorDraft, type ConnectorFormDraft, type ConnectorsPageProps } from "./views/connectors.ts";
+import { connectorDraftFromView, emptyConnectorDraft, type ConnectorFilter, type ConnectorFormDraft, type ConnectorsPageProps } from "./views/connectors.ts";
 import { AutomationController } from "./controllers/automation-controller.ts";
 import { SettingsController } from "./controllers/settings-controller.ts";
 import { UpdateController } from "./controllers/update-controller.ts";
@@ -278,6 +278,8 @@ export class HuiApp extends HuiElement {
   private groupCheckoutDirectory = "";
   private readonly connectors = new ConnectorsController(this, () => !this.embeddedPane);
   @state() private connectorQuery = "";
+  @state() private connectorFilter: ConnectorFilter = "all";
+  @state() private selectedConnectorId = "";
   @state() private connectorRedirectDraft = "";
   @state() private connectorConfirmDeleteId = "";
   @state() private connectorDialog: ConnectorFormDraft | undefined;
@@ -402,6 +404,7 @@ export class HuiApp extends HuiElement {
   @property({ attribute: false }) paneConnectorLogin: ConnectorLogin | undefined;
   @property({ attribute: false }) paneConnectorRedirectDraft: string | undefined;
   @property(paneCallback) onPaneToggleSessionConnector: ((session: SessionView, connectorId: string, enabled: boolean) => void) | undefined;
+  @property(paneCallback) onPaneResetSessionConnectors: ((session: SessionView) => void) | undefined;
   @property(paneCallback) onPaneOpenConnectorsPage: (() => void) | undefined;
   @property(paneCallback) onPaneStartConnectorOAuth: ((connectorId: string) => void) | undefined;
   @property(paneCallback) onPaneConnectorRedirectDraft: ((value: string) => void) | undefined;
@@ -2775,6 +2778,12 @@ export class HuiApp extends HuiElement {
         if (this.embeddedPane) this.onPaneToggleSessionConnector?.(current, connectorId, enabled);
         else void this.toggleSessionConnector(current, connectorId, enabled);
       },
+      onResetSessionConnectors: () => {
+        const current = this.conversation.selected;
+        if (!current) return;
+        if (this.embeddedPane) this.onPaneResetSessionConnectors?.(current);
+        else void this.resetSessionConnectors(current);
+      },
       onOpenConnectorsPage: () => {
         if (this.embeddedPane) this.onPaneOpenConnectorsPage?.();
         else this.openPageById("connectors");
@@ -2837,6 +2846,17 @@ export class HuiApp extends HuiElement {
     }
   };
 
+  private resetSessionConnectors = async (session: SessionView) => {
+    try {
+      const updated = await setSessionConnectors(session.id, {});
+      if (this.conversation.selected?.id === updated.id) this.conversation.select(updated);
+      await this.refreshSessions(true);
+    } catch (error) {
+      this.note = error instanceof Error ? error.message : "Could not reset session connectors.";
+      this.noteLevel = "error";
+    }
+  };
+
   private submitConnectorRedirect = async (loginId: string, url: string) => {
     const result = await this.connectors.submitOAuthRedirect(loginId, url);
     if (result?.phase === "complete") this.connectorRedirectDraft = "";
@@ -2851,11 +2871,18 @@ export class HuiApp extends HuiElement {
       error: this.connectors.error,
       notice: this.connectors.notice,
       query: this.connectorQuery,
+      filter: this.connectorFilter,
+      selectedId: this.selectedConnectorId,
       redirectDraft: this.connectorRedirectDraft,
       confirmDeleteId: this.connectorConfirmDeleteId,
       dialog: this.connectorDialog,
       onRefresh: () => void this.connectors.load(),
       onQuery: (query) => { this.connectorQuery = query; },
+      onFilter: (filter) => { this.connectorFilter = filter; },
+      onSelect: (id) => {
+        this.selectedConnectorId = id;
+        this.connectorConfirmDeleteId = "";
+      },
       onOpenAdd: () => { this.connectorDialog = emptyConnectorDraft(); },
       onOpenEdit: (connector) => { this.connectorDialog = connectorDraftFromView(connector); },
       onCloseDialog: () => {
@@ -2898,6 +2925,7 @@ export class HuiApp extends HuiElement {
       onCancelDelete: () => { this.connectorConfirmDeleteId = ""; },
       onConfirmDelete: (id) => {
         this.connectorConfirmDeleteId = "";
+        if (this.selectedConnectorId === id) this.selectedConnectorId = "";
         void this.connectors.remove(id);
       },
     };
@@ -2981,6 +3009,7 @@ export class HuiApp extends HuiElement {
       connectorLogin: this.connectors.login,
       connectorRedirectDraft: this.connectorRedirectDraft,
       onToggleSessionConnector: (session, connectorId, enabled) => void this.toggleSessionConnector(session, connectorId, enabled),
+      onResetSessionConnectors: (session) => void this.resetSessionConnectors(session),
       onOpenConnectorsPage: () => this.openPageById("connectors"),
       onStartConnectorOAuth: (connectorId) => void this.connectors.startOAuth(connectorId),
       onConnectorRedirectDraft: (value) => { this.connectorRedirectDraft = value; },

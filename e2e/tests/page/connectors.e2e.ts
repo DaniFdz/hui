@@ -1,39 +1,49 @@
-/** Top-level Connectors page CRUD, filtering, OAuth paste-redirect banner, and per-chat composer `+` toggles (PAGE-047). */
+/** Top-level Connectors page compact list, detail drawer, OAuth banner, and nested composer `+ → Connectors ›` submenu (PAGE-047). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-test("Connectors page adds, filters, edits, probes and deletes MCP connectors and normal chats toggle them from +", { tags: ["PAGE-047"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Connectors page adds, filters, inspects in detail drawer and normal chats toggle them from nested + submenu", { tags: ["PAGE-047"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.open("/connectors");
   await expect(screen.getByLabel("Connectors")).toBeVisible();
-  await expect(screen.getByText("No MCP connectors configured")).toBeVisible();
+  await expect(screen.getByText("No MCP connectors yet")).toBeVisible();
 
-  // Open and close the Add connector dialog via its close button.
+  // Open and close the Add connector modal via its close button.
   await screen.getByRole("button", "Add connector").first().tap();
   await expect(screen.getByRole("button", "Close connector dialog")).toBeVisible();
   await screen.getByRole("button", "Close connector dialog").tap();
 
-  // Add an HTTP connector through the form.
+  // Add an HTTP connector through the modal.
   await screen.getByRole("button", "Add connector").first().tap();
   await screen.getByLabel("Name").fill("Docs MCP");
   await screen.getByLabel("Server URL").fill("http://127.0.0.1:1/mcp");
   await screen.getByRole("button", "Add connector").last().tap();
   await expect(screen.getByText("Docs MCP")).toBeVisible();
 
-  // Seed 3 more connectors so the Filter connectors search input appears (>= 4 connectors).
-  for (const name of ["Alpha", "Beta", "Gamma"]) {
-    await hui.api("POST", "/__hui/connectors", {
-      name,
-      transport: "http",
-      url: "http://127.0.0.1:1/mcp",
-      defaultEnabled: false,
-    });
-  }
+  // Open and close the slide-over Detail drawer.
+  await screen.getByRole("button", "Configure").first().tap();
+  await expect(screen.getByLabel("Connector details")).toBeVisible();
+  await screen.getByRole("button", "Close connector details").tap();
+  await expect(screen.getByLabel("Connector details")).toBeHidden();
+
+  // Exercise the status segmented filter and search filter.
+  await hui.api("POST", "/__hui/connectors", {
+    name: "Alpha",
+    transport: "http",
+    url: "http://127.0.0.1:1/mcp",
+    defaultEnabled: false,
+  });
   await hui.reload();
+  const statusFilter = screen.getByLabel("Connector status filter");
+  await expect(statusFilter).toBeVisible();
+  await statusFilter.getByRole("button", "Active").tap();
+  await expect(screen.getByText("Docs MCP")).toBeVisible();
+  await statusFilter.getByRole("button", "All").tap();
+
   const filter = screen.getByLabel("Filter connectors");
   await expect(filter).toBeVisible();
-  await filter.fill("Gamma");
-  await expect(screen.getByText("Gamma")).toBeVisible();
-  await expect(screen.getByText("Alpha")).toBeHidden();
+  await filter.fill("Alpha");
+  await expect(screen.getByText("Alpha")).toBeVisible();
+  await expect(screen.getByText("Docs MCP")).toBeHidden();
   await filter.fill("");
 
   // Stub GET /__hui/connectors briefly to prove the OAuth sign-in banner & Paste OAuth redirect URL input render cleanly.
@@ -56,13 +66,14 @@ test("Connectors page adds, filters, edits, probes and deletes MCP connectors an
   await expect(screen.getByLabel("Paste OAuth redirect URL")).toBeVisible();
   await oauthMock.stop();
 
-  // Reload to restore real gateway state, then open a normal session and toggle Docs MCP in the composer + menu.
+  // Reload to restore real gateway state, then open a normal session and toggle Docs MCP inside nested `+ → Connectors ›`.
   await hui.reload();
   const session = await hui.createSession({ title: "Connector toggle chat" });
   await hui.open(`/sessions/${session.id}`);
   const attach = screen.getByLabel("Add attachment").first();
   await expect(attach).toBeEnabled();
   await attach.tap();
+  await screen.getByText("Connectors", { exact: true }).last().tap();
   await expect(screen.getByText("Manage connectors…")).toBeVisible();
   await screen.getByText("Docs MCP").tap();
 
@@ -73,9 +84,8 @@ test("Connectors page adds, filters, edits, probes and deletes MCP connectors an
     return found?.connectors?.["docs-mcp"];
   }).toBe(false);
 
-  // Clean up connectors via UI delete on one and API for the rest.
-  await hui.open("/connectors");
-  for (const id of ["alpha", "beta", "gamma", "docs-mcp"]) {
+  // Clean up test connectors.
+  for (const id of ["alpha", "docs-mcp"]) {
     await hui.api("DELETE", `/__hui/connectors/${id}`);
   }
 });

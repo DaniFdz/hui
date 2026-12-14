@@ -24,6 +24,7 @@ export type SessionPaneProps = {
   connectorLogin?: ConnectorLogin;
   connectorRedirectDraft?: string;
   onToggleSessionConnector?: (session: SessionView, connectorId: string, enabled: boolean) => void;
+  onResetSessionConnectors?: (session: SessionView) => void;
   onOpenConnectorsPage?: () => void;
   onStartConnectorOAuth?: (connectorId: string) => void;
   onConnectorRedirectDraft?: (value: string) => void;
@@ -70,6 +71,7 @@ export const renderSessionPane = (props: SessionPaneProps) => html`
       .paneConnectorLogin=${props.connectorLogin}
       .paneConnectorRedirectDraft=${props.connectorRedirectDraft}
       .onPaneToggleSessionConnector=${props.onToggleSessionConnector}
+      .onPaneResetSessionConnectors=${props.onResetSessionConnectors}
       .onPaneOpenConnectorsPage=${props.onOpenConnectorsPage}
       .onPaneStartConnectorOAuth=${props.onStartConnectorOAuth}
       .onPaneConnectorRedirectDraft=${props.onConnectorRedirectDraft}

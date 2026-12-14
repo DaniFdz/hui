@@ -1,10 +1,9 @@
 /**
- * Top-level Connectors (MCP) page: lists HUI-managed HTTP and stdio MCP servers, live connection states,
- * OAuth 2.1 sign-in with remote paste-redirect fallback, default-enabled switches, exposure pickers,
- * per-tool exposure/toggles, and the Add/Edit connector modal. Rendering only; state lives in
- * `ConnectorsController` (`controllers/connectors-controller.ts`).
+ * Top-level Connectors (MCP) page: compact hairline-divided directory list inside an affectUI-inspired
+ * tray surface, frosted icon-grid empty state, slide-over Detail drawer (segmented exposure control,
+ * OAuth sign-in/out, compact per-tool switches), and tray-footer Add/Edit modal.
  */
-import { html, nothing } from "lit";
+import { html, nothing, svg } from "lit";
 import { live } from "lit/directives/live.js";
 import type {
   ConnectorExposure,
@@ -18,11 +17,13 @@ import type {
 import { connectorStateLabel, connectorStateTone, formatKeyValueLines, parseKeyValueLines } from "../lib/connectors.ts";
 import { closeModal } from "../lib/modal-dialog.ts";
 import { icons } from "../lib/icons.ts";
-import { renderPicker, renderSettingsPicker } from "./settings-picker.ts";
+import { renderPicker } from "./settings-picker.ts";
 import { renderSettingsToggle } from "./settings-toggle.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 
 loadViewAssets(() => import("../styles/connectors.css"));
+
+export type ConnectorFilter = "all" | "active" | "needs-auth";
 
 export type ConnectorSecretDraft = {
   key: string;
@@ -67,11 +68,15 @@ export type ConnectorsPageProps = {
   error: string;
   notice: string;
   query: string;
+  filter: ConnectorFilter;
+  selectedId: string;
   redirectDraft: string;
   confirmDeleteId: string;
   dialog?: ConnectorFormDraft;
   onRefresh: () => void;
   onQuery: (query: string) => void;
+  onFilter: (filter: ConnectorFilter) => void;
+  onSelect: (id: string) => void;
   onOpenAdd: () => void;
   onOpenEdit: (connector: ConnectorView) => void;
   onCloseDialog: () => void;
@@ -217,19 +222,66 @@ export function buildConnectorInput(draft: ConnectorFormDraft): ConnectorInput {
   };
 }
 
-const EXPOSURE_OPTIONS = [
-  { value: "codemode", label: "Codemode (zero schema bloat)" },
-  { value: "deferred", label: "Deferred (tool_search)" },
-  { value: "direct", label: "Direct (always in context)" },
-] as const;
+const TILE_PALETTE = ["#3a7bfa", "#d97706", "#10b981", "#8b5cf6", "#e11d48", "#0284c7"] as const;
 
-const TOOL_EXPOSURE_OPTIONS = [
-  { value: "default", label: "Inherit server" },
+function tileColor(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  return TILE_PALETTE[hash % TILE_PALETTE.length]!;
+}
+
+function tileMonogram(name: string): string {
+  const words = name.trim().split(/[\s_-]+/u).filter(Boolean);
+  if (!words.length) return "M";
+  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
+  return `${words[0]![0] ?? ""}${words[1]![0] ?? ""}`.toUpperCase();
+}
+
+const EXPOSURE_ITEMS: readonly { value: ConnectorExposure; label: string; hint: string }[] = [
+  { value: "codemode", label: "Codemode", hint: "Zero schema tokens — scripts discover tools via searchTools() / describeNamespace()." },
+  { value: "deferred", label: "Deferred", hint: "Loaded on demand through tool_search before the model calls them directly." },
+  { value: "direct", label: "Direct", hint: "Declared to the model on every turn like built-in tools." },
+];
+
+const TOOL_MODE_OPTIONS = [
+  { value: "default", label: "Inherit" },
   { value: "codemode", label: "Codemode" },
   { value: "deferred", label: "Deferred" },
   { value: "direct", label: "Direct" },
-  { value: "hidden", label: "Hidden (off)" },
 ] as const;
+
+function renderSegmented<T extends string>(
+  label: string,
+  value: T,
+  items: readonly { value: T; label: string }[],
+  onChange: (value: T) => void,
+  disabled = false,
+  compact = false,
+) {
+  return html`<div class="connectors-seg ${compact ? "connectors-seg--compact" : ""}" role="group" aria-label=${label}>
+    ${items.map((item) => html`<button
+      type="button"
+      class="connectors-seg__btn"
+      aria-pressed=${String(item.value === value)}
+      ?disabled=${disabled}
+      @click=${() => { if (item.value !== value) onChange(item.value); }}
+    >${item.label}</button>`)}
+  </div>`;
+}
+
+/** Frosted 3-row icon-tile cluster adapted from affectUI's MIT `integration-grid` artwork. */
+function renderEmptyArtwork() {
+  const tiles = [
+    { x: 56, y: 12, o: 0.35 }, { x: 112, y: 12, o: 0.65 }, { x: 168, y: 12, o: 0.65 }, { x: 224, y: 12, o: 0.35 },
+    { x: 28, y: 66, o: 0.25 }, { x: 84, y: 66, o: 0.65 }, { x: 196, y: 66, o: 0.65 }, { x: 252, y: 66, o: 0.25 },
+    { x: 56, y: 120, o: 0.35 }, { x: 112, y: 120, o: 0.6 }, { x: 168, y: 120, o: 0.6 }, { x: 224, y: 120, o: 0.35 },
+  ];
+  return html`<svg class="connectors-empty__art" viewBox="0 0 320 176" fill="none" aria-hidden="true">
+    ${tiles.map((t) => svg`<rect x=${t.x} y=${t.y} width="44" height="44" rx="11" fill="currentColor" fill-opacity=${t.o * 0.08} stroke="currentColor" stroke-opacity=${t.o * 0.22} />`)}
+    ${svg`<rect x="134" y="60" width="52" height="52" rx="14" fill="var(--card)" stroke="var(--border)" stroke-width="1.2" />`}
+    ${svg`<path d="M154 78v6m12-6v6m-15 0h18v4a9 9 0 0 1-18 0v-4Zm9 13v5" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />`}
+  </svg>`;
+}
 
 function renderOAuthBanner(props: ConnectorsPageProps) {
   const login = props.login;
@@ -263,93 +315,177 @@ function renderOAuthBanner(props: ConnectorsPageProps) {
   `;
 }
 
-function renderConnectorCard(props: ConnectorsPageProps, connector: ConnectorView) {
+function renderConnectorRow(props: ConnectorsPageProps, connector: ConnectorView) {
+  const busy = props.busyIds.has(connector.id);
+  const tone = connectorStateTone(connector.state);
+  const selected = props.selectedId === connector.id;
+  const endpoint = connector.transport === "http"
+    ? connector.url ?? ""
+    : `stdio · ${[connector.command, ...(connector.args ?? [])].filter(Boolean).join(" ")}`;
+  const exposureLabel = EXPOSURE_ITEMS.find((e) => e.value === connector.exposure)?.label ?? connector.exposure;
+
+  return html`
+    <div class="connector-row ${selected ? "connector-row--selected" : ""}" data-connector-id=${connector.id}>
+      <button type="button" class="connector-row__main" @click=${() => props.onSelect(connector.id)}>
+        <span class="connector-tile" style=${`--tile-hue:${tileColor(connector.id)}`} aria-hidden="true">${tileMonogram(connector.name)}</span>
+        <span class="connector-row__copy">
+          <span class="connector-row__title-line">
+            <span class="connector-row__name">${connector.name}</span>
+            <span class="connector-row__meta">
+              <span class="connector-dot connector-dot--${tone}" aria-hidden="true"></span>
+              <span class="connector-status-text--${tone}">${connectorStateLabel(connector.state)}</span>
+              ${connector.tools.length ? html`<span>· ${connector.tools.length} tool${connector.tools.length === 1 ? "" : "s"}</span>` : nothing}
+              <span>· ${exposureLabel}</span>
+            </span>
+          </span>
+          <span class="connector-row__endpoint">${connector.description || endpoint}</span>
+        </span>
+      </button>
+      <div class="connector-row__right">
+        ${connector.transport === "http" && connector.state === "needs-auth"
+          ? html`<button type="button" class="btn primary btn--sm" ?disabled=${busy} @click=${() => props.onStartOAuth(connector.id)}>Sign in</button>`
+          : nothing}
+        ${renderSettingsToggle(`Default enabled for ${connector.name}`, connector.defaultEnabled, (checked) => props.onToggleDefault(connector, checked), busy)}
+        <button type="button" class="btn btn--sm" @click=${() => props.onSelect(connector.id)}>Configure <span class="connector-row__chevron" aria-hidden="true">›</span></button>
+      </div>
+    </div>
+  `;
+}
+
+function renderDetailDrawer(props: ConnectorsPageProps) {
+  const connector = props.connectors.find((c) => c.id === props.selectedId);
+  if (!connector) return nothing;
   const busy = props.busyIds.has(connector.id);
   const tone = connectorStateTone(connector.state);
   const confirmingDelete = props.confirmDeleteId === connector.id;
   const endpoint = connector.transport === "http"
     ? connector.url ?? ""
     : [connector.command, ...(connector.args ?? [])].filter(Boolean).join(" ");
+  const exposureHint = EXPOSURE_ITEMS.find((e) => e.value === connector.exposure)?.hint ?? "";
 
   return html`
-    <article class="connector-card" data-connector-id=${connector.id}>
-      <div class="connector-card__head">
-        <div class="connector-card__identity">
-          <div class="connector-card__title-row">
-            <span class="connector-card__name">${connector.name}</span>
-            <span class="connector-card__id">${connector.id}</span>
-            <span class="connector-badge">${connector.transport === "http" ? "HTTP" : "Stdio"}</span>
-            <span class="connector-badge connector-badge--${tone}">${connectorStateLabel(connector.state)}</span>
-            ${connector.authenticated ? html`<span class="connector-badge connector-badge--ok">OAuth signed in</span>` : nothing}
+    <div
+      class="connector-drawer-backdrop"
+      @click=${(event: MouseEvent) => { if (event.target === event.currentTarget) props.onSelect(""); }}
+      @keydown=${(event: KeyboardEvent) => { if (event.key === "Escape") props.onSelect(""); }}
+    >
+      <aside class="connector-drawer" role="dialog" aria-label="Connector details">
+        <header class="connector-drawer__header">
+          <div class="connector-drawer__identity">
+            <span class="connector-tile connector-tile--lg" style=${`--tile-hue:${tileColor(connector.id)}`} aria-hidden="true">${tileMonogram(connector.name)}</span>
+            <div>
+              <h2 class="connector-drawer__title">${connector.name}</h2>
+              <p class="connector-drawer__sub">
+                <span class="connector-dot connector-dot--${tone}" aria-hidden="true"></span>
+                <span class="connector-status-text--${tone}">${connectorStateLabel(connector.state)}</span>
+                <span>·</span>
+                <code>${connector.id}</code>
+                <span>· ${connector.transport === "http" ? "Streamable HTTP" : "Stdio"}</span>
+              </p>
+            </div>
           </div>
-          ${endpoint ? html`<div class="connector-card__endpoint">${endpoint}</div>` : nothing}
-          ${connector.description ? html`<p class="connector-card__desc">${connector.description}</p>` : nothing}
-        </div>
-        <div class="connector-card__controls">
-          <span class="connector-card__default-toggle">
-            <span>Default on</span>
-            ${renderSettingsToggle(`Default enabled for ${connector.name}`, connector.defaultEnabled, (checked) => props.onToggleDefault(connector, checked), busy)}
-          </span>
-        </div>
-      </div>
+          <button type="button" class="btn btn--sm" aria-label="Close connector details" @click=${() => props.onSelect("")}>${icons.close}</button>
+        </header>
 
-      ${connector.error ? html`<p class="connector-card__error" role="alert">${connector.error}</p>` : nothing}
+        <div class="connector-drawer__body">
+          ${connector.error ? html`<p class="connector-drawer__error" role="alert">${connector.error}</p>` : nothing}
 
-      <div class="connector-card__meta">
-        <div class="connector-card__meta-left">
-          <span>Exposure:</span>
-          ${renderPicker({
-            label: `Exposure for ${connector.name}`,
-            value: connector.exposure,
-            options: [...EXPOSURE_OPTIONS],
-            onChange: (value) => props.onChangeExposure(connector, value as ConnectorExposure),
-            disabled: busy,
-          })}
-          <span>${connector.tools.length} tool${connector.tools.length === 1 ? "" : "s"}${connector.hasResources ? " · Resources" : ""}</span>
-        </div>
-        <div class="connectors-page__actions">
-          ${connector.transport === "http"
-            ? connector.authenticated
-              ? html`<button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onSignOutOAuth(connector.id)}>Sign out</button>`
-              : html`<button type="button" class="btn ${connector.state === "needs-auth" ? "primary" : ""} btn--sm" ?disabled=${busy} @click=${() => props.onStartOAuth(connector.id)}>Sign in</button>`
-            : nothing}
-          <button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onProbe(connector.id)}>${connector.state === "connected" ? "Reconnect" : "Probe"}</button>
-          <button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onOpenEdit(connector)}>Edit</button>
-          ${confirmingDelete
-            ? html`
-              <button type="button" class="btn danger btn--sm" ?disabled=${busy} @click=${() => props.onConfirmDelete(connector.id)}>Confirm delete</button>
-              <button type="button" class="btn btn--sm" @click=${props.onCancelDelete}>Cancel</button>
-            `
-            : html`<button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onRequestDelete(connector.id)}>Delete</button>`}
-        </div>
-      </div>
-
-      ${connector.tools.length ? html`
-        <details class="connector-tools">
-          <summary>Tools (${connector.tools.length})</summary>
-          <div class="connector-tools__list">
-            ${connector.tools.map((tool) => {
-              const explicit = Object.hasOwn(connector.toolExposure, tool.name) ? connector.toolExposure[tool.name]! : "default";
-              return html`
-                <div class="connector-tools__row ${tool.exposure === "hidden" ? "connector-tools__row--hidden" : ""}">
-                  <div class="connector-tools__info">
-                    <span class="connector-tools__name">${tool.name}${tool.readOnly ? " · read-only" : ""}${tool.destructive ? " · destructive" : ""}</span>
-                    ${tool.description ? html`<span class="connector-tools__desc">${tool.description}</span>` : nothing}
-                  </div>
-                  ${renderPicker({
-                    label: `Exposure for tool ${tool.name} on ${connector.name}`,
-                    value: explicit,
-                    options: [...TOOL_EXPOSURE_OPTIONS],
-                    onChange: (value) => props.onChangeToolExposure(connector, tool.name, value as ConnectorToolExposure | "default"),
-                    disabled: busy,
-                  })}
+          <section class="connector-drawer__section">
+            <h3 class="connector-drawer__section-title">Connection</h3>
+            <div class="connectors-tray">
+              <div class="connectors-tray__surface">
+                <div class="connector-drawer__kv">
+                  <span class="connector-drawer__kv-label">${connector.transport === "http" ? "URL" : "Command"}</span>
+                  <span class="connector-drawer__kv-value">${endpoint}</span>
                 </div>
-              `;
-            })}
+                <div class="connector-drawer__kv">
+                  <span class="connector-drawer__kv-label">Default in new sessions</span>
+                  ${renderSettingsToggle(`Default enabled for ${connector.name}`, connector.defaultEnabled, (checked) => props.onToggleDefault(connector, checked), busy)}
+                </div>
+                <div class="connector-drawer__kv">
+                  <span class="connector-drawer__kv-label">Actions</span>
+                  <div class="connectors-page__actions">
+                    ${connector.transport === "http"
+                      ? connector.authenticated
+                        ? html`<button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onSignOutOAuth(connector.id)}>Sign out</button>`
+                        : html`<button type="button" class="btn ${connector.state === "needs-auth" ? "primary" : ""} btn--sm" ?disabled=${busy} @click=${() => props.onStartOAuth(connector.id)}>Sign in</button>`
+                      : nothing}
+                    <button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onProbe(connector.id)}>${connector.state === "connected" ? "Reconnect" : "Probe"}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="connector-drawer__section">
+            <h3 class="connector-drawer__section-title">Tool exposure</h3>
+            ${renderSegmented(
+              `Exposure for ${connector.name}`,
+              connector.exposure,
+              EXPOSURE_ITEMS,
+              (mode) => props.onChangeExposure(connector, mode),
+              busy,
+            )}
+            <p class="connector-drawer__hint">${exposureHint}</p>
+          </section>
+
+          <section class="connector-drawer__section">
+            <h3 class="connector-drawer__section-title">Tools (${connector.tools.length})${connector.hasResources ? " · Resources" : ""}</h3>
+            ${!connector.tools.length
+              ? html`<p class="connector-drawer__hint">No tools discovered yet. Click Probe to connect and inspect this server's catalog.</p>`
+              : html`
+                <div class="connectors-tray">
+                  <div class="connectors-tray__surface">
+                    ${connector.tools.map((tool) => {
+                      const isOff = tool.exposure === "hidden";
+                      const explicit = Object.hasOwn(connector.toolExposure, tool.name) ? connector.toolExposure[tool.name]! : "default";
+                      return html`
+                        <div class="connector-drawer__tool ${isOff ? "connector-drawer__tool--off" : ""}">
+                          <div class="connector-drawer__tool-info">
+                            <span class="connector-drawer__tool-name">
+                              <span>${tool.name}</span>
+                              ${tool.readOnly ? html`<span class="connector-drawer__tool-tag">read-only</span>` : nothing}
+                              ${tool.destructive ? html`<span class="connector-drawer__tool-tag connector-drawer__tool-tag--danger">destructive</span>` : nothing}
+                            </span>
+                            ${tool.description ? html`<span class="connector-drawer__tool-desc">${tool.description}</span>` : nothing}
+                          </div>
+                          <div class="connector-drawer__tool-controls">
+                            ${isOff ? nothing : renderPicker({
+                              label: `Exposure for tool ${tool.name} on ${connector.name}`,
+                              value: explicit === "hidden" ? "default" : explicit,
+                              options: [...TOOL_MODE_OPTIONS],
+                              onChange: (value) => props.onChangeToolExposure(connector, tool.name, value as ConnectorToolExposure | "default"),
+                              disabled: busy,
+                            })}
+                            ${renderSettingsToggle(
+                              `Enable tool ${tool.name} on ${connector.name}`,
+                              !isOff,
+                              (checked) => props.onChangeToolExposure(connector, tool.name, checked ? "default" : "hidden"),
+                              busy,
+                            )}
+                          </div>
+                        </div>
+                      `;
+                    })}
+                  </div>
+                </div>
+              `}
+          </section>
+        </div>
+
+        <footer class="connector-drawer__footer">
+          <button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onOpenEdit(connector)}>Edit config</button>
+          <div class="connectors-page__actions">
+            ${confirmingDelete
+              ? html`
+                <button type="button" class="btn danger btn--sm" ?disabled=${busy} @click=${() => props.onConfirmDelete(connector.id)}>Confirm delete</button>
+                <button type="button" class="btn btn--sm" @click=${props.onCancelDelete}>Cancel</button>
+              `
+              : html`<button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onRequestDelete(connector.id)}>Delete</button>`}
           </div>
-        </details>
-      ` : nothing}
-    </article>
+        </footer>
+      </aside>
+    </div>
   `;
 }
 
@@ -361,11 +497,11 @@ function renderSecretEditor(
 ) {
   return html`
     <div class="connector-form__secrets">
-      <div class="connector-card__head">
+      <div class="connector-dialog__header">
         <span class="connector-form__label">${label}</span>
         <button type="button" class="btn btn--sm" @click=${() => onChange([...rows, { key: "", value: "" }])}>Add secret</button>
       </div>
-      <span class="connector-form__hint">Stored in private 0600 secrets file; never sent back to the browser after saving.</span>
+      <span class="connector-form__hint">Saved in private 0600 secrets file; never sent back to the browser after saving.</span>
       ${rows.map((row, index) => html`
         <div class="connector-form__secret-row">
           <input
@@ -420,185 +556,196 @@ function renderConnectorDialog(props: ConnectorsPageProps) {
       @cancel=${(event: Event) => { event.preventDefault(); dismiss(event); }}
       @click=${(event: MouseEvent) => { if (event.target === event.currentTarget) dismiss(event); }}
     >
-      <div class="connector-dialog__card">
-        <div class="connector-dialog__header">
-          <h2 id="connector-dialog-title" class="connector-dialog__title">${editing ? `Edit connector “${draft.name}”` : "Add connector"}</h2>
-          <button type="button" class="btn btn--sm" aria-label="Close connector dialog" @click=${dismiss}>${icons.close}</button>
-        </div>
-        <form class="connector-form" @submit=${(event: Event) => {
-          event.preventDefault();
-          props.onSubmitDialog(buildConnectorInput(draft), draft.editingId);
-        }}>
-        ${draft.error ? html`<p class="connector-card__error" role="alert">${draft.error}</p>` : nothing}
+      <form class="connector-dialog__tray" @submit=${(event: Event) => {
+        event.preventDefault();
+        props.onSubmitDialog(buildConnectorInput(draft), draft.editingId);
+      }}>
+        <div class="connector-dialog__card">
+          <div class="connector-dialog__header">
+            <h2 id="connector-dialog-title" class="connector-dialog__title">${editing ? `Edit “${draft.name}”` : "Add connector"}</h2>
+            <button type="button" class="btn btn--sm" aria-label="Close connector dialog" @click=${dismiss}>${icons.close}</button>
+          </div>
 
-        <div class="connector-form__row">
-          <div class="connector-form__field">
-            <label for="connector-name">Name</label>
-            <input id="connector-name" type="text" class="settings-input" required placeholder="e.g. Linear"
-              .value=${live(draft.name)}
-              @input=${(event: Event) => props.onChangeDialog({ name: (event.currentTarget as HTMLInputElement).value })} />
-          </div>
-          ${editing ? nothing : html`
-            <div class="connector-form__field">
-              <label for="connector-id">ID (optional)</label>
-              <input id="connector-id" type="text" class="settings-input" placeholder="Auto-generated slug"
-                .value=${live(draft.id)}
-                @input=${(event: Event) => props.onChangeDialog({ id: (event.currentTarget as HTMLInputElement).value })} />
-            </div>
-          `}
-        </div>
+          <div class="connector-form">
+            ${draft.error ? html`<p class="connector-drawer__error" role="alert">${draft.error}</p>` : nothing}
 
-        <div class="connector-form__field">
-          <label for="connector-desc">Description (optional)</label>
-          <input id="connector-desc" type="text" class="settings-input" placeholder="Short summary shown to the model"
-            .value=${live(draft.description)}
-            @input=${(event: Event) => props.onChangeDialog({ description: (event.currentTarget as HTMLInputElement).value })} />
-        </div>
-
-        <div class="connector-form__row">
-          <div class="connector-form__field">
-            <span class="connector-form__label">Transport</span>
-            ${renderSettingsPicker(
-              "Connector transport",
-              draft.transport,
-              [{ value: "http", label: "Streamable HTTP" }, { value: "stdio", label: "Stdio (local process)" }],
-              (value) => props.onChangeDialog({ transport: value as ConnectorTransport }),
-            )}
-          </div>
-          <div class="connector-form__field">
-            <span class="connector-form__label">Tool exposure</span>
-            ${renderSettingsPicker(
-              "Default tool exposure",
-              draft.exposure,
-              [...EXPOSURE_OPTIONS],
-              (value) => props.onChangeDialog({ exposure: value as ConnectorExposure }),
-            )}
-          </div>
-        </div>
-
-        ${draft.transport === "http" ? html`
-          <div class="connector-form__field">
-            <label for="connector-url">Server URL</label>
-            <input id="connector-url" type="url" class="settings-input" required placeholder="https://mcp.example.com/mcp"
-              .value=${live(draft.url)}
-              @input=${(event: Event) => props.onChangeDialog({ url: (event.currentTarget as HTMLInputElement).value })} />
-            <span class="connector-form__hint">Uses HTTPS (or http:// on localhost). Servers without an Authorization header automatically use OAuth 2.1 when they return 401.</span>
-          </div>
-          <div class="connector-form__field">
-            <label for="connector-headers">Headers (optional, one per line: Key: value)</label>
-            <textarea id="connector-headers" class="settings-input" rows="2" placeholder="X-Workspace: acme&#10;Authorization: Bearer \${MY_TOKEN}"
-              .value=${live(draft.headersText)}
-              @input=${(event: Event) => props.onChangeDialog({ headersText: (event.currentTarget as HTMLTextAreaElement).value })}></textarea>
-            <span class="connector-form__hint">Supports \${ENV_VAR} and !command references. Put literal tokens in Secret headers below.</span>
-          </div>
-          ${renderSecretEditor("Secret headers", "Authorization", draft.secretHeaders, (secretHeaders) => props.onChangeDialog({ secretHeaders }))}
-          <details class="connector-tools">
-            <summary>Advanced OAuth settings</summary>
-            <div class="connector-form" style="margin-top: 10px">
-              <div class="connector-form__row">
-                <div class="connector-form__field">
-                  <label for="connector-oauth-client">Client ID</label>
-                  <input id="connector-oauth-client" type="text" class="settings-input" placeholder="Optional pre-registered id"
-                    .value=${live(draft.oauthClientId)}
-                    @input=${(event: Event) => props.onChangeDialog({ oauthClientId: (event.currentTarget as HTMLInputElement).value })} />
-                </div>
-                <div class="connector-form__field">
-                  <label for="connector-oauth-secret">Client secret</label>
-                  <input id="connector-oauth-secret" type="password" class="settings-input" autocomplete="off"
-                    placeholder=${draft.oauthKeepClientSecret ? "Configured (leave blank to keep)" : "Optional"}
-                    .value=${live(draft.oauthClientSecret)}
-                    @input=${(event: Event) => props.onChangeDialog({ oauthClientSecret: (event.currentTarget as HTMLInputElement).value })} />
-                </div>
+            <div class="connector-form__row">
+              <div class="connector-form__field">
+                <label for="connector-name">Name</label>
+                <input id="connector-name" type="text" class="settings-input" required placeholder="e.g. Linear"
+                  .value=${live(draft.name)}
+                  @input=${(event: Event) => props.onChangeDialog({ name: (event.currentTarget as HTMLInputElement).value })} />
               </div>
-              <div class="connector-form__row">
+              ${editing ? nothing : html`
                 <div class="connector-form__field">
-                  <label for="connector-oauth-scope">Scopes</label>
-                  <input id="connector-oauth-scope" type="text" class="settings-input" placeholder="Space-separated scopes"
-                    .value=${live(draft.oauthScope)}
-                    @input=${(event: Event) => props.onChangeDialog({ oauthScope: (event.currentTarget as HTMLInputElement).value })} />
+                  <label for="connector-id">ID (optional)</label>
+                  <input id="connector-id" type="text" class="settings-input" placeholder="Auto-generated slug"
+                    .value=${live(draft.id)}
+                    @input=${(event: Event) => props.onChangeDialog({ id: (event.currentTarget as HTMLInputElement).value })} />
                 </div>
-                <div class="connector-form__field">
-                  <label for="connector-oauth-port">Callback port</label>
-                  <input id="connector-oauth-port" type="number" class="settings-input" min="1" max="65535" placeholder="Auto"
-                    .value=${live(draft.oauthCallbackPort)}
-                    @input=${(event: Event) => props.onChangeDialog({ oauthCallbackPort: (event.currentTarget as HTMLInputElement).value })} />
-                </div>
+              `}
+            </div>
+
+            <div class="connector-form__field">
+              <label for="connector-desc">Description (optional)</label>
+              <input id="connector-desc" type="text" class="settings-input" placeholder="Short summary shown to the model"
+                .value=${live(draft.description)}
+                @input=${(event: Event) => props.onChangeDialog({ description: (event.currentTarget as HTMLInputElement).value })} />
+            </div>
+
+            <div class="connector-form__row">
+              <div class="connector-form__field">
+                <span class="connector-form__label">Transport</span>
+                ${renderSegmented(
+                  "Connector transport",
+                  draft.transport,
+                  [{ value: "http" as const, label: "Streamable HTTP" }, { value: "stdio" as const, label: "Stdio" }],
+                  (transport) => props.onChangeDialog({ transport }),
+                )}
               </div>
               <div class="connector-form__field">
-                <label for="connector-oauth-callback">Callback URL (loopback http://)</label>
-                <input id="connector-oauth-callback" type="url" class="settings-input" placeholder="http://127.0.0.1:8080/callback"
-                  .value=${live(draft.oauthCallbackUrl)}
-                  @input=${(event: Event) => props.onChangeDialog({ oauthCallbackUrl: (event.currentTarget as HTMLInputElement).value })} />
+                <span class="connector-form__label">Tool exposure</span>
+                ${renderSegmented(
+                  "Default tool exposure",
+                  draft.exposure,
+                  EXPOSURE_ITEMS,
+                  (exposure) => props.onChangeDialog({ exposure }),
+                )}
               </div>
             </div>
-          </details>
-        ` : html`
-          <div class="connector-form__field">
-            <label for="connector-command">Command</label>
-            <input id="connector-command" type="text" class="settings-input" required placeholder="npx"
-              .value=${live(draft.command)}
-              @input=${(event: Event) => props.onChangeDialog({ command: (event.currentTarget as HTMLInputElement).value })} />
-          </div>
-          <div class="connector-form__field">
-            <label for="connector-args">Arguments (one per line)</label>
-            <textarea id="connector-args" class="settings-input" rows="3" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;/path/to/dir"
-              .value=${live(draft.argsText)}
-              @input=${(event: Event) => props.onChangeDialog({ argsText: (event.currentTarget as HTMLTextAreaElement).value })}></textarea>
-          </div>
-          <div class="connector-form__field">
-            <label for="connector-cwd">Working directory (optional)</label>
-            <input id="connector-cwd" type="text" class="settings-input" placeholder="/path/to/working-dir"
-              .value=${live(draft.cwd)}
-              @input=${(event: Event) => props.onChangeDialog({ cwd: (event.currentTarget as HTMLInputElement).value })} />
-          </div>
-          <div class="connector-form__field">
-            <label for="connector-env">Environment (optional, one per line: KEY=value)</label>
-            <textarea id="connector-env" class="settings-input" rows="2" placeholder="LOG_LEVEL=info&#10;API_KEY=\${MY_API_KEY}"
-              .value=${live(draft.envText)}
-              @input=${(event: Event) => props.onChangeDialog({ envText: (event.currentTarget as HTMLTextAreaElement).value })}></textarea>
-          </div>
-          ${renderSecretEditor("Secret environment", "API_TOKEN", draft.secretEnv, (secretEnv) => props.onChangeDialog({ secretEnv }))}
-        `}
 
-        <div class="connector-form__row">
-          <div class="connector-form__field">
-            <label for="connector-timeout">Request timeout (seconds)</label>
-            <input id="connector-timeout" type="number" class="settings-input" min="5" max="600"
-              .value=${live(draft.timeout)}
-              @input=${(event: Event) => props.onChangeDialog({ timeout: (event.currentTarget as HTMLInputElement).value })} />
-          </div>
-          <div class="connector-form__field">
-            <span class="connector-form__label">Enabled by default</span>
-            ${renderSettingsToggle("Enabled by default for new sessions", draft.defaultEnabled, (checked) => props.onChangeDialog({ defaultEnabled: checked }))}
+            ${draft.transport === "http" ? html`
+              <div class="connector-form__field">
+                <label for="connector-url">Server URL</label>
+                <input id="connector-url" type="url" class="settings-input" required placeholder="https://mcp.example.com/mcp"
+                  .value=${live(draft.url)}
+                  @input=${(event: Event) => props.onChangeDialog({ url: (event.currentTarget as HTMLInputElement).value })} />
+                <span class="connector-form__hint">HTTPS (or localhost http://). Servers without an Authorization header use OAuth 2.1 automatically on 401.</span>
+              </div>
+              <div class="connector-form__field">
+                <label for="connector-headers">Headers (optional, Key: value per line)</label>
+                <textarea id="connector-headers" class="settings-input" rows="2" placeholder="X-Workspace: acme&#10;Authorization: Bearer \${MY_TOKEN}"
+                  .value=${live(draft.headersText)}
+                  @input=${(event: Event) => props.onChangeDialog({ headersText: (event.currentTarget as HTMLTextAreaElement).value })}></textarea>
+              </div>
+              ${renderSecretEditor("Secret headers", "Authorization", draft.secretHeaders, (secretHeaders) => props.onChangeDialog({ secretHeaders }))}
+              <details>
+                <summary class="connector-form__hint" style="cursor:pointer">Advanced OAuth settings</summary>
+                <div class="connector-form" style="margin-top: 10px">
+                  <div class="connector-form__row">
+                    <div class="connector-form__field">
+                      <label for="connector-oauth-client">Client ID</label>
+                      <input id="connector-oauth-client" type="text" class="settings-input" placeholder="Optional"
+                        .value=${live(draft.oauthClientId)}
+                        @input=${(event: Event) => props.onChangeDialog({ oauthClientId: (event.currentTarget as HTMLInputElement).value })} />
+                    </div>
+                    <div class="connector-form__field">
+                      <label for="connector-oauth-secret">Client secret</label>
+                      <input id="connector-oauth-secret" type="password" class="settings-input" autocomplete="off"
+                        placeholder=${draft.oauthKeepClientSecret ? "Configured (leave blank to keep)" : "Optional"}
+                        .value=${live(draft.oauthClientSecret)}
+                        @input=${(event: Event) => props.onChangeDialog({ oauthClientSecret: (event.currentTarget as HTMLInputElement).value })} />
+                    </div>
+                  </div>
+                  <div class="connector-form__row">
+                    <div class="connector-form__field">
+                      <label for="connector-oauth-scope">Scopes</label>
+                      <input id="connector-oauth-scope" type="text" class="settings-input" placeholder="Space-separated scopes"
+                        .value=${live(draft.oauthScope)}
+                        @input=${(event: Event) => props.onChangeDialog({ oauthScope: (event.currentTarget as HTMLInputElement).value })} />
+                    </div>
+                    <div class="connector-form__field">
+                      <label for="connector-oauth-port">Callback port</label>
+                      <input id="connector-oauth-port" type="number" class="settings-input" min="1" max="65535" placeholder="Auto"
+                        .value=${live(draft.oauthCallbackPort)}
+                        @input=${(event: Event) => props.onChangeDialog({ oauthCallbackPort: (event.currentTarget as HTMLInputElement).value })} />
+                    </div>
+                  </div>
+                  <div class="connector-form__field">
+                    <label for="connector-oauth-callback">Callback URL (loopback http://)</label>
+                    <input id="connector-oauth-callback" type="url" class="settings-input" placeholder="http://127.0.0.1:8080/callback"
+                      .value=${live(draft.oauthCallbackUrl)}
+                      @input=${(event: Event) => props.onChangeDialog({ oauthCallbackUrl: (event.currentTarget as HTMLInputElement).value })} />
+                  </div>
+                </div>
+              </details>
+            ` : html`
+              <div class="connector-form__field">
+                <label for="connector-command">Command</label>
+                <input id="connector-command" type="text" class="settings-input" required placeholder="npx"
+                  .value=${live(draft.command)}
+                  @input=${(event: Event) => props.onChangeDialog({ command: (event.currentTarget as HTMLInputElement).value })} />
+              </div>
+              <div class="connector-form__field">
+                <label for="connector-args">Arguments (one per line)</label>
+                <textarea id="connector-args" class="settings-input" rows="3" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;/path/to/dir"
+                  .value=${live(draft.argsText)}
+                  @input=${(event: Event) => props.onChangeDialog({ argsText: (event.currentTarget as HTMLTextAreaElement).value })}></textarea>
+              </div>
+              <div class="connector-form__field">
+                <label for="connector-cwd">Working directory (optional)</label>
+                <input id="connector-cwd" type="text" class="settings-input" placeholder="/path/to/working-dir"
+                  .value=${live(draft.cwd)}
+                  @input=${(event: Event) => props.onChangeDialog({ cwd: (event.currentTarget as HTMLInputElement).value })} />
+              </div>
+              <div class="connector-form__field">
+                <label for="connector-env">Environment (optional, KEY=value per line)</label>
+                <textarea id="connector-env" class="settings-input" rows="2" placeholder="LOG_LEVEL=info&#10;API_KEY=\${MY_API_KEY}"
+                  .value=${live(draft.envText)}
+                  @input=${(event: Event) => props.onChangeDialog({ envText: (event.currentTarget as HTMLTextAreaElement).value })}></textarea>
+              </div>
+              ${renderSecretEditor("Secret environment", "API_TOKEN", draft.secretEnv, (secretEnv) => props.onChangeDialog({ secretEnv }))}
+            `}
+
+            <div class="connector-form__row">
+              <div class="connector-form__field">
+                <label for="connector-timeout">Timeout (seconds)</label>
+                <input id="connector-timeout" type="number" class="settings-input" min="5" max="600"
+                  .value=${live(draft.timeout)}
+                  @input=${(event: Event) => props.onChangeDialog({ timeout: (event.currentTarget as HTMLInputElement).value })} />
+              </div>
+              <div class="connector-form__field">
+                <span class="connector-form__label">Enabled by default</span>
+                ${renderSettingsToggle("Enabled by default for new sessions", draft.defaultEnabled, (checked) => props.onChangeDialog({ defaultEnabled: checked }))}
+              </div>
+            </div>
           </div>
         </div>
 
-        <div class="connector-form__actions">
-          <button type="button" class="btn" @click=${dismiss}>Cancel</button>
-          <button type="submit" class="btn primary" ?disabled=${draft.saving}>${draft.saving ? "Saving…" : editing ? "Save changes" : "Add connector"}</button>
+        <div class="connector-dialog__footer">
+          <button type="button" class="btn btn--sm" @click=${dismiss}>Cancel</button>
+          <button type="submit" class="btn primary btn--sm" ?disabled=${draft.saving}>${draft.saving ? "Saving…" : editing ? "Save changes" : "Add connector"}</button>
         </div>
       </form>
-      </div>
     </dialog>
   `;
 }
 
 export function renderConnectorsPage(props: ConnectorsPageProps) {
   const words = props.query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+  const byFilter = props.connectors.filter((c) => {
+    if (props.filter === "active") return c.defaultEnabled || c.state === "connected";
+    if (props.filter === "needs-auth") return c.state === "needs-auth" || c.state === "failed";
+    return true;
+  });
   const visible = words.length
-    ? props.connectors.filter((c) => {
+    ? byFilter.filter((c) => {
       const hay = `${c.name} ${c.id} ${c.description ?? ""} ${c.url ?? ""} ${c.command ?? ""}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     })
-    : props.connectors;
+    : byFilter;
+  const connectedCount = props.connectors.filter((c) => c.state === "connected").length;
+  const defaultCount = props.connectors.filter((c) => c.defaultEnabled).length;
 
   return html`
     <section class="connectors-page" aria-label="Connectors">
       <header class="connectors-page__header">
-        <div>
+        <div class="connectors-page__title-group">
           <h1 class="connectors-page__title">Connectors</h1>
           <p class="connectors-page__subtitle">
-            Manage HUI-owned Model Context Protocol (MCP) servers. Default-enabled connectors start active in new sessions; toggle any configured connector per chat from the composer + button, per group in New session defaults, or per bot in Bot → Tools.
+            ${props.connectors.length
+              ? `${props.connectors.length} configured · ${defaultCount} default on · ${connectedCount} connected`
+              : "Connect MCP servers once, then toggle them per chat from the composer + menu."}
           </p>
         </div>
         <div class="connectors-page__actions">
@@ -611,15 +758,29 @@ export function renderConnectorsPage(props: ConnectorsPageProps) {
       ${props.notice ? html`<div class="connectors-page__banner connectors-page__banner--notice" role="status">${props.notice}</div>` : nothing}
       ${renderOAuthBanner(props)}
 
-      ${props.connectors.length >= 4 ? html`
-        <input
-          type="search"
-          class="settings-input"
-          aria-label="Filter connectors"
-          placeholder="Filter connectors by name, id, URL or command"
-          .value=${live(props.query)}
-          @input=${(event: Event) => props.onQuery((event.currentTarget as HTMLInputElement).value)}
-        />
+      ${props.connectors.length ? html`
+        <div class="connectors-toolbar">
+          ${renderSegmented<ConnectorFilter>(
+            "Connector status filter",
+            props.filter,
+            [
+              { value: "all", label: "All" },
+              { value: "active", label: "Active" },
+              { value: "needs-auth", label: "Attention" },
+            ],
+            props.onFilter,
+            false,
+            true,
+          )}
+          <input
+            type="search"
+            class="settings-input connectors-toolbar__search"
+            aria-label="Filter connectors"
+            placeholder="Search connectors…"
+            .value=${live(props.query)}
+            @input=${(event: Event) => props.onQuery((event.currentTarget as HTMLInputElement).value)}
+          />
+        </div>
       ` : nothing}
 
       ${props.loading && !props.connectors.length
@@ -627,15 +788,27 @@ export function renderConnectorsPage(props: ConnectorsPageProps) {
         : !props.connectors.length
           ? html`
             <div class="connectors-empty">
-              <p class="connectors-empty__title">No MCP connectors configured</p>
-              <p>Connect a remote Streamable HTTP MCP server (with OAuth 2.1 or header auth) or a local stdio MCP process.</p>
-              <button type="button" class="btn primary" @click=${props.onOpenAdd}>Add connector</button>
+              <div class="connectors-empty__inner">
+                ${renderEmptyArtwork()}
+                <p class="connectors-empty__title">No MCP connectors yet</p>
+                <p class="connectors-empty__desc">Add a remote Streamable HTTP server (OAuth 2.1 or headers) or a local stdio MCP process to give sessions tools without context bloat.</p>
+                <div class="connectors-empty__actions">
+                  <button type="button" class="btn primary" @click=${props.onOpenAdd}>Add connector</button>
+                </div>
+              </div>
             </div>
           `
           : !visible.length
-            ? html`<p class="connectors-page__subtitle">No connectors match “${props.query.trim()}”.</p>`
-            : html`<div class="connectors-list">${visible.map((c) => renderConnectorCard(props, c))}</div>`}
+            ? html`<p class="connectors-page__subtitle">No connectors match this filter.</p>`
+            : html`
+              <div class="connectors-tray">
+                <div class="connectors-tray__surface" role="list">
+                  ${visible.map((c) => renderConnectorRow(props, c))}
+                </div>
+              </div>
+            `}
 
+      ${renderDetailDrawer(props)}
       ${renderConnectorDialog(props)}
     </section>
   `;
