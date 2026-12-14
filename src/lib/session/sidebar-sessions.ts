@@ -111,11 +111,6 @@ export function mergeChildAndStartedSessions(
     childStatusRank(a.status) - childStatusRank(b.status) || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
-/** Only an open Run status draws rows; keep the cap separate from the complete live-work count. */
-export function runStatusChildRows(children: readonly SessionView[]): { rows: readonly SessionView[]; more: number } {
-  return { rows: children.slice(0, 8), more: Math.max(0, children.length - 8) };
-}
-
 export type SidebarSessionTreeRow = { session: SessionView; depth: number; hasChildren: boolean; collapsed: boolean };
 
 /** Keeps spawned sessions immediately below their parent while preserving the

@@ -205,7 +205,7 @@ function sessionRow(props: RunStatusProps, item: RunStatusSessionRow) {
   return html`<button
     type="button" class="chat-run-status__helper chat-run-status__session"
     data-child-session-id=${item.session.id} data-session-kind=${item.kind} data-lane=${item.lane}
-    aria-label=${`Open session ${item.session.title}, ${item.stateLabel}${age ? `, ${age}` : ""}`}
+    aria-label=${`Open session ${item.session.title}, ${item.stateLabel}${item.detail ? `, ${item.detail}` : ""}${age ? `, ${age}` : ""}`}
     @click=${(event: Event) => {
       ((event.currentTarget as Element).closest("wa-popover") as RunStatusPopover | null)?.hide();
       props.onSelectSubagent(item.session.id);
@@ -233,7 +233,9 @@ function renderChildSessions(props: RunStatusProps, model: RunStatusModel) {
   return html`<section class="chat-run-status__section" aria-label="Sessions">
     <div class="chat-run-status__section-head">
       <span class="chat-run-status__section-title">Sessions</span>
-      <span class="chat-run-status__meta" data-status=${sessions.header.status ?? nothing}>${sessions.header.label}</span>
+      ${sessions.header.status
+        ? html`<span class="chat-run-status__meta" data-status=${sessions.header.status}>${sessions.header.label}</span>`
+        : html`<span class="chat-run-status__meta">${sessions.header.label}</span>`}
     </div>
     <div class="chat-run-status__helpers-list">${sessions.visible.map((item) => sessionRow(props, item))}</div>
     ${sessions.foldedActive.length ? html`<details class="chat-run-status__children chat-run-status__sessions-fold" data-testid="run-status-sessions-active-fold">

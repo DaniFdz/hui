@@ -115,7 +115,7 @@ test("running child sessions contribute live detail and activity between helpers
     logPath: "", state: "running" as const, startedAt, lastLine: "" }];
   const input = { goal: goal(), progress, subagents: [task("a", "running")], childSessions, watchers, streaming: false, waiting: false, now };
   const active = runStatus(input);
-  assert.equal(active.detail, "goal · 1 helper · 2 sessions · 1 waiting · 1 watcher", "a waiting child surfaces beside the running ones");
+  assert.equal(active.detail, "goal · 1 helper · 2 sessions · 1 waiting · 1 failed · 1 watcher", "a waiting child and a failed one surface beside the running ones");
   assert.equal(active.label, "Working", "the parent's own working turn keeps the head");
   assert.equal(active.attention, true, "a child holding a question is the operator's to clear");
   assert.equal(active.liveSessions, 2);
@@ -125,6 +125,7 @@ test("running child sessions contribute live detail and activity between helpers
   assert.deepEqual(runStatus({ ...input, childSessions: [...childSessions].reverse(), streaming: true }).activity, active.activity);
   const one = runStatus({ ...input, childSessions: childSessions.slice(0, 1) });
   assert.equal(one.detail, "goal · 1 helper · 1 session · 1 watcher");
+  assert.equal(runStatus({ ...input, childSessions: childSessions.slice(3, 4) }).detail, "goal · 1 helper · 1 failed · 1 watcher", "a failed child reaches the pill's detail while its own turn works");
   assert.notEqual(one.activity.signature, active.activity.signature);
   const settled = runStatus({ ...input, childSessions: childSessions.map((session) => ({ ...session, status: "idle" })) });
   assert.equal(settled.detail, "goal · 1 helper · 1 watcher");
@@ -132,7 +133,7 @@ test("running child sessions contribute live detail and activity between helpers
   const alone = runStatus({ ...input, goal: undefined, progress: undefined, subagents: [], watchers: [] });
   assert.equal(alone.visible, true);
   assert.equal(alone.label, "Working");
-  assert.equal(alone.detail, "2 sessions · 1 waiting");
+  assert.equal(alone.detail, "2 sessions · 1 waiting · 1 failed");
   // Once the running children settle, a child still waiting is the most urgent thing left: it takes the head, and the
   // pill's own count of a failed child rides along in the accessible name.
   const escalated = runStatus({ ...input, goal: undefined, progress: undefined, subagents: [], watchers: [], childSessions: childSessions.slice(1, 4) });
@@ -179,15 +180,31 @@ test("the Sessions section sorts a waiting child above live work and folds what 
     child("unread", "idle", { unread: true }),
     child("away", "reconnecting"),
   ]);
-  assert.deepEqual(summary.visible.map((row) => row.session.id), ["ask", "boom", "away", "run"], "a question, then a failure, then a machine out of reach, then live work");
+  assert.deepEqual(summary.visible.map((row) => row.session.id), ["ask", "boom", "run", "away"], "a question, then a failure, then live work, a machine being reconnected last of it");
   assert.deepEqual(summary.foldedIdle.map((row) => row.session.id), ["unread", "rest"], "an unread idle child leads its lane");
-  assert.deepEqual(summary.visible.map((row) => row.kind), ["waiting", "failed", "away", "running"]);
-  assert.deepEqual(summary.visible.map((row) => row.stateLabel), ["Waiting", "Error", "Reconnecting to its machine…", "Running"]);
-  assert.deepEqual(summary.visible.map((row) => row.lane), ["needs-you", "needs-you", "needs-you", "working"]);
-  assert.equal(summary.header.label, "3 needs you");
+  assert.deepEqual(summary.visible.map((row) => row.kind), ["waiting", "failed", "running", "away"]);
+  assert.deepEqual(summary.visible.map((row) => row.stateLabel), ["Waiting", "Error", "Running", "Reconnecting to its machine…"]);
+  assert.deepEqual(summary.visible.map((row) => row.lane), ["needs-you", "needs-you", "working", "working"]);
+  assert.equal(summary.header.label, "2 need you");
   assert.equal(summary.header.status, "waiting");
   assert.equal(summary.active, 4);
   assert.equal(summary.foldedIdleUnread, 1);
+
+  // A connection HUI is rebuilding is live work, not a question: it keeps the working lane and counts as neither of the
+  // head's lane words (the bot work queue's `workLane` draws the same line). A machine it has lost is the operator's.
+  const away = runStatusSessions([child("away", "reconnecting")]);
+  assert.deepEqual(away.visible.map((row) => row.lane), ["working"]);
+  assert.equal(away.header.label, "1 active", "a child being reconnected is working without running");
+  const gone = runStatusSessions([child("gone", "disconnected")]);
+  assert.deepEqual(gone.visible.map((row) => [row.lane, row.kind, row.stateLabel]), [["needs-you", "away", "Disconnected from its machine"]]);
+  assert.deepEqual(gone.header, { label: "1 needs you" }, "a lane holding only a lost machine has no tint to name");
+  assert.deepEqual(runStatusSessions([child("run", "running"), child("gone", "disconnected")]).visible.map((row) => row.session.id),
+    ["gone", "run"], "a machine out of reach sorts above live work, not into the middle of it");
+  assert.equal(runStatusSessions([child("run", "running"), child("up", "starting")]).header.label, "2 active",
+    "a child still starting keeps the count from claiming every row is running");
+  assert.equal(runStatusSessions([child("bg", "idle", { background: true })]).header.label, "1 active", "background work is working, not running");
+  assert.deepEqual(runStatusSessions([child("up", "starting"), child("away", "reconnecting")]).visible.map((row) => row.session.id),
+    ["away", "up"], "a machine being reconnected comes before one still starting, whatever their timestamps say");
 
   // The quiet lane alone still draws a few rows, then folds the rest behind one disclosure.
   const idle = runStatusSessions(Array.from({ length: 24 }, (_, index) => child(`idle-${String(index).padStart(2, "0")}`, "idle")));

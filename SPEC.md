@@ -2227,20 +2227,22 @@ unit-bearing live detail:
 **goal** when a goal exists and the label does not already name it, then, after that
 goal noun, **N runs** when the goal has attempts and **best ±X%** once a settled run
 beats the baseline, then running or queued **N helper(s)**, running **N session(s)**,
-then running **N watcher(s)**, joined by ** · **.
+then running **N watcher(s)**, joined by ** · **. While the turn itself works, a child
+waiting on the operator adds **N waiting** after the live sessions and a failed one adds
+**N failed** there too.
 Only ordinary, unarchived child sessions count here: a child has `parentId` set
 and no `subagent` helper metadata. Idle children add no live count;
 settling, archiving or deleting a running child removes it from that count and
 from the dot's active-set signature without opening the panel. A child that waits,
-fails or sits on a machine HUI cannot reach never joins that live count, and it still
-reaches the pill: while the parent's turn is working, **N waiting** follows the live
-sessions in the detail; once nothing of the parent's own is live, the child takes the
-pill's word — **Session waiting**, **N sessions waiting**, **Session failed** or
-**N sessions failed** — and marks it for attention.
-For example, **Working · goal · 2 helpers** or **Working · 1 watcher**.
+fails or sits on a machine HUI has lost never joins that live count, and it still
+reaches the pill: while the parent's turn is working, **N waiting** and **N failed**
+follow the live sessions in the detail; once nothing of the parent's own is live, the
+child takes the pill's word — **Session waiting**, **N sessions waiting**, **Session
+failed** or **N sessions failed** — and marks it for attention.
+For example, **Working · goal · 2 helpers** or **Working · 1 session · 1 failed**.
 A plan alone adds no detail; its done/total belongs only in the Plan section.
-The accessible name retains the goal, plan, helper, live-session, watcher, run
-count and best facts. A fixed, aria-hidden dot follows live helper/session/watcher detail, whether or not a plan exists;
+The accessible name retains the goal, plan, helper, live-session, waiting-child,
+failed-child, watcher, run count and best facts. A fixed, aria-hidden dot follows live helper/session/watcher detail, whether or not a plan exists;
 there is no second count or “active” word. A changed active set replays one ping;
 streamed output with the same set retains its node and animation. Reduced motion
 disables the ping, not live detail updates.
@@ -2295,16 +2297,25 @@ state, details, log tail and Stop/Restart/Dismiss; a list longer than four folds
 its rows behind Watcher details while the section header keeps the running
 count).
 Sessions puts a child that needs the operator first — a question, then a failure, then a
-machine HUI cannot reach — then the ones working, a running turn before one starting and
-background work last, then the idle children with unread ones before read ones. Its head
-counts what it holds and tints that count for the urgent case: **N needs you** for a
-question, **N of M active** or **N running** while children work, **N unread**, else **N
-sessions**. A row leads with the glyph for its state — a message mark for a question, an alert
+machine HUI has lost — then the ones working, a running turn before one it is still
+reconnecting to, one starting and background work last, then the idle children with unread
+ones before read ones. A lost connection is the operator's to clear and keeps the needs-you
+lane; a reconnection HUI is rebuilding is still work and keeps the working one, as the bot
+work queue draws the same line. Its head
+counts what it holds — **1 needs you** or **N need you**, **N of M active** while some
+children work and idle ones rest, **N running** when every working child has a live turn,
+**N active** when the working ones are starting, reconnecting or in the background
+instead, **N unread**, else **N sessions** — and tints that count for the urgent case:
+warn for a question, danger for a failure, the accent for unread; a lane holding only a
+machine HUI has lost keeps the plain count. A row leads with the glyph for its state — a message mark for a question, an alert
 for a failure or an unreachable machine, a spinner for work, an unread dot, a quiet ring at
 rest — and tints a row that holds a question or a failure. Under its title sits its state word — Waiting,
-Error, Failed, Reconnecting, Running, Starting, Background, Unread or Idle — followed by one
+Error, Failed, Reconnecting, Disconnected, Running, Starting, Background, Unread or Idle, either
+unreachable one naming the machine — followed by one
 line: the question it holds, why it stopped, the worktree it is preparing, its plan's done of
-total and current step (or **N/N steps** once finished), or the latest pull request it opened.
+total and current step (or **N/N steps** once finished; a finished plan and the latest pull
+request it opened are one line, **N/N steps · #412 merged**), or that pull request alone.
+Beneath the title, that state word and line are also the row's accessible name, with its age.
 With a child waiting on the operator or working, the section draws at most eight rows and
 folds the rest behind **N more active**, and folds every idle child behind **N idle · M
 unread**; a section of idle children alone draws four open rows and folds the rest behind
@@ -2604,8 +2615,9 @@ A session view carries `createdBy` (the bot that started it with `create_session
 [Shapes](docs/api.md#shapes)) whenever one such bot exists and the session is not that bot's own forever chat.
 Opening that bot's chat and its Run status popover shows those sessions under the same **Sessions** section a
 parent shows its spawned children in, merged with whatever children it has of its own (a bot's chat has none
-today, but the merge holds regardless): the same cap-8 rows, "+N more" note, status ordering and "N sessions
-running" pill text, because the section draws whatever list it is given without asking where a row came from. A
+today, but the merge holds regardless): the same lanes, tints, folds and head count, and the same pill count
+and escalation to **Session waiting** or **Session failed** once nothing of that chat's own is live, because the
+section draws whatever list it is given without asking where a row came from. A
 session a `lead` record with no `createdByBot` predates the field; it is still credited by reading its first
 prompt's `[from @handle] ` bot tag from the transcript PI already keeps, resolved against the bot roster at read
 time rather than backfilled into the registry (see [Shapes](docs/api.md#shapes)).

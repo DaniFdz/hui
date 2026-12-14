@@ -10,7 +10,7 @@
 import type { ProgressCard, ProgressStep, SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
 import type { Watcher } from "../../api/watchers.ts";
 import { formatChangePercent, goalMeasure } from "../goal-attempts.ts";
-import { unreachableHost } from "../session/sessions.ts";
+import { sessionStatusLabel } from "../session/labels.ts";
 import { latestSubagentBatch, subagentVisualState } from "../subagent-activity.ts";
 import { worktreeProgressLabel } from "../worktree-progress.ts";
 
@@ -283,19 +283,22 @@ const VISIBLE_ACTIVE = 8;
 const VISIBLE_IDLE = 4;
 const FOLDED = 16;
 
+const LANE_ORDER: Record<RunStatusSessionLane, number> = { "needs-you": 0, working: 1, idle: 2 };
+
 /** Which lane a child is in, its glyph and how urgent it is inside that lane: an unanswered question, then a failure,
- * then a machine HUI cannot reach; a running turn, then one starting, then background work. */
+ * then a machine HUI cannot reach; a running turn, then one it is still reaching for, then one starting, then background
+ * work. The lanes follow the bot work queue's (`workLane`): a connection HUI is rebuilding still counts as work. */
 function childSessionRank(session: SessionView): { row: RunStatusSessionRow; rank: number } {
   const row = (lane: RunStatusSessionLane, kind: RunStatusSessionKind, stateLabel: string, tone: RunStatusSessionRow["tone"], rank: number) =>
     ({ row: { session, lane, kind, stateLabel, detail: childSessionDetail(session, lane), tone }, rank });
   if (session.status === "waiting") return row("needs-you", "waiting", "Waiting", "warn", 0);
   if (session.status === "error") return row("needs-you", "failed", "Error", "danger", 1);
   if (session.status === "idle" && session.runFailed) return row("needs-you", "failed", "Failed", "danger", 1);
-  const away = unreachableHost(session);
-  if (away) return row("needs-you", "away", away, "muted", 2);
+  if (session.status === "disconnected") return row("needs-you", "away", sessionStatusLabel(session), "muted", 2);
   if (session.status === "running") return row("working", "running", "Running", "accent", 0);
-  if (session.status === "starting") return row("working", "running", "Starting", "accent", 1);
-  if (session.background) return row("working", "running", "Background", "accent", 2);
+  if (session.status === "reconnecting") return row("working", "away", sessionStatusLabel(session), "accent", 1);
+  if (session.status === "starting") return row("working", "running", "Starting", "accent", 2);
+  if (session.background) return row("working", "running", "Background", "accent", 3);
   if (session.unread) return row("idle", "unread", "Unread", "accent", 0);
   return row("idle", "idle", "Idle", "muted", 1);
 }
@@ -309,9 +312,9 @@ function childSessionDetail(session: SessionView, lane: RunStatusSessionLane): s
   const steps = session.progress?.steps ?? [];
   const done = steps.filter((step) => step.status === "completed").length;
   const step = currentStep(steps);
-  const progress = !steps.length ? undefined
-    : done === steps.length && lane === "idle" ? `${steps.length}/${steps.length} steps`
-      : step ? `${done}/${steps.length} · ${step.step}` : `${done}/${steps.length} steps`;
+  const progress = step && done === steps.length && lane === "idle" ? `${steps.length}/${steps.length} steps`
+    : step ? `${done}/${steps.length} · ${step.step}`
+      : undefined;
   const question = session.status === "waiting" ? session.question?.title?.trim() : undefined;
   const failure = session.status === "error" || (session.status === "idle" && session.runFailed)
     ? session.failure?.trim() || session.creationError?.trim() : undefined;
@@ -332,7 +335,8 @@ function childSessionDetail(session: SessionView, lane: RunStatusSessionLane): s
 export function runStatusSessions(sessions: readonly SessionView[]): RunStatusSessions {
   const rows = sessions
     .map(childSessionRank)
-    .sort((a, b) => a.rank - b.rank
+    .sort((a, b) => LANE_ORDER[a.row.lane] - LANE_ORDER[b.row.lane]
+      || a.rank - b.rank
       || b.row.session.updatedAt.localeCompare(a.row.session.updatedAt)
       || a.row.session.id.localeCompare(b.row.session.id))
     .map((entry) => entry.row);
@@ -343,10 +347,13 @@ export function runStatusSessions(sessions: readonly SessionView[]): RunStatusSe
   const idleStart = visibleActive.length ? 0 : VISIBLE_IDLE;
   const foldedIdle = idle.slice(idleStart, idleStart + FOLDED);
   const unread = idle.filter((row) => row.session.unread).length;
+  const running = working.filter((row) => row.session.status === "running").length;
+  // A lane with only a machine out of reach has no question and no failure to tint: its count stays plain.
+  const needsYouStatus: RunStatusSessions["header"]["status"] = needsYou.some((row) => row.kind === "waiting") ? "waiting" : needsYou.some((row) => row.kind === "failed") ? "error" : undefined;
   const header: RunStatusSessions["header"] = needsYou.length
-    ? { label: `${needsYou.length} needs you`, status: needsYou.some((row) => row.kind === "waiting") ? "waiting" : "error" }
+    ? { label: `${needsYou.length} ${needsYou.length === 1 ? "needs" : "need"} you`, ...(needsYouStatus ? { status: needsYouStatus } : {}) }
     : working.length
-      ? { label: idle.length ? `${working.length} of ${rows.length} active` : `${working.length} running` }
+      ? { label: idle.length ? `${working.length} of ${rows.length} active` : running === working.length ? `${working.length} running` : `${working.length} active` }
       : unread ? { label: `${unread} unread`, status: "unread" }
         : { label: `${rows.length} ${rows.length === 1 ? "session" : "sessions"}` };
   return {
@@ -463,6 +470,7 @@ export function runStatus(options: {
   if (liveHelpers) details.push(`${liveHelpers} ${liveHelpers === 1 ? "helper" : "helpers"}`);
   if (liveSessions) details.push(`${liveSessions} ${liveSessions === 1 ? "session" : "sessions"}`);
   if (tone === "running" && waitingSessions) details.push(`${waitingSessions} waiting`);
+  if (tone === "running" && failedSessions) details.push(`${failedSessions} failed`);
   if (watchers?.running) details.push(`${watchers.running} ${watchers.running === 1 ? "watcher" : "watchers"}`);
   const detail = details.length ? details.join(" · ") : undefined;
 

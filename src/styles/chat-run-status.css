@@ -764,6 +764,23 @@
   background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
+/* The hover and focus tint of a row the operator owes something deepens the tint it already carries, so pointing at it
+   never washes the question or the failure away. */
+.chat-run-status__session[data-session-kind="waiting"]:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+.chat-run-status__session[data-session-kind="failed"]:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+/* A row and the fold's own summary take the shell's focus ring, inset so the panel's clipped edge keeps it whole. */
+.chat-run-status__helper:focus-visible,
+.chat-run-status__children > summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 .chat-run-status__helper-icon {
   display: inline-flex;
   align-items: center;
@@ -792,7 +809,7 @@
 }
 
 .chat-run-status__session-icon[data-kind="away"] {
-  color: var(--status-stopped, var(--warn));
+  color: var(--status-stopped);
 }
 
 .chat-run-status__session-icon[data-kind="running"] {
@@ -1043,6 +1060,14 @@
   font-size: 10.5px;
   list-style: none;
   cursor: pointer;
+}
+
+/* A session fold's dot sits on the column the rows above it paint their glyphs on — their 4px padding plus the 2px a
+   12px glyph leaves inside its 16px box — and its count reads one step up from the shared label. */
+.chat-run-status__sessions-fold > summary {
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
 }
 
 .chat-run-status__children > summary::-webkit-details-marker,

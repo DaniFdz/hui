@@ -823,7 +823,7 @@ test("Run status counts live child sessions while closed and draws capped sessio
   const subagents = [{ taskId: "a", sessionId: "helper", parentSessionId: "s", title: "Helper title", status: "running", startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
   const watchers = { expanded: new Set(), pending: new Set(), errors: {}, onExpanded: () => {}, onAction: () => {}, watchers: [{ id: "w", purpose: "Watcher purpose", target: "", outcome: "", command: "true", pid: null, logPath: "", state: "running", startedAt: new Date().toISOString(), lastLine: "" }] };
   const closed = await renderWorkerSession("idle", { childSessions, subagents, watchers });
-  assert.match(closed, /class="chat-run-status__count"> · 1 helper · 1 session · 1 waiting · 1 watcher</u);
+  assert.match(closed, /class="chat-run-status__count"> · 1 helper · 1 session · 1 waiting · 1 failed · 1 watcher</u);
   assert.match(closed, /1 session running/u);
   assert.match(closed, /1 session waiting, 1 session failed/u, "a child the operator owes an answer is announced while the pill is closed");
   assert.doesNotMatch(closed, /Operator child|aria-label="Sessions"/u, "closed panels do not construct child rows");
@@ -834,7 +834,7 @@ test("Run status counts live child sessions while closed and draws capped sessio
   assert.ok(helper > 0 && sessions > helper && watcher > sessions, "Sessions sits between Helpers and Watchers");
 
   // The section's own head says what the children add up to, and its tint says whether that is a question or a failure.
-  assert.match(open, /<span class="chat-run-status__meta" data-status=waiting>2 needs you<\/span>/u);
+  assert.match(open, /<span class="chat-run-status__meta" data-status=waiting>2 need you<\/span>/u);
 
   // A question, then a failure, then the running child: what the operator owes comes before what is still going.
   const ask = open.indexOf(">Operator child 8<");
@@ -844,6 +844,7 @@ test("Run status counts live child sessions while closed and draws capped sessio
   assert.match(open, /data-session-kind=waiting data-lane=needs-you/u);
   assert.match(open, /<span class="chat-run-status__helper-icon chat-run-status__session-icon" data-kind=waiting>/u, "a question draws the message mark");
   assert.match(open, /<span class="chat-run-status__session-state" data-tone=warn>Waiting<\/span><span class="chat-run-status__session-detail"> · Which branch\?<\/span>/u);
+  assert.match(open, /aria-label=Open session Operator child 8, Waiting, Which branch\?/u, "a row's name carries what its second line says");
   assert.match(open, /<span class="chat-run-status__helper-icon chat-run-status__session-icon" data-kind=failed>/u, "a failure draws the alert mark");
   assert.match(open, /<span class="chat-run-status__session-state" data-tone=danger>Error<\/span><span class="chat-run-status__session-detail"> · Provider refused<\/span>/u);
   assert.match(open, /data-session-kind=running data-lane=working/u);
@@ -867,7 +868,8 @@ test("Run status counts live child sessions while closed and draws capped sessio
     runStatusPanelOpen: true,
   });
   assert.equal(many.match(/aria-label=Open session Busy child/gu)?.length, 24, "eight open rows and sixteen folded ones");
-  assert.match(many, /data-status=>30 running<\/span>/u);
+  assert.match(many, /<span class="chat-run-status__meta">30 running<\/span>/u, "a head with nothing urgent prints no state at all");
+  assert.doesNotMatch(many, /data-status=>/u, "not even an empty one");
   assert.match(many, /data-testid="run-status-sessions-active-fold">/u);
   assert.match(many, /<span class="chat-run-status__sessions-fold-label">22 more active<\/span>/u);
   assert.match(many, /<p class="chat-run-status__sessions-more">\+6 more<\/p>/u);
@@ -881,7 +883,7 @@ test("Run status counts live child sessions while closed and draws capped sessio
   }] }]).get("bot-x") ?? [];
   const merged = mergeChildAndStartedSessions(childSessions, started);
   const openWithStarted = await renderWorkerSession("idle", { childSessions: merged, subagents, watchers, runStatusPanelOpen: true });
-  assert.match(openWithStarted, /class="chat-run-status__count"> · 1 helper · 2 sessions · 1 waiting · 1 watcher</u);
+  assert.match(openWithStarted, /class="chat-run-status__count"> · 1 helper · 2 sessions · 1 waiting · 1 failed · 1 watcher</u);
   assert.match(openWithStarted, /2 sessions running/u);
   assert.match(openWithStarted, /aria-label=Open session Bot started session, Running, now/u);
   assert.ok(openWithStarted.indexOf(">Bot started session<") < openWithStarted.indexOf(">Operator child 9<"),
