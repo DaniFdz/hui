@@ -2458,6 +2458,11 @@ own toggle still closes it. */
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* A fold draws its body only while it is open, so its arrival is the whole of its motion; the close plays these frames
+     back from `lib/fold-motion.ts`. */
+  .chat-activity-group__body,
+  .tool-call-group__rows { animation: chat-fold-unfold var(--duration-normal) var(--ease-out); }
+
   .tool-call-row__title--live,
   .tool-call-group__label--live {
     background: linear-gradient(90deg, color-mix(in srgb, var(--text) 62%, transparent) 0%, var(--text-strong) 40%, color-mix(in srgb, var(--text) 62%, transparent) 70%);
@@ -2467,6 +2472,11 @@ own toggle still closes it. */
     color: transparent;
     animation: tool-call-shimmer 1.6s var(--ease-in-out) infinite;
   }
+}
+
+@keyframes chat-fold-unfold {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes tool-call-shimmer {
