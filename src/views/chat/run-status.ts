@@ -16,7 +16,8 @@
  * title with its first frame and painting the pill once that close has landed. Escape and an
  * outside click close it too, and so does the phone header's session-list control, whose tap the
  * panel would otherwise take; the header's model chip and context ring are the same lane, so a
- * press on either closes the panel and a press on the pill closes them.
+ * press on either closes the panel and a press on the pill closes them. The same sections are drawn on their own by
+ * `renderRunStatusSections`, under a bot's right sidebar, where that sidebar is the surface and the chat draws no pill.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { ref } from "lit/directives/ref.js";
@@ -841,18 +842,40 @@ function closeHeaderPickers(trigger: HTMLElement): void {
     .forEach((picker) => { picker.open = false; });
 }
 
-/** The Run status trigger and its popover, or nothing when this conversation has no goal, plan or recent batch. */
-export function renderRunStatus(props: RunStatusProps) {
+/**
+ * The Run status sections on their own, for a surface the chat does not own: a bot's right sidebar draws the same Goal,
+ * Plan, Helpers and Watchers under its Work section, so the bot's own chat keeps one place for them. The bot's started
+ * sessions are left out — Work already lists them — and a conversation holding none of the four draws nothing at all.
+ */
+export function renderRunStatusSections(props: RunStatusProps) {
   if (props.loading) return nothing;
-  const model = runStatus({
+  const model = runStatusModel(props, []);
+  if (!model.goal && !model.plan && !model.helpers && !props.watchers?.watchers.length) return nothing;
+  return html`<div class="bot-run-status" data-testid="bot-run-status">
+    ${renderGoal(props, model, props.id)}
+    ${renderPlan(props, model, props.id)}
+    ${renderHelpers(props, model, props.id)}
+    ${renderWatchers(props)}
+  </div>`;
+}
+
+/** The model both surfaces print, from one place, so the pill, the popover and a bot's sidebar cannot disagree. */
+function runStatusModel(props: RunStatusProps, childSessions: readonly SessionView[]): RunStatusModel {
+  return runStatus({
     goal: props.session.goal,
     progress: props.session.progress,
     subagents: props.subagents,
-    childSessions: props.childSessions,
+    childSessions,
     ...(props.watchers ? { watchers: props.watchers.watchers } : {}),
     streaming: props.streaming,
     waiting: props.waiting,
   });
+}
+
+/** The Run status trigger and its popover, or nothing when this conversation has no goal, plan or recent batch. */
+export function renderRunStatus(props: RunStatusProps) {
+  if (props.loading) return nothing;
+  const model = runStatusModel(props, props.childSessions);
   if (!model.visible) return nothing;
   const triggerId = `${props.id}-trigger`;
   const panelId = `${props.id}-panel`;

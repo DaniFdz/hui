@@ -2220,7 +2220,10 @@ card is registry state, so it is there immediately after a gateway restart.
 
 The actions group's leftmost control is **Run status**, present whenever the
 conversation has a goal, a plan, a recent batch of helpers, child sessions or background
-watchers; otherwise it is absent. It reads the most urgent state — Waiting for
+watchers; otherwise it is absent. A bot's chat draws none of it — neither the pill nor its
+popover — because the bot panel beside that chat is where its Goal, Plan, Helpers and
+Watchers are read (see [A bot's panel shows the run its chat
+carries](#a-bots-panel-shows-the-run-its-chat-carries-2026-12-14)). It reads the most urgent state — Waiting for
 your answer, Goal blocked, Working, Session waiting, Watcher failed, Helper failed,
 Session failed, Goal paused, Goal achieved, Done or Pursuing goal — followed by muted,
 unit-bearing live detail:
@@ -2246,7 +2249,7 @@ failed-child, watcher, run count and best facts. A fixed, aria-hidden dot follow
 there is no second count or “active” word. A changed active set replays one ping;
 streamed output with the same set retains its node and animation. Reduced motion
 disables the ping, not live detail updates.
-Header actions run left to right: the model chip, Run status, bot-panel toggle, Continue, Close pane (where present).
+Header actions run left to right: the model chip, Run status (on an ordinary conversation), bot-panel toggle, Continue, Close pane (where present).
 The context ring is not a header action: it sits in the composer's action row, immediately before the microphone.
 On a phone the navigation toggle is the first control of the header's leading group, at the left edge. The actions
 group's right edge stays fixed as the pill grows, so every control in it keeps its position. On a narrow pane or a
@@ -2613,11 +2616,13 @@ dialog states that subagents, including nested ones, are included.
 
 A session view carries `createdBy` (the bot that started it with `create_session`, see
 [Shapes](docs/api.md#shapes)) whenever one such bot exists and the session is not that bot's own forever chat.
-Opening that bot's chat and its Run status popover shows those sessions under the same **Sessions** section a
-parent shows its spawned children in, merged with whatever children it has of its own (a bot's chat has none
-today, but the merge holds regardless): the same lanes, tints, folds and head count, and the same pill count
-and escalation to **Session waiting** or **Session failed** once nothing of that chat's own is live, because the
-section draws whatever list it is given without asking where a row came from. A
+Opening that bot's chat and the panel beside it shows those sessions in the **Work** section's lanes, each row two lines
+with the state glyph, the state word and the line that says what it asks or how far it got, and one row opens its
+session. The lane order, the tints and the folds are the ones [the panel's Work
+already draws](#a-bots-panel-shows-the-work-it-started-2026-11-25), and both read the same projection; the section draws
+whatever list it is given without asking where a row came from. This supersedes the Run status popover as the place a
+bot's started sessions are read: a bot's chat draws no Run status at all (see [A bot's panel shows the run its chat
+carries](#a-bots-panel-shows-the-run-its-chat-carries-2026-12-14)). A
 session a `lead` record with no `createdByBot` predates the field; it is still credited by reading its first
 prompt's `[from @handle] ` bot tag from the transcript PI already keeps, resolved against the bot roster at read
 time rather than backfilled into the registry (see [Shapes](docs/api.md#shapes)).
@@ -4325,10 +4330,35 @@ lanes read from their live status: **Needs you** (a question waiting, an error, 
 machine, or a run that failed and left the session idle), **Working** (a turn starting, running or reconnecting) and
 **Recent** (everything else, a failed worktree creation included, since that is not a status). A session sits in one
 lane and is counted once; the section's header counts the lanes it has (*1 needs you · 1 working · 7 recent*) and a
-bot that started nothing says so in one calm line. Each row shows a status dot, the session's title, its status in words
-and how long ago it last moved; its link is `/sessions/<id>`, and a plain click or Enter opens that chat in the app,
+bot that started nothing says so in one calm line. Each row is two lines the operator can scan: a state glyph at its
+leading edge — a message mark for a question, an alert for a failure, an alert for a machine HUI cannot reach, a
+spinner for a turn at work, an unread dot, a quiet ring at rest — then the session's title, and under it its status in
+words ("Running", "Waiting for your answer", "Error", "Idle") followed by the one line the Run status section prints
+for the same session: the question it holds, why it stopped, the worktree it is preparing, its plan's done of total and
+current step, or its latest pull request. How long ago it last moved keeps the row's end. A row that needs the operator
+carries its tint and a rule down that leading edge, deepening under the pointer or the keyboard, and an unread row's
+title is heavy. Its link is `/sessions/<id>`, and a plain click or Enter opens that chat in the app,
 while a new-tab or new-window click (and Ctrl, ⌘, Shift or a middle click) keeps the bare link. The queue draws its
 first eight rows and **Show N more** draws the rest in place, per bot and never remembered.
+
+### A bot's panel shows the run its chat carries (2026-12-14)
+
+A bot's chat owns the run its operator reads: its Goal, its Task progress plan, the latest batch of helpers and its
+background watchers. The header pill that drew them on an ordinary conversation is not drawn on a bot's chat at all —
+not the trigger and not the popover — because the panel beside that chat is the surface, and the two would have said the
+same thing twice. The panel's overview draws those same four sections, in that order, in one card directly under
+**Work**: the goal with its controls and its measured runs, the plan with its steps, Recompute and total, the helper rows
+and the watcher rows, all the markup the popover holds and none of its own. A conversation with none of the four adds no
+card. The card follows the chat live, without the panel being reopened: a helper that starts, a plan that moves or a
+watcher that settles redraws it. A helper row opens that subagent's session as it does in the popover, and closes a
+popover only when it sits in one. The panel's content is built by the chat's own pane, which owns that conversation's
+goal editor, its plan refresh and its watchers, and it reports a change to the shell only when one of those inputs
+changes: an idle conversation redraws nothing. The docked panel stays open by default on a wide window and a phone opens
+it as a sheet (see [The bot panel is a profile you can resize and
+expand](#the-bot-panel-is-a-profile-you-can-resize-and-expand-2026-10-16)); a previous bot's run never paints on another
+bot's panel. With the panel closed, the bot-panel toggle carries the state as a 6px dot in its corner — the warn tone
+for a question, the danger tone for a failure, the accent while work is under way — and its accessible name stays
+*Show the bot panel*.
 
 ### A bot's roster row counts and lists the work it started (2026-11-25)
 

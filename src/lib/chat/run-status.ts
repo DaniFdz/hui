@@ -1,8 +1,8 @@
 /**
  * The chat header's Run status: the compact summary of a conversation's goal,
  * its Task progress plan, child sessions and the latest batch of helpers, the numbers the
- * trigger and its popover print, how the Sessions section sorts, folds and words each child,
- * and whether that popover is open. The view in
+ * trigger and its popover print, how the Sessions section and a bot panel's Work rows sort,
+ * fold and word each child, and whether that popover is open. The view in
  * `views/chat/run-status.ts` owns the markup and the app owns the state behind it.
  * The popover opens only when the operator opens it: a run never opens or closes
  * it, and neither does the width of the window.
@@ -306,9 +306,10 @@ function childSessionRank(session: SessionView): { row: RunStatusSessionRow; ran
 /**
  * The one line under a session's title, from fields its view already carries: what it asks, why it stopped, the worktree
  * it is preparing, how far its plan got, or the latest pull request it opened. A finished plan says how many steps it
- * finished, and a pull request rides along with it, because neither alone says the session is done with both.
+ * finished, and a pull request rides along with it, because neither alone says the session is done with both. A bot
+ * panel's Work row reads it too, so both lists say the same thing about the same session.
  */
-function childSessionDetail(session: SessionView, lane: RunStatusSessionLane): string | undefined {
+export function childSessionDetail(session: SessionView, lane: RunStatusSessionLane): string | undefined {
   const steps = session.progress?.steps ?? [];
   const done = steps.filter((step) => step.status === "completed").length;
   const step = currentStep(steps);

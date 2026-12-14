@@ -729,10 +729,7 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
     markdown: "Plan", steps: [{ step: "Verify", status: "in_progress" }],
   } };
   const subagents = [{ taskId: "a", sessionId: "child", parentSessionId: "s", title: "Helper", status: "running", startedAt: new Date().toISOString() }];
-  const html = await renderWorkerSession("idle", { session, subagents, mobileNavLayout: true,
-    bot: { bot: { id: "b", name: "Ada" }, panelOpen: false, onTogglePanel: () => {} },
-    onClosePane: () => {},
-  });
+  const html = await renderWorkerSession("idle", { session, subagents, mobileNavLayout: true, onClosePane: () => {} });
   assert.equal(html.match(/class="chat-run-status__activity-dot" aria-hidden="true"/gu)?.length, 2);
   assert.equal(html.match(/class="chat-run-status__count"> · 1 helper</gu)?.length, 2);
   assert.doesNotMatch(html, /side task active|1 active/u);
@@ -751,15 +748,13 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   assert.match(css, /\.chat-run-status__activity-ping \{[^}]*position: absolute;/su);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.chat-run-status__activity-ping \{ animation: none;/su);
   const actions = html.slice(html.indexOf('class="chat-pane__actions chat-pane__header-actions"'));
-  const controls = ['data-testid="run-status-trigger"', 'bot-panel-toggle', 'aria-label="Continue without a prompt"', 'aria-label="Close session pane"'];
+  const controls = ['data-testid="run-status-trigger"', 'aria-label="Continue without a prompt"', 'aria-label="Close session pane"'];
   let previous = -1;
   for (const control of controls) {
     const index = actions.indexOf(control);
     assert.ok(index > previous, "header control follows its predecessor: " + control);
     previous = index;
   }
-  assert.doesNotMatch(actions, /bot-call-toggle/u, "a bot chat's header draws no Call of its own: Call is the composer's round button and the panel profile's");
-  assert.doesNotMatch(actions, /bot-header-menu/u, "and no second menu sits beside the panel toggle");
   const leading = html.slice(html.indexOf('class="chat-pane__header-leading"'), html.indexOf('class="chat-pane__header-trailing"'));
   assert.match(leading, /class="chat-pane__header-leading">\s*<button class="btn btn--ghost btn--icon chat-icon-btn chat-pane__nav-toggle"/u, "navigation leads the header");
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
@@ -772,6 +767,36 @@ test("side work uses a keyed dot-only badge and the plan is always open", async 
   const moveAt = movable.indexOf('aria-label="Move panel"');
   assert.ok(navigationAt > 0 && moveAt > 0 && navigationAt < moveAt, "navigation comes before the pane handle");
   assert.doesNotMatch(await renderWorkerSession("idle", { mobileNavLayout: false }), /Open navigation/u, "a wide window draws no navigation toggle");
+});
+
+test("a bot chat draws no Run status pill: its panel toggle carries the run as a dot", async () => {
+  const session = { id: "s", title: "Build", group: "", cwd: "/repo", tool: "durable", status: "running", progress: {
+    markdown: "Plan", steps: [{ step: "Verify", status: "in_progress" }],
+  } };
+  const bot = (panelOpen: boolean, indicator?: "waiting" | "attention" | "running") => ({
+    bot: { id: "b", name: "Ada" }, panelOpen, panelId: "panel", ...(indicator ? { indicator } : {}), onTogglePanel: () => {},
+  });
+  const live = { session, streaming: true };
+  const closed = await renderWorkerSession("running", { ...live, bot: bot(false, "waiting") });
+  // The pill and its panel are gone whatever the conversation holds: a bot chat's run lives in the panel beside it.
+  assert.doesNotMatch(closed, /data-testid="run-status-trigger"|data-testid="run-status"|chat-run-status__trigger/u);
+  const header = headerOf(closed);
+  assert.match(header, /class="btn btn--ghost btn--icon chat-icon-btn bot-panel-toggle" aria-label=Show the bot panel/u, "the toggle keeps its clean name");
+  assert.match(closed, /<span class="bot-panel-toggle__dot" data-tone=waiting aria-hidden="true"><\/span>/u, "the closed panel says what it holds");
+  // An open panel already shows the run, and a chat with nothing to report marks nothing.
+  assert.doesNotMatch(await renderWorkerSession("running", { ...live, bot: bot(true, "waiting") }), /bot-panel-toggle__dot/u);
+  assert.doesNotMatch(await renderWorkerSession("running", { ...live, bot: bot(false) }), /bot-panel-toggle__dot/u);
+  const css = readStyles("../styles/bots.css");
+  assert.match(css, /\.bot-panel-toggle \{ position: relative; \}/u);
+  const dot = css.slice(css.indexOf(".bot-panel-toggle__dot {"), css.indexOf("}", css.indexOf(".bot-panel-toggle__dot {")));
+  assert.match(dot, /top: 4px;/u);
+  assert.match(dot, /inset-inline-end: 4px;/u);
+  assert.match(dot, /width: 6px;/u);
+  assert.match(dot, /height: 6px;/u);
+  assert.match(dot, /border-radius: var\(--radius-full\);/u);
+  assert.match(dot, /background: var\(--accent\);/, "a run with nothing to name is the accent");
+  assert.match(css, /\.bot-panel-toggle__dot\[data-tone="waiting"\] \{ background: var\(--warn\); \}/u);
+  assert.match(css, /\.bot-panel-toggle__dot\[data-tone="attention"\] \{ background: var\(--danger\); \}/u);
 });
 
 test("a bot chat's header keeps the panel toggle and no ⋯ menu", async () => {
@@ -939,8 +964,8 @@ test("the chat header keeps one row under 70px and gives a phone's row to the ch
   assert.doesNotMatch(styles, /\.chat-pane__model-chip \{[^}]*min-width: 104px;/su, "no rigid floor the chat's name has to pay for");
   assert.match(styles, /@container session-header \(max-width: 420px\) \{\s*(?:\/\*[\s\S]*?\*\/\s*)?\.chat-pane__model-chip \.chat-controls__inline-select-label \{ display: none; \}/u, "a phone's header writes one name, the chat's own");
 
-  // A bot chat carries the panel toggle too, and still leads with the model chip; the context ring moved to the
-  // composer, so the header no longer draws it.
+  // A bot chat carries the panel toggle and no Run status pill of its own, and still leads with the model chip; the
+  // context ring moved to the composer, so the header no longer draws it.
   const bot = await renderWorkerSession("running", {
     session: { ...SESSION_STARTED_BY_ADA, status: "running", bot: { id: "bot-ada", handle: "ada", name: "Ada" } },
     bot: { bot: ADA, panelOpen: false, panelId: "panel", onTogglePanel: () => {} },
@@ -950,7 +975,8 @@ test("the chat header keeps one row under 70px and gives a phone's row to the ch
   const header = headerOf(bot);
   assert.match(header, /data-testid="chat-model-chip"/u);
   assert.doesNotMatch(header, /data-testid="chat-context-chip"/u, "the ring is a composer control now");
-  assert.ok(header.indexOf("chat-run-status__trigger") < header.indexOf("bot-panel-toggle"), "the run's pill leads the bot's own control");
+  assert.doesNotMatch(header, /chat-run-status__trigger/u, "a bot's run state is the panel beside its chat, never a second pill");
+  assert.match(header, /bot-panel-toggle/u, "the panel toggle is the one bot control in the row");
 });
 
 test("the header's pickers and the composer's share one exclusive picker pattern", () => {

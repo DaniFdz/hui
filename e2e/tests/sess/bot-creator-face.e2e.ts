@@ -2,13 +2,13 @@
  * A Chief of Staff starts an ordinary session with create_session. No sidebar row carries a bot mark: the group the
  * session belongs to draws its chief's own face in the group header, one link per group that opens the chief's chat
  * while the row's title still opens the session; the open session's header shows a "Started by <chief>" chip that leads
- * to the chief's chat too (SESS-081). The chief's own chat also lists what it started: its Run status popover's Sessions
- * section shows the same sessions a parent's children draw in, sorted into lanes with the fold that hides the idle ones
- * and the count that tints what the operator owes, and the head takes the waiting child's word once nothing else is live
- * (SESS-082).
+ * to the chief's chat too (SESS-081). The chief's own chat draws no Run status pill: it lists what it started in the panel
+ * beside it, whose Work section draws those sessions in its lanes with the line that says what each asks, and one row
+ * opens its session (SESS-082).
  */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
+import { panelOverview } from "../bot/bot-panel.ts";
 
 const call = (name: string, input: unknown) => `E2E_CALL:${Buffer.from(JSON.stringify({ name, input })).toString("base64url")}`;
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -71,7 +71,7 @@ test("a session a chief started draws its chief in the group header, and its own
   }
 });
 
-test("a chief's own chat lists the sessions it started under Run status, in lanes, folds and an escalating count", { tags: ["SESS-082"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a chief's own chat draws no Run status pill, and its panel lists the sessions it started in Work's lanes", { tags: ["SESS-082"], platforms: ["web"] }, async ({ screen, hui }) => {
   const chief = await hui.createChief();
   const live = "Started by the chief, running";
   const asks = "Started by the chief, waiting";
@@ -110,41 +110,32 @@ test("a chief's own chat lists the sessions it started under Run status, in lane
     await settles(live, "running");
 
     await hui.open(`/bots/${chief.id}`);
-    const trigger = screen.getByTestId("run-status-trigger");
-    const popover = screen.getByLabel("Run status");
-    await expect(trigger).toBeVisible();
-    await trigger.tap();
-    await expect(popover).toBeVisible();
+    // A bot's chat draws no Run status pill of its own: its run is read in the panel beside it, docked open on a wide
+    // window and opened as a sheet on a phone (BOT-018, BOT-024).
+    await expect(screen.getByTestId("run-status-trigger")).toHaveCount(0);
+    await expect(screen.getByTestId("run-status")).toHaveCount(0);
+    const panel = await panelOverview(screen, chief.name);
 
-    // The same Sessions section a parent's own children draw in, fed by what the bot started instead: its head counts
-    // what it holds and names the tint, a question outranks live work, and a row's line is its name too.
-    const sessions = popover.getByRole("region", { name: "Sessions" });
-    const count = sessions.getByText("1 needs you", { exact: true });
-    await expect(count).toBeVisible();
-    await expect(count).toHaveAttribute("data-status", "waiting");
-    await expect(sessions.getByRole("button", { name: /^Open session /u }).first())
-      .toHaveAccessibleName(new RegExp(`^Open session ${escaped(asks)}, Waiting, ${escaped(question)}`, "u"));
-    const asking = sessions.getByRole("button", { name: new RegExp(`^Open session ${escaped(asks)}`, "u") });
-    await expect(asking).toHaveAttribute("data-session-kind", "waiting");
-    await expect(asking).toHaveAttribute("data-lane", "needs-you");
-    const working = sessions.getByRole("button", { name: new RegExp(`^Open session ${escaped(live)}`, "u") });
-    await expect(working).toHaveAttribute("data-session-kind", "running");
-    await expect(working).toHaveAttribute("data-lane", "working");
+    // Work draws what the bot started, nearest lane first, each row two lines: its title, then its state word and the
+    // line that says what it asks or how far it got.
+    const lane = (label: string) => panel.getByRole("list", { name: label, exact: true });
+    const asking = lane("Needs you").getByRole("link", { name: new RegExp(`^${escaped(asks)}`, "u") });
+    const working = lane("Working").getByRole("link", { name: new RegExp(`^${escaped(live)}`, "u") });
+    await expect(asking).toBeVisible();
+    await expect.poll(async () => (await lane("Needs you").boundingBox())!.y)
+      .toBeLessThan((await lane("Working").boundingBox())!.y);
+    await expect(asking).toContainText("Waiting for your answer");
+    await expect(asking).toContainText(question);
+    await expect(working.getByText("Running", { exact: true })).toBeVisible();
+    // The child that finished spends its row in Recent, where it is read, never in a lane that asks for something.
+    await expect(lane("Recent").getByRole("link", { name: new RegExp(`^${escaped(rest)}`, "u") })).toHaveCount(1);
+    await expect(lane("Working")).toHaveCount(1);
 
-    // The finished child spends no room of its own: it sits behind the idle fold until the operator opens it.
-    const idleFold = sessions.getByTestId("run-status-sessions-idle-fold");
-    await expect(idleFold.getByText(/^1 idle/u)).toBeVisible();
-    const resting = sessions.getByRole("button", { name: new RegExp(`^Open session ${escaped(rest)}`, "u") });
-    await expect(resting).toBeHidden();
-    await idleFold.getByText(/^1 idle/u).tap();
-    await expect(resting).toBeVisible();
-    await expect(resting).toHaveAttribute("data-lane", "idle");
-
-    // Once the live child settles, the question is all that is left: the head takes its word and keeps the tint.
+    // The panel follows the run without being reopened: once the live child settles, Working is gone and Recent holds it.
     await hui.provider.release();
     await settles(live, "idle");
-    await expect(popover.getByTestId("run-status-head-close").getByText("Session waiting", { exact: true })).toBeVisible();
-    await expect(count).toHaveAttribute("data-status", "waiting");
+    await expect(lane("Working")).toHaveCount(0);
+    await expect(lane("Recent").getByRole("link", { name: new RegExp(`^${escaped(live)}`, "u") })).toHaveCount(1);
 
     await asking.tap();
     await expect.poll(() => hui.url()).toMatch(new RegExp(`/sessions/${waiting.id}$`, "u"));
