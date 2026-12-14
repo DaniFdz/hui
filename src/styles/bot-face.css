@@ -22,11 +22,11 @@ hui-bot-face > svg { display: block; width: 100%; height: 100%; overflow: visibl
 
 hui-bot-face .fx { transform-box: fill-box; transform-origin: 50% 100%; }
 hui-bot-face .bot-face__shadow { transform-box: fill-box; transform-origin: 50% 50%; }
-hui-bot-face .bot-face__gaze { transition: transform .32s cubic-bezier(.3, .7, .2, 1); }
-hui-bot-face .bot-face__eyes { transform-box: fill-box; transform-origin: 50% 50%; transition: transform .06s ease-out; }
+hui-bot-face .bot-face__gaze { transition: transform var(--duration-slow) var(--ease-out); }
+hui-bot-face .bot-face__eyes { transform-box: fill-box; transform-origin: 50% 50%; transition: transform var(--duration-fast) var(--ease-out); }
 hui-bot-face .bot-face__eyes.blink { transform: scaleY(.08); }
 hui-bot-face .e { display: none; }
-hui-bot-face .e-open { transform-box: fill-box; transform-origin: 50% 50%; transition: transform .25s ease; }
+hui-bot-face .e-open { transform-box: fill-box; transform-origin: 50% 50%; transition: transform var(--duration-slow) var(--ease-out); }
 hui-bot-face svg:is([data-eyes="open"], [data-eyes="squint"], [data-eyes="wide"], [data-eyes="sad"]) .e-open,
 hui-bot-face svg[data-eyes="sad"] .e-brow,
 hui-bot-face svg[data-eyes="closed"] .e-closed,
@@ -37,25 +37,25 @@ hui-bot-face svg[data-eyes="wide"] .e-open { transform: scale(1.14); }
 hui-bot-face svg[data-eyes="sad"] .e-open { transform: scale(.84); }
 hui-bot-face .bot-face__thoughts { display: none; }
 hui-bot-face svg[data-state="memory"] .bot-face__thoughts { display: inline; }
-hui-bot-face .bot-face__thoughts circle { animation: bot-face-float 2.4s ease-in-out infinite; }
+hui-bot-face .bot-face__thoughts circle { animation: bot-face-float 2.4s var(--ease-in-out) infinite; }
 
-hui-bot-face svg[data-state="idle"] .bot-face__squash { animation: bot-face-breathe 3.4s ease-in-out infinite; }
-hui-bot-face svg[data-state="idle"] .bot-face__tilt { animation: bot-face-sway 7s ease-in-out infinite; }
-hui-bot-face svg[data-state="sleeping"] .bot-face__squash { animation: bot-face-deep 4.8s ease-in-out infinite; }
-hui-bot-face svg[data-state="thinking"] .bot-face__squash { animation: bot-face-breathe 3s ease-in-out infinite; }
-hui-bot-face svg[data-state="thinking"] .bot-face__tilt { animation: bot-face-ponder 3.6s ease-in-out infinite; }
-hui-bot-face svg[data-state="working"] .bot-face__bob { animation: bot-face-bob .84s ease-in-out infinite; }
-hui-bot-face svg[data-state="working"] .bot-face__squash { animation: bot-face-bobsquash .84s ease-in-out infinite; }
-hui-bot-face svg[data-state="working"] .bot-face__shadow { animation: bot-face-bobshadow .84s ease-in-out infinite; }
-hui-bot-face svg[data-state="waiting"] .bot-face__tilt { animation: bot-face-ask 2.8s ease-in-out infinite; }
-hui-bot-face svg[data-state="waiting"] .bot-face__bob { animation: bot-face-hop 2.8s ease-in-out infinite; }
-hui-bot-face svg[data-state="waiting"] .bot-face__squash { animation: bot-face-hopsquash 2.8s ease-in-out infinite; }
-hui-bot-face svg[data-state="memory"] .bot-face__squash { animation: bot-face-deep 4.8s ease-in-out infinite; }
+hui-bot-face svg[data-state="idle"] .bot-face__squash { animation: bot-face-breathe 3.4s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="idle"] .bot-face__tilt { animation: bot-face-sway 7s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="sleeping"] .bot-face__squash { animation: bot-face-deep 4.8s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="thinking"] .bot-face__squash { animation: bot-face-breathe 3s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="thinking"] .bot-face__tilt { animation: bot-face-ponder 3.6s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="working"] .bot-face__bob { animation: bot-face-bob .84s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="working"] .bot-face__squash { animation: bot-face-bobsquash .84s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="working"] .bot-face__shadow { animation: bot-face-bobshadow .84s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="waiting"] .bot-face__tilt { animation: bot-face-ask 2.8s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="waiting"] .bot-face__bob { animation: bot-face-hop 2.8s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="waiting"] .bot-face__squash { animation: bot-face-hopsquash 2.8s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="memory"] .bot-face__squash { animation: bot-face-deep 4.8s var(--ease-in-out) infinite; }
 hui-bot-face svg[data-state="error"] .bot-face__squash { transform: scale(1.05, .92); }
-hui-bot-face svg[data-state="error"] .bot-face__tilt { animation: bot-face-droop 5.5s ease-in-out infinite; }
-hui-bot-face svg[data-state="done"] .bot-face__bob { animation: bot-face-jump .95s cubic-bezier(.3, .6, .3, 1) 1; }
-hui-bot-face svg[data-state="done"] .bot-face__squash { animation: bot-face-jumpsquash .95s ease-in-out 1; }
-hui-bot-face svg[data-state="done"] .bot-face__shadow { animation: bot-face-jumpshadow .95s ease-in-out 1; }
+hui-bot-face svg[data-state="error"] .bot-face__tilt { animation: bot-face-droop 5.5s var(--ease-in-out) infinite; }
+hui-bot-face svg[data-state="done"] .bot-face__bob { animation: bot-face-jump .95s var(--ease-out) 1; }
+hui-bot-face svg[data-state="done"] .bot-face__squash { animation: bot-face-jumpsquash .95s var(--ease-in-out) 1; }
+hui-bot-face svg[data-state="done"] .bot-face__shadow { animation: bot-face-jumpshadow .95s var(--ease-in-out) 1; }
 hui-bot-face svg[data-state="offline"] { opacity: .75; }
 
 @keyframes bot-face-breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(.985, 1.03); } }
