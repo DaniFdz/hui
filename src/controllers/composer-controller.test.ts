@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { beforeEach, test, vi } from "vitest";
-import type { Attachment, QueueSnapshot, RuntimeCommand, SessionConnection, SessionSnapshot, SessionView } from "../api/sessions.ts";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, test, vi } from "vitest";
+import type { Attachment, QueueSnapshot, QuestionResponse, RuntimeCommand, RuntimeQuestion, SessionConnection, SessionSnapshot, SessionView } from "../api/sessions.ts";
 import { MAX_UPLOAD_FILE_BYTES } from "../api/files.ts";
 import { MAX_ATTACHMENT_BYTES, MAX_FILES_PANE_BYTES } from "../lib/attachments.ts";
 import type { ComposerDraft } from "../lib/composer/drafts.ts";
@@ -9,6 +10,8 @@ import { clearSideChat, sideChatFor } from "../lib/session/side-chat-store.ts";
 import type { ComposerControl, ComposerEditor } from "../lib/composer/editor.ts";
 import { ComposerController } from "./composer-controller.ts";
 import { ConversationController } from "./conversation-controller.ts";
+
+const source = readFileSync(new URL("./composer-controller.ts", import.meta.url), "utf8");
 
 /**
  * A stand-in for the mounted rich editor over one plain string: the controller only ever reads and writes its control,
@@ -67,8 +70,11 @@ const fake = vi.hoisted(() => ({
   steerNows: [] as { id: string; resolve: () => void; reject: (error: Error) => void }[],
   sideQuestions: [] as { id: string; question: string; resolve: (result: { question: string; answer: string; model: string }) => void; reject: (error: Error) => void }[],
   rewrites: [] as { prompt: string; sessionId?: string; signal?: AbortSignal; resolve: (result: { prompt: string; model: string }) => void; reject: (error: Error) => void }[],
+  answers: [] as { id: string; questionId: string; answer: QuestionResponse; resolve: () => void; reject: (error: Error) => void }[],
 }));
 vi.mock("../api/sessions.ts", () => ({
+  answerQuestion: (id: string, questionId: string, answer: QuestionResponse) =>
+    new Promise<void>((resolve, reject) => fake.answers.push({ id, questionId, answer, resolve, reject })),
   recomputeSessionProgress: (id: string) => new Promise<void>((resolve, reject) => fake.progressRequests.push({ id, resolve, reject })),
   loadCommands: (id: string) => new Promise<RuntimeCommand[]>((resolve, reject) => fake.commandRequests.push({ id, resolve, reject })),
   mutateQueuedMessage: (id: string, mutation: unknown) => new Promise<void>((resolve, reject) => fake.mutations.push({ id, mutation, resolve, reject })),
@@ -117,9 +123,14 @@ beforeEach(() => {
   fake.steerNows = [];
   fake.sideQuestions = [];
   fake.rewrites = [];
+  fake.answers = [];
 });
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 /** A key as the rich editor hands it to the menus: the surface's own, with the preventions it recorded. */
 function pressKey(key: string) {
@@ -145,6 +156,10 @@ function composer(selected: { current: SessionView | undefined }, options: { emb
     stopping: false,
     streaming: options.streaming ?? false,
     transcript: [],
+    /** The question the gateway is waiting on, which the composer answers and then holds for its fold. */
+    question: undefined as RuntimeQuestion | undefined,
+    /** Focus goes back to the composer once the answer is sent, which the real conversation controller does. */
+    restoreQuestionFocus: () => {},
     // The lock half of the controller's port; `conversation-controller.test.ts` proves what the clock does with it.
     setStreaming(next: boolean) { stand.streaming = next; },
   };
@@ -1088,4 +1103,86 @@ test("a draft HUI writes itself takes the rewrite card and its undo target with 
   assert.deepEqual({ ...controller.props().promptRewrite }, { phase: "idle" }, "a draft HUI sets directly clears the card too");
   controller.props().onUndoPromptRewrite();
   assert.equal(state.value, "a rewound draft", "and Undo leaves the rewound draft alone");
+});
+
+test("an answered questionnaire is sent at once, and its row stays under every later turn", async () => {
+  const selected = { current: { id: "s1", status: "running" } as SessionView };
+  const { controller, conversation, notes, updates } = composer(selected);
+  const question: RuntimeQuestion = { id: "q1", method: "questionnaire", title: "Storage", questions: [{ header: "Storage", question: "Which store?", multiSelect: false, options: [], input: "options" }] };
+  const live = conversation as unknown as { question: RuntimeQuestion | undefined };
+  live.question = question;
+  assert.equal(controller.props().answeredQuestion, undefined, "no row is drawn before an answer is sent");
+
+  controller.props().onAnswerQuestion({ answers: [{ selected: ["Postgres"] }] });
+  assert.equal(fake.answers.length, 1, "the answer starts at once, before anything is drawn");
+  assert.deepEqual(fake.answers[0]!.answer, { answers: [{ selected: ["Postgres"] }] });
+  // What the chat draws its working indicator and waiting badge from is the conversation's question, and it is clear:
+  // the answered card is a separate prop, so neither has to wait for its row.
+  assert.equal(live.question, undefined, "the question in front is clear, so the working indicator and the waiting badge are back");
+  assert.equal(controller.props().answeredQuestion, question, "and the card the operator answered is drawn as its row");
+
+  fake.answers[0]!.resolve();
+  await settle();
+  assert.equal(controller.props().answeredQuestion, question, "the row outlives the request that sent it");
+  assert.deepEqual(notes, [], "and the answer said nothing");
+
+  // The row is content, not a confirmation that expires: a later turn leaves it where it is, however many frames that
+  // turn draws.
+  const drawn = updates();
+  controller.props().onSendPrompt("and the next thing", [], "prompt");
+  assert.equal(fake.prompts.length, 1, "a prompt after the answer goes out as it always did");
+  fake.prompts[0]!.resolve();
+  await settle();
+  assert.equal(live.question, undefined, "with nothing answering in front");
+  assert.equal(controller.props().answeredQuestion, question, "and the row is still there under the turn it started");
+  assert.ok(updates() > drawn, "which the view is told about as that turn arrives");
+
+  // Nothing on this path waits on a clock: the row is held until it is replaced or the composer goes.
+  assert.doesNotMatch(source, /setTimeout/u, "the held row needs no timer");
+});
+
+test("an answer the gateway refuses takes the row away and puts the questions back", async () => {
+  const selected = { current: { id: "s1", status: "running" } as SessionView };
+  const { controller, conversation, notes } = composer(selected);
+  const question: RuntimeQuestion = { id: "q1", method: "questionnaire", title: "Storage", questions: [{ header: "Storage", question: "Which store?", multiSelect: false, options: [], input: "options" }] };
+  const live = conversation as unknown as { question: RuntimeQuestion | undefined };
+  live.question = question;
+  controller.props().onAnswerQuestion({ cancelled: true });
+  assert.equal(controller.props().answeredQuestion, question, "a cancel draws its row too");
+
+  fake.answers[0]!.reject(new Error("gateway unreachable"));
+  await settle();
+  assert.equal(controller.props().answeredQuestion, undefined, "a refused answer leaves no row behind");
+  assert.equal(live.question, question, "and the question is back in front, as it always was");
+  assert.deepEqual(notes, ["error:gateway unreachable"]);
+});
+
+test("only the chat that answered keeps its row, and a newer question or the composer leaving takes it away", () => {
+  const selected = { current: { id: "s1", status: "running" } as SessionView };
+  const { controller, conversation } = composer(selected);
+  const question: RuntimeQuestion = { id: "q1", method: "questionnaire", title: "Storage", questions: [{ header: "Storage", question: "Which store?", multiSelect: false, options: [], input: "options" }] };
+  const live = conversation as unknown as { question: RuntimeQuestion | undefined };
+  live.question = question;
+  controller.props().onAnswerQuestion({ answers: [{ selected: ["Postgres"] }] });
+  assert.equal(controller.props().answeredQuestion, question, "the session that was answered keeps its row");
+
+  selected.current = { id: "s2", status: "idle" } as SessionView;
+  assert.equal(controller.props().answeredQuestion, undefined, "and another chat never draws a confirmation it never asked for");
+
+  selected.current = { id: "s1", status: "running" } as SessionView;
+  live.question = { ...question, id: "q2" };
+  assert.equal(controller.props().answeredQuestion, undefined, "a newer question takes the dock, and the row goes with it");
+  controller.props().onAnswerQuestion({ cancelled: true });
+  assert.equal(controller.props().answeredQuestion?.id, "q2", "whose own answer is the row that stays");
+
+  // A question that is not a questionnaire has no confirmed row to draw, so it goes as it always did.
+  live.question = { id: "q3", method: "secret", title: "Token?" };
+  controller.props().onAnswerQuestion({ value: "abc" });
+  assert.equal(controller.props().answeredQuestion, undefined, "only a questionnaire keeps a row");
+
+  live.question = question;
+  controller.props().onAnswerQuestion({ cancelled: true });
+  assert.equal(controller.props().answeredQuestion, question, "the row comes back with the card that was just answered");
+  controller.dispose();
+  assert.equal(controller.props().answeredQuestion, undefined, "the composer leaving the page takes its row with it");
 });

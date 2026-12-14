@@ -482,7 +482,7 @@ test("a decision card leaves Needs you by itself once its session is answered in
   await expect(answer).toHaveCount(1);
   await answer.getByTestId("question-option").filter({ hasText: "The page and its route" }).tap();
   await answer.getByRole("button", "Submit").tap();
-  await expect(answer).toBeHidden();
+  await expect(answer.getByTestId("question-resolved")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 
   // Back on the Dashboard in the app, with no reload, the card has gone: nobody dismissed it and the board was never
@@ -544,6 +544,10 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   await expect(row(screen, "Alpha queue")).toBeVisible();
   await expect(row(screen, "Beta queue")).toHaveCount(0);
   await expect(filters.getByRole("button", "Clear", { exact: true })).toBeVisible();
+
+  // The line keeps a settled copy for assistive technology from the start, so each read waits on the counted copy.
+  await expect.poll(() => hui.textOf(screen.getByTestId("dashboard-stats"))).toMatch(/^\s*0\s*Needs you\s*1\s*In flight\s*0\s*Ready & Parked\s*$/u);
+  await expect.poll(() => hui.textOf(count)).toMatch(/^\s*1 of 2 sessions\s+1 of 2 sessions/u);
 
   // The pickers combine with the search: under it Alpha is the only session left and it runs, so Idle has nothing
   // left to show.

@@ -65,6 +65,11 @@ test("a donut slice and its legend row name the model, and the rest of the model
   assert.match(source, /index === rows\.length - 1 \? "var\(--muted\)"/u, "the other models' slice never reuses a model's colour");
 });
 
+test("a counted figure travels as a whole number, never through a fraction", () => {
+  // `number` is Intl's own format: handed to the count as it is, the frames on the way read "12.487".
+  assert.match(source, /\.format=\$\{\(frame: number\) => format\(Math\.round\(frame\)\)\}/u, "the count rounds before it formats");
+});
+
 /** A template's text with every nested template and value in place; handlers and directives drop out. */
 function text(value: unknown): string {
   if (Array.isArray(value)) return value.map(text).join("");

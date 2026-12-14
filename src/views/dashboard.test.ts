@@ -179,7 +179,7 @@ function row(sessionId: string, overrides: Partial<CoordinationSessionRow> = {})
 function view(overrides: Partial<DashboardProps> = {}) {
   return renderDashboard({
     groups: [], sessionsLoading: false, sessionsError: "", board: undefined, boardError: "", tab: "work", focusedAskId: null,
-    filters: EMPTY_FILTERS, busy: new Set(), busyAskIds: new Set(), actionError: "",
+    filters: EMPTY_FILTERS, busy: new Set(), busyAskIds: new Set(), resolvingAskIds: new Map(), actionError: "",
     metrics: undefined, metricsError: "", workers: [], workersError: "", chart: chart(), expandedLists: new Set(),
     expandedRows: new Set(),
     expandedAskIds: new Set(), askDraftsByAsk: new Map(), askStepByAsk: new Map(), askErrorByAsk: new Map(), now: NOW,
@@ -342,7 +342,7 @@ test("the work view is three lanes, each holding what the operator can do next",
   assert.match(lane(markup, "ready"), /Unread answer/u);
   assert.match(lane(markup, "needs-you"), /dashboard-row__failure">The provider answered 500\./u);
   assert.match(lane(markup, "flight"), /dashboard-row__progress">Running/u);
-  assert.deepEqual([...markup.matchAll(/data-lane=([\w-]+)>\s*<strong class="dashboard-stat__count">(\d+)/gu)].map((match) => `${match[1]} ${match[2]}`),
+  assert.deepEqual([...markup.matchAll(/data-lane=([\w-]+)>\s*<strong class="dashboard-stat__count"><hui-count [^>]*>(\d+)<\/hui-count>/gu)].map((match) => `${match[1]} ${match[2]}`),
     ["needs-you 3", "flight 1", "ready 2"], "the stat strip counts one cell per lane");
   assert.equal(markup.match(/class="dashboard-stat"/gu)?.length, 3, "three cells, not five");
 });
@@ -747,7 +747,7 @@ test("a card speaks for its session, so the same decision is not drawn twice", (
   assert.deepEqual(cardIds(markup), ["q1"]);
   assert.deepEqual(rowIds(workArea(markup)), [], "the card holds the decision, and the session behind it is not a second row");
   assert.deepEqual(laneKeys(markup), ["needs-you"], "and a lane with no session of its own is not drawn");
-  assert.match(markup, /dashboard-stat__count">1</u, "the strip still counts it");
+  assert.match(markup, /dashboard-stat__count"><hui-count [^>]*>1<\/hui-count>/u, "the strip still counts it");
 });
 
 test("a stopped session no card speaks for keeps its Resume and its title's link, and only a card's own question answers in place", () => {
@@ -791,7 +791,7 @@ test("the stat strip, the count line and the filters narrow together, and a deci
   const render = view({ groups, board: board([], [asked]), onFilters: (patch) => patches.push(patch) });
   const markup = text(render);
   assert.match(markup, /<input type="search" aria-label="Search sessions" placeholder="Search title, project or decision"/u);
-  assert.match(markup, /dashboard-count__matched">3 of 3 sessions<\/strong>\s*<span class="dashboard-count__asks">· 1 decision</u);
+  assert.match(markup, /dashboard-count__matched" aria-hidden="true"><hui-count [^>]*>3<\/hui-count> of <hui-count [^>]*>3<\/hui-count> sessions<\/strong>\s*<span class="sr-only">3 of 3 sessions<\/span>\s*<span class="dashboard-count__asks">· 1 decision</u);
   const drawn = pickers(render);
   assert.deepEqual(drawn.map((picker) => [picker.label, picker.value]), [["Group", "all"], ["Status", "all"], ["Worker", "all"]]);
   assert.deepEqual(drawn[0]!.options.map(({ value, label }) => ({ value, label })), [
@@ -813,7 +813,7 @@ test("the stat strip, the count line and the filters narrow together, and a deci
   const byStatus = page({ groups, board: board([], [asked]), filters: { ...EMPTY_FILTERS, status: "running" } });
   assert.deepEqual(cardIds(byStatus), [], "a decision carries no status, so a status filter leaves it out");
   assert.deepEqual(rowIds(byStatus), ["run"]);
-  assert.deepEqual([...byStatus.matchAll(/data-lane=([\w-]+)>\s*<strong class="dashboard-stat__count">(\d+)/gu)].map((match) => match[2]), ["0", "1", "0"]);
+  assert.deepEqual([...byStatus.matchAll(/data-lane=([\w-]+)>\s*<strong class="dashboard-stat__count"><hui-count [^>]*>(\d+)<\/hui-count>/gu)].map((match) => match[2]), ["0", "1", "0"]);
 });
 
 test("a group name too long for its choice is shortened there so the count stays readable", () => {
@@ -1142,6 +1142,7 @@ test("the CSS lays the two views out one at a time, keeps the thumbs at 44px and
 test("each host metric shows its value, marks one above 85% and says when the host can't report it", () => {
   const markup = hostPage({ metrics: metrics() });
   const cpu = part(markup, "metric-cpu");
+  assert.match(cpu, /dashboard-metric__value"><hui-count [^>]*>42%<\/hui-count>/u, "the figure travels to its new value instead of jumping to it");
   assert.match(cpu, /42%/u);
   assert.match(cpu, /Load 2\.00 · 1\.50 · 1\.00 · 10 cores/u);
   assert.match(cpu, /aria-valuenow=42/u);
@@ -1155,6 +1156,7 @@ test("each host metric shows its value, marks one above 85% and says when the ho
   assert.match(part(markup, "metric-gateway"), /3%[\s\S]*CPU of one core · 200\.0 MiB resident/u);
   const busy = hostPage({ metrics: metrics({ gpu: { percent: 97 }, network: { rxBytesPerSecond: 2048, txBytesPerSecond: 512 } }) });
   assert.match(part(busy, "metric-gpu"), /dashboard-metric--high[\s\S]*97%/u);
+  assert.match(part(busy, "metric-network"), /dashboard-metric__value">↓/u, "two rates in one cell stay one string, never a count");
   assert.match(part(busy, "metric-network"), /↓\u00a02\u00a0KiB\/s ↑\u00a0512\u00a0B\/s/u);
 });
 
@@ -1289,4 +1291,38 @@ test("a card with nothing but its question says so when its context opens, rathe
     "a card that has something to say says it instead");
   assert.match(card(page({ board: board([], [full]), expandedAskIds: new Set(["a2"]) }), "a2"), /dashboard-ask__context-value">The plan needs a sign-off\./u);
   assert.doesNotMatch(card(page({ board: board([], [bare]) }), "a1"), /dashboard-ask__context"/u, "a folded card draws no panel at all");
+});
+
+test("a delivered card confirms itself where it stands, and folds away", () => {
+  const groups = listed(session("runner", { status: "waiting" }));
+  const deliverable = ask("a1", { options: [{ id: "right", label: "Retry the checkout" }] });
+  const opened = card(page({ groups, board: board([row("runner")], [deliverable]) }), "a1");
+  assert.doesNotMatch(opened, /data-resolved=true/u, "a card says whether it is resolving");
+  assert.doesNotMatch(opened, /dashboard-ask__resolved/u, "the card waiting for an answer draws its question and its actions");
+  assert.match(opened, /dashboard-ask__send/u);
+
+  const resolving = card(page({ groups, board: board([row("runner")], [deliverable]), resolvingAskIds: new Map([["a1", "Answer sent"]]) }), "a1");
+  assert.match(resolving, /data-resolved=true/u, "the stylesheet folds the card on this attribute");
+  assert.match(resolving, /<p class="dashboard-ask__resolved" role="status">[\s\S]*dashboard-ask__resolved-label">Answer sent</u,
+    "one row says the answer was sent");
+  assert.match(resolving, /dashboard-chip--kind/u, "the head still names what was decided");
+  assert.match(resolving, /dashboard-ask__session/u);
+  assert.match(resolving, /dashboard-ask__title">Which scope\?/u);
+  assert.doesNotMatch(resolving, /dashboard-option|dashboard-ask__send|dashboard-ask__dismiss|dashboard-ask__actions|dashboard-ask__text|dashboard-ask__context-toggle|<input|<button/u,
+    "nothing is left on it to answer, dismiss, type into or open with a keyboard");
+  assert.doesNotMatch(resolving, /dashboard-ask__question/u, "the question itself has gone with them");
+});
+
+test("a resolving card folds from the height it was read at, and nothing at all when motion is reduced", () => {
+  const css = readFileSync(new URL("../styles/dashboard.css", import.meta.url), "utf8");
+  assert.match(css, /\.dashboard-ask\[data-resolved="true"\] \{[^}]*max-height: var\(--dashboard-ask-height, 36rem\);[^}]*overflow: hidden;[^}]*animation: dashboard-ask-fold var\(--duration-slow, 300ms\) var\(--ease-out, cubic-bezier\(0\.16, 1, 0\.3, 1\)\) both;/su,
+    "the fold runs from the measured height, over the shared tokens");
+  assert.match(css, /@keyframes dashboard-ask-fold \{[\s\S]*?100% \{ height: 0; max-height: 0; padding-block: 0; border-width: 0; opacity: 0; transform: translateY\(-6px\); \}/u,
+    "and closes to nothing, its padding and border with it, fading as it lifts");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.dashboard-ask\[data-resolved="true"\] \{ height: auto; max-height: none; animation: none; \} \}/u);
+  assert.match(css, /\.dashboard-ask__resolved \{ display: flex;[^}]*min-width: 0/u, "the confirmed row fits a phone's card");
+  // The card measures itself as the press on it lands, while it still holds what the fold takes away.
+  const source = readFileSync(new URL("./dashboard.ts", import.meta.url), "utf8");
+  assert.match(source, /@click=\$\{measureAskCard\}/u);
+  assert.match(source, /card\.style\.setProperty\("--dashboard-ask-height", `\$\{card\.getBoundingClientRect\(\)\.height\}px`\);/u);
 });
