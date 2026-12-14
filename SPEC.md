@@ -14,7 +14,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 |---|---|
 | `sidebar-agent-card` — identity card at the top | removed; HUI has no agent identity selector |
 | `sidebar-brand` — brand line with actions | the collapse toggle at the top-left (wide layout), then the Agents and Bots switch; session search is the field below it |
-| `sidebar-nav` — page destinations | Contributions, Sessions, Usage, then Settings; no Home entry. Both the Agents and Bots lists show it. Automations, Plugins and Skills live in Settings. Other retained pages stay reachable by URL and the command palette; dropped OpenClaw routes are absent |
+| `sidebar-nav` — page destinations | Dashboard, Sessions, Usage, then Settings; no Home entry. Both the Agents and Bots lists show it. Automations, Plugins and Skills live in Settings. Other retained pages stay reachable by URL and the command palette; dropped OpenClaw routes are absent |
 | `sidebar-online` / session sections — collapsible groups of rows | groups, flattened, with session rows |
 | `sidebar-footer-bar` — identity + connection state | keeps the gateway serving this page, whose menu lists the others; Settings is the last sidebar destination |
 | main region — header, body, composer | session header, transcript, composer |
@@ -245,76 +245,6 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   keychain, so the orgs can be given to a worker; a session signed in before
   that reads *Sign in needed*, and `hui doctor` lists each org with no session
   in HUI's own directory (report only, since the sign-in runs in a browser).
-- Contributions (first sidebar destination) has two tabs, *GitHub* (default)
-  and *Calendar*; the browser remembers the choice, and GitHub is read only
-  once its tab is shown. The GitHub tab charts the GitHub activity of every
-  account signed in to `gh` on the HUI machine: a GitHub-style calendar (a
-  square per local day, month and Mon/Wed/Fri labels, Less→More legend, hover
-  for the day's count) and a bar per week (hover for the week's count). One *Commits* / *Pull requests*
-  switch (default commits) drives both charts: commits authored on default
-  branches, as GitHub search indexes them, or pull requests opened. An *Account*
-  picker narrows both to one login (default *All accounts*). The browser
-  remembers both choices; a remembered login that is no longer signed in shows
-  *All accounts* until it returns. GitHub's year list
-  beside the charts (a scrolling row on narrow screens) picks *Last 12 months*
-  (default) or a calendar year, from this year back to the oldest account's
-  creation; the current year leaves its future days blank.
-  Data comes from GitHub search, not the contribution calendar API,
-  which is empty for Enterprise Managed Users. Accounts other than the active
-  one are read with their own `gh` token, used only on the gateway. Results are
-  cached for 15 minutes; *Refresh* reads again. Reaching GitHub's search rate
-  limit waits about a minute instead of failing. An account that fails shows
-  its error above the charts while the others still render, and a year that
-  fails to load leaves the previous one selected; with no account, the page
-  links to Settings → Integrations.
-- The Calendar tab opens on one week (Monday first, *Previous week* / *This
-  week* / *Next week*, never past the current week, and *Refresh*) of the
-  operator's HUI sessions: subagent sessions are left out, archived ones
-  included. Selecting a non-future date heading opens that day as one
-  full-width column. *Previous day* / *Today* / *Next day* navigate days,
-  never past the current activity day; *Back to week* shows the week containing
-  the selected day. Grouping is retained, as is item focus when that item has
-  activity in the new period. Titles, counts, totals, session breakdowns and
-  card totals refer only to the selected day or week; the *Hours per day*
-  chart appears only in Week. Loading disables date navigation; a failed
-  request keeps the previous period and shows the error. The date/view is not
-  saved between visits. A session was worked on from one message to the next until 30
-  minutes pass without one. *Group by* (remembered by the browser) chooses what
-  the grid draws as one color: *Project* (default), the Git repository a session
-  ran in, which its worktrees and subdirectories share (`~` for the home
-  directory, a folder's own name outside Git); *Group*, the sidebar group
-  (*Other* when ungrouped); or *Session*. A project's or group's sessions merge
-  visually into one block wherever they are at most 30 minutes apart. The
-  recorded activity totals remain unions of the original session blocks;
-  visual joining never adds idle time, and grouping never changes the total.
-  A day runs from
-  5 AM to 5 AM, so late-night work stays in the column of the day it began; the
-  hour axis covers 9 AM to 6 PM and every block. Colors come from the session
-  palette, then the same colors shaded, busiest in the selected period first, repeating after sixteen.
-  Overlapping blocks share their day in side-by-side lanes and widen into lanes
-  nothing beside them uses; a block too narrow for its name shows only its
-  color, and a one-message block is drawn 30 minutes tall.
-  Today's column is tinted with a line at the current time. Activating a block
-  opens a card beside it (below it on narrow screens) with its name, day,
-  start–end and recorded activity for that day's part, and its total for the selected day or week.
-  Under *Session* it shows the
-  session's project, group and model, the operator's first message in the block
-  and *Open session*; under *Project* or *Group* it lists the block's sessions,
-  most time first, with their recorded time in that day's part and first message,
-  in a scrollable list, each opening its session. Escape or a click elsewhere closes it. The
-  heading shows the week, how many sessions and blocks it had and, when more
-  than one, the most sessions running at once. Beside the grid (below it on
-  narrow screens), the total working time counts parallel sessions once
-  ("29h 25m across 5 projects", a bar split by color, and the summed session
-  time); every project, group or session follows with its time, most first.
-  Hovering one dims the others' blocks; activating it focuses the grid on only
-  that item, with full-width day blocks, and, for a project or group, lists its
-  sessions with their time, each opening its session. *Show all* or activating
-  the same item again restores the overview. *Hours per day* charts each day's working
-  time and labels the busiest. Only Durable conversations are read; sessions
-  still on PI's worker appear once `hui doctor --fix` moves them. A rewind
-  continues the session on a copy of the history before that point, so the
-  time spent on the abandoned branch leaves the calendar.
 - Link previews and cards (GitHub, Datadog, Slack, X) appear on the latest user
   message and the latest assistant message only; older messages keep their
   links and look nothing up, so a long session does not query GitHub for its
@@ -3908,15 +3838,14 @@ change there.
 ### On a touch screen, a tap opens a preview (2026-10-21)
 
 Some previews open only on hover: the card of a pull request mark or of a pull
-request link card in the chat, a Jira mark's card, and a contribution day's or
-week's count. A touch screen has no hover, so the iPhone would lose them. The
-owner: "if for example they click on the pr or the jira task, they see the
-popover, and if they click on the popover they navigate to the link".
+request link card in the chat, and a Jira mark's card. A touch screen has no
+hover, so the iPhone would lose them. The owner: "if for example they click on
+the pr or the jira task, they see the popover, and if they click on the popover
+they navigate to the link".
 
-- **Touch.** A tap on a pull request mark or link card, a Jira mark, or a
-  contribution day or week opens its preview. A tap on a pull request's or Jira
-  item's preview opens the pull request or the work item; a tap elsewhere closes
-  it.
+- **Touch.** A tap on a pull request mark or link card, or a Jira mark opens
+  its preview. A tap on a pull request's or Jira item's preview opens the pull
+  request or the work item; a tap elsewhere closes it.
 - **Pointer.** Unchanged: hover opens the preview, as does keyboard focus on a
   pull request or Jira mark, and activating one of those marks opens its link.
 - **Where.** The iOS app will open previews this way. The web on a touch screen
@@ -4627,8 +4556,7 @@ features"), off by default; a settings file from before it has bots off, so
 - **Off means dormant everywhere, and nothing is deleted.** The browser shows
   nothing of them: no Agents | Bots switch, `/bots` addresses land home (a
   remembered Bots tab shows Agents meanwhile), no unread marks, no Sessions →
-  Bots or Models → Calls settings, no routines in Automations and no bot chats
-  in the calendar. The gateway
+  Bots or Models → Calls settings, and no routines in Automations. The gateway
   refuses every bot route and call and the session routes of a bot's chat, and
   starts none of their turns: messages, routines, `message_bot`, calls'
   hand-offs and a new bot's first turn are refused, and a chat that starts a
@@ -4865,7 +4793,7 @@ on the same spot while the sidebar is collapsed.
 
 The owner asked for Settings to sit under Usage instead of in the sidebar's
 header, for the primary navigation to stay visible on the Bots tab, and for the
-Settings shell to keep the sidebar's width. Contributions, Sessions,
+Settings shell to keep the sidebar's width. Dashboard, Sessions,
 Usage and Settings are one scrolling list, and the Agents and Bots lists both
 draw it; the footer below them keeps this page's gateway. The Settings rail and
 the main sidebar are one column at one stored width, each with the same *Resize
@@ -5757,7 +5685,7 @@ is one of HUI's pages everywhere.
 
 - **No switch turns it on.** *Dashboard* sits at the top of the sidebar and in
   the command palette on every install, so the primary navigation reads
-  Dashboard, Contributions, Sessions and Usage, and `/dashboard` opens
+  Dashboard, Sessions and Usage, and `/dashboard` opens
   it. The *Dashboard* switch is gone from the Labs page.
 - **An older settings file is read, not rewritten.** `settings.labs.dashboard`
   is no longer a setting: a file that still holds it loads without it, and the

@@ -1,4 +1,4 @@
-/** The PAGE use cases: the routed pages outside sessions and contributions (Automations and Tasks, Activity, Logs,
+/** The PAGE use cases: the routed pages outside sessions (Automations and Tasks, Activity, Logs,
  * Debug, Usage, Labs, Profile, About, Connection, Config, the model, skill and plugin pages and Memory Import). */
 import type { UseCase } from "./types.ts";
 
@@ -206,7 +206,7 @@ const cases: UseCase[] = [
   {
     id: "PAGE-044",
     title: "Open the Dashboard from the sidebar or its address",
-    behaviour: "**Dashboard** is the first sidebar destination on every install, with no Labs switch to turn on: **Primary navigation** reads Dashboard, Contributions, Sessions and Usage. Opening it from the sidebar, or from `/dashboard`, shows the page under its own title, with no subtitle under it, and a reload keeps it.",
+    behaviour: "**Dashboard** is the first sidebar destination on every install, with no Labs switch to turn on: **Primary navigation** reads Dashboard, Sessions and Usage. Opening it from the sidebar, or from `/dashboard`, shows the page under its own title, with no subtitle under it, and a reload keeps it.",
     spec: ["SPEC.md#the-dashboard-is-on-for-everyone-2026-11-06", "SPEC.md#a-dashboard-row-opens-its-own-status-2026-12-09"],
     surfaces: ["page:dashboard"],
     web: "required",

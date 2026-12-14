@@ -121,9 +121,9 @@ A “no” above is a core change, not a missing flag:
 - **Providers, models, MCP or themes:** HUI owns routing and presentation;
   those need a deliberate product decision.
 
-The page program is porting Contributions and Dashboard in that order;
+The page program is porting Dashboard;
 the packaged/default/eject machinery is already in place. Until then, a page or
-panel can expose the part of those features that their routes can serve.
+panel can expose the part of that feature that its routes can serve.
 
 ## Checklist before promising a design
 

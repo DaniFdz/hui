@@ -9,7 +9,7 @@ const soul = "# Who I am\nA bot that only answers by address.\n";
 const names = (hui: Hui, screen: Screen, title: string) =>
   expect.poll(() => hui.textOf(screen.getByTestId("chat-header"))).toContain(title);
 
-test("Home shows the new-session form with no session selected, the six destinations and only Collapse sidebar beside the tabs", { tags: ["SHELL-001"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Home shows the new-session form with no session selected, the four destinations and only Collapse sidebar beside the tabs", { tags: ["SHELL-001"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.createSession({ title: "Not selected" });
   await hui.open("/");
   await expect(screen.getByTestId("new-session-composer")).toBeVisible();
@@ -17,7 +17,7 @@ test("Home shows the new-session form with no session selected, the six destinat
   await hui.sessionList();
   await expect(screen.getByRole("link", { name: /^Not selected, status idle/u })).toBeVisible();
   await expect(screen.getByTestId("session-title")).toBeHidden();
-  await expect(screen.getByLabel("Primary navigation")).toHaveText("Dashboard Contributions Sessions Usage Settings");
+  await expect(screen.getByLabel("Primary navigation")).toHaveText("Dashboard Sessions Usage Settings");
   const header = screen.getByTestId("sidebar-header");
   // The header holds one control, the desktop's sidebar toggle. A phone's drawer hides that control (SHELL-015) and
   // closes from buttons of its own (SHELL-011), so it is read by its label, which a hidden control still answers.
@@ -28,7 +28,7 @@ test("Home shows the new-session form with no session selected, the six destinat
   expect(await hui.url()).toMatch(/:\d+\/$/u);
 });
 
-test("the sidebar opens Dashboard, Contributions, Sessions and Usage as the current page, Settings on the page last shown, and a reload keeps each", { tags: ["SHELL-002"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the sidebar opens Dashboard, Sessions and Usage as the current page, Settings on the page last shown, and a reload keeps each", { tags: ["SHELL-002"], platforms: ["web"] }, async ({ screen, hui }) => {
   const heading = screen.getByTestId("page-title");
   const item = (name: string) => screen.getByTestId("nav-item").filter({ hasText: name });
   const settings = screen.getByTestId("nav-settings");
@@ -40,7 +40,7 @@ test("the sidebar opens Dashboard, Contributions, Sessions and Usage as the curr
     if (name === "Dashboard") await expect(screen.getByTestId("dashboard")).toBeVisible();
     else await expect(heading).toHaveText(name);
   };
-  for (const [name, path] of [["Dashboard", "/dashboard"], ["Contributions", "/contributions"], ["Sessions", "/sessions"], ["Usage", "/usage"]] as const) {
+  for (const [name, path] of [["Dashboard", "/dashboard"], ["Sessions", "/sessions"], ["Usage", "/usage"]] as const) {
     await hui.sessionList();
     await item(name).tap();
     await shown(name);
@@ -51,7 +51,6 @@ test("the sidebar opens Dashboard, Contributions, Sessions and Usage as the curr
     await expect(item(name)).toHaveAttribute("aria-current", "page");
     expect(await hui.url()).toMatch(new RegExp(`${path}$`, "u"));
   }
-  await expect(item("Contributions")).toHaveAttribute("aria-current", "false");
 
   await hui.sessionList();
   await settings.tap();
@@ -89,7 +88,7 @@ test("pages outside the sidebar open by their address and survive a reload, old 
   await expect(heading).toHaveText("Sessions");
   await expect.poll(() => hui.url()).toMatch(/:\d+\/sessions$/u);
 
-  for (const path of ["/agents", "/approvals", "/channels", "/kanban", "/sessions/one/two", "/settings/no-such-page"]) {
+  for (const path of ["/agents", "/approvals", "/channels", "/contributions", "/kanban", "/sessions/one/two", "/settings/no-such-page"]) {
     await hui.open(path);
     await expect(screen.getByRole("button", "Start session")).toBeVisible();
     await expect.poll(() => hui.url()).toMatch(/:\d+\/$/u);

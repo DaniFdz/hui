@@ -24,18 +24,18 @@ test("a request that could not reach the gateway reaches Logs as one ui entry wi
   await expect(screen.getByRole("button", "Start session")).toBeVisible();
   // The gateway's log spans the whole suite. Account for older failures without letting this test's repeats make
   // more than one new entry.
-  const previous = await uiEntries(hui, "/__hui/github/contributions");
+  const previous = await uiEntries(hui, "/__hui/usage");
   const previousIds = new Set(previous.map((entry) => entry.id));
-  const reported = async () => (await uiEntries(hui, "/__hui/github/contributions")).filter((entry) => !previousIds.has(entry.id));
+  const reported = async () => (await uiEntries(hui, "/__hui/usage")).filter((entry) => !previousIds.has(entry.id));
 
   // Two loads of the same page data while the gateway cannot be reached.
   await hui.network("offline");
-  await goTo("Contributions");
-  await expect(title).toHaveText("Contributions");
   await goTo("Usage");
   await expect(title).toHaveText("Usage");
-  await goTo("Contributions");
-  await expect(title).toHaveText("Contributions");
+  await goTo("Sessions");
+  await expect(title).toHaveText("Sessions");
+  await goTo("Usage");
+  await expect(title).toHaveText("Usage");
 
   // Back online, the next HUI request carries the report the page held while it could not reach the gateway.
   await hui.network("online");
@@ -47,7 +47,7 @@ test("a request that could not reach the gateway reaches Logs as one ui entry wi
   const repeats = Number(/\((\d+)×\)$/u.exec(entry!.summary)?.[1] ?? 1);
   expect(entry!.summary).toMatch(/^UI request could not reach the gateway \(\d+×\)$/u);
   expect(repeats).toBeGreaterThan(1);
-  expect(entry!.detail).toContain("GET /__hui/github/contributions");
+  expect(entry!.detail).toContain("GET /__hui/usage");
 
   // Logs shows it as a ui warning with the request it names.
   await hui.open("/logs");

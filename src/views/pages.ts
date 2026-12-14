@@ -15,7 +15,6 @@ export type DedicatedPageProps = {
   automation: () => AutomationProps;
   sessions: () => SessionsPageProps;
   dashboard: () => DashboardProps;
-  onOpenSettings: () => void;
   onOpenSession: (id: string) => void;
   /** Opens a session the gateway has just created: the client list must hold it first. */
   onOpenStartedSession: (id: string) => void;
@@ -29,8 +28,6 @@ export const PAGE_RENDERERS = {
   dashboard: (props) => renderDashboard(props.dashboard()),
   usage: (props) => html`<hui-usage-page .onOpenSession=${props.onOpenSession}
     .onOpenStartedSession=${props.onOpenStartedSession}></hui-usage-page>`,
-  contributions: (props) => html`<hui-contributions-page .onOpenSettings=${props.onOpenSettings}
-    .onOpenSession=${props.onOpenSession}></hui-contributions-page>`,
 } satisfies Partial<Record<HuiPageId, (props: DedicatedPageProps) => TemplateResult>>;
 
 export function dedicatedPageRenderer(id: string): ((props: DedicatedPageProps) => TemplateResult) | undefined {
