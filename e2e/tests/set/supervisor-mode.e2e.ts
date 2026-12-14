@@ -2,8 +2,9 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-test("Tools chooses how HUI's supervisor decides and keeps it after a reload", { tags: ["SET-107"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Tools chooses how HUI's supervisor decides and which mode a new session starts in, and keeps both after a reload", { tags: ["SET-107"], platforms: ["web"] }, async ({ screen, hui }) => {
   const page = screen.getByTestId("settings-page");
+  const saved = async () => (await hui.api<{ sessions: { supervisorMode: string; autonomousDefault: string } }>("GET", "/__hui/settings")).sessions;
 
   await hui.open("/settings/tools");
   await expect(hui.picker(page, "How HUI's supervisor decides: Auto")).toBeVisible();
@@ -12,21 +13,27 @@ test("Tools chooses how HUI's supervisor decides and keeps it after a reload", {
   await screen.getByTestId("picker-list", { visible: true }).getByText("Rules only", { exact: true }).tap();
   const chosen = hui.picker(page, "How HUI's supervisor decides: Rules only");
   await expect(chosen).toBeVisible();
-  expect((await hui.api<{ sessions: { supervisorMode: string } }>("GET", "/__hui/settings")).sessions.supervisorMode).toBe("rules-only");
+  expect((await saved()).supervisorMode).toBe("rules-only");
 
   await hui.reload();
   await expect(chosen).toBeVisible();
 
-  await expect(hui.picker(page, "Autonomous mode for new sessions: Off")).toBeVisible();
-  await hui.picker(page, "Autonomous mode for new sessions: Off").tap();
-  await screen.getByTestId("picker-list", { visible: true }).getByText("Full-auto", { exact: true }).tap();
-  const autonomy = hui.picker(page, "Autonomous mode for new sessions: Full-auto");
-  await expect(autonomy).toBeVisible();
-  expect((await hui.api<{ sessions: { autonomousDefault: string } }>("GET", "/__hui/settings")).sessions.autonomousDefault).toBe("full-auto");
+  // A gateway that never saved a mode opens new sessions on Off.
+  expect((await saved()).autonomousDefault).toBe("off");
 
-  await hui.reload();
-  await expect(autonomy).toBeVisible();
+  // The whole target shares one settings file, so this block puts back whatever it found.
+  const before = (await saved()).autonomousDefault;
+  try {
+    await hui.picker(page, "Autonomous mode for new sessions: Off").tap();
+    await screen.getByTestId("picker-list", { visible: true }).getByText("Full-auto", { exact: true }).tap();
+    const autonomy = hui.picker(page, "Autonomous mode for new sessions: Full-auto");
+    await expect(autonomy).toBeVisible();
+    expect((await saved()).autonomousDefault).toBe("full-auto");
 
-  const settings = await hui.api<{ sessions: Record<string, unknown> }>("GET", "/__hui/settings");
-  await hui.api("PUT", "/__hui/settings", { ...settings, sessions: { ...settings.sessions, autonomousDefault: "off" } });
+    await hui.reload();
+    await expect(autonomy).toBeVisible();
+  } finally {
+    const settings = await hui.api<{ sessions: Record<string, unknown> }>("GET", "/__hui/settings");
+    await hui.api("PUT", "/__hui/settings", { ...settings, sessions: { ...settings.sessions, autonomousDefault: before } });
+  }
 });
