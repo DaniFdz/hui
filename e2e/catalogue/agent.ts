@@ -20,7 +20,7 @@ const cases: UseCase[] = [
   {
     id: "AGENT-001",
     title: "Answer an agent's question",
-    behaviour: "One card opens at the end of the transcript, its last row above the composer, titled with the question's header and 1/1, with radio rows (label, description, number) and a Type something… row, and the session reads Waiting for your answer. The card scrolls with the conversation, so scrolling back for context keeps it where it was asked. Submit stays disabled until an option is chosen or text is typed; typed text replaces a chosen option. After Submit the card closes, the agent continues with the answer, and the transcript keeps a summary of the answer under the header.",
+    behaviour: "One card opens at the end of the transcript, its last row above the composer, titled with the question's header and 1/1, with radio rows (label, description, number) and a Type something… row, and the session reads Waiting for your answer. The card scrolls with the conversation, so scrolling back for context keeps it where it was asked. Submit stays disabled until an option is chosen or text is typed; typed text replaces a chosen option. After Submit the card confirms the answer in one row saying Answer sent and folds closed before it goes, the session stops reading Waiting for your answer before the card has moved, the agent continues with the answer, and the transcript keeps a summary of the answer under the header.",
     spec: [...QUESTIONS, "docs/api.md#post-__huisessionsidquestion"],
     surfaces: ["tool:ask_user_question", "route:POST /__hui/sessions/:id/question"],
     journeys: ["ask-user-question"],
