@@ -2865,7 +2865,7 @@ own toggle still closes it. */
 /* Segments share the bar by their tokens alone: a gap or a minimum width would paint more of it than the meter says,
  * most visibly when the context is nearly empty. */
 .context-usage__bar--breakdown { display: flex; }
-.context-usage__bar--breakdown span { flex-basis: 0; border-radius: 0; box-shadow: none; transition: flex-grow 320ms var(--ease-out, ease-out); }
+.context-usage__bar--breakdown span { flex-basis: 0; border-radius: 0; box-shadow: none; transition: flex-grow var(--duration-slow) var(--ease-out); }
 @media (prefers-reduced-motion: reduce) { .context-usage__bar--breakdown span { transition: none; } }
 .context-usage__dot { flex: none; align-self: center; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--part-color, var(--muted)); }
 .context-usage__bar-segment--system, .context-usage__part--system { --part-color: var(--info); }
