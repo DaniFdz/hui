@@ -196,11 +196,6 @@ openclaw-select-picker {
   }
 }
 
-hui-select-picker {
-  --show-duration: var(--duration-fast);
-  --hide-duration: var(--duration-fast);
-}
-
 wa-popup[active] > .picker-select__menu,
 hui-select-picker ui-select-content.picker-select__menu:not([hidden]) {
   animation: picker-menu-in var(--duration-fast) var(--ease-spring);

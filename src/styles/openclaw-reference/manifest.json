@@ -28,7 +28,7 @@
       "file": "base.css",
       "source": "ui/src/styles/base.css",
       "kind": "excerpt",
-      "sha256": "6a1424cbc90b23df259996cea802ab420af1143b9b5563b72f5f69fd478a9d37",
+      "sha256": "ee630455ad2ce3b3ca3c76438fef18acdc5c43071de1e0602459c02414c763eb",
       "sourceSha256": "fa8ced2ada608efe523e1154aaf15b4fc57d04cc5c8aec2f7ac263e63e36cd63"
     },
     {
@@ -210,7 +210,7 @@
       "file": "select-picker.css",
       "source": "ui/src/styles/select-picker.css",
       "kind": "excerpt",
-      "sha256": "9e5cc50b7dd07f835a89f450747fbcc04226cb61d7911b0fbaea4060098b1d9e",
+      "sha256": "255922962e46633fdd64e42c70570b710a13d5ae63e7895d236e28d8dd2f9208",
       "sourceSha256": "a8439e4a4a25f8e62b5487686a2743c1c1519b9e72afd2a5e024afdd2cefb082"
     },
     {

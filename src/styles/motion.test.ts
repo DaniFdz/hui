@@ -10,6 +10,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "vitest";
 
 const root = new URL("./", import.meta.url);
+// dashboard.css, usage.css and chat-run-status.css belong to a parallel change and join this scan when it lands.
 const EXCLUDED = ["dashboard.css", "usage.css", "chat-run-status.css"];
 const sheets = readdirSync(root, { recursive: true })
   .map(String)
@@ -101,7 +102,7 @@ test("a transition takes its length from the duration tokens", () => {
       }
     }
   }
-  assert.deepEqual(offenders, [], "a duration comes from var(--duration-fast|normal|slow)");
+  assert.deepEqual(offenders, [], "a duration comes from var(--duration-…)");
 });
 
 test("base.css keeps the motion tokens and the reduced-motion reset", () => {
@@ -110,6 +111,7 @@ test("base.css keeps the motion tokens and the reduced-motion reset", () => {
     "--ease-out": "cubic-bezier(0.16, 1, 0.3, 1)",
     "--ease-in-out": "cubic-bezier(0.4, 0, 0.2, 1)",
     "--ease-spring": "cubic-bezier(0.34, 1.56, 0.64, 1)",
+    "--duration-instant": "60ms",
     "--duration-fast": "100ms",
     "--duration-normal": "180ms",
     "--duration-slow": "300ms",

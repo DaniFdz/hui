@@ -560,7 +560,7 @@
 .agent-chat__creating hui-progress :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { background: var(--accent); transition: width var(--duration-normal) var(--ease-out); }
 /* Nothing can say how far the work is: a half-track sweeps across it, as Web Awesome's own bar did, until a percent
    arrives and the indicator becomes that share of the track. */
-.agent-chat__creating hui-progress[data-indeterminate] :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { position: absolute; inset-block: 0; inset-inline-start: -50%; width: 50%; animation: hui-progress-indeterminate 2.5s infinite var(--ease-out); }
+.agent-chat__creating hui-progress[data-indeterminate] :is(.hui-progress__indicator, [data-slot="progress-indicator"]) { position: absolute; inset-block: 0; inset-inline-start: -50%; width: 50%; animation: hui-progress-indeterminate 2.5s infinite var(--ease-in-out); }
 @keyframes hui-progress-indeterminate {
   0% { inset-inline-start: -50%; }
   75%, 100% { inset-inline-start: 100%; }

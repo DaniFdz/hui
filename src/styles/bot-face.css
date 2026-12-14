@@ -23,7 +23,7 @@ hui-bot-face > svg { display: block; width: 100%; height: 100%; overflow: visibl
 hui-bot-face .fx { transform-box: fill-box; transform-origin: 50% 100%; }
 hui-bot-face .bot-face__shadow { transform-box: fill-box; transform-origin: 50% 50%; }
 hui-bot-face .bot-face__gaze { transition: transform var(--duration-slow) var(--ease-out); }
-hui-bot-face .bot-face__eyes { transform-box: fill-box; transform-origin: 50% 50%; transition: transform var(--duration-fast) var(--ease-out); }
+hui-bot-face .bot-face__eyes { transform-box: fill-box; transform-origin: 50% 50%; transition: transform var(--duration-instant) var(--ease-out); }
 hui-bot-face .bot-face__eyes.blink { transform: scaleY(.08); }
 hui-bot-face .e { display: none; }
 hui-bot-face .e-open { transform-box: fill-box; transform-origin: 50% 50%; transition: transform var(--duration-slow) var(--ease-out); }

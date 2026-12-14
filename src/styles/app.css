@@ -25,25 +25,18 @@ hui-app [hidden] { display: none !important; }
   background: var(--wa-color-overlay-modal, oklab(0% none none / .6));
   backdrop-filter: blur(4px);
 }
-/* The box arrives instead of blinking, and keeps the leave half of the pattern: `display` and `overlay` change
- * discretely, so a `close()` that leaves the box mounted fades it out. HUI's views unmount it at `close()` instead, so
- * only the enter can be seen. Scoped to the `<dialog>`: the SDK's `ui-dialog-content` hides itself with `display`, which
- * a deferred discrete change would leave visible and clickable, and reduced motion drops the block whole. */
+/* The box arrives instead of blinking, in every browser that supports `@starting-style`, and the close stays instant:
+ * HUI's views unmount the dialog at `close()`, so there is no exit to play. Scoped to the `<dialog>` because the SDK's
+ * `ui-dialog-content` hides itself with `display`; reduced motion drops the whole block. */
 @media (prefers-reduced-motion: no-preference) {
   dialog.hui-modal-dialog {
     transition:
       opacity var(--duration-normal) var(--ease-out),
       translate var(--duration-normal) var(--ease-out),
-      scale var(--duration-normal) var(--ease-out),
-      display var(--duration-normal) allow-discrete,
-      overlay var(--duration-normal) allow-discrete;
+      scale var(--duration-normal) var(--ease-out);
   }
-  dialog.hui-modal-dialog:not([open]) { pointer-events: none; }
   dialog.hui-modal-dialog::backdrop {
-    transition:
-      opacity var(--duration-fast) var(--ease-out),
-      display var(--duration-fast) allow-discrete,
-      overlay var(--duration-fast) allow-discrete;
+    transition: opacity var(--duration-fast) var(--ease-out);
   }
   @starting-style {
     dialog.hui-modal-dialog[open] { opacity: 0; translate: 0 8px; scale: 0.96; }
