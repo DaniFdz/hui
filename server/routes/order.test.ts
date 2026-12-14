@@ -128,7 +128,6 @@ const CASES: Case[] = [
   ["POST /__hui/themes/import", 400, ["error"], true],
   ["POST /__hui/github", 405, ["error"], true],
   ["GET /__hui/github/previews", 400, ["error"], true],
-  ["GET /__hui/session-activity", 400, ["error"], true],
   ["GET /__hui/github/contributions?year=1", 400, ["error"], true],
   ["GET /__hui/github/login", 405, ["error"], true],
   ["POST /__hui/datadog", 405, ["error"], true],
@@ -196,7 +195,7 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (path.startsWith("/__hui/update")) expectSchema(UpdateError, body);
     if (path.startsWith("/__hui/workers")) expectSchema(WorkerError, body);
     if (/\/terminals(?:\/|$)/u.test(path)) expectSchema(TerminalError, body);
-    if (path.startsWith("/__hui/github") || path.startsWith("/__hui/session-activity")) expectSchema(GitHubError, body);
+    if (path.startsWith("/__hui/github")) expectSchema(GitHubError, body);
     if (path.startsWith("/__hui/datadog")) expectSchema(DatadogError, body);
     if (path.startsWith("/__hui/asks") || /^\/__hui\/coordination\/sessions\//u.test(path)) expectSchema(CoordinationError, body);
     if (path.startsWith("/__hui/jira") || /\/jira(?:\/|$)/u.test(path)) expectSchema(JiraError, body);

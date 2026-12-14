@@ -102,7 +102,6 @@ import { SettingsController } from "./controllers/settings-controller.ts";
 import { UpdateController } from "./controllers/update-controller.ts";
 import { GatewaysController } from "./controllers/gateways-controller.ts";
 import { QUESTION_FOCUS_SELECTOR, launchInput, renderHome, TRANSCRIPT_SCROLLER_SELECTOR, type HomeBot, type HomeProps, type LaunchInput, type LaunchIntent } from "./views/home.ts";
-import "./components/contributions.ts";
 import "./components/usage.ts";
 import { renderPanelPicker, type PanelSelectorProps } from "./views/panel-selector.ts";
 import { dedicatedPageRenderer, type DedicatedPageProps } from "./views/pages.ts";
@@ -3788,7 +3787,6 @@ export class HuiApp extends HuiElement {
           this.openPageById("sessions");
         },
       }),
-      onOpenSettings: () => this.navigate({ kind: "settings", page: "integrations" }),
       onOpenSession: (id) => this.navigate({ kind: "session", id }),
       onOpenStartedSession: this.openStartedSession,
     };

@@ -1,60 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
-    "ActivityBlock": {
-      "type": "object",
-      "required": [
-        "start",
-        "end"
-      ],
-      "properties": {
-        "start": {
-          "type": "number"
-        },
-        "end": {
-          "type": "number"
-        },
-        "model": {
-          "type": "string"
-        },
-        "firstMessage": {
-          "type": "string"
-        }
-      }
-    },
-    "ActivitySession": {
-      "type": "object",
-      "required": [
-        "id",
-        "title",
-        "group",
-        "project",
-        "blocks"
-      ],
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "group": {
-          "type": "string"
-        },
-        "project": {
-          "type": "string"
-        },
-        "archived": {
-          "type": "boolean"
-        },
-        "blocks": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ActivityBlock"
-          }
-        }
-      }
-    },
     "ApiSchemaDocument": {
       "type": "object",
       "required": [
@@ -10761,20 +10707,6 @@
         }
       }
     },
-    "SessionActivity": {
-      "type": "object",
-      "required": [
-        "sessions"
-      ],
-      "properties": {
-        "sessions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ActivitySession"
-          }
-        }
-      }
-    },
     "SessionAutonomousRequest": {
       "type": "object",
       "properties": {
@@ -16694,8 +16626,6 @@
       "HostMetricsHistory"
     ],
     "github": [
-      "ActivityBlock",
-      "ActivitySession",
       "GitHubAccount",
       "GitHubConnection",
       "GitHubContributionAccount",
@@ -16707,7 +16637,6 @@
       "GitHubPreviewResult",
       "GitHubPreviewsResponse",
       "PullRequestState",
-      "SessionActivity",
       "SessionPullRequest"
     ],
     "datadog": [
@@ -18280,13 +18209,6 @@
       "path": "/__hui/screen/connect",
       "response": {
         "$ref": "#/$defs/ScreenViewConnection"
-      }
-    },
-    {
-      "method": "GET",
-      "path": "/__hui/session-activity",
-      "response": {
-        "$ref": "#/$defs/SessionActivity"
       }
     },
     {

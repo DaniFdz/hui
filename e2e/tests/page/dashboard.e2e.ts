@@ -586,8 +586,8 @@ test("the filters narrow every lane together, the counts follow them, and a relo
   // In the app, not by address: a load would clear the state this step is about. A phone's destinations are behind
   // its drawer, which sessionList opens; on a wide screen the call does nothing.
   await hui.sessionList();
-  await screen.getByTestId("primary-navigation").getByText("Contributions").tap();
-  await expect(screen.getByTestId("page-title")).toHaveText("Contributions");
+  await screen.getByTestId("primary-navigation").getByText("Usage").tap();
+  await expect(screen.getByTestId("page-title")).toHaveText("Usage");
   await hui.sessionList();
   await screen.getByTestId("primary-navigation").getByText("Dashboard").tap();
   await expect(count).toContainText("1 of 2 sessions");

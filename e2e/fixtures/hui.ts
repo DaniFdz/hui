@@ -227,7 +227,7 @@ export type Hui = {
   openSubagent(child: { title: string }): Promise<void>;
   /**
    * Starts a fixture world for this test: its own disposable gateway, seeded by the launcher's `--jira-fixture`,
-   * `--github-fixture`, `--activity-fixture`, `--datadog-fixture` or `--quota-fixture` (`world.ts`), or by none of them
+   * `--github-fixture`, `--datadog-fixture` or `--quota-fixture` (`world.ts`), or by none of them
    * with `plain`, which is a gateway of this test's own. The world is another gateway on another port, so a test
    * opens its pages with `hui.open(`${world.url}/...`)` and calls it with `world.api`. On Android, opening that origin
    * rebuilds the real native bridge on it, with its port reverse-forwarded to this isolated host.
