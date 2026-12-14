@@ -7,13 +7,13 @@
  * leave through callbacks; the app element owns that state, and the chat projection decides the transcript's rows.
  */
 import { formatCount, metricSummary, relativeTime, replyDraft } from "../lib/message-metadata.ts";
-import { contextBreakdown } from "../lib/context-breakdown.ts";
+import { contextBreakdown, type ContextBreakdownRow } from "../lib/context-breakdown.ts";
 import { CONTEXT_WINDOW_FULL, CONTEXT_WINDOW_WARN, contextWindowCells, contextWindowLevel, contextWindowPartShare, contextWindowRemaining } from "../lib/context-window.ts";
 import { metricCache, metricCount, metricPrefillRate, metricRate, metricSeconds, metricSecondsCompact } from "../lib/model-metrics.ts";
 import { messageShare, nativeShell, type NativeShell } from "../lib/native-shell.ts";
 import { renderDirectoryPicker } from "./directory-picker.ts";
 import { html, nothing, type TemplateResult } from "lit";
-import { ifDefined } from "lit/directives/if-defined.js";
+import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import { renderPaneMoveHandle } from "./pane-move-handle.ts";
@@ -2338,6 +2338,22 @@ function sessionTotalText(total: NonNullable<RuntimeUsage["sessionTotal"]>): str
   return `${compactTokens(total.tokens)} tokens · ${total.usd === null ? "unpriced" : `$${total.usd.toFixed(2)}`}`;
 }
 
+/** The markup of the context window's cell field, built once per usage object: a render that only redraws streamed
+ * text reuses the string instead of reconciling 216 cell nodes, and a cache hit never even allocates the cells. Every
+ * interpolated value is a schema part id or a numeric index from `lib/context-window.ts`, never user text. */
+const contextFieldCache = new WeakMap<RuntimeUsage, string>();
+function contextWindowField(usage: RuntimeUsage | undefined, rows: readonly ContextBreakdownRow[], total: number | null, windowTokens: number): string {
+  if (!usage) return "";
+  const cached = contextFieldCache.get(usage);
+  if (cached !== undefined) return cached;
+  const cells = contextWindowCells(rows, total ?? 0, windowTokens);
+  const field = cells.length === 0
+    ? ""
+    : `<div class="context-window__field" data-testid="context-window-field" aria-hidden="true">${cells.map((cell) => `<span class="context-window__cell context-window__cell--${cell.part}"${cell.part === "used" || cell.part === "empty" ? "" : ` data-part="${cell.part}"`} data-testid="context-window-cell" style="--cell-index: ${cell.index}"></span>`).join("")}</div>`;
+  contextFieldCache.set(usage, field);
+  return field;
+}
+
 /** What the context popover draws. `onCompact` is absent while the session is busy; `compactable` is false for a
  * bot's permanent chat, whose memory summarizes older messages itself. */
 type ContextPickerProps = {
@@ -2357,31 +2373,32 @@ function renderContextPicker({ usage, currentModel, compaction, onCompact, compa
   const percent = usage?.percent;
   const knownPercent = typeof percent === "number" && Number.isFinite(percent) ? percent : null;
   const level = contextWindowLevel(knownPercent);
-  const label = percent === null || percent === undefined
+  const label = knownPercent === null
     ? (usage?.contextWindow ? `Context window: ${compactTokens(usage.contextWindow)} · usage unavailable` : "Context usage unavailable")
-    : `Context window: ${Math.round(percent)}% used`;
+    : `Context window: ${Math.round(knownPercent)}% used`;
   const circumference = 2 * Math.PI * 6.5;
   // The dial warns from 80% and turns to the danger ink at 95%, mixing between them as the ring fills.
-  const warningMix = Math.min(1, Math.max(0, ((percent ?? 0) - CONTEXT_WINDOW_WARN * 100) / ((CONTEXT_WINDOW_FULL - CONTEXT_WINDOW_WARN) * 100)));
+  const warningMix = Math.min(1, Math.max(0, ((knownPercent ?? 0) - CONTEXT_WINDOW_WARN * 100) / ((CONTEXT_WINDOW_FULL - CONTEXT_WINDOW_WARN) * 100)));
   const color = level === "full" ? "var(--danger)" : level === "warn" ? `color-mix(in srgb, var(--warn) ${(1 - warningMix) * 100}%, var(--danger))` : "var(--muted)";
   const windowTokens = usage?.contextWindow ?? 0;
   const reported = usage?.contextTokens ?? null;
   const total = typeof reported === "number" && Number.isFinite(reported) ? reported : null;
   // A split fits the occupancy the runtime reported: with no total there is nothing to fit it to, so no rows.
   const breakdown = total === null ? [] : contextBreakdown(usage?.breakdown ?? [], total, windowTokens);
-  const cells = contextWindowCells(breakdown, total ?? 0, windowTokens);
+  const fieldHtml = contextWindowField(usage, breakdown, total, windowTokens);
   const compacting = compaction?.status === "running";
   const totalValue = total === null ? "—" : compactTokens(total);
   const totalUnit = windowTokens > 0 ? `of ${compactTokens(windowTokens)} tokens` : "usage unavailable";
-  const percentText = knownPercent === null ? "—" : `${Math.round(knownPercent)}%`;
-  // One sentence for assistive tech carries what the decorative figure and rolling rows draw.
+  const percentText = total !== null && knownPercent !== null ? `${Math.round(knownPercent)}%` : "—";
+  // One sentence for assistive tech carries what the decorative figure and rolling rows draw: a percent is only said
+  // when it was measured, so an unknown one never reads as zero.
   const sentence = total !== null
-    ? `${compactTokens(total)} of ${compactTokens(windowTokens)} tokens used, ${Math.round(percent ?? 0)} percent`
+    ? `${compactTokens(total)} of ${compactTokens(windowTokens)} tokens used${knownPercent === null ? "" : `, ${Math.round(knownPercent)} percent`}`
     : usage ? "Context occupancy unavailable" : "Context usage unavailable";
   const caption = compacting ? "Compacting…" : !usage ? "" : total === null ? "Occupancy unavailable" : contextWindowRemaining(percent, total, windowTokens);
   return html`<div class="context-usage" data-level=${level} style=${`--ctx-color: ${color}`}><details class="chat-controls__context-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
     <summary class="context-ring" aria-label=${label} data-hui-tooltip=${label} @click=${prepareComposerPicker}>
-      <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, percent ?? 0)) / 100)).toFixed(2)} /></svg>
+      <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, knownPercent ?? 0)) / 100)).toFixed(2)} /></svg>
     </summary>
     <section class="context-usage__popover chat-composer__context-popover" popover="manual" aria-label="Context usage">
       <div class="context-window${compacting ? " context-window--compacting" : ""}" role="group" aria-label="Context window" data-level=${level}>
@@ -2397,8 +2414,8 @@ function renderContextPicker({ usage, currentModel, compaction, onCompact, compa
           <span class="context-window__percent">${percentText}</span>
         </div>
         <span class="sr-only">${sentence}</span>
-        ${cells.length ? html`<div class="context-window__field" aria-hidden="true">${cells.map((cell) => html`<span class="context-window__cell context-window__cell--${cell.part}" data-part=${ifDefined(cell.part === "used" || cell.part === "empty" ? undefined : cell.part)} style=${`--cell-index: ${cell.index}`}></span>`)}</div>` : nothing}
-        ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}" data-part=${row.id}><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${Math.round(row.percent)}%</span></li>`)}</ul>
+        ${fieldHtml ? unsafeHTML(fieldHtml) : nothing}
+        ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}" data-part=${row.id}><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${contextWindowPartShare(row.tokens, windowTokens)}%</span></li>`)}</ul>
           <p class="context-usage__note">Category breakdown is estimated</p>` : nothing}
         <div class="context-window__tray">
           <div class="context-window__caption" aria-live="polite">
@@ -2406,7 +2423,12 @@ function renderContextPicker({ usage, currentModel, compaction, onCompact, compa
             ${breakdown.map((row) => html`<span class="context-window__caption-line" data-part=${row.id} aria-hidden="true">${`${row.label} · ${contextWindowPartShare(row.tokens, windowTokens)}% of the window`}</span>`)}
           </div>
           ${compactable ? html`<button type="button" class="btn btn--ghost btn--sm context-usage__compact" ?disabled=${!onCompact}
-            @click=${() => onCompact?.()}>Compact now</button>` : nothing}
+            @click=${(event: Event) => {
+              // The button disables itself once the compaction starts, which would drop focus to the body and take the
+              // `<details>` Escape handler with it; the summary keeps focus inside the picker.
+              (event.currentTarget as HTMLElement | null)?.closest("details")?.querySelector<HTMLElement>("summary")?.focus();
+              onCompact?.();
+            }}>Compact now</button>` : nothing}
         </div>
       </div>
       ${renderModelMetricSection(modelMetric)}

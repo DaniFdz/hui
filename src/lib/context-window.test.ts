@@ -37,29 +37,40 @@ test("the field is drawn from a full rectangle of sequential cells", () => {
   assert.deepEqual(cells.map((cell) => cell.part).filter((part) => part !== "empty").length, 95);
   assert.deepEqual(runs(cells), [
     ["system", 5],
-    ["tools", 13],
-    ["toolResults", 40],
-    ["conversation", 33],
-    ["summary", 4],
+    ["tools", 14],
+    ["toolResults", 39],
+    ["conversation", 32],
+    ["summary", 5],
     ["empty", 121],
   ]);
 });
 
-test("a row too small to earn a cell still gets one, and the field stays whole", () => {
+test("a row too small to earn a cell still gets one, and the used cells stop at the fitted count", () => {
   const rows = contextBreakdown([
     { id: "system", tokens: 1_000 },
     { id: "tools", tokens: 1 },
     { id: "conversation", tokens: 1 },
   ], 3_700, 200_000);
+  assert.deepEqual(rows.map((row) => row.tokens), [3_693, 3, 4], "the split fits the reported total");
   const cells = contextWindowCells(rows, 3_700, 200_000);
   assert.equal(cells.length, 216);
-  assert.deepEqual(runs(cells).map(([part, count]) => [part, count >= 1]), [
-    ["system", true],
-    ["tools", true],
-    ["conversation", true],
-    ["empty", true],
-  ], "every part with tokens is visible");
-  assert.equal(cells.filter((cell) => cell.part === "empty").length >= 209, true);
+  assert.deepEqual(runs(cells), [
+    ["system", 2],
+    ["tools", 1],
+    ["conversation", 1],
+    ["empty", 212],
+  ], "every part with tokens is visible and the used cells add up to the fitted count");
+});
+
+test("a full window gives every part a cell, even the smallest", () => {
+  const rows = contextBreakdown([
+    { id: "system", tokens: 199_999 },
+    { id: "summary", tokens: 1 },
+  ], 200_000, 200_000);
+  const cells = contextWindowCells(rows, 200_000, 200_000);
+  assert.equal(cells.length, 216);
+  assert.deepEqual(runs(cells), [["system", 215], ["summary", 1]]);
+  assert.equal(cells.some((cell) => cell.part === "empty"), false);
 });
 
 test("a context larger than the window fills the whole field", () => {
@@ -70,7 +81,7 @@ test("a context larger than the window fills the whole field", () => {
   const cells = contextWindowCells(rows, 300_000, 200_000);
   assert.equal(cells.length, 216);
   assert.equal(cells.some((cell) => cell.part === "empty"), false);
-  assert.deepEqual(runs(cells), [["system", 29], ["conversation", 187]]);
+  assert.deepEqual(runs(cells), [["system", 30], ["conversation", 186]]);
   const plain = contextWindowCells([], 300_000, 200_000);
   assert.equal(plain.length, 216);
   assert.equal(plain.every((cell) => cell.part === "used"), true, "with no rows the whole field is used");
@@ -99,6 +110,16 @@ test("a field needs a window and a whole number of cells", () => {
   assert.equal(few.length, 10);
   assert.deepEqual(few.map((cell) => cell.index), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   assert.deepEqual(contextWindowCells([], Number.NaN, 2_000).filter((cell) => cell.part === "used"), []);
+  // More rows than cells fills the field with the rows that fit, never past it.
+  const crowdedRows = contextBreakdown([
+    { id: "system", tokens: 1 },
+    { id: "tools", tokens: 1 },
+    { id: "conversation", tokens: 1 },
+    { id: "summary", tokens: 1 },
+  ], 4, 4);
+  const crowded = contextWindowCells(crowdedRows, 4, 4, { cells: 2 });
+  assert.equal(crowded.length, 2);
+  assert.deepEqual(runs(crowded), [["system", 1], ["tools", 1]]);
 });
 
 test("the warning level steps at 80 and 95 percent", () => {
@@ -121,11 +142,15 @@ test("the caption says what is left, or that the window is full", () => {
   assert.equal(contextWindowRemaining(100, 200_000, 200_000), "Window full");
   assert.equal(contextWindowRemaining(40, null, 200_000), "Occupancy unavailable");
   assert.equal(contextWindowRemaining(40, undefined, 200_000), "Occupancy unavailable");
+  assert.equal(contextWindowRemaining(40, 88_000, 0), "Occupancy unavailable");
+  assert.equal(contextWindowRemaining(40, 88_000, -1), "Occupancy unavailable");
+  assert.equal(contextWindowRemaining(40, 88_000, Number.NaN), "Occupancy unavailable");
 });
 
 test("a part's share is its rounded percent of the window", () => {
   assert.equal(contextWindowPartShare(108_600, 200_000), 54);
   assert.equal(contextWindowPartShare(4_200, 200_000), 2);
+  assert.equal(contextWindowPartShare(260_000, 200_000), 130);
   assert.equal(contextWindowPartShare(4_200, 0), 0);
   assert.equal(contextWindowPartShare(4_200, -1), 0);
   assert.equal(contextWindowPartShare(Number.NaN, 200_000), 0);

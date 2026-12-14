@@ -66,6 +66,7 @@ test("The context ring opens Context usage with occupancy over the estimate of w
   const { transcript, idle } = chat(screen);
   const ring = screen.getByLabel(/^Context window: \d+% used$/u);
   const usage = screen.getByLabel("Context usage");
+  const card = usage.getByRole("group", "Context window");
   const compactNow = usage.getByRole("button", "Compact now");
   const failed = screen.getByLabel("Compaction failed");
 
@@ -79,7 +80,7 @@ test("The context ring opens Context usage with occupancy over the estimate of w
   await expect(usage).toBeVisible();
   await expect(usage).toContainText(/Session total All model calls No calls recorded yet Checked (?:just now|\d+[sm] ago)/iu);
   await expect(usage).not.toContainText(/\b0 tokens/u);
-  await expect(usage).not.toContainText("Latest run tokens");
+  await expect(usage).not.toContainText(/Latest run tokens/iu);
   await emptyRing.tap();
   await expect(usage).toBeHidden();
 
@@ -89,12 +90,18 @@ test("The context ring opens Context usage with occupancy over the estimate of w
 
   await ring.tap();
   await expect(usage).toBeVisible();
-  await expect(usage).toContainText("Context window");
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("Context window");
+  await expect(card).toContainText("HUI SDK Fixture");
+  await expect(card).toContainText(/of \S+ tokens/u);
+  await expect(card).toContainText(/\d+%/u);
+  await expect(card.getByTestId("context-window-field")).toBeVisible();
+  await expect(card.getByTestId("context-window-cell")).toHaveCount(216);
   await expect(usage).toContainText("Category breakdown is estimated");
   await expect(usage).toContainText(/Tool definitions\s+\d[\d,]* tools/u);
   await expect(usage).toContainText(/Conversation\s+\d+ messages?/u);
   await expect(usage).toContainText(/\d+(?:\.\d)?k left|Window full/u);
-  await expect(usage).toContainText("Session total");
+  await expect(usage).toContainText(/Session total/iu);
   await expect(usage).toContainText("All model calls");
   await expect(usage).toContainText("Checked");
   await expect(usage).toContainText("Compact now");

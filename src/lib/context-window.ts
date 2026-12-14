@@ -35,10 +35,12 @@ function windowShare(total: number, window: number): number {
 }
 
 /**
- * The cells of the field, left to right, in row order: each row of the breakdown gets a run of its own cells and the
- * rest of the field is empty. The run lengths are cumulative-rounding shares of the fitted total, so the cell edges
- * follow the rows; every row that is drawn gets at least one cell, and the field never exceeds `cells` entries. With
- * no positive row the field is one used run and the empty remainder.
+ * The cells of the field, left to right, in row order: the field is fitted to the share of the window the context
+ * occupies, each row of the breakdown gets a run of its own cells and the rest of the field is empty. Every row with
+ * tokens gets one cell, and the remaining fitted cells are shared over the rows' token sum with cumulative rounding,
+ * so each run follows its share and the used cells total exactly the fitted count, never more than `cells`. With more
+ * rows than cells the field keeps the first rows that fit. With no positive row the field is one used run and the
+ * empty remainder.
  */
 export function contextWindowCells(
   rows: readonly ContextBreakdownRow[],
@@ -63,12 +65,13 @@ export function contextWindowCells(
   } else {
     const fitted = Math.min(cells, Math.max(Math.round(share * cells), parts.length));
     const estimated = parts.reduce((sum, row) => sum + row.tokens, 0);
+    const extra = Math.max(0, fitted - parts.length);
     let seen = 0;
     let previousTarget = 0;
     for (const row of parts) {
       seen += row.tokens;
-      const target = Math.round((seen / estimated) * fitted);
-      push(row.id, Math.max(1, target - previousTarget));
+      const target = Math.round((seen / estimated) * extra);
+      push(row.id, 1 + (target - previousTarget));
       previousTarget = target;
     }
   }
@@ -78,7 +81,7 @@ export function contextWindowCells(
 
 /**
  * The caption beside the field: how much room the context still has, or that the window is full. Without a measured
- * total the occupancy is unknown and says so.
+ * total or a usable window the occupancy is unknown and says so.
  */
 export function contextWindowRemaining(
   percent: number | null | undefined,
@@ -86,7 +89,7 @@ export function contextWindowRemaining(
   window: number,
 ): string {
   if (total === null || total === undefined || !Number.isFinite(total)) return "Occupancy unavailable";
-  if (!Number.isFinite(window) || window <= 0) return "Window full";
+  if (!Number.isFinite(window) || window <= 0) return "Occupancy unavailable";
   if (contextWindowLevel(percent) === "full") return "Window full";
   const remaining = window - total;
   if (remaining <= 0) return "Window full";
