@@ -11,12 +11,22 @@ operator's own browser, and never claim to see what is on their screen.
 
 ## Decide before you open
 
-- Plain HTML, a JSON API or a file: use `bash` with `curl`. A browser is slower
-  and noisier, and it costs the operator a page load on a phone link.
+- A browser is the last choice: it costs the operator a page load on a phone
+  link and a challenged site can get this machine's address blocked. Reach
+  first for `bash` with `curl` for a page that serves plain HTML or JSON, an
+  official JSON API where the site has one, an RSS or Atom feed for what a site
+  publishes on a schedule, and `gh` for anything on GitHub.
+- Never open Google or Brave Search in the browser: `google.com/search`,
+  `www.google.com` and `search.brave.com` answer a headless client with a
+  challenge. Search through a non-Google endpoint or API instead — DuckDuckGo's
+  HTML endpoint (`https://html.duckduckgo.com/html/?q=…`), or a Brave Search or
+  Google CSE key when one is configured.
 - Open the browser when JavaScript builds the page, a session cookie is needed,
   the layout is the question, or a person would have to click.
 - One tab per task. `tabs` shows what exists; `close` the ones you finished, and
   `focus` before working in another.
+- A search engine opened in a headless browser is the most common way an agent
+  gets an address blocked.
 
 ## The loop that works
 
@@ -62,8 +72,23 @@ origin or port) is not inlined: open it in its own tab.
 - `handoff` gives one tab to the operator when only a person can continue: a
   login with 2FA, a payment, a CAPTCHA or bot check. Say what you need and why,
   wait for the outcome, then continue from the returned snapshot.
-- A site that blocks the browser stays blocked. Do not retry in a loop under
-  another identity; report it.
+
+## When a site blocks the browser
+
+- A navigation result that carries `Blocked by antibot challenge (<kind>)`
+  is a challenge page, not the page you asked for: Cloudflare, DataDome,
+  PerimeterX/HUMAN, Google's `/sorry/`, Akamai, or a CAPTCHA.
+- Do not reload it, do not retry it, and do not try to solve a bot check. A
+  retry spends the operator's address on a challenge that will come back.
+- If the need is readable without a browser, switch to one of the sources above
+  and say that you did.
+- Otherwise call `handoff` once, with one sentence saying exactly what the
+  operator must do ("Clear the Cloudflare check, then press Continue"), and
+  continue from the snapshot it returns. HUI's managed browser keeps the
+  clearance cookies of what they cleared — its own isolated profile, never the
+  operator's browser — so a later call passes without asking again.
+- If a second block appears on the same attempt, stop there and report it
+  instead of retrying — say what you needed and stop asking.
 
 ## When something does not work
 

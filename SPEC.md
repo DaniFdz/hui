@@ -1420,6 +1420,17 @@ for their own click or paste, and refuses the agent the browser until they
 continue, which releases the tab without resuming the stopped run — writing in
 chat is how the work resumes.
 
+**A challenge is reported, not retried.** A navigation result — `open`,
+`navigate`, `back`, `forward` or `reload` — that finds an antibot challenge
+(Cloudflare, DataDome, PerimeterX/HUMAN, Google's `/sorry/`, Akamai, a generic
+CAPTCHA) carries `Blocked by antibot challenge (<kind>)` above the page
+snapshot, after its own header lines, and `details.antibot` (`{ kind, signal }`)
+for a machine to read, so the agent learns the page is a challenge instead of an
+empty site. The contract is to hand off once with what the operator must do, or
+to read the need from a non-browser source, rather than reload or retry: the
+browser keeps the clearance cookies a handoff obtains, and a second block on the
+same attempt is reported instead of retried.
+
 No new dependency is added: HUI speaks CDP directly. Browser settings are an
 additive `browser` block in `settings.json`; the browser view is a
 `{ "kind": "browser" }` entry in the browser-local Work pane record (layouts
@@ -6022,3 +6033,23 @@ full model cost.
   starts are twelve starts.
 - **What it counts.** Only the sessions this chief started (`createdByBot`): its own
   chat, its children and any other session are nobody's here.
+
+### A decision about a pull request links it (2026-12-13)
+
+The owner had a card asking what to do about a pull request and nothing on it to read before
+answering: the number was prose, so the Dashboard was one screen and the pull request another. A
+card now links the pull requests the session that asked it created.
+
+- **The link is that session's own record.** HUI learns which pull requests a session created from
+  its transcript — a tool call that ran `gh pr create`, or that called a dedicated create-pull-request
+  tool, and printed a GitHub pull request URL — so a card links only what its session opened. A number
+  the question names that the session never opened stays prose, and the card invents no link from the
+  words alone.
+- **A chip in the head, a link where the question says it.** Each of those pull requests is a chip in
+  the card's head beside the session's title and group, reading its number and GitHub's state word
+  once GitHub answered, and a `#<n>` the question itself names that is one of them is a link in the
+  question, where the operator reads it before deciding.
+- **The record a card carries wins.** A card the board raised with its own `prLabel` and `prUrl`
+  keeps that label and that address in its head, as it drew them before.
+- **A link opens GitHub in a new tab**, carrying `noreferrer noopener`, and leaves HUI where it was:
+  the card's options, its box for words, **Open session**, **Dismiss** and its context are unchanged.
