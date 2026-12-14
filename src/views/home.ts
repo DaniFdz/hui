@@ -61,6 +61,7 @@ import { forkPoint } from "../lib/fork-point.ts";
 import { renderAgentMarkdown, renderMarkdown } from "../lib/markdown/markdown.ts";
 import "../components/file-link.ts";
 import "../components/working-label.ts";
+import "../components/hui-count.ts";
 import "../components/session-ref.ts";
 import "../components/github-embeds.ts";
 import "../components/datadog-embeds.ts";
@@ -2337,6 +2338,9 @@ function sessionTotalText(total: NonNullable<RuntimeUsage["sessionTotal"]>): str
   return `${compactTokens(total.tokens)} tokens · ${total.usd === null ? "unpriced" : `$${total.usd.toFixed(2)}`}`;
 }
 
+/** A cost in dollars, to the two decimals the readouts show. */
+const dollars = (usd: number) => usd.toFixed(2);
+
 /** `onCompact` is absent while the session is busy; `compactable` is false
  * for a bot's permanent chat, whose memory summarizes older messages itself. */
 function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => void, compactable = true, botCost?: HomeProps["botCost"], modelMetric?: ModelMetric) {
@@ -2365,13 +2369,13 @@ function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => 
         ${renderModelMetricSection(modelMetric)}
         ${!usage ? html`<p>The runtime has not reported usage for this session yet.</p>` : usage.sessionTotal || botCost ? nothing : html`
           <div class="context-usage__section-label">Latest run tokens</div>
-          <dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : `$${usage.costUsd.toFixed(2)}`}</dd></div></dl>`}
+          <dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : html`$<hui-count .value=${usage.costUsd} .format=${dollars}>${dollars(usage.costUsd)}</hui-count>`}</dd></div></dl>`}
         ${botCost ? html`<div class="context-usage__section-label">Bot cost</div>
           <dl class="context-usage__stats"><div><dt>${botCost.remote ? "Kept on" : botCost.reading ? "Reading" : botCost.unavailable ? "Could not read" : botCost.subagents ? (botCost.subagents === 1 ? "Includes one subagent" : `Includes ${botCost.subagents} subagents`) : "Chat, subagents and memory"}</dt><dd>${botCost.remote ?? (botCost.reading ? "cost…" : botCost.unavailable ? "Unavailable" : botCost.usd === null || (botCost.usd === undefined && !botCost.memory) ? "Not reported" : `$${((botCost.usd ?? 0) + (botCost.memory ?? 0)).toFixed(2)}`)}</dd></div></dl>` : nothing}
         ${usage?.sessionTotal && !botCost ? html`<div class="context-usage__section-label">Session total</div>
           <dl class="context-usage__stats"><div><dt>All model calls</dt><dd>${sessionTotalText(usage.sessionTotal)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionTotal.asOf)}</dd></div></dl>` : nothing}
         ${usage?.sessionCost ? html`<div class="context-usage__section-label">Session cost</div>
-          <dl class="context-usage__stats"><div><dt>${usage.sessionCost.source}</dt><dd>$${usage.sessionCost.usd.toFixed(2)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionCost.asOf)}</dd></div></dl>` : nothing}
+          <dl class="context-usage__stats"><div><dt>${usage.sessionCost.source}</dt><dd>$<hui-count .value=${usage.sessionCost.usd} .format=${dollars}>${dollars(usage.sessionCost.usd)}</hui-count></dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionCost.asOf)}</dd></div></dl>` : nothing}
         ${compactable ? html`<button type="button" class="btn btn--ghost btn--sm context-usage__compact" ?disabled=${!onCompact}
           @click=${(event: Event) => { (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open"); onCompact?.(); }}>Compact now</button>` : nothing}
       </section>

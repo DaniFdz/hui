@@ -1099,7 +1099,8 @@ test("the composer shows context usage and only offers compaction on a live idle
   const ready = await renderWorkerSession("idle", { usage });
   assert.match(ready, /aria-label=Context window: 50% used/u);
   assert.match(ready, /Latest run tokens/u);
-  assert.match(ready, /<dt>Metered<\/dt><dd>\$1\.23<\/dd>/u);
+  assert.match(ready, /<dt>Est\. cost<\/dt><dd>\$<hui-count [^>]*>0\.05<\/hui-count><\/dd>/u, "and so does the run's estimate");
+  assert.match(ready, /<dt>Metered<\/dt><dd>\$<hui-count [^>]*>1\.23<\/hui-count><\/dd>/u, "the session cost counts to its figure, the dollar sign outside it");
   assert.match(ready, /<dt>Checked<\/dt>/u);
   assert.match(ready, /context-usage__compact" \?disabled=false/u);
   for (const state of [{ streaming: true }, { compaction: { status: "running" } }, ...["saved", "reconnecting", "outdated"].map((connection) => ({ connection }))]) {

@@ -342,7 +342,7 @@ test("the work view is three lanes, each holding what the operator can do next",
   assert.match(lane(markup, "ready"), /Unread answer/u);
   assert.match(lane(markup, "needs-you"), /dashboard-row__failure">The provider answered 500\./u);
   assert.match(lane(markup, "flight"), /dashboard-row__progress">Running/u);
-  assert.deepEqual([...markup.matchAll(/data-lane=([\w-]+)>\s*<strong class="dashboard-stat__count">(\d+)/gu)].map((match) => `${match[1]} ${match[2]}`),
+  assert.deepEqual([...markup.matchAll(/data-lane=([\w-]+)>\s*<strong class="dashboard-stat__count"><hui-count [^>]*>(\d+)<\/hui-count>/gu)].map((match) => `${match[1]} ${match[2]}`),
     ["needs-you 3", "flight 1", "ready 2"], "the stat strip counts one cell per lane");
   assert.equal(markup.match(/class="dashboard-stat"/gu)?.length, 3, "three cells, not five");
 });
@@ -747,7 +747,7 @@ test("a card speaks for its session, so the same decision is not drawn twice", (
   assert.deepEqual(cardIds(markup), ["q1"]);
   assert.deepEqual(rowIds(workArea(markup)), [], "the card holds the decision, and the session behind it is not a second row");
   assert.deepEqual(laneKeys(markup), ["needs-you"], "and a lane with no session of its own is not drawn");
-  assert.match(markup, /dashboard-stat__count">1</u, "the strip still counts it");
+  assert.match(markup, /dashboard-stat__count"><hui-count [^>]*>1<\/hui-count>/u, "the strip still counts it");
 });
 
 test("a stopped session no card speaks for keeps its Resume and its title's link, and only a card's own question answers in place", () => {
@@ -791,7 +791,7 @@ test("the stat strip, the count line and the filters narrow together, and a deci
   const render = view({ groups, board: board([], [asked]), onFilters: (patch) => patches.push(patch) });
   const markup = text(render);
   assert.match(markup, /<input type="search" aria-label="Search sessions" placeholder="Search title, project or decision"/u);
-  assert.match(markup, /dashboard-count__matched">3 of 3 sessions<\/strong>\s*<span class="dashboard-count__asks">· 1 decision</u);
+  assert.match(markup, /dashboard-count__matched" aria-hidden="true"><hui-count [^>]*>3<\/hui-count> of <hui-count [^>]*>3<\/hui-count> sessions<\/strong>\s*<span class="sr-only">3 of 3 sessions<\/span>\s*<span class="dashboard-count__asks">· 1 decision</u);
   const drawn = pickers(render);
   assert.deepEqual(drawn.map((picker) => [picker.label, picker.value]), [["Group", "all"], ["Status", "all"], ["Worker", "all"]]);
   assert.deepEqual(drawn[0]!.options.map(({ value, label }) => ({ value, label })), [
@@ -813,7 +813,7 @@ test("the stat strip, the count line and the filters narrow together, and a deci
   const byStatus = page({ groups, board: board([], [asked]), filters: { ...EMPTY_FILTERS, status: "running" } });
   assert.deepEqual(cardIds(byStatus), [], "a decision carries no status, so a status filter leaves it out");
   assert.deepEqual(rowIds(byStatus), ["run"]);
-  assert.deepEqual([...byStatus.matchAll(/data-lane=([\w-]+)>\s*<strong class="dashboard-stat__count">(\d+)/gu)].map((match) => match[2]), ["0", "1", "0"]);
+  assert.deepEqual([...byStatus.matchAll(/data-lane=([\w-]+)>\s*<strong class="dashboard-stat__count"><hui-count [^>]*>(\d+)<\/hui-count>/gu)].map((match) => match[2]), ["0", "1", "0"]);
 });
 
 test("a group name too long for its choice is shortened there so the count stays readable", () => {
@@ -1142,6 +1142,7 @@ test("the CSS lays the two views out one at a time, keeps the thumbs at 44px and
 test("each host metric shows its value, marks one above 85% and says when the host can't report it", () => {
   const markup = hostPage({ metrics: metrics() });
   const cpu = part(markup, "metric-cpu");
+  assert.match(cpu, /dashboard-metric__value"><hui-count [^>]*>42%<\/hui-count>/u, "the figure travels to its new value instead of jumping to it");
   assert.match(cpu, /42%/u);
   assert.match(cpu, /Load 2\.00 · 1\.50 · 1\.00 · 10 cores/u);
   assert.match(cpu, /aria-valuenow=42/u);
@@ -1155,6 +1156,7 @@ test("each host metric shows its value, marks one above 85% and says when the ho
   assert.match(part(markup, "metric-gateway"), /3%[\s\S]*CPU of one core · 200\.0 MiB resident/u);
   const busy = hostPage({ metrics: metrics({ gpu: { percent: 97 }, network: { rxBytesPerSecond: 2048, txBytesPerSecond: 512 } }) });
   assert.match(part(busy, "metric-gpu"), /dashboard-metric--high[\s\S]*97%/u);
+  assert.match(part(busy, "metric-network"), /dashboard-metric__value">↓/u, "two rates in one cell stay one string, never a count");
   assert.match(part(busy, "metric-network"), /↓\u00a02\u00a0KiB\/s ↑\u00a0512\u00a0B\/s/u);
 });
 

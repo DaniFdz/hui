@@ -46,6 +46,7 @@ import type { HuiTab } from "../components/ui-sdk/tabs.ts";
 import "../components/ui-sdk/tabs.ts";
 import "../components/agent-tree.ts";
 import { buildAgentForest, forestTotals } from "../lib/agent-tree.ts";
+import "../components/hui-count.ts";
 import { goalStatusLabel } from "../lib/chat/run-status.ts";
 import {
   DASHBOARD_ROWS, DASHBOARD_STATUS_LABELS, askCardQuestions, askDrafts, askQuestionAnswered, askStep, coordinationRowBySession, filterOptions,
@@ -190,8 +191,9 @@ export type DashboardProps = {
   onOpenArchived?: () => void;
 };
 
-type Metric = { value: string; detail: string; path?: string; percent?: number };
+type Metric = { value: string; detail: string; path?: string; percent?: number; count?: number };
 
+const whole = (value: number) => `${Math.round(value)}`;
 const percentLabel = (value: number) => `${Math.round(value)}%`;
 const share = (used: number, total: number) => (total > 0 ? (used / total) * 100 : 0);
 const rate = (arrow: string, bytes: number) => `${arrow} ${formatBytes(bytes)}/s`.replaceAll(" ", "\u00a0");
@@ -220,7 +222,7 @@ function card(id: string, title: string, metric: Metric | null) {
   }
   const high = metric.percent !== undefined && Math.round(metric.percent) > HIGH_PERCENT;
   return html`<article data-testid=${`dashboard-metric-${id}`} class="dashboard-metric ${high ? "dashboard-metric--high" : ""}">
-    <div class="dashboard-metric__head"><span class="dashboard-metric__title">${title}</span><strong class="dashboard-metric__value">${metric.value}</strong></div>
+    <div class="dashboard-metric__head"><span class="dashboard-metric__title">${title}</span><strong class="dashboard-metric__value">${metric.count === undefined ? metric.value : html`<hui-count .value=${metric.count} .format=${percentLabel}>${metric.value}</hui-count>`}</strong></div>
     ${metric.percent === undefined ? nothing : html`<div class="dashboard-metric__bar" role="meter" aria-label=${`${title} use`} aria-valuemin="0" aria-valuemax="100" aria-valuenow=${Math.round(metric.percent)}><span style=${`width: ${Math.min(100, metric.percent)}%`}></span></div>`}
     <small class="dashboard-metric__detail">${metric.detail}${metric.path ? html`<span class="dashboard-metric__path" data-hui-tooltip=${metric.path}><span dir="ltr">${metric.path}</span></span>` : nothing}</small>
   </article>`;
@@ -231,24 +233,24 @@ function hostCards(metrics: HostMetrics, processTitle: string) {
   const memoryPercent = share(memory.usedBytes, memory.totalBytes);
   return [
     card("cpu", "CPU", {
-      value: percentLabel(cpu.percent), percent: cpu.percent,
+      value: percentLabel(cpu.percent), percent: cpu.percent, count: cpu.percent,
       detail: `Load ${cpu.load.map((value) => value.toFixed(2)).join(" · ")} · ${metrics.host.cores} cores`,
     }),
     card("memory", "Memory", {
-      value: percentLabel(memoryPercent), percent: memoryPercent,
+      value: percentLabel(memoryPercent), percent: memoryPercent, count: memoryPercent,
       detail: `${formatBytes(memory.usedBytes)} of ${formatBytes(memory.totalBytes)}${memory.swapUsedBytes === undefined ? "" : ` · swap ${formatBytes(memory.swapUsedBytes)}`}`,
     }),
     card("disk", "Disk", disk && {
-      value: percentLabel(share(disk.usedBytes, disk.totalBytes)), percent: share(disk.usedBytes, disk.totalBytes),
+      value: percentLabel(share(disk.usedBytes, disk.totalBytes)), percent: share(disk.usedBytes, disk.totalBytes), count: share(disk.usedBytes, disk.totalBytes),
       detail: `${formatBytes(disk.usedBytes)} of ${formatBytes(disk.totalBytes)}`, path: disk.path,
     }),
-    card("gpu", "GPU", gpu && { value: percentLabel(gpu.percent), percent: gpu.percent, detail: "Busiest accelerator" }),
+    card("gpu", "GPU", gpu && { value: percentLabel(gpu.percent), percent: gpu.percent, count: gpu.percent, detail: "Busiest accelerator" }),
     card("network", "Network", network && {
       value: `${rate("↓", network.rxBytesPerSecond)} ${rate("↑", network.txBytesPerSecond)}`,
       detail: "Physical interfaces",
     }),
     card("gateway", processTitle, {
-      value: percentLabel(gateway.cpuPercent),
+      value: percentLabel(gateway.cpuPercent), count: gateway.cpuPercent,
       detail: `CPU of one core · ${formatBytes(gateway.rssBytes)} resident`,
     }),
   ];
@@ -899,8 +901,11 @@ function filterBar(props: DashboardProps, choices: FilterOptions) {
 
 /** How many of the sessions in flight pass the filters, and how many decisions wait beside them. */
 function countLine(props: DashboardProps, summary: SessionSummary) {
+  const sessions = summary.total === 1 ? "session" : "sessions";
+  // The counters travel, so the line they sit in is read once as the number they settle on.
   return html`<p class="dashboard-count" role="status" data-testid="dashboard-count">
-    <strong class="dashboard-count__matched">${summary.matched} of ${summary.total} ${summary.total === 1 ? "session" : "sessions"}</strong>
+    <strong class="dashboard-count__matched" aria-hidden="true"><hui-count .value=${summary.matched} .format=${whole}>${summary.matched}</hui-count> of <hui-count .value=${summary.total} .format=${whole}>${summary.total}</hui-count> ${sessions}</strong>
+    <span class="sr-only">${summary.matched} of ${summary.total} ${sessions}</span>
     ${summary.asks ? html`<span class="dashboard-count__asks">· ${summary.asks} ${summary.asks === 1 ? "decision" : "decisions"}</span>` : nothing}
     ${props.sessionsLoading && summary.total > 0 ? html`<span class="dashboard-count__updating" data-testid="dashboard-updating">Updating…</span>` : nothing}
   </p>`;
@@ -910,7 +915,7 @@ function countLine(props: DashboardProps, summary: SessionSummary) {
 function statStrip(summary: SessionSummary) {
   return html`<ul class="dashboard-stats" data-testid="dashboard-stats">${summary.lanes.map((lane) => html`
     <li class="dashboard-stat${lane.rows.length ? "" : " dashboard-stat--zero"}" data-lane=${lane.key}>
-      <strong class="dashboard-stat__count">${lane.rows.length}</strong><span class="dashboard-stat__label">${lane.label}</span>
+      <strong class="dashboard-stat__count"><hui-count .value=${lane.rows.length} .format=${whole}>${lane.rows.length}</hui-count></strong><span class="dashboard-stat__label">${lane.label}</span>
     </li>`)}</ul>`;
 }
 
