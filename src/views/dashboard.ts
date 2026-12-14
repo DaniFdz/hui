@@ -1002,16 +1002,23 @@ function treeSection(props: DashboardProps) {
   return html`<section class="settings-section dashboard-tree" data-testid="dashboard-tree">
     ${props.sessionsError ? html`<div class="callout danger dashboard-callout" role="alert">${props.sessionsError}</div>` : nothing}
     ${forest.length || hasFilters(props.filters) ? filterBar(props, choices) : nothing}
-    <div class="agent-activity__summary" data-testid="dashboard-tree-summary">
-      <span><strong>${totals.total}</strong> ${totals.total === 1 ? "agent" : "agents"} across <strong>${forest.length}</strong> ${forest.length === 1 ? "tree" : "trees"}</span>
-      <span>${totals.active} active${totals.waiting ? ` · ${totals.waiting} waiting` : ""}${totals.failed ? ` · ${totals.failed} failed` : ""}</span>
+    <div class="av-surface">
+      <header class="av-surface__head" data-testid="dashboard-tree-summary">
+        <span class="av-surface__title"><strong>Agents</strong></span>
+        <span class="av-surface__stats">
+          <span>${totals.total} ${totals.total === 1 ? "agent" : "agents"} · ${forest.length} ${forest.length === 1 ? "tree" : "trees"}</span>
+          ${totals.active ? html`<span class="av-pill av-pill--running">${totals.active} running</span>` : nothing}
+          ${totals.waiting ? html`<span class="av-pill av-pill--warn">${totals.waiting} waiting</span>` : nothing}
+          ${totals.failed ? html`<span class="av-pill av-pill--danger">${totals.failed} failed</span>` : nothing}
+        </span>
+      </header>
+      <hui-agent-tree
+        .roots=${forest}
+        .now=${props.now}
+        emptyText=${hasFilters(props.filters) ? "No agent or bot trees match these filters." : "No active agents or bots yet."}
+        .onOpenSession=${props.onOpenSession}
+      ></hui-agent-tree>
     </div>
-    <hui-agent-tree
-      .roots=${forest}
-      .now=${props.now}
-      emptyText=${hasFilters(props.filters) ? "No agent or bot trees match these filters." : "No active agents or bots yet."}
-      .onOpenSession=${props.onOpenSession}
-    ></hui-agent-tree>
   </section>`;
 }
 

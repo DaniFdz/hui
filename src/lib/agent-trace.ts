@@ -44,6 +44,9 @@ export type TraceTurn = {
   totalTokens: number;
   cacheHitPercent: number | null;
   totalCostUsd: number | null;
+  llmCalls: number;
+  toolCalls: number;
+  errorCount: number;
   spans: readonly TraceSpan[];
 };
 
@@ -290,6 +293,9 @@ export function buildSessionTrace(
     let hasTurnCost = false;
     let turnCacheRead = 0;
     let turnInput = 0;
+    let llmCalls = 0;
+    let toolCalls = 0;
+    let errorCount = 0;
 
     const count = placed.length;
     const spans: TraceSpan[] = placed.map((item, i) => {
@@ -307,6 +313,9 @@ export function buildSessionTrace(
       if (raw.costUsd !== undefined) { turnCost += raw.costUsd; hasTurnCost = true; }
       if (raw.cacheReadTokens !== undefined) turnCacheRead += raw.cacheReadTokens;
       if (raw.inputTokens !== undefined) turnInput += raw.inputTokens;
+      if (raw.kind === "message" || raw.kind === "thinking") llmCalls += 1;
+      if (raw.kind === "tool") toolCalls += 1;
+      if (raw.failed || raw.kind === "error") errorCount += 1;
 
       return {
         id: raw.id,
@@ -342,6 +351,9 @@ export function buildSessionTrace(
       totalTokens: turnTokens,
       cacheHitPercent: cacheShare(turnCacheRead, turnInput),
       totalCostUsd: hasTurnCost ? turnCost : null,
+      llmCalls,
+      toolCalls,
+      errorCount,
       spans,
     };
   });
