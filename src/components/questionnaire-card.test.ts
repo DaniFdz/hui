@@ -108,12 +108,10 @@ test("an answered card says what it recorded: the pick, the words, the number, o
   const naming = { header: "Naming", question: "What should it be called?", multiSelect: false, options: [], input: "text" as const };
   const hours = { header: "Hours", question: "How many?", multiSelect: false, options: [], input: "slider" as const, min: 0, max: 10, step: 1, unit: "h" };
   const draft = (selected: string[], custom = "", customChosen = false, extra = {}) => ({ selected, custom, customChosen, slider: 6, text: "", ...extra });
-  assert.equal(recordedAnswer([options], [draft(["Postgres"])]), "Postgres", "one question reads back the option it picked");
-  assert.equal(recordedAnswer([options], [draft([], "DynamoDB", true)]), "DynamoDB", "and the operator's own words where they typed them");
-  assert.equal(recordedAnswer([naming], [draft([], "", false, { text: "  aurora " })]), "aurora", "a long text reads back as it was written");
-  assert.equal(recordedAnswer([hours], [draft([])]), "6 h", "a slider reads back the answer with its unit");
-  assert.equal(recordedAnswer([options, naming, hours], [draft(["Postgres"]), draft([], "", false, { text: "aurora" }), draft([])]), "3 answers",
-    "a card of several questions says how many it answered");
+  assert.equal(recordedAnswer(options, draft(["Postgres"])), "Postgres", "one question reads back the option it picked");
+  assert.equal(recordedAnswer(options, draft([], "DynamoDB", true)), "DynamoDB", "and the operator's own words where they typed them");
+  assert.equal(recordedAnswer(naming, draft([], "", false, { text: "  aurora " })), "aurora", "a long text reads back as it was written");
+  assert.equal(recordedAnswer(hours, draft([])), "6 h", "a slider reads back the answer with its unit");
 });
 
 test("the resolved card draws one confirmed row and keeps it, with nothing left to press", () => {
@@ -122,6 +120,8 @@ test("the resolved card draws one confirmed row and keeps it, with nothing left 
   assert.doesNotMatch(resolved, /role="status"/u, "the chat dock around the card is the live region that announces it, once");
   assert.match(resolved, /this\.#cancelled \? "Cancelled" : several \? "Answers sent" : "Answer sent"/u,
     "a cancel says so, a card of several questions says so, and one answer says it was sent");
+  assert.match(resolved, /several \? \(answered < this\.questions\.length \? `\$\{answered\} of \$\{this\.questions\.length\}` : ""\)/u,
+    "a card of several questions adds how many it answered only when one was left blank, never repeating its own label");
   assert.match(resolved, /questionnaire-card__resolved-detail">\$\{recorded\}/u, "what was recorded rides beside it");
   assert.doesNotMatch(resolved, /<(button|input|textarea|select|hui-slider)/u, "nothing on it can be pressed or typed into");
   // The row is what the card keeps: no timer, no removal and no height trap is left on the way to it.

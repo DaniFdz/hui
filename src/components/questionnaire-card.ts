@@ -83,12 +83,9 @@ export function answeredCount(questions: readonly QuestionnaireQuestion[], draft
   return questions.filter((question, index) => answered(question, drafts[index] ?? emptyDraft(question))).length;
 }
 
-/** What one answer recorded, as the confirmed row says it back: the pick or the words of the one question the card
- * asks, or how many of its questions were answered when it asks several. */
-export function recordedAnswer(questions: readonly QuestionnaireQuestion[], drafts: readonly Draft[]): string {
-  if (questions.length > 1) return `${answeredCount(questions, drafts)} answers`;
-  const question = questions[0];
-  const draft = drafts[0];
+/** What one answer recorded, as the confirmed row says it back: the pick or the words of the question the card asks, a
+ * slider's value as it reads, or nothing when the card asked several and says how many instead. */
+export function recordedAnswer(question: QuestionnaireQuestion | undefined, draft: Draft | undefined): string {
   if (!question || !draft) return "";
   if (question.input === "text") return draft.text.trim();
   if (question.input === "slider") return sliderLabel(question, draft.slider);
@@ -370,7 +367,11 @@ export class QuestionnaireCard extends HuiElement {
   #renderResolved() {
     const several = this.questions.length > 1;
     const label = this.#cancelled ? "Cancelled" : several ? "Answers sent" : "Answer sent";
-    const recorded = this.#cancelled ? "" : recordedAnswer(this.questions, this.drafts);
+    // "Answers sent" already says how it went; the count earns its place only when some question was left blank.
+    const answered = answeredCount(this.questions, this.drafts);
+    const recorded = this.#cancelled ? ""
+      : several ? (answered < this.questions.length ? `${answered} of ${this.questions.length}` : "")
+        : recordedAnswer(this.questions[0], this.drafts[0]);
     return html`<form class="session-question-card chat-question-panel questionnaire-card" data-testid="question-card">
       <p class="questionnaire-card__resolved" data-testid="question-resolved">
         <span class="questionnaire-card__resolved-mark" aria-hidden="true">${icons.check}</span>

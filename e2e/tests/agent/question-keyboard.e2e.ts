@@ -62,7 +62,7 @@ test("number keys, arrows, Space and Enter answer the card, and Escape declines 
   await expect(row("radio", "Production")).toBeFocused();
   await row("radio", "Production").press("Enter");
   // The card keeps one row saying what was recorded, and no question is left on it.
-  await expect(card.getByTestId("question-resolved")).toHaveText("Answers sent 3 answers");
+  await expect(card.getByTestId("question-resolved")).toHaveText("Answers sent");
   await expect(card.getByText("Which checks should run?")).toHaveCount(0);
   await expect(transcript.getByText('tool answered: User has answered your questions: "What should the first release cover?"="Writing". "Which checks should run?"="Lint". "Where should it run first?"="Production". You can now continue with the user\'s answers in mind.')).toBeVisible();
 
