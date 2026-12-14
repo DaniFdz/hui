@@ -319,6 +319,7 @@ export class SelectPicker<
     if (value === null || this.params.disabled) return;
     if (this.sdkPickedValue === value) {
       this.sdkPickedValue = null;
+      event.stopPropagation();
       return;
     }
     if (value !== this.chosen) return;

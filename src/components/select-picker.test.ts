@@ -322,7 +322,10 @@ test("a new SDK option fires onChange once even when its click bubbles after val
     handleSdkValueChange(event: Event): void;
     handleSdkItemClick(event: { target: { closest(sel: string): { getAttribute(name: string): string } } }): void;
   };
-  const clickTarget = (val: string) => ({ target: { closest: () => ({ getAttribute: () => val }) } });
+  const clickTarget = (val: string) => ({
+    target: { closest: () => ({ getAttribute: () => val }) },
+    stopPropagation() {},
+  });
 
   priv.handleSdkOpenChange(new CustomEvent("openchange", { detail: { value: true } }));
   priv.handleSdkValueChange(new CustomEvent("valuechange", { detail: { value: "launch:diff" } }));
