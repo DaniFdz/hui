@@ -10,6 +10,10 @@ import { HUI_USER_AGENT } from "./types.ts";
 /** One recorded request, so a test can read what HUI actually sent. */
 type Seen = { url: string; headers: IncomingMessage["headers"] };
 
+/** The file's one bounded window, for the single assertion that something never happens: the abort answers the pin
+ * instead of the lookup that never settles. Every other test here awaits the state the code produces. */
+const quietWindow = (ms: number) => new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), ms));
+
 /**
  * A server on loopback with a port the system picks, closed with the test: no test in this file reaches the network.
  * Every request it receives is recorded before the handler answers.
@@ -299,7 +303,7 @@ test("a request already aborted, or aborted while its hop is resolved, is never 
   };
   const settled = await Promise.race([
     httpRequest({ url: `${origin}/stuck`, method: "GET" }, { timeoutMs: 30_000, maxBytes: 1_024, vetted: stuckVetted, signal: stuck.signal }).catch((error: unknown) => error),
-    new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 1_000)),
+    quietWindow(1_000),
   ]);
   assert.equal(settled, reason, "the abort answers the pin instead of waiting for a lookup that never settles");
   assert.deepEqual(seen, [], "no request reached the server for it either");
