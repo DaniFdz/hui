@@ -25,7 +25,7 @@ async function connecting(hui: Hui, screen: Screen, name: string) {
   await hui.open(`/bots/${bot.id}`);
   await hui.allowMedia();
   const start = await hui.intercept("POST", /\/__hui\/bots\/[^/]+\/calls$/u);
-  await screen.getByTestId("chat-header").getByRole("button", `Call ${name}`).tap();
+  await screen.getByRole("button", "Start a live call").tap();
   const view = screen.getByLabel(`Call with ${name}`);
   await expect(view).toBeVisible();
   await start.arrived();

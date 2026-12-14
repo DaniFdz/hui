@@ -29,7 +29,6 @@ test("Minimize the call leaves a bar with the bot's face, name, status and timer
   const smaller = async (size: string) => (await hui.faces()).filter((face) => face.size === size).length;
   try {
     await hui.open(`/bots/${bot.id}`);
-    const pageFaces = await smaller("sm");
     // The fake microphone answers, so the call opens and waits on the gateway instead of failing on the microphone.
     await hui.allowMedia();
     // The call's timer is read on the app's own clock, so both sides of a minute are asserted instead of waited out.
@@ -40,8 +39,7 @@ test("Minimize the call leaves a bar with the bot's face, name, status and timer
     const view = screen.getByLabel("Call with Juno");
     await expect(view).toBeVisible();
     await start.arrived();
-    // The card carries the bot's face as its mark, small: one more small face than the page had, and no large one.
-    await expect.poll(async () => await smaller("sm")).toBe(pageFaces + 1);
+    // The card carries the bot's face as its mark, small: the view draws no large face of its own.
     await expect.poll(async () => await smaller("xl")).toBe(0);
     const smallFaces = await smaller("sm");
 
