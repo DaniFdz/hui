@@ -112,6 +112,7 @@ import { createCoordinationRoutes } from "./routes/coordination.ts";
 import { createSupervisor, supervisorArtifactHash, type SupervisorOutcome } from "./coordination/supervisor.ts";
 import { createSupervisorJudge } from "./coordination/supervisor-judge.ts";
 import { summarizeWorkerStats } from "./agent-tools/worker-stats.ts";
+import { webTools } from "./web-search/service.ts";
 import { isChiefBot, chiefGroupLabel } from "./bots/chief-title.ts";
 import { terminals, TerminalError } from "./terminals/terminals.ts";
 import { createSessionListHub } from "./sessions/list.ts";
@@ -1171,6 +1172,13 @@ registerAgentToolHandler(async (invocation) => {
     const caller = (await readRegistry()).find(({ id }) => id === invocation.callerSessionId);
     if (!caller) throw new BrowserToolError("Conversation no longer exists.", 404);
     return managedBrowser.tool(caller.id, invocation.params, { cwd: resolveWorkingDirectory(caller.cwd) });
+  }
+  // HUI's own web tools are the gateway's plain-HTTP path: no browser, no per-session process, and only a conversation
+  // the registry still holds, so a stale id cannot grow the page cache behind it.
+  if (invocation.action === "web_search" || invocation.action === "web_fetch") {
+    if (!(await readRegistry()).some(({ id }) => id === invocation.callerSessionId)) throw new Error("Conversation no longer exists.");
+    const call = invocation.action === "web_search" ? webTools.search : webTools.fetch;
+    return call(invocation.params, { sessionId: invocation.callerSessionId, signal: invocation.signal });
   }
   if (invocation.action === "session_transcript") {
     // The caller is the HUI session the runtime bound this conversation to, never a tool argument: a conversation reads

@@ -1068,6 +1068,17 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "SET-109",
+    title: "Search and read the web without the managed browser",
+    behaviour:
+      "HUI ships two tools of its own, and Settings → Tool catalog lists both under the HUI source tagged “HUI · Default”, which “Search tools” keeps by name. A session reads the web with them instead of driving a browser: “web_search” answers a search of free, keyless engines as one fused, citation-ready list — title, URL, date, snippet and the engines that found it — names any source it skipped and the reason, and serves a repeated search from its cache; “web_fetch” returns one page's title, published date and main content as Markdown, answers “find” with only the matching passages and their line numbers instead of the whole page, and points the agent at the browser tool instead of retrying when the page is a challenge or a script shell.",
+    spec: ["SPEC.md#web-search-and-fetch", "docs/api.md#web-search-and-fetch-tools"],
+    surfaces: ["tool:web_search", "tool:web_fetch"],
+    journeys: ["gateway-settings"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

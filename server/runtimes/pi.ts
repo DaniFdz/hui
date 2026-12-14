@@ -1375,6 +1375,8 @@ async function startPi(options: {
   if (!options.safeProbe) {
     args.push("--extension", fileURLToPath(new URL("./agent-tools-extension.mjs", import.meta.url)));
     args.push("--extension", fileURLToPath(new URL("./show-widget-extension.mjs", import.meta.url)));
+    // HUI's own web tools need no process and no setting: they are the plain-HTTP path beside the browser's.
+    args.push("--extension", fileURLToPath(new URL("./web-search-tool-extension.mjs", import.meta.url)));
     if (browserTool) args.push("--extension", fileURLToPath(new URL("./browser-tool-extension.mjs", import.meta.url)));
     if (screenTool) args.push("--extension", fileURLToPath(new URL("./screen-tool-extension.mjs", import.meta.url)));
     args.push("--extension", fileURLToPath(new URL("./skill-policy-extension.mjs", import.meta.url)));

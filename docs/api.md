@@ -6069,6 +6069,73 @@ anything: the view says the agent is stopped and that the operator writes in
 chat to continue. A lease lasts until the operator continues, the tab closes or
 the browser stops, and the ordinary Stop still closes the conversation's tabs.
 
+### Web search and fetch tools
+
+A session looks things up and reads pages with two HUI-owned agent tools,
+`web_search` and `web_fetch`, so reading the web no longer needs the managed
+browser. Each is one action on the same loopback bridge every HUI tool uses
+(`server/agent-tools/bridge.ts`): the caller's identity comes from the runtime's
+own session binding, never from a tool parameter. Both are registered through
+`huiToolDefinitions()`, so `GET /__hui/tools` lists them on their own with
+`source: "HUI"` and Settings → Tool catalog draws them like any other shipped
+tool. Nothing under `/__hui/` serves them: they are agent tools, not a browser
+contract.
+
+| Tool | Contract |
+|---|---|
+| `web_search { queries, category?, site?, lang?, after?, count? }` | `queries` is 1–4 strings of at most 300 characters each. `category` is `general` (the default), `news` or `tech`; `site` keeps one host such as `example.com` and its subdomains, never a pattern; `lang` is two letters, or two and a region such as `en-GB`, and is `en` when unset; `after` is `YYYY-MM-DD`, keeping what is not provably older, so a result no engine dated stays; `count` is 1–20, 8 by default. `details` carries `{ results, engines, skipped, cached }`: each result is `{ title, url, date, snippet, engines }`, fused and deduped, with `date` only when an engine stated one; `engines` are the sources that answered, in the order they were asked; `skipped` is `{ engine, reason }` each; `cached` says the whole answer came from the TTL cache. The text is HUI's own summary line (queries, how many results, from which engines, `(cached)`), the skipped sources with their reasons, then every result between the markers. A value that cannot be what it claims (a fifth query, a 301-character query, `category: "shopping"`, `site: "*.example.com"`, `after: "last week"`) fails the call by the parameter's name, and no engine is asked |
+| `web_fetch { url, find?, count?, maxChars? }` | Reads one `http(s)` URL with the gateway's own HTTP client, no browser, and answers the page's `title`, its `publishedAt` when it states one, and the main content as Markdown within `maxChars` (500–60000, 20000 by default), saying when the page was cut there. `find` (1–200 characters) searches the Markdown of that URL instead and answers `count` (1–10) matching passages, each with its 1-based line number and one line of context on each side; a URL the session has not read is fetched first and then searched. `details` carries `{ url, finalUrl, title, publishedAt, markdownChars, truncated, cached }`, plus `find: { query, total, lines }` for a `find`, and `challenge` or `shell: true` when that was the verdict |
+
+The sources need no key, no account and no configured credential. `general`
+asks Bing's RSS endpoint, Wikipedia's search API and Hacker News' Algolia API;
+`news` asks Bing News over RSS; `tech` asks Wikipedia and Hacker News.
+DuckDuckGo is not among them: both its `lite/` (POST) and its `html/` (GET)
+endpoints answer 202 with a challenge page from this machine. Google News is
+not among them either: its RSS article links answer a consent interstitial or
+Google's bot block, so a result would not be a page HUI could fetch. Every
+request carries one HUI user agent, and neither tool sends a cookie: one agent
+reads every page, so no page answers as the person reading the conversation.
+
+**A source that refuses is skipped, not retried in the same call.** An engine
+answering 202, 403 or 429 or serving a challenge page is left alone for 12
+minutes; one that fails twice in a row with a network error or a 5xx is left
+alone for 2 minutes. The call answers from the sources that did answer and
+names each skipped source and the reason, so a short answer says why it is
+short. A repeat of the same search inside 10 minutes is answered from a cache
+of the last 200 searches with `cached: true`, and no engine is asked.
+
+**Caps on a fetch.** 20 seconds per request, at most 4 MiB read, at most three
+redirects, and `http(s)` only; a document over the byte cap is truncated at the
+cap and reported as truncated. A refusal is a named failure, not a transport
+error: a malformed or non-`http(s)` URL, a non-text content type, a response
+the caps reject and an HTTP error status each say which rule they broke.
+
+**The SSRF guard refuses this machine's own addresses.** Every hop, the first
+one included, is resolved and checked before a socket opens, and the address it
+checked is the one the request uses, so a redirect cannot answer publicly once
+and privately the next time. Loopback, private, carrier-grade NAT, link-local
+(the cloud metadata endpoints included), IPv6 unique-local, documentation,
+benchmark, multicast, reserved and broadcast ranges are refused, and so is any
+name that resolves to one; the refusal names the host and HUI's reason and
+never repeats what the target sent.
+
+**A challenge or a script shell is a verdict.** A page that is an antibot
+challenge, decided by the same detection a browser navigation uses
+(`server/browser/antibot.ts`), or that is a script shell rather than prose
+(almost no prose, and an empty `#root`, `#app`, `__next` or `___gatsby` mount, a
+`<noscript>` that mentions JavaScript, or more scripts than paragraphs) is
+reported as such once, with the `browser` tool named as what reads it. The
+fetch is not retried.
+
+**Page text is marked.** Text a page or a feed supplied travels between
+`--- HUI_PAGE_CONTENT nonce=<16 hex> origin=<host> ---` and
+`--- END_HUI_PAGE_CONTENT nonce=<same> ---`, with a nonce minted per result,
+the same framing the `browser` tool uses, so a caller can tell HUI's own words
+from a page's. A `find` answer searches the Markdown of a page the session
+already read, kept per session for the last 8 pages at 512 KB each, so a long
+page never lands whole in the conversation; a copy it answers from says how old
+it is.
+
 ### Files view API
 
 The Files view reads and writes the conversation's working directory through

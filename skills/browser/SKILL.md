@@ -12,15 +12,18 @@ operator's own browser, and never claim to see what is on their screen.
 ## Decide before you open
 
 - A browser is the last choice: it costs the operator a page load on a phone
-  link and a challenged site can get this machine's address blocked. Reach
-  first for `bash` with `curl` for a page that serves plain HTML or JSON, an
-  official JSON API where the site has one, an RSS or Atom feed for what a site
-  publishes on a schedule, and `gh` for anything on GitHub.
-- Never open Google or Brave Search in the browser: `google.com/search`,
-  `www.google.com` and `search.brave.com` answer a headless client with a
-  challenge. Search through a non-Google endpoint or API instead — DuckDuckGo's
-  HTML endpoint (`https://html.duckduckgo.com/html/?q=…`), or a Brave Search or
-  Google CSE key when one is configured.
+  link and a challenged site can get this machine's address blocked. Search
+  with HUI's `web_search` tool and read a page with `web_fetch` first: both are
+  plain HTTP, they return citation-ready results and Markdown rather than a page
+  to drive, and `web_fetch` with `find` answers from a passage of a long page
+  instead of the whole of it. Reach next for `bash` with `curl` for something
+  specific — a page that serves plain HTML or JSON, an official JSON API where
+  the site has one, an RSS or Atom feed for what a site publishes on a
+  schedule — and `gh` for anything on GitHub.
+- Never open a search engine in the browser: `google.com/search`,
+  `www.google.com`, `search.brave.com` and DuckDuckGo's own endpoints answer a
+  headless client with a challenge (DuckDuckGo answers 202), so `web_search` or
+  a documented API is the way to search.
 - Open the browser when JavaScript builds the page, a session cookie is needed,
   the layout is the question, or a person would have to click.
 - One tab per task. `tabs` shows what exists; `close` the ones you finished, and
