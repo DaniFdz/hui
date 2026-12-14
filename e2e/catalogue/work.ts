@@ -5,7 +5,7 @@ const cases: UseCase[] = [
   {
     id: "WORK-001",
     title: "Show the Work pane's empty state",
-    behaviour: "A new conversation shows the Work pane collapsed to its rail with one Show Work pane button. Showing it lists \"Open a view beside this conversation.\" and the launchers New terminal, Browser, Files, VS Code and Diff, each with its shortcut.",
+    behaviour: "A new conversation shows the Work pane collapsed to its rail with one Show Work pane button. Showing it lists \"Open a view beside this conversation.\" and the launchers New terminal, Browser, Screen, Files, VS Code, Diff and Activity, each with its shortcut.",
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     journeys: ["work-pane"],
