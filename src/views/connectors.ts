@@ -338,7 +338,9 @@ function renderConnectorRow(props: ConnectorsPageProps, connector: ConnectorView
               <span>· ${exposureLabel}</span>
             </span>
           </span>
-          <span class="connector-row__endpoint">${connector.description || endpoint}</span>
+          ${connector.description
+            ? html`<span class="connector-row__desc">${connector.description}</span>`
+            : html`<span class="connector-row__endpoint">${endpoint}</span>`}
         </span>
       </button>
       <div class="connector-row__right">

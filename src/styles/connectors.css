@@ -278,6 +278,14 @@
   color: var(--muted);
 }
 
+.connector-row__desc {
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .connector-row__endpoint {
   font-family: var(--font-mono, monospace);
   font-size: 0.76rem;
@@ -553,6 +561,12 @@
   flex: 0 0 auto;
 }
 
+.connector-drawer__tool-controls hui-select-picker {
+  width: 104px !important;
+  min-width: 96px !important;
+  flex: 0 0 auto;
+}
+
 .connector-drawer__footer {
   padding: 12px 20px;
   background: color-mix(in srgb, var(--border) 22%, var(--card));
@@ -675,12 +689,19 @@
 
 /* Composer + menu: OpenClaw-style 2-level popover with real compact pill switches */
 .agent-chat__attach-popup--connectors {
+  width: 224px;
   min-width: 212px;
   max-width: min(284px, calc(100vw - 24px));
+  overflow-x: hidden;
+}
+
+.agent-chat__attach-picker[data-attach-view="connectors"] .agent-chat__attach-popup--connectors {
+  width: 256px;
 }
 
 .agent-chat__attach-connectors-view {
   display: none;
+  width: 100%;
 }
 
 .agent-chat__attach-picker[data-attach-view="connectors"] .agent-chat__attach-root-view {
@@ -690,7 +711,7 @@
 .agent-chat__attach-picker[data-attach-view="connectors"] .agent-chat__attach-connectors-view {
   display: flex;
   flex-direction: column;
-  min-width: 248px;
+  width: 100%;
 }
 
 .agent-chat__attach-separator {
