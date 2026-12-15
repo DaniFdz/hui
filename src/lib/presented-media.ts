@@ -1,19 +1,42 @@
 /**
- * Validation and labels for media a tool presented in chat. Only well-formed items pointing at HUI's own
- * `/__hui/media/` URLs are shown; anything else in a tool's details is ignored. An item inside the
- * conversation's working directory also names its root-relative `path`, which the Files view can open.
+ * Validation and labels for media a tool presented in chat, and the artifact URLs that reference it in Markdown. Only
+ * well-formed items pointing at HUI's own `/__hui/media/` URLs are shown; anything else in a tool's details is ignored.
+ * An item inside the conversation's working directory also names its root-relative `path`, which the Files view can open.
  */
 export type PresentedMediaItem = {
   id: string;
   name: string;
-  kind: "image" | "video" | "audio" | "file";
+  kind: PresentedMediaKind;
   mimeType: string;
   size: number;
   url: string;
   path?: string;
 };
 
+export type PresentedMediaKind = "image" | "video" | "audio" | "file";
+
 const MEDIA_URL = /^\/__hui\/media\/[0-9a-f]{8}-[0-9a-f-]{27,}\/[A-Za-z0-9%._~!$&'()*+,;=:@-]+$/u;
+const MEDIA_EXTENSIONS = new Map<string, PresentedMediaKind>([
+  [".png", "image"], [".jpg", "image"], [".jpeg", "image"], [".gif", "image"], [".webp", "image"], [".avif", "image"],
+  [".mp4", "video"], [".webm", "video"], [".ogv", "video"], [".mov", "video"],
+  [".mp3", "audio"], [".wav", "audio"], [".ogg", "audio"], [".oga", "audio"], [".m4a", "audio"], [".aac", "audio"], [".flac", "audio"],
+]);
+
+/** The artifact a `/__hui/media/<id>/<name>` URL names: its display name and kind by the file extension, mirroring the
+ * gateway's media classification. Undefined for anything not shaped like HUI's own media route. */
+export function presentedMediaUrl(url: string): { kind: PresentedMediaKind; name: string } | undefined {
+  if (!MEDIA_URL.test(url)) return undefined;
+  let name: string;
+  try {
+    name = decodeURIComponent(url.slice(url.lastIndexOf("/") + 1));
+  } catch {
+    return undefined;
+  }
+  if (!name || name === "." || name === ".." || /[/\\\u0000-\u001f\u007f]/u.test(name)) return undefined;
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 ? name.slice(dot).toLowerCase() : "";
+  return { kind: MEDIA_EXTENSIONS.get(extension) ?? "file", name };
+}
 
 /** A clean root-relative path: no leading `/`, no `..`, no empty segment. */
 function insideRoot(path: string): boolean {

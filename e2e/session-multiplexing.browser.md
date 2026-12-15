@@ -1,8 +1,8 @@
 # Browser journey: OpenClaw session multiplexer parity
 
 Verified on 2026-09-25 against an isolated HUI gateway and real PI SDK workers,
-using the OpenClaw Browser tool. Include fresh screenshots in the PR description,
-never in Git history.
+using the OpenClaw Browser tool. Include fresh HUI artifact links in the PR
+description, never in Git history.
 
 ## Reference and adapter boundary
 

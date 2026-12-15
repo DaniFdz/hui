@@ -1,6 +1,6 @@
 ---
 name: hui-visual-verification
-description: "Verify HUI UI changes and prepare PR screenshots: launch the exact checkout with isolated PI fixtures, drive the real browser, inspect desktop/mobile output, and attach fresh evidence to the PR description."
+description: "Verify HUI UI changes and prepare PR artifacts: launch the exact checkout with isolated PI fixtures, drive the real browser, inspect desktop/mobile output, and link fresh screenshots and videos as HUI media artifacts in the PR description."
 ---
 
 # HUI visual verification
@@ -77,10 +77,13 @@ error a pass. Separate known fixture/development warnings from new failures.
 
 Run doctor again. Capture the real rendered affected state to the tool's media
 storage or the run directory, **outside the repository**. Open and inspect each
-image; reject blanks, loading gates, stale states or unrelated screens. Record
-viewport, scenario, commit, fixture type and limitations alongside the images.
-Screenshots prove appearance, not streaming, persistence or backend correctness;
-retain the assertions that demonstrate those behaviors.
+image or video; reject blanks, loading gates, stale states or unrelated screens.
+Publish each inspected capture with HUI's `present_media` tool so it becomes a
+HUI media artifact and appears in the conversation; keep the `/__hui/media/<id>/<name>`
+artifact URLs from its result. Record viewport, scenario, commit, fixture type and
+limitations alongside the artifacts. Screenshots prove appearance, not streaming,
+persistence or backend correctness; retain the assertions that demonstrate those
+behaviors.
 
 Also run the shared tests of the use cases the change touches with
 `npm run e2e -- --tag <ID>`. Screenshots the tests write under `.e2e/results/`
@@ -102,20 +105,24 @@ app's proof.
 
 Follow [the evidence handoff](references/pr-evidence.md). Run relevant tests and
 required checks, review the diff and commit/push the feature branch. Open/update
-the PR using `.github/pull_request_template.md`. Put fresh desktop/mobile images
-**in the PR description**, attached through GitHub (not only in comments or chat).
-Prefer `gh pr create/edit --body-file ... --attach ...` (GitHub CLI 2.99.0+)
-to upload the images and preserve Markdown without a browser login.
-Never put screenshots, base64 image payloads or local media paths in Git.
+the PR using `.github/pull_request_template.md`. Put fresh desktop/mobile
+artifacts **in the PR description** as Markdown links to their
+`/__hui/media/<id>/<name>` URLs (not only in comments or chat). HUI renders
+those artifact links as images or video players, including in the PR description
+hovercard; GitHub shows the link label. Use `gh pr create/edit --body-file ...`
+to preserve Markdown without a browser login; never upload screenshots or videos
+with `--attach`. Never put screenshots, videos, base64 payloads or local media
+paths in Git.
 
-Share the same images directly in the conversation. If GitHub attachment upload
-is unavailable, keep the PR draft, mark the missing attachment explicitly and
-provide the images in chat; do not invent URLs or claim complete delivery.
-Non-UI-only PRs may explain why screenshots are not applicable; changes to this
-verification workflow must still run its desktop/mobile smoke as a dogfood test.
+Share the same artifacts directly in the conversation. If `present_media` or
+artifact delivery is unavailable, keep the PR draft, mark the missing artifact
+explicitly and provide the captures in chat; do not invent URLs or claim complete
+delivery. Non-UI-only PRs may explain why artifacts are not applicable; changes
+to this verification workflow must still run its desktop/mobile smoke as a
+dogfood test.
 
-**Done:** PR body renders the captured evidence for its HEAD, or clearly identifies
-an attachment blocker and remains draft. Claims match the actual proof scope.
+**Done:** PR body links the captured artifacts for its HEAD, or clearly identifies
+an artifact blocker and remains draft. Claims match the actual proof scope.
 
 ## 6. Clean up and maintain
 

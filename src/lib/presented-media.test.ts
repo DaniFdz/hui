@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-import { mediaSizeLabel, presentedMediaFromDetails } from "./presented-media.ts";
+import { mediaSizeLabel, presentedMediaFromDetails, presentedMediaUrl } from "./presented-media.ts";
 
 const item = {
   id: "12345678-1234-4123-8123-123456789abc",
@@ -30,4 +30,18 @@ test("formats media sizes for transcript metadata", () => {
   assert.equal(mediaSizeLabel(12), "12 B");
   assert.equal(mediaSizeLabel(2048), "2 KB");
   assert.equal(mediaSizeLabel(1_500_000), "1.4 MB");
+});
+
+test("classifies only HUI media artifact URLs and decodes their display names", () => {
+  const base = `/__hui/media/${item.id}`;
+  assert.deepEqual(presentedMediaUrl(`${base}/desktop.png`), { kind: "image", name: "desktop.png" });
+  assert.deepEqual(presentedMediaUrl(`${base}/screen%20shot.JPG`), { kind: "image", name: "screen shot.JPG" });
+  assert.deepEqual(presentedMediaUrl(`${base}/clip.webm`), { kind: "video", name: "clip.webm" });
+  assert.deepEqual(presentedMediaUrl(`${base}/voice.flac`), { kind: "audio", name: "voice.flac" });
+  assert.deepEqual(presentedMediaUrl(`${base}/trace.zip`), { kind: "file", name: "trace.zip" });
+  assert.equal(presentedMediaUrl("https://example.com/desktop.png"), undefined);
+  assert.equal(presentedMediaUrl("/__hui/media/0/desktop.png"), undefined);
+  assert.equal(presentedMediaUrl(`${base}/bad%2Fname.png`), undefined);
+  assert.equal(presentedMediaUrl(`${base}/..`), undefined);
+  assert.equal(presentedMediaUrl(`${base}/bad%E0%A4%A.png`), undefined);
 });

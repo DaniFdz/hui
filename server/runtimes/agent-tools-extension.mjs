@@ -50,6 +50,18 @@ export function agentsWaitTransportMs(params) {
   return ((params?.timeoutSeconds ?? 600) + 30) * 1_000;
 }
 
+/** What the model reads back from `present_media`: the count, each artifact's URL, and how to reference it in Markdown. */
+export function presentedMediaText(result) {
+  const media = Array.isArray(result?.media) ? result.media : [];
+  const count = media.length;
+  const heading = `Presented ${count} media ${count === 1 ? "item" : "items"} in HUI.`;
+  const lines = media
+    .filter((item) => item && typeof item === "object" && typeof item.url === "string")
+    .map((item) => `- ${typeof item.name === "string" && item.name ? `${item.name}: ` : ""}${item.url}`);
+  if (!lines.length) return heading;
+  return `${heading}\n${lines.join("\n")}\nReference an artifact URL in Markdown as \`[label](url)\` to embed it where HUI renders the Markdown, such as a pull request description.`;
+}
+
 /** A day: the gateway's `QUESTIONNAIRE_WAIT_MS` (server/agent-tools/questionnaires.ts). */
 const QUESTIONNAIRE_WAIT_MS = 24 * 60 * 60_000;
 
@@ -258,6 +270,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
     promptSnippet: "Present local images, audio, video, or downloadable files in the HUI transcript",
     promptGuidelines: [
       "Use present_media when the user should see or download a local artifact; mentioning a local path does not attach it to the conversation.",
+      "The returned `/__hui/media/<id>/<name>` artifact URLs render in HUI Markdown, including a pull request description, as images, video or audio players; put those artifact URLs in a PR description instead of uploading screenshots or videos.",
       "Only publish files relevant to the user's request. Never present credentials, private configuration, or unrelated local data.",
       "HUI renders PNG, JPEG, GIF, WebP and AVIF images; MP4, WebM, OGV and MOV video; MP3, WAV, OGG, M4A, AAC and FLAC audio. Other files are download cards, and browser codec support may still prevent playback.",
       "Present at most eight files per call, no more than 100 MB each or 200 MB combined.",
@@ -268,9 +281,8 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
     }),
     async execute(_toolCallId, params) {
       const result = await invoke("present_media", params);
-      const count = Array.isArray(result?.media) ? result.media.length : 0;
       return {
-        content: [{ type: "text", text: `Presented ${count} media ${count === 1 ? "item" : "items"} in HUI.` }],
+        content: [{ type: "text", text: presentedMediaText(result) }],
         details: result,
       };
     },

@@ -45,9 +45,10 @@ behaviour is what changed.
    no agent-device session is wanted. Open each image and reject blank, loading, stale or scrolled-past screens, and
    record the commit, the fixture and what each image shows.
 
-5. **Deliver.** Put the images in the PR description under **Phone — Android** beside Desktop and Mobile, and in the
-   conversation ([the evidence handoff](pr-evidence.md)). Stop the emulator (`npm run mobile -- stop`) only if this run
-   started it, and leave the launcher's gateway cleanup to its own `cleanup` command.
+5. **Deliver.** Publish the inspected captures with `present_media` and put their `/__hui/media/<id>/<name>` artifact links
+   in the PR description under **Phone — Android** beside Desktop and Mobile, and in the conversation
+   ([the evidence handoff](pr-evidence.md)). Stop the emulator (`npm run mobile -- stop`) only if this run started it,
+   and leave the launcher's gateway cleanup to its own `cleanup` command.
 
 Screenshots prove appearance only. Streaming, notifications, downloads, the back button and the status bar also need
 the assertion that shows them. CI's `android-build` job only builds and unit-tests the project, so a behaviour nothing

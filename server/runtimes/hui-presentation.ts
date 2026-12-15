@@ -4,7 +4,7 @@
  * the browser.
  */
 export interface HuiPresentationCapability {
-  id: "alerts" | "code-block" | "math" | "mermaid" | "session" | "slack-link" | "vega-lite" | "x-post";
+  id: "alerts" | "artifact" | "code-block" | "math" | "mermaid" | "session" | "slack-link" | "vega-lite" | "x-post";
   guidance: string;
 }
 
@@ -12,6 +12,10 @@ export interface HuiPresentationCapability {
  * These are declarative output forms, not tools, so they stay separate from
  * PI's selected-tool schemas and snippets. */
 export const HUI_PRESENTATION_CAPABILITIES: readonly HuiPresentationCapability[] = [
+  {
+    id: "artifact",
+    guidance: "A Markdown link or image targeting a HUI media artifact URL (`/__hui/media/<id>/<name>` returned by present_media) renders as its image (opens in the viewer), native video or audio player, or downloadable file link, including inside a pull request description shown in HUI. Other local paths stay text and remote images stay clickable placeholders.",
+  },
   {
     id: "code-block",
     guidance: "Use a fenced code block for code. After the language, optional attributes set the header and reading aids: filename=\"path\" (shown instead of the language), showLineNumbers, highlightLines=\"3,4-6\" (1-based lines and ranges), wrap, maxHeight=\"320\" (pixels or a CSS length such as 40vh), and copyable=false; for example a TypeScript fence may start with ts filename=\"agents/reviewer.ts\" showLineNumbers highlightLines=\"8-9\".",

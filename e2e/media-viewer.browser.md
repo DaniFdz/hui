@@ -29,4 +29,4 @@ Clipboard contents cannot be read back in the managed profile (read permission
 denied), so copy proof is the resolved async-clipboard write and its status.
 
 Follow the [visual verification skill](../.agents/skills/hui-visual-verification/SKILL.md)
-for fresh desktop/mobile evidence in the PR description, outside Git history.
+for fresh desktop/mobile evidence as HUI artifact links in the PR description, outside Git history.

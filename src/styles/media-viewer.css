@@ -194,6 +194,17 @@
 .markdown-image-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chat-message-image-button[data-media-viewer] { cursor: zoom-in; }
 
+/* HUI media artifacts referenced from Markdown, including pull request descriptions. */
+.markdown-media-artifact { display: block; max-width: 100%; }
+.markdown-media-artifact--video {
+  width: 100%;
+  max-height: min(56dvh, 480px);
+  border-radius: var(--radius-md);
+  background: var(--bg-muted);
+}
+.markdown-media-artifact--audio { width: 100%; min-height: 48px; }
+.markdown-media-artifact--file { display: inline; }
+
 :is(hui-mermaid, hui-vega-chart)[data-viewable] { position: relative; cursor: zoom-in; }
 .markdown-rich-embed__tools {
   position: sticky;

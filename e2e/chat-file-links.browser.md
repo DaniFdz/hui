@@ -3,8 +3,9 @@
 File references in the agent's replies and tool cards open in the Files view
 (SPEC *Files*, "File references in the chat"). Verified with HUI's isolated
 visual-verification launcher, real Pi Durable and the deterministic provider
-fixture; no operator files, sessions or credentials. Keep screenshots outside
-Git and put them in the PR description.
+fixture; no operator files, sessions or credentials. Keep captures outside Git,
+publish them with `present_media`, and link their HUI artifact URLs in the PR
+description.
 
 ## Reproduction
 

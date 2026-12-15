@@ -2,7 +2,7 @@
 
 Verified on 2026-09-25 using the real SDK fixture and Browser tool. All names,
 groups and transcripts were synthetic; no operator or work sessions were read
-or changed. Include fresh screenshots in the PR description, outside Git history.
+or changed. Include fresh HUI artifact links in the PR description, outside Git history.
 
 ## Setup and reproduction
 

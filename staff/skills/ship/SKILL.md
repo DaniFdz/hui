@@ -38,17 +38,18 @@ When a check, a CI run or an approval will take minutes, start a `watcher` and e
 turn. HUI writes one event when it settles, and nothing polls in the meantime. `babysit`
 owns the per-PR watcher shape.
 
-## Screenshots
+## Artifacts
 
-Capture fresh images of this branch's HEAD through
+Capture fresh screenshots or videos of this branch's HEAD through
 `.agents/skills/hui-visual-verification/SKILL.md`: desktop at 1440x900, mobile at
 390x844, and the affected state at each size.
 
-Attach the images to the PR description with GitHub, for example
-`gh pr create --body-file body.md --attach shot.png`, and post the same images in
-the conversation. Never commit an image, a base64 payload or a local media path
-to a working branch or `main`. When the upload fails, keep the PR draft and name
-the gap.
+Publish each inspected capture with `present_media` and put the artifact link
+`[label](/__hui/media/<id>/<name>)` in the PR description and the conversation.
+HUI renders artifact links as images or video players, including in the PR
+description. Never upload a screenshot or video to GitHub, commit it, or put a
+base64 payload or local media path in a working branch or `main`. When the
+artifacts cannot be delivered, keep the PR draft and name the gap.
 
 ## Review and merge
 

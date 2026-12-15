@@ -36,7 +36,8 @@ You own the design and the proof. Workers own the diff.
    touches.
    Evidence: the findings and their dispositions.
 10. Run `opening-a-pr.md` for the branch, the checks and the description, with desktop and
-    mobile screenshots attached and presented to the operator.
+    mobile captures published as HUI media artifacts, linked in the PR description and
+    presented to the operator.
     Evidence: the pull request URL and `gh pr checks <number>`.
 
 ## Reply

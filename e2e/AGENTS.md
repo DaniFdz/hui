@@ -115,9 +115,10 @@ a container's label.
 - State the journey, environment, Browser-tool actions, and observed result. If a flow
   cannot be automated yet, record the exact gap rather than replacing it with API-only
   proof or claiming coverage.
-- Capture fresh screenshots outside the source tree and include them in both the PR
-  description and the conversation. Keep the PR draft if GitHub attachment delivery
-  is blocked. Do not add browser screenshots to `e2e/evidence/` or link transient
-  image paths from committed journey notes. Keep only structured evidence that is
-  needed to reproduce or audit a check. If chat attachment delivery fails, report
-  that gap instead of committing the screenshots.
+- Capture fresh screenshots and videos outside the source tree, publish them with
+  `present_media`, and link their `/__hui/media/<id>/<name>` artifact URLs in both
+  the PR description and the conversation. Keep the PR draft if artifact delivery
+  is blocked. Do not add browser captures to `e2e/evidence/`, upload them to
+  GitHub, or link transient paths from committed journey notes. Keep only
+  structured evidence that is needed to reproduce or audit a check. If artifact
+  delivery fails, report that gap instead of committing the captures.

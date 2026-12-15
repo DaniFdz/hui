@@ -26,8 +26,8 @@ version bumps and release commits. Do not commit to or push `main` directly.
    `feat:`, `fix:`, `docs:`, `refactor:`, `test:` or `chore:`.
 3. Keep each PR to one coherent change and run the checks below.
 4. Push the branch and open the PR with `gh pr create`. The description follows
-   the template: what changed, why, the exact checks that ran, screenshots for
-   visible UI changes (desktop and mobile when relevant) and any proof gap.
+   the template: what changed, why, the exact checks that ran, HUI media artifacts
+   for visible UI changes (desktop and mobile when relevant) and any proof gap.
 5. The owner reviews every PR. Address feedback with new commits on the same
    branch; merge only after the owner explicitly approves and checks are green.
 6. Leave no review comment unattended: resolve the thread once its suggested
@@ -117,14 +117,17 @@ node e2e/visual-verification.mjs doctor --receipt /path/to/receipt.json
 node e2e/visual-verification.mjs cleanup --receipt /path/to/receipt.json
 ```
 
-For UI changes, upload fresh inspected desktop/mobile screenshots to the **PR
-body**, using the PR template, and share them in the conversation. Never commit
-screenshots. The [feature map](.agents/skills/hui-visual-verification/references/features.md)
-routes to the existing targeted journeys; a screenshot alone does not prove the
-interaction or backend. If GitHub image attachment is unavailable, keep the PR
-draft and state the delivery gap. With GitHub CLI 2.99.0+, combine `--body-file`
-with repeated `--attach` flags to upload images without a browser login; see the
-skill's [evidence handoff](.agents/skills/hui-visual-verification/references/pr-evidence.md).
+For UI changes, publish fresh inspected desktop/mobile screenshots or videos as
+HUI media artifacts with `present_media` and put their `/__hui/media/<id>/<name>`
+links in the **PR body**, using the PR template, and in the conversation. HUI
+renders those artifact links as images, video or audio players wherever it shows
+Markdown, including a pull request description. Never upload screenshots or
+videos to GitHub or commit them. The
+[feature map](.agents/skills/hui-visual-verification/references/features.md)
+routes to the existing targeted journeys; a capture alone does not prove the
+interaction or backend. If artifact delivery is unavailable, keep the PR draft
+and state the delivery gap; see the skill's
+[evidence handoff](.agents/skills/hui-visual-verification/references/pr-evidence.md).
 
 Run the launcher's focused lifecycle tests when changing it:
 
@@ -300,4 +303,4 @@ installations can use `hui update --check`, `hui update`, or `/update` in the ch
 
 Do not include credentials in commits or release notes. Keep unrelated changes
 out of the release commit, and follow the root [`AGENTS.md`](AGENTS.md) rules for
-validation, screenshots and the pull request for each completed iteration.
+validation, HUI media artifacts and the pull request for each completed iteration.

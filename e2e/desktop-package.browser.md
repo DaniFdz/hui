@@ -16,10 +16,11 @@ unverified; browser images are not screenshots of an Electron/macOS window.
    in the transcript, completion metadata, model selection and composer.
 5. Resize to 390×844 and inspect the same transcript and usable composer without
    horizontal overflow. Inspect actual desktop/mobile rendered screenshots.
-6. Both page-error and console-error inventories are empty. Include fresh
-   screenshots in the PR description using the
+6. Both page-error and console-error inventories are empty. Publish fresh captures
+   with `present_media` and include their HUI artifact links in the PR description
+   following the
    [visual verification skill](../.agents/skills/hui-visual-verification/SKILL.md);
-   never commit the images. Close the labeled tab and stop only the fixture
+   never commit or upload the images. Close the labeled tab and stop only the fixture
    gateway/provider.
 
 Earlier pre-integration checks also verified npm's script policy: for a local

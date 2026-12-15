@@ -34,7 +34,7 @@ renderer export; the probe renders that independently with original styles.
   Reopening navigation and focusing the row with keyboard focus opens the card
   at x=12, y=265, width=296, height≈166, inside the viewport. No horizontal overflow.
 - Browser runtime exceptions and error-level console messages: none.
-- Include fresh desktop/mobile screenshots in the PR description, never Git history.
+- Include fresh desktop/mobile HUI artifact links in the PR description, never Git history.
 
 ## Checks and explicit limits
 

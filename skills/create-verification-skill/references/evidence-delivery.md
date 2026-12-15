@@ -7,10 +7,15 @@ Do not upload credentials, raw auth/identity receipts, private transcripts or
 browser profiles. Label proof gaps and fixtures honestly.
 
 For UI work, inspect real rendered captures and share them directly in the
-conversation. When the project uses PRs, include fresh relevant screenshots in
-the PR description, desktop/mobile where relevant. A chat attachment or local
-path is not a PR attachment. Do not commit screenshots or base64 payloads as a
-delivery workaround. Follow the project's draft/ready policy if upload fails.
+conversation. When the project uses PRs, include fresh relevant screenshots or
+videos in the PR description, desktop/mobile where relevant. When the project
+has its own artifact store (HUI's `present_media` returns `/__hui/media/<id>/<name>`
+URLs that render as images or players wherever HUI shows Markdown, including a
+PR description), publish the captures there and link the artifact URLs in the
+PR description instead of uploading screenshot attachments. A chat attachment
+or local path is not a PR attachment. Do not commit screenshots or base64
+payloads as a delivery workaround. Follow the project's draft/ready policy if
+delivery fails.
 
 ## GitHub
 

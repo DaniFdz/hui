@@ -1,6 +1,6 @@
 ---
 name: hui-release-video
-description: "Film HUI's demo video for a release: find the new user-visible features, script captioned silent clips for them with the scripted demo agent, record them with e2e/demo/record.ts, review them, and attach one clip per feature to the release PR and GitHub Release. Use when preparing a release (a `chore: release vX.Y.Z` PR) or when asked to film or update HUI's demo videos."
+description: "Film HUI's demo video for a release: find the new user-visible features, script captioned silent clips for them with the scripted demo agent, record them with e2e/demo/record.ts, review them, and publish one clip per feature as a HUI artifact in the release PR and on the GitHub Release. Use when preparing a release (a `chore: release vX.Y.Z` PR) or when asked to film or update HUI's demo videos."
 ---
 
 # HUI release video
@@ -73,9 +73,10 @@ covering the subject, and each beat on screen long enough to read.
 
 ## 5. Publish
 
-1. Commit the new scenes, open their PR (`feat:` or `docs:`) with the clips
-   attached to its description (`gh pr edit <n> --attach clip.mp4`; the account
-   needs write access), and merge it before the release.
+1. Commit the new scenes, open their PR (`feat:` or `docs:`), publish the clips
+   with `present_media`, and put their `/__hui/media/<id>/<name>` artifact links
+   in its description; HUI renders them as video players. Merge it before the
+   release.
 2. From the merged `main`, record the release's clips together:
    `node e2e/demo/record.ts <scenes> --out <dir>`.
    It also joins them into `overview.mp4`; hand that to the owner for sharing
@@ -83,12 +84,14 @@ covering the subject, and each beat on screen long enough to read.
    When the README's videos no longer show HUI as it is, record every scene
    and update its "See it in action" section (a heading, one line and the clip
    per feature) in a `docs:` PR, never in the release commit.
-3. Attach the release's clips to the version-bump PR's description under
-   **Release video**: a `###` heading per feature with its clip's URL on its own
-   line, where GitHub shows a player.
+3. Publish the release's clips with `present_media` and put the artifact links
+   in the version-bump PR's description under **Release video**: a `###` heading
+   per feature with its clip's `[label](/__hui/media/<id>/<name>)` link on its
+   own line, where HUI shows a player.
 4. Once the Release workflow has published `vX.Y.Z`, and with the owner's
-   go-ahead, put the same headings and URLs at the top of its notes:
-   `gh release view vX.Y.Z --json body -q .body > notes.md`, add
+   go-ahead, upload the clips as release assets (`gh release upload vX.Y.Z
+   <clip>.mp4`) and put the same headings and asset download URLs at the top of
+   its notes: `gh release view vX.Y.Z --json body -q .body > notes.md`, add
    `## What's new` with them, then `gh release edit vX.Y.Z --notes-file notes.md`.
 
 Videos never go into Git.

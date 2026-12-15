@@ -3,7 +3,7 @@
 Verified on 2026-09-28 with the real PI SDK runtime, HUI's managed headless
 browser (Brave on NixOS, auto-detected) and the local deterministic provider.
 User sessions, credentials, browser profiles and configuration were not used.
-Keep fresh screenshots outside Git and include them in the PR description.
+Keep fresh captures outside Git, publish them with `present_media`, and link their HUI artifact URLs in the PR description.
 
 ## Reproduction
 

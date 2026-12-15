@@ -25,7 +25,7 @@ Start `e2e/fixtures/pi-provider-fixture.mjs` and HUI, then use the Browser tool:
 
 The final journey used a fresh session after integration onto current main.
 The event renders as a non-user system card. Browser page errors: zero.
-Keep fresh screenshots outside Git and include them in the PR description.
+Keep fresh captures outside Git, publish them with `present_media`, and link their HUI artifact URLs in the PR description.
 
 ## Automated coverage and limits
 
