@@ -1605,8 +1605,14 @@ test("each activity stretch draws one activity trail whose steps wait for the re
   // the clock it sits beside.
   assert.match(cardStyles, /@container chat-activity-trail \(max-width: 430px\) \{\s*\.chat-activity-trail__counts \{ display: none; \}/su);
   assert.match(cardStyles, /\.chat-activity-trail__failed \{[^}]*border-radius: var\(--radius-full\);[^}]*font-weight: 600;/su);
-  // The model card carries a subtle panel surface with its proportional colored mini step bar and facts line.
-  assert.match(cardStyles, /\.chat-reasoning-summary__model-item \{[^}]*border: 1px solid var\(--border\);[^}]*border-radius: var\(--radius-md\);[^}]*background: color-mix\(in srgb, var\(--panel-strong\) 45%, transparent\);[^}]*padding: 8px 10px;/su);
+  // The model row is borderless chrome-free text aligned with the step rows below it, with its proportional colored
+  // mini step bar and facts line.
+  const modelItemRule = cardStyles.match(/\.chat-reasoning-summary__model-item \{([^}]*)\}/su)?.[1] ?? "";
+  assert.notStrictEqual(modelItemRule, "", "the model row has its own rule");
+  assert.match(modelItemRule, /min-width: 0;[^}]*padding: 4px 6px;/su,
+    "the model row lines up with the step rows' inline padding");
+  assert.doesNotMatch(modelItemRule, /border|background|border-radius/u,
+    "the model row draws no card border, radius or background box");
   assert.match(cardStyles, /\.chat-reasoning-summary__mini-bar \{[^}]*display: flex;[^}]*gap: 2px;[^}]*height: 5px;[^}]*border-radius: var\(--radius-full\);/su);
   assert.match(cardStyles, /\.chat-reasoning-summary__mini-segment \{[^}]*flex: var\(--rs-grow, 1\) 1 0;[^}]*min-width: 4px;[^}]*background: var\(--rs-kind-color, var\(--muted\)\);/su);
   assert.match(cardStyles, /@container chat-activity-trail \(max-width: 340px\) \{\s*\.chat-reasoning-summary__role \{ display: none; \}/su);

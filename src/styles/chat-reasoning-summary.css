@@ -191,8 +191,8 @@ on its own, so the body itself never adds a second scrollbar around the model ca
   padding-bottom: 2px;
 }
 
-/* Models: one card per model the transcript attributed work to — provider mark, name, four-bar effort meter, tensed
-role word and time — with its proportional mini step bar and facts directly visible below the header. */
+/* Models: one borderless row per model the transcript attributed work to — provider mark, name, four-bar effort meter,
+tensed role word and time — with its proportional mini step bar and facts directly visible below the header. */
 .chat-reasoning-summary__models {
   display: grid;
   gap: 6px;
@@ -202,12 +202,11 @@ role word and time — with its proportional mini step bar and facts directly vi
   list-style: none;
 }
 
+/* A borderless row lined up with the step rows below: same inline padding as .chat-reasoning-summary__step-toggle, so
+provider marks and step icons share one left edge. */
 .chat-reasoning-summary__model-item {
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--panel-strong) 45%, transparent);
-  padding: 8px 10px;
+  padding: 4px 6px;
 }
 
 .chat-reasoning-summary__model {
