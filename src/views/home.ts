@@ -874,7 +874,8 @@ function renderLaunchForm(props: HomeProps) {
       <form class="launch new-session-page__draft" aria-describedby=${props.note ? "launch-feedback" : nothing} @submit=${onSubmit(props)}>
         <div class="new-session-page__triggers">
           ${renderWorkerPicker(props)}
-          ${renderDirectoryPicker({ id: "launch-cwd", label: "Project directory", value: props.launchDefaults?.cwd ?? "~/", suggestions: props.directorySuggestions, onInput: props.onDirectoryInput, inputClass: "new-session-page__trigger", required: true })}
+          <label class="new-session-page__choice-caption" for="launch-cwd">Project directory</label>
+          ${renderDirectoryPicker({ id: "launch-cwd", label: "Project directory", externalLabel: true, value: props.launchDefaults?.cwd ?? "~/", suggestions: props.directorySuggestions, onInput: props.onDirectoryInput, inputClass: "new-session-page__trigger", required: true })}
           <details class="new-session-page__group-picker" @keydown=${closeComposerPicker}>
             <summary class="new-session-page__trigger" aria-label="Choose session group">
               <span class="new-session-page__group-label">Group</span>
