@@ -10,6 +10,15 @@ test("Connectors page ships preconfigured defaults, adds, filters, inspects in d
     await expect(screen.getByText(name, { exact: true })).toBeVisible();
   }
 
+  // Atlassian ships on MCP v2 and is enabled by default for new sessions.
+  await screen.getByText("Atlassian", { exact: true }).tap();
+  const details = screen.getByLabel("Connector details");
+  await expect(details).toBeVisible();
+  await expect(details.getByText("https://mcp.atlassian.com/v2/mcp", { exact: true })).toBeVisible();
+  await expect(details.getByRole("switch", "Default enabled for Atlassian")).toBeChecked();
+  await screen.getByRole("button", "Close connector details").tap();
+  await expect(details).toBeHidden();
+
   // Open and close the Add connector modal via its close button.
   await screen.getByRole("button", "Add connector").first().tap();
   await expect(screen.getByRole("button", "Close connector dialog")).toBeVisible();
