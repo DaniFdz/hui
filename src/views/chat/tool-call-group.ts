@@ -1,13 +1,12 @@
 /**
- * One card for a run of consecutive tool calls inside an activity trail, drawn exactly as the base app draws it: a mark
- * stack and a live "Using N tools" header that settles to "Used N tools", over one row per call with the call in plain
- * words, its result size and measured duration, and its status. Opening a row draws that tool's own card body (read,
- * command or codemode), so a call's detail keeps living where it already did; a call without a card of its own draws
- * the generic body's Input and Output blocks, whose coloured JSON, per-section copy buttons and capped code block are
- * adapted from affectUI's Tool Call Card. The chips the calls prove (their file, pull requests, issues and sessions)
- * belong to the trail's summary through `renderToolChips`, so a closed fold still says what it touched. Presentation
- * only: the transcript owns the order and the data, the trail owns the outer fold, and a call without a known phrasing
- * falls back to its name.
+ * The tool row helpers and card bodies the Reasoning Summary card draws from: a call's own words in its tense (done and
+ * running), its result size, its icon or emoji and its command's binary, and the tool's own card body (read, command,
+ * codemode or generic) that a step row opens. A call without a card of its own draws the generic body's Input and
+ * Output blocks, whose coloured JSON, per-section copy buttons and capped code block are adapted from affectUI's Tool
+ * Call Card. The legacy call-group renderers (`renderToolCallGroup`, `renderToolMarks` and `renderToolChips`) stay
+ * exported for the tests that still cover their wording; the Reasoning Summary card owns the steps and sources.
+ * Presentation only: the transcript owns the order and the data, and a call without a known phrasing falls back to
+ * its name.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { brandMarks, icons } from "../../lib/icons.ts";

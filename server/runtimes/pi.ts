@@ -362,6 +362,7 @@ export function transcriptFrom(messages: readonly unknown[], timings = new Runti
       };
       const index = tools.get(id);
       if (id && index !== undefined) {
+        // The call's own entry comes first, so the attribution its assistant message gave it survives the patch.
         entries[index] = { ...entries[index] as Extract<TranscriptEntry, { kind: "tool" }>, ...patch };
       } else {
         if (id) tools.set(id, entries.length);
@@ -423,6 +424,9 @@ export function transcriptFrom(messages: readonly unknown[], timings = new Runti
       ...(partCompletedAt !== undefined ? { completedAt: partCompletedAt } : {}),
     };
     const entryId = typeof raw["entryId"] === "string" ? { entryId: raw["entryId"] } : {};
+    // Which model answered and with how much effort, for every entry this message produced: its answer, the reasoning
+    // and calls it carried, and the error it stopped on. A user message carries none of it.
+    const attribution = role === "assistant" ? modelAttribution(raw) : {};
     let firstMessagePart = true;
     for (const part of normalizedParts) {
       if (part.type === "text" && typeof part.text === "string" && part.text) {
@@ -431,12 +435,13 @@ export function transcriptFrom(messages: readonly unknown[], timings = new Runti
           role,
           text: part.text,
           ...entryId,
+          ...attribution,
           ...(part === metricsPart && Object.keys(metrics).length ? { metrics } : {}),
           ...(firstMessagePart && attachments.length ? { attachments } : {}),
         });
         firstMessagePart = false;
       } else if (part.type === "thinking" && typeof part.thinking === "string" && part.thinking) {
-        entries.push({ kind: "thinking", text: part.thinking,
+        entries.push({ kind: "thinking", text: part.thinking, ...attribution,
           ...(part === metricsPart && Object.keys(metrics).length ? { metrics } : Object.keys(sharedMetrics).length ? { metrics: sharedMetrics } : {}) });
       } else if (
         part.type === "toolCall" &&
@@ -461,22 +466,37 @@ export function transcriptFrom(messages: readonly unknown[], timings = new Runti
           kind: "tool",
           id: part.id,
           name: part.name,
+          ...attribution,
           ...(Object.keys(toolMetrics).length ? { metrics: toolMetrics } : {}),
           ...(part.arguments !== undefined ? { args: part.arguments } : {}),
         });
       }
     }
     if (firstMessagePart && attachments.length) {
-      entries.push({ kind: "message", role, text: "", ...entryId, attachments });
+      entries.push({ kind: "message", role, text: "", ...entryId, ...attribution, attachments });
     }
     const failed = message.stopReason === "error";
     const error =
       failed && typeof message.errorMessage === "string" && message.errorMessage.trim()
         ? message.errorMessage.trim()
         : undefined;
-    if (error) entries.push({ kind: "error", message: error });
+    if (error) entries.push({ kind: "error", message: error, ...attribution });
   }
   return entries;
+}
+
+/** The model and effort an assistant message names, as `provider/modelId` (or the bare model id when its provider is
+ * absent). An entry from a message that names neither carries no attribution at all. */
+function modelAttribution(raw: Record<string, unknown>): { model?: string; thinkingLevel?: string } {
+  const provider = nonEmptyString(raw["provider"]);
+  const modelId = nonEmptyString(raw["model"]);
+  const model = provider && modelId ? `${provider}/${modelId}` : modelId;
+  const thinkingLevel = nonEmptyString(raw["thinkingLevel"]);
+  return { ...(model ? { model } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) };
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
 }
 
 /** Root-to-leaf entries of PI's active branch, from a `get_entries` response. */

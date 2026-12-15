@@ -1,9 +1,16 @@
 /** Tool calls show as cards: a shell command, a read's copied output, any other tool, and a failed call's error (CHAT-026, CHAT-068, CHAT-028, CHAT-029). */
-import { expect } from "e2e";
+import { expect, type Locator } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
 const call = (verb: "CALL" | "HOLD", name: string, input: Record<string, unknown>) =>
   `E2E_${verb}:${Buffer.from(JSON.stringify({ name, input })).toString("base64url")}`;
+
+/** Opens a card's Steps list, which waits closed behind its toggle: one tap, and the toggle's own `aria-expanded` proves
+ * the list opened, the assertion retrying until the page has caught up. */
+const openSteps = async (toggle: Locator) => {
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+};
 
 const openSession = async (hui: Hui, title: string) => {
   const session = await hui.createSession({ title });
@@ -27,8 +34,8 @@ test("a command shows a bounded preview and opens to its output, state and copy"
   await expect(transcript.getByText(/^tool answered: /u)).toBeVisible();
   await expect(idle).toBeVisible();
   await hui.scrollTo(transcript, trail);
+  await openSteps(trail);
   const row = transcript.getByRole("button", /^Ran echo word0/u);
-  if (!(await row.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, row);
   await row.tap();
   await expect(transcript.getByText(command).first()).toBeVisible();
@@ -44,11 +51,16 @@ test("a command shows a bounded preview and opens to its output, state and copy"
   await send.tap();
   await hui.provider.held();
   await hui.scrollTo(transcript, trail.last());
+  await openSteps(trail.last());
   const live = transcript.getByRole("button", /^Running curl --silent/u);
-  if (!(await live.isVisible())) await trail.last().tap();
   await hui.scrollTo(transcript, live);
   await live.tap();
-  await expect(transcript.getByText("Running", { exact: true })).toBeVisible();
+  await expect(live).toHaveAttribute("aria-expanded", "true");
+  // The opened card's own body is the one that says the command is still running: the card's model row names its role
+  // "Running" too, so the body is read inside its own card.
+  const liveBody = transcript.getByRole("region", "Reasoning summary").last().getByTestId("tool-call-body");
+  await expect(liveBody).toBeVisible();
+  await expect(liveBody.getByText("Running", { exact: true })).toBeVisible();
   await hui.provider.release();
   await expect(idle).toBeVisible();
   await expect(transcript.getByTestId("tool-call-body").getByText(/^Completed(?: in .*)?$/u)).toHaveCount(2);
@@ -59,8 +71,8 @@ test("a command shows a bounded preview and opens to its output, state and copy"
   await expect(transcript.getByText("Tool complete")).toBeVisible();
   await expect(idle).toBeVisible();
   await hui.scrollTo(transcript, trail);
+  await openSteps(trail);
   const failedCommand = transcript.getByRole("button", /^Ran false/u);
-  if (!(await failedCommand.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, failedCommand);
   await failedCommand.tap();
   await expect(transcript.getByText("false", { exact: true }).first()).toBeVisible();
@@ -76,8 +88,8 @@ test("a read's output copies from its context menu", { tags: ["CHAT-068"] }, asy
   await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText("Tool complete")).toBeVisible();
   await hui.scrollTo(transcript, trail);
+  await openSteps(trail);
   const read = transcript.getByRole("button", /^Read fixture\.txt/u);
-  if (!(await read.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, read);
   await read.tap();
   const content = transcript.getByText("Real SDK browser fixture", { exact: false });
@@ -100,11 +112,13 @@ test("another tool shows its state, input and output, with Copy output", { tags:
   await send.tap();
   await hui.provider.held();
   await hui.scrollTo(transcript, trail);
+  await openSteps(trail);
   const echo = transcript.getByRole("button", /^Using fixture echo/u);
-  if (!(await echo.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, echo);
   await echo.tap();
-  await expect(transcript.getByText("Using fixture echo")).toBeVisible();
+  await expect(echo).toHaveAttribute("aria-expanded", "true");
+  // The live card names the call it is on in its header, and the open row names it too.
+  await expect(transcript.getByText("Using fixture echo")).toHaveCount(2);
   await expect(transcript.getByText("Input")).toBeVisible();
   await hui.provider.release();
   await expect(idle).toBeVisible();
@@ -122,9 +136,9 @@ test("another tool shows its state, input and output, with Copy output", { tags:
   await expect(transcript.getByText(/^tool answered: /u).last()).toBeVisible();
   await expect(idle).toBeVisible();
   await hui.scrollTo(transcript, trail.last());
-  // A settled turn's group starts folded, so its row is not on the screen yet, while an
-  // earlier turn's row of the same name still is: open the newest group rather than look it up.
-  await trail.last().tap();
+  // A settled card's Steps list starts closed, so its row is not on the screen yet, while an
+  // earlier turn's row of the same name still is: open the newest card rather than look it up.
+  await openSteps(trail.last());
   const empty = transcript.getByRole("button", /^Used fixture echo/u).last();
   await hui.scrollTo(transcript, empty);
   await empty.tap();
@@ -136,8 +150,8 @@ test("another tool shows its state, input and output, with Copy output", { tags:
   await expect(transcript.getByText(/^tool answered: /u)).toBeVisible();
   await expect(idle).toBeVisible();
   await hui.scrollTo(transcript, trail);
+  await openSteps(trail);
   const failedTool = transcript.getByRole("button", /^Used fixture echo/u);
-  if (!(await failedTool.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, failedTool);
   await failedTool.tap();
   await expect(transcript.getByText("Used fixture echo")).toBeVisible();
@@ -156,8 +170,8 @@ test("a failed tool call keeps its error live and after a reload", { tags: ["CHA
   for (const pass of ["live", "reloaded"]) {
     if (pass === "reloaded") await hui.reload();
     await hui.scrollTo(transcript, trail);
+    await openSteps(trail);
     const read = transcript.getByRole("button", /^Read missing\.txt/u);
-    if (!(await read.isVisible())) await trail.tap();
     await hui.scrollTo(transcript, read);
     await read.tap();
     await expect(transcript.getByText("failed", { exact: true })).toBeVisible();

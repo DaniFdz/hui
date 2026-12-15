@@ -261,6 +261,16 @@ type DeletionState = {
   pending: Set<DeleteToken>;
 };
 
+/** The model and effort the runtime is using right now, stamped onto each transcript row the live stream creates so a
+ * mid-turn reconnect snapshot carries the attribution the browser's event rows already have. A row keeps what it was
+ * created with when it is updated, even if the model switches mid-call. */
+function streamOrigin(live: Live, runtime: RuntimeSession): { model?: string; thinkingLevel?: string } {
+  const current = runtime.currentModel?.();
+  const model = current ? `${current.provider}/${current.id}` : live.record.model;
+  const thinkingLevel = runtime.currentThinking?.() ?? live.thinking;
+  return { ...(model ? { model } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) };
+}
+
 /** What a browser needs to draw one queued attachment: its name and kind, plus an image's MIME type. An image's bytes
  * and a file's path stay in the gateway, even though a `queue_update` goes out on every queue change. */
 function queuedAttachment(attachment: PromptAttachment): QueuedAttachment {
@@ -1893,24 +1903,27 @@ export class LiveSessions {
       this.#setStatus(live, this.#reported(live));
     } else if (event.type === "text") {
       live.turnProducedOutput = true;
+      const origin = streamOrigin(live, runtime);
       const last = live.transcript.at(-1);
       if (last?.kind === "message" && last.role === "assistant") {
-        live.transcript[live.transcript.length - 1] = { ...last, text: last.text + event.delta };
+        live.transcript[live.transcript.length - 1] = { ...origin, ...last, text: last.text + event.delta };
       } else {
-        live.transcript.push({ kind: "message", role: "assistant", text: event.delta });
+        live.transcript.push({ ...origin, kind: "message", role: "assistant", text: event.delta });
       }
     } else if (event.type === "thinking") {
       live.turnProducedOutput = true;
+      const origin = streamOrigin(live, runtime);
       const last = live.transcript.at(-1);
       if (last?.kind === "thinking") {
-        live.transcript[live.transcript.length - 1] = { ...last, text: last.text + event.delta };
+        live.transcript[live.transcript.length - 1] = { ...origin, ...last, text: last.text + event.delta };
       } else {
-        live.transcript.push({ kind: "thinking", text: event.delta });
+        live.transcript.push({ ...origin, kind: "thinking", text: event.delta });
       }
     } else if (event.type === "tool_start") {
       live.turnProducedOutput = true;
       recordDiagnosticEvent({ area: "runtime", level: "info", action: "tool_start", summary: `Tool started: ${event.name}`, sessionId: live.record.id });
       live.transcript.push({
+        ...streamOrigin(live, runtime),
         kind: "tool",
         id: event.id,
         name: event.name,
@@ -1922,6 +1935,7 @@ export class LiveSessions {
         const prior = live.transcript[index];
         if (prior?.kind === "tool") {
           live.transcript[index] = {
+            ...streamOrigin(live, runtime),
             ...prior,
             ...(event.output !== undefined ? { output: event.output } : {}),
             // A codemode script's calls so far, or a tool's result details: what a newly attached view shows.
@@ -1954,7 +1968,7 @@ export class LiveSessions {
     } else if (event.type === "error") {
       recordDiagnosticEvent({ area: "runtime", level: "error", action: "error", summary: "Runtime reported an error", detail: withOutput(event.message, event.output), sessionId: live.record.id });
       live.loggedRunError = event.message;
-      live.transcript.push({ kind: "error", message: event.message });
+      live.transcript.push({ ...streamOrigin(live, runtime), kind: "error", message: event.message });
     }
     this.#broadcast(live, {
       kind: "event",
@@ -2025,6 +2039,14 @@ export class LiveSessions {
     });
     try {
       await runtime.setModel(routes.fallback.slice(0, separator), routes.fallback.slice(separator + 1));
+      // The retry's rows belong to the fallback model, not the primary that just failed.
+      const fallback = runtime.currentModel?.();
+      if (fallback) this.#broadcast(live, { kind: "model", model: fallback });
+      const thinking = runtime.currentThinking?.();
+      if (thinking && thinking !== live.thinking) {
+        live.thinking = thinking;
+        this.#broadcast(live, { kind: "thinking", level: thinking });
+      }
       live.promptPending = true;
       live.turnProducedOutput = false;
       this.#setStatus(live, "running");
@@ -2053,6 +2075,11 @@ export class LiveSessions {
     try {
       await runtime.setModel(model.provider, model.id);
       this.#broadcast(live, { kind: "model", model: runtime.currentModel?.() ?? model });
+      const thinking = runtime.currentThinking?.();
+      if (thinking && thinking !== live.thinking) {
+        live.thinking = thinking;
+        this.#broadcast(live, { kind: "thinking", level: thinking });
+      }
     } catch (error) {
       recordDiagnosticEvent({ area: "session", level: "error", action: "fallback_restore_failed", summary: "Could not switch back from the fallback model", detail: failureDetail(error), sessionId: live.record.id });
     }

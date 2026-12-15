@@ -257,7 +257,7 @@ const cases: UseCase[] = [
     id: "CHAT-020",
     title: "See a run error and continue from it",
     behaviour:
-      'A run that ends on a provider or runtime error keeps the error inside its folded activity and shows an alert card above the composer with the message (Details for a long one), Copy error, Continue and Dismiss error. Continue restates the request the failed run was handling in a recovery turn ("The previous run was interrupted while handling this request: …") and the card goes; Dismiss error hides it for this page load only, so a reload shows it again until a new turn starts.',
+      'A run that ends on a provider or runtime error keeps the error inside its Reasoning Summary card\'s Steps list and shows an alert card above the composer with the message (Details for a long one), Copy error, Continue and Dismiss error. Continue restates the request the failed run was handling in a recovery turn ("The previous run was interrupted while handling this request: …") and the card goes; Dismiss error hides it for this page load only, so a reload shows it again until a new turn starts.',
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: ["route:POST /__hui/sessions/:id/continue", "item:error"],
     journeys: ["chat-composer"],
@@ -288,9 +288,9 @@ const cases: UseCase[] = [
   },
   {
     id: "CHAT-023",
-    title: "Expand a turn's folded activity",
+    title: "Read a turn's activity in its Reasoning Summary card",
     behaviour:
-      'The thinking, tool calls and errors between two messages fold into one disclosure, never two. Its collapsed summary times the stretch: the call it is on, then the clock, while the turn runs ("Reading a.ts · 12s · 1 read") and "Worked for 1m 12s · 1 read, 2 runs" once it settles, a stretch that measured neither end keeping the count wording ("Used 1 tool · 1 read"), reasoning alone reading the clock once it measured both ends ("Worked for 12s") and Reasoning or Thinking… when it measured nothing, and a failed call marking it "failed" while still collapsed. Expanding it shows the reasoning and each run of consecutive calls in transcript order in one capped, scrolled body opened at its newest work: a run keeps the base app\'s own tool card, its "Using N tools"/"Used N tools" header over one row per call with that call\'s result size and measured duration, and a row opens that call\'s own card. The file, pull-request, issue and session chips its calls prove stay on the collapsed summary, so what the stretch touched is read while it is folded. The tool card opens with the trail and its own header still folds it, the click on a chip never folds the trail, and the choice holds while the chat is open. Inside an opened generic call\'s body, Input and Output are separate blocks, each with its own copy button (Copy input, Copy output), and a block taller than its cap opens with Show all, folding back with Show less.',
+      'The thinking, tool calls and errors between two messages draw one always-visible Reasoning Summary card ("Reasoning summary"), never two, with nothing folded away when the chat opens. Its header shows a loading spinner while the stretch runs and a deterministic mark once settled, the newest running call\'s name while that call is held ("Using fixture echo"), once settled "Reasoned for" with its measured span beside it, and a failed call marks it "failed" without opening anything. A stable kind bar draws one equal segment per kind present and names the kinds that took time ("Reasoning 0.2s, Reading 0.3s"); a "Time per kind" list names each kind with its time; a "Models" list names the model that worked with its role, time and effort, and clicking a model opens its own details: a mini bar of its steps and the facts of its work (provider, step count, tokens, cost, effort). A closed card draws no step row at all: the "Steps" toggle (aria-expanded) opens the one capped (the shorter of 420px and 58vh), focusable "Steps" region that lists one row per step in transcript order (reasoning, read, command, edit, write, other calls) with its Done or Failed status, and there is no tool-group header over the calls. A row opens its own body — the reasoning\'s Markdown, or the call\'s own card with its Copy output — and folds again without folding the list. The footer reads "No sources" when the calls proved nothing, and the "N sources" button opens the "Sources" list of what they did prove: a file link that opens in Files, a "PR #580" link that opens in a new tab, and a session chip that opens that chat. Escape closes the innermost open details first (a model\'s, an open step body, then the Steps list), arrow keys move focus along the kinds list while dimming the unrelated bar segments and rows, and the card paints no blur behind it. Inside an opened generic call\'s body, Input and Output are separate blocks, each with its own copy button (Copy input, Copy output), and a block taller than its cap opens with Show all, folding back with Show less.',
     spec: [
       "SPEC.md#behaviour",
       "SPEC.md#every-assistant-message-stays-in-sight-2026-10-19",
@@ -310,7 +310,7 @@ const cases: UseCase[] = [
     id: "CHAT-024",
     title: "Keep every assistant message in sight",
     behaviour:
-      'A message the agent writes in the middle of its turn, before more tool calls, keeps its own row with working links once the turn ends, live and after a reload; only the activity between messages folds ("Worked for 4s · 1 run").',
+      'A message the agent writes in the middle of its turn, before more tool calls, keeps its own row with working links once the turn ends, live and after a reload; only the activity between messages is a Reasoning Summary card ("Reasoned for …"), whose Steps toggle opens the call\'s own row and body.',
     spec: ["SPEC.md#every-assistant-message-stays-in-sight-2026-10-19"],
     surfaces: ["row:messages", "row:activity"],
     web: "required",
@@ -978,9 +978,9 @@ const cases: UseCase[] = [
   },
   {
     id: "CHAT-079",
-    title: "Follow mid-turn messages and folded activity on a phone",
+    title: "Follow mid-turn messages and the activity card on a phone",
     behaviour:
-      "On a 390 px wide screen, messages that arrive while a turn runs and the turn's folded activity fit the width, with no sideways scrolling, and expanding the activity keeps them readable.",
+      "On a 390 px wide screen, messages that arrive while a turn runs and the turn's always-visible Reasoning Summary card fit the width, with no sideways scrolling, and opening the card's Steps keeps the rows and their bodies readable inside the same width.",
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: [],
     web: "required",
@@ -1038,7 +1038,7 @@ const cases: UseCase[] = [
   {
     id: "CHAT-084",
     title: "Show your own icon on a tool row",
-    behaviour: "A file in HUI's config directory under tool-icons/, named by chat.toolIcons for a CLI binary or a tool name (keys lowercased; flat .svg, .png, .webp, .jpg or .jpeg names up to 256 KB), replaces that call's built-in mark: the tool group's marks and its row draw the image served read-only at /__hui/tool-icons/<file>, and the image is never served as a page.",
+    behaviour: "A file in HUI's config directory under tool-icons/, named by chat.toolIcons for a CLI binary or a tool name (keys lowercased; flat .svg, .png, .webp, .jpg or .jpeg names up to 256 KB), replaces that call's built-in mark: the call's own step row in the Reasoning Summary card draws the image served read-only at /__hui/tool-icons/<file>, and the image is never served as a page.",
     spec: ["SPEC.md#behaviour"],
     surfaces: [],
     web: "required",
@@ -1135,9 +1135,9 @@ const cases: UseCase[] = [
   },
   {
     id: "CHAT-099",
-    title: "Watch a turn's activity clock and open its chips",
+    title: "Watch a turn's activity clock, sources and steps in its card",
     behaviour:
-      'While a turn runs, its activity trail\'s header counts up on its own: a turn begun from the composer\'s Send button reads "Using fixture echo · 1s · 1 other call" — the call it is on, then the clock — and its clock has moved on a second later, with no reload, while a session opened after its turn had already started counts nothing from the page\'s own load. Once the turn settles the header freezes as "Worked for 12s · 1 run", and an earlier stretch of the same turn stays settled while a later one runs. A call that failed marks the same collapsed header "failed" beside the clock, so the failure is read without opening anything. Folded, the trail shows the chips its calls proved and draws none of its calls. Opened, it draws its body with a short rise and fade, and closing plays that back before the trail folds, so the body is never cut off mid-read; a closed trail still draws no call row. It lists the reasoning and each run of its calls in the base app\'s own tool card ("Used 3 tools", one row per call in transcript order) inside one capped scroll region that opens at the newest activity and is reachable by keyboard, and a row opens that call\'s body with Copy output. A call that named a file, printed a GitHub pull request or issue link, or named a session with session:<id> carries those as chips on the trail\'s summary (a file under a temp directory, and a bare id nothing named, earn none): the file opens in Files with its full path, the link reads "PR #580" or "Issue #12" and opens in a new tab, and the session chip opens that chat. A call that proved none of them draws no chips, and the chat keeps drawing later turns after a trail that holds one.',
+      'While a turn runs, its Reasoning Summary card\'s header names the call it is on and its total counts up on its own: a turn begun from the composer\'s Send button reads "Using fixture echo" beside a clock that has moved on a second later, with no reload. Once the turn settles the header freezes as "Reasoned for" with its measured span, and an earlier stretch of the same turn stays settled while a later one runs. A call that failed marks the same header "failed" beside the clock, so the failure is read without opening anything, and a card whose calls proved nothing reads "No sources". Closed, the card draws no step row and no tool-group header; its Steps toggle (aria-expanded) opens one capped (420px, 58vh), focusable scroll region that lands on its newest step, lists one row per step in transcript order, and a row opens that call\'s own body with its Copy output and folds again. The "N sources" button opens the "Sources" list its calls proved — the file opens in Files with its full path, a GitHub link reads "PR #580" or "Issue #12" and opens in a new tab, and a session named `session:<id>` opens that chat: with the list closed the transcript draws only the reply\'s own session link, and opening it adds the card\'s. Escape closes the innermost open details (Sources) and leaves the Steps list above it open; arrow keys move focus along the kinds list while the unrelated kinds dim, and clearing focus clears the dim. The chat keeps drawing later turns after a card that holds a session source, and at 390px the card\'s label, failed mark and open Sources list stay readable with no sideways scrolling.',
     spec: ["SPEC.md#behaviour"],
     surfaces: ["row:activity", "item:thinking", "item:tool", "tool:read", "tool:edit", "tool:bash"],
     journeys: ["chat-composer", "message-metadata"],

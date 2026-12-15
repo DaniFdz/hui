@@ -3,8 +3,6 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-/** The activity trail a turn's stretch folds into: today's wording, or the count wording an older iOS build shows. */
-
 const reply = (text: string) => `E2E_REPLY:${Buffer.from(text).toString("base64url")}`;
 
 test("a bot opens older lines of its memory and their dates, its chat shows the zoom and date calls before an answer that quotes them, and never compacts", { tags: ["BOT-035"], platforms: ["web"] }, async ({ screen, hui }) => {

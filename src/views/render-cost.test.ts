@@ -121,7 +121,7 @@ test("a conversation draws the same elements at 200, 400 and 2,000 entries", asy
   }
 });
 
-test("a closed tool group draws its header however many calls it holds", async () => {
+test("a closed Reasoning Summary card draws one bar segment per kind however many calls it holds", async () => {
   const group = async (calls: number, expanded: ReadonlySet<string> = new Set()) => {
     const transcript = [
       { kind: "message", id: "u", role: "user", text: "go" },
@@ -133,13 +133,17 @@ test("a closed tool group draws its header however many calls it holds", async (
   const four = await group(4);
   const sixtyFour = await group(64);
   assertFlat("a closed activity group", { label: "4 calls", drawn: elements(four) }, { label: "64 calls", drawn: elements(sixtyFour) });
-  // The header is the whole drawing, so the flat count above cannot pass on rows that were never there.
-  assert.doesNotMatch(four, /tool-call-row/u, "a closed group draws none of its calls");
-  assert.doesNotMatch(sixtyFour, /tool-call-row/u, "a closed group draws none of its calls");
-  // Closed is flat; opening pays for what the reader asked for. The call list is the row's own class: each drawn row
-  // also repeats `tool-call-row` in its toggle, icon, title, status and chevron classes.
-  const open = await group(64, new Set(["s:t0"]));
-  assert.equal(open.split('class="tool-call-row"').length - 1, 64, "opening the group draws every call it holds");
+  // The closed card is the whole drawing: one bar segment per kind, and no step rows at all.
+  assert.equal(four.split("data-rs-kind-seg").length - 1, 1, "one bar segment for the single kind the calls share");
+  assert.equal(sixtyFour.split("data-rs-kind-seg").length - 1, 1, "and still one, however many calls the kind holds");
+  assert.doesNotMatch(four, /chat-reasoning-summary__step-toggle/u, "a closed card draws no step rows");
+  assert.doesNotMatch(sixtyFour, /chat-reasoning-summary__step-toggle/u, "a closed card draws no step rows");
+  // Closed is flat; opening pays for what the reader asked for. The key hangs from the stretch's first item's position
+  // in the transcript, never its row id, so it stays stable when the window moves or the row id settles: the first
+  // call sits at index 1.
+  const open = await group(64, new Set(["s:1:steps"]));
+  assert.equal(open.split('class="chat-reasoning-summary__step-toggle"').length - 1, 64, "opening the steps draws every call it holds");
+  assert.doesNotMatch(open, /chat-tool-msg-body/u, "a call's own body still waits for its row");
 });
 
 test("a session row draws the same elements however long the list is, and only its open row draws the menu", () => {

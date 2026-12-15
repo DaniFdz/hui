@@ -5,9 +5,6 @@ import { expect, type Screen } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import { expectChatTitle } from "../sess/chat-header.ts";
 
-/** The activity trail a turn's stretch folds into: today's wording, or the count wording an older iOS build shows. */
-const trail = /^(?:Work(?:ing|ed) for .*|Us(?:ing|ed) \d+ tools?(?: · .*)?|Reasoning|Thinking…)$/u;
-
 type Suggestion = { title: string; problem: string; fix?: string };
 
 /** The row without a fix, then the row that knows one: each is one turn of its own, recorded in that order, so the rows
@@ -81,9 +78,10 @@ test("each suggest_task call adds a folded row at the end of the transcript, old
   expect(lastRow.y).toBeGreaterThanOrEqual(turnEnd.y + turnEnd.height);
 
   // The call itself stays in the turn's activity disclosure.
-  const used = transcript.getByText(trail);
+  const used = transcript.getByTestId("activity-trail");
   await expect(used).toHaveCount(2);
   await used.first().tap();
+  await used.nth(1).tap();
   await expect(transcript.getByRole("button", /^Used suggest task/u)).toHaveCount(2);
   await expect(transcript.getByRole("button", /^Used suggest task/u).first()).toBeVisible();
 

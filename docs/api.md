@@ -1516,13 +1516,16 @@ type SubagentTaskView = Omit<SubagentRecord, "status" | "task"> & {
 type TranscriptAttachment = { name: string; kind: "image" | "file"; mimeType?: string; url?: string };
 
 type TranscriptEntry =
-  | { kind: "message"; role: "user" | "assistant"; text: string; entryId?: string; attachments?: readonly TranscriptAttachment[] }
+  | { kind: "message"; role: "user" | "assistant"; text: string; entryId?: string; attachments?: readonly TranscriptAttachment[]; model?: string; thinkingLevel?: string }
   // The record of a GPT-Live call with a bot (CallRecord, GPT-Live calls below): one card; no turn ran for it.
   | ({ kind: "call" } & CallRecord)
   | { kind: "compaction"; summary: string; tokensBefore: number }
-  | { kind: "thinking"; text: string }
-  | { kind: "tool"; id: string; name: string; args?: unknown; output?: string; failed?: boolean }
-  | { kind: "error"; message: string };
+  | { kind: "thinking"; text: string; model?: string; thinkingLevel?: string }
+  | { kind: "tool"; id: string; name: string; args?: unknown; output?: string; failed?: boolean; model?: string; thinkingLevel?: string }
+  | { kind: "error"; message: string; model?: string; thinkingLevel?: string };
+// `model` (`provider/modelId`) and `thinkingLevel` are additive and optional on every entry an assistant message
+// produced — its answer, the reasoning and calls it carried, and the error it stopped on. A user message carries
+// neither, nor does an entry from a runtime that could not attribute it; nothing persisted changes shape.
 
 type RuntimeQueue = {
   steering: readonly string[];

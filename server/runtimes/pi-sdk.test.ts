@@ -543,7 +543,14 @@ test("CLI fallback and SDK can resume each other's PI transcripts", { timeout: 4
   await fallback.prompt("Fallback compatibility turn"); await settled;
   const { metrics, ...last } = fallback.transcript().at(-1)!;
   assert(last.kind === "message" && last.entryId, JSON.stringify(last));
-  assert.deepEqual(last, { kind: "message", role: "assistant", text: "Fixture response.", entryId: last.entryId });
+  assert.deepEqual(last, {
+    kind: "message",
+    role: "assistant",
+    text: "Fixture response.",
+    entryId: last.entryId,
+    model: "hui-e2e/fixture",
+    thinkingLevel: "high",
+  });
   assert.equal(metrics?.outputTokens, 1);
   assert.equal(metrics?.inputTokens, 1);
   assert.equal(typeof metrics?.completedAt, "number");

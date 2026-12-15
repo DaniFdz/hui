@@ -2,8 +2,6 @@
 import { expect, type Locator, type Screen } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
-/** The activity trail a turn's stretch folds into: today's wording, or the count wording an older iOS build shows. */
-
 type Question = { header: string; question: string; multiSelect?: boolean; options: { label: string; description: string; preview?: string; previewHtml?: string }[] };
 
 const ask = (...calls: Question[][]) =>
@@ -371,7 +369,7 @@ test("a call the card can't show opens no card and fails back to the agent with 
   await hui.reload();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 
-  // Every invalid call is one settled card of its own, and a reload folds all of them shut.
+  // Every invalid call is one settled Reasoning Summary card of its own, and a reload closes every Steps list again.
   const rows = transcript.getByRole("button", /^Used ask user question/u);
   for (let index = 0; index < 5; index += 1) {
     await groups.nth(index).tap();

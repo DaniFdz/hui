@@ -537,45 +537,68 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   that script again.
 - A conversation of more than 50 rows opens on its latest 50, under **Show
   earlier messages**, which adds up to 50 rows before them without moving what
-  is on screen; **Scroll to latest** goes back to the latest 50. A folded
-  activity draws its items when it is opened. This keeps a long session or a
-  bot's chat quick to open on a phone.
-- The activity between two messages is one disclosure, never two. Its collapsed
-  header names what the turn is doing and times the stretch: the newest call in
-  the tense its status calls for, then the clock and then the counts —
-  **Running npm test · 2m 14s · 5 edits, 3 reads, 2 runs** while the turn runs —
-  and **Worked for 1m 12s …** once it settles. The clock counts from the
-  stretch's earliest measured timestamp or, until one of its items reports one,
-  from the turn's own start, and a settled stretch measures from that earliest
-  start to the latest measured completion; a stretch that reported neither end
-  keeps the count wording (**Used 5 tools …**) rather than inventing a clock, and
-  reasoning alone reads that same clock once it measured both ends, **Reasoning** /
-  **Thinking…** only when nothing measured a span for it. A turn's start is only
-  known when this page watched it begin — the composer's send or the turn's own
-  start frame — so a chat opened on a turn that had already been running keeps its
-  measured wording instead of counting from the page's load, and only the turn's
-  latest stretch still unsettled is live: an earlier stretch stays a settled
-  receipt while a later one runs. The header then counts what the calls did, in
-  one fixed order and singular or plural with zero kinds left out: edits, writes,
-  reads, searches, runs, fetches, browser steps and other calls. A failed call, or
-  an error the stretch holds, marks the collapsed header with a danger mark and
-  **failed** (or **N failed**), so a failure is never hidden in a fold. The file,
-  pull-request and issue references the calls' own data proves are chips on that
-  collapsed summary — at most three, deduplicated — so what the stretch touched is
-  read without opening it: a file the call names as its own path, the pull requests
-  and issues its output printed, and a session only where a call wrote an explicit
-  `session:<id>` — a bare UUID is never one. A file under a temp root earns a chip
-  only when the conversation itself works there, and a path no call proves earns
-  no chip, staying plain text rather than becoming a pill. Opened, the disclosure
-  lists the reasoning and each run of consecutive calls in transcript order in one
-  capped scroll region that opens at its newest activity, so a long stretch lands
-  the reader on what the turn is doing now; that region is focusable and reachable
-  by keyboard, and it carries one type scale over the reasoning and the rows. A run
-  keeps the base app's own tool card, with its own **Using N tools**/**Used N
-  tools** header and one row per call, and a settled call's row carries its own
-  measured duration beside its result size. The card opens with the trail and its
-  own header still folds it, a click on a chip never folds the trail, and a row
-  opens that call's own body.
+  is on screen; **Scroll to latest** goes back to the latest 50. A Reasoning
+  Summary card draws its steps only when its Steps toggle opens it. This keeps a
+  long session or a bot's chat quick to open on a phone.
+- The activity between two messages is one always-visible **Reasoning Summary**
+  card, never a fold of its own and never two. Its header shows a loading
+  spinner before the label while live and a deterministic 3×3 pixel mark once
+  settled, then the label, a failed badge and the bold total time at the right;
+  a failed call or error marks it with a
+  danger mark and **failed** (or **N failed**), so a failure is never hidden.
+  While a stretch is live the label is the newest running call's own phrase
+  (or **Reasoning** when no call is running); once it settles it reads
+  **Reasoned for** with the total time the stretch measured, or **Reasoned**
+  with no clock when nothing was measured — a clock is never invented. Only the
+  turn's latest stretch is live, and only while at least one of its items is
+  still unsettled; every item reporting completion settles it. Only the last
+  still-running step counts a live clock — even when a settled step follows it,
+  as a parallel call that finished first — from its own start when it carries
+  one, else the latest start or end the other steps proved, else the turn's
+  start; a live total is the sum of its steps' spans capped at the wall time
+  since a known turn start, or that wall span alone when no step measured one, so
+  two parallel calls never double it. An
+  earlier stretch stays a settled receipt while a later one runs, and a turn's
+  start is only known when this page watched it begin. Under the
+  header one equal-width bar segment per kind family, in first-appearance order
+  and at most nine, is a stable status strip rather than live percentages that
+  swing as work lands; the bar names its kinds and times (**Reading 3.8s,
+  Running 1.2s**) or says **No steps yet**, and a running kind shimmers unless
+  reduced motion is asked for. Under it, a two-column list of kinds shows each kind's
+  mark, label and time (**—** when unmeasured), and a list of the models the
+  stretch worked on — only from the model and thinking level the transcript's
+  own rows attributed, never a fallback to the page's current selection — gives
+  each model its provider mark (or the model name's first letter), name,
+  four-bar effort meter from the attributed levels, role word, time and, when
+  opened, a mini bar of its own steps with its provider and step count; its
+  tokens and cost appear only when the stretch's own entries measured them, and
+  its effort word only when an attributed level names one. The footer
+  stacks up to four source marks with the count of the file, pull-request,
+  issue and session references the calls' own data proved — deduplicated,
+  capped when opened at 24 with **+N more** — so what the stretch touched is
+  read without opening anything: a file the call names as its own path opens in
+  Files, the pull requests and issues its output printed read **PR #580** /
+  **Issue #12** in a new tab, and a session only where a call wrote an explicit
+  `session:<id>` opens that chat; a file under a temp root earns a source only
+  when the conversation itself works there, and a path no call proves stays
+  plain text. A stretch with no sources reads **No sources**. A **Steps**
+  toggle opens one capped, focusable scroll region that lands at its newest
+  work and holds one row per step in transcript order: the first non-empty line
+  of reasoning clipped to its row, an error's words, or a call in the tense its
+  status calls for (**Read fixture.txt**, **Running a codemode script**), with
+  its kind mark (the reader's own tool emoji or icon file when set), its
+  attributed model's provider mark and its measured time. A row opens only its
+  own body — the reasoning as the transcript's Markdown with its measured
+  metrics, an error's alert, or that call's own tool card — and a closed card
+  draws no rows at all, so a stretch with sixty-four calls draws the same
+  summary as one with four. Hovering or focusing a kind or a model lights the
+  bar segments, kinds and model rows related to it and dims the rest; arrow
+  keys and Home/End move focus inside the kinds' two columns and the models'
+  one, Escape closes the innermost open details, sources or steps, and a polite
+  live region announces **Reasoned for <time>, 1 step** (or **N steps**), or
+  **Reasoned, 1 step** / **N steps** when nothing was measured, once a stretch
+  settles while announcing nothing as it runs. Nothing behind the card is
+  blurred, and reduced motion turns every sheen, shimmer and transition off.
 - The desktop transcript has OpenClaw's left conversation-position rail: one
   marker per visible user/assistant message, a bounded text preview, current and
   visible-position feedback, and click/keyboard jumps. Collapsed activity is not
@@ -1997,9 +2020,9 @@ admissions leave the existing **Continue run** action as an explicit fallback;
 the budget resets once a backend turn starts. Raw attachment payloads are not
 copied into the journal.
 
-A run that ends on a runtime or provider error keeps the error row in its
-activity disclosure, and the composer also raises it as an OpenClaw-style error
-card above the input until the next turn starts. The card offers **Continue**,
+A run that ends on a runtime or provider error keeps the error step in its
+Reasoning Summary card's Steps, and the composer also raises it as an
+OpenClaw-style error card above the input until the next turn starts. The card offers **Continue**,
 which sends a plain continuation prompt through the normal prompt path, plus copy
 and dismiss. Dismissal lasts only for the page load, so a reload shows the
 unresolved error again; the notice comes from PI's refreshed transcript, not
