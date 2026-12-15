@@ -537,68 +537,78 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   that script again.
 - A conversation of more than 50 rows opens on its latest 50, under **Show
   earlier messages**, which adds up to 50 rows before them without moving what
-  is on screen; **Scroll to latest** goes back to the latest 50. A Reasoning
-  Summary card draws its steps only when its Steps toggle opens it. This keeps a
-  long session or a bot's chat quick to open on a phone.
-- The activity between two messages is one always-visible **Reasoning Summary**
-  card, never a fold of its own and never two. Its header shows a loading
-  spinner before the label while live and a deterministic 3×3 pixel mark once
-  settled, then the label, a failed badge and the bold total time at the right;
-  a failed call or error marks it with a
-  danger mark and **failed** (or **N failed**), so a failure is never hidden.
-  While a stretch is live the label is the newest running call's own phrase
-  (or **Reasoning** when no call is running); once it settles it reads
-  **Reasoned for** with the total time the stretch measured, or **Reasoned**
-  with no clock when nothing was measured — a clock is never invented. Only the
-  turn's latest stretch is live, and only while at least one of its items is
-  still unsettled; every item reporting completion settles it. Only the last
-  still-running step counts a live clock — even when a settled step follows it,
-  as a parallel call that finished first — from its own start when it carries
-  one, else the latest start or end the other steps proved, else the turn's
-  start; a live total is the sum of its steps' spans capped at the wall time
-  since a known turn start, or that wall span alone when no step measured one, so
-  two parallel calls never double it. An
-  earlier stretch stays a settled receipt while a later one runs, and a turn's
-  start is only known when this page watched it begin. Under the
-  header one equal-width bar segment per kind family, in first-appearance order
-  and at most nine, is a stable status strip rather than live percentages that
-  swing as work lands; the bar names its kinds and times (**Reading 3.8s,
-  Running 1.2s**) or says **No steps yet**, and a running kind shimmers unless
-  reduced motion is asked for. Under it, a two-column list of kinds shows each kind's
-  mark, label and time (**—** when unmeasured), and a list of the models the
-  stretch worked on — only from the model and thinking level the transcript's
-  own rows attributed, never a fallback to the page's current selection — gives
-  each model its provider mark (or the model name's first letter), name,
-  four-bar effort meter from the attributed levels, role word, time and, when
-  opened, a mini bar of its own steps with its provider and step count; its
-  tokens and cost appear only when the stretch's own entries measured them, and
-  its effort word only when an attributed level names one. The footer
-  stacks up to four source marks with the count of the file, pull-request,
-  issue and session references the calls' own data proved — deduplicated,
-  capped when opened at 24 with **+N more** — so what the stretch touched is
-  read without opening anything: a file the call names as its own path opens in
-  Files, the pull requests and issues its output printed read **PR #580** /
-  **Issue #12** in a new tab, and a session only where a call wrote an explicit
-  `session:<id>` opens that chat; a file under a temp root earns a source only
-  when the conversation itself works there, and a path no call proves stays
-  plain text. A stretch with no sources reads **No sources**. A **Steps**
-  toggle opens one capped, focusable scroll region that lands at its newest
-  work and holds one row per step in transcript order: the first non-empty line
-  of reasoning clipped to its row, an error's words, or a call in the tense its
-  status calls for (**Read fixture.txt**, **Running a codemode script**), with
-  its kind mark (the reader's own tool emoji or icon file when set), its
-  attributed model's provider mark and its measured time. A row opens only its
-  own body — the reasoning as the transcript's Markdown with its measured
-  metrics, an error's alert, or that call's own tool card — and a closed card
-  draws no rows at all, so a stretch with sixty-four calls draws the same
-  summary as one with four. Hovering or focusing a kind or a model lights the
-  bar segments, kinds and model rows related to it and dims the rest; arrow
-  keys and Home/End move focus inside the kinds' two columns and the models'
-  one, Escape closes the innermost open details, sources or steps, and a polite
-  live region announces **Reasoned for <time>, 1 step** (or **N steps**), or
-  **Reasoned, 1 step** / **N steps** when nothing was measured, once a stretch
-  settles while announcing nothing as it runs. Nothing behind the card is
-  blurred, and reduced motion turns every sheen, shimmer and transition off.
+  is on screen; **Scroll to latest** goes back to the latest 50. An activity
+  trail draws its step rows only when its disclosure opens, and a closed trail
+  draws none at all, so a stretch with sixty-four calls draws the same summary
+  as one with four. This keeps a long session or a bot's chat quick to open on
+  a phone.
+- The activity between two messages is one always-visible compact **activity
+  trail**: one WAI-ARIA disclosure per stretch of activity between messages,
+  never a card and never two. A plain `<button>` carries `aria-expanded` and
+  `aria-controls` over a sibling steps region, so no interactive control ever
+  nests inside another; the button carries the chevron and, while the stretch
+  is live, the breathing H mark and the rolling
+  `<hui-working-label>` working status the chat would otherwise draw on a
+  separate row below it, in a polite `role="status"` region
+  (`aria-live="polite"`) whose accessible name is **Agent activity: <label>**
+  and which wraps only the working label, never the ticking clock or counted
+  kinds, beside the newest running call's own phrase when that differs
+  (**· Running npm test**), the ticking clock and the counted kinds. The
+  separate working indicator row is suppressed while the newest row is a live
+  trail and its phase is a running tool, thinking or working; a writing turn
+  and the memory phases keep that row, since no trail says what they are doing,
+  and a trail whose working status stays on that row names the newest running
+  call itself (or **Thinking…** / **Working…**) with the live shimmer and no H
+  mark. Once the stretch settles the button reads what it did: **Thought for
+  <time>** for thought alone with a measured span, **Reasoning** for thought
+  with no clock, **Worked for <time>** for work with a measured span, **Used N
+  tools** when nothing measured one, and **Run details** for an empty stretch,
+  followed by **· counts** (up to three kinds in canonical order, **1 edit, 1
+  read**, then **+N**); a clock is never invented. A failed call or error marks
+  the button itself with a danger pill, **failed** or **N failed**, so a
+  failure is never hidden behind the fold. Up to three deduplicated references
+  the calls' own data proved sit in a sibling chips row under the button — a
+  file the call names as its own path opens in Files, the pull requests and
+  issues its output printed read **PR #580** / **Issue #12** in a new tab, and
+  a session only where a call wrote an explicit `session:<id>` opens that chat
+  — with no sources toggle and no empty footer: a stretch that proved none
+  draws no chip row, a file under a temp root earns one only when the
+  conversation itself works there, and a path no call proves stays plain text.
+  Because the chips row is a sibling of the button rather than inside it,
+  clicking a chip or the row's own padding never toggles the fold. Only the turn's latest stretch is live,
+  and only while at least one of
+  its items is still unsettled; every item reporting completion settles it.
+  Only the last still-running step counts a live clock — even when a settled
+  step follows it, as a parallel call that finished first — from its own start
+  when it carries one, else the latest start or end the other steps proved,
+  else the turn's start; a live total is the sum of its steps' spans capped at
+  the wall time since a known turn start, or that wall span alone when no step
+  measured one, so two parallel calls never double it. An earlier stretch stays
+  a settled receipt while a later one runs, and a turn's start is only known
+  when this page watched it begin. Opening the fold draws one capped
+  (`min(420px, 58vh)`), focusable (`role="group" aria-label="Steps"`,
+  tabindex 0) scroll region that lands at its newest work and holds one row per
+  step in transcript order: its kind icon (the reader's own tool emoji or icon
+  file when set), the first non-empty line of reasoning clipped to its row, an
+  error's words, or a call in the tense its status calls for (**Read
+  fixture.txt**, **Running a codemode script**), the call's own meta, its
+  attributed model's provider mark, its measured duration and its Done, Failed
+  or running mark. A row opens only its own body — the reasoning as the
+  transcript's Markdown with its measured metrics, an error's alert, or that
+  call's own tool card with its Copy output — and closing the fold closes every
+  step body under it. Escape closes the innermost open step body first — the
+  focused step's body when the reader is inside one, else the last open one —
+  restoring focus to that step's toggle, and closes the fold after that,
+  restoring focus to the disclosure button; a closed fold leaves the key to the
+  page.
+  Once the stretch settles the live working status element leaves the page, so
+  the settled announcement is the trail's one `role="status"` polite live region:
+  it announces the stretch once as **Worked for <time>, 1 read, 1 thought, 2
+  steps** (or **Thought for <time>, 1 step**, **Worked, …** when nothing was
+  measured), announcing nothing while it runs. Nothing behind the trail is blurred (no `backdrop-filter`), no control
+  carries a native `title`, a phone width drops the repeated kind counts
+  instead of scrolling sideways, coarse pointers get full-size targets, and
+  reduced motion turns every shimmer, spinner and transition off.
 - The desktop transcript has OpenClaw's left conversation-position rail: one
   marker per visible user/assistant message, a bounded text preview, current and
   visible-position feedback, and click/keyboard jumps. Collapsed activity is not
@@ -640,14 +650,17 @@ HUI moves in one language, and the surfaces that used to jump arrive instead.
   state: a spinner keeps a static ring, a shimmering label keeps its plain ink, a
   pulse dot holds full opacity. An indicator never freezes into something that
   looks broken or disappears.
-- **A fold moves both ways and stays lazy.** Opening the activity trail or the
-  card of calls it holds draws its body with a short rise and fade. Closing it
-  plays that motion back over the body before the fold closes, through the Web
-  Animations API, so the body is on screen for the close it is animating; a fold
-  that cannot play — no Web Animations, a page asking for reduced motion, a body
-  the page is not painting — takes the browser's own toggle and closes at once.
-  A closed fold still draws no body and no call rows, and the keyboard's click
-  takes the same path.
+- **A fold moves both ways and stays lazy.** Opening a fold — the activity
+  trail's Steps region or the card of calls it holds — draws its body with a
+  short rise and fade. A `<details>` fold closing plays that motion back over
+  the body before the fold closes, through the Web Animations API, so the body
+  is on screen for the close it is animating; a fold that cannot play — no Web
+  Animations, a page asking for reduced motion, a body the page is not painting
+  — takes the browser's own toggle and closes at once. The activity trail's own
+  Steps fold hangs off a disclosure button rather than a native `<details>`, so
+  it closes at once with no toggle to race a live redraw. A closed fold still
+  draws no body, no step rows and no step bodies, and the keyboard's click takes
+  the same path.
 - **A widget card eases to the height its widget reports** instead of jumping,
   including when the widget is promoted to full screen, and a card whose widget
   has not reported yet keeps its placeholder height.
@@ -2021,7 +2034,7 @@ the budget resets once a backend turn starts. Raw attachment payloads are not
 copied into the journal.
 
 A run that ends on a runtime or provider error keeps the error step in its
-Reasoning Summary card's Steps, and the composer also raises it as an
+activity trail's Steps, and the composer also raises it as an
 OpenClaw-style error card above the input until the next turn starts. The card offers **Continue**,
 which sends a plain continuation prompt through the normal prompt path, plus copy
 and dismiss. Dismissal lasts only for the page load, so a reload shows the

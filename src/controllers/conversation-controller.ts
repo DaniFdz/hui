@@ -75,9 +75,9 @@ export class ConversationController implements ReactiveController {
   /** Why the selected session's open request failed; its view offers a retry. */
   openError = "";
   streaming = false;
-  /** When a turn this page watched begin started, for its Reasoning Summary card's live clock: absent while nothing
-   * runs, and for a session that was already running when it opened, so a settled, idle or merely reopened row never
-   * reads the wall clock. */
+  /** When a turn this page watched begin started, for its activity trail's live clock: absent while nothing runs, and
+   * for a session that was already running when it opened, so a settled, idle or merely reopened row never reads the
+   * wall clock. */
   turnStartedAt: number | undefined;
   /** `sessionId\0errorKey` of run errors the operator dismissed this page load. */
   dismissedRunErrors: ReadonlySet<string> = new Set();

@@ -1,7 +1,7 @@
 /**
  * The chat view and the New Session form, as render functions of `HomeProps`: launch form, transcript (with who sent
  * each message HUI delivered from a bot, a session, a routine or a trigger, and what the agent handed a bot), each
- * stretch's one Reasoning Summary card (`views/chat/reasoning-summary.ts` over `lib/reasoning-summary.ts`),
+ * stretch's one activity trail (`views/chat/reasoning-summary.ts` over `lib/reasoning-summary.ts`),
  * composer and its pickers, queue, the pending question and then the suggested tasks at the transcript's end (the
  * question is the last interactive row,
  * the rows follow it), session header and bot identity. All state arrives in props and changes
@@ -83,7 +83,7 @@ import type { RunErrorNotice } from "../lib/run-error.ts";
 import { renderProviderBrandIcon } from "../lib/provider-icons.ts";
 import { parseSlackLink } from "../lib/markdown/slack-link.ts";
 import { expandedSkillText, splitSkillBlock } from "../lib/skill-block.ts";
-import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingStatus, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
+import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingIndicatorRedundant, workingStatus, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
 import { reasoningSummary, type TrailItem } from "../lib/reasoning-summary.ts";
 import { conversationMarkers } from "./chat/position-rail-model.ts";
 import { positionRail } from "./chat/position-rail.ts";
@@ -369,7 +369,7 @@ export type HomeProps = {
   copiedId: string;
   /** Activity disclosures explicitly opened by the user. Runs are collapsed by default. */
   expandedActivityIds: ReadonlySet<string>;
-  /** When the open conversation's live turn began, so its Reasoning Summary card can count from there while no step has
+  /** When the open conversation's live turn began, so its activity trail can count from there while no step has
    * reported a timestamp yet; absent while no turn runs. */
   turnStartedAt?: number;
   transcriptWindowStart?: number;
@@ -1341,7 +1341,26 @@ function renderCompaction(row: Extract<ChatProjectionRow, { kind: "compaction" }
   </div>`;
 }
 
-function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow[], start: number): TemplateResult {
+/** Whether an activity row is a stretch drawn as a live trail: the one row that can carry the working status on its
+ * own line (`lib/chat-projection.ts#workingIndicatorRedundant`) and the one row that draws a live summary. Only the
+ * transcript's newest row can be live while the page streams, the row must be drawn as a trail — not presented media,
+ * a widget, a questionnaire summary or a handoff — and at least one of its items must still be unsettled. */
+function isLiveTrailRow(row: ChatProjectionRow, isLast: boolean, streaming: boolean): boolean {
+  if (!streaming || !isLast || row.kind !== "activity") return false;
+  if (presentedMedia(row.items).length) return false;
+  if (widgetActivity(row.items)) return false;
+  if (questionnaireSummary(row.items)) return false;
+  if (handoffActivity(row.items)) return false;
+  return !row.items.every((item) => item.metrics?.completedAt !== undefined);
+}
+
+/** Whether the newest row is a stretch drawn as a live trail, so the working indicator steps aside for it. */
+function lastRowIsLiveTrail(rows: readonly ChatProjectionRow[], streaming: boolean): boolean {
+  const row = rows.at(-1);
+  return row !== undefined && isLiveTrailRow(row, true, streaming);
+}
+
+function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow[], start: number, liveWorkingLabel?: string): TemplateResult {
   const latestAssistantRowId = rows.findLast((row) => row.kind === "messages" && row.role === "assistant")?.id;
   // Asked once per draw rather than once per row: a browser answers `null`, and its action rows are what they were.
   const sheet = nativeShell();
@@ -1385,10 +1404,10 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
       const expansionId = firstIndex >= 0
         ? `${props.session?.id ?? "session"}:${firstIndex}`
         : `${props.session?.id ?? "session"}:${row.id}`;
-      // Live is the row's own: the turn's latest stretch, while at least one of its items is still unsettled. An earlier
-      // stretch, or one whose items all reported a completion, settled — it must not animate or count later turns.
-      const live = props.streaming && rowIndex === rows.length - 1
-        && !row.items.every((item) => item.metrics?.completedAt !== undefined);
+      // Live is the row's own: the turn's latest stretch drawn as a trail, while at least one of its items is still
+      // unsettled. An earlier stretch, or one whose items all reported a completion, settled — it must not animate or
+      // count later turns. The same rule decides whether the working indicator keeps its own row.
+      const live = isLiveTrailRow(row, rowIndex === rows.length - 1, props.streaming);
       const tools = row.items.filter((item): item is ToolCallItem => item.kind === "tool");
       const trailItems = row.items.filter((item): item is TrailItem => item.kind === "thinking" || item.kind === "tool" || item.kind === "error");
       const summary = reasoningSummary(trailItems, {
@@ -1398,15 +1417,16 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
         ...(props.currentModel ? { currentModel: props.currentModel } : {}),
         ...(props.models.length ? { models: props.models } : {}),
       });
-      // The live card names the newest call that is still running; a settled call after it keeps its own receipt and
+      // The live trail names the newest call that is still running; a settled call after it keeps its own receipt and
       // never hides the call the turn is waiting on.
       const runningTool = tools.findLast((item) => (item.status ?? "running") === "running");
       const currentCall = live && runningTool ? currentCallLabel(runningTool) : undefined;
-      return html`<div class="chat-group tool chat-group--activity chat-group--with-footer" data-chat-row-key=${row.id} data-testid="activity-trail-group">
+      return html`<div class="chat-group tool chat-group--activity chat-group--with-footer" data-chat-row-key=${row.id}>
         <div class="chat-group-messages">
           ${renderReasoningSummary(summary, {
             expansionId,
             ...(currentCall !== undefined ? { currentCall } : {}),
+            ...(live && liveWorkingLabel !== undefined ? { liveWorkingLabel } : {}),
             expandedIds: props.expandedActivityIds,
             onToggle: (key, open) => props.onActivityExpanded(key, open),
             onCopy: (text, copyKey) => void props.onCopy(text, copyKey),
@@ -1495,7 +1515,13 @@ function renderTranscriptBody(props: HomeProps, rows: readonly ChatProjectionRow
       ? html`<div class="agent-chat__empty bot-chat-empty" data-face-stage>${renderBotAvatar(props.bot.bot, "lg", { state: botFaceState(props) })}<strong>Say hi to ${props.bot.bot.name}</strong>${props.bot.bot.title ? html`<span>${props.bot.bot.title}</span>` : nothing}</div>`
       : html`<div class="agent-chat__empty"><strong>Start a conversation</strong><span>Send a message below.</span></div>`;
   }
-  return html`${renderTranscriptRows(props, rows, start)}${renderCachedTail(props)}${renderLiveCompaction(props.compaction, props.onCancelCompaction)}${renderWorkingIndicator(props)}`;
+  // A live trail carries the working status on its own line, so the separate indicator row would repeat it word for
+  // word. A writing or memory phase still gets the indicator: no trail says what either is doing.
+  const workStatus = props.streaming && !props.question && !compactionBlocks(props.compaction)
+    ? workingStatus(props.transcript, props.bot?.bot.memory)
+    : undefined;
+  const absorbed = workStatus !== undefined && workingIndicatorRedundant(workStatus, lastRowIsLiveTrail(rows, props.streaming));
+  return html`${renderTranscriptRows(props, rows, start, absorbed ? workStatus.label : undefined)}${renderCachedTail(props)}${renderLiveCompaction(props.compaction, props.onCancelCompaction)}${absorbed ? nothing : renderWorkingIndicator(props)}`;
 }
 
 /** The conversation's place before its first rows arrive, or while its runtime starts. Full-width rows

@@ -1,9 +1,9 @@
-/** At 390 px, a turn's mid-turn messages and its always-visible Reasoning Summary card fit the width with no sideways
- * scrolling, and opening the card's steps keeps them readable (CHAT-079). */
+/** At 390 px, a turn's mid-turn messages and its always-visible activity trail fit the width with no sideways
+ * scrolling, and opening the trail's Steps keeps them readable (CHAT-079). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-test("mid-turn messages and the activity card fit a 390 px screen and stay readable once the steps open", { tags: ["CHAT-079"] }, async ({ screen, hui }) => {
+test("mid-turn messages and the activity trail fit a 390 px screen and stay readable once the steps open", { tags: ["CHAT-079"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
   const idle = screen.getByLabel("Session status: Idle");
 
@@ -24,24 +24,27 @@ test("mid-turn messages and the activity card fit a 390 px screen and stay reada
   expect(await hui.overflowX()).toBe(0);
   inside((await midTurn.boundingBox())!);
 
-  // The activity between the messages is one always-visible Reasoning Summary card, and the card itself fits the width.
-  const card = transcript.getByRole("region", "Reasoning summary");
-  await expect(card).toHaveCount(1);
-  await hui.scrollTo(transcript, card);
-  await expect(card).toBeVisible();
-  inside((await card.boundingBox())!);
-  await expect(card.getByText(/^Reasoned(?: for)?$/u)).toBeVisible();
-  // Its steps wait behind the toggle; opened, the call's row is readable inside the same width.
-  const steps = card.getByTestId("activity-trail");
-  await hui.scrollTo(transcript, steps);
-  await steps.tap();
-  await expect(steps).toHaveAttribute("aria-expanded", "true");
-  const read = card.getByRole("button", /^Read fixture\.txt/u);
+  // The activity between the messages is one always-visible activity trail, and the trail itself fits the width.
+  const trail = transcript.getByTestId("activity-trail-group");
+  await expect(trail).toHaveCount(1);
+  await hui.scrollTo(transcript, trail);
+  await expect(trail).toBeVisible();
+  inside((await trail.boundingBox())!);
+  const summary = trail.getByTestId("activity-trail");
+  await expect(summary.getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 1 tool) · 1 read$/u)).toBeVisible();
+  // Its steps wait behind the closed disclosure button; opened, the call's row is readable inside the same width.
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(trail).not.toHaveAttribute("data-open");
+  await expect(trail.getByRole("list", "Steps")).toHaveCount(0);
+  await summary.tap();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await expect(trail).toHaveAttribute("data-open");
+  const read = trail.getByRole("button", /^Read fixture\.txt/u);
   await expect(read).toBeVisible();
   inside((await read.boundingBox())!);
   // The row opens its own body, which fits the width as well.
   await read.tap();
-  const body = card.getByTestId("tool-call-body");
+  const body = trail.getByTestId("tool-call-body");
   await expect(body).toBeVisible();
   inside((await body.boundingBox())!);
   expect(await hui.overflowX()).toBe(0);

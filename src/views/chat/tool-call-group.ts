@@ -1,12 +1,12 @@
 /**
- * The tool row helpers and card bodies the Reasoning Summary card draws from: a call's own words in its tense (done and
- * running), its result size, its icon or emoji and its command's binary, and the tool's own card body (read, command,
- * codemode or generic) that a step row opens. A call without a card of its own draws the generic body's Input and
- * Output blocks, whose coloured JSON, per-section copy buttons and capped code block are adapted from affectUI's Tool
- * Call Card. The legacy call-group renderers (`renderToolCallGroup`, `renderToolMarks` and `renderToolChips`) stay
- * exported for the tests that still cover their wording; the Reasoning Summary card owns the steps and sources.
- * Presentation only: the transcript owns the order and the data, and a call without a known phrasing falls back to
- * its name.
+ * The tool row helpers and card bodies the activity trail draws from: a call's own words in its tense (done and
+ * running), its result size, its icon or emoji and its command's binary, the reference chips its summary line carries,
+ * and the tool's own card body (read, command, codemode or generic) that a step row opens. A call without a card of its
+ * own draws the generic body's Input and Output blocks, whose coloured JSON, per-section copy buttons and capped code
+ * block are adapted from affectUI's Tool Call Card. The legacy call-group renderers (`renderToolCallGroup`,
+ * `renderToolMarks` and `renderToolChips`) stay exported for the tests that still cover their wording; the activity
+ * trail owns the steps and sources. Presentation only: the transcript owns the order and the data, and a call without
+ * a known phrasing falls back to its name.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { icons } from "../../lib/icons.ts";
@@ -235,13 +235,14 @@ type Status = "running" | "succeeded" | "failed";
 
 /** What each call proved, remembered per item object: a live turn redraws once a second, and scanning every row's
  * arguments and output again on each of those redraws is what a long trail cannot afford. A new item object (a call that
- * changed) has no entry and is read then. */
+ * changed) has no entry and is read then. Every reference the call proved is kept, so the caller filters and caps them
+ * and a drop never lets a reference the caller would reject take one of the chip slots. */
 const REFERENCES = new WeakMap<ToolItem, ToolReference[]>();
 
 function provenReferences(item: ToolItem): ToolReference[] {
   const remembered = REFERENCES.get(item);
   if (remembered) return remembered;
-  const references = toolReferences(item);
+  const references = toolReferences(item, Infinity);
   REFERENCES.set(item, references);
   return references;
 }
@@ -292,6 +293,12 @@ function chipKey(reference: ToolReference): string {
   if (reference.kind === "file") return `file:${reference.path}`;
   if (reference.kind === "session") return `session:${reference.query}`;
   return `link:${reference.href}`;
+}
+
+/** The chips a stretch's summary line carries straight from the references it already proved, in order and capped: the
+ * activity trail passes `lib/reasoning-summary.ts`'s deduplicated, filtered sources, so nothing is scanned twice. */
+export function renderReferenceChips(references: readonly ToolReference[], limit = 3): TemplateResult[] {
+  return references.slice(0, Math.max(0, Math.floor(limit))).map(renderReferenceChip);
 }
 
 /** The chips a stretch's calls proved, in transcript order, deduplicated and capped: the trail's summary carries them,
