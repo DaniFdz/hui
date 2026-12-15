@@ -85,6 +85,18 @@ export class ConnectorAuthStore {
     };
   }
 
+  /** Every stored connector/server pair, so migrations can discard state cached for a retired server URL. */
+  async entries(): Promise<{ connectorId: string; serverUrl: string }[]> {
+    const states = await this.#read();
+    const out: { connectorId: string; serverUrl: string }[] = [];
+    for (const key of Object.keys(states)) {
+      const separator = key.indexOf("\0");
+      if (separator === -1) continue;
+      out.push({ connectorId: key.slice(0, separator), serverUrl: key.slice(separator + 1) });
+    }
+    return out;
+  }
+
   async hasTokens(connectorId: string, serverUrl: string): Promise<boolean> {
     const entry = (await this.#read())[stateKey(connectorId, serverUrl)];
     return Boolean(entry?.tokens?.access_token || entry?.tokens?.refresh_token);

@@ -35,7 +35,11 @@ test("Open full screen makes the card a modal that keeps its state and focuses E
   await hui.prompt(session, call("show_widget", { title: "Asker", widget_code: ASKS }));
   await hui.open(`/sessions/${session.id}`);
 
+  const transcript = screen.getByTestId("transcript");
   const counter = screen.getByLabel("Widget: Counter");
+  // Fresh configs can show a connector Sign-in card above the composer, which shortens the transcript viewport and
+  // leaves these cards off screen where they lazy-load only once scrolled into view.
+  await hui.scrollTo(transcript, counter);
   await expect(counter.getByText("Interactive widget · sandboxed")).toBeVisible();
   const count = await widget(hui, 0);
   await count.getByRole("button", "Add one").tap();
@@ -67,6 +71,7 @@ test("Open full screen makes the card a modal that keeps its state and focuses E
 
   // A widget can ask for the screen itself, after a click inside it.
   const asker = screen.getByLabel("Widget: Asker");
+  await hui.scrollTo(transcript, asker);
   await expect(asker.getByText("Interactive widget · sandboxed")).toBeVisible();
   const asks = await widget(hui, 1);
   await asks.getByRole("button", "Take the screen").tap();
