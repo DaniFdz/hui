@@ -334,8 +334,11 @@ test("a page opened from an overview row goes back to that row, and another bot 
   controller.showPanelView("settings", "settings-model");
   controller.openPanel(true);
   controller.expandPanel(true);
+  controller.setPanelWorkMode("tree");
+  controller.togglePanelWorkShowFinished();
+  assert.equal(controller.panelWorkShowFinished, true);
   controller.resetPanel();
-  assert.deepEqual([controller.panelView, controller.panelOpenedFrom, controller.sheetOpen, controller.panelExpanded], ["overview", "", false, false]);
+  assert.deepEqual([controller.panelView, controller.panelOpenedFrom, controller.sheetOpen, controller.panelExpanded, controller.panelWorkMode, controller.panelWorkShowFinished], ["overview", "", false, false, "lanes", false]);
 });
 
 test("each Settings change shows as saving at once and is one PATCH, sent in order; a newer value replaces one still waiting", async () => {

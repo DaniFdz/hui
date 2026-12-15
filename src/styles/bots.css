@@ -603,7 +603,7 @@
 .bot-profile .bot-profile__actions .btn.bot-call-toggle--active { color: var(--ok); }
 .bot-profile .bot-profile__actions .btn.btn--icon svg { width: 16px; height: 16px; }
 .bot-overview__section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.bot-overview__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.bot-overview__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; row-gap: 4px; min-height: 28px; }
 .bot-overview__head .bot-panel__heading { margin: 0; }
 /* What a section counts, at the head's far end: it shrinks before it would widen the panel. */
 .bot-overview__counts {
