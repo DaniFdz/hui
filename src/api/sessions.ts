@@ -5,7 +5,7 @@
  */
 import type {
   AutonomousMode, GroupSupervisorMode, QuestionnaireQuestion, SessionGroupCreateRequest, SessionList, SessionListUpdate,
-  SessionSearchResult, SessionStatus, SessionView, TranscriptMetrics,
+  SessionSearchResult, SessionStatus, SessionTimeSplit, SessionView, TranscriptMetrics,
 } from "./schema/sessions.ts";
 
 /** One question's answer from the questionnaire card: chosen labels and typed text. */
@@ -20,7 +20,7 @@ import { decodeSseFrame, reconnectDelay } from "../lib/event-stream.ts";
 import { OutdatedBuildError } from "./offline.ts";
 import { GatewayHttpError, isGatewayUnavailable } from "./gateway-error.ts";
 
-export type { AutonomousMode, GroupSupervisorMode, ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
+export type { AutonomousMode, GroupSupervisorMode, ProgressCard, ProgressStep, SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionTimeSplit, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
 export type {
   QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SubagentTaskView,
 } from "./schema/session-events.ts";
@@ -510,6 +510,11 @@ export async function loadModels(id: string): Promise<RuntimeModel[]> {
     `${SESSIONS_URL}/${encodeURIComponent(id)}/models`,
   );
   return body.models ?? [];
+}
+
+/** Where this session's recorded Durable time went, for the Activity view's Time tab. */
+export async function loadSessionTimeSplit(id: string, signal?: AbortSignal): Promise<SessionTimeSplit> {
+  return fetchJson<SessionTimeSplit>(`${SESSIONS_URL}/${encodeURIComponent(id)}/time-split`, undefined, signal);
 }
 
 export async function loadCommands(id: string): Promise<RuntimeCommand[]> {

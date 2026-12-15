@@ -6319,6 +6319,14 @@ cost, and how bots, started sessions and nested subagents connect.
   collapsible branches that keep rolled-up counts on one line; a bot's panel also toggles its **Work** section between
   **Lanes** and **Tree**.
 
+### Agent Time Split in the Activity view (2026-12-14)
+
+Operators could read a session's turns in the Trace waterfall but not where its recorded time went overall, or how much of it was spent waiting on them. The Activity view gains a fourth tab adopting affectUI's **Agent Time Split** design beside Tree, Trace and Context.
+
+- **A Time tab in the Activity view** (`<hui-activity-view>`, in the Work pane and a bot's side panel) draws the focused session's recorded Durable time as a strip of thin ticks under its total, with Working, Tool calls, Waiting on you and Idle as parts that show their time and share. Every part is a keyboard stop and hover/focus target that keeps its own ticks while the others dim; the last Working tick shimmers while the session is running; the top legend steps aside below 420px and each part names itself. The tab loads on open, offers **Refresh**, asks again when the session's status changes, and shows loading, empty and error states without disturbing the other tabs.
+- **The gateway route** is `GET /__hui/sessions/:id/time-split` (`SessionTimeSplit`: `workingMs`, `toolMs`, `waitingMs`, `idleMs`). Working sums assistant response durations; tool calls are the union of tool execution durations; Waiting on you runs from a finished reply to the next operator message (HUI control prompts, subagent completions, supervisor continuations, routines, triggers, bots and agents are not the operator); Idle is the rest of the span. Entries without a recorded duration fall back only to what declared tool results prove. The parts sum to the recorded span, with no trailing wait after the last entry. Legacy PI and remote-worker sessions return a clear 409 instead of guessing. Nothing is cached or persisted.
+- **`<hui-agent-time-split>`** is the reusable card: more than four slices keep the three largest and roll the rest into a gray `Other (n)`, shares round to whole percentages that sum to 100 (`<1%` for a positive share rounded to nothing), every positive part gets at least one tick (12–160, default 60), durations read in hours and minutes with days past 100 hours, and motion respects `prefers-reduced-motion`.
+
 ### Connectors (MCP) (2026-12-14)
 
 HUI owns its Model Context Protocol (MCP) connectors in `~/.config/hui/connectors.json`,

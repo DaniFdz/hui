@@ -13145,6 +13145,29 @@
         }
       }
     },
+    "SessionTimeSplit": {
+      "type": "object",
+      "required": [
+        "workingMs",
+        "toolMs",
+        "waitingMs",
+        "idleMs"
+      ],
+      "properties": {
+        "workingMs": {
+          "type": "number"
+        },
+        "toolMs": {
+          "type": "number"
+        },
+        "waitingMs": {
+          "type": "number"
+        },
+        "idleMs": {
+          "type": "number"
+        }
+      }
+    },
     "SessionTools": {
       "anyOf": [
         {
@@ -17498,6 +17521,7 @@
       "SessionStatusStreamFrame",
       "SessionStatusUpdate",
       "SessionSubagent",
+      "SessionTimeSplit",
       "SessionView",
       "SubagentStatus",
       "ThinkingLevel",
@@ -19488,6 +19512,13 @@
       },
       "response": {
         "$ref": "#/$defs/SessionThinkingResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/sessions/:id/time-split",
+      "response": {
+        "$ref": "#/$defs/SessionTimeSplit"
       }
     },
     {

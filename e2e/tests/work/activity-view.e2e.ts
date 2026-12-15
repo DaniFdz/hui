@@ -1,6 +1,6 @@
-/** Live Agent & Bot Tree, Run Trace Waterfall and Living Context Map (WORK-088): verifies the Activity Work pane
- * view (Tree, Trace, Context tabs with branch folding), Dashboard's Tree tab, and the Bot panel's Inspector view on web
- * and phone. */
+/** Live Agent & Bot Tree, Run Time Split, Trace Waterfall and Living Context Map (WORK-088): verifies the Activity
+ * Work pane view (Tree, Trace, Context and Time tabs with branch folding), Dashboard's Tree tab, and the Bot panel's
+ * Inspector view on web and phone. */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { showBotPanel } from "../bot/bot-panel.ts";
@@ -38,6 +38,13 @@ test("inspects live agent and bot trees, turn traces and context maps across Wor
   await tabs.getByRole("tab", /^Context/u).tap();
   await expect(pane.getByTestId("activity-context")).toBeVisible();
   await expect(pane.getByTestId("activity-context-summary")).toBeVisible();
+
+  const timeSplit = await hui.intercept("GET", /\/__hui\/sessions\/[^/]+\/time-split/u);
+  await tabs.getByRole("tab", /^Time/u).tap();
+  await timeSplit.arrived();
+  await timeSplit.answer(JSON.stringify({ workingMs: 25_100_000, toolMs: 6_500_000, waitingMs: 10_410_000, idleMs: 3_390_000 }));
+  await expect(pane.getByTestId("activity-time")).toBeVisible();
+  await expect(pane.getByTestId("agent-time-split")).toContainText("Time split");
 
   // Dashboard Tree tab renders the live agent & bot forest.
   await hui.open("/dashboard");
