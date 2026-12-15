@@ -1,18 +1,21 @@
 /**
  * The chat view and the New Session form, as render functions of `HomeProps`: launch form, transcript (with who sent
  * each message HUI delivered from a bot, a session, a routine or a trigger, and what the agent handed a bot), each
- * stretch's one activity trail with the words `lib/activity-trail.ts` gives it, composer and its pickers, queue, the
- * pending question and then the suggested tasks at the transcript's end (the question is the last interactive row,
+ * stretch's one Reasoning Summary card (`views/chat/reasoning-summary.ts` over `lib/reasoning-summary.ts`),
+ * composer and its pickers, queue, the pending question and then the suggested tasks at the transcript's end (the
+ * question is the last interactive row,
  * the rows follow it), session header and bot identity. All state arrives in props and changes
  * leave through callbacks; the app element owns that state, and the chat projection decides the transcript's rows.
  */
 import { formatCount, metricSummary, relativeTime, replyDraft } from "../lib/message-metadata.ts";
-import { contextBreakdown } from "../lib/context-breakdown.ts";
+import { compactTokens, contextBreakdown, type ContextBreakdownRow } from "../lib/context-breakdown.ts";
+import { CONTEXT_WINDOW_FULL, CONTEXT_WINDOW_WARN, contextWindowCells, contextWindowLevel, contextWindowPartShare, contextWindowRemaining } from "../lib/context-window.ts";
 import { metricCache, metricCount, metricPrefillRate, metricRate, metricSeconds, metricSecondsCompact } from "../lib/model-metrics.ts";
 import { messageShare, nativeShell, type NativeShell } from "../lib/native-shell.ts";
 import { renderDirectoryPicker } from "./directory-picker.ts";
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
+import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { ConnectorLogin, ConnectorView } from "../api/connectors.ts";
@@ -81,12 +84,12 @@ import { renderProviderBrandIcon } from "../lib/provider-icons.ts";
 import { parseSlackLink } from "../lib/markdown/slack-link.ts";
 import { expandedSkillText, splitSkillBlock } from "../lib/skill-block.ts";
 import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingStatus, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
-import { activityTrail, usefulReference } from "../lib/activity-trail.ts";
-import { foldClosed } from "../lib/fold-motion.ts";
+import { reasoningSummary, type TrailItem } from "../lib/reasoning-summary.ts";
 import { conversationMarkers } from "./chat/position-rail-model.ts";
 import { positionRail } from "./chat/position-rail.ts";
 import { stickyPrompt } from "./chat/sticky-prompt.ts";
-import { renderToolCallGroup, currentCallLabel, renderToolChips, renderToolMarks, type ToolItem as ToolCallItem } from "./chat/tool-call-group.ts";
+import { currentCallLabel, type ToolItem as ToolCallItem } from "./chat/tool-call-group.ts";
+import { renderReasoningSummary } from "./chat/reasoning-summary.ts";
 import { renderTaskSuggestions, type TaskSuggestionCardProps } from "./chat/task-suggestion-card.ts";
 import { renderWatcherEvent, type WatcherActivityProps } from "./chat/watcher-activity.ts";
 import { toggleNavigationDrawer } from "./shell.ts";
@@ -366,8 +369,8 @@ export type HomeProps = {
   copiedId: string;
   /** Activity disclosures explicitly opened by the user. Runs are collapsed by default. */
   expandedActivityIds: ReadonlySet<string>;
-  /** When the open conversation's live turn began, so its activity trail can count from there while no call has reported
-   * a timestamp yet; absent while no turn runs. */
+  /** When the open conversation's live turn began, so its Reasoning Summary card can count from there while no step has
+   * reported a timestamp yet; absent while no turn runs. */
   turnStartedAt?: number;
   transcriptWindowStart?: number;
   showScrollToBottom: boolean;
@@ -1109,95 +1112,6 @@ function renderMessage(props: HomeProps, item: ChatMessage, embeds: boolean, att
   </div>`;
 }
 
-/** A stretch's items in transcript order, each run of consecutive calls kept as the one run the base app's card draws
- * and every other item standing where the transcript put it. */
-type TrailText = Exclude<ChatActivity, { kind: "tool" }>;
-type TrailSection = { tools: readonly ToolCallItem[] } | { items: readonly TrailText[] };
-
-/** What one piece of activity that is not a call draws: the reasoning as the text it was, an error as the alert it is.
- * A call is never drawn here — each run of calls is the tool card `views/chat/tool-call-group.ts` owns. */
-function renderActivityItem(item: TrailText): TemplateResult {
-  if (item.kind === "error") return html`<p class="chat-run-error" role="alert">${item.text}</p>`;
-  return html`<div class="chat-activity-message">${renderMarkdown(item.text)}</div>`;
-}
-
-/** The bodies a reader has opened, which scroll to their end once: a live trail redraws its header every second, and
- * lit's own `ref` bookkeeping is shared by every body handed the same callback, so the element itself is what remembers
- * that it was opened. Its height is only final once the render has committed. */
-const openedTrailBodies = new WeakSet<Element>();
-
-function scrollTrailToEnd(element?: Element) {
-  if (!(element instanceof HTMLElement) || openedTrailBodies.has(element)) return;
-  openedTrailBodies.add(element);
-  requestAnimationFrame(() => { element.scrollTop = element.scrollHeight; });
-}
-
-/** What an open trail draws, in transcript order: the reasoning and errors through the card they had, and each run of
- * consecutive calls through the base app's tool card, which the trail opens with itself. The body is the trail's one
- * scroll region. */
-function renderActivityTrailItems(props: HomeProps, items: readonly ChatActivity[], expansionId: string): TemplateResult {
-  const parts: TemplateResult[] = [];
-  for (const section of trailSections(items)) {
-    if ("tools" in section) {
-      parts.push(renderTrailTools(props, section.tools, expansionId));
-      continue;
-    }
-    for (const item of section.items) parts.push(html`<div>${renderActivityItem(item)}${renderMetrics(item)}</div>`);
-  }
-  return html`${parts}`;
-}
-
-/** One run of a stretch's calls, as the card the base app drew for a turn's calls. It opens with the trail that holds
- * it: only the run the reader closed itself stays folded. */
-function renderTrailTools(props: HomeProps, tools: readonly ToolCallItem[], expansionId: string): TemplateResult {
-  const key = activityGroupKey(expansionId, tools);
-  const closed = props.expandedActivityIds.has(activityGroupClosedKey(key));
-  return renderToolCallGroup(tools, {
-    expanded: !closed,
-    onToggle: (open) => props.onActivityExpanded(activityGroupClosedKey(key), !open),
-    expansionId: (item) => `${props.session?.id ?? "session"}:tool:${props.transcript.indexOf(item)}:${item.id}`,
-    expandedIds: props.expandedActivityIds,
-    onRowToggle: (id, next) => props.onActivityExpanded(id, next),
-    onCopy: (text, copyKey) => void props.onCopy(text, copyKey),
-    marks: props.chatPreferences.toolMarks,
-    icons: props.chatPreferences.toolIcons,
-  });
-}
-
-/** The key a run of a stretch's calls folds under. Its first call names it, so a run keeps its own state while later
- * calls join it and a run that follows later reasoning gets a key of its own. */
-function activityGroupKey(expansionId: string, tools: readonly ToolCallItem[]): string {
-  return `${expansionId}:tools:${tools[0]?.id ?? ""}`;
-}
-
-/** The one key that says a run's card was closed by hand: the trail's set holds what is open, so a card opens with the
- * trail unless this key remembers the reader closing it, and opening the trail again clears it. */
-function activityGroupClosedKey(key: string): string {
-  return `${key}:closed`;
-}
-
-/** A stretch's items in transcript order, each run of consecutive calls kept as the one run the base app's card draws
- * and every other item standing where the transcript put it. */
-function trailSections(items: readonly ChatActivity[]): TrailSection[] {
-  const sections: TrailSection[] = [];
-  let tools: ToolCallItem[] = [];
-  const flush = () => {
-    if (!tools.length) return;
-    sections.push({ tools });
-    tools = [];
-  };
-  for (const item of items) {
-    if (item.kind === "tool") {
-      tools.push(item);
-      continue;
-    }
-    flush();
-    sections.push({ items: [item] });
-  }
-  flush();
-  return sections;
-}
-
 function renderPresentedMediaItem(item: PresentedMediaItem): TemplateResult {
   const meta = `${item.mimeType} · ${mediaSizeLabel(item.size)}`;
   const reveal = item.path
@@ -1332,7 +1246,9 @@ function renderHandoff(props: HomeProps, rowId: string, { item, to, message }: N
     ? { kind: "session", title: "the calling agent", id: to.slice("agent:".length) }
     : { kind: "bot", handle: bot?.handle ?? handle });
   const status = item.status ?? "running";
-  const expansionId = `${props.session?.id ?? "session"}:handoff:${props.transcript.indexOf(item)}:${item.id}`;
+  // The item's own position keys the disclosure, so its id changing from a live one to its settled history id leaves it
+  // open across the rename.
+  const expansionId = `${props.session?.id ?? "session"}:handoff:${props.transcript.indexOf(item)}`;
   return html`<div class="chat-group tool chat-group--with-footer" data-chat-row-key=${rowId}>
     <div class="chat-group-messages">
       <details class="chat-tool-msg-collapse chat-handoff" data-status=${status} style=${target.color ? `--chat-sender-color: ${target.color}` : nothing}
@@ -1460,42 +1376,44 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
       if (answers) return renderQuestionnaireSummary(row.id, answers);
       const handoff = handoffActivity(row.items);
       if (handoff) return renderHandoff(props, row.id, handoff);
-      const expansionId = `${props.session?.id ?? "session"}:${row.id}`;
-      const open = props.expandedActivityIds.has(expansionId);
-      // Live is the row's own: the turn's latest stretch, while every one of its items is still unsettled. An earlier
+      // The stretch's own first item in the transcript tells two stretches sharing a row id apart, stays the same key
+      // while the transcript window moves around them, and survives the row id changing from a live one (such as
+      // `streaming-thinking`) to its settled `history-N` at the end of the turn. Only a stretch whose items are not in
+      // the transcript yet falls back to the row id.
+      const firstItem = row.items[0];
+      const firstIndex = firstItem ? props.transcript.indexOf(firstItem) : -1;
+      const expansionId = firstIndex >= 0
+        ? `${props.session?.id ?? "session"}:${firstIndex}`
+        : `${props.session?.id ?? "session"}:${row.id}`;
+      // Live is the row's own: the turn's latest stretch, while at least one of its items is still unsettled. An earlier
       // stretch, or one whose items all reported a completion, settled — it must not animate or count later turns.
       const live = props.streaming && rowIndex === rows.length - 1
         && !row.items.every((item) => item.metrics?.completedAt !== undefined);
       const tools = row.items.filter((item): item is ToolCallItem => item.kind === "tool");
-      const trail = activityTrail(row.items, {
+      const trailItems = row.items.filter((item): item is TrailItem => item.kind === "thinking" || item.kind === "tool" || item.kind === "error");
+      const summary = reasoningSummary(trailItems, {
         streaming: live,
-        ...(live && tools.length ? { current: currentCallLabel(tools.at(-1)!) } : {}),
         ...(props.turnStartedAt !== undefined ? { turnStartedAt: props.turnStartedAt } : {}),
+        ...(props.session?.cwd ? { cwd: props.session.cwd } : {}),
+        ...(props.currentModel ? { currentModel: props.currentModel } : {}),
+        ...(props.models.length ? { models: props.models } : {}),
       });
-      const chips = renderToolChips(tools, 3, (reference) => usefulReference(reference, props.session?.cwd));
-      // The cards a stretch's runs of calls fold under, each of which opens with the trail that holds it.
-      const groupKeys = trailSections(row.items).flatMap((section) => "tools" in section ? [activityGroupKey(expansionId, section.tools)] : []);
-      // Folded until the person opens it: a live turn no longer forces the trail open.
-      return html`<div class="chat-group tool chat-group--activity chat-group--with-footer" data-chat-row-key=${row.id}>
+      // The live card names the newest call that is still running; a settled call after it keeps its own receipt and
+      // never hides the call the turn is waiting on.
+      const runningTool = tools.findLast((item) => (item.status ?? "running") === "running");
+      const currentCall = live && runningTool ? currentCallLabel(runningTool) : undefined;
+      return html`<div class="chat-group tool chat-group--activity chat-group--with-footer" data-chat-row-key=${row.id} data-testid="activity-trail-group">
         <div class="chat-group-messages">
-          <details class="chat-activity-group chat-activity-trail" .open=${open} data-testid="activity-trail-group"
-            @toggle=${(event: Event) => {
-              const details = event.currentTarget as HTMLDetailsElement;
-              props.onActivityExpanded(expansionId, details.open);
-              // Opening the trail opens the tool cards it holds, as the base app's one card did; a card the reader closed
-              // then closes on its own, until the trail is opened again.
-              if (details.open) for (const key of groupKeys) props.onActivityExpanded(activityGroupClosedKey(key), false);
-            }}>
-            <summary class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head" data-testid="activity-trail"
-              @click=${(event: Event) => foldClosed((event.currentTarget as Element).closest("details"), event)}>
-              <span class="chat-activity-group__icon" aria-hidden="true">${chevronDownIcon}</span>
-              <span class=${live ? "chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live" : "chat-activity-group__label chat-activity-trail__label"}>${trail.label}</span>
-              ${trail.failed ? html`<span class="chat-activity-trail__failed"><span class="chat-activity-trail__failed-mark" aria-hidden="true">${icons.alertTriangle}</span>${trail.failed === 1 ? "failed" : `${trail.failed} failed`}</span>` : nothing}
-              ${tools.length ? renderToolMarks(tools, { marks: props.chatPreferences.toolMarks, icons: props.chatPreferences.toolIcons }) : nothing}
-              ${chips.length ? html`<span class="chat-activity-trail__chips" @click=${(event: Event) => event.stopPropagation()}>${chips}</span>` : nothing}
-            </summary>
-            ${open ? html`<div class="chat-activity-group__body" role="group" aria-label="Activity trail" tabindex="0" ${ref(scrollTrailToEnd)}>${renderActivityTrailItems(props, row.items, expansionId)}</div>` : nothing}
-          </details>
+          ${renderReasoningSummary(summary, {
+            expansionId,
+            ...(currentCall !== undefined ? { currentCall } : {}),
+            expandedIds: props.expandedActivityIds,
+            onToggle: (key, open) => props.onActivityExpanded(key, open),
+            onCopy: (text, copyKey) => void props.onCopy(text, copyKey),
+            renderMetrics,
+            marks: props.chatPreferences.toolMarks,
+            icons: props.chatPreferences.toolIcons,
+          })}
           ${browserPreview?.index === rowIndex ? renderBrowserPreview(props, browserPreview) : nothing}
         </div>
       </div>`;
@@ -2422,9 +2340,23 @@ export function positionNativePicker(picker: HTMLDetailsElement, preferred: "abo
   }
   if (composerPickerLifecycles.has(picker)) return;
   const viewport = window.visualViewport;
+  // The element's own handler closes the picker while focus sits inside it; when focus has left the `<details>` and the
+  // popover is still open, the document is the only place left to hear the Escape that closes it.
+  const doc = typeof document === "undefined" ? null : document;
   let frame = 0;
   const setStyle = (name: string, value: string) => {
     if (menu.style.getPropertyValue(name) !== value) menu.style.setProperty(name, value);
+  };
+  // Capture on the document, so this press is taken before `hui-app`'s bubble-phase Escape fallback: otherwise the
+  // press that closes an outside-focus picker also reaches the global handler and aborts a streaming turn.
+  const onKeydown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !picker.open) return;
+    const active = doc?.activeElement ?? null;
+    if (active && picker.contains(active)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    picker.open = false;
+    trigger.focus();
   };
   const stop = () => {
     window.cancelAnimationFrame(frame);
@@ -2432,6 +2364,7 @@ export function positionNativePicker(picker: HTMLDetailsElement, preferred: "abo
     window.removeEventListener("scroll", schedule, true);
     viewport?.removeEventListener("resize", schedule);
     viewport?.removeEventListener("scroll", schedule);
+    doc?.removeEventListener("keydown", onKeydown, true);
     composerPickerLifecycles.delete(picker);
     menu.hidePopover?.();
   };
@@ -2469,6 +2402,7 @@ export function positionNativePicker(picker: HTMLDetailsElement, preferred: "abo
   window.addEventListener("scroll", schedule, true);
   viewport?.addEventListener("resize", schedule);
   viewport?.addEventListener("scroll", schedule);
+  doc?.addEventListener("keydown", onKeydown, true);
   update();
 }
 
@@ -2488,12 +2422,6 @@ function closeComposerPicker(event: KeyboardEvent) {
   event.stopPropagation();
   details.open = false;
   details.querySelector<HTMLElement>("summary")?.focus();
-}
-
-function compactTokens(value: number): string {
-  if (value < 1_000) return String(Math.round(value));
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}k`;
-  return `${(value / 1_000_000).toFixed(1)}m`;
 }
 
 /** The latest request's own speed and timings, inside the context popover: the decode rate and time to first token the
@@ -2523,44 +2451,114 @@ function sessionTotalText(total: NonNullable<RuntimeUsage["sessionTotal"]>): str
 /** A cost in dollars, to the two decimals the readouts show. */
 const dollars = (usd: number) => usd.toFixed(2);
 
-/** `onCompact` is absent while the session is busy; `compactable` is false
- * for a bot's permanent chat, whose memory summarizes older messages itself. */
-function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => void, compactable = true, botCost?: HomeProps["botCost"], modelMetric?: ModelMetric) {
+/** The markup of the context window's cell field, built once per usage object: a render that only redraws streamed
+ * text reuses the string instead of reconciling 216 cell nodes, and a cache hit never even allocates the cells. Every
+ * interpolated value is a schema part id or a numeric index from `lib/context-window.ts`, never user text. */
+const contextFieldCache = new WeakMap<RuntimeUsage, string>();
+function contextWindowField(usage: RuntimeUsage | undefined, rows: readonly ContextBreakdownRow[], total: number | null, windowTokens: number): string {
+  if (!usage) return "";
+  const cached = contextFieldCache.get(usage);
+  if (cached !== undefined) return cached;
+  const cells = contextWindowCells(rows, total ?? 0, windowTokens);
+  const field = cells.length === 0
+    ? ""
+    : `<div class="context-window__field" data-testid="context-window-field" aria-hidden="true">${cells.map((cell) => `<span class="context-window__cell context-window__cell--${cell.part}"${cell.part === "used" || cell.part === "empty" ? "" : ` data-part="${cell.part}"`} data-testid="context-window-cell" style="--cell-index: ${cell.index}"></span>`).join("")}</div>`;
+  contextFieldCache.set(usage, field);
+  return field;
+}
+
+/** What the context popover draws. `onCompact` is absent while the session is busy; `compactable` is false for a
+ * bot's permanent chat, whose memory summarizes older messages itself. */
+type ContextPickerProps = {
+  usage: RuntimeUsage | undefined;
+  currentModel: RuntimeModel | undefined;
+  compaction: RuntimeCompaction | undefined;
+  onCompact?: () => void;
+  compactable?: boolean;
+  botCost?: HomeProps["botCost"];
+  modelMetric?: ModelMetric;
+};
+
+/** The context picker: the ring, then HUI's Context Window card (`lib/context-window.ts`) with the window's field,
+ * occupancy figure, estimated split, remaining-space caption and Compact now, then the latest request's measurement and
+ * the spend sections. */
+function renderContextPicker({ usage, currentModel, compaction, onCompact, compactable = true, botCost, modelMetric }: ContextPickerProps) {
   const percent = usage?.percent;
-  const label = percent === null || percent === undefined
+  const knownPercent = typeof percent === "number" && Number.isFinite(percent) ? percent : null;
+  const windowTokens = usage?.contextWindow ?? 0;
+  const reported = usage?.contextTokens ?? null;
+  const total = typeof reported === "number" && Number.isFinite(reported) ? reported : null;
+  // One occupancy percent agrees everywhere it is read: the runtime's own when it reported one, else derived from the
+  // measured total, and rounded once so the pill, the sentence, the ring, the level and the caption say one figure.
+  const occupancyPercent = total === null ? null : knownPercent ?? (windowTokens > 0 ? Math.min(100, (total / windowTokens) * 100) : null);
+  const roundedPercent = occupancyPercent === null ? null : Math.round(occupancyPercent);
+  const level = contextWindowLevel(roundedPercent);
+  const label = roundedPercent === null
     ? (usage?.contextWindow ? `Context window: ${compactTokens(usage.contextWindow)} · usage unavailable` : "Context usage unavailable")
-    : `Context window: ${Math.round(percent)}% used`;
+    : `Context window: ${roundedPercent}% used`;
   const circumference = 2 * Math.PI * 6.5;
-  const warningMix = Math.min(1, Math.max(0, ((percent ?? 0) - 85) / 10));
-  const color = (percent ?? 0) >= 85 ? `color-mix(in srgb, var(--warn) ${(1 - warningMix) * 100}%, var(--danger))` : "var(--muted)";
-  const breakdown = contextBreakdown(usage?.breakdown ?? [], usage?.contextTokens ?? 0, usage?.contextWindow ?? 0);
-  const remaining = usage ? usage.contextWindow - (usage.contextTokens ?? 0) : 0;
-  const bar = breakdown.length
-    ? [...breakdown.map((row) => html`<span class="context-usage__bar-segment context-usage__bar-segment--${row.id}" style=${`flex-grow: ${row.tokens}`}></span>`),
-      ...(remaining > 0 ? [html`<span class="context-usage__bar-remaining" style=${`flex-grow: ${remaining}`}></span>`] : [])]
-    : html`<span style=${`width: ${percent ?? 0}%`}></span>`;
-  return html`<div class="context-usage" style=${`--ctx-color: ${color}`}><details class="chat-controls__context-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
+  // The dial warns from 80% and turns to the danger ink at 95%, mixing between them as the ring fills.
+  const warningMix = Math.min(1, Math.max(0, ((roundedPercent ?? 0) - CONTEXT_WINDOW_WARN * 100) / ((CONTEXT_WINDOW_FULL - CONTEXT_WINDOW_WARN) * 100)));
+  const color = level === "full" ? "var(--danger)" : level === "warn" ? `color-mix(in srgb, var(--warn) ${(1 - warningMix) * 100}%, var(--danger))` : "var(--muted)";
+  // A split fits the occupancy the runtime reported: with no total there is nothing to fit it to, so no rows.
+  const breakdown = total === null ? [] : contextBreakdown(usage?.breakdown ?? [], total, windowTokens);
+  const fieldHtml = contextWindowField(usage, breakdown, total, windowTokens);
+  const compacting = compaction?.status === "running";
+  const totalValue = total === null ? "—" : compactTokens(total);
+  const totalUnit = windowTokens > 0 ? `of ${compactTokens(windowTokens)} tokens` : "usage unavailable";
+  const percentText = roundedPercent === null ? "—" : `${roundedPercent}%`;
+  // One sentence for assistive tech carries what the decorative figure and rolling rows draw: a percent is only said
+  // when it is known or derived, so an unknown one never reads as zero.
+  const sentence = total !== null
+    ? `${compactTokens(total)} of ${compactTokens(windowTokens)} tokens used${roundedPercent === null ? "" : `, ${roundedPercent} percent`}`
+    : usage ? "Context occupancy unavailable" : "Context usage unavailable";
+  const caption = compacting ? "Compacting…" : !usage ? "" : total === null ? "Occupancy unavailable" : contextWindowRemaining(roundedPercent, total, windowTokens);
+  return html`<div class="context-usage" data-level=${level} style=${`--ctx-color: ${color}`}><details class="chat-controls__context-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
     <summary class="context-ring" aria-label=${label} data-hui-tooltip=${label} @click=${prepareComposerPicker}>
-      <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, percent ?? 0)) / 100)).toFixed(2)} /></svg>
+      <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, roundedPercent ?? 0)) / 100)).toFixed(2)} /></svg>
     </summary>
     <section class="context-usage__popover chat-composer__context-popover" popover="manual" aria-label="Context usage">
-      <div class="context-usage__header"><span class="context-usage__title">Context window</span><strong class="context-usage__context-value">${usage?.contextTokens === null || usage?.contextTokens === undefined ? (usage?.contextWindow ? `${compactTokens(usage.contextWindow)} · occupancy unavailable` : "Unavailable") : `${compactTokens(usage.contextTokens)} / ${compactTokens(usage.contextWindow)} · ${Math.round(percent ?? 0)}%`}</strong></div>
-      <div class="context-usage__bar ${breakdown.length ? "context-usage__bar--breakdown" : ""}" role="progressbar" aria-label="Context window used" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent === null || percent === undefined ? nothing : String(Math.round(percent))}>${bar}</div>
-      ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}"><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${Math.round(row.percent)}%</span></li>`)}</ul>
-        <p class="context-usage__note">Category breakdown is estimated</p>` : nothing}
-        ${renderModelMetricSection(modelMetric)}
-        ${!usage ? html`<p>The runtime has not reported usage for this session yet.</p>` : usage.sessionTotal || botCost ? nothing : html`
-          <div class="context-usage__section-label">Latest run tokens</div>
-          <dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : html`$<hui-count .value=${usage.costUsd} .format=${dollars}>${dollars(usage.costUsd)}</hui-count>`}</dd></div></dl>`}
-        ${botCost ? html`<div class="context-usage__section-label">Bot cost</div>
-          <dl class="context-usage__stats"><div><dt>${botCost.remote ? "Kept on" : botCost.reading ? "Reading" : botCost.unavailable ? "Could not read" : botCost.subagents ? (botCost.subagents === 1 ? "Includes one subagent" : `Includes ${botCost.subagents} subagents`) : "Chat, subagents and memory"}</dt><dd>${botCost.remote ?? (botCost.reading ? "cost…" : botCost.unavailable ? "Unavailable" : botCost.usd === null || (botCost.usd === undefined && !botCost.memory) ? "Not reported" : `$${((botCost.usd ?? 0) + (botCost.memory ?? 0)).toFixed(2)}`)}</dd></div></dl>` : nothing}
-        ${usage?.sessionTotal && !botCost ? html`<div class="context-usage__section-label">Session total</div>
-          <dl class="context-usage__stats"><div><dt>All model calls</dt><dd>${sessionTotalText(usage.sessionTotal)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionTotal.asOf)}</dd></div></dl>` : nothing}
-        ${usage?.sessionCost ? html`<div class="context-usage__section-label">Session cost</div>
-          <dl class="context-usage__stats"><div><dt>${usage.sessionCost.source}</dt><dd>$<hui-count .value=${usage.sessionCost.usd} .format=${dollars}>${dollars(usage.sessionCost.usd)}</hui-count></dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionCost.asOf)}</dd></div></dl>` : nothing}
-        ${compactable ? html`<button type="button" class="btn btn--ghost btn--sm context-usage__compact" ?disabled=${!onCompact}
-          @click=${(event: Event) => { (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open"); onCompact?.(); }}>Compact now</button>` : nothing}
-      </section>
+      <div class="context-window${compacting ? " context-window--compacting" : ""}" role="group" aria-label="Context window" data-level=${level}>
+        <div class="context-window__head">
+          <span class="context-window__title">Context window</span>
+          ${currentModel ? html`<span class="context-window__model">${renderProviderIcon(currentModel.provider, true)}<span class="context-window__model-name">${currentModel.name}</span></span>` : nothing}
+        </div>
+        <div class="context-window__figure" data-testid="context-window-figure" aria-hidden="true">
+          <div class="context-window__roll">
+            <span class="context-window__roll-row context-window__roll-row--total"><span class="context-window__roll-value">${totalValue}</span><span class="context-window__roll-unit">${totalUnit}</span></span>
+            ${breakdown.map((row) => html`<span class="context-window__roll-row" data-part=${row.id}><span class="context-window__roll-value">${compactTokens(row.tokens)}</span><span class="context-window__roll-unit">${row.label}</span></span>`)}
+          </div>
+          <span class="context-window__percent" data-testid="context-window-percent">${percentText}</span>
+        </div>
+        <span class="sr-only">${sentence}</span>
+        ${fieldHtml ? unsafeHTML(fieldHtml) : nothing}
+        ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}" data-part=${row.id} data-testid="context-window-row"><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${contextWindowPartShare(row.tokens, windowTokens)}%</span></li>`)}</ul>
+          <p class="context-usage__note">Category breakdown is estimated</p>` : nothing}
+        <div class="context-window__tray">
+          <div class="context-window__caption" aria-live="polite">
+            <span class="context-window__caption-line context-window__caption-line--summary" data-testid="context-window-remaining">${caption}</span>
+            ${breakdown.map((row) => html`<span class="context-window__caption-line" data-part=${row.id} aria-hidden="true">${`${row.label} · ${contextWindowPartShare(row.tokens, windowTokens)}% of the window`}</span>`)}
+          </div>
+          ${compactable ? html`<button type="button" class="btn btn--ghost btn--sm context-usage__compact" ?disabled=${!onCompact}
+            @click=${(event: Event) => {
+              // The button disables itself once the compaction starts, which would drop focus to the body and take the
+              // `<details>` Escape handler with it; the summary keeps focus inside the picker.
+              (event.currentTarget as HTMLElement | null)?.closest("details")?.querySelector<HTMLElement>("summary")?.focus();
+              onCompact?.();
+            }}>Compact now</button>` : nothing}
+        </div>
+      </div>
+      ${renderModelMetricSection(modelMetric)}
+      ${!usage ? html`<p>The runtime has not reported usage for this session yet.</p>` : usage.sessionTotal || botCost ? nothing : html`
+        <div class="context-usage__section-label">Latest run tokens</div>
+        <dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : html`$<hui-count .value=${usage.costUsd} .format=${dollars}>${dollars(usage.costUsd)}</hui-count>`}</dd></div></dl>`}
+      ${botCost ? html`<div class="context-usage__section-label">Bot cost</div>
+        <dl class="context-usage__stats"><div><dt>${botCost.remote ? "Kept on" : botCost.reading ? "Reading" : botCost.unavailable ? "Could not read" : botCost.subagents ? (botCost.subagents === 1 ? "Includes one subagent" : `Includes ${botCost.subagents} subagents`) : "Chat, subagents and memory"}</dt><dd>${botCost.remote ?? (botCost.reading ? "cost…" : botCost.unavailable ? "Unavailable" : botCost.usd === null || (botCost.usd === undefined && !botCost.memory) ? "Not reported" : `$${((botCost.usd ?? 0) + (botCost.memory ?? 0)).toFixed(2)}`)}</dd></div></dl>` : nothing}
+      ${usage?.sessionTotal && !botCost ? html`<div class="context-usage__section-label">Session total</div>
+        <dl class="context-usage__stats"><div><dt>All model calls</dt><dd>${sessionTotalText(usage.sessionTotal)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionTotal.asOf)}</dd></div></dl>` : nothing}
+      ${usage?.sessionCost ? html`<div class="context-usage__section-label">Session cost</div>
+        <dl class="context-usage__stats"><div><dt>${usage.sessionCost.source}</dt><dd>$<hui-count .value=${usage.sessionCost.usd} .format=${dollars}>${dollars(usage.sessionCost.usd)}</hui-count></dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionCost.asOf)}</dd></div></dl>` : nothing}
+    </section>
   </details></div>`;
 }
 
@@ -3115,17 +3113,20 @@ function renderModelChip(props: HomeProps) {
   </div>`;
 }
 
-/** The composer's context ring, just before the microphone: what the window holds, and the latest request's own speed
- * and timings. It is a composer picker, so its popover opens above the bar rather than below its trigger. */
+/** The composer's context ring, just before the microphone: HUI's Context Window card (its field, occupancy figure,
+ * estimated split, room left and Compact now), the latest request's own speed and timings, and the spend. It is a
+ * composer picker, so its popover opens above the bar rather than below its trigger. */
 function renderContextChip(props: HomeProps) {
   return html`<div class="agent-chat__composer-context" data-testid="chat-context-chip">
-    ${renderContextPicker(
-      props.usage,
-      props.connection !== "live" || props.streaming || props.compaction?.status === "running" ? undefined : props.onCompact,
-      !props.session?.bot,
-      props.botCost,
-      props.modelMetric,
-    )}
+    ${renderContextPicker({
+      usage: props.usage,
+      currentModel: props.currentModel,
+      compaction: props.compaction,
+      onCompact: props.connection !== "live" || props.streaming || props.compaction?.status === "running" ? undefined : props.onCompact,
+      compactable: !props.session?.bot,
+      botCost: props.botCost,
+      modelMetric: props.modelMetric,
+    })}
   </div>`;
 }
 

@@ -54,14 +54,14 @@ export class VoiceController {
     this.now = deps.now();
   }
 
-  /** The call's microphone level (0–1): what the bot's face hears while it listens. Read every frame, never rendered. */
+  /** The microphone's level (0–1), read every tick by the call view's own lane and by the bot's face. */
   micLevel(): number {
     return this.call ? this.#session?.micLevel ?? 0 : 0;
   }
 
-  /** The bot's voice's level (0–1) while it speaks in the call; undefined while unmeasured. */
-  voiceLevel(): number | undefined {
-    return this.call ? this.#session?.voiceLevel : 0;
+  /** The bot's voice's level (0–1) while it speaks in the call; 0 while unmeasured. */
+  voiceLevel(): number {
+    return this.call ? this.#session?.voiceLevel ?? 0 : 0;
   }
 
   /**

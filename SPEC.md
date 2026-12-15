@@ -35,16 +35,23 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 - The chat header's model chip names the model and the reasoning level the conversation runs on, and opens the
   session's models — the providers, then one provider's models, or every provider's matches for a search — with the
   effort, speed and autonomy controls in the same popover. The composer's context ring, just before the microphone,
-  opens Context usage: the window occupancy over a stacked bar of what the context carries,
-  and the estimated split between the system prompt, the tool definitions (with how many tools), the conversation (with
-  how many messages) and the summaries compaction left; a bot's chat whose memory rewrites its request shows its memory's
-  view of the chat in place of that conversation. Compact now stays below it, beside the spend: a Durable session's
-  Session total, what every model call of that conversation cost, its compaction summaries and tool-side calls included,
-  read whenever the ledger records a call during the run, after the run settles and after each compaction ends, with
-  when it was read; while the ledger holds no call it says "No calls recorded yet"; a runtime that reports no total shows
-  the latest run's tokens and cost there instead. The split
-  fits the occupancy the runtime reports and is labelled as an estimate; a runtime that reports no split draws the plain
-  bar. A bot's chat also carries the bot's cost there, as its panel totals it (its chat, its subagents and its memory
+  opens Context usage: HUI's Context Window card names the model the conversation runs on, then the used-of-window
+  figure with its occupancy percent above a decorative 216-cell field coloured by what the context carries, and the
+  estimated split between the system prompt, the tool definitions (with how many tools), the tool outputs, the
+  conversation (with how many messages) and the summaries compaction left as rows of tokens and their share, labelled
+  "Category breakdown is estimated"; a bot's chat whose memory rewrites its request shows its memory's view of the chat
+  in place of that conversation. The split fits the occupancy the runtime reports; a runtime that reports no split
+  draws the plain cell field. The card's tray reads how much room the window has left ("12.4k left"), in the warning
+  ink from 80% and as "Window full" from 95%, beside Compact now, which is disabled while the session is busy and
+  absent in a bot's chat: pressing it keeps the popover open while the compaction runs and the cells it will rewrite
+  shimmer, the tray reading "Compacting…". Hovering a part's row or one of its cells lights that part's cells, rolls
+  the occupancy figure to that part's tokens and label, and rolls the tray caption to that part's share of the window;
+  the rolling rows and the field are hidden from assistive technology, which reads the used-of-window total as one
+  sentence. The spend follows the card: a Durable session's Session total, what every model call of that conversation
+  cost, its compaction summaries and tool-side calls included, read whenever the ledger records a call during the run,
+  after the run settles and after each compaction ends, with when it was read; while the ledger holds no call it says
+  "No calls recorded yet"; a runtime that reports no total shows the latest run's tokens and cost there instead. A
+  bot's chat also carries the bot's cost there, as its panel totals it (its chat, its subagents and its memory
   summaries), or where it is kept when the bot runs on a worker. A Durable session's meter also carries Session total:
   what every model call of that conversation cost, the compaction summaries and tool-side calls included, read whenever
   the ledger records a call during the run, after the run settles and after each compaction ends, with when it was read,
@@ -546,45 +553,68 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   that script again.
 - A conversation of more than 50 rows opens on its latest 50, under **Show
   earlier messages**, which adds up to 50 rows before them without moving what
-  is on screen; **Scroll to latest** goes back to the latest 50. A folded
-  activity draws its items when it is opened. This keeps a long session or a
-  bot's chat quick to open on a phone.
-- The activity between two messages is one disclosure, never two. Its collapsed
-  header names what the turn is doing and times the stretch: the newest call in
-  the tense its status calls for, then the clock and then the counts —
-  **Running npm test · 2m 14s · 5 edits, 3 reads, 2 runs** while the turn runs —
-  and **Worked for 1m 12s …** once it settles. The clock counts from the
-  stretch's earliest measured timestamp or, until one of its items reports one,
-  from the turn's own start, and a settled stretch measures from that earliest
-  start to the latest measured completion; a stretch that reported neither end
-  keeps the count wording (**Used 5 tools …**) rather than inventing a clock, and
-  reasoning alone reads that same clock once it measured both ends, **Reasoning** /
-  **Thinking…** only when nothing measured a span for it. A turn's start is only
-  known when this page watched it begin — the composer's send or the turn's own
-  start frame — so a chat opened on a turn that had already been running keeps its
-  measured wording instead of counting from the page's load, and only the turn's
-  latest stretch still unsettled is live: an earlier stretch stays a settled
-  receipt while a later one runs. The header then counts what the calls did, in
-  one fixed order and singular or plural with zero kinds left out: edits, writes,
-  reads, searches, runs, fetches, browser steps and other calls. A failed call, or
-  an error the stretch holds, marks the collapsed header with a danger mark and
-  **failed** (or **N failed**), so a failure is never hidden in a fold. The file,
-  pull-request and issue references the calls' own data proves are chips on that
-  collapsed summary — at most three, deduplicated — so what the stretch touched is
-  read without opening it: a file the call names as its own path, the pull requests
-  and issues its output printed, and a session only where a call wrote an explicit
-  `session:<id>` — a bare UUID is never one. A file under a temp root earns a chip
-  only when the conversation itself works there, and a path no call proves earns
-  no chip, staying plain text rather than becoming a pill. Opened, the disclosure
-  lists the reasoning and each run of consecutive calls in transcript order in one
-  capped scroll region that opens at its newest activity, so a long stretch lands
-  the reader on what the turn is doing now; that region is focusable and reachable
-  by keyboard, and it carries one type scale over the reasoning and the rows. A run
-  keeps the base app's own tool card, with its own **Using N tools**/**Used N
-  tools** header and one row per call, and a settled call's row carries its own
-  measured duration beside its result size. The card opens with the trail and its
-  own header still folds it, a click on a chip never folds the trail, and a row
-  opens that call's own body.
+  is on screen; **Scroll to latest** goes back to the latest 50. A Reasoning
+  Summary card draws its steps only when its Steps toggle opens it. This keeps a
+  long session or a bot's chat quick to open on a phone.
+- The activity between two messages is one always-visible **Reasoning Summary**
+  card, never a fold of its own and never two. Its header shows a loading
+  spinner before the label while live and a deterministic 3×3 pixel mark once
+  settled, then the label, a failed badge and the bold total time at the right;
+  a failed call or error marks it with a
+  danger mark and **failed** (or **N failed**), so a failure is never hidden.
+  While a stretch is live the label is the newest running call's own phrase
+  (or **Reasoning** when no call is running); once it settles it reads
+  **Reasoned for** with the total time the stretch measured, or **Reasoned**
+  with no clock when nothing was measured — a clock is never invented. Only the
+  turn's latest stretch is live, and only while at least one of its items is
+  still unsettled; every item reporting completion settles it. Only the last
+  still-running step counts a live clock — even when a settled step follows it,
+  as a parallel call that finished first — from its own start when it carries
+  one, else the latest start or end the other steps proved, else the turn's
+  start; a live total is the sum of its steps' spans capped at the wall time
+  since a known turn start, or that wall span alone when no step measured one, so
+  two parallel calls never double it. An
+  earlier stretch stays a settled receipt while a later one runs, and a turn's
+  start is only known when this page watched it begin. Under the
+  header one equal-width bar segment per kind family, in first-appearance order
+  and at most nine, is a stable status strip rather than live percentages that
+  swing as work lands; the bar names its kinds and times (**Reading 3.8s,
+  Running 1.2s**) or says **No steps yet**, and a running kind shimmers unless
+  reduced motion is asked for. Under it, a two-column list of kinds shows each kind's
+  mark, label and time (**—** when unmeasured), and a list of the models the
+  stretch worked on — only from the model and thinking level the transcript's
+  own rows attributed, never a fallback to the page's current selection — gives
+  each model its provider mark (or the model name's first letter), name,
+  four-bar effort meter from the attributed levels, role word, time and, when
+  opened, a mini bar of its own steps with its provider and step count; its
+  tokens and cost appear only when the stretch's own entries measured them, and
+  its effort word only when an attributed level names one. The footer
+  stacks up to four source marks with the count of the file, pull-request,
+  issue and session references the calls' own data proved — deduplicated,
+  capped when opened at 24 with **+N more** — so what the stretch touched is
+  read without opening anything: a file the call names as its own path opens in
+  Files, the pull requests and issues its output printed read **PR #580** /
+  **Issue #12** in a new tab, and a session only where a call wrote an explicit
+  `session:<id>` opens that chat; a file under a temp root earns a source only
+  when the conversation itself works there, and a path no call proves stays
+  plain text. A stretch with no sources reads **No sources**. A **Steps**
+  toggle opens one capped, focusable scroll region that lands at its newest
+  work and holds one row per step in transcript order: the first non-empty line
+  of reasoning clipped to its row, an error's words, or a call in the tense its
+  status calls for (**Read fixture.txt**, **Running a codemode script**), with
+  its kind mark (the reader's own tool emoji or icon file when set), its
+  attributed model's provider mark and its measured time. A row opens only its
+  own body — the reasoning as the transcript's Markdown with its measured
+  metrics, an error's alert, or that call's own tool card — and a closed card
+  draws no rows at all, so a stretch with sixty-four calls draws the same
+  summary as one with four. Hovering or focusing a kind or a model lights the
+  bar segments, kinds and model rows related to it and dims the rest; arrow
+  keys and Home/End move focus inside the kinds' two columns and the models'
+  one, Escape closes the innermost open details, sources or steps, and a polite
+  live region announces **Reasoned for <time>, 1 step** (or **N steps**), or
+  **Reasoned, 1 step** / **N steps** when nothing was measured, once a stretch
+  settles while announcing nothing as it runs. Nothing behind the card is
+  blurred, and reduced motion turns every sheen, shimmer and transition off.
 - The desktop transcript has OpenClaw's left conversation-position rail: one
   marker per visible user/assistant message, a bounded text preview, current and
   visible-position feedback, and click/keyboard jumps. Collapsed activity is not
@@ -668,7 +698,8 @@ Usage follows OpenClaw's reporting layout with HUI's recorded data:
   not once per copy. Dates come from recorded message timestamps, never session
   update times. Remote, unreadable and undated history is identified as a gap.
   The page always explains that remote workers and provider billing are
-  outside this report. Diagnostics and bot lifetime spend retain their separate
+  outside this report, beside how many histories it read and how many sessions
+  are registered. Diagnostics and bot lifetime spend retain their separate
   ledger-based totals.
 - Durable also records spend outside the entries: compaction summarization, model
   calls made from inside a tool, and imported history its entries do not carry.
@@ -680,9 +711,17 @@ Usage follows OpenClaw's reporting layout with HUI's recorded data:
   cannot be mistaken for spend outside the entries.
   It is never folded into the ranged totals or the chart. Legacy PI compaction
   records do carry usage and count on their own day.
-- A headline strip shows tokens, recorded PI cost estimates, sessions and error
-  rate, each with the same window's earlier half as a change when it has one, so
-  a range reads against itself. Missing or invalid prices show Unpriced, a
+- A headline meter states the range in one card: its token total and recorded
+  cost estimate, the change against the same window's earlier half when it has
+  one, the session count and the average tokens per day, its token figure
+  travelling to its new number rather than jumping to it, then one stacked bar
+  over the four token types with a row for each — its tokens, its share of the
+  range and its own change. Every figure is text on the card, so nothing is
+  hover-only, and the bar's parts and the ratios below explain themselves in
+  HUI's tooltip. Three thin meters carry the counts that have a real whole:
+  priced records, cache reads as a share of input tokens, and errors as a share
+  of messages. The change column is left out of the rows when the earlier window
+  recorded nothing to compare with. Missing or invalid prices show Unpriced, a
   recorded numeric zero remains $0.00, and a mix of priced and unpriced calls
   labels cost as partial. HUI never adds external session cost reports to PI
   estimates or presents either as a provider bill.
@@ -703,15 +742,17 @@ Usage follows OpenClaw's reporting layout with HUI's recorded data:
   stays readable. Selecting a bar selects its period and offers **Show
   only <period>**; narrowing the report is explicit, so exploring the chart never
   changes the range. The chart draws one bar per day up to 32 days, per week up to
-  32 weeks, and per month beyond. A token-type bar and legend show the same range.
-- Overview cards show recorded messages, tool results, errors, error rate,
-  average tokens and average recorded cost per usage record, and cache hit rate.
+  32 weeks, and per month beyond. Its bars keep the colours the meter's rows use
+  for the same token types.
+- Overview cards show recorded messages, tool results and the average tokens and
+  average recorded cost per usage record; the meter above already carries the
+  error, priced-record and cache shares.
   Ranked model, provider and tool lists use the same period, and a model or
   provider names its share of the range's recorded cost. A further list names the
   days whose messages failed most often. Unknown model/provider labels stay
   unknown rather than being guessed from the session's current model. Overview
   cards and the ranked lists fill their rows: a card stack takes its column count
-  from how many cards it draws (the seven overview cards make four columns) and
+  from how many cards it draws (the four overview cards make four columns) and
   narrows to fewer columns on smaller screens, so no last row trails off with a
   single card.
 - Every hover or focus detail on the page opens HUI's own tooltip, never the
@@ -1995,9 +2036,9 @@ admissions leave the existing **Continue run** action as an explicit fallback;
 the budget resets once a backend turn starts. Raw attachment payloads are not
 copied into the journal.
 
-A run that ends on a runtime or provider error keeps the error row in its
-activity disclosure, and the composer also raises it as an OpenClaw-style error
-card above the input until the next turn starts. The card offers **Continue**,
+A run that ends on a runtime or provider error keeps the error step in its
+Reasoning Summary card's Steps, and the composer also raises it as an
+OpenClaw-style error card above the input until the next turn starts. The card offers **Continue**,
 which sends a plain continuation prompt through the normal prompt path, plus copy
 and dismiss. Dismissal lasts only for the page load, so a reload shows the
 unresolved error again; the notice comes from PI's refreshed transcript, not
@@ -2237,11 +2278,19 @@ HUI keeps each conversation's Task progress card itself, not the agent. A
 session's turn settling, and every five minutes while one is still running, send
 a bounded digest of the conversation to the configured utility model; its
 summary and `done`/`doing`/`todo` plan become the Plan section of the chat
-header's Run status popover, stored with the session. Nothing waits on that call: without a
+header's Run status popover, stored with the session. The Plan section is drawn
+as an affectUI Agent Plan-style card: a `Plan · N steps` eyebrow and the session
+title head a numbered marker rail whose step in hand carries a spinning ray
+marker and whose completed steps carry a drawn check with the rail filled behind
+them, above a status tray reading Running, Paused or Done with the done-of-total
+count and Recompute. A notes-only card with no steps draws its title, summary
+and Recompute with no status tray or invented count, and its status text is a
+polite live region when steps do exist. The card is HUI's own status report, so
+it has no rename, reorder, add, remove, run or retry controls. Nothing waits on that call: without a
 utility model, on a failure, or on an answer with neither a summary nor a plan,
 the previous plan stays and the turn is unaffected. Subagent sessions get no
 plan of their own; their work is the parent's. HUI never infers plan state from
-prose in the transcript, and the agent has no tool for it. The Plan head's **Recompute**
+prose in the transcript, and the agent has no tool for it. The Plan tray's **Recompute**
 asks this same HUI writer to refresh from what is actually done and running, never
 starting an agent turn. It works while idle or running with a live connection.
 While waiting it reads **Recomputing…** and is disabled; a failure keeps the old
@@ -2328,9 +2377,10 @@ it, and their close holds until they open it again, so no run
 the conversation starts on its own — a watcher settling, a helper finishing —
 opens or shuts the panel. A reload starts closed.
 The popover holds **Goal** (the objective, its status note, when it was set, its
-automatic turns, and Pause/Resume, Edit and Clear), **Plan** (the Task progress
-steps and summary, always visible, including completed steps; a non-interactive head
-keeps the current step, done of total and Recompute, with no fold or device preference), **Helpers** (the latest batch, its counts, one dot per child
+automatic turns, and Pause/Resume, Edit and Clear), **Plan** (the Agent Plan-style
+Task progress card: the session title, summary and numbered marker rail above a
+status tray reading Running, Paused or Done with done of total and Recompute;
+always visible, including completed steps, with no fold or device preference), **Helpers** (the latest batch, its counts, one dot per child
 and each child's row), **Sessions** (ordinary, unarchived children: each row carries the
 child's title, one state word and, when it has one, the single line that says what it needs or
 how far it got, and pressing the row opens that session) and **Watchers** (each watcher's purpose, latest output,
@@ -3380,9 +3430,12 @@ everything the Bots tab can, through the same routes.
   and a language it speaks on calls
   (its Settings page, or `--call-voice`/`--language`): one of Whisper's
   languages, never a translation, or Auto to answer in the language spoken. The
-  call view takes the bot's color and shows its face listening to the
-  microphone and speaking with the bot's audio, a timer, both sides' captions,
-  Mute, Speaker and Hang up, and minimizes to a bar; hanging up deletes
+  call view takes the bot's color and is one card: the bot's mark and name, the
+  turn and the status, the latest exchange in both sides' words, a timer, Mute,
+  Speaker and Hang up. Two audio lanes — yours and the bot's — draw each
+  voice's level, and the pause measured between your last word and the bot's
+  first shows there since that reply, with the call's median beside it. The
+  call minimizes to a bar; hanging up deletes
   nothing. The microphone opens only for a call and closes with it; HUI stores
   no audio, only the call's card in the chat.
 - **Import and export**: + → **Import bot…** makes a bot from another platform's
@@ -4957,12 +5010,12 @@ offline (unreachable or archived).
   `--emoji ""`, and `hui bot show` prints the look.
 - **Real states only.** Roster rows follow the bot's status (a running turn is
   thinking); its open chat adds a running tool, a pending question, memory
-  waits and a failed turn; a call listens with the microphone's level and
-  speaks with the level of the bot's audio as it plays (analysers on both
-  streams, without rerouting the audio). Text badges and status lines stay;
-  faces are `aria-hidden`.
+  waits and a failed turn; a call's mark shows its listening and speaking, and
+  the call draws the microphone's and the bot's audio levels as two lanes
+  (analysers on both streams, without rerouting the audio). Text badges and
+  status lines stay; faces are `aria-hidden`.
 - **Cheap.** CSS keyframes carry the motion; small faces only blink and glance
-  on timers. Large faces (empty chat, call) also follow
+  on timers. Large faces (the empty chat) also follow
   the pointer and morph on animation frames. Faces pause while hidden or off
   screen, and prefers-reduced-motion leaves a still expression per state.
 - **Later, if wanted:** accessories (Dots' glasses, hats), more shapes, a custom
@@ -6284,6 +6337,14 @@ cost, and how bots, started sessions and nested subagents connect.
   **Work** and **Host metrics** connecting bots to the sessions they started and sessions to their subagents, with
   collapsible branches that keep rolled-up counts on one line; a bot's panel also toggles its **Work** section between
   **Lanes** and **Tree**.
+
+### Agent Time Split in the Activity view (2026-12-14)
+
+Operators could read a session's turns in the Trace waterfall but not where its recorded time went overall, or how much of it was spent waiting on them. The Activity view gains a fourth tab adopting affectUI's **Agent Time Split** design beside Tree, Trace and Context.
+
+- **A Time tab in the Activity view** (`<hui-activity-view>`, in the Work pane and a bot's side panel) draws the focused session's recorded Durable time as a strip of thin ticks under its total, with Working, Tool calls, Waiting on you and Idle as parts that show their time and share. Every part is a keyboard stop and hover/focus target that keeps its own ticks while the others dim; the last Working tick shimmers while the session is running; the top legend steps aside below 420px and each part names itself. The tab loads on open, offers **Refresh**, asks again when the session's status changes, and shows loading, empty and error states without disturbing the other tabs.
+- **The gateway route** is `GET /__hui/sessions/:id/time-split` (`SessionTimeSplit`: `workingMs`, `toolMs`, `waitingMs`, `idleMs`). Working sums assistant response durations; tool calls are the union of tool execution durations; Waiting on you runs from a finished reply to the next operator message (HUI control prompts, subagent completions, supervisor continuations, routines, triggers, bots and agents are not the operator); Idle is the rest of the span. Entries without a recorded duration fall back only to what declared tool results prove. The parts sum to the recorded span, with no trailing wait after the last entry. Legacy PI and remote-worker sessions return a clear 409 instead of guessing. Nothing is cached or persisted.
+- **`<hui-agent-time-split>`** is the reusable card: more than four slices keep the three largest and roll the rest into a gray `Other (n)`, shares round to whole percentages that sum to 100 (`<1%` for a positive share rounded to nothing), every positive part gets at least one tick (12–160, default 60), durations read in hours and minutes with days past 100 hours, and motion respects `prefers-reduced-motion`.
 
 ### Connectors (MCP) (2026-12-14)
 

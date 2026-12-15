@@ -399,6 +399,32 @@ test("streamed text, thinking and tool output redraw the conversation once per a
   assert.equal(updates(), before + 2, "a new tool row redraws at once");
 });
 
+test("streamed rows carry the model and effort the session was running on when they arrived", async () => {
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("requestAnimationFrame", () => 0);
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  void controller.open("s1");
+  fake.opens[0]?.resolve("running", {
+    transcript: [{ kind: "message", role: "user", text: "go" }],
+    model: { provider: "gw", id: "opus", name: "Opus" },
+    thinking: "high",
+  });
+  await settle();
+  const stream = fake.streams[0]!.handlers;
+  stream.onEvent({ type: "thinking", delta: "plan" });
+  stream.onEvent({ type: "tool_start", id: "t1", name: "bash" });
+  stream.onEvent({ type: "text", delta: "answer" });
+  assert.deepEqual(
+    controller.transcript.map((item) => [item.kind, item.model, item.thinkingLevel]),
+    [
+      ["message", undefined, undefined],
+      ["thinking", "gw/opus", "high"],
+      ["tool", "gw/opus", "high"],
+      ["message", "gw/opus", "high"],
+    ],
+  );
+});
+
 test("the activity trail's clock starts with the live turn and is dropped the moment it settles", async () => {
   // A settled turn announces itself to the page; the controller keeps no clock of its own past that.
   vi.stubGlobal("window", { ...globalThis, dispatchEvent: () => true, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });

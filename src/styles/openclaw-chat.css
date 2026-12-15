@@ -20,6 +20,8 @@
 
 @import "./chat-metrics.css";
 @import "./chat-run-status.css";
+@import "./chat-agent-plan.css";
+@import "./chat-reasoning-summary.css";
 @import "./composer-dictation.css";
 @import "./composer-rewrite.css";
 
@@ -250,10 +252,8 @@
 /* Original dropdown shadow-part declarations, projected onto native children. */
 .agent-chat__attach-menu-option > [slot="icon"] { display: inline-flex; width: var(--chat-composer-menu-icon); }
 .agent-chat__attach-menu-option > [data-part="label"] { color: var(--text-strong); font-size: 13px; font-weight: 600; }
-.chat-activity-group > summary { list-style: none; }
-.chat-activity-group > summary::-webkit-details-marker, .chat-tool-msg-summary::-webkit-details-marker { display: none; }
-.chat-activity-group:not([open]) .chat-activity-group__body { display: none; }
-.chat-activity-group:not([open]) .chat-activity-group__icon, .chat-tool-msg-collapse:not([open]) .chat-tool-row__chevron { transform: rotate(-90deg); }
+.chat-tool-msg-summary::-webkit-details-marker { display: none; }
+.chat-tool-msg-collapse:not([open]) .chat-tool-row__chevron { transform: rotate(-90deg); }
 .chat-activity-message { color: var(--chat-text); font: var(--chat-text-size)/1.55 var(--font-chat); }
 .chat-group--working { pointer-events: none; }
 .chat-working-indicator { display: flex; align-items: center; gap: 10px; min-height: 36px; padding-block: 8px; color: var(--muted); font-size: 13px; line-height: 20px; }
@@ -412,13 +412,12 @@
    and writes the room it found as an inline `max-width`, so this only names the reading width a wide screen gets — that
    cap narrows it on a phone, and the box scrolls itself so Compact now stays reachable. */
 .chat-composer__context-popover {
-  width: 320px;
+  width: 344px;
   max-height: min(70dvh, var(--auto-size-available-height, calc(100dvh - 96px)));
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
-.chat-composer__context-popover .context-usage__bar { margin-bottom: 10px; }
 /* A header short of room keeps the model's name and drops the level word, which the same popover still says one tap away.
    Under 560px the chip takes a share of the header rather than its own content, because the cluster beside it is sized by
    what it holds: a phone's header then writes both names, each ellipsizing to its own floor, and the row never wraps, so
@@ -2154,107 +2153,6 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   }
 }
 
-/* One trail for a turn's activity (src/lib/activity-trail.ts, src/views/home.ts): one disclosure whose summary carries
-the turn's clock, what its calls did, a failed mark and the chips its calls proved, and whose opened body lists the
-reasoning and each run of calls — in the base app's own tool card — in transcript order. The summary's label ellipsises
-and the chips take a line of their own when room runs out; the body scrolls the stretch, and an opened call keeps its
-own card cap below. */
-.chat-activity-trail {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.chat-activity-trail__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  padding: 5px 0;
-}
-
-.chat-activity-trail__label {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  color: color-mix(in srgb, var(--text) 88%, transparent);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* A failed call is named in the collapsed header, never only inside the fold: the mark carries the danger colour and
-the count stays whole, so the label's ellipsis never eats it. */
-.chat-activity-trail__failed {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  color: var(--danger);
-  font-size: calc(var(--control-ui-text-xs) + 1px);
-  white-space: nowrap;
-}
-
-.chat-activity-trail__failed-mark {
-  display: inline-flex;
-  align-items: center;
-}
-
-.chat-activity-trail__failed-mark svg {
-  width: 13px;
-  height: 13px;
-}
-
-.chat-activity-trail__head .tool-call-group__marks {
-  flex: none;
-  padding-left: 0;
-}
-
-/* The chips a stretch's calls proved: its file, its pull requests and issues, and the sessions it named. They hang on the
-summary, on a line of their own when the header runs out of room, so a folded trail says what it touched while the label
-keeps the room it has on a phone. */
-.chat-activity-trail__chips {
-  display: flex;
-  flex: 1 1 100%;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-  padding-top: 2px;
-}
-
-/* An opened call inside a trail keeps the cap it always had: the trail scrolls the stretch, and a call taller than its
-   own card still scrolls inside the card it owns (`views/chat/tool-call-group.ts`). */
-.chat-activity-group__body .tool-call-row .chat-tool-msg-body {
-  max-height: min(520px, 60vh);
-  overflow-y: auto;
-}
-
-/* The trail's one body keeps the cap it already had and opens at its end, where the newest call is, so the reader lands
-on what the turn is doing now instead of its first line. It carries the trail's one scale — the 14px a call row draws —
-so reasoning and calls read as one list rather than two type sizes. */
-.chat-activity-group__body {
-  overscroll-behavior: contain;
-  font-size: calc(var(--control-ui-text-sm) + 2px);
-  line-height: 1.5;
-}
-
-.chat-activity-group__body:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-/* Folded reasoning keeps the reading face its own rule gives it (`--font-chat`) and takes only the trail's scale and
-   its quieter colour: the one body declares the size, never a second family. */
-.chat-activity-group__body .chat-activity-message {
-  font-size: inherit;
-  line-height: inherit;
-  color: color-mix(in srgb, var(--text) 88%, transparent);
-}
-
-.chat-activity-group__body .chat-activity-message > :first-child { margin-top: 0; }
-.chat-activity-group__body .chat-activity-message > :last-child { margin-bottom: 0; }
-
 .tool-call-chip {
   display: inline-flex;
   align-items: center;
@@ -2309,17 +2207,6 @@ card draws, so a temp or missing path reads as the text it is. */
 
 .tool-call-chip--session a.session-ref {
   max-width: min(22rem, 100%);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .chat-activity-trail__label--live {
-    background: linear-gradient(90deg, color-mix(in srgb, var(--text) 62%, transparent) 0%, var(--text-strong) 40%, color-mix(in srgb, var(--text) 62%, transparent) 70%);
-    background-size: 220% 100%;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    animation: tool-call-shimmer 1.6s var(--ease-in-out) infinite;
-  }
 }
 
 /* One card for a run of consecutive calls inside a trail (src/views/chat/tool-call-group.ts): the base app's own
@@ -2514,7 +2401,8 @@ own toggle still closes it. */
 .tool-call-row .chat-tool-card,
 .tool-call-row .chat-tool-term,
 .tool-call-row .chat-tool-term__cmd,
-.tool-call-row .chat-tool-term__out { min-width: 0; max-width: 100%; }
+.tool-call-row .chat-tool-term__out,
+.tool-call-row hui-tool-code { min-width: 0; max-width: 100%; }
 
 /* The well is the card's one scroll container: a call taller than its cap scrolls inside it instead of clipping. */
 .tool-call-row .chat-tool-msg-body { overflow-x: hidden; overflow-y: auto; }
@@ -2592,6 +2480,97 @@ own toggle still closes it. */
 /* Inside a group's 24px ring an emoji's ink covers all but the ring itself at 14px, so three marks read as three
    different sizes. Its ink is about 1.28em, which leaves the ring clear at 10px. */
 .tool-call-group__emoji { font-size: 10px; }
+
+/* A generic tool card's JSON, coloured with the same syntax palette as highlighted code. */
+.tool-json__key { color: var(--text-strong); }
+.tool-json__string { color: var(--hljs-string); }
+.tool-json__number { color: var(--hljs-number); }
+.tool-json__literal { color: var(--hljs-keyword); }
+
+/* The generic tool card's Input and Output: one capped block that opens in place (components/tool-code-block.ts). */
+hui-tool-code { display: block; min-width: 0; max-width: 100%; }
+.tool-code { min-width: 0; max-width: 100%; }
+.tool-code__content {
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: hidden;
+}
+.tool-code__content code {
+  display: block;
+  font-family: inherit;
+  white-space: inherit;
+  overflow-wrap: anywhere;
+  word-break: inherit;
+}
+/* A closed block is capped and its last line fades into the card behind it. The mask is on the content itself, so the
+   translucent card's background shows through instead of an overlay gradient that would not match it. */
+.tool-code:not(.is-open) .tool-code__content {
+  max-height: 220px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+}
+/* A block that fits needs no fade: the mask would dim its own short last line. */
+.tool-code.is-short:not(.is-open) .tool-code__content {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+/* Opening releases the cap so the card's well owns the one vertical scrollbar: the block never scrolls inside the well. */
+.tool-code.is-open .tool-code__content { max-height: none; overflow: visible; }
+.tool-code__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: calc(var(--control-ui-text-xs) + 1px);
+  cursor: pointer;
+}
+.tool-code__toggle:hover,
+.tool-code__toggle:focus-visible { color: var(--text); border-color: var(--border-strong); }
+.tool-code__toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* A section's copy button sits at the end of its header; the tool card's other blocks keep their own spacing. */
+.chat-tool-card--generic .chat-tool-card__block-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.chat-tool-card__block-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.chat-tool-card__block-copy:hover,
+.chat-tool-card__block-copy:focus-visible { color: var(--text); background: color-mix(in srgb, var(--bg-hover) 70%, transparent); }
+.chat-tool-card__block-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chat-tool-card__block-copy svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
 
 /* HUI sends a run's queued steers now, so the queue carries one row above them: a blocking tool call can hold a steer
    for minutes, and stopping the turn is the only way past it. */
@@ -2860,29 +2839,100 @@ own toggle still closes it. */
 .chat-skill-invoked__label { border: 1px solid var(--border); border-radius: 999px; padding: 0 var(--space-2); }
 .chat-skill-invoked code { color: var(--text); }
 
-/* HUI's context meter splits the upstream bar by what the context carries. The upstream bar, header and rows'
- * spacing stay; these segments, dots and rows are HUI's own, so they live outside the pinned reference snapshot. */
-/* Segments share the bar by their tokens alone: a gap or a minimum width would paint more of it than the meter says,
- * most visibly when the context is nearly empty. */
-.context-usage__bar--breakdown { display: flex; }
-.context-usage__bar--breakdown span { flex-basis: 0; border-radius: 0; box-shadow: none; transition: flex-grow var(--duration-slow) var(--ease-out); }
-@media (prefers-reduced-motion: reduce) { .context-usage__bar--breakdown span { transition: none; } }
+/* HUI's context meter draws the Context Window card (`views/home.ts`, `lib/context-window.ts`) inside the composer's
+ * popover: a model tag, the occupancy figure beside its percent, the window's 216-cell field, the estimated split's
+ * rows and the tray that carries the remaining-space caption and Compact now. The reference popover's bar and header
+ * are gone; these cells, dots, rows and the card's geometry are HUI's own, so they live outside the pinned snapshot. */
 .context-usage__dot { flex: none; align-self: center; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--part-color, var(--muted)); }
-.context-usage__bar-segment--system, .context-usage__part--system { --part-color: var(--info); }
-.context-usage__bar-segment--tools, .context-usage__part--tools { --part-color: color-mix(in srgb, var(--info) 55%, var(--accent)); }
-.context-usage__bar-segment--toolResults, .context-usage__part--toolResults { --part-color: var(--warn); }
-.context-usage__bar-segment--conversation, .context-usage__part--conversation { --part-color: var(--ok); }
-.context-usage__bar-segment--summary, .context-usage__part--summary,
-.context-usage__bar-segment--memory, .context-usage__part--memory { --part-color: color-mix(in srgb, var(--danger) 70%, var(--muted)); }
-.context-usage__bar--breakdown .context-usage__bar-segment { background: var(--part-color); }
-.context-usage__bar--breakdown .context-usage__bar-remaining { background: transparent; }
-.context-usage__breakdown { display: flex; flex-direction: column; gap: 7px; margin: 0; padding: 0; list-style: none; }
-.context-usage__part { display: flex; align-items: baseline; gap: 7px; font-size: 12px; }
+/* One mapping colours a part's dot, its cells and its share of the field; the plain used share is the accent, and an
+ * empty cell is the muted remainder the reference bar left unfilled. */
+.context-usage__part--system, .context-window__cell--system { --part-color: var(--info); }
+.context-usage__part--tools, .context-window__cell--tools { --part-color: color-mix(in srgb, var(--info) 55%, var(--accent)); }
+.context-usage__part--toolResults, .context-window__cell--toolResults { --part-color: var(--warn); }
+.context-usage__part--conversation, .context-window__cell--conversation { --part-color: var(--ok); }
+.context-usage__part--summary, .context-window__cell--summary,
+.context-usage__part--memory, .context-window__cell--memory { --part-color: color-mix(in srgb, var(--danger) 70%, var(--muted)); }
+.context-window__cell--used { --part-color: var(--accent); }
+.context-window__cell--empty { --part-color: color-mix(in srgb, var(--muted) 15%, transparent); }
+
+.context-window { container-type: inline-size; display: flex; flex-direction: column; min-width: 0; }
+.context-window__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.context-window__title { color: var(--text); font-size: 12px; font-weight: 650; }
+.context-window__model { display: inline-flex; align-items: center; gap: 5px; max-width: 55%; min-width: 0; padding: 2px 8px 2px 5px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); font-size: 11px; line-height: 1.4; }
+.context-window__model .chat-controls__trigger-provider-icon { --chat-composer-chip-icon: 12px; flex: none; }
+.context-window__model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The occupancy figure: the total's row and one row per part share one 32px box, stacked, so the figure rolls from the
+ * total to the part the pointer names without the head, the field or the rows below it moving. */
+.context-window__figure { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.context-window__roll { position: relative; flex: 1 1 auto; min-width: 0; height: 32px; }
+.context-window__roll-row { position: absolute; inset: 0; display: flex; align-items: baseline; gap: 6px; height: 32px; overflow: hidden; line-height: 32px; white-space: nowrap; opacity: var(--active, 0); transform: translateY(calc((1 - var(--active, 0)) * 6px)); transition: opacity var(--duration-normal) var(--ease-out), transform var(--duration-normal) var(--ease-out); }
+.context-window__roll-value { color: var(--text); font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.context-window__roll-unit { min-width: 0; overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; }
+.context-window__percent { flex: none; padding: 2px 8px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.context-window[data-level="warn"] .context-window__percent { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.context-window[data-level="full"] .context-window__percent { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+
+/* The field: 216 cells, 36 to a row, each one a share of the window. Hovering a part's row or one of its cells sets
+ * `--hovering` and that part's `--on-<part>` on the card, so the cells of every other part dim, the figure rolls to the
+ * part's tokens and its caption reads its share of the window; the whole interaction is CSS state (`:has()`), with no
+ * per-cell JavaScript. Touch gets none of it: `--hovering` stays 0 and the total is what the figure shows. */
+.context-window__field { display: grid; grid-template-columns: repeat(36, 1fr); gap: 2px; margin: 8px 0 10px; }
+.context-window__cell { min-width: 0; aspect-ratio: 1; border-radius: 2px; background: var(--part-color, color-mix(in srgb, var(--muted) 15%, transparent)); opacity: calc(1 - 0.72 * var(--hovering, 0) * (1 - var(--cell-active, 1))); transition: background-color var(--duration-slow) var(--ease-out) calc(var(--cell-index) * 1ms), opacity var(--duration-fast) var(--ease-out); }
+.context-window__cell--empty { --cell-active: 0; }
+.context-window__cell--system { --cell-active: var(--on-system, 0); }
+.context-window__cell--tools { --cell-active: var(--on-tools, 0); }
+.context-window__cell--toolResults { --cell-active: var(--on-toolResults, 0); }
+.context-window__cell--conversation { --cell-active: var(--on-conversation, 0); }
+.context-window__cell--summary { --cell-active: var(--on-summary, 0); }
+.context-window__cell--memory { --cell-active: var(--on-memory, 0); }
+
+/* The roll rows and the caption lines share one `--active`: the total and the summary stay lit while no part is named,
+ * and the named part's row and line take over from them. */
+.context-window__roll-row--total, .context-window__caption-line--summary { --active: calc(1 - var(--hovering, 0)); }
+.context-window__roll-row[data-part="system"], .context-window__caption-line[data-part="system"] { --active: var(--on-system, 0); }
+.context-window__roll-row[data-part="tools"], .context-window__caption-line[data-part="tools"] { --active: var(--on-tools, 0); }
+.context-window__roll-row[data-part="toolResults"], .context-window__caption-line[data-part="toolResults"] { --active: var(--on-toolResults, 0); }
+.context-window__roll-row[data-part="conversation"], .context-window__caption-line[data-part="conversation"] { --active: var(--on-conversation, 0); }
+.context-window__roll-row[data-part="summary"], .context-window__caption-line[data-part="summary"] { --active: var(--on-summary, 0); }
+.context-window__roll-row[data-part="memory"], .context-window__caption-line[data-part="memory"] { --active: var(--on-memory, 0); }
+
+@media (hover: hover) {
+  .context-window:not(.context-window--compacting):has(:is(.context-usage__part, .context-window__cell):is([data-part="system"], [data-part="tools"], [data-part="toolResults"], [data-part="conversation"], [data-part="summary"], [data-part="memory"]):hover) { --hovering: 1; }
+  .context-window:not(.context-window--compacting):has(:is(.context-usage__part, .context-window__cell)[data-part="system"]:hover) { --on-system: 1; }
+  .context-window:not(.context-window--compacting):has(:is(.context-usage__part, .context-window__cell)[data-part="tools"]:hover) { --on-tools: 1; }
+  .context-window:not(.context-window--compacting):has(:is(.context-usage__part, .context-window__cell)[data-part="toolResults"]:hover) { --on-toolResults: 1; }
+  .context-window:not(.context-window--compacting):has(:is(.context-usage__part, .context-window__cell)[data-part="conversation"]:hover) { --on-conversation: 1; }
+  .context-window:not(.context-window--compacting):has(:is(.context-usage__part, .context-window__cell)[data-part="summary"]:hover) { --on-summary: 1; }
+  .context-window:not(.context-window--compacting):has(:is(.context-usage__part, .context-window__cell)[data-part="memory"]:hover) { --on-memory: 1; }
+  .context-window:not(.context-window--compacting) .context-usage__part:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+}
+
+.context-usage__breakdown { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.context-usage__part { display: flex; align-items: baseline; gap: 7px; margin: 0 -4px; padding: 2px 4px; border-radius: var(--radius-sm); font-size: 12px; }
 .context-usage__part-label { color: var(--text); }
 .context-usage__part-detail { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .context-usage__part-tokens { margin-inline-start: auto; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .context-usage__part-percent { min-width: 26px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: end; }
 .context-usage__note { margin: 8px 0 0; color: var(--muted); font-size: 11px; font-style: italic; }
+
+/* The tray: how much room the context has left, or that it is full, beside Compact now. */
+.context-window__tray { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.context-window__caption { display: grid; min-width: 0; }
+.context-window__caption-line { grid-area: caption; min-width: 0; overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; opacity: var(--active, 0); transition: opacity var(--duration-normal) var(--ease-out); }
+.context-window[data-level="warn"] .context-window__caption-line--summary { color: var(--warn); }
+.context-window[data-level="full"] .context-window__caption-line--summary { color: var(--danger); }
+.context-window__tray .context-usage__compact { flex: none; }
+
+/* While compaction runs, the cells a summary will rewrite shimmer in a wave that follows the field's own order. */
+.context-window--compacting .context-window__cell:is(.context-window__cell--conversation, .context-window__cell--toolResults, .context-window__cell--summary, .context-window__cell--used) { --context-shimmer-cycle: calc(var(--duration-slow) * 3); animation: context-window-shimmer var(--context-shimmer-cycle) var(--ease-in-out) infinite; animation-delay: calc(var(--cell-index) * 4ms); }
+@keyframes context-window-shimmer { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.35); } }
+
+@container (max-width: 310px) {
+  .context-window__field { grid-template-columns: repeat(27, 1fr); }
+  .context-window__model { max-width: 52%; }
+}
+@media (prefers-reduced-motion: reduce) { .context-window * { transition: none !important; animation: none !important; } }
 
 /* The operator's own prompt is the Markdown the composer wrote, so its fence is code in the transcript too. A
  * complete code-block-wrapper keeps its own card, tokens and fold from code-block.css; these rules retain the

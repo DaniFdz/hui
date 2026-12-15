@@ -3007,8 +3007,9 @@ export class HuiApp extends HuiElement {
       state: call.state,
       now: this.voice.now,
       summarizing: !own && Boolean(bot.memory?.waiting),
-      // Read every animation frame by the face, never rendered: the bot's voice while it speaks, else the microphone.
-      level: this.callLevel,
+      // Read by the call's two lanes on every tick, never rendered.
+      micLevel: () => this.voice.micLevel(),
+      voiceLevel: () => this.voice.voiceLevel(),
       onToggleMic: () => this.voice.toggleMic(),
       onToggleSpeaker: () => this.voice.toggleSpeaker(),
       onMinimize: () => {
@@ -3033,9 +3034,6 @@ export class HuiApp extends HuiElement {
       },
     };
   }
-
-  private readonly callLevel = (): number | undefined =>
-    this.voice.call?.state.phase === "speaking" ? this.voice.voiceLevel() : this.voice.micLevel();
 
   /** A conversation's own call, open over the conversation it belongs to: the same view a bot's call draws in its chat. */
   private renderSessionCallView() {

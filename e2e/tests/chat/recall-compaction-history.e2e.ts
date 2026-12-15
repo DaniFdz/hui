@@ -24,18 +24,21 @@ test("a turn a compaction dropped is found and read back through session_transcr
   const idle = screen.getByLabel("Session status: Idle");
   const answered = transcript.getByText(/^tool answered: /u);
   const send = () => screen.getByRole("button", "Send message").tap();
-  /** The newest settled run's call, opened the way a reader opens one: the run's own trail, then the call's row. The
+  /** The newest settled run's call, opened the way a reader opens one: the card's Steps toggle, then the call's row. The
    * run is read by its group rather than by the row, because a row of the same name from an earlier run is still on the
-   * screen when that run's trail stays open. */
+   * screen when that run's card stays open. Each toggle is read by the state the page shows rather than assumed closed:
+   * an open list or row is left open. */
   const openNewestCall = async () => {
     const run = transcript.getByTestId("activity-trail-group").last();
     const head = run.getByTestId("activity-trail");
     await hui.scrollTo(transcript, head);
+    if ((await head.getAttribute("aria-expanded")) !== "true") await head.tap();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
     const row = run.getByRole("button", /^Used session transcript/u);
-    if (!(await row.isVisible())) await head.tap();
     await expect(row).toBeVisible();
     await hui.scrollTo(transcript, row);
-    await row.tap();
+    if ((await row.getAttribute("aria-expanded")) !== "true") await row.tap();
+    await expect(row).toHaveAttribute("aria-expanded", "true");
     return run.getByTestId("tool-call-body");
   };
 

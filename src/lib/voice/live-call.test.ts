@@ -4,7 +4,7 @@ import { test } from "vitest";
 import { CALL_LIMITS } from "./calls.ts";
 import type { CallDelegationResult, CallLine, CallTaskResult } from "../../api/schema/calls.ts";
 import {
-  ActivityGate, CallTranscript, callStatusLabel, delegationAppends, GREETING_FALLBACK_MS, greetingCue, initialLiveCallState, LiveCall, livePhaseOf, MIC_GATE, parseLiveEvent, reduceLiveCall, sessionAppends, userTurnAppends, VOICE_GATE,
+  ActivityGate, CallTranscript, callStatusLabel, delegationAppends, GREETING_FALLBACK_MS, greetingCue, initialLiveCallState, LiveCall, livePhaseOf, MIC_GATE, PAUSE_LIMIT_MS, PAUSE_SAMPLES, parseLiveEvent, reduceLiveCall, sessionAppends, userTurnAppends, VOICE_GATE,
   type LiveCallPlatform, type LiveConnectionHandlers, type LiveEvent,
 } from "./live-call.ts";
 
@@ -95,6 +95,80 @@ test("the phase follows the audio: speaking while the bot's voice plays, hearing
   assert.deepEqual(reduceLiveCall(state, { type: "closed", reason: "expired" }, 30).notice, "The call reached GPT-Live's time limit.");
   assert.equal(reduceLiveCall(state, { type: "closed", reason: "connection_lost" }, 30).phase, "failed");
   assert.equal(reduceLiveCall(state, { type: "failed", message: "no" }, 30).error, "no");
+});
+
+test("the call counts the caller's turns and keeps the last pauses for its median", () => {
+  let state = initialLiveCallState(0);
+  assert.equal(state.turn, 0);
+  state = reduceLiveCall(state, { type: "turn", role: "user", text: "Hi", done: false }, 1);
+  assert.equal(state.turn, 1);
+  state = reduceLiveCall(state, { type: "turn", role: "user", text: "Hi there", done: false }, 2);
+  assert.equal(state.turn, 1, "a delta of the same turn is not a new turn");
+  state = reduceLiveCall(state, { type: "turn", role: "user", text: "Hi there", done: true }, 3);
+  state = reduceLiveCall(state, { type: "turn", role: "assistant", text: "Hello", done: false }, 4);
+  assert.equal(state.turn, 1, "the bot's turn is not the caller's");
+  state = reduceLiveCall(state, { type: "turn", role: "user", text: "Again", done: false }, 5);
+  assert.equal(state.turn, 2);
+  for (let ms = 1; ms <= PAUSE_SAMPLES + 5; ms += 1) state = reduceLiveCall(state, { type: "pause", ms }, ms);
+  assert.equal(state.pauses.length, PAUSE_SAMPLES, "the call keeps a bounded list for the median");
+  assert.equal(state.pauseMs, PAUSE_SAMPLES + 5, "the view shows the latest pause");
+  assert.equal(state.pauses.at(-1), PAUSE_SAMPLES + 5);
+});
+
+test("the call measures the pause between the caller's last word and the bot's first", async () => {
+  const p = platform();
+  const call = new LiveCall(p.live, { botName: "Juno" });
+  await call.start();
+  p.open();
+  // The caller talks for a second, then the room is quiet for 500 ms before the bot answers.
+  p.setMic(0.7);
+  p.advance(1_000);
+  p.setMic(0);
+  p.advance(500);
+  p.setVoice(0.8);
+  p.advance(50);
+  assert.equal(call.state.pauseMs, 550, "from the last frame the microphone heard to the first of the bot's voice");
+  assert.deepEqual(call.state.pauses, [550]);
+
+  // The bot's own voice reaches the microphone, but only speech over its quiet is the caller's: no second pause.
+  p.setMic(0.7);
+  p.advance(500);
+  p.setMic(0);
+  p.setVoice(0);
+  p.advance(1_000);
+  p.setVoice(0.8);
+  p.advance(50);
+  assert.deepEqual(call.state.pauses, [550], "the bot speaking again is not the caller's pause");
+  call.hangUp();
+});
+
+test("a gap longer than a reply is not a pause, and a muted microphone measures nothing", async () => {
+  const p = platform();
+  const call = new LiveCall(p.live, { botName: "Juno" });
+  await call.start();
+  p.open();
+  p.setMic(0.7);
+  p.advance(500);
+  p.setMic(0);
+  p.advance(PAUSE_LIMIT_MS + 500);
+  p.setVoice(0.8);
+  p.advance(50);
+  assert.equal(call.state.pauseMs, undefined, "the exchange had ended");
+  call.hangUp();
+
+  const q = platform();
+  const muted = new LiveCall(q.live, { botName: "Juno" });
+  await muted.start();
+  q.open();
+  muted.setMicMuted(true);
+  q.setMic(0.7);
+  q.advance(1_000);
+  q.setMic(0);
+  q.advance(500);
+  q.setVoice(0.8);
+  q.advance(50);
+  assert.equal(muted.state.pauseMs, undefined, "a muted microphone hears nothing to measure from");
+  muted.hangUp();
 });
 
 test("the call's status line says what the call is doing", () => {

@@ -35,8 +35,12 @@ test("Task progress stays open, recomputes on request, and survives a reload", {
   await expect(steps).toBeVisible();
   await expect(plan.getByText("1 of 2")).toBeVisible();
   await expect(plan).toContainText("HUI's utility model writes this");
+  await expect(plan.getByText("Plan · 2 steps", { exact: true })).toBeVisible();
+  await expect(plan.getByRole("heading", { name: "Task progress", exact: true })).toBeVisible();
+  await expect.poll(() => hui.contentOf("[data-testid='task-progress'] .agent-plan__status-label")).toBe("Paused · 1 of 2");
   await expect(plan.getByRole("listitem").filter({ hasText: "Read fixture" })).toHaveAttribute("data-status", "completed");
   await expect(plan.getByRole("listitem").filter({ hasText: "Verify presentation" })).toHaveAttribute("data-status", "in_progress");
+  await expect(plan.getByRole("listitem").filter({ hasText: "Verify presentation" })).toHaveAttribute("aria-current", "step");
 
   // The next turn rewrites it from the conversation: the plan moved on.
   await message.fill("E2E_PROGRESS_TWO");
@@ -46,9 +50,9 @@ test("Task progress stays open, recomputes on request, and survives a reload", {
   await expect(plan.getByText("2 of 3")).toBeVisible();
   await expect(plan).toContainText("the plan moved on");
 
-  // Plan is an always-open section, not a disclosure. Tapping its count cannot hide its rows.
-  await expect.poll(() => hui.contentOf("[data-testid='task-progress'] > div.chat-run-status__section-head")).toContain("Plan");
-  await expect.poll(() => hui.contentOf("[data-testid='task-progress'] > summary")).toBe("");
+  // Plan is an always-open Agent Plan card, not a disclosure. Tapping its count cannot hide its rows.
+  await expect.poll(() => hui.contentOf("[data-testid='task-progress'] .agent-plan__state-label")).toContain("Plan");
+  await expect.poll(() => hui.contentOf("[data-testid='task-progress'] summary")).toBe("");
   await plan.getByText("2 of 3").tap();
   await expect(steps).toBeVisible();
   await expect(steps.getByText("Report the plan")).toBeVisible();
@@ -93,6 +97,7 @@ test("Task progress stays open, recomputes on request, and survives a reload", {
   await expect(plan.getByText("3 of 3", { visible: true })).toBeVisible();
   await expect(steps.getByText("Report the plan")).toBeVisible();
   await expect(plan.getByRole("listitem").filter({ hasText: "Report the plan" })).toHaveAttribute("data-status", "completed");
+  await expect.poll(() => hui.contentOf("[data-testid='task-progress'] .agent-plan__status-label")).toBe("Done · 3 of 3");
   await plan.getByText("3 of 3").tap();
   await expect(steps.getByText("Read fixture")).toBeVisible();
 });

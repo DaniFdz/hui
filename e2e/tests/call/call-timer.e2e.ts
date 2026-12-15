@@ -51,10 +51,11 @@ test("Call over a bot's chat draws its colour, face, name, Connecting…, the ti
 
     await expect(view.getByText("Voice call")).toBeVisible();
     await expect(view.getByRole("heading", "Juno")).toBeVisible();
-    // The face on the stage is the bot's own, and the call takes its colour: the view's stage is that colour.
-    const stage = (await hui.faces()).find((face) => face.size === "xl")!;
-    expect(stage.color).toMatch(/^#[0-9a-f]{6}$/u);
-    await expect(view).toHaveAttribute("style", `--bot-color: ${stage.color}`);
+    // The call takes the bot's own colour, the one its face carries.
+    const faces = await hui.faces();
+    const color = /--bot-color: (#[0-9a-f]{6})/u.exec((await view.getAttribute("style")) ?? "")?.[1];
+    expect(color).toBeDefined();
+    expect(faces.map((face) => face.color)).toContain(color);
     await expect(view.getByRole("status")).toHaveText("Connecting…");
 
     // The timer starts at nothing and counts up, with the focus on the button that ends the call.

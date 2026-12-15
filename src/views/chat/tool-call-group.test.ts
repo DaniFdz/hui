@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { commandBinary, currentCallLabel, renderToolCallGroup, renderToolChips, toolCallLabel, toolCallMeta, type ToolItem } from "./tool-call-group.ts";
+import { commandBinary, currentCallLabel, renderToolBody, renderToolCallGroup, renderToolChips, toolCallLabel, toolCallMeta, type ToolItem } from "./tool-call-group.ts";
+import { renderJsonTokens } from "../../components/tool-code-block.ts";
+import { toolDisplayValue } from "../../lib/json-display.ts";
 
 /** A Lit template's markup, with bound values written out. */
 function markup(value: unknown): string {
@@ -11,6 +13,25 @@ function markup(value: unknown): string {
     return template.strings.map((part, i) => part + markup(template.values[i])).join("");
   }
   return ["string", "number", "boolean"].includes(typeof value) ? String(value) : "";
+}
+
+/** The click handlers a Lit template holds, in the order the template draws them. */
+function clicks(value: unknown): ((event?: unknown) => void)[] {
+  const found: ((event?: unknown) => void)[] = [];
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (!node || typeof node !== "object" || !("strings" in node) || !("values" in node)) return;
+    const template = node as { strings: readonly string[]; values: unknown[] };
+    template.values.forEach((item, i) => {
+      if ((template.strings[i] ?? "").endsWith("@click=") && typeof item === "function") found.push(item as (event?: unknown) => void);
+      else walk(item);
+    });
+  };
+  walk(value);
+  return found;
 }
 
 const group = (items: readonly unknown[], expanded = true, expandedIds: ReadonlySet<string> = new Set()) =>
@@ -147,7 +168,7 @@ test("a call's own toggle opens its card body, and only its own row", () => {
   assert.ok(bodyAt > firstOpen && bodyAt < secondClosed, "the one body belongs to the open row, before the next call");
   assert.equal(open.split("chat-tool-msg-body").length - 1, 1, "one call is open, so one body is drawn");
   assert.match(open, /data-testid="tool-call-body"/u);
-  assert.match(open, /aria-label="Copy output"/u);
+  assert.match(open, /aria-label=Copy output/u);
   assert.doesNotMatch(group(items), /chat-tool-msg-body/u, "no row open, no body");
   // A call with a card of its own opens that card: a command's terminal is its body too.
   const command = group([tool("bash", { command: "echo hi" }, { id: "t1", status: "succeeded", output: "hi" })], true, new Set(["s:t1"]));
@@ -201,6 +222,60 @@ test("a redraw of the same call reuses what it proved instead of scanning its te
   assert.equal(second, first, "the redrawn chips are the chips it drew");
   assert.ok(reads - scanned < scanned,
     `a redraw read the call's data ${reads - scanned} times, the first draw ${scanned}: the reference scan must be the part it skips`);
+});
+
+test("a generic tool body hands Input and Output to the coloured, capped code block with a copy button each", () => {
+  const item = tool("fixture_echo", { text: "hi", count: 2 }, { id: "g1", status: "succeeded", output: "Extension tool executed: hi" });
+  const html = markup(renderToolBody(item, () => {}, "tool-g1:input"));
+  assert.match(html, /class="chat-tool-card chat-tool-card--generic"/u);
+  assert.match(html, /data-testid="tool-call-body"/u);
+  assert.match(html, /<span class="chat-tool-card__block-label">Input<\/span>/u);
+  assert.match(html, /<span class="chat-tool-card__block-label">Output<\/span>/u);
+  // The body passes the pretty-printed JSON and its flag to `<hui-tool-code>`, which renders these spans at runtime.
+  assert.match(html, /<hui-tool-code \.text=\{\s*"text": "hi",\s*"count": 2\s*\} \.json=true><\/hui-tool-code>/u);
+  assert.match(html, /<hui-tool-code \.text=Extension tool executed: hi \.json=false><\/hui-tool-code>/u);
+  assert.equal(html.split("chat-tool-card__block-copy").length - 1, 2, "one copy button per section, and none in the header");
+  assert.match(html, /aria-label=Copied data-hui-tooltip=Copied/u, "the input's button shows its copied state");
+  assert.match(html, /aria-label=Copy output data-hui-tooltip=Copy output/u);
+  assert.doesNotMatch(html, /chat-tool-card__actions/u);
+  assert.doesNotMatch(html, /\stitle=/u, "the new buttons use HUI's tooltip, never a native title");
+
+  const outputCopied = markup(renderToolBody(item, () => {}, "tool-g1:output"));
+  assert.match(outputCopied, /aria-label=Copied data-hui-tooltip=Copied/u);
+  assert.equal(outputCopied.split("aria-label=Copied").length - 1, 1, "only the matching section shows Copied");
+  assert.match(outputCopied, /aria-label=Copy input data-hui-tooltip=Copy input/u);
+
+  const copied: [string, string][] = [];
+  const empty = renderToolBody(tool("fixture_echo", { text: "" }, { id: "e", status: "succeeded", output: "" }), (text, key) => copied.push([text, key]));
+  const emptyMarkup = markup(empty);
+  assert.match(emptyMarkup, /aria-label=Copy input data-hui-tooltip=Copy input/u);
+  assert.match(emptyMarkup, /aria-label=Copy output data-hui-tooltip=Copy output/u);
+  assert.match(emptyMarkup, /<hui-tool-code \.text=No output \.json=false><\/hui-tool-code>/u, "an empty output keeps its own words");
+  const [copyInput, copyOutput] = clicks(empty);
+  copyInput?.();
+  copyOutput?.();
+  assert.deepEqual(copied, [["{\n  \"text\": \"\"\n}", "tool-e:input"], ["", "tool-e:output"]], "an empty output copies an empty string");
+
+  // The same tokenizer colours the JSON inside that block.
+  const tokens = markup(renderJsonTokens(toolDisplayValue({ text: "hi", count: 2, ok: true }).text));
+  assert.match(tokens, /<span class=tool-json__key>"text"<\/span>/u);
+  assert.match(tokens, /<span class=tool-json__string>"hi"<\/span>/u);
+  assert.match(tokens, /<span class=tool-json__number>2<\/span>/u);
+  assert.match(tokens, /<span class=tool-json__literal>true<\/span>/u);
+});
+
+test("a generic tool body copies the text its blocks display, JSON-looking output included", () => {
+  const item = tool("fixture_echo", '{"a":1}', { id: "j1", status: "succeeded", output: '{"a":1}' });
+  const html = markup(renderToolBody(item, () => {}));
+  assert.equal(html.split('<hui-tool-code .text={\n  "a": 1\n} .json=true></hui-tool-code>').length - 1, 2, "both blocks show the pretty-printed JSON");
+  const copied: [string, string][] = [];
+  const [copyInput, copyOutput] = clicks(renderToolBody(item, (text, key) => copied.push([text, key])));
+  copyInput?.();
+  copyOutput?.();
+  assert.deepEqual(copied, [
+    ['{\n  "a": 1\n}', "tool-j1:input"],
+    ['{\n  "a": 1\n}', "tool-j1:output"],
+  ], "each copy takes the text its block displays, never the raw JSON string");
 });
 
 test("a settled call's row adds its measured duration to the meta, and a running one shows none", () => {

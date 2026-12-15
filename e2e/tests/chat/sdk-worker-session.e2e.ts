@@ -5,9 +5,6 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-/** The activity trail a turn's stretch folds into: today's wording, or the count wording an older iOS build shows. */
-const trail = /^(?:Work(?:ing|ed) for .*|Us(?:ing|ed) \d+ tools?(?: · .*)?|Reasoning|Thinking…)$/u;
-
 const call = (name: string, input: Record<string, unknown>) => `E2E_CALL:${Buffer.from(JSON.stringify({ name, input })).toString("base64url")}`;
 
 test("a session on PI's worker streams thinking, tools and replies, answers an extension's question, offers Continue without Fork, sits Cold after a restart until it is opened, and rewinds PI's branch", { tags: ["CHAT-065"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -25,24 +22,31 @@ test("a session on PI's worker streams thinking, tools and replies, answers an e
   // The header names the runtime the session runs on.
   expect(await hui.textOf(screen.getByTestId("chat-header"))).toContain("pi · OTHER");
 
-  // Thinking and the reply stream from PI's worker; the thinking folds into the turn's activity until it is opened.
+  // Thinking and the reply stream from PI's worker; the thinking waits in the turn's card until its step is opened.
   await message.fill("E2E_THINKING");
   await send.tap();
   await expect(transcript.getByText("Thought it through.")).toBeVisible();
   await expect(idle).toBeVisible();
-  await hui.scrollTo(transcript, transcript.getByText(trail));
-  await transcript.getByText(trail).tap();
-  await expect(transcript.getByText("Weighing the fixture.")).toBeVisible();
+  await hui.scrollTo(transcript, transcript.getByTestId("activity-trail"));
+  await transcript.getByTestId("activity-trail").tap();
+  const reasoning = transcript.getByRole("button", /^Weighing the fixture\./u);
+  await expect(reasoning).toBeVisible();
+  // The row draws its own line closed, and its Markdown body once opened.
+  await expect(transcript.getByText("Weighing the fixture.")).toHaveCount(1);
+  await reasoning.tap();
+  await expect(reasoning).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => hui.drawn(".chat-activity-message")).toBe(true);
+  await expect(transcript.getByText("Weighing the fixture.")).toHaveCount(2);
 
   // A tool call runs there too, and its row names the read.
   await message.fill(call("read", { path: `${hui.workspace}/fixture.txt` }));
   await send.tap();
   await expect(transcript.getByText(/^tool answered: /u)).toBeVisible();
   await expect(idle).toBeVisible();
-  // The reasoning fold above is a trail of its own, so the call's trail is the newest one.
-  await hui.scrollTo(transcript, transcript.getByText(trail).last());
+  // The reasoning card above is the previous turn's, so the call's card is the newest one.
+  await hui.scrollTo(transcript, transcript.getByTestId("activity-trail").last());
   const read = transcript.getByRole("button", /^Read fixture\.txt/u);
-  if (!(await read.isVisible())) await transcript.getByText(trail).last().tap();
+  if (!(await read.isVisible())) await transcript.getByTestId("activity-trail").last().tap();
   await expect(read).toBeVisible();
 
   // A HUI tool answers an extension's question on this runtime as it does on a Durable one.

@@ -2,9 +2,6 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-/** The activity trail a turn's stretch folds into: today's wording, or the count wording an older iOS build shows. */
-const trail = /^(?:Work(?:ing|ed) for .*|Us(?:ing|ed) \d+ tools?(?: · .*)?|Reasoning|Thinking…)$/u;
-
 test("a reply streams, its tool card opens, and Stop ends the next run", { tags: ["CHAT-001", "CHAT-025", "CHAT-004", "smoke"] }, async ({ app, screen, hui }) => {
   const message = screen.getByLabel("Message");
   const send = screen.getByRole("button", "Send message");
@@ -29,14 +26,20 @@ test("a reply streams, its tool card opens, and Stop ends the next run", { tags:
   await send.tap();
   await expect(transcript.getByText("Tool complete")).toBeVisible();
   await expect(status("Idle")).toBeVisible();
-  await expect(transcript.getByText(trail)).toBeVisible();
-  // A live activity row may already be open; only fold it open when the row is not there yet.
-  const readRow = transcript.getByRole("button", /Read fixture\.txt/u);
-  if (!(await readRow.isVisible())) await transcript.getByText(trail).tap();
+  await expect(transcript.getByTestId("activity-trail")).toBeVisible();
+  // The Reasoning Summary card draws no step row until Steps opens: open it when the row is not there yet.
+  const readRow = transcript.getByRole("button", /^Read fixture\.txt/u);
+  if (!(await readRow.isVisible())) await transcript.getByTestId("activity-trail").tap();
   await readRow.tap();
   await expect(readRow.getByLabel("Done")).toBeVisible();
-  // One trail per stretch: the reasoning opens with the call it shares that stretch with.
-  await expect(transcript.getByText("Inspecting the fixture.")).toBeVisible();
+  // One card per stretch: the reasoning is the row beside the call it shares that stretch with, and its own body
+  // draws the Markdown the model thought.
+  const reasoningRow = transcript.getByRole("button", /^Inspecting the fixture\./u);
+  await expect(transcript.getByText("Inspecting the fixture.")).toHaveCount(1);
+  await reasoningRow.tap();
+  await expect(reasoningRow).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => hui.drawn(".chat-activity-message")).toBe(true);
+  await expect(transcript.getByText("Inspecting the fixture.")).toHaveCount(2);
   await expect(transcript.getByText(/^from .+\/fixture\.txt$/u)).toBeVisible();
   await expect(transcript.getByText("Real SDK browser fixture", { exact: false })).toBeVisible();
   // The card's own outcome, not a footer's model metrics, which also read "Completed in …".

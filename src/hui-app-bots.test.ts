@@ -293,15 +293,15 @@ test("a bot offers calls once the gateway reports a ChatGPT login, and a call al
   assert.ok(workspace(app).props.call, "a call under way stays reachable even if the login went away");
 });
 
-test("the call's face follows the voice while speaking and the microphone otherwise", () => {
+test("the call view reads both voices' levels: the microphone's and the bot's", () => {
   const app = setup();
   vi.spyOn(app["voice"], "voiceLevel").mockReturnValue(0.9);
   vi.spyOn(app["voice"], "micLevel").mockReturnValue(0.3);
-  for (const phase of ["speaking", "listening", "connecting"] as const) {
-    const call = { bot: BOT, minimized: false, state: { phase, startedAt: 0, micMuted: false, speakerMuted: false, delegating: 0, you: "", bot: "" } };
-    Object.defineProperty(app["voice"], "call", { configurable: true, get: () => call });
-    assert.equal(app["callViewProps"](BOT, call).level?.(), phase === "speaking" ? 0.9 : 0.3);
-  }
+  const call = { bot: BOT, minimized: false, state: { phase: "listening" as const, startedAt: 0, micMuted: false, speakerMuted: false, delegating: 0, you: "", bot: "", turn: 0, pauses: [] } };
+  Object.defineProperty(app["voice"], "call", { configurable: true, get: () => call });
+  const props = app["callViewProps"](BOT, call);
+  assert.equal(props.micLevel(), 0.3);
+  assert.equal(props.voiceLevel(), 0.9);
 });
 
 test("Escape restores an expanded bot chat before forwarding Escape to that chat", () => {

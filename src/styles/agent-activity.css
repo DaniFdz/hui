@@ -1,8 +1,14 @@
 /*
  * affectUI-inspired Agent & Bot Activity visuals: spatial Agent Tree (`<hui-agent-tree>`), Trace Waterfall with KPI
- * strip and time-axis grid, and 2D squarified Context Map (`<hui-activity-view>`). Built for light and dark themes
- * via color-mix tokens, container-query responsive down to 340px, with zero blur layers and full reduced-motion support.
+ * strip and time-axis grid, and 2D squarified Context Map (`<hui-activity-view>`). Hosts the element: it fills the Work
+ * pane's view box so the inner shell owns its scroll, and flows inline when `[compact]` in a bot's side panel, whose
+ * body scrolls. Built for light and dark themes via color-mix tokens, container-query responsive down to 340px, with
+ * zero blur layers and full reduced-motion support.
  */
+
+/* --- Host: fills the Work pane view box; compact flows inline inside the bot panel's own scroll --- */
+hui-activity-view { display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+hui-activity-view[compact] { display: block; flex: 0 0 auto; height: auto; }
 
 /* --- Activity shell & tabs --- */
 .agent-activity { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; height: 100%; padding: var(--space-3); box-sizing: border-box; overflow-y: auto; container-type: inline-size; }

@@ -17,10 +17,19 @@ const styles = readFileSync(new URL("../styles/usage.css", import.meta.url), "ut
 test("the overview cards and the rankings take their columns from the number of cards they draw", () => {
   assert.match(source, /class="usage-summary-grid hui-card-grid" style=\$\{cardGridStyle\(cards\.length\)\}/u);
   assert.match(source, /class="usage-insights-grid hui-card-grid" style=\$\{cardGridStyle\(rankings\.length\)\}/u);
-  assert.equal(cardGridStyle(7), "--hui-card-grid-columns:4;--hui-card-grid-columns-compact:2;--hui-card-grid-columns-phone:1", "seven cards make four columns and three, never six and one");
+  assert.equal(cardGridStyle(4), "--hui-card-grid-columns:4;--hui-card-grid-columns-compact:2;--hui-card-grid-columns-phone:1", "four cards make four columns and two, never three and one");
   for (const property of ["--hui-card-grid-columns", "--hui-card-grid-columns-compact", "--hui-card-grid-columns-phone"]) {
     assert.match(grid, new RegExp(`repeat\\(var\\(${property}, 1\\), minmax\\(0, 1fr\\)\\)`, "u"), property);
   }
+});
+
+test("the meter states every figure it draws, and the strip it replaces is gone", () => {
+  assert.match(source, /class="settings-group usage-panel usage-card usage-meter" data-testid="usage-meter"/u, "the range's headline is one card");
+  assert.match(source, /<table class="usage-meter__rows" aria-label="Tokens by type">/u, "each type keeps its tokens, share and change in columns, so no figure is hover-only");
+  assert.match(source, /data-hui-tooltip=\$\{limit\.tooltip\}/u, "a ratio meter explains the whole it is measured against");
+  assert.match(source, /data-hui-tooltip=\$\{`\$\{part\.label\} · \$\{compact\(part\.tokens\)\} tokens · /u, "a part of the bar explains itself in HUI's own card");
+  assert.doesNotMatch(source, /cost-breakdown/u, "the token-type strip under the chart is gone");
+  assert.doesNotMatch(source, /summary\("Cache hit rate"/u, "the meter carries the cache share, so the overview does not repeat it");
 });
 
 test("the time zone and the session order are HUI's picker, never the browser's select", () => {

@@ -264,6 +264,12 @@ export const QuestionnaireResult = Type.Object({
 }, { $id: "QuestionnaireResult" });
 export type QuestionnaireResult = Static<typeof QuestionnaireResult>;
 
+/** Where a session's recorded Durable history went between its first and last recorded entry. */
+export const SessionTimeSplit = Type.Object({
+  workingMs: Type.Number(), toolMs: Type.Number(), waitingMs: Type.Number(), idleMs: Type.Number(),
+}, { $id: "SessionTimeSplit" });
+export type SessionTimeSplit = Static<typeof SessionTimeSplit>;
+
 export const TranscriptMetrics = Type.Object({
   timestamp: Type.Optional(Type.Number()), completedAt: Type.Optional(Type.Number()), durationMs: Type.Optional(Type.Number()),
   inputTokens: Type.Optional(Type.Number()), outputTokens: Type.Optional(Type.Number()),
@@ -363,6 +369,7 @@ export const sessionActionRouteSchemas = [
   { method: "POST", path: "/__hui/sessions/:id/autonomous", request: SessionAutonomousRequest, response: SessionAutonomousResponse },
   { method: "POST", path: "/__hui/sessions/:id/queue", request: SessionQueueRequest, response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/goal", request: SessionGoalRequest, response: SessionResponse },
+  { method: "GET", path: "/__hui/sessions/:id/time-split", response: SessionTimeSplit },
 ];
 
 export const routeSchemas = [...sessionRouteSchemas, ...sessionActionRouteSchemas];

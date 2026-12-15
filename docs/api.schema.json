@@ -13145,6 +13145,29 @@
         }
       }
     },
+    "SessionTimeSplit": {
+      "type": "object",
+      "required": [
+        "workingMs",
+        "toolMs",
+        "waitingMs",
+        "idleMs"
+      ],
+      "properties": {
+        "workingMs": {
+          "type": "number"
+        },
+        "toolMs": {
+          "type": "number"
+        },
+        "waitingMs": {
+          "type": "number"
+        },
+        "idleMs": {
+          "type": "number"
+        }
+      }
+    },
     "SessionTools": {
       "anyOf": [
         {
@@ -14666,6 +14689,12 @@
             "metrics": {
               "$ref": "#/$defs/TranscriptMetrics"
             },
+            "model": {
+              "type": "string"
+            },
+            "thinkingLevel": {
+              "type": "string"
+            },
             "kind": {
               "type": "string",
               "const": "message"
@@ -14773,6 +14802,12 @@
             "metrics": {
               "$ref": "#/$defs/TranscriptMetrics"
             },
+            "model": {
+              "type": "string"
+            },
+            "thinkingLevel": {
+              "type": "string"
+            },
             "kind": {
               "type": "string",
               "const": "thinking"
@@ -14792,6 +14827,12 @@
           "properties": {
             "metrics": {
               "$ref": "#/$defs/TranscriptMetrics"
+            },
+            "model": {
+              "type": "string"
+            },
+            "thinkingLevel": {
+              "type": "string"
             },
             "kind": {
               "type": "string",
@@ -14822,6 +14863,12 @@
           "properties": {
             "metrics": {
               "$ref": "#/$defs/TranscriptMetrics"
+            },
+            "model": {
+              "type": "string"
+            },
+            "thinkingLevel": {
+              "type": "string"
             },
             "kind": {
               "type": "string",
@@ -17498,6 +17545,7 @@
       "SessionStatusStreamFrame",
       "SessionStatusUpdate",
       "SessionSubagent",
+      "SessionTimeSplit",
       "SessionView",
       "SubagentStatus",
       "ThinkingLevel",
@@ -19488,6 +19536,13 @@
       },
       "response": {
         "$ref": "#/$defs/SessionThinkingResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/sessions/:id/time-split",
+      "response": {
+        "$ref": "#/$defs/SessionTimeSplit"
       }
     },
     {

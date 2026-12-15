@@ -1,11 +1,12 @@
 /**
- * One card for a run of consecutive tool calls inside an activity trail, drawn exactly as the base app draws it: a mark
- * stack and a live "Using N tools" header that settles to "Used N tools", over one row per call with the call in plain
- * words, its result size and measured duration, and its status. Opening a row draws that tool's own card body (read,
- * command or codemode), so a call's detail keeps living where it already did. The chips the calls prove (their file,
- * pull requests, issues and sessions) belong to the trail's summary through `renderToolChips`, so a closed fold still
- * says what it touched. Presentation only: the transcript owns the order and the data, the trail owns the outer fold,
- * and a call without a known phrasing falls back to its name.
+ * The tool row helpers and card bodies the Reasoning Summary card draws from: a call's own words in its tense (done and
+ * running), its result size, its icon or emoji and its command's binary, and the tool's own card body (read, command,
+ * codemode or generic) that a step row opens. A call without a card of its own draws the generic body's Input and
+ * Output blocks, whose coloured JSON, per-section copy buttons and capped code block are adapted from affectUI's Tool
+ * Call Card. The legacy call-group renderers (`renderToolCallGroup`, `renderToolMarks` and `renderToolChips`) stay
+ * exported for the tests that still cover their wording; the Reasoning Summary card owns the steps and sources.
+ * Presentation only: the transcript owns the order and the data, and a call without a known phrasing falls back to
+ * its name.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { brandMarks, icons } from "../../lib/icons.ts";
@@ -16,6 +17,8 @@ import {
   type ToolItem,
 } from "../../lib/tool-kinds.ts";
 import { readToolPresentation, commandToolPresentation, codemodeToolPresentation, toolFilePath } from "../../lib/tool-cards.ts";
+import { toolDisplayValue } from "../../lib/json-display.ts";
+import "../../components/tool-code-block.ts";
 import { renderReadToolBody, renderToolFileReference } from "./read-tool-card.ts";
 import { renderCommandToolBody } from "./command-tool-card.ts";
 import { renderCodemodeToolBody } from "./codemode-tool-card.ts";
@@ -286,6 +289,8 @@ export type ToolCallGroupOptions = {
   expandedIds: ReadonlySet<string>;
   onRowToggle: (expansionId: string, open: boolean) => void;
   onCopy: (text: string, key: string) => void;
+  /** Which copy key the screen just copied, so that section's button shows its check and Copied label. */
+  copiedId?: string;
   /** `chat.toolMarks`: the user's own emoji per CLI or tool name, over the built-in set. */
   marks?: Readonly<Record<string, string>>;
   /** `chat.toolIcons`: the user's own image per CLI or tool name; it wins over an emoji or SVG mark. */
@@ -381,7 +386,7 @@ function renderToolCallRow(item: ToolItem, options: ToolCallGroupOptions): Templ
       ${statusGlyph(status)}
       <span class="tool-call-row__chevron" aria-hidden="true">${icons.chevronDown}</span>
     </button>
-    ${open ? renderToolBody(item, options.onCopy) : nothing}
+    ${open ? renderToolBody(item, options.onCopy, options.copiedId) : nothing}
   </div>`;
 }
 
@@ -404,18 +409,39 @@ export function renderToolCallGroup(items: readonly ToolItem[], options: ToolCal
   </div>`;
 }
 
+/** A section header's copy button: HUI's copy presentation with its own label and copied state, never a native title. */
+function blockCopyButton(label: string, text: string, key: string, copiedId: string | undefined, onCopy: (text: string, key: string) => void): TemplateResult {
+  const copied = copiedId === key;
+  const name = copied ? "Copied" : label;
+  return html`<button type="button" class="chat-copy-btn chat-tool-card__block-copy" data-copy-state=${copied ? "copied" : "idle"}
+    aria-label=${name} data-hui-tooltip=${name} @click=${() => onCopy(text, key)}>${copied ? icons.check : icons.copy}</button>`;
+}
+
+/** A tool without its own card: its name, then Input and Output as coloured, capped blocks with a copy button each. */
+function renderGenericToolBody(item: ToolItem, onCopy: (text: string, key: string) => void, copiedId?: string): TemplateResult {
+  const path = toolFilePath(item);
+  const input = item.args !== undefined ? toolDisplayValue(item.args) : undefined;
+  const output = item.output !== undefined ? (item.output ? toolDisplayValue(item.output) : { text: "No output", json: false }) : undefined;
+  const inputKey = `tool-${item.id}:input`;
+  const outputKey = `tool-${item.id}:output`;
+  return html`<div class="chat-tool-msg-body" data-testid="tool-call-body"><div class="chat-tool-card chat-tool-card--generic">
+    <div class="chat-tool-card__header"><span class="chat-tool-card__detail">${item.name}${path ? html` · ${renderToolFileReference(path)}` : nothing}</span></div>
+    ${input ? html`<section class="chat-tool-card__block">
+      <div class="chat-tool-card__block-header"><span class="chat-tool-card__block-label">Input</span>${blockCopyButton("Copy input", input.text, inputKey, copiedId, onCopy)}</div>
+      <hui-tool-code .text=${input.text} .json=${input.json}></hui-tool-code>
+    </section>` : nothing}
+    ${output ? html`<section class="chat-tool-card__block">
+      <div class="chat-tool-card__block-header"><span class="chat-tool-card__block-label">Output</span>${blockCopyButton("Copy output", item.output ? output.text : "", outputKey, copiedId, onCopy)}</div>
+      <hui-tool-code .text=${output.text} .json=${output.json}></hui-tool-code>
+    </section>` : nothing}
+  </div></div>`;
+}
+
 /** The tool's own body when it has one; otherwise the arguments and output as the generic card shows them. */
-export function renderToolBody(item: ToolItem, onCopy: (text: string, key: string) => void): TemplateResult {
+export function renderToolBody(item: ToolItem, onCopy: (text: string, key: string) => void, copiedId?: string): TemplateResult {
   if (readToolPresentation(item)) return renderReadToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
   if (commandToolPresentation(item)) return renderCommandToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
   if (codemodeToolPresentation(item)) return renderCodemodeToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
-  const path = toolFilePath(item);
-  return html`<div class="chat-tool-msg-body" data-testid="tool-call-body"><div class="chat-tool-card">
-    <div class="chat-tool-card__header"><span class="chat-tool-card__detail">${item.name}${path ? html` · ${renderToolFileReference(path)}` : nothing}</span>
-      ${item.output !== undefined ? html`<div class="chat-tool-card__actions"><button type="button" class="chat-copy-btn" aria-label="Copy output" title="Copy output" @click=${() => onCopy(item.output ?? "", `tool-${item.id}`)}>${icons.copy}</button></div>` : nothing}
-    </div>
-    ${item.args !== undefined ? html`<section class="chat-tool-card__block"><div class="chat-tool-card__block-header"><span class="chat-tool-card__block-label">Input</span></div><pre class="chat-tool-card__block-content"><code>${typeof item.args === "string" ? item.args : JSON.stringify(item.args, null, 2)}</code></pre></section>` : nothing}
-    ${item.output !== undefined ? html`<section class="chat-tool-card__block"><div class="chat-tool-card__block-header"><span class="chat-tool-card__block-label">Output</span></div><pre class="chat-tool-card__block-content"><code>${item.output || "No output"}</code></pre></section>` : nothing}
-  </div></div>`;
+  return renderGenericToolBody(item, onCopy, copiedId);
 }
 
