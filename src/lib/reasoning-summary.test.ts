@@ -1,10 +1,20 @@
 /**
- * What the Reasoning Summary card's model decides: each step's kind, clock, running mark and model attribution, the
- * kind totals, each model's effort, role, time, tokens and cost, the failed count, and the deduplicated sources.
+ * What the activity trail's summary model decides: each step's kind, clock, running mark and model attribution, the
+ * kind counts, the models that worked with their effort, role, time, tokens and cost, the failed count, the
+ * deduplicated sources, the live label, and the words a compact fold, its counts and a screen reader announcement
+ * print.
  */
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { reasoningDuration, reasoningKindInfo, reasoningSummary, type TrailItem } from "./reasoning-summary.ts";
+import {
+  reasoningAnnouncement,
+  reasoningCounts,
+  reasoningDuration,
+  reasoningKindInfo,
+  reasoningSummary,
+  type ReasoningKind,
+  type TrailItem,
+} from "./reasoning-summary.ts";
 
 const thinking = (extra: Record<string, unknown> = {}): TrailItem =>
   ({ kind: "thinking", id: "think-1", text: "plan", ...extra }) as unknown as TrailItem;
@@ -15,22 +25,26 @@ const error = (extra: Record<string, unknown> = {}): TrailItem =>
 const attributed = (item: TrailItem, extra: { model?: string; thinkingLevel?: string }): TrailItem =>
   ({ ...item, ...extra }) as unknown as TrailItem;
 
-test("every reasoning kind carries its label, role and verb", () => {
-  const expectations = [
-    ["reasoning", "Reasoning", "Reasoning", "Reasoning"],
-    ["read", "Read", "Reading", "Reading"],
-    ["edit", "Edit", "Editing", "Editing"],
-    ["write", "Write", "Writing", "Writing"],
-    ["search", "Search", "Searching", "Searching"],
-    ["run", "Run", "Running", "Running"],
-    ["fetch", "Fetch", "Fetching", "Fetching"],
-    ["browser", "Browser", "Browsing", "Browsing"],
-    ["other", "Other", "Working", "Working"],
-    ["error", "Error", "Error", "Errored"],
-  ] as const;
-  for (const [kind, label, role, roleVerb] of expectations) {
-    assert.deepEqual(reasoningKindInfo(kind), { label, role, roleVerb }, kind);
+test("every reasoning kind carries its label, role, verbs, count noun and live label", () => {
+  const expectations: readonly (readonly [ReasoningKind, string, string, string, string, string, string, string])[] = [
+    ["reasoning", "Reasoning", "Reasoning", "Reasoning", "Reasoned", "thought", "thoughts", "Thinking…"],
+    ["read", "Read", "Reading", "Reading", "Read", "read", "reads", "Working…"],
+    ["edit", "Edit", "Editing", "Editing", "Edited", "edit", "edits", "Working…"],
+    ["write", "Write", "Writing", "Writing", "Wrote", "write", "writes", "Working…"],
+    ["search", "Search", "Searching", "Searching", "Searched", "search", "searches", "Working…"],
+    ["run", "Run", "Running", "Running", "Ran", "run", "runs", "Working…"],
+    ["fetch", "Fetch", "Fetching", "Fetching", "Fetched", "fetch", "fetches", "Working…"],
+    ["browser", "Browser", "Browsing", "Browsing", "Browsed", "browser step", "browser steps", "Working…"],
+    ["other", "Other", "Working", "Working", "Worked", "call", "calls", "Working…"],
+    ["error", "Error", "Error", "Errored", "Errored", "error", "errors", "Working…"],
+  ];
+  for (const [kind, label, role, roleVerb, done, one, many, liveLabel] of expectations) {
+    assert.deepEqual(reasoningKindInfo(kind), { label, role, roleVerb, done, noun: { one, many }, liveLabel }, kind);
   }
+  // The kind info is a copy: a view that mutates what it was handed cannot corrupt the next read.
+  const first = reasoningKindInfo("run");
+  first.noun.one = "mutated";
+  assert.equal(reasoningKindInfo("run").noun.one, "run");
 });
 
 test("reasoning durations read tenths under ten seconds, whole seconds, then padded minutes and hours", () => {
@@ -285,7 +299,7 @@ test("a running step that a settled step follows keeps counting live time, from 
   assert.equal(settledLive.ms, 5_000);
 });
 
-test("kind totals keep first appearance order, sum only defined ms, and list their models in order", () => {
+test("kind totals keep first appearance order and count each kind", () => {
   const summary = reasoningSummary([
     call("bash", { id: "b", status: "running" }),
     attributed(thinking({ id: "a", metrics: { durationMs: 2_000, completedAt: 2_000 } }), { model: "anthropic/claude" }),
@@ -294,31 +308,20 @@ test("kind totals keep first appearance order, sum only defined ms, and list the
     attributed(call("read", { id: "e", status: "succeeded" }), { model: "openai/gpt" }),
     attributed(call("bash", { id: "f", status: "succeeded" }), { model: "openai/gpt" }),
   ], { streaming: true, now: 5_000 });
-  assert.deepEqual(summary.kinds.map((total) => total.kind), ["run", "reasoning", "read"]);
-  const [runKind, reasoningKind, readKind] = summary.kinds;
-  assert.ok(reasoningKind && runKind && readKind);
-  assert.deepEqual(reasoningKind, { kind: "reasoning", ms: 2_000, running: false, models: ["anthropic/claude"] });
-  assert.deepEqual(runKind, { kind: "run", ms: 1_000, running: true, models: ["anthropic/claude", "openai/gpt"] });
-  assert.deepEqual(readKind, { kind: "read", ms: 0, running: true, models: ["openai/gpt"] });
-
-  const unmeasured = reasoningSummary([
-    call("edit", { id: "x", status: "succeeded" }),
-    call("grep", { id: "y", status: "succeeded", metrics: { durationMs: 0 } }),
-  ], { streaming: false });
-  assert.deepEqual(unmeasured.kinds, [
-    { kind: "edit", running: false, models: [] },
-    { kind: "search", ms: 0, running: false, models: [] },
-  ], "a kind that measured nothing has no ms, while a measured zero keeps its zero");
+  assert.deepEqual(summary.kinds, [
+    { kind: "run", count: 3 },
+    { kind: "reasoning", count: 1 },
+    { kind: "read", count: 2 },
+  ]);
 });
 
-test("steps group into the models the transcript attributed, in first appearance order, with names from the catalog", () => {
+test("steps carry only the model the transcript attributed, with its provider and catalog or current name", () => {
   const summary = reasoningSummary([
-    attributed(thinking({ id: "a", metrics: { durationMs: 1_000 } }), { model: "anthropic/claude-sonnet", thinkingLevel: "medium" }),
+    attributed(thinking({ id: "a", metrics: { durationMs: 1_000 } }), { model: "anthropic/claude-sonnet" }),
     call("read", { id: "b", metrics: { durationMs: 500 } }),
     attributed(call("bash", { id: "c", status: "succeeded", metrics: { durationMs: 2_000 } }), {
-      model: "openrouter/anthropic/claude", thinkingLevel: "high",
+      model: "openrouter/anthropic/claude",
     }),
-    attributed(call("edit", { id: "d", metrics: { durationMs: 1_500 } }), { model: "anthropic/claude-sonnet", thinkingLevel: "low" }),
     attributed(call("grep", { id: "e", metrics: { durationMs: 100 } }), { model: "bare-model" }),
     attributed(call("write", { id: "f", metrics: { durationMs: 200 } }), { model: "" }),
     attributed(call("bash", { id: "g", metrics: { durationMs: 300 } }), { model: "openai/gpt-5" }),
@@ -332,197 +335,144 @@ test("steps group into the models the transcript attributed, in first appearance
   });
 
   assert.deepEqual(summary.steps.map((step) => step.model), [
-    "anthropic/claude-sonnet", undefined, "openrouter/anthropic/claude",
-    "anthropic/claude-sonnet", "bare-model", undefined, "openai/gpt-5",
-  ], "an un-attributed or empty-model step carries no model");
-  assert.deepEqual(summary.steps.map((step) => step.thinkingLevel), [
-    "medium", undefined, "high", "low", undefined, undefined, undefined,
-  ], "effort is only ever what the transcript attributed");
-  assert.deepEqual(summary.models.map((model) => model.key), [
-    "anthropic/claude-sonnet", "openrouter/anthropic/claude", "bare-model", "openai/gpt-5",
+    "anthropic/claude-sonnet", undefined, "openrouter/anthropic/claude", "bare-model", undefined, "openai/gpt-5",
+  ], "an unattributed or empty-model step carries no model");
+  assert.deepEqual(summary.steps.map((step) => step.modelProvider), [
+    "anthropic", undefined, "openrouter", "", undefined, "openai",
   ]);
-
-  const [anthropic, openrouter, bare, openai] = summary.models;
-  assert.ok(anthropic && openrouter && bare && openai);
-  assert.equal(anthropic.provider, "anthropic");
-  assert.equal(anthropic.id, "claude-sonnet");
-  assert.equal(anthropic.name, "Claude Sonnet", "a catalog entry names the model");
-  assert.deepEqual(anthropic.steps.map((step) => step.id), ["a", "d"]);
-  assert.equal(anthropic.ms, 2_500);
-  assert.equal(anthropic.effort, 2);
-  assert.equal(anthropic.effortLevel, "medium");
-  assert.equal(anthropic.effortLabel, "Medium");
-  assert.equal(anthropic.role, "edit", "the step kind with the greatest summed ms wins the role");
-  assert.equal(anthropic.roleLabel, "Editing");
-  assert.equal(anthropic.roleVerb, "Editing");
-  assert.equal(anthropic.running, false);
-
-  assert.equal(openai.provider, "openai");
-  assert.equal(openai.id, "gpt-5");
-  assert.equal(openai.name, "GPT-5", "the current model names its own key");
-  assert.deepEqual(openai.steps.map((step) => step.id), ["g"]);
-  assert.equal(openai.ms, 300);
-  assert.equal(openai.effort, 0, "no attributed effort leaves the meter empty");
-  assert.equal(openai.effortLevel, undefined);
-  assert.equal(openai.effortLabel, undefined);
-  assert.equal(openai.role, "run");
-  assert.equal(openai.roleLabel, "Running");
-  assert.equal(openai.roleVerb, "Running");
-
-  assert.equal(openrouter.provider, "openrouter");
-  assert.equal(openrouter.id, "anthropic/claude", "everything after the first slash is the id");
-  assert.equal(openrouter.name, "Claude via OpenRouter");
-  assert.equal(openrouter.effort, 3);
-  assert.equal(openrouter.effortLevel, "high");
-  assert.equal(openrouter.role, "run");
-  assert.equal(openrouter.roleLabel, "Running");
-  assert.equal(openrouter.roleVerb, "Running");
-
-  assert.equal(bare.provider, "", "a key with no slash has no provider");
-  assert.equal(bare.id, "bare-model");
-  assert.equal(bare.name, "bare-model", "without a catalog or current match the id names it");
-  assert.equal(bare.effort, 0);
-  assert.equal(bare.effortLevel, undefined);
-  assert.equal(bare.effortLabel, undefined);
-  assert.equal(bare.role, "search");
-  assert.equal(bare.ms, 100);
+  assert.deepEqual(summary.steps.map((step) => step.modelName), [
+    "Claude Sonnet", undefined, "Claude via OpenRouter", "bare-model", undefined, "GPT-5",
+  ], "a catalog entry or the current model names it, and without either the id names it");
+  const bare = summary.steps[1]!;
+  assert.deepEqual(Object.keys(bare).filter((key) => key.startsWith("model")), [],
+    "an unattributed step carries no model key at all");
 });
 
-test("the page's current model only names an attributed model and never attributes an unattributed step", () => {
+test("the page's current model only names an attributed step and never attributes an unattributed one", () => {
   const currentModel = { provider: "openai", id: "gpt-5", name: "GPT-5" };
   const summary = reasoningSummary([thinking({ id: "a" }), call("read", { id: "b" })], { streaming: false, currentModel });
   assert.deepEqual(summary.steps.map((step) => step.model), [undefined, undefined]);
-  assert.deepEqual(summary.steps.map((step) => step.thinkingLevel), [undefined, undefined]);
-  assert.deepEqual(summary.models, [], "unattributed steps produce no model groups");
+  assert.deepEqual(summary.steps.map((step) => step.modelName), [undefined, undefined]);
+  assert.deepEqual(summary.models, [], "an unattributed stretch names no model, not even the page's current one");
 });
 
-test("a model's effort comes only from the effort the transcript attributed to its steps", () => {
+test("models group only what the transcript attributed, naming each from the catalog, the current model or its id", () => {
   const summary = reasoningSummary([
-    attributed(thinking({ id: "a" }), { model: "openai/gpt-5" }),
-    thinking({ id: "b" }),
-    attributed(thinking({ id: "c" }), { model: "openai/gpt-5", thinkingLevel: "max" }),
+    attributed(thinking({ id: "a", metrics: { durationMs: 1_000 } }), { model: "anthropic/claude-sonnet", thinkingLevel: "high" }),
+    call("read", { id: "b", metrics: { durationMs: 500 } }),
+    attributed(call("bash", { id: "c", status: "succeeded", metrics: { durationMs: 2_000 } }), {
+      model: "openrouter/anthropic/claude",
+    }),
+    attributed(call("bash", { id: "d", status: "succeeded", metrics: { durationMs: 300 } }), { model: "openai/gpt-5" }),
+    attributed(call("write", { id: "e", metrics: { durationMs: 100 } }), { model: "" }),
   ], {
     streaming: false,
     currentModel: { provider: "openai", id: "gpt-5", name: "GPT-5" },
+    models: [
+      { provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet" },
+      { provider: "openrouter", id: "anthropic/claude", name: "Claude via OpenRouter" },
+    ],
   });
-  assert.deepEqual(summary.steps.map((step) => step.thinkingLevel), [undefined, undefined, "max"]);
-  assert.deepEqual(summary.steps.map((step) => step.model), ["openai/gpt-5", undefined, "openai/gpt-5"]);
-  assert.equal(summary.models.length, 1);
-  assert.equal(summary.models[0]?.effort, 4);
-  assert.equal(summary.models[0]?.effortLevel, "max");
-  assert.equal(summary.models[0]?.effortLabel, "Maximum");
+  assert.deepEqual(summary.models.map((model) => model.key), [
+    "anthropic/claude-sonnet", "openrouter/anthropic/claude", "openai/gpt-5",
+  ], "one group per attributed model key, in first-appearance order, with no group for an unattributed step");
+  assert.deepEqual(summary.models.map((model) => [model.provider, model.id, model.name]), [
+    ["anthropic", "claude-sonnet", "Claude Sonnet"],
+    ["openrouter", "anthropic/claude", "Claude via OpenRouter"],
+    ["openai", "gpt-5", "GPT-5"],
+  ], "a catalog entry names a model, the current model names itself, and without either the id names it");
+  assert.deepEqual(summary.models.map((model) => model.steps.map((step) => step.id)), [
+    ["a"], ["c"], ["d"],
+  ], "each group keeps its own steps in transcript order");
+
+  const bare = reasoningSummary([attributed(call("read", { id: "r" }), { model: "bare-model" })], { streaming: false });
+  assert.deepEqual(bare.models.map((model) => [model.provider, model.id, model.name]), [["", "bare-model", "bare-model"]]);
 });
 
-test("a model's effort is the strongest level among its steps, breaking ties to the later level", () => {
-  const modelFor = (levels: (string | undefined)[]) => reasoningSummary(
-    levels.map((thinkingLevel, index) => attributed(
-      thinking({ id: `s${index}` }),
-      thinkingLevel === undefined ? { model: "p/m" } : { model: "p/m", thinkingLevel },
-    )),
-    { streaming: false },
-  ).models[0];
-
-  assert.equal(modelFor(["off"])?.effort, 0);
-  assert.equal(modelFor(["off"])?.effortLevel, "off");
-  assert.equal(modelFor(["off"])?.effortLabel, "Off");
-  assert.equal(modelFor(["minimal"])?.effort, 1);
-  assert.equal(modelFor(["minimal"])?.effortLabel, "Minimal");
-  assert.equal(modelFor(["minimal", "low"])?.effort, 1);
-  assert.equal(modelFor(["minimal", "low"])?.effortLevel, "low", "equal ranks keep the later level");
-  assert.equal(modelFor(["low", "minimal"])?.effortLevel, "low", "canonical order, not sequence order, picks the later level");
-  assert.equal(modelFor(["medium"])?.effort, 2);
-  assert.equal(modelFor(["high"])?.effort, 3);
-  assert.equal(modelFor(["medium", "xhigh"])?.effort, 4);
-  assert.equal(modelFor(["high", "max"])?.effortLevel, "max");
-  assert.equal(modelFor(["max", "ultra"])?.effortLevel, "ultra");
-  assert.equal(modelFor(["ultra", "xhigh"])?.effortLevel, "ultra");
-  assert.equal(modelFor(["xhigh", "high"])?.effortLevel, "xhigh", "the stronger level wins over high");
-  assert.equal(modelFor([undefined])?.effort, 0);
-  assert.equal(modelFor([undefined])?.effortLevel, undefined);
-  assert.equal(modelFor([undefined])?.effortLabel, undefined);
-  assert.equal(modelFor(["turbo"])?.effort, 0, "an unknown level ranks at zero");
-  assert.equal(modelFor(["turbo"])?.effortLevel, "turbo");
-  assert.equal(modelFor(["turbo"])?.effortLabel, undefined);
-  assert.equal(modelFor(["turbo", "off"])?.effortLevel, "off", "a known level wins a zero-rank tie");
-  assert.equal(modelFor(["turbo", "off"])?.effortLabel, "Off");
+test("a model's effort meter takes its highest attributed level and prints a word only for a named level", () => {
+  const effortOf = (levels: readonly (string | undefined)[]) => {
+    const summary = reasoningSummary(levels.map((level, index) => attributed(
+      call("read", { id: `r${index}`, status: "succeeded" }),
+      { model: "anthropic/claude", ...(level === undefined ? {} : { thinkingLevel: level }) },
+    )), { streaming: false });
+    const model = summary.models[0]!;
+    return [model.effort, model.effortLevel, model.effortLabel];
+  };
+  assert.deepEqual(effortOf([undefined]), [0, undefined, undefined], "nothing attributed is zero bars and no word");
+  assert.deepEqual(effortOf(["low"]), [1, "low", "Low"]);
+  assert.deepEqual(effortOf(["low", "high", "medium"]), [3, "high", "High"], "the highest rank wins over order");
+  assert.deepEqual(effortOf(["high", "low"]), [3, "high", "High"]);
+  assert.deepEqual(effortOf(["off"]), [0, "off", "Off"]);
+  assert.deepEqual(effortOf(["minimal"]), [1, "minimal", "Minimal"]);
+  assert.deepEqual(effortOf(["medium"]), [2, "medium", "Medium"]);
+  assert.deepEqual(effortOf(["xhigh"]), [4, "xhigh", "Extra high"]);
+  assert.deepEqual(effortOf(["max"]), [4, "max", "Maximum"]);
+  assert.deepEqual(effortOf(["low", "max"]), [4, "max", "Maximum"], "a tie inside one rank lets the stronger level name it");
+  assert.deepEqual(effortOf(["turbo"]), [0, "turbo", undefined], "an unknown level fills no bar and prints no word");
 });
 
-test("a model's role is the kind it spent the most measured time on, first kind on ties or with no measurements", () => {
+test("a model's role follows its most measured time, reads its verb while live and its past tense once settled", () => {
+  const measured = reasoningSummary([
+    attributed(call("read", { id: "r", status: "succeeded", metrics: { durationMs: 1_000 } }), { model: "openai/gpt" }),
+    attributed(call("bash", { id: "b", status: "succeeded", metrics: { durationMs: 5_000 } }), { model: "openai/gpt" }),
+    attributed(thinking({ id: "t", metrics: { durationMs: 2_000 } }), { model: "openai/gpt" }),
+  ], { streaming: false });
+  assert.deepEqual(
+    measured.models.map((model) => [model.role, model.roleLabel, model.roleVerb, model.roleDone, model.ms, model.running]),
+    [["run", "Running", "Running", "Ran", 8_000, false]],
+    "the run took the most measured time and reads its past tense once settled",
+  );
+
   const tie = reasoningSummary([
-    attributed(thinking({ id: "a", metrics: { durationMs: 200 } }), { model: "p/m" }),
-    attributed(call("read", { id: "b", metrics: { durationMs: 500 } }), { model: "p/m" }),
-    attributed(call("read", { id: "c", metrics: { durationMs: 200 } }), { model: "p/m" }),
-    attributed(call("edit", { id: "d", metrics: { durationMs: 700 } }), { model: "p/m" }),
+    attributed(call("read", { id: "r", status: "succeeded", metrics: { durationMs: 1_000 } }), { model: "openai/gpt" }),
+    attributed(call("bash", { id: "b", status: "succeeded", metrics: { durationMs: 1_000 } }), { model: "openai/gpt" }),
   ], { streaming: false });
-  assert.equal(tie.models[0]?.role, "read", "read and edit tie at 700ms; read appeared first");
-  assert.equal(tie.models[0]?.roleLabel, "Reading");
-  assert.equal(tie.models[0]?.roleVerb, "Reading");
-  assert.equal(tie.models[0]?.ms, 1_600);
-
-  const editWins = reasoningSummary([
-    attributed(thinking({ id: "a", metrics: { durationMs: 200 } }), { model: "p/m" }),
-    attributed(call("read", { id: "b", metrics: { durationMs: 500 } }), { model: "p/m" }),
-    attributed(call("edit", { id: "c", metrics: { durationMs: 800 } }), { model: "p/m" }),
-  ], { streaming: false });
-  assert.equal(editWins.models[0]?.role, "edit");
-  assert.equal(editWins.models[0]?.roleLabel, "Editing");
+  assert.equal(tie.models[0]?.role, "read", "a tie falls to the first kind the model ran");
+  assert.equal(tie.models[0]?.roleDone, "Read");
 
   const unmeasured = reasoningSummary([
-    attributed(thinking({ id: "a" }), { model: "p/m" }),
-    attributed(call("bash", { id: "b" }), { model: "p/m" }),
+    attributed(thinking({ id: "t" }), { model: "openai/gpt" }),
+    attributed(call("bash", { id: "b", status: "succeeded" }), { model: "openai/gpt" }),
   ], { streaming: false });
-  assert.equal(unmeasured.models[0]?.role, "reasoning", "with no measurements the first kind holds the role");
-  assert.equal(unmeasured.models[0]?.ms, undefined);
-});
+  assert.equal(unmeasured.models[0]?.role, "reasoning", "nothing measured keeps the first kind it ran");
+  assert.equal(unmeasured.models[0]?.roleDone, "Reasoned");
 
-test("a model sums its steps' input and output tokens and cost when any step reported them", () => {
-  const summary = reasoningSummary([
-    attributed(thinking({ id: "a", metrics: { inputTokens: 100, outputTokens: 20, costUsd: 0.01 } }), { model: "p/m" }),
-    attributed(call("read", { id: "b", metrics: { inputTokens: 50 } }), { model: "p/m" }),
-    attributed(call("edit", { id: "c", metrics: { outputTokens: 30 } }), { model: "p/m" }),
-    attributed(call("bash", { id: "d", metrics: { durationMs: 100 } }), { model: "p/m" }),
-  ], { streaming: false });
-  assert.equal(summary.models[0]?.tokens, 200);
-  assert.equal(summary.models[0]?.costUsd, 0.01);
-  assert.equal(summary.models[0]?.ms, 100);
+  const live = reasoningSummary([
+    attributed(call("bash", { id: "b", status: "running", metrics: { timestamp: 1_000 } }), { model: "openai/gpt" }),
+  ], { streaming: true, now: 4_000 });
+  assert.deepEqual(
+    live.models.map((model) => [model.running, model.roleVerb, model.roleDone]),
+    [[true, "Running", "Ran"]],
+    "a running model carries its present-tense verb beside the settled word",
+  );
 
-  const zero = reasoningSummary([
-    attributed(thinking({ id: "z", metrics: { inputTokens: 0, outputTokens: 0, costUsd: 0 } }), { model: "p/m" }),
-  ], { streaming: false });
-  assert.equal(zero.models[0]?.tokens, 0, "a reported zero is a measurement");
-  assert.equal(zero.models[0]?.costUsd, 0);
-
-  const none = reasoningSummary([
-    attributed(thinking({ id: "n", metrics: { durationMs: 10 } }), { model: "p/m" }),
-  ], { streaming: false });
-  const model = none.models[0];
-  assert.ok(model);
-  assert.equal(model.tokens, undefined);
-  assert.equal(model.costUsd, undefined);
-  assert.deepEqual(Object.keys(model).filter((key) => key === "tokens" || key === "costUsd"), []);
-});
-
-test("the running model is the first running step with a model, and a model runs while any of its steps does", () => {
-  const summary = reasoningSummary([
-    attributed(call("bash", { id: "a", status: "succeeded" }), { model: "p/one" }),
-    call("read", { id: "b", status: "running" }),
-    attributed(call("bash", { id: "c", status: "running" }), { model: "p/two" }),
-    attributed(call("bash", { id: "d", status: "running" }), { model: "p/one" }),
+  const settledWithRunning = reasoningSummary([
+    attributed(call("read", { id: "r", status: "succeeded", metrics: { durationMs: 2_000 } }), { model: "openai/gpt", thinkingLevel: "high" }),
+    attributed(call("bash", { id: "b", status: "succeeded", metrics: { durationMs: 500 } }), { model: "openai/gpt", thinkingLevel: "low" }),
   ], { streaming: true, now: 10_000 });
-  assert.equal(summary.runningModel, "p/two", "a running step without a model is skipped");
-  const one = summary.models.find((model) => model.key === "p/one");
-  const two = summary.models.find((model) => model.key === "p/two");
-  assert.equal(one?.running, true);
-  assert.equal(two?.running, true);
+  assert.equal(settledWithRunning.models[0]?.running, false, "a model whose steps all settled is never marked running");
+  assert.equal(settledWithRunning.models[0]?.roleDone, "Read");
+});
 
-  const settled = reasoningSummary([
-    attributed(thinking({ id: "a", metrics: { completedAt: 1_000 } }), { model: "p/one" }),
+test("a model sums only the tokens and cost its own steps measured", () => {
+  const measured = reasoningSummary([
+    attributed(thinking({ id: "a", metrics: { durationMs: 1_000, inputTokens: 100, outputTokens: 20, costUsd: 0.1 } }), { model: "anthropic/claude" }),
+    attributed(call("bash", { id: "b", status: "succeeded", metrics: { durationMs: 1_000, inputTokens: 50, costUsd: 0.02 } }), { model: "anthropic/claude" }),
+    attributed(call("read", { id: "c", status: "succeeded", metrics: { durationMs: 500 } }), { model: "anthropic/claude" }),
+    call("read", { id: "d", status: "succeeded", metrics: { inputTokens: 999, outputTokens: 999, costUsd: 9 } }),
   ], { streaming: false });
-  assert.equal(settled.runningModel, undefined);
-  assert.equal(settled.models[0]?.running, false);
+  assert.equal(measured.models[0]?.tokens, 170, "the tokens of both measured steps add up, the third measured none");
+  assert.ok(Math.abs((measured.models[0]?.costUsd ?? 0) - 0.12) < 1e-9,
+    "both measured costs add up, and an unattributed step's cost joins no model");
+  assert.equal(measured.models[0]?.steps.length, 3, "an unattributed step belongs to no model's steps");
 
-  const unmodeled = reasoningSummary([call("read", { status: "running" })], { streaming: true, now: 10_000 });
-  assert.equal(unmodeled.runningModel, undefined);
+  const unmeasured = reasoningSummary([
+    attributed(call("read", { id: "r", status: "succeeded", metrics: { durationMs: 500 } }), { model: "anthropic/claude" }),
+  ], { streaming: false });
+  assert.equal(unmeasured.models[0]?.tokens, undefined, "a model whose steps measured no tokens carries none");
+  assert.equal(unmeasured.models[0]?.costUsd, undefined, "and no invented cost");
+  assert.equal("tokens" in unmeasured.models[0]!, false);
+  assert.equal("costUsd" in unmeasured.models[0]!, false);
 });
 
 test("failed counts errors and failed tool calls, counting one failed call once", () => {
@@ -596,7 +546,6 @@ test("a settled summary is deterministic, ignoring now and the wall clock", () =
     const second = reasoningSummary(items, { streaming: false, now: 9_999_999 });
     assert.deepEqual(first, second);
     assert.equal(first.ms, 4_000);
-    assert.equal(first.runningModel, undefined);
     assert.deepEqual(first.steps.map((step) => step.running), [false, false, false]);
     assert.equal(spy.mock.calls.length, 0);
   } finally {
@@ -607,8 +556,103 @@ test("a settled summary is deterministic, ignoring now and the wall clock", () =
 test("an empty trail is a quiet empty summary", () => {
   assert.deepEqual(reasoningSummary([], { streaming: false }), {
     steps: [], kinds: [], models: [], sources: [], failed: 0, live: false,
+    work: "thought", liveLabel: "Thinking…",
   });
   assert.deepEqual(reasoningSummary([], { streaming: true, now: 1_000 }), {
     steps: [], kinds: [], models: [], sources: [], failed: 0, live: true,
+    work: "thought", liveLabel: "Thinking…",
   });
+});
+
+test("a summary says whether it only thought or worked, and a tool or error makes it work", () => {
+  assert.equal(reasoningSummary([thinking({ id: "a" }), thinking({ id: "b" })], { streaming: false }).work, "thought");
+  assert.equal(reasoningSummary([thinking({ id: "a" }), call("read", { id: "b" })], { streaming: false }).work, "worked");
+  assert.equal(reasoningSummary([call("bash", { id: "a" })], { streaming: false }).work, "worked");
+  assert.equal(reasoningSummary([error({ id: "a" })], { streaming: false }).work, "worked", "a failure is work, not thought");
+  assert.equal(reasoningSummary([], { streaming: false }).work, "thought");
+});
+
+test("a live summary names what it is doing from its running step, else its newest, else thought", () => {
+  assert.equal(reasoningSummary([], { streaming: true, now: 1_000 }).liveLabel, "Thinking…");
+  assert.equal(reasoningSummary([thinking({ id: "th" })], { streaming: true, now: 10_000 }).liveLabel, "Thinking…");
+  assert.equal(reasoningSummary([call("bash", { id: "b", status: "running" })], { streaming: true, now: 10_000 }).liveLabel, "Working…");
+  assert.equal(reasoningSummary([
+    call("bash", { id: "b", status: "running" }),
+    thinking({ id: "th", metrics: { completedAt: 5_000 } }),
+  ], { streaming: true, now: 10_000 }).liveLabel, "Working…", "a running step speaks over a newer settled one");
+  assert.equal(reasoningSummary([call("read", { id: "r", status: "succeeded" })], { streaming: false }).liveLabel, "Working…",
+    "a settled summary still carries its newest step's live words for a later live redraw");
+});
+
+test("compact counts skip a thought-only stretch and print the rest in canonical order with a +N tail", () => {
+  const onlyThought = reasoningSummary([thinking({ id: "a", metrics: { durationMs: 1_900 } })], { streaming: false });
+  assert.equal(reasoningCounts(onlyThought), "", "`Thought for 1.9s` already says it, so no `1 thought` follows");
+  assert.equal(reasoningCounts(reasoningSummary([], { streaming: false })), "");
+
+  const order = reasoningSummary([
+    thinking({ id: "t1" }),
+    call("web_fetch", { id: "t2" }),
+    call("browser", { id: "t3" }),
+    call("bash", { id: "t4" }),
+    call("grep", { id: "t5" }),
+    call("read", { id: "t6" }),
+    call("write", { id: "t7" }),
+    call("apply_patch", { id: "t8" }),
+    call("codemode", { id: "t9" }),
+    error({ id: "t10" }),
+  ], { streaming: false });
+  assert.equal(reasoningCounts(order, 20), "1 edit, 1 write, 1 read, 1 search, 1 run, 1 fetch, 1 browser step, 1 call, 1 error, 1 thought",
+    "canonical order, never appearance order");
+
+  const counts = reasoningSummary([
+    call("bash", { id: "b1", status: "succeeded" }),
+    thinking({ id: "t1" }),
+    call("bash", { id: "b2", status: "succeeded" }),
+  ], { streaming: false });
+  assert.equal(reasoningCounts(counts), "2 runs, 1 thought", "plural nouns follow their number");
+
+  const many = reasoningSummary([
+    call("apply_patch", { id: "e1" }),
+    call("apply_patch", { id: "e2" }),
+    call("read", { id: "r1" }),
+    call("bash", { id: "b1" }),
+    error({ id: "x1" }),
+  ], { streaming: false });
+  assert.equal(reasoningCounts(many), "2 edits, 1 read, 1 run, +1", "three kinds shown, the rest in the tail");
+  assert.equal(reasoningCounts(many, 1), "2 edits, +3");
+  assert.equal(reasoningCounts(many, 0), "");
+
+  const single = reasoningSummary([call("bash", { id: "b1" })], { streaming: false });
+  assert.equal(reasoningCounts(single), "1 run");
+
+  const two = reasoningSummary([thinking({ id: "t1" }), thinking({ id: "t2" }), error({ id: "x1" })], { streaming: false });
+  assert.equal(reasoningCounts(two), "1 error, 2 thoughts", "a stretch with an error counts, and repeats its plurals");
+});
+
+test("a settled announcement reads what it did, how long, what it counted and how many steps", () => {
+  const worked = reasoningSummary([
+    call("bash", { id: "b1", status: "succeeded", metrics: { durationMs: 2_900 } }),
+    thinking({ id: "t1", metrics: { durationMs: 1_900 } }),
+  ], { streaming: false });
+  assert.equal(worked.ms, 4_800);
+  assert.equal(reasoningAnnouncement(worked), "Worked for 4.8s, 1 run, 1 thought, 2 steps");
+
+  const thought = reasoningSummary([thinking({ id: "t1", metrics: { durationMs: 1_900 } })], { streaming: false });
+  assert.equal(reasoningAnnouncement(thought), "Thought for 1.9s, 1 step");
+
+  const unmeasured = reasoningSummary([call("bash", { id: "b1", status: "succeeded" })], { streaming: false });
+  assert.equal(reasoningAnnouncement(unmeasured), "Worked, 1 run, 1 step");
+
+  const manySteps = reasoningSummary([
+    call("read", { id: "r1", metrics: { durationMs: 1_000 } }),
+    call("read", { id: "r2", metrics: { durationMs: 1_000 } }),
+    call("read", { id: "r3", metrics: { durationMs: 1_000 } }),
+    call("read", { id: "r4", metrics: { durationMs: 1_000 } }),
+  ], { streaming: false });
+  assert.equal(reasoningAnnouncement(manySteps), "Worked for 4.0s, 4 reads, 4 steps");
+
+  const live = reasoningSummary([thinking({ id: "t1" })], { streaming: true, now: 10_000 });
+  assert.equal(reasoningAnnouncement(live), "", "a live stretch announces nothing; it is still going");
+  assert.equal(reasoningAnnouncement(reasoningSummary([], { streaming: false })), "",
+    "an empty stretch has nothing to announce");
 });

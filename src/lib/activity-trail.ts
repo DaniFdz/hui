@@ -1,7 +1,7 @@
 /**
  * What a stretch's calls prove and how a call measures its clock: the duration a tool row draws, and the file,
  * pull-request, issue and session references a call can prove from its own call data. Pure wording and extraction, so
- * the Reasoning Summary card (`lib/reasoning-summary.ts`), `views/chat/reasoning-summary.ts` and the tool row helpers
+ * the activity trail (`lib/reasoning-summary.ts`, `views/chat/reasoning-summary.ts`) and the tool row helpers
  * (`views/chat/tool-call-group.ts`) only draw what this decides.
  */
 import { toolFilePath } from "./tool-cards.ts";

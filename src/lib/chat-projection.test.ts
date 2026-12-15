@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { formatSubagentCompletionEvent } from "./subagent-completion.ts";
-import { activityLabel, attributedMessage, browserPreviewRow, projectChatTranscript, rowOfMessage, transcriptWindowStart, TRANSCRIPT_WINDOW_ROWS, workingLabel, workingStatus } from "./chat-projection.ts";
+import { activityLabel, attributedMessage, browserPreviewRow, projectChatTranscript, rowOfMessage, transcriptWindowStart, TRANSCRIPT_WINDOW_ROWS, workingIndicatorRedundant, workingLabel, workingStatus, type WorkingPhase } from "./chat-projection.ts";
 import type { BotMemoryStatus } from "../api/schema/bots.ts";
 
 test("a message HUI delivered names its sender and keeps only what they wrote", () => {
@@ -234,6 +234,23 @@ test("a bot's working label says its memory is summarizing", () => {
     "a tool that is still running says what the turn is doing, whatever the memory is up to",
   );
   assert.equal(workingLabel(reading, memory({ waiting: true, built: 2, pending: 3 })), "Reading files…");
+});
+
+test("the working indicator steps aside only for a live summary fold that already says what it would", () => {
+  const status = (phase: WorkingPhase, label = "Working…") => ({ phase, label });
+  assert.equal(workingIndicatorRedundant(status("tool", "Running command…"), true), true);
+  assert.equal(workingIndicatorRedundant(status("thinking", "Thinking…"), true), true);
+  assert.equal(workingIndicatorRedundant(status("working"), true), true);
+
+  assert.equal(workingIndicatorRedundant(status("writing", "Writing response…"), true), false,
+    "the fold says nothing while the reply streams, so the indicator still says it is writing");
+  assert.equal(workingIndicatorRedundant(status("memory", "Summarizing memory…"), true), false);
+  assert.equal(workingIndicatorRedundant(status("memory-failing", "Memory summaries retrying: boom"), true), false);
+
+  const phases: readonly WorkingPhase[] = ["tool", "thinking", "working", "writing", "memory", "memory-failing"];
+  for (const phase of phases) {
+    assert.equal(workingIndicatorRedundant(status(phase), false), false, `${phase} without a live summary fold`);
+  }
 });
 
 test("collapses a long tool-heavy run into one activity row", () => {
