@@ -10,6 +10,7 @@ import "./styles/openclaw-reference/components.css";
 import "./styles/openclaw-shell.css";
 import "./styles/openclaw-workspaces.css";
 import "./styles/openclaw-chat.css";
+import "./styles/code-block.css";
 import "./styles/openclaw-launch.css";
 import "./styles/card-grid.css";
 import "./styles/web-awesome.css";
@@ -70,7 +71,7 @@ async function resolveAppearance(): Promise<void> {
   // The gateway's settings no longer carry appearance, but every page reads them, so they still load beside the
   // theme files rather than after the first render.
   await Promise.all([loadThemes(), loadSettings()]);
-  applyThemeMode(appearance.themeMode, (await applyTheme(appearance.theme)) ?? "both");
+  applyThemeMode(appearance.themeMode, (await applyTheme(appearance.theme, { transition: false })) ?? "both");
   rememberBootLook(appearance.themeMode);
 }
 

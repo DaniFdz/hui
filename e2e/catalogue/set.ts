@@ -53,7 +53,7 @@ const cases: UseCase[] = [
   {
     id: "SET-005",
     title: "Choose a theme",
-    behaviour: "Appearance → Theme shows a card per built-in theme, including OpenClaw's Miami (an imported theme's card is SET-008); choosing one marks it pressed, recolours the whole app at once and stays chosen after a reload, in this device's own storage. A theme whose file fails to load is not applied and the previous card stays selected; with no theme list the section says “No themes could be loaded; the built-in defaults are in use.”.",
+    behaviour: "Appearance → Theme shows a card per built-in theme, including OpenClaw's Miami (an imported theme's card is SET-008); choosing one marks it pressed, recolours the whole app at once and stays chosen after a reload, in this device's own storage. The recolour is one circular reveal that grows out of the middle of the window over 300ms, and a page that asks for reduced motion recolours at once. A theme whose file fails to load is not applied and the previous card stays selected; with no theme list the section says “No themes could be loaded; the built-in defaults are in use.”.",
     spec: ["SPEC.md#behaviour", "docs/api.md#get-__huithemes", "docs/api.md#get-__huithemesfilekey"],
     surfaces: ["settings-page:appearance", "appearance:theme", "route:GET /__hui/themes", "route:GET /__hui/themes/file/:key", "route:PUT /__hui/settings"],
     web: "required",
@@ -1011,7 +1011,7 @@ const cases: UseCase[] = [
     id: "SET-103",
     title: "Choose a value with HUI's picker",
     behaviour:
-      "Every choice HUI owns is one control that names its field and its chosen value, and opens one list. The chosen row is marked, the arrows move the highlight, Enter chooses the highlighted row and returns to the control, and Escape closes the list without choosing and returns to the control. A searchable picker (“Terminal font”) opens with its field focused: typing keeps only the rows that match, with no match it says “No matches”, and the chosen face is drawn on the control. The list is the picker's own, scrolls inside the screen, and its rows keep the Settings control height.",
+      "Every choice HUI owns is one control that names its field and its chosen value, and opens one list. The chosen row is marked, the arrows move the highlight, Enter chooses the highlighted row and returns to the control, and Escape closes the list without choosing and returns to the control. The list arrives with a short rise and fade instead of blinking open, and closing it stays instant. A searchable picker (“Terminal font”) opens with its field focused: typing keeps only the rows that match, with no match it says “No matches”, and the chosen face is drawn on the control. The list is the picker's own, scrolls inside the screen, and its rows keep the Settings control height.",
     spec: ["SPEC.md#behaviour"],
     surfaces: ["settings-page:appearance"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],

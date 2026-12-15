@@ -179,6 +179,7 @@ export const SessionView = Type.Object({
   /** The mode an Autonomous session runs in; absent on a session that is not one. */
   autonomousMode: Type.Optional(AutonomousMode),
   goal: Type.Optional(SessionGoal),
+  connectors: Type.Optional(Type.Record(Type.String(), Type.Boolean())),
   createdAt: Type.String(),
   updatedAt: Type.String(),
 }, { $id: "SessionView" });
@@ -190,6 +191,7 @@ const groupDefaults = {
   workspaceMode: Type.Optional(Type.Union([Type.Literal("branch"), Type.Literal("worktree")])),
   baseRef: Type.Optional(Type.String()),
   worker: Type.Optional(Type.String()),
+  connectors: Type.Optional(Type.Record(Type.String(), Type.Boolean())),
   /** The mode New Session pre-selects for this group, and the mode a Chief of Staff's sessions start in; absent inherits
    * Settings' Autonomous default. */
   autonomousMode: Type.Optional(AutonomousMode),
@@ -301,6 +303,11 @@ export type SessionPromptResponse = Static<typeof SessionPromptResponse>;
 export const SessionFastResponse = Type.Object({ fast: Type.Boolean() }, { $id: "SessionFastResponse" });
 export type SessionFastResponse = Static<typeof SessionFastResponse>;
 
+export const SessionConnectorsRequest = Type.Object({
+  connectors: Type.Record(Type.String(), Type.Boolean()),
+}, { $id: "SessionConnectorsRequest" });
+export type SessionConnectorsRequest = Static<typeof SessionConnectorsRequest>;
+
 /** Either spelling of the choice: `mode` is the three-way control's, `autonomous` the toggle's. Flipping the toggle on
  * means `plan-first`; a mode of `off` clears it. */
 export const SessionAutonomousRequest = Type.Object({
@@ -358,6 +365,7 @@ export const sessionActionRouteSchemas = [
   { method: "DELETE", path: "/__hui/sessions/:id/compact", response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/fork", response: SessionResponse },
   { method: "POST", path: "/__hui/sessions/:id/fast", response: SessionFastResponse },
+  { method: "POST", path: "/__hui/sessions/:id/connectors", request: SessionConnectorsRequest, response: SessionResponse },
   { method: "POST", path: "/__hui/sessions/:id/autonomous", request: SessionAutonomousRequest, response: SessionAutonomousResponse },
   { method: "POST", path: "/__hui/sessions/:id/queue", request: SessionQueueRequest, response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/goal", request: SessionGoalRequest, response: SessionResponse },

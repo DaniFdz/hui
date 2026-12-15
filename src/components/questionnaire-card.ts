@@ -11,18 +11,31 @@
  * The card folds to one row, keeping every pick and the progress, so the
  * operator can read the conversation it covers and open it again where they
  * left it.
+ *
+ * Once the answer is sent the card is `resolved`: it draws one confirmed row
+ * in place of the question, and collapses once to that row's own height. The
+ * row — what was recorded, and that it was — touches nothing and takes no
+ * second answer, and it stays in the dock under every later turn for the rest
+ * of the chat: it is content, not a confirmation that expires. The row carries
+ * no `role="status"` of its own: the chat's dock around the card is the live
+ * region that announces it, once.
  */
-import { html, nothing } from "lit";
+import { html, nothing, type PropertyValues } from "lit";
 import { live } from "lit/directives/live.js";
 import { HuiElement } from "../lit/hui-element.ts";
 import { icons } from "../lib/icons.ts";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
+import { markdownBlocks } from "../lib/markdown/blocks.ts";
+import { prefersReducedMotion } from "../lib/motion.ts";
+import { loadViewAssets } from "../lib/view-assets.ts";
 import type { QuestionResponse, RuntimeQuestion } from "../api/sessions.ts";
 import type { QuestionnaireOption, QuestionnaireQuestion } from "../api/schema/sessions.ts";
 import type { SliderChange } from "./ui-sdk/slider.ts";
 import "./widget-card.ts";
 // Registers `<hui-slider>`, HUI's slider: the SDK's where the browser supports it, HUI's own native range below it.
 import "./ui-sdk/slider.ts";
+
+loadViewAssets(() => import("../styles/questionnaire-card.css"));
 
 type Draft = { selected: string[]; custom: string; customChosen: boolean; slider: number; text: string };
 
@@ -71,6 +84,16 @@ export function answeredCount(questions: readonly QuestionnaireQuestion[], draft
   return questions.filter((question, index) => answered(question, drafts[index] ?? emptyDraft(question))).length;
 }
 
+/** What one answer recorded, as the confirmed row says it back: the pick or the words of the question the card asks, a
+ * slider's value as it reads, or nothing when the card asked several and says how many instead. */
+export function recordedAnswer(question: QuestionnaireQuestion | undefined, draft: Draft | undefined): string {
+  if (!question || !draft) return "";
+  if (question.input === "text") return draft.text.trim();
+  if (question.input === "slider") return sliderLabel(question, draft.slider);
+  const typed = draft.customChosen ? draft.custom.trim() : "";
+  return typed || draft.selected.join(", ");
+}
+
 /** A slider value as the operator reads it: grouped digits, then its unit. */
 function sliderLabel(question: QuestionnaireQuestion, value: number): string {
   const step = question.step ?? 1;
@@ -100,9 +123,12 @@ export class QuestionnaireCard extends HuiElement {
     drafts: { state: true },
     previewed: { state: true },
     collapsed: { state: true },
+    resolved: { attribute: false },
   };
   declare prompt: RuntimeQuestion;
   declare onAnswer: (answer: QuestionResponse) => void;
+  /** The answer is sent: the card draws its confirmed row from here on. */
+  declare resolved: boolean;
   /** Unique within the page: two panes can show a card each. */
   declare idPrefix: string;
   declare private step: number;
@@ -117,6 +143,11 @@ export class QuestionnaireCard extends HuiElement {
    */
   #hover = typeof matchMedia === "function" ? matchMedia("(hover: hover)") : undefined;
   #promptId = "";
+  /** The height the card was read at: the one collapse starts there and forgets it, so a later render that hands the
+   * card `resolved` again neither restarts it nor grows the card back. */
+  #readHeight: number | undefined;
+  /** Whether the answer that settled this card was a cancel, which records nothing. */
+  #cancelled = false;
 
   constructor() {
     super();
@@ -126,13 +157,26 @@ export class QuestionnaireCard extends HuiElement {
     this.drafts = [];
     this.previewed = [];
     this.collapsed = false;
+    this.resolved = false;
   }
 
   private get questions(): readonly QuestionnaireQuestion[] {
     return this.prompt.questions ?? [];
   }
 
-  protected override willUpdate(): void {
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has("resolved")) {
+      if (this.resolved && this.#readHeight === undefined) {
+        // The render that draws the confirmation cannot measure the card it replaces, so the height it collapses from
+        // is read here, while the question is still on screen. Focus leaves with it, before the card has nothing to hold it.
+        this.#readHeight = this.querySelector("form")?.getBoundingClientRect().height;
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && this.contains(focused)) focused.blur();
+      } else if (changed.get("resolved") === true) {
+        // A refused answer puts the questions back as they were, so the control they left with takes the focus again.
+        void this.updateComplete.then(() => this.focusCurrent());
+      }
+    }
     // A snapshot re-sends the same card; only a new one starts over.
     if (this.prompt.id === this.#promptId) return;
     this.#promptId = this.prompt.id;
@@ -141,6 +185,23 @@ export class QuestionnaireCard extends HuiElement {
     this.previewed = this.questions.map((question) => Math.max(0, question.options.findIndex((option) => optionPreview(option))));
     // A new call's questions open in full: only this card's operator folds it.
     this.collapsed = false;
+    this.#cancelled = false;
+  }
+
+  /** The one collapse from the card the operator answered to the row it keeps: it ends at the row's own measured
+   * height, and that row is what stays on screen. A window that asked for less motion is handed the row at once. */
+  protected override updated(): void {
+    const read = this.#readHeight;
+    const form = read === undefined ? null : this.querySelector("form");
+    if (!form) return;
+    this.#readHeight = undefined;
+    const row = form.getBoundingClientRect().height;
+    if (prefersReducedMotion()) return;
+    // Clipped for the length of the animation only, and with no fill: when it ends the card is its row, at rest.
+    form.style.overflow = "hidden";
+    const collapse = form.animate([{ height: `${read}px` }, { height: `${row}px` }],
+      { duration: 300, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+    void collapse.finished.catch(() => {}).then(() => { form.style.overflow = ""; });
   }
 
   /** The control the card focuses when it opens or changes question. */
@@ -185,7 +246,7 @@ export class QuestionnaireCard extends HuiElement {
 
   /** Folds the card to one row, or opens it again where the operator left it. */
   #fold(folded: boolean): void {
-    if (this.collapsed === folded) return;
+    if (this.resolved || this.collapsed === folded) return;
     this.collapsed = folded;
     void this.updateComplete.then(() => {
       if (folded) this.querySelector<HTMLElement>(".chat-question-panel__collapsed-button")?.focus();
@@ -200,11 +261,23 @@ export class QuestionnaireCard extends HuiElement {
   }
 
   #submit(): void {
+    if (this.resolved) return;
     if (!this.drafts.some((draft, index) => answered(this.questions[index]!, draft))) return;
+    // A cancel that never left HUI, or an answer that was refused and restored, leaves the mark behind: this one is an
+    // answer, and the row it confirms says so.
+    this.#cancelled = false;
     this.onAnswer({ answers: this.drafts.map((draft, index) => draftReply(this.questions[index]!, draft)) });
   }
 
+  /** Sends a cancel, which the confirmed row says in place of an answer. */
+  #cancel(): void {
+    this.#cancelled = true;
+    this.onAnswer({ cancelled: true });
+  }
+
   #keydown(event: KeyboardEvent): void {
+    // A sent answer leaves nothing to answer: no key reaches the card again.
+    if (this.resolved) return;
     // An input method's Enter and Escape belong to its composition.
     if (event.isComposing) return;
     // Folded, the bar's own Enter and Space open the card. Escape does too, since
@@ -224,7 +297,7 @@ export class QuestionnaireCard extends HuiElement {
       // worth more than a keystroke: the first Escape only leaves the field, for the options.
       event.preventDefault();
       if (field && field.value.trim()) this.focusCurrent();
-      else this.onAnswer({ cancelled: true });
+      else this.#cancel();
       return;
     }
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -290,7 +363,27 @@ export class QuestionnaireCard extends HuiElement {
     </form>`;
   }
 
+  /** The card once its answer is sent: one row that says what was recorded, in place of the question and its footer.
+   * It carries no control at all, so nothing on it can be pressed or typed into, and it is what the card keeps. */
+  #renderResolved() {
+    const several = this.questions.length > 1;
+    const label = this.#cancelled ? "Cancelled" : several ? "Answers sent" : "Answer sent";
+    // "Answers sent" already says how it went; the count earns its place only when some question was left blank.
+    const answered = answeredCount(this.questions, this.drafts);
+    const recorded = this.#cancelled ? ""
+      : several ? (answered < this.questions.length ? `${answered} of ${this.questions.length}` : "")
+        : recordedAnswer(this.questions[0], this.drafts[0]);
+    return html`<form class="session-question-card chat-question-panel questionnaire-card" data-testid="question-card">
+      <p class="questionnaire-card__resolved" data-testid="question-resolved">
+        <span class="questionnaire-card__resolved-mark" aria-hidden="true">${icons.check}</span>
+        <span class="questionnaire-card__resolved-label">${label}</span>
+        ${recorded ? html`<span class="questionnaire-card__resolved-detail">${recorded}</span>` : nothing}
+      </p>
+    </form>`;
+  }
+
   protected override render() {
+    if (this.resolved) return this.#renderResolved();
     const questions = this.questions;
     const question = questions[this.step];
     if (!question) return nothing;
@@ -354,12 +447,12 @@ export class QuestionnaireCard extends HuiElement {
               <hui-widget-card compact .widgetTitle=${`${previewOption?.label ?? question.header} preview`} .code=${preview.value}></hui-widget-card>
             </div>`
           : preview
-            ? html`<div class="questionnaire-card__preview" aria-label="Preview" role="region"><div class="chat-text">${renderMarkdown(preview.value)}</div></div>`
+            ? html`<div class="questionnaire-card__preview" aria-label="Preview" role="region"><div class="chat-text" ${markdownBlocks()}>${renderMarkdown(preview.value)}</div></div>`
             : nothing}
       </div>`}
       <footer class="chat-question-panel__footer">
         ${this.step > 0 ? html`<button type="button" class="btn btn--sm chat-question-panel__back" @click=${() => this.#go(this.step - 1)}>Back</button>` : nothing}
-        <button type="button" class="btn btn--sm chat-question-panel__skip" @click=${() => this.onAnswer({ cancelled: true })}>Cancel</button>
+        <button type="button" class="btn btn--sm chat-question-panel__skip" @click=${() => this.#cancel()}>Cancel</button>
         <button type="submit" class="btn btn--sm primary" ?disabled=${last && !this.drafts.some((draft, index) => answered(this.questions[index]!, draft))}>${last ? "Submit" : html`Next <span class="questionnaire-card__arrow" aria-hidden="true">→</span>`}</button>
       </footer>
     </form>`;

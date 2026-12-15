@@ -18,7 +18,7 @@
   inset-inline-end: 0;
   width: 1px;
   background: transparent;
-  transition: background 150ms ease-out, width 150ms ease-out;
+  transition: background var(--duration-normal) var(--ease-out), width var(--duration-normal) var(--ease-out);
 }
 
 .hui-panel-resizer:hover::after,

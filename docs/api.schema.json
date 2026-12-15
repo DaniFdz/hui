@@ -3041,6 +3041,7 @@
         "files",
         "shell",
         "hui",
+        "connector",
         "extension",
         "bots"
       ]
@@ -5045,6 +5046,660 @@
           "const": "overflow"
         }
       ]
+    },
+    "ConnectorError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "ConnectorExposure": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "codemode"
+        },
+        {
+          "type": "string",
+          "const": "deferred"
+        },
+        {
+          "type": "string",
+          "const": "direct"
+        }
+      ]
+    },
+    "ConnectorInput": {
+      "type": "object",
+      "required": [
+        "name",
+        "transport"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "transport": {
+          "$ref": "#/$defs/ConnectorTransport"
+        },
+        "url": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "string"
+            }
+          }
+        },
+        "secretHeaders": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "$ref": "#/$defs/ConnectorSecretPatch"
+            }
+          }
+        },
+        "oauth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectorOAuthInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "env": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "string"
+            }
+          }
+        },
+        "secretEnv": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "$ref": "#/$defs/ConnectorSecretPatch"
+            }
+          }
+        },
+        "defaultEnabled": {
+          "type": "boolean"
+        },
+        "exposure": {
+          "$ref": "#/$defs/ConnectorExposure"
+        },
+        "toolExposure": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "$ref": "#/$defs/ConnectorToolExposure"
+            }
+          }
+        },
+        "timeout": {
+          "type": "number"
+        }
+      }
+    },
+    "ConnectorLogin": {
+      "type": "object",
+      "required": [
+        "id",
+        "connectorId",
+        "phase",
+        "message"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "connectorId": {
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/ConnectorLoginPhase"
+        },
+        "message": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "redirectUrl": {
+          "type": "string"
+        }
+      }
+    },
+    "ConnectorLoginPhase": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "pending"
+        },
+        {
+          "type": "string",
+          "const": "complete"
+        },
+        {
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "type": "string",
+          "const": "cancelled"
+        }
+      ]
+    },
+    "ConnectorOAuthInput": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "clientSecret": {
+          "$ref": "#/$defs/ConnectorSecretPatch"
+        },
+        "callbackPort": {
+          "type": "number"
+        },
+        "callbackUrl": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "clientName": {
+          "type": "string"
+        },
+        "clientRegistration": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "auto"
+            },
+            {
+              "type": "string",
+              "const": "dcr"
+            },
+            {
+              "type": "string",
+              "const": "cimd"
+            }
+          ]
+        },
+        "authServerMetadataUrl": {
+          "type": "string"
+        }
+      }
+    },
+    "ConnectorOAuthRedirectRequest": {
+      "type": "object",
+      "required": [
+        "redirectUrl"
+      ],
+      "properties": {
+        "redirectUrl": {
+          "type": "string"
+        }
+      }
+    },
+    "ConnectorOAuthView": {
+      "type": "object",
+      "required": [
+        "hasClientSecret"
+      ],
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "hasClientSecret": {
+          "type": "boolean"
+        },
+        "callbackPort": {
+          "type": "number"
+        },
+        "callbackUrl": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "clientName": {
+          "type": "string"
+        },
+        "clientRegistration": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "auto"
+            },
+            {
+              "type": "string",
+              "const": "dcr"
+            },
+            {
+              "type": "string",
+              "const": "cimd"
+            }
+          ]
+        },
+        "authServerMetadataUrl": {
+          "type": "string"
+        }
+      }
+    },
+    "ConnectorOk": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    },
+    "ConnectorPatch": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "transport": {
+          "$ref": "#/$defs/ConnectorTransport"
+        },
+        "url": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "string"
+            }
+          }
+        },
+        "secretHeaders": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "$ref": "#/$defs/ConnectorSecretPatch"
+            }
+          }
+        },
+        "oauth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectorOAuthInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "env": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "string"
+            }
+          }
+        },
+        "secretEnv": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "$ref": "#/$defs/ConnectorSecretPatch"
+            }
+          }
+        },
+        "defaultEnabled": {
+          "type": "boolean"
+        },
+        "exposure": {
+          "$ref": "#/$defs/ConnectorExposure"
+        },
+        "toolExposure": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "$ref": "#/$defs/ConnectorToolExposure"
+            }
+          }
+        },
+        "timeout": {
+          "type": "number"
+        }
+      }
+    },
+    "ConnectorResponse": {
+      "type": "object",
+      "required": [
+        "connector"
+      ],
+      "properties": {
+        "connector": {
+          "$ref": "#/$defs/ConnectorView"
+        }
+      }
+    },
+    "ConnectorSecretPatch": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "value": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "keep"
+          ],
+          "properties": {
+            "keep": {
+              "type": "boolean",
+              "const": true
+            }
+          }
+        }
+      ]
+    },
+    "ConnectorsSnapshot": {
+      "type": "object",
+      "required": [
+        "connectors"
+      ],
+      "properties": {
+        "connectors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConnectorView"
+          }
+        },
+        "login": {
+          "$ref": "#/$defs/ConnectorLogin"
+        }
+      }
+    },
+    "ConnectorState": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "idle"
+        },
+        {
+          "type": "string",
+          "const": "connecting"
+        },
+        {
+          "type": "string",
+          "const": "connected"
+        },
+        {
+          "type": "string",
+          "const": "needs-auth"
+        },
+        {
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "type": "string",
+          "const": "disconnected"
+        }
+      ]
+    },
+    "ConnectorToolExposure": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "codemode"
+        },
+        {
+          "type": "string",
+          "const": "deferred"
+        },
+        {
+          "type": "string",
+          "const": "direct"
+        },
+        {
+          "type": "string",
+          "const": "hidden"
+        }
+      ]
+    },
+    "ConnectorToolView": {
+      "type": "object",
+      "required": [
+        "name",
+        "fullName",
+        "exposure"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fullName": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "exposure": {
+          "$ref": "#/$defs/ConnectorToolExposure"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "destructive": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ConnectorTransport": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "http"
+        },
+        {
+          "type": "string",
+          "const": "stdio"
+        }
+      ]
+    },
+    "ConnectorView": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "transport",
+        "secretHeaders",
+        "secretEnv",
+        "defaultEnabled",
+        "exposure",
+        "toolExposure",
+        "timeout",
+        "state",
+        "authenticated",
+        "hasResources",
+        "tools",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "transport": {
+          "$ref": "#/$defs/ConnectorTransport"
+        },
+        "url": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "string"
+            }
+          }
+        },
+        "secretHeaders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "oauth": {
+          "$ref": "#/$defs/ConnectorOAuthView"
+        },
+        "command": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "env": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "string"
+            }
+          }
+        },
+        "secretEnv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "defaultEnabled": {
+          "type": "boolean"
+        },
+        "exposure": {
+          "$ref": "#/$defs/ConnectorExposure"
+        },
+        "toolExposure": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "$ref": "#/$defs/ConnectorToolExposure"
+            }
+          }
+        },
+        "timeout": {
+          "type": "number"
+        },
+        "state": {
+          "$ref": "#/$defs/ConnectorState"
+        },
+        "authenticated": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "hasResources": {
+          "type": "boolean"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConnectorToolView"
+          }
+        },
+        "lastConnectedAt": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      }
     },
     "ContextUsagePart": {
       "type": "object",
@@ -10773,6 +11428,22 @@
         }
       }
     },
+    "SessionConnectorsRequest": {
+      "type": "object",
+      "required": [
+        "connectors"
+      ],
+      "properties": {
+        "connectors": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
     "SessionConnectResponse": {
       "type": "object",
       "required": [
@@ -11367,6 +12038,14 @@
         "worker": {
           "type": "string"
         },
+        "connectors": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "boolean"
+            }
+          }
+        },
         "autonomousMode": {
           "$ref": "#/$defs/AutonomousMode"
         },
@@ -11535,6 +12214,14 @@
         },
         "worker": {
           "type": "string"
+        },
+        "connectors": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "boolean"
+            }
+          }
         },
         "autonomousMode": {
           "$ref": "#/$defs/AutonomousMode"
@@ -12735,6 +13422,14 @@
         },
         "goal": {
           "$ref": "#/$defs/SessionGoal"
+        },
+        "connectors": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "boolean"
+            }
+          }
         },
         "createdAt": {
           "type": "string"
@@ -16697,6 +17392,26 @@
       "JiraProject",
       "JiraProjectsResponse"
     ],
+    "connectors": [
+      "ConnectorError",
+      "ConnectorExposure",
+      "ConnectorInput",
+      "ConnectorLogin",
+      "ConnectorLoginPhase",
+      "ConnectorOAuthInput",
+      "ConnectorOAuthRedirectRequest",
+      "ConnectorOAuthView",
+      "ConnectorOk",
+      "ConnectorPatch",
+      "ConnectorResponse",
+      "ConnectorSecretPatch",
+      "ConnectorState",
+      "ConnectorToolExposure",
+      "ConnectorToolView",
+      "ConnectorTransport",
+      "ConnectorView",
+      "ConnectorsSnapshot"
+    ],
     "settings": [
       "AutonomousDefault",
       "BrowserSettings",
@@ -16783,6 +17498,7 @@
       "SessionAutonomousRequest",
       "SessionAutonomousResponse",
       "SessionConnectResponse",
+      "SessionConnectorsRequest",
       "SessionError",
       "SessionFastResponse",
       "SessionGoal",
@@ -17713,6 +18429,78 @@
     },
     {
       "method": "GET",
+      "path": "/__hui/connectors",
+      "response": {
+        "$ref": "#/$defs/ConnectorsSnapshot"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/connectors",
+      "request": {
+        "$ref": "#/$defs/ConnectorInput"
+      },
+      "response": {
+        "$ref": "#/$defs/ConnectorResponse"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/__hui/connectors/:id",
+      "response": {
+        "$ref": "#/$defs/ConnectorOk"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/__hui/connectors/:id",
+      "request": {
+        "$ref": "#/$defs/ConnectorPatch"
+      },
+      "response": {
+        "$ref": "#/$defs/ConnectorResponse"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/__hui/connectors/:id/oauth",
+      "response": {
+        "$ref": "#/$defs/ConnectorResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/connectors/:id/oauth/start",
+      "response": {
+        "$ref": "#/$defs/ConnectorLogin"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/connectors/:id/probe",
+      "response": {
+        "$ref": "#/$defs/ConnectorResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/connectors/oauth/:loginId/cancel",
+      "response": {
+        "$ref": "#/$defs/ConnectorOk"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/connectors/oauth/:loginId/redirect",
+      "request": {
+        "$ref": "#/$defs/ConnectorOAuthRedirectRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/ConnectorLogin"
+      }
+    },
+    {
+      "method": "GET",
       "path": "/__hui/coordination",
       "response": {
         "$ref": "#/$defs/CoordinationSnapshot"
@@ -18368,6 +19156,16 @@
       },
       "events": {
         "$ref": "#/$defs/SessionStreamFrame"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/connectors",
+      "request": {
+        "$ref": "#/$defs/SessionConnectorsRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/SessionResponse"
       }
     },
     {

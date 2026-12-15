@@ -83,7 +83,18 @@ test("A bot's message has Copy message, and its context menu copies its code", {
 
   await hui.contextMenu(code);
   await screen.getByText("Copy code").tap();
-  await expect.poll(() => hui.copied()).toBe("const answer = 42;\n");
+  await expect.poll(() => hui.copied()).toBe("const answer = 42;");
+});
+
+test("A numbered code block's context menu Copy code copies its lines without the line numbers", { tags: ["CHAT-030"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await hui.clipboard();
+  const markdown = '```ts showLineNumbers highlightLines="2"\nconst one = 1;\nconst two = 2;\n```';
+  const transcript = await reply(screen, hui, `E2E_REPLY:${Buffer.from(markdown).toString("base64url")}`);
+  const code = transcript.getByText("const one = 1;");
+  await expect(code).toBeVisible();
+  await hui.contextMenu(code);
+  await screen.getByText("Copy code").tap();
+  await expect.poll(() => hui.copied()).toBe("const one = 1;\nconst two = 2;");
 });
 
 test("A refused clipboard write leaves the menu item saying Copy failed — retry", { tags: ["CHAT-030"], platforms: ["web"] }, async ({ screen, hui }) => {

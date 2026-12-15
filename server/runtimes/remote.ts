@@ -53,7 +53,7 @@ class RemoteRuntimeSession implements RuntimeSession, RemoteSessionSink {
     // Only what the remote runtime offers is exposed, so the gateway never
     // shows a control that would fail.
     const self = this as unknown as Record<string, unknown>;
-    for (const name of ["steer", "takeSteeringQueue", "followUp", "abort", "setModel", "setThinking", "setFast", "setAutonomous", "setAutonomousMode", "respondQuestion", "cancelQuestion", "compact", "cancelCompaction", "rewind", "fork", "continueRun", "listModels", "listCommands", "inspect", "attachmentImage", "clear", "reload", "waitForTrackedPrompt", "cancelTrackedPrompt"]) {
+    for (const name of ["steer", "takeSteeringQueue", "followUp", "abort", "setModel", "setThinking", "setFast", "setConnectors", "setAutonomous", "setAutonomousMode", "respondQuestion", "cancelQuestion", "compact", "cancelCompaction", "rewind", "fork", "continueRun", "listModels", "listCommands", "inspect", "attachmentImage", "clear", "reload", "waitForTrackedPrompt", "cancelTrackedPrompt"]) {
       if (!started.methods.includes(name)) self[name] = undefined;
     }
     this.#attached();
@@ -156,6 +156,7 @@ class RemoteRuntimeSession implements RuntimeSession, RemoteSessionSink {
   async setModel(provider: string, id: string): Promise<void> { await this.#call("setModel", provider, id); }
   async setThinking(level: string): Promise<void> { await this.#call("setThinking", level); }
   async setFast(on: boolean): Promise<void> { await this.#call("setFast", on); }
+  async setConnectors(overrides: Record<string, boolean>): Promise<void> { await this.#call("setConnectors", overrides); }
   async setAutonomous(on: boolean): Promise<void> { await this.#call("setAutonomous", on); }
   /** The three-way mode, which the worker keeps with its session so its prompt carries plan-first or full-auto. */
   async setAutonomousMode(mode: AutonomousMode): Promise<void> { await this.#call("setAutonomousMode", mode); }

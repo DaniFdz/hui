@@ -114,6 +114,8 @@ export type SessionRecord = {
    * conversation. Optional and additive, so existing registries need no
    * migration; absent means no card yet. */
   progress?: ProgressCard;
+  /** Per-conversation MCP connector overrides (`connectorId -> enabled`), set from the composer `+` menu. */
+  connectors?: Record<string, boolean>;
   createdAt: string;
   updatedAt: string;
   /** Where the record came from, so an import can be reported honestly. */
@@ -164,6 +166,8 @@ export type SessionGroupConfig = {
   baseRef?: string;
   /** Remote worker its sessions run on; absent runs them on this machine. */
   worker?: string;
+  /** Default MCP connector overrides for sessions in this group (`connectorId -> enabled`). */
+  connectors?: Record<string, boolean>;
   /** The mode its sessions start in, and what New Session pre-selects from this group; absent inherits Settings. */
   autonomousMode?: AutonomousMode;
   /** This group's own supervisor setting; absent inherits Settings → Tools. */
@@ -177,6 +181,7 @@ export type SessionGroupDefaults = {
   workspaceMode?: "branch" | "worktree" | "";
   baseRef?: string;
   worker?: string;
+  connectors?: Record<string, boolean>;
   autonomousMode?: AutonomousMode | "";
   supervisorMode?: GroupSupervisorMode | "";
 };
@@ -188,6 +193,9 @@ function withGroupDefaults(group: SessionGroupConfig, defaults: SessionGroupDefa
   const workspaceMode = defaults.workspaceMode === undefined ? group.workspaceMode : defaults.workspaceMode || undefined;
   const baseRef = defaults.baseRef === undefined ? group.baseRef : defaults.baseRef || undefined;
   const worker = defaults.worker === undefined ? group.worker : defaults.worker || undefined;
+  const connectors = defaults.connectors === undefined
+    ? group.connectors
+    : defaults.connectors && Object.keys(defaults.connectors).length ? defaults.connectors : undefined;
   const autonomousMode = defaults.autonomousMode === undefined ? group.autonomousMode : defaults.autonomousMode || undefined;
   const supervisorMode = defaults.supervisorMode === undefined ? group.supervisorMode : defaults.supervisorMode || undefined;
   return {
@@ -196,6 +204,7 @@ function withGroupDefaults(group: SessionGroupConfig, defaults: SessionGroupDefa
     ...(workspaceMode ? { workspaceMode } : {}),
     ...(baseRef ? { baseRef } : {}),
     ...(worker ? { worker } : {}),
+    ...(connectors ? { connectors } : {}),
     ...(autonomousMode ? { autonomousMode } : {}),
     ...(supervisorMode ? { supervisorMode } : {}),
   };
@@ -386,6 +395,7 @@ function toRecord(raw: unknown): SessionRecord | undefined {
   const goal = storedGoal(raw["goal"]);
   const progress = parseProgressCard(raw["progress"]);
   const investigation = toInvestigation(raw["investigation"]);
+  const connectors = toConnectorOverrides(raw["connectors"]);
   return {
     id,
     title: str(raw["title"]).trim() || id,
@@ -420,6 +430,7 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     ...(jiraIssues.length ? { jiraIssues } : {}),
     ...(goal ? { goal } : {}),
     ...(investigation ? { investigation } : {}),
+    ...(connectors ? { connectors } : {}),
     createdAt: str(raw["createdAt"]),
     updatedAt: str(raw["updatedAt"]),
     ...(source === "hui" ? { source } : {}),
@@ -449,6 +460,15 @@ function toInvestigation(raw: unknown): SessionInvestigation | undefined {
   return undefined;
 }
 
+function toConnectorOverrides(raw: unknown): Record<string, boolean> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(key) && typeof value === "boolean") out[key] = value;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   if (!isRecord(raw)) return undefined;
   const label = str(raw["label"]).trim();
@@ -457,6 +477,7 @@ function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   const workspaceMode = raw["workspaceMode"];
   const baseRef = str(raw["baseRef"]).trim();
   const worker = str(raw["worker"]).trim();
+  const connectors = toConnectorOverrides(raw["connectors"]);
   const autonomousMode = raw["autonomousMode"];
   const supervisorMode = raw["supervisorMode"];
   if (workspaceMode !== undefined && workspaceMode !== "branch" && workspaceMode !== "worktree") return undefined;
@@ -465,7 +486,7 @@ function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   if (supervisorMode !== undefined && !isGroupSupervisorMode(supervisorMode)) return undefined;
   return { label, ...(cwd ? { cwd } : {}),
     ...(workspaceMode ? { workspaceMode } : {}), ...(baseRef ? { baseRef } : {}),
-    ...(worker ? { worker } : {}),
+    ...(worker ? { worker } : {}), ...(connectors ? { connectors } : {}),
     ...(autonomousMode ? { autonomousMode } : {}), ...(supervisorMode ? { supervisorMode } : {}) };
 }
 

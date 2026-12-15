@@ -191,6 +191,7 @@ export async function updateSessionGroup(
   name: string,
   patch: {
     name?: string; cwd?: string; workspaceMode?: "branch" | "worktree" | ""; baseRef?: string; worker?: string;
+    connectors?: Record<string, boolean>;
     /** The group's own New session default; an empty string clears it back to Settings' own. */
     autonomousMode?: AutonomousMode | "";
     /** The group's own supervisor setting; an empty string clears it back to Settings → Tools. */
@@ -480,6 +481,15 @@ export async function setSessionFast(id: string, fast: boolean): Promise<boolean
     body: JSON.stringify({ fast }),
   });
   return body.fast ?? fast;
+}
+
+export async function setSessionConnectors(id: string, connectors: Record<string, boolean>): Promise<SessionView> {
+  const body = await fetchJson<{ session: SessionView }>(`${SESSIONS_URL}/${encodeURIComponent(id)}/connectors`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ connectors }),
+  });
+  return body.session;
 }
 
 export async function answerQuestion(

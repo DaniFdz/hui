@@ -131,6 +131,18 @@ async function sessionGroupDefaults(body: Record<string, unknown>, options: {
     defaults.workspaceMode = mode;
   }
   if ("baseRef" in body) defaults.baseRef = sessionText(body, "baseRef", SESSION_TITLE_MAX, { optional: false, allowEmpty: true })!;
+  if ("connectors" in body) {
+    const raw = body["connectors"];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Group connectors must be a map of connector id to boolean.");
+    const connectors: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (!/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(key) || typeof value !== "boolean") {
+        throw new Error(`Invalid connector override for "${key}".`);
+      }
+      connectors[key] = value;
+    }
+    defaults.connectors = connectors;
+  }
   // A mode the request states is stored, and an empty string or null clears the group's own answer so it inherits
   // Settings' default again.
   if ("autonomousMode" in body) {
@@ -214,13 +226,12 @@ export function createSessionRoutes(deps: {
         } else {
           const body = (await request.json()) as Record<string, unknown>;
           const current = (await readSessionGroups()).find((group) => group.label === label);
-          await updateSessionGroup(
-            label,
-            await sessionGroupPatch(body, {
-              ...(current?.worker ? { currentWorker: current.worker } : {}),
-              hasWorker,
-            }),
-          );
+          const patch = await sessionGroupPatch(body, {
+            ...(current?.worker ? { currentWorker: current.worker } : {}),
+            hasWorker,
+          });
+          await updateSessionGroup(label, patch);
+          if (patch.connectors !== undefined) await liveSessions.syncGroupConnectors(patch.label ?? label);
         }
         return reply(SessionList, await sessionList.refresh());
       } catch (error) {

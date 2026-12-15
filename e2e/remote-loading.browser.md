@@ -317,3 +317,20 @@ handshake guard ends when the socket opens. A separate 60-second first-message
 allowance bounds a socket that sends nothing after opening. The browser's
 WebSocket API does not expose incoming-byte progress, so that allowance is
 fixed, not progress-aware. It does not limit a progressing HTTP download.
+
+## Code block rendering (2026-12-14)
+
+The Markdown code-block format adds token spans and optional line spans inside
+the browser; the session API and WebSocket still carry only the original
+Markdown source, so slow-link page and session bytes are unchanged. A Node 24
+local measurement of `renderCodeBlock` on a 180-line, 7,026-byte TypeScript
+snippet (200 runs on the same host):
+
+| Rendering | HTML bytes | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Plain fence | 29,975 | 0.40 ms | 0.72 ms |
+| Line numbers and highlighted lines | 54,749 | 0.50 ms | 0.86 ms |
+
+The transcript memoises rendered Markdown per source in
+`src/lib/markdown/markdown.ts`, so the cost is paid once per message or stream
+update, not per redraw.

@@ -1,5 +1,6 @@
 /** The prompt section that offers HUI's declarative formats: every capability gets its own line, and the line for a
- * session reference names the syntax and the shortest prefix that resolves. Nothing here renders. */
+ * session reference names the syntax and the shortest prefix that resolves, while the line for a code block names every
+ * primary fence attribute an agent can set. Nothing here renders. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { HUI_PRESENTATION_CAPABILITIES, HUI_PRESENTATION_PROMPT } from "./hui-presentation.ts";
@@ -25,4 +26,16 @@ test("the session line names the syntax and the shortest prefix that resolves", 
   assert.match(line, /`session:<id>`/u);
   assert.match(line, /prefix of at least 8 characters/u);
   assert.match(line, /unique prefix/u, "a prefix two sessions share stays text");
+});
+
+test("the code-block line names every primary fence attribute an agent can set", () => {
+  const line = guidanceLines().get("code-block");
+  assert.ok(line, "an agent can discover the code-block fence format");
+  assert.match(line, /fenced code block/u, "the line says it describes a fenced code block");
+  assert.match(line, /filename=/u);
+  assert.match(line, /showLineNumbers/u);
+  assert.match(line, /highlightLines=/u);
+  assert.match(line, /wrap/u);
+  assert.match(line, /maxHeight=/u);
+  assert.match(line, /copyable=false/u);
 });

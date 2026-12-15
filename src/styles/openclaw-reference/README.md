@@ -4,15 +4,16 @@ Reference: OpenClaw **2026.9.5**, source commit
 [`ec9c1a13db8938e5a3eaa51fca2e981cde2395a9`](https://github.com/openclaw/openclaw/tree/ec9c1a13db8938e5a3eaa51fca2e981cde2395a9).
 License: MIT; see [third-party notices](../../../THIRD_PARTY_NOTICES.md).
 
-`manifest.json` records the source path and SHA-256 of every sheet. **31 sheets
+`manifest.json` records the source path and SHA-256 of every sheet. **29 sheets
 are verbatim** after removing the provenance comment and outer whitespace.
-Six contain selected rules: the composer surface from
+Eight contain selected rules: the composer surface from
 `chat/composer-surface.css` (HUI's Slack-marked textarea and the CodeMirror
 editor that replaces it draw where OpenClaw draws one plain textarea),
 Appearance from `config.css`, implemented plugin
-inventory rules from `plugins.css`, and Settings sidebar/page chrome from
-`layout.css`, plus the session title/indicator rules from that same sheet.
-The source hash is retained separately for these excerpts.
+inventory rules from `plugins.css`, Settings sidebar/page chrome from
+`layout.css`, plus the session title/indicator rules from that same sheet,
+`base.css`'s theme-reveal timing, and the picker menu motion in
+`select-picker.css`. The source hash is retained separately for these excerpts.
 
 The browser entry imports styles in a fixed order. Do not fix a mismatch by
 adding another competing color/radius/padding rule. Inspect the source selector,

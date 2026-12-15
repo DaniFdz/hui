@@ -39,6 +39,7 @@ import {
 import { RuntimeTimings, timingEvent } from "./transcript-metrics.ts";
 import { ModelRequestTimer } from "./model-timing.ts";
 import { disabledSkillNotice } from "./skill-policy-extension.mjs";
+import { resolveEffectiveConnectorIds } from "../mcp/store.ts";
 import type {
   AgentRuntime, CompactionReason, ContextUsagePart, PromptAttachment, RuntimeCommand, RuntimeEvent, RuntimeModel, RuntimeQuestion,
   RuntimePromptOptions, RuntimePromptResult, RuntimeQuestionResponse, RuntimeQueue, RuntimeRewindOptions, RuntimeRewindTarget, RuntimeSession, RuntimeUsage, StartOptions,
@@ -353,6 +354,8 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
   #botOffer: readonly OfferedTool[] = [];
   /** A bot's chat keeps its bot's PI levels: no Ultra (`applyTools` learns it). */
   #botChat = false;
+  /** Per-conversation MCP connector enablement overrides (`connectorId -> enabled`, merged Group → Chat `+`). */
+  #connectorOverrides: Record<string, boolean>;
   /** The conversation's request is OptChat's memory view of the chat, not its history (`applyTools` asks). */
   #optchat = false;
   /** The message that started the latest run this view started; who started the turn (`runInput`). */
@@ -365,12 +368,13 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
   #run: RunFollow | undefined;
   readonly resumesInterruptedRuns = true;
 
-  constructor(host: DurableHost, harness: Harness, conversation: Conversation, cwd: string, chosenThinking?: string) {
+  constructor(host: DurableHost, harness: Harness, conversation: Conversation, cwd: string, chosenThinking?: string, connectorOverrides?: Record<string, boolean>) {
     this.#host = host;
     this.#harness = harness;
     this.#conversation = conversation;
     this.#cwd = cwd;
     this.#chosenThinking = chosenThinking;
+    this.#connectorOverrides = connectorOverrides ? { ...connectorOverrides } : {};
   }
 
   get sessionId(): string { return String(this.#conversation.id); }
@@ -434,19 +438,36 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
     const optchat = await this.#host.optchat.toolsFor(this.#conversation.id);
     this.#optchat = optchat !== undefined;
     const botTools = bot ? await this.#host.botToolsFor(this.#conversation.id) : undefined;
+    await this.#host.connectors.manager.ready();
+    const enabledConnectors = this.enabledConnectorIds();
+    // Kick off lazy connections for newly enabled connectors without blocking session open.
+    if (enabledConnectors.length) void this.#host.connectors.manager.warm(enabledConnectors);
     const gateway = this.#host.gatewayExtension();
-    const added = [...(this.#extensions ? [this.#extensions.extension] : []), ...(gateway ? [gateway] : []), ...(optchat ? [optchat] : []), ...(botTools ? [botTools] : []), ...(tag ? [tag] : [])];
     let withCodemode = codemode.enabled;
+    const mcpPlan = this.#host.connectors.plan(enabledConnectors, withCodemode);
+    const added = [
+      ...(this.#extensions ? [this.#extensions.extension] : []),
+      ...(gateway ? [gateway] : []),
+      ...mcpPlan.extensions,
+      ...(optchat ? [optchat] : []),
+      ...(botTools ? [botTools] : []),
+      ...(tag ? [tag] : []),
+    ];
     const remove = [...inactive.values()];
     this.#botOffer = [];
     if (bot && bots) {
-      // What a session here is offered, in Durable's order: the coding tools, HUI's, the extensions' and the added ones.
+      // What a session here is offered, in Durable's order: the coding tools, HUI's, the extensions', MCP connectors' and the added ones.
+      const connectorMeta = new Map(mcpPlan.tools.map((entry) => [entry.tool.name, entry]));
       const offered = this.#composed([
         [this.#host.codingTools, () => ({ kind: "coding" })],
         [this.#host.huiTools, () => ({ kind: "hui" })],
         [gateway?.tools ?? [], () => ({ kind: "hui" })],
         [withCodemode ? modelCallable(this.#host.codemode) : [], () => ({ kind: "coding" })],
         [this.#extensions?.extension.tools ?? [], (tool) => ({ kind: "extension", ...this.#extensions!.describe(tool.name) })],
+        [mcpPlan.tools.map((entry) => entry.tool), (tool) => {
+          const meta = connectorMeta.get(tool.name);
+          return { kind: "connector", connectorId: meta?.connectorId ?? "mcp", connectorName: meta?.connectorName ?? "Connector" };
+        }],
         [optchat?.tools ?? [], () => ({ kind: "hui" })],
         [botTools?.tools ?? [], () => ({ kind: "bot" })],
       ]).filter(({ name }) => !inactive.has(name));
@@ -454,8 +475,15 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
       this.#botOffer = plan.offer;
       // Removed by name, so a tool that appears later is on until the operator turns it off.
       remove.push(...plan.removed.map(({ tool }) => tool));
-      // Without its tool, the chat goes without codemode's prompt section too.
-      if (plan.removed.some(({ name }) => name === CODEMODE_TOOL_NAME)) withCodemode = false;
+      // Without its tool, the chat goes without codemode's prompt section too (and falls back to deferred tool_search).
+      if (plan.removed.some(({ name }) => name === CODEMODE_TOOL_NAME)) {
+        withCodemode = false;
+        const fallbackPlan = this.#host.connectors.plan(enabledConnectors, false);
+        const cmExtSet = new Set(mcpPlan.extensions);
+        const filtered = added.filter((ext) => !cmExtSet.has(ext));
+        added.length = 0;
+        added.push(...filtered, ...fallbackPlan.extensions);
+      }
     }
     const extensions = { ...(added.length ? { add: added } : {}), ...(withCodemode ? {} : { remove: [this.#host.codemode] }) };
     await this.#conversation.configure({
@@ -464,6 +492,22 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
       tools: remove.length ? { remove } : null,
     }, context);
     this.#host.chatReady(this);
+  }
+
+  /** Effective MCP connector IDs for this conversation: bots see every configured connector (filtered by Bot → Tools);
+   * normal sessions resolve Global default → merged Group/Chat `+` overrides. */
+  enabledConnectorIds(): readonly string[] {
+    const records = this.#host.connectors.manager.entries().map((entry) => entry.record);
+    if (this.#botChat) return records.map((record) => record.id);
+    return resolveEffectiveConnectorIds(records, undefined, this.#connectorOverrides);
+  }
+
+  /** Updates per-session MCP connector overrides and reapplies the conversation's tools for the next turn. */
+  async setConnectors(overrides: Record<string, boolean>): Promise<void> {
+    this.#connectorOverrides = { ...overrides };
+    const enabled = this.enabledConnectorIds();
+    if (enabled.length) await this.#host.connectors.manager.warm(enabled);
+    await this.applyTools();
   }
 
   /** Tools composed as Durable composes the selected extensions: by name, in order, a later one replacing an earlier
@@ -1753,7 +1797,7 @@ export async function startDurable(options: StartOptions, host: DurableHost = du
   if (options.huiSessionId) host.setUltra(options.huiSessionId, options.thinking === "ultra");
   await host.prompt.loader(options.cwd);
   // The session's chosen level (its record's), which the model may have lowered.
-  const session = new DurableSession(host, harness, conversation, options.cwd, options.thinking);
+  const session = new DurableSession(host, harness, conversation, options.cwd, options.thinking, options.connectors);
   try {
     // PI extensions are a HUI session's own; without one (a probe), only the conversation's tools apply.
     if (options.huiSessionId) await session.loadExtensions(options.huiSessionId);

@@ -14,6 +14,7 @@
 import MarkdownIt, { type MarkdownIt as MarkdownItParser, type StateBlock, type StateCore, type StateInline, type Token } from "markdown-it";
 import markdownItCjkFriendly from "markdown-it-cjk-friendly";
 import markdownItTaskLists from "markdown-it-task-lists";
+import { renderCodeBlock } from "./code-block.ts";
 import { parseSlackLink } from "./slack-link.ts";
 import { parseFileLinkTarget, parseFileReference, type FileReference } from "../files/references.ts";
 import { inAppLinkTarget } from "../in-app-links.ts";
@@ -33,17 +34,6 @@ export type AlertType = keyof typeof ALERT_LABELS;
 function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
-
-function renderCodeBlock(text: string, language: string): string {
-  const lang = language.trim().split(/\s+/)[0] ?? "";
-  const lineCount = text.endsWith("\n") ? text.slice(0, -1).split("\n").length : text.split("\n").length;
-  const hiddenLines = ["text", "md", "markdown"].includes(lang.toLowerCase()) ? 0 : Math.max(0, lineCount - 7);
-  const languageClass = lang ? ` class="language-${escapeHtml(lang)}"` : "";
-  const expand = hiddenLines
-    ? `<button type="button" class="code-block-expand" aria-label="Show ${hiddenLines} hidden ${hiddenLines === 1 ? "line" : "lines"}" aria-expanded="false"><span class="code-block-chevron" aria-hidden="true"></span><span>${hiddenLines} hidden ${hiddenLines === 1 ? "line" : "lines"}</span></button>`
-    : "";
-  return `<div class="code-block-wrapper${hiddenLines ? " is-collapsible" : ""}"><div class="code-block-header"><span class="code-block-lang">${escapeHtml(lang || "code")}</span><div class="code-block-actions"><button type="button" class="code-block-wrap" aria-label="Enable word wrap" title="Enable word wrap" aria-pressed="false"><span class="code-block-wrap__enable" aria-hidden="true"></span><span class="code-block-wrap__disable" aria-hidden="true"></span></button><button type="button" class="code-block-copy" data-copy-code aria-label="Copy code"><span class="code-block-copy__idle" aria-hidden="true"></span><span class="code-block-copy__done" aria-hidden="true"></span><span class="code-block-copy__failed" aria-hidden="true">!</span></button></div></div><div class="code-block-viewport"><pre><code${languageClass}>${escapeHtml(text)}</code></pre></div>${expand}</div>`;
 }
 
 function installDetails(parser: MarkdownItParser): void {
