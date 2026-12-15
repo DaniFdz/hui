@@ -5,9 +5,9 @@ const cases: UseCase[] = [
   {
     id: "SET-001",
     title: "Open a Settings page",
-    behaviour: "Settings lists its pages in groups (Connections, Agents & Tools, Privacy & Security, System) and shows the chosen one under its title; /settings/<page> opens that page directly and the old /worktrees link opens Settings → Worktrees. The chosen page is marked current and a reload keeps it. On a narrow screen “Open settings navigation” opens the page list as a drawer, and “Exit Settings” leaves Settings.",
+    behaviour: "Settings lists its pages in groups (Connections, Agents & Tools, Privacy & Security, System) and shows the chosen one under its title; **Sessions** lives in Agents & Tools and opens the session registry inside Settings; /settings/<page> opens that page directly and the old /worktrees link opens Settings → Worktrees. The chosen page is marked current and a reload keeps it. On a narrow screen “Open navigation” opens the page list as a shared drawer; choosing Agents on the rail leaves Settings.",
     spec: ["SPEC.md#behaviour", "SPEC.md#worktrees"],
-    surfaces: ["nav:settings"],
+    surfaces: ["nav:settings", "settings-page:sessions"],
     journeys: ["gateway-settings", "shell-navigation", "visual-parity-2026-09-24"],
     web: "required",
     phone: "required",
@@ -25,12 +25,12 @@ const cases: UseCase[] = [
   {
     id: "SET-003",
     title: "Leave Settings with Escape",
-    behaviour: "Escape in Settings first clears a filled search field, then closes an open navigation drawer, and otherwise leaves Settings like “Exit Settings”. Escape inside an open select or menu closes only that popup and stays in Settings.",
+    behaviour: "Escape in Settings first clears a filled search field, then closes an open navigation drawer, and otherwise leaves Settings. Escape inside an open select or menu closes only that popup and stays in Settings.",
     spec: ["SPEC.md#behaviour", "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21"],
     surfaces: ["nav:settings"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24", "webawesome-controls"],
     web: "required",
-    phone: { excluded: "Escape is a keyboard chord; the visible “Exit Settings” and “Clear settings search” buttons do the same on a phone.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
+    phone: { excluded: "Escape is a keyboard chord; the rail leaves Settings and the visible “Clear settings search” button clears the field on a phone.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
   {
     id: "SET-095",
@@ -979,7 +979,7 @@ const cases: UseCase[] = [
     id: "SET-094",
     title: "Switch this page to another gateway",
     behaviour:
-      "**Switch** on a saved gateway, or choosing it in the sidebar footer's list, opens that address: this page becomes that gateway's own UI, and its footer names the gateway serving it as *Current*. The list travels with the switch — the new address carries this device's rows in its fragment, the page saves them and drops the fragment — so the gateway it left is one tap away and its address never has to be retyped.",
+      "**Switch** on a saved gateway, or choosing it in the rail's gateway picker, opens that address: this page becomes that gateway's own UI, and its footer names the gateway serving it as *Current*. The list travels with the switch — the new address carries this device's rows in its fragment, the page saves them and drops the fragment — so the gateway it left is one tap away and its address never has to be retyped.",
     spec: ["SPEC.md#a-device-keeps-a-list-of-gateways-2026-11-11", "SPEC.md#installed-gateway"],
     surfaces: ["settings-page:connection", "route:GET /__hui/update"],
     journeys: ["gateway-settings"],

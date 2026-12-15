@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, normalizeSettings, type Settings } from "../lib/setti
 import { DEFAULT_DEVICE_APPEARANCE, type DeviceAppearance } from "../lib/appearance/store.ts";
 import { STYLES } from "../lib/theme/appearance.ts";
 import { SETTINGS_COPY, describePushDevices, describePushTest } from "../lib/settings/pages.ts";
-import { NTFY_LINK_FIELD, ntfyFrom, renderNotificationsPage, renderSettingsPage, savedNtfyLink, type SettingsProps } from "./settings.ts";
+import { NTFY_LINK_FIELD, ntfyFrom, renderNotificationsPage, renderSettingsMainContent, savedNtfyLink, type SettingsProps } from "./settings.ts";
 import { readFileSync } from "node:fs";
 
 /** The rendered text, including the value a directive such as `live(checked)` binds. */
@@ -168,7 +168,7 @@ test("every page this file renders opens with its own intro", () => {
   } as unknown as SettingsProps;
   for (const page of pages) {
     // The page div's own attributes come first, so the intro is what follows it.
-    const pageMarkup = text(renderSettingsPage({ ...loaded, page })).split('data-testid="settings-page"')[1] ?? "";
+    const pageMarkup = text(renderSettingsMainContent({ ...loaded, page })).split('data-testid="settings-page"')[1] ?? "";
     assert.match(pageMarkup, /^>\s*<p class="settings-page__intro">[^<]+<\/p>/u, `${page} opens with its intro`);
   }
   // The pages whose copy the catalogue owns show that copy, not a second wording beside it.
@@ -178,7 +178,7 @@ test("every page this file renders opens with its own intro", () => {
   for (const page of catalogued) {
     const intro = SETTINGS_COPY.intros[page];
     assert.ok(intro, `${page} has intro copy`);
-    const pageMarkup = text(renderSettingsPage({ ...loaded, page })).split('data-testid="settings-page"')[1] ?? "";
+    const pageMarkup = text(renderSettingsMainContent({ ...loaded, page })).split('data-testid="settings-page"')[1] ?? "";
     assert.match(
       pageMarkup,
       new RegExp(`^>\\s*<p class="settings-page__intro">${literal(intro).source}</p>`, "u"),
@@ -188,7 +188,7 @@ test("every page this file renders opens with its own intro", () => {
 });
 
 test("the Fallback row draws the primary's catalog name through the row value, and PI default while none is chosen", () => {
-  const page = (primary: string) => text(renderSettingsPage({
+  const page = (primary: string) => text(renderSettingsMainContent({
     settings: { ...settings(), models: { ...DEFAULT_SETTINGS.models, primary } },
     page: "models",
     pi: {
@@ -260,7 +260,7 @@ function pickers(value: unknown, found: PickerParams[] = []): PickerParams[] {
 /** The Appearance page for a device, with the patches its controls hand to `onChangeAppearance` collected. */
 function appearancePage(appearance: DeviceAppearance = DEFAULT_DEVICE_APPEARANCE) {
   const patches: Partial<DeviceAppearance>[] = [];
-  const page = renderSettingsPage({
+  const page = renderSettingsMainContent({
     page: "appearance",
     settings: settings(),
     appearance,

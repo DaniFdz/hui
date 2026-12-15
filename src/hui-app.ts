@@ -128,7 +128,7 @@ import { APP_SHELL_DRAWER_MEDIA, closeDrawerOnEscape, closeNavigationDrawerOnBac
 import { nativeShell } from "./lib/native-shell.ts";
 import { endDrawerEdgeTouch, holdDrawerEdgeDrag, startDrawerSwipe, trackDrawerEdgeTouch } from "./views/shell-drawer-swipe.ts";
 import { writeClipboardText } from "./lib/clipboard.ts";
-import { renderSettingsPage, SETTINGS_PAGES, type SettingsPage } from "./views/settings.ts";
+import { renderSettingsMainContent, renderSettingsSidebar, SETTINGS_PAGES, type SettingsPage, type SettingsProps } from "./views/settings.ts";
 import { suggestionCopyId, taskSuggestionPrompt } from "./lib/task-suggestions.ts";
 import type { Watcher } from "./api/watchers.ts";
 import {
@@ -980,7 +980,8 @@ export class HuiApp extends HuiElement {
       const activeSessionTitle = this.settingsOpen ? undefined
         : this.view === "home" ? this.conversation.selected?.title
           : this.view === "bot" ? this.activeBot()?.name
-            : undefined;
+            : this.view === "bots" ? "Bots"
+              : undefined;
       if (!this.embeddedPane) document.title = documentTitle(activeSessionTitle);
     }
     this.bots.showDialogs();
@@ -1125,6 +1126,7 @@ export class HuiApp extends HuiElement {
   private isSessionPresented(id: string): boolean {
     if (this.embeddedPane) return this.paneVisible && this.paneSessionId === id;
     if (this.view === "bot") return !this.settingsOpen && this.activeBot()?.sessionId === id;
+    if (this.view === "bots") return false;
     if (this.view === "home" && !this.settingsOpen && this.work.layout) {
       const narrow = this.renderRoot.querySelector<SessionMultiplexer>("hui-session-multiplexer")?.narrow;
       return visibleSessionPanes(this.work.layout).some((pane) => isChatPane(pane) && pane.sessionId === id && (!narrow || pane.id === this.work.layout?.activePaneId));
@@ -1151,6 +1153,22 @@ export class HuiApp extends HuiElement {
 
     this.settingsOpen = false;
     this.automation.stopPolling();
+    if (target.kind === "bots") {
+      if (this.embeddedPane) {
+        this.navigate({ kind: "home" }, true);
+        return;
+      }
+      this.conversation.suspend();
+      this.resetSessionEphemeral();
+      this.pendingSessionId = "";
+      this.activePage = undefined;
+      this.activeBotId = "";
+      this.view = "bots";
+      this.setSidebarTab("bots");
+      this.ensureBots();
+      this.syncBotPanelData();
+      return;
+    }
     if (target.kind === "bot") {
       // An embedded pane has no bots: a bot's address lands on the normal home there.
       if (this.embeddedPane) {
@@ -2525,6 +2543,19 @@ export class HuiApp extends HuiElement {
     this.launcher.loadWorkers();
   }
 
+  private openAgents = () => {
+    this.botMenuFor = "";
+    const target = resolveNavigation(window.location.pathname).target;
+    if (target.kind === "home" && !this.settingsOpen) return;
+    this.navigate({ kind: "home" });
+  };
+
+  private openBots = () => {
+    this.botMenuFor = "";
+    if (this.view === "bots" && !this.settingsOpen) return;
+    this.navigate({ kind: "bots" });
+  };
+
   private setSidebarTab = (tab: SidebarTab) => {
     this.botMenuFor = "";
     if (this.bots.selectTab(tab) && tab === "bots") this.ensureBots();
@@ -2773,6 +2804,18 @@ export class HuiApp extends HuiElement {
     const placeholder = (title: string, message: string, tone: "status" | "alert", onRetry?: () => void, actionLabel?: string) => renderBotPlaceholder({
       title, message, tone, mobileNav: this.mobileNavLayout, onToggleNavigation: toggleNavigationDrawer, ...(onRetry ? { onRetry } : {}), ...(actionLabel ? { actionLabel } : {}),
     });
+    if (this.view === "bots") {
+      if (this.bots.error) return placeholder("Bots", `Could not read the bot roster: ${this.bots.error}`, "alert", this.bots.retry);
+      if (!this.bots.loaded) return placeholder("Bots", "Reading the bot roster…", "status");
+      const hasBot = this.bots.list.some((candidate) => !candidate.archived);
+      return placeholder(
+        "Bots",
+        hasBot ? "Choose a bot from the sidebar, or create a new one." : "No bots yet. Create a bot to give it a name, memory and a workspace.",
+        "status",
+        () => this.createNewBot(),
+        "Create a bot",
+      );
+    }
     if (!bot) {
       if (!this.bots.loaded) {
         return this.bots.error
@@ -4138,10 +4181,22 @@ export class HuiApp extends HuiElement {
       return html`<div class="hui-embedded-session">${this.conversation.selected ? renderHome(this.homeProps()) : html`<p role="status">Opening session…</p>`}${this.renderJiraCreateDialog()}${this.renderForkDialog()}</div>`;
     }
 
-    if (this.settingsOpen) {
-      return html`<div class="shell shell--settings settings-shell ${this.mobileNavLayout ? "shell--mobile-nav" : ""} ${this.floatingCallBar() ? "shell--call-bar" : ""}">
-        ${renderSettingsPage({
+    const settingsProps: SettingsProps | undefined = this.settingsOpen
+      ? {
           page: this.settingsPage,
+          sessionsPage: {
+            groups: this.listedGroups,
+            loading: this.sessions.loading,
+            error: this.sessions.error,
+            query: this.search,
+            onQuery: this.updateSearch,
+            onOpen: this.selectSession,
+            onRestore: (session) => this.setSessionMetadata(session, { archived: false }, "Session restored."),
+            onCopyPath: this.copyPath,
+            onNew: () => this.openPageById("new-session"),
+            onRefresh: () => void this.refreshSessions(),
+            ...this.sessions.sessionsPageProps(),
+          },
           worktrees: {
             ...this.sessions.worktreesProps(),
             onOpenSession: (id) => this.navigate({ kind: "session", id }),
@@ -4169,14 +4224,8 @@ export class HuiApp extends HuiElement {
           onStartChat: () => this.openNewSession(),
           onClose: this.closeSettings,
           ...this.automationProps(),
-        })}
-        ${this.renderFloatingCallBar()}
-        ${this.commandPalette()}
-        ${renderUpdateDialog(this.updates.dialogProps())}
-        ${this.renderGatewayDialog()}
-        ${renderPiResourceReader(this.control.piResourceReader, this.control.closePiResourceReader, this.control.copyPiResource)}
-      </div>`;
-    }
+        }
+      : undefined;
 
     const props = {
       view: this.view,
@@ -4185,7 +4234,10 @@ export class HuiApp extends HuiElement {
       extensionPages: this.extensionPages,
       activeExtensionPageId: this.activeExtensionPageId,
       onOpenExtensionPage: (id: string) => this.navigate({ kind: "extension-page", id }),
-      selectedSessionId: this.view === "bot" ? "" : this.conversation.selected?.id ?? "",
+      settingsOpen: this.settingsOpen,
+      settingsSidebar: settingsProps ? renderSettingsSidebar(settingsProps) : undefined,
+      settingsHref: navigationPath({ kind: "settings", page: this.settingsPage }),
+      selectedSessionId: this.view === "bot" || this.view === "bots" ? "" : this.conversation.selected?.id ?? "",
       splitSessionId: "",
       openSessionIds: new Set(this.work.layout && sessionPanes(this.work.layout).length > 1 ? sessionPanes(this.work.layout).map(({ sessionId }) => sessionId) : []),
       groups: this.listedGroups,
@@ -4223,6 +4275,8 @@ export class HuiApp extends HuiElement {
       onReorderGroup: this.reorderGroup,
       onSessionOptions: this.updateSessionOptions,
       onNewGroup: () => this.openGroupAction("new"),
+      onOpenAgents: this.openAgents,
+      onOpenBots: this.openBots,
       onSelectView: this.selectView,
       onOpenPage: this.openPage,
       onSelectSession: this.selectSession,
@@ -4274,15 +4328,80 @@ export class HuiApp extends HuiElement {
       onSearch: this.updateSearch,
     };
 
+    const showSidebar =
+      this.settingsOpen ||
+      this.view === "home" ||
+      this.view === "bot" ||
+      this.view === "bots" ||
+      (this.view === "surface" && this.activePage?.id === "new-session");
+
     // New Session draws the launch form, not a chat pane, so it keeps the
     // shell's topbar on a phone: merging the chrome would leave the page with
     // no Open navigation control and no way back to the drawer.
-    const chatLikeRoute =
+    const chatLikeRoute = !this.settingsOpen && (
       (this.view === "home" && Boolean(this.conversation.selected)) ||
-      this.view === "bot";
+      this.view === "bot" ||
+      this.view === "bots");
+
+    const mainBody = settingsProps
+      ? renderSettingsMainContent(settingsProps)
+      : this.view === "home"
+        ? this.renderSessionMultiplex()
+        : this.view === "bot" || this.view === "bots"
+          ? this.renderBotWorkspace()
+        : this.view === "surface" && this.activeExtensionPageId
+          ? html`<hui-extension-page .extensionId=${this.activeExtensionPageId}></hui-extension-page>`
+          : this.view === "surface" && this.activePage
+            ? dedicatedPageRenderer(this.activePage.id)?.(this.dedicatedPageProps()) ?? (
+                isPiSurface(this.activePage)
+                  ? renderPiSurface({
+                      page: this.activePage,
+                      pi: this.control.pi,
+                      health: this.control.health,
+                      workspaces: this.control.workspaceInspection,
+                      loading: this.control.controlLoading,
+                      error: this.control.controlSurfaceError(this.activePage),
+                      onRefresh: () => this.control.loadControlSurfaceData(true),
+                      onOpenSettings: this.openSurfaceSettings,
+                      onSessions: () => this.openPageById("sessions"),
+                      operation: this.control.piOperation,
+                      removeCandidate: this.control.piRemoveCandidate,
+                      onInstallPackage: this.control.installPiPackage,
+                      onRequestRemovePackage: this.control.requestPiPackageRemoval,
+                      onCancelRemovePackage: this.control.cancelPiPackageRemoval,
+                      onConfirmRemovePackage: this.control.removePiPackage,
+                      onInstallSkill: this.control.installPiSkill,
+                      disabledSkills: this.control.settings.disabledSkills,
+                      onSetSkillEnabled: this.control.setPiSkillEnabled,
+                      disabledPlugins: this.control.settings.disabledPlugins,
+                      onSetPluginEnabled: this.control.setPiPluginEnabled,
+                      onReadSkill: (skill) => this.control.readPiResource("skill", skill),
+                      onReadPlugin: (resource) => this.control.readPiResource("plugin", resource),
+                    })
+                  : isObservabilitySurface(this.activePage)
+                    ? renderObservabilitySurface({
+                        page: this.activePage,
+                        snapshot: this.control.observability,
+                        health: this.control.health,
+                        loading: this.control.observabilityLoading,
+                        error: this.control.observabilityError,
+                        dense: this.control.settings.labs.denseObservability,
+                        detailedDebug: this.control.settings.labs.detailedDebug,
+                        onRefresh: () => this.loadOperationalData(true),
+                        onExport: this.control.exportDiagnostics,
+                      })
+                    : isOwnedSurface(this.activePage)
+                      ? renderOwnedSurface({
+                          page: this.activePage,
+                          settings: this.control.settings,
+                          health: this.control.health,
+                          onSettings: this.control.patchOwnedSettings,
+                        })
+                  : html``)
+            : html``;
 
     return html`<div
-      class="shell app-shell ${this.mobileNavLayout ? "shell--mobile-nav" : ""} ${chatLikeRoute ? "shell--chat" : ""} ${chatLikeRoute && this.mobileNavLayout ? "shell--merged-chat-chrome" : ""} ${this.floatingCallBar() ? "shell--call-bar" : ""}"
+      class="shell app-shell ${this.settingsOpen ? "shell--settings" : ""} ${this.mobileNavLayout ? "shell--mobile-nav" : ""} ${chatLikeRoute ? "shell--chat" : ""} ${chatLikeRoute && this.mobileNavLayout ? "shell--merged-chat-chrome" : ""} ${showSidebar ? "" : "shell--no-nav"} ${this.floatingCallBar() ? "shell--call-bar" : ""}"
       @keydown=${closeDrawerOnEscape}
       @pointerdown=${startDrawerSwipe}
       @touchstart=${trackDrawerEdgeTouch}
@@ -4302,64 +4421,9 @@ export class HuiApp extends HuiElement {
       ${renderUpdateDialog(this.updates.dialogProps())}
       ${this.renderGatewayDialog()}
       ${renderPiResourceReader(this.control.piResourceReader, this.control.closePiResourceReader, this.control.copyPiResource)}
-      ${renderMain(
-        props,
-        this.view === "home"
-          ? this.renderSessionMultiplex()
-          : this.view === "bot"
-            ? this.renderBotWorkspace()
-          : this.view === "surface" && this.activeExtensionPageId
-            ? html`<hui-extension-page .extensionId=${this.activeExtensionPageId}></hui-extension-page>`
-            : this.view === "surface" && this.activePage
-              ? dedicatedPageRenderer(this.activePage.id)?.(this.dedicatedPageProps()) ?? (
-                  isPiSurface(this.activePage)
-                    ? renderPiSurface({
-                        page: this.activePage,
-                        pi: this.control.pi,
-                        health: this.control.health,
-                        workspaces: this.control.workspaceInspection,
-                        loading: this.control.controlLoading,
-                        error: this.control.controlSurfaceError(this.activePage),
-                        onRefresh: () => this.control.loadControlSurfaceData(true),
-                        onOpenSettings: this.openSurfaceSettings,
-                        onSessions: () => this.openPageById("sessions"),
-                        operation: this.control.piOperation,
-                        removeCandidate: this.control.piRemoveCandidate,
-                        onInstallPackage: this.control.installPiPackage,
-                        onRequestRemovePackage: this.control.requestPiPackageRemoval,
-                        onCancelRemovePackage: this.control.cancelPiPackageRemoval,
-                        onConfirmRemovePackage: this.control.removePiPackage,
-                        onInstallSkill: this.control.installPiSkill,
-                        disabledSkills: this.control.settings.disabledSkills,
-                        onSetSkillEnabled: this.control.setPiSkillEnabled,
-                        disabledPlugins: this.control.settings.disabledPlugins,
-                        onSetPluginEnabled: this.control.setPiPluginEnabled,
-                        onReadSkill: (skill) => this.control.readPiResource("skill", skill),
-                        onReadPlugin: (resource) => this.control.readPiResource("plugin", resource),
-                      })
-                    : isObservabilitySurface(this.activePage)
-                      ? renderObservabilitySurface({
-                          page: this.activePage,
-                          snapshot: this.control.observability,
-                          health: this.control.health,
-                          loading: this.control.observabilityLoading,
-                          error: this.control.observabilityError,
-                          dense: this.control.settings.labs.denseObservability,
-                          detailedDebug: this.control.settings.labs.detailedDebug,
-                          onRefresh: () => this.loadOperationalData(true),
-                          onExport: this.control.exportDiagnostics,
-                        })
-                      : isOwnedSurface(this.activePage)
-                        ? renderOwnedSurface({
-                            page: this.activePage,
-                            settings: this.control.settings,
-                            health: this.control.health,
-                            onSettings: this.control.patchOwnedSettings,
-                          })
-                    : html``)
-            : html``,
-      )}
+      ${renderMain(props, mainBody)}
     </div>`;
+
   }
 }
 

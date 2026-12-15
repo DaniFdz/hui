@@ -131,9 +131,9 @@ test("every Settings page keeps the same anatomy at a desktop width and at a pho
     await hui.open(`/settings/${page.path}`);
     await expectAnatomy(screen, hui, page, narrow.width);
   }
-  const open = screen.getByRole("button", "Open settings navigation");
-  await hui.settingsPages();
-  await expect(screen.getByRole("button", { name: "Close settings navigation", expanded: true })).toBeVisible();
+  const open = screen.getByRole("button", "Open navigation");
+  await open.tap();
+  await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
   await expect(screen.getByLabel("Settings pages")).toBeVisible();
   await screen.getByTestId("settings-page-link").filter({ hasText: "Memory" }).tap();
   await expect(screen.getByTestId("settings-page-title")).toHaveText("Memory");

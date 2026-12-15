@@ -11,6 +11,7 @@ export const SETTINGS_PAGES = [
   { id: "connection", label: "Gateway", group: "Connections", icon: "radio" },
   { id: "integrations", label: "Integrations", group: "Connections", icon: "grid" },
   { id: "workers", label: "Workers", group: "Connections", icon: "globe" },
+  { id: "sessions", label: "Sessions", group: "Agents & Tools", icon: "messageSquare" },
   { id: "models", label: "Models", group: "Agents & Tools", icon: "box" },
   { id: "plugins", label: "Plugins", group: "Agents & Tools", icon: "plug" },
   { id: "extensions", label: "Extensions", group: "Agents & Tools", icon: "package" },

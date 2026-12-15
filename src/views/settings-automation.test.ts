@@ -248,7 +248,7 @@ test("the automation region renders real controls instead of a pending placehold
   assert.doesNotMatch(automation, /<wa-(?:select|option)\b/u);
   // Dropping it from the pending summaries is what stops the placeholder copy.
   assert.doesNotMatch(settings, /automation: "Scheduled jobs/);
-  assert.match(settings, /Exclude<SettingsPage, "appearance" \| "notifications" \| "skills" \| "tools" \| "tool-catalog" \| "models" \| "automation" \| "security" \| "worktrees" \| "workers" \| "extensions">/);
+  assert.match(settings, /Exclude<SettingsPage, "appearance" \| "notifications" \| "skills" \| "tools" \| "tool-catalog" \| "models" \| "sessions" \| "automation" \| "security" \| "worktrees" \| "workers" \| "extensions">/);
 });
 
 test("the automation form's choices are the shared picker, never a Web Awesome select", () => {
