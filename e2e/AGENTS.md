@@ -55,9 +55,11 @@ cases `android` runs is the catalogue's phone status, which `catalogue/phone.ts`
 
 `webkit-phone` is Playwright's WebKit at an iPhone's viewport (390 by 844) with touch and a phone user agent, on Linux
 and with no device (`fixtures/phone-webkit.ts`). It proves what the iPhone's engine renders and lays out — the phone
-layout, the drawer, the touch targets, the fonts — in every pull request, so an iPhone-only rendering or layout bug is
-caught before a phone sees it. It is not the app: there is no WebView, no Capacitor bridge, no plugin, no status bar, no
-back button of its own, no soft keyboard and no notification, so a shell behaviour stays on `android`. Its platform is
+layout, the drawer, the touch targets, the fonts. The advisory `Mobile WebKit` workflow runs it on a daily schedule and
+by dispatch, not in every pull request: its four shards were competing with required checks for the account's 20
+concurrent jobs. Dispatch it on the branch that changes the phone layout (`scope=all` for a backlog area). It is not the
+app: there is no WebView, no Capacitor bridge, no plugin, no status bar, no back button of its own, no soft keyboard and
+no notification, so a shell behaviour stays on `android`. Its platform is
 `web` too, so the fixture tells it from `web` by its gateway's fixed port (`E2E_WEBKIT_PHONE_PORT`, 47500 by default). A
 phone has no wide screen and no hover, so `hui.wideScreen()` and `hui.peek()` refuse there instead of proving desktop
 behavior on a phone. Shared message actions scroll to the message whose actions the touch layout draws outright, and

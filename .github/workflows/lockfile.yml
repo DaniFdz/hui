@@ -5,6 +5,10 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same branch or pull request supersedes a run in progress.
+  group: lockfile-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   lockfile:
     runs-on: ubuntu-latest
