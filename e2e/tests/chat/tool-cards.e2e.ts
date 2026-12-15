@@ -5,11 +5,13 @@ import { test, type Hui } from "../../fixtures/hui.ts";
 const call = (verb: "CALL" | "HOLD", name: string, input: Record<string, unknown>) =>
   `E2E_${verb}:${Buffer.from(JSON.stringify({ name, input })).toString("base64url")}`;
 
-/** Opens a card's Steps list, which waits closed behind its toggle: one tap, and the toggle's own `aria-expanded` proves
- * the list opened, the assertion retrying until the page has caught up. */
-const openSteps = async (toggle: Locator) => {
-  await toggle.tap();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+/** Opens an activity trail's Steps fold, which waits closed behind its disclosure button: one tap, and the button's
+ * own `aria-expanded` proves the fold opened, the assertion retrying until the page has caught up. */
+const openSteps = async (trail: Locator) => {
+  const summary = trail.getByTestId("activity-trail");
+  await summary.tap();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await expect(trail.getByRole("group", "Steps")).toBeAttached();
 };
 
 const openSession = async (hui: Hui, title: string) => {
@@ -22,7 +24,7 @@ test("a command shows a bounded preview and opens to its output, state and copy"
   const message = screen.getByLabel("Message");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
-  const trail = transcript.getByTestId("activity-trail");
+  const trail = transcript.getByTestId("activity-trail-group");
   const idle = screen.getByLabel("Session status: Idle");
   await hui.clipboard();
   const session = await openSession(hui, "Command cards");
@@ -56,9 +58,9 @@ test("a command shows a bounded preview and opens to its output, state and copy"
   await hui.scrollTo(transcript, live);
   await live.tap();
   await expect(live).toHaveAttribute("aria-expanded", "true");
-  // The opened card's own body is the one that says the command is still running: the card's model row names its role
-  // "Running" too, so the body is read inside its own card.
-  const liveBody = transcript.getByRole("region", "Reasoning summary").last().getByTestId("tool-call-body");
+  // The opened card's own body is the one that says the command is still running: the row's own label reads "Running
+  // curl --silent" too, so the body is read inside its own card.
+  const liveBody = transcript.getByTestId("activity-trail-group").last().getByTestId("tool-call-body");
   await expect(liveBody).toBeVisible();
   await expect(liveBody.getByText("Running", { exact: true })).toBeVisible();
   await hui.provider.release();
@@ -81,7 +83,7 @@ test("a command shows a bounded preview and opens to its output, state and copy"
 
 test("a read's output copies from its context menu", { tags: ["CHAT-068"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
-  const trail = transcript.getByTestId("activity-trail");
+  const trail = transcript.getByTestId("activity-trail-group");
   await hui.clipboard();
   await openSession(hui, "Read copy");
   await screen.getByLabel("Message").fill("E2E_RICH");
@@ -102,7 +104,7 @@ test("another tool shows its state, input and output, with Copy output", { tags:
   const message = screen.getByLabel("Message");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
-  const trail = transcript.getByTestId("activity-trail");
+  const trail = transcript.getByTestId("activity-trail-group");
   const idle = screen.getByLabel("Session status: Idle");
   await hui.clipboard();
   await openSession(hui, "Other tools");
@@ -117,12 +119,13 @@ test("another tool shows its state, input and output, with Copy output", { tags:
   await hui.scrollTo(transcript, echo);
   await echo.tap();
   await expect(echo).toHaveAttribute("aria-expanded", "true");
-  // The live card names the call it is on in its header, and the open row names it too.
-  await expect(transcript.getByText("Using fixture echo")).toHaveCount(2);
+  // The live summary line names the call it is on, and the open row names it too.
+  await expect.poll(() => hui.contentOf(".chat-activity-trail__detail")).toBe("·Using fixture echo");
+  await expect(echo).toBeVisible();
   await expect(transcript.getByText("Input")).toBeVisible();
   await hui.provider.release();
   await expect(idle).toBeVisible();
-  await expect(transcript.getByText("Used fixture echo")).toBeVisible();
+  await expect(trail.getByText("Used fixture echo")).toBeVisible();
   await expect(transcript.getByText("Input")).toBeVisible();
   await expect(transcript.getByText(/"text": "from the model"/u)).toBeVisible();
   await expect(transcript.getByText("Output")).toBeVisible();
@@ -160,7 +163,7 @@ test("another tool shows its state, input and output, with Copy output", { tags:
 
 test("a failed tool call keeps its error live and after a reload", { tags: ["CHAT-029"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
-  const trail = transcript.getByTestId("activity-trail");
+  const trail = transcript.getByTestId("activity-trail-group");
   await openSession(hui, "Failed read");
   await screen.getByLabel("Message").fill("E2E_TOOL_FAILURE");
   await screen.getByRole("button", "Send message").tap();
@@ -183,7 +186,7 @@ test("a generic tool card copies its Input and Output separately and folds a lon
   const message = screen.getByLabel("Message");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
-  const trail = transcript.getByTestId("activity-trail");
+  const trail = transcript.getByTestId("activity-trail-group");
   const idle = screen.getByLabel("Session status: Idle");
   await hui.clipboard();
   await openSession(hui, "Generic tool blocks");
@@ -194,7 +197,7 @@ test("a generic tool card copies its Input and Output separately and folds a lon
   await hui.provider.held();
   await hui.scrollTo(transcript, trail);
   const echo = transcript.getByRole("button", /^Using fixture echo/u);
-  if (!(await echo.isVisible())) await trail.tap();
+  if (!(await echo.isVisible())) await trail.getByTestId("activity-trail").tap();
   await hui.scrollTo(transcript, echo);
   await echo.tap();
   await expect(transcript.getByText("Input")).toBeVisible();
@@ -220,7 +223,7 @@ test("a generic tool card copies its Input and Output separately and folds a lon
   await expect(transcript.getByText(/^tool answered: /u).last()).toBeVisible();
   await expect(idle).toBeVisible();
   await hui.scrollTo(transcript, trail.last());
-  await trail.last().tap();
+  await trail.last().getByTestId("activity-trail").tap();
   const newest = transcript.getByRole("button", /^Used fixture echo/u).last();
   await hui.scrollTo(transcript, newest);
   await newest.tap();

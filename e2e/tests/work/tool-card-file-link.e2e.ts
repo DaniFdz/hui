@@ -31,22 +31,21 @@ test("the path header of a read, edit or write tool card is a link that opens th
   }
 
   // Each opened card names its file in its own header: `keep.txt` on the read's card and on the edit's, `written.txt`
-  // on the write's. The card draws no source inline while its Sources list stays closed.
-  const sources = transcript.getByRole("list", "Sources");
-  await expect(sources).toHaveCount(0);
-  await expect(transcript.getByRole("link", "Open sub/keep.txt in Files")).toHaveCount(2);
-  await expect(transcript.getByRole("link", "Open sub/written.txt in Files")).toHaveCount(1);
-
-  // The card's Sources list says what the stretch touched, deduplicated: `keep.txt` once for the two calls that named
-  // it, and `written.txt` once for its one write.
-  await hui.scrollTo(transcript, transcript.getByRole("button", /^2 sources$/u));
-  await transcript.getByRole("button", /^2 sources$/u).tap();
-  await expect(sources).toBeVisible();
-  await expect(sources.getByRole("link")).toHaveCount(2);
+  // on the write's, and the trail's sibling chip row carries the stretch's proved chips without opening anything: one
+  // deduplicated `keep.txt` for the two calls that named it and one `written.txt` for its write, never an old Sources
+  // list.
+  await expect(transcript.getByRole("list", "Sources")).toHaveCount(0);
+  const chips = transcript.getByTestId("activity-trail-chips").first();
+  await expect(chips.getByRole("link", "Open sub/keep.txt in Files")).toHaveCount(1);
+  await expect(chips.getByRole("link", "Open sub/written.txt in Files")).toHaveCount(1);
   await expect(transcript.getByRole("link", "Open sub/keep.txt in Files")).toHaveCount(3);
   await expect(transcript.getByRole("link", "Open sub/written.txt in Files")).toHaveCount(2);
 
-  await transcript.getByRole("link", "Open sub/written.txt in Files").last().tap();
+  // The proved chip beside the disclosure opens that file in the conversation's Files view, and tapping it never folds
+  // the trail.
+  const summary = transcript.getByTestId("activity-trail").first();
+  await chips.getByRole("link", "Open sub/written.txt in Files").tap();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
   await expect(screen.getByLabel(/Contents of .*sub\/written\.txt/u)).toHaveText(/written by the agent/u);
   await expect(screen.getByLabel("Work pane").getByRole("tab", "written.txt")).toBeVisible();
 });

@@ -1978,7 +1978,13 @@ export class HuiApp extends HuiElement {
   private setActivityExpanded = (id: string, expanded: boolean) => {
     const next = new Set(this.expandedActivityIds);
     if (expanded) next.add(id);
-    else next.delete(id);
+    else {
+      next.delete(id);
+      // A trail's step rows and their bodies hang from the trail's own key, so closing the trail closes every one of
+      // them: reopening it starts folded to its rows, never with a step body left open from before.
+      const prefix = `${id}:`;
+      for (const key of next) if (key.startsWith(prefix)) next.delete(key);
+    }
     this.expandedActivityIds = next;
   };
 

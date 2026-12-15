@@ -147,37 +147,48 @@ async function settledChat(d: Director, quietMs = 2_500, timeout = 120_000) {
   }
 }
 
-/** Opens the chief's Reasoning Summary card's Steps list, which holds a row per call while it is open: a row is drawn
- * only then. A settling turn can re-render the card with a fresh key, which closes the list again, so the open is
- * repeated until the third row is drawn rather than trusted from one click. */
+/** Opens the chief's activity trail, whose Steps list holds a row per call while it is open: a row is drawn only then.
+ * A settling turn can re-render the trail with a fresh key, which closes the fold again, so the open is repeated until
+ * the third row is drawn rather than trusted from one click. The chevron is clicked rather than the summary's middle,
+ * which a proved chip may cover. */
 async function showCalls(d: Director, timeout = 45_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
     const rows = await d.stage<number>(`document.getElementById("app").contentDocument?.querySelectorAll(".chat-reasoning-summary__step-toggle").length ?? 0`);
     if (rows >= 3) return;
-    const open = await d.stage<boolean>(`Boolean(document.getElementById("app").contentDocument?.querySelector("button.chat-reasoning-summary__steps-toggle[aria-expanded='true']"))`);
+    const open = await d.stage<boolean>(`(() => {
+      const doc = document.getElementById("app").contentDocument;
+      const groups = [...(doc?.querySelectorAll("[data-testid='activity-trail-group']") ?? [])];
+      return Boolean(groups.at(-1)?.hasAttribute("open"));
+    })()`);
     if (!open) {
-      // The transcript can move under the cursor while it glides: click where the newest card's toggle is now, then let
-      // the loop check that the list opened instead of blocking on a click that missed.
-      const toggle = await d.find({ css: "button.chat-reasoning-summary__steps-toggle", last: true });
+      // The transcript can move under the cursor while it glides: click where the newest trail's chevron is now, then
+      // let the loop check that the fold opened instead of blocking on a click that missed.
+      const toggle = await d.find({ css: "[data-testid='activity-trail'] .chat-activity-group__icon", last: true });
       if (toggle) await d.click({ x: toggle.x + toggle.width / 2, y: toggle.y + toggle.height / 2 });
     }
-    if (Date.now() > deadline) throw new Error("The chief's Reasoning Summary card never listed its three rows.");
+    if (Date.now() > deadline) throw new Error("The chief's activity trail never listed its three rows.");
     await sleep(300);
   }
 }
 
-/** Waits until the card's three call rows have all answered and its label says the stretch settled: the completed rows
- * the clip reads. A settled call's row carries the done status mark (`role="img"` named `Done`), while a running row
- * draws the spinner and a failed one the alert. The label is waited without its live class, in the settled wording it
- * reads with a measured clock (`Reasoned for`) or without one (`Reasoned`), so a turn that reported no measurements
- * cannot hang the recording. */
+/** Waits until the newest trail's three call rows have all answered and the trail settled: the completed rows the clip
+ * reads. A settled call's row carries the done status mark (`role="img"` named `Done`), while a running row draws the
+ * spinner and a failed one the alert. The newest trail is read settled only when its own label, without its live class,
+ * reads the worked wording (`Worked for …`), so a still-live trail never passes on an earlier stretch's label. */
 async function callsDone(d: Director, timeout = 60_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
     await showCalls(d);
     const done = await d.stage<number>(`document.getElementById("app").contentDocument?.querySelectorAll(".chat-reasoning-summary__step-status--done").length ?? 0`);
-    const settled = await d.find({ css: ".chat-reasoning-summary__label:not(.chat-reasoning-summary__label--live)", contains: "Reasoned", last: true });
+    const settled = await d.stage<boolean>(`(() => {
+      const doc = document.getElementById("app").contentDocument;
+      const groups = [...(doc?.querySelectorAll("[data-testid='activity-trail-group']") ?? [])];
+      const last = groups.at(-1);
+      if (!last || last.hasAttribute("data-live")) return false;
+      const label = last.querySelector(".chat-activity-trail__label");
+      return Boolean(label && !label.classList.contains("chat-activity-trail__label--live") && (label.textContent ?? "").includes("Worked"));
+    })()`);
     if (done >= 3 && settled) return;
     if (Date.now() > deadline) throw new Error("The chief's three calls did not draw as completed rows.");
     await sleep(400);
@@ -368,9 +379,9 @@ export const chiefsScene: Scene = {
     await d.pause(600);
     await d.press("Enter");
     await d.pause(2_800);
-    // HUI draws a turn's calls as one Reasoning Summary card, and a call's row exists only while its Steps list is
-    // open: open it as soon as the three create_session calls have answered, while the chief is still reading their
-    // results, and hold on the rows.
+    // HUI folds a turn's calls into one activity trail, and a call's row exists only while the fold is open: open it
+    // as soon as the three create_session calls have answered, while the chief is still reading their results, and
+    // hold on the rows.
     await callsDone(d);
     await d.pause(2_200);
     // Three sessions in three worktrees; the clip skips their creation and lands on the chief's ledger line.
@@ -381,9 +392,9 @@ export const chiefsScene: Scene = {
       await callsDone(d);
     });
     await latest(d);
-    // A settled turn may close its card again: open it after the cut and check the three completed rows are drawn.
+    // A settled turn may close its trail again: open it after the cut and check the three completed rows are drawn.
     await callsDone(d);
-    const card: Target = { css: ".chat-reasoning-summary", last: true };
+    const card: Target = { css: "[data-testid='activity-trail-group']", last: true };
     await centre(d, card);
     await callsDone(d);
     const rows = await d.find(card);

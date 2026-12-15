@@ -195,6 +195,17 @@ beforeEach(() => {
   vi.stubGlobal("HTMLDialogElement", class {});
 });
 
+test("closing a trail closes the step bodies that hang from its own key", () => {
+  const app = shell() as unknown as { expandedActivityIds: ReadonlySet<string>; setActivityExpanded: (id: string, open: boolean) => void };
+  for (const key of ["s:1", "s:1:step:0", "s:1:step:2", "s:10", "s:10:step:0"]) app.setActivityExpanded(key, true);
+  // A prefix never reaches another stretch: s:1 closes s:1:step:n and leaves s:10 alone.
+  app.setActivityExpanded("s:1", false);
+  assert.deepEqual([...app.expandedActivityIds].sort(), ["s:10", "s:10:step:0"],
+    "closing a trail takes its own step bodies with it, and only its own");
+  app.setActivityExpanded("s:10:step:0", false);
+  assert.deepEqual([...app.expandedActivityIds], ["s:10"], "closing one step body leaves the trail open");
+});
+
 test("the shell hands a split pane its registry entry, so the pane opens without its own fetch", () => {
   const app = shell();
   const listed = session("s1");

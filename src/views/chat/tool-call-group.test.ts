@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { commandBinary, currentCallLabel, renderToolBody, renderToolCallGroup, renderToolChips, toolCallLabel, toolCallMeta, type ToolItem } from "./tool-call-group.ts";
+import { commandBinary, currentCallLabel, renderReferenceChips, renderToolBody, renderToolCallGroup, renderToolChips, toolCallLabel, toolCallMeta, type ToolItem } from "./tool-call-group.ts";
 import { renderJsonTokens } from "../../components/tool-code-block.ts";
 import { toolDisplayValue } from "../../lib/json-display.ts";
 
@@ -204,6 +204,38 @@ test("the chips a stretch's calls proved are one row of marks, deduplicated and 
   assert.match(scratch, /PR #2<\/a>[\s\S]*PR #3<\/a>[\s\S]*PR #4<\/a>/u, "the dropped reference leaves its slot to the one behind it");
   // A call that proved nothing draws no chip at all.
   assert.equal(chips([tool("bash", { command: "true" }, { status: "succeeded", output: "ok" })]), "");
+});
+
+test("a temp-path file the caller rejects never takes one of the three chip slots", () => {
+  const scratch = tool("read", { path: "/tmp/scratch/note.txt" }, {
+    id: "t1",
+    status: "succeeded",
+    output: [
+      "https://github.com/DaniFdz/HUI/pull/1",
+      "https://github.com/DaniFdz/HUI/pull/2",
+      "https://github.com/DaniFdz/HUI/pull/3",
+    ].join("\n"),
+  });
+  const html = chips([scratch], 3, (reference) => (reference as { kind: string; path?: string }).kind !== "file"
+    || !(reference as { path?: string }).path?.startsWith("/tmp/"));
+  assert.equal(html.split("tool-call-chip--pr").length - 1, 3, "all three links draw while the rejected temp file takes no slot");
+  assert.match(html, /PR #1<\/a>[\s\S]*PR #2<\/a>[\s\S]*PR #3<\/a>/u);
+  assert.doesNotMatch(html, /hui-file-ref/u);
+});
+
+test("the activity trail's chips render straight from the summary's proved references", () => {
+  const references = [
+    { kind: "file" as const, path: "/repo/a.ts" },
+    { kind: "pull" as const, number: 580, href: "https://github.com/DaniFdz/HUI/pull/580" },
+    { kind: "session" as const, query: "abc12345" },
+    { kind: "issue" as const, number: 12, href: "https://github.com/DaniFdz/HUI/issues/12" },
+  ];
+  const html = markup(renderReferenceChips(references, 3)).replace(/\s+/gu, " ");
+  assert.match(html, /<span class="tool-call-chip tool-call-chip--file"><hui-file-ref/u);
+  assert.match(html, /PR #580<\/a>/u);
+  assert.match(html, /<hui-session-ref class="tool-call-chip tool-call-chip--session" data-query=abc12345>/u);
+  assert.doesNotMatch(html, /issues\/12/u, "the cap keeps the first references it was handed");
+  assert.equal(markup(renderReferenceChips(references, 0)), "", "a zero cap draws nothing");
 });
 
 test("a redraw of the same call reuses what it proved instead of scanning its text again", () => {
