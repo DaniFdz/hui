@@ -48,6 +48,7 @@ async function writeAtomicJson(path: string, data: unknown): Promise<void> {
 export class ConnectorAuthStore {
   readonly file: string;
   #writes: Promise<unknown> = Promise.resolve();
+  #closed = false;
 
   constructor(file = CONNECTORS_AUTH_FILE) {
     this.file = file;
@@ -57,6 +58,21 @@ export class ConnectorAuthStore {
     const next = this.#writes.then(fn);
     this.#writes = next.catch(() => {});
     return next;
+  }
+
+  /** Stops accepting new state writes on shutdown; a save already queued still finishes. */
+  close(): void {
+    this.#closed = true;
+  }
+
+  /** Accepts state writes again when the owning pool reopens in this process. */
+  reopen(): void {
+    this.#closed = false;
+  }
+
+  /** Resolves once every write this store accepted before closing has finished. */
+  async settled(): Promise<void> {
+    await this.#writes;
   }
 
   async #read(): Promise<Record<string, McpOAuthState>> {
@@ -76,6 +92,7 @@ export class ConnectorAuthStore {
     return {
       load: async () => (await this.#read())[key],
       save: async (state) => {
+        if (this.#closed) return;
         await this.#serialize(async () => {
           const states = await this.#read();
           states[key] = state;
@@ -83,6 +100,18 @@ export class ConnectorAuthStore {
         });
       },
     };
+  }
+
+  /** Every stored connector/server pair, so migrations can discard state cached for a retired server URL. */
+  async entries(): Promise<{ connectorId: string; serverUrl: string }[]> {
+    const states = await this.#read();
+    const out: { connectorId: string; serverUrl: string }[] = [];
+    for (const key of Object.keys(states)) {
+      const separator = key.indexOf("\0");
+      if (separator === -1) continue;
+      out.push({ connectorId: key.slice(0, separator), serverUrl: key.slice(separator + 1) });
+    }
+    return out;
   }
 
   async hasTokens(connectorId: string, serverUrl: string): Promise<boolean> {
@@ -95,6 +124,7 @@ export class ConnectorAuthStore {
   }
 
   async remove(connectorId: string, serverUrl?: string): Promise<boolean> {
+    if (this.#closed) return false;
     return this.#serialize(async () => {
       const states = await this.#read();
       let removed = false;
@@ -369,9 +399,19 @@ export class ConnectorOAuthService {
   }
 
   async close(): Promise<void> {
+    // A connection being warmed can still finish OAuth discovery and persist state a moment later. Stop accepting
+    // new writes now and wait for those already queued, so a stopped gateway leaves nothing writing behind.
+    this.store.close();
     if (this.#pending?.state.phase === "pending") {
       await this.cancel(this.#pending.state.id).catch(() => {});
     }
+    await this.store.settled();
+  }
+
+  /** Allows sign-ins to persist state again once a reopened pool starts in this process. */
+  reopen(): void {
+    this.store.reopen();
+    this.#last = undefined;
   }
 
   async #expire(loginId: string): Promise<void> {

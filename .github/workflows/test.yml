@@ -1,10 +1,11 @@
 name: Test
-# Typecheck and the full test suite on every pull request, on main, and on a push to a `mobile/**` package branch, so a
-# package branch gets CI without a pull request and a failure shows there instead of first holding back the Nightly.
+# Typecheck and the full test suite on every pull request and on a push to a `mobile/**` package branch, so a package
+# branch gets CI without a pull request and a failure shows there instead of first holding back the Nightly. Pushes to
+# `main` run the same typecheck and full suite inside Nightly's `checks` job.
 on:
   pull_request:
   push:
-    branches: [main, "mobile/**"]
+    branches: ["mobile/**"]
 permissions:
   contents: read
 concurrency:
@@ -26,12 +27,7 @@ jobs:
       - run: npm install -g npm@11
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
-      # Reports each run to Datadog Test Optimization. The tracer is preloaded for this step only: npm ci must not
-      # load it, and vitest.setup.ts keeps it out of the processes the tests spawn.
+      # Plain `npm test` (matching Nightly `checks`): preloading `dd-trace@6.21.0` (`dd-trace/ci/init`) deadlocks
+      # Vitest 5 workers on `server/live-sessions.test.ts` even with Test Impact Analysis disabled, causing every
+      # run to hit the 20-minute timeout.
       - run: npm test
-        env:
-          NODE_OPTIONS: --import dd-trace/register.js -r dd-trace/ci/init
-          DD_CIVISIBILITY_AGENTLESS_ENABLED: "true"
-          DD_API_KEY: ${{ secrets.DD_API_KEY }}
-          DD_ENV: ci
-          DD_TEST_SESSION_NAME: test

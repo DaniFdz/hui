@@ -3,6 +3,7 @@
  * client connections, lazy stdio/HTTP bring-up, cached tool catalogs, exponential failure backoff, OAuth 2.1
  * sign-in orchestration, and `notifications/tools/list_changed` refreshes.
  */
+import { randomUUID } from "node:crypto";
 import {
   McpAuthRequiredError,
   McpClient,
@@ -19,7 +20,15 @@ import {
 } from "@earendil-works/pi-mcp";
 import { McpOAuthAuthorizationRequiredError, type OAuthChallenge } from "@earendil-works/pi-mcp/oauth";
 import type { ConnectorLogin, ConnectorsSnapshot, ConnectorState, ConnectorToolView, ConnectorView } from "../api/connectors.ts";
+import { GitHubCli } from "../integrations/github.ts";
 import { CONNECTORS_AUTH_FILE, CONNECTORS_FILE, CONNECTORS_SECRETS_FILE } from "../paths.ts";
+import {
+  GitHubCliAuthRequiredError,
+  createGitHubCliAuthProvider,
+  readGitHubCliToken,
+  usesGitHubCliAuth,
+  type GitHubCliTokenResult,
+} from "./github-auth.ts";
 import { ConnectorAuthStore, ConnectorOAuthService } from "./oauth.ts";
 import {
   ConnectorInputError,
@@ -158,13 +167,25 @@ export type McpManagerOptions = {
   seedDefaults?: boolean;
   createTransport?: McpTransportFactory;
   onChange?: () => void;
+  /** Shared gateway `GitHubCli` instance for `gh auth login --web` on GitHub MCP sign-in. */
+  githubCli?: GitHubCli;
+  /** Executable to invoke for `gh auth token` (defaults to `HUI_GITHUB_CLI` or `"gh"`). */
+  ghCommand?: string;
+  /** Override token reader for tests. */
+  readGitHubToken?: () => Promise<GitHubCliTokenResult>;
 };
 
 export class McpManager {
   readonly store: ConnectorStore;
   readonly oauth: ConnectorOAuthService;
   readonly #createTransport: McpTransportFactory;
+  readonly #ghCommand: string | undefined;
+  readonly #readGitHubToken: () => Promise<GitHubCliTokenResult>;
   readonly #listeners = new Set<() => void>();
+  #githubCli?: GitHubCli;
+  #ownedGitHubCli?: GitHubCli;
+  #githubLogin?: ConnectorLogin;
+  #lastLoginKind?: "oauth" | "github";
   #entries = new Map<string, ConnectorRuntimeState>();
   #loaded?: Promise<void>;
   #closed = false;
@@ -179,7 +200,29 @@ export class McpManager {
       void this.#onOAuthSignedIn(id);
     });
     this.#createTransport = options.createTransport ?? createDefaultTransport;
+    this.#ghCommand = options.ghCommand;
+    this.#githubCli = options.githubCli;
+    this.#readGitHubToken = options.readGitHubToken ?? (() => readGitHubCliToken(this.#ghCommand ? { command: this.#ghCommand } : {}));
     if (options.onChange) this.#listeners.add(options.onChange);
+  }
+
+  /** Shares the gateway's `GitHubCli` so Settings and Connectors coordinate one `gh auth login` at a time. */
+  setGitHubCli(cli: GitHubCli): void {
+    this.#githubCli = cli;
+  }
+
+  #getGitHubCli(): GitHubCli {
+    if (this.#githubCli) return this.#githubCli;
+    this.#ownedGitHubCli ??= new GitHubCli({ command: this.#ghCommand ?? process.env["HUI_GITHUB_CLI"] ?? "gh" });
+    return this.#ownedGitHubCli;
+  }
+
+  #currentLogin(): ConnectorLogin | undefined {
+    const oauthLogin = this.oauth.currentLogin();
+    if (this.#githubLogin?.phase === "pending") return structuredClone(this.#githubLogin);
+    if (oauthLogin?.phase === "pending") return oauthLogin;
+    if (this.#lastLoginKind === "github" && this.#githubLogin) return structuredClone(this.#githubLogin);
+    return oauthLogin ?? (this.#githubLogin ? structuredClone(this.#githubLogin) : undefined);
   }
 
   onChange(listener: () => void): () => void {
@@ -197,6 +240,19 @@ export class McpManager {
   async ready(): Promise<void> {
     this.#loaded ??= this.reload();
     return this.#loaded;
+  }
+
+  /** Reopens a closed pool for an in-process backend restart or a Durable store recovery; a no-op while open. */
+  async reopen(): Promise<void> {
+    if (this.#closed) {
+      this.#closed = false;
+      this.oauth.reopen();
+      this.#loaded = undefined;
+      this.#ownedGitHubCli = undefined;
+      this.#githubLogin = undefined;
+      this.#lastLoginKind = undefined;
+    }
+    return this.ready();
   }
 
   /** Re-reads `connectors.json` & secrets (used at boot and after a worker sync). Closes removed or changed
@@ -247,7 +303,7 @@ export class McpManager {
   async snapshot(): Promise<ConnectorsSnapshot> {
     await this.ready();
     const connectors = await Promise.all([...this.#entries.values()].map((entry) => this.#toView(entry)));
-    const login = this.oauth.currentLogin();
+    const login = this.#currentLogin();
     return { connectors, ...(login ? { login } : {}) };
   }
 
@@ -304,6 +360,12 @@ export class McpManager {
       await this.#dropClient(existing);
     }
     await this.oauth.signOut(id, removed?.url).catch(() => {});
+    if (this.#githubLogin?.connectorId === id) {
+      if (this.#githubLogin.phase === "pending") {
+        await this.cancelOAuth(this.#githubLogin.id).catch(() => {});
+      }
+      this.#githubLogin = undefined;
+    }
     this.#emitChanged();
     return true;
   }
@@ -324,6 +386,13 @@ export class McpManager {
     await this.ready();
     const entry = this.#entries.get(id);
     if (!entry) throw new ConnectorInputError(`Unknown connector: ${id}`);
+    if (usesGitHubCliAuth(entry.record, entry.secrets)) {
+      return this.#startGitHubCliSignIn(entry);
+    }
+    if (this.#githubLogin?.phase === "pending") {
+      throw new ConnectorInputError("Finish or cancel the current connector sign-in first.");
+    }
+    this.#lastLoginKind = "oauth";
     return this.oauth.start(entry.record, entry.secrets, entry.challenge);
   }
 
@@ -332,6 +401,15 @@ export class McpManager {
   }
 
   async cancelOAuth(loginId: string): Promise<void> {
+    if (this.#githubLogin?.id === loginId && this.#githubLogin.phase === "pending") {
+      this.#githubLogin.phase = "cancelled";
+      this.#githubLogin.message = "Sign-in cancelled.";
+      delete this.#githubLogin.url;
+      delete this.#githubLogin.userCode;
+      await this.#getGitHubCli().cancelLogin().catch(() => {});
+      this.#emitChanged();
+      return;
+    }
     await this.oauth.cancel(loginId);
   }
 
@@ -392,7 +470,7 @@ export class McpManager {
     } catch (error) {
       if (isAuthError(error)) {
         entry.state = "needs-auth";
-        entry.error = "Sign-in required.";
+        entry.error = error instanceof GitHubCliAuthRequiredError ? error.message : "Sign-in required.";
         await this.#dropClient(entry);
         this.#emitChanged();
       }
@@ -417,8 +495,114 @@ export class McpManager {
 
   async close(): Promise<void> {
     this.#closed = true;
+    // First: the auth store settles its queued writes and refuses new ones while this close finishes.
     await this.oauth.close();
+    if (this.#githubLogin?.phase === "pending") {
+      await this.cancelOAuth(this.#githubLogin.id).catch(() => {});
+    }
+    this.#ownedGitHubCli?.dispose();
     await Promise.all([...this.#entries.values()].map((entry) => this.#dropClient(entry)));
+  }
+
+  async #startGitHubCliSignIn(entry: ConnectorRuntimeState): Promise<ConnectorLogin> {
+    const id = entry.record.id;
+    if (this.#githubLogin?.phase === "pending") {
+      if (this.#githubLogin.connectorId === id) return structuredClone(this.#githubLogin);
+      throw new ConnectorInputError("Finish or cancel the current connector sign-in first.");
+    }
+    if (this.oauth.currentLogin()?.phase === "pending") {
+      throw new ConnectorInputError("Finish or cancel the current connector sign-in first.");
+    }
+
+    // Reuse an active `gh` login (or GITHUB_TOKEN/GH_TOKEN) immediately when available.
+    const existing = await this.#readGitHubToken();
+    if (existing.ok) {
+      await this.probe(id);
+      if (entry.state === "connected") {
+        const done: ConnectorLogin = {
+          id: randomUUID(),
+          connectorId: id,
+          phase: "complete",
+          message: "Connected using GitHub CLI.",
+        };
+        this.#githubLogin = done;
+        this.#lastLoginKind = "github";
+        this.#emitChanged();
+        return structuredClone(done);
+      }
+      if (entry.state === "failed") {
+        throw new ConnectorInputError(entry.error || "Could not connect to GitHub MCP.");
+      }
+      // `needs-auth` means the stored token was rejected by GitHub MCP — fall through to `gh auth login --web`.
+    }
+
+    const cli = this.#getGitHubCli();
+    let conn;
+    try {
+      conn = await cli.startLogin();
+    } catch (error) {
+      throw new ConnectorInputError(error instanceof Error ? error.message : "Could not start GitHub CLI sign-in.");
+    }
+
+    if (conn.login.phase === "pending") {
+      const login: ConnectorLogin = {
+        id: randomUUID(),
+        connectorId: id,
+        phase: "pending",
+        url: conn.login.verificationUri,
+        userCode: conn.login.userCode,
+        message: `Enter one-time code ${conn.login.userCode} on GitHub, then wait a moment for HUI to connect.`,
+      };
+      this.#githubLogin = login;
+      this.#lastLoginKind = "github";
+      this.#emitChanged();
+      void this.#watchGitHubLogin(login, cli);
+      return structuredClone(login);
+    }
+
+    if (conn.login.phase === "failed") {
+      throw new ConnectorInputError(conn.login.message);
+    }
+
+    if (conn.status === "connected") {
+      await this.probe(id).catch(() => undefined);
+      const done: ConnectorLogin = {
+        id: randomUUID(),
+        connectorId: id,
+        phase: "complete",
+        message: "Signed in with GitHub CLI.",
+      };
+      this.#githubLogin = done;
+      this.#lastLoginKind = "github";
+      this.#emitChanged();
+      return structuredClone(done);
+    }
+
+    throw new ConnectorInputError(conn.message || "Could not start GitHub CLI sign-in.");
+  }
+
+  async #watchGitHubLogin(login: ConnectorLogin, cli: GitHubCli): Promise<void> {
+    await cli.whenLoginSettled();
+    if (this.#githubLogin?.id !== login.id || login.phase !== "pending") return;
+    const settled = await cli.connection().catch(() => undefined);
+    if (this.#githubLogin?.id !== login.id || login.phase !== "pending") return;
+    delete login.url;
+    delete login.userCode;
+    if (settled?.status === "connected") {
+      login.phase = "complete";
+      login.message = "Signed in with GitHub CLI.";
+      this.#emitChanged();
+      await this.probe(login.connectorId).catch(() => undefined);
+      return;
+    }
+    if (settled?.login.phase === "failed") {
+      login.phase = "failed";
+      login.message = settled.login.message;
+    } else {
+      login.phase = "cancelled";
+      login.message = "Sign-in cancelled.";
+    }
+    this.#emitChanged();
   }
 
   async #onOAuthSignedIn(id: string): Promise<void> {
@@ -448,10 +632,12 @@ export class McpManager {
       throw error;
     }
 
-    const useOAuth = record.transport === "http" && !hasAuthorizationHeader(resolved.headers);
-    const authProvider = useOAuth
-      ? this.oauth.authProviderFor(record, entry.secrets, (challenge) => { entry.challenge = challenge; })
-      : undefined;
+    const useAuthProvider = record.transport === "http" && !hasAuthorizationHeader(resolved.headers);
+    const authProvider = !useAuthProvider
+      ? undefined
+      : usesGitHubCliAuth(record, entry.secrets)
+        ? createGitHubCliAuthProvider(this.#readGitHubToken)
+        : this.oauth.authProviderFor(record, entry.secrets, (challenge) => { entry.challenge = challenge; });
 
     const client = new McpClient({
       ...CLIENT_INFO,
@@ -495,7 +681,7 @@ export class McpManager {
       await client.close().catch(() => {});
       if (isAuthError(error)) {
         entry.state = "needs-auth";
-        entry.error = "Sign-in required.";
+        entry.error = error instanceof GitHubCliAuthRequiredError ? error.message : "Sign-in required.";
         entry.failures = 0;
         entry.retryAfter = 0;
         this.#emitChanged();

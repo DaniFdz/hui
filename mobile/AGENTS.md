@@ -543,7 +543,10 @@ gh run download <run-id> --repo DaniFdz/hui -n e2e-android-0 -D /tmp/phone-run
 
 - `scope=required` (the default, and what a push or a pull request runs) runs only the use cases the catalogue says the
   phone proves; the job is green when those pass.
-- `files=<path>` runs just those files (or a folder) in the app's WebView, sharded across the four jobs. That is the loop
+- A pull request or push that changes only `package.json` or `package-lock.json` does not start the Mobile workflow: its
+  six advisory emulator shards would spend the account's 20-job budget for up to 45 minutes. Dispatch it when a
+  dependency change needs a phone proof.
+- `files=<path>` runs just those files (or a folder) in the app's WebView, sharded across the six jobs. That is the loop
   to use while fixing one area: an area is minutes, the whole suite is half an hour.
 - `scope=all` runs the whole suite in the app's WebView and uploads every shard's `.e2e/` whether it passed or not. Read
   a backlog area's real failures from `/tmp/phone-run/.../.e2e/results/<test>/trace.md` and its screen dump, fix them,

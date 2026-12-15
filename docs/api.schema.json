@@ -5198,6 +5198,9 @@
         },
         "redirectUrl": {
           "type": "string"
+        },
+        "userCode": {
+          "type": "string"
         }
       }
     },
