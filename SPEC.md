@@ -34,16 +34,23 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 - The chat header's model chip names the model and the reasoning level the conversation runs on, and opens the
   session's models — the providers, then one provider's models, or every provider's matches for a search — with the
   effort, speed and autonomy controls in the same popover. The composer's context ring, just before the microphone,
-  opens Context usage: the window occupancy over a stacked bar of what the context carries,
-  and the estimated split between the system prompt, the tool definitions (with how many tools), the conversation (with
-  how many messages) and the summaries compaction left; a bot's chat whose memory rewrites its request shows its memory's
-  view of the chat in place of that conversation. Compact now stays below it, beside the spend: a Durable session's
-  Session total, what every model call of that conversation cost, its compaction summaries and tool-side calls included,
-  read whenever the ledger records a call during the run, after the run settles and after each compaction ends, with
-  when it was read; while the ledger holds no call it says "No calls recorded yet"; a runtime that reports no total shows
-  the latest run's tokens and cost there instead. The split
-  fits the occupancy the runtime reports and is labelled as an estimate; a runtime that reports no split draws the plain
-  bar. A bot's chat also carries the bot's cost there, as its panel totals it (its chat, its subagents and its memory
+  opens Context usage: HUI's Context Window card names the model the conversation runs on, then the used-of-window
+  figure with its occupancy percent above a decorative 216-cell field coloured by what the context carries, and the
+  estimated split between the system prompt, the tool definitions (with how many tools), the tool outputs, the
+  conversation (with how many messages) and the summaries compaction left as rows of tokens and their share, labelled
+  "Category breakdown is estimated"; a bot's chat whose memory rewrites its request shows its memory's view of the chat
+  in place of that conversation. The split fits the occupancy the runtime reports; a runtime that reports no split
+  draws the plain cell field. The card's tray reads how much room the window has left ("12.4k left"), in the warning
+  ink from 80% and as "Window full" from 95%, beside Compact now, which is disabled while the session is busy and
+  absent in a bot's chat: pressing it keeps the popover open while the compaction runs and the cells it will rewrite
+  shimmer, the tray reading "Compacting…". Hovering a part's row or one of its cells lights that part's cells, rolls
+  the occupancy figure to that part's tokens and label, and rolls the tray caption to that part's share of the window;
+  the rolling rows and the field are hidden from assistive technology, which reads the used-of-window total as one
+  sentence. The spend follows the card: a Durable session's Session total, what every model call of that conversation
+  cost, its compaction summaries and tool-side calls included, read whenever the ledger records a call during the run,
+  after the run settles and after each compaction ends, with when it was read; while the ledger holds no call it says
+  "No calls recorded yet"; a runtime that reports no total shows the latest run's tokens and cost there instead. A
+  bot's chat also carries the bot's cost there, as its panel totals it (its chat, its subagents and its memory
   summaries), or where it is kept when the bot runs on a worker. A Durable session's meter also carries Session total:
   what every model call of that conversation cost, the compaction summaries and tool-side calls included, read whenever
   the ledger records a call during the run, after the run settles and after each compaction ends, with when it was read,

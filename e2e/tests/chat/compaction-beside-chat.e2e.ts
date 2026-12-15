@@ -31,6 +31,7 @@ test("a Durable session compacts beside the conversation: Cancel compaction ends
   await expect(screen.getByRole("button", "Stop")).toBeHidden();
   await ring.tap();
   await expect(usage.getByRole("button", "Compact now")).toBeDisabled();
+  await expect(usage).toContainText("Compacting…");
   await ring.tap();
   await message.fill("Answered while compacting");
   await send.tap();
