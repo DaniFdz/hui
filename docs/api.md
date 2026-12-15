@@ -1990,10 +1990,11 @@ lines, or match no line, do not suppress the fold. `maxHeight` scrolls instead
 of folding. Copying keeps the **Copy code** / **Copied** / **Copy failed**
 contract and copies the bare code without line numbers or the fence's trailing
 newline, preserving intentional trailing blank lines. Every Markdown surface —
-the transcript, Files Rendered preview, hovercards, the resource reader, side
-chat, questionnaire preview, call summary and run-plan note — runs this
-code-block directive, so the wrap control and a focusable scrolling region with
-an accessible label work everywhere. The format adds no route and no persisted
+the transcript, Files Rendered preview, hovercards (including the session
+hovercard's Agent notepad), the resource reader, side chat, questionnaire
+preview, call summary and run-plan note — gets this code-block behavior, so the
+wrap control and a focusable scrolling region with an accessible label work
+everywhere, including blocks added later in a portal. The format adds no route and no persisted
 format: attributes travel in the Markdown HUI already stores and streams.
 
 In the transcript, X and Slack cards, like [GitHub](#github-link-previews) and

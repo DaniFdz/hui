@@ -255,11 +255,21 @@
   overflow: visible;
 }
 
+/* The PI resource reader's prose rules style its own pre; the code block's card owns it instead. */
+.md-preview-dialog__reader.sidebar-markdown .code-block-wrapper pre {
+  margin: 0;
+  padding: 12px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 .code-block-viewport pre code {
   display: block;
   width: max-content;
   min-width: 100%;
-  padding: 0;
+  padding: 0 16px;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -268,6 +278,11 @@
   font-variant-ligatures: none;
   line-height: var(--code-block-line-height);
   white-space: pre;
+}
+
+/* Line-layout blocks carry the horizontal inset on each line instead of on the code box. */
+.code-block-wrapper:has(.code-block-line) .code-block-viewport pre code {
+  padding: 0;
 }
 
 .code-block-wrapper.is-wrapped .code-block-viewport pre code {
@@ -334,6 +349,11 @@
 .code-block-wrapper.is-collapsible:not(.is-expanded) .code-block-viewport {
   max-height: calc(20px * 7 + 14px);
   overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.code-block-wrapper.is-collapsible:not(.is-expanded) .code-block-viewport::-webkit-scrollbar {
+  display: none;
 }
 
 .code-block-wrapper.has-max-height .code-block-viewport {
@@ -431,7 +451,7 @@
   display: block;
   width: max-content;
   min-width: 100%;
-  padding: 0;
+  padding: 0 16px;
   overflow: visible;
   border: 0;
   background: transparent;
@@ -443,6 +463,10 @@
   white-space: pre;
   overflow-wrap: normal;
   word-break: normal;
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper:has(.code-block-line) pre code {
+  padding: 0;
 }
 
 .chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper.is-wrapped pre code {
@@ -515,6 +539,11 @@
 
 /* The 26px header controls grow a 44px finger target without widening the header row. */
 @media (pointer: coarse) {
+  /* Keep the two 44px hit areas side by side without overlapping (26px buttons + 18px gap). */
+  .code-block-actions {
+    gap: 18px;
+  }
+
   .code-block-copy::after,
   .code-block-wrap::after {
     content: "";

@@ -60,7 +60,7 @@ const copyAttempts = new WeakMap<HTMLElement, symbol>();
 
 /** The block's code as the reader sees it: the renderer already dropped the fence's trailing newline, so copy keeps
  * every displayed character and never includes line numbers. */
-function codeBlockCopyContent(wrapper: HTMLElement | null | undefined): string {
+export function codeBlockCopyContent(wrapper: HTMLElement | null | undefined): string {
   const code = wrapper?.querySelector<HTMLElement>("code");
   if (!code) return "";
   const lines = code.querySelectorAll<HTMLElement>(".code-block-text");
@@ -91,6 +91,62 @@ export async function handleCodeBlockCopy(target: Element, copy: (text: string) 
 
 let listening = false;
 
+/** Watches the document for code blocks inserted outside the transcript's directive: hovercard portals (the session
+ * notepad), new Markdown surfaces and re-rendered panes all receive the same overflow measurement, wrap/region state
+ * and expand-button wiring through one shared ResizeObserver. */
+function installDocumentCodeBlockScan(): void {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+  const observedNodes = new Set<HTMLElement>();
+  const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
+    const wrappers = new Set(entries.map(({ target }) => target.closest<HTMLElement>(".code-block-wrapper")));
+    for (const wrapper of wrappers) if (wrapper?.isConnected) updateCodeBlockWidthOverflow(wrapper);
+  });
+  const observe = (wrapper: HTMLElement) => {
+    const viewport = wrapper.querySelector<HTMLElement>(".code-block-viewport");
+    const code = viewport?.querySelector<HTMLElement>("code");
+    if (!viewport || !code) return;
+    if (!initializedCodeBlocks.has(wrapper)) {
+      initializedCodeBlocks.add(wrapper);
+      const expandButton = wrapper.querySelector<HTMLButtonElement>(".code-block-expand");
+      if (expandButton) {
+        viewport.id = `code-block-${++codeBlockRegionSequence}`;
+        expandButton.setAttribute("aria-controls", viewport.id);
+      }
+    }
+    for (const node of [viewport, code]) {
+      if (!observedNodes.has(node)) {
+        observedNodes.add(node);
+        resizeObserver?.observe(node);
+      }
+    }
+    updateCodeBlockWidthOverflow(wrapper);
+  };
+  const wrappersIn = (node: Node): HTMLElement[] => {
+    if (!(node instanceof Element)) return [];
+    const wrappers = node.matches(".code-block-wrapper") ? [node as HTMLElement] : [];
+    for (const wrapper of node.querySelectorAll<HTMLElement>(".code-block-wrapper")) wrappers.push(wrapper);
+    return wrappers;
+  };
+  new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) for (const wrapper of wrappersIn(node)) observe(wrapper);
+      for (const node of record.removedNodes) {
+        for (const wrapper of wrappersIn(node)) {
+          if (wrapper.isConnected) continue;
+          const viewport = wrapper.querySelector<HTMLElement>(".code-block-viewport");
+          const code = viewport?.querySelector<HTMLElement>("code");
+          for (const observed of [viewport, code]) {
+            if (!observed) continue;
+            resizeObserver?.unobserve(observed);
+            observedNodes.delete(observed);
+          }
+        }
+      }
+    }
+  }).observe(document.documentElement ?? document.body, { childList: true, subtree: true });
+  for (const wrapper of document.querySelectorAll<HTMLElement>(".code-block-wrapper")) observe(wrapper);
+}
+
 export function installCodeBlockInteractions(): void {
   if (listening) return;
   listening = true;
@@ -99,6 +155,7 @@ export function installCodeBlockInteractions(): void {
     handleCodeBlockDisclosure(event.target);
     void handleCodeBlockCopy(event.target);
   });
+  installDocumentCodeBlockScan();
 }
 
 let codeBlockRegionSequence = 0;
