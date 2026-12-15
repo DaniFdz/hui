@@ -41,6 +41,123 @@ Choose the smallest set that lets a reviewer verify the change:
 | Several distinct evidence questions | Separate named artifacts, not one mega-report | For example **Visual evidence** and **Performance analysis**; a stable name updates that artifact to a new version instead of creating a duplicate. |
 | No media, chart or walkthrough needed | None | Say why in the description's Visual evidence section; the description already carries the proof. |
 
+## Artifact examples
+
+One report per review question. Keep each to the scope, the evidence and its
+limits; publish all of them with
+`gh pr-artifact publish <pr> --name "<artifact name>" --body-file <file> --commit <full-sha>`
+and add `--attach <file>` for each screenshot or video the report references.
+
+### Visual evidence
+
+`visual-evidence.md` for a UI change:
+
+```markdown
+# Visual evidence
+
+- Commit: <full SHA>; fixture: deterministic provider, clean checkout.
+
+## Desktop — Session actions menu, 1440×900
+![Desktop — Session actions menu, 1440×900](./desktop.png)
+
+## Mobile — Session actions menu, 390×844
+![](./mobile.webm)
+
+## Limits
+- Hover affordance was checked on desktop; touch has no hover.
+```
+
+### Performance analysis
+
+`performance.md` (or a self-contained `performance.html` with an interactive
+chart, published under the same name) for a measured change:
+
+```markdown
+# Performance analysis
+
+- Commit: <full SHA>; base: <base SHA>; fixture: long-session fixture behind
+  the slow-link proxy.
+
+| Measure | Base | Head | Delta |
+| --- | ---: | ---: | ---: |
+| First usable chat | 4.2 s | 2.1 s | −50% |
+| Transcript payload | 2.4 MB | 1.1 MB | −54% |
+
+- Method: 300 ms / 1.6 Mbit/s, five runs, median.
+- Limits: local proxy fixture, not a phone network.
+```
+
+### Architecture
+
+`architecture.md` (or `architecture.html`) when the diff alone does not explain
+the design:
+
+````markdown
+# Architecture — Connector pool
+
+- Commit: <full SHA>; scope: how one MCP connector is shared by chats.
+
+```mermaid
+flowchart LR
+  Chat --> Pool
+  Pool --> Connector
+  Connector --> Service
+```
+
+- `path/to/pool.ts:42` owns pooling and startup; `path/to/routes.ts:18` exposes it.
+- Limits: authentication handoff is out of scope.
+````
+
+### Code tour
+
+`code-tour.md` to orient a reviewer in a large change:
+
+```markdown
+# Code tour — Rewind flow
+
+- Commit: <full SHA>; start at `path/to/session-actions.ts:120`.
+
+1. `path/to/session-actions.ts:120` validates the entry id and starts the rewind.
+2. `path/to/live-sessions.ts:88` resumes the new branch and emits one settled event.
+3. `path/to/rewind.ts:24` renders the divider and restores the draft.
+
+- Limits: compaction boundaries have their own tour; not covered here.
+```
+
+### Test report
+
+`test-report.md` (or `test-report.html`) for a test, coverage or verification run:
+
+```markdown
+# Test report — Rewind scenarios
+
+- Commit: <full SHA>; environment: Linux, Node 24, isolated fixture.
+
+| Scenario | Result | Evidence |
+| --- | --- | --- |
+| Rewind inside the kept window | Pass | `CHAT-038` |
+| Rewind behind a compaction | Pass | `CHAT-039` |
+| Failed run recovers the draft | Pass | `CHAT-040` |
+
+- Command: `npm run e2e -- --tag CHAT-038 --tag CHAT-039 --tag CHAT-040`.
+- Limits: browser target only; phone target remains a gap.
+```
+
+### Diagnostics
+
+`diagnostics.md` (or `diagnostics.html`) for an investigation or incident:
+
+```markdown
+# Diagnostics — Nightly e2e timeout
+
+- Commit: <full SHA>; symptom: a web shard exceeded its deadline after 14 minutes.
+- Reproduction: run the same shard with the fixture provider; the stall is in the
+  held browser action, not the model provider.
+- Log excerpt: `path/to/shard.log:42` — “waiting for selector…” repeated for 60 s.
+- Root cause: the fixture kept the selector hidden after a portal moved it.
+- Limits: the macOS runner was not reproduced locally.
+```
+
 ## Pull request artifacts
 
 Screenshots and videos belong in a **GitHub pull request artifact** in the pull
