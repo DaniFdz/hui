@@ -11,15 +11,17 @@ test("the Work pane resize keys move it within its bounds", { tags: ["WORK-009"]
   await hui.open(`/sessions/${session.id}`);
   await screen.getByRole("button", "Show Work pane").tap();
   await screen.getByRole("button", { name: /^New terminal/u }).tap();
+  // The launched terminal takes keyboard focus once it is ready; resize keys must run after that settles.
+  await expect(screen.getByRole("textbox", "Terminal input", { visible: true })).toBeFocused();
 
   const start = await width();
   await resizer.press("ArrowLeft");
+  await expect.poll(width).toBeGreaterThan(start);
   const wider = await width();
-  expect(wider).toBeGreaterThan(start);
   await resizer.press("ArrowRight");
-  expect(await width()).toBe(start);
+  await expect.poll(width).toBe(start);
   await resizer.press("Home");
-  expect(await width()).toBe(320);
+  await expect.poll(width).toBe(320);
   await resizer.press("End");
-  expect(await width()).toBeGreaterThan(wider);
+  await expect.poll(width).toBeGreaterThan(wider);
 });
