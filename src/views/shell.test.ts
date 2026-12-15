@@ -109,7 +109,7 @@ function controlledMedia(initialMatches = true) {
 }
 
 test("the primary sidebar lists work destinations, ending with Settings, above the gateway footer", () => {
-  assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["dashboard", "contributions", "sessions", "usage"]);
+  assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["dashboard", "sessions", "usage"]);
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   const navStart = source.indexOf('<nav class="sidebar-nav"');
   const nav = source.slice(navStart, source.indexOf("</nav>", navStart));
@@ -167,7 +167,7 @@ test("the Dashboard entry counts the decisions waiting on the operator, and draw
     groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
     gateways: GATEWAYS, dashboardNeedsCount: 3,
   } as unknown as Parameters<typeof renderSidebar>[0]));
-  const dashboard = rendered.slice(rendered.indexOf("href=/dashboard"), rendered.indexOf("href=/contributions"));
+  const dashboard = rendered.slice(rendered.indexOf("href=/dashboard"), rendered.indexOf("href=/sessions"));
   assert.match(dashboard, /<span class="settings-count nav-item__count" data-testid="nav-dashboard-count">3<\/span>/u,
     "the count sits inside the Dashboard entry, where the operator sees the queue from anywhere");
   assert.match(dashboard, />Dashboard</u, "and the entry keeps its own name");
@@ -189,7 +189,7 @@ test("both sidebar lists show the same destinations and Settings", () => {
   for (const tab of ["agents", "bots"] as const) {
     const rendered = sidebar(1, "", tab);
     assert.match(rendered, /data-testid="primary-navigation"/u);
-    for (const label of ["Contributions", "Sessions", "Usage", "Settings"]) {
+    for (const label of ["Sessions", "Usage", "Settings"]) {
       assert.match(rendered, new RegExp(`>${label}<`), `${tab} lists ${label}`);
     }
   }

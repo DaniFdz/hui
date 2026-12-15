@@ -1,6 +1,6 @@
 /** Agent findings in Run status: a helper's and this session's suggest_task cards aggregated as findings, their
  * severities, live arrival while the panel stays open, the agent filters, and a finding opening its suggestion card
- * (AGENT-082). */
+ * (AGENT-083). */
 import { expect, type Screen } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { expectChatTitle } from "../sess/chat-header.ts";
@@ -46,7 +46,7 @@ const card = (screen: Screen, title: string) => screen.getByTestId("suggested-ta
 /** One feed row, by the selector its class gives it: the test reads its entrance animation there. */
 const FEED_ROW = ".chat-run-status__finding";
 
-test("findings from a session and its helpers arrive live in Run status, filter by agent and open their suggestion cards", { tags: ["AGENT-082"] }, async ({ screen, hui }) => {
+test("findings from a session and its helpers arrive live in Run status, filter by agent and open their suggestion cards", { tags: ["AGENT-083"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Findings parent" });
   await hui.open(`/sessions/${session.id}`);
 
@@ -154,7 +154,7 @@ test("findings from a session and its helpers arrive live in Run status, filter 
   await expect(childCard.getByText(CRITICAL.location, { exact: true })).toBeVisible();
 });
 
-test("a finding row animates into the feed, and reduced motion takes that entrance away", { tags: ["AGENT-082"] }, async ({ screen, hui }) => {
+test("a finding row animates into the feed, and reduced motion takes that entrance away", { tags: ["AGENT-083"] }, async ({ screen, hui }) => {
   const entrance = async () => (await hui.selectorAnimation(FEED_ROW))?.animationName ?? "";
   await hui.reducedMotion("no-preference");
   const session = await hui.createSession({ title: "Finding entrance" });

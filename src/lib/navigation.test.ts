@@ -54,7 +54,7 @@ test("page routing survives a structurally equivalent page from an older HMR mod
 });
 
 test("the removed capability catalogue and placeholder pages resolve home", () => {
-  for (const path of ["/capabilities", "/capabilities/skills", "/chat", "/permissions", "/question", "/secrets", "/agents", "/dashboards"]) {
+  for (const path of ["/capabilities", "/capabilities/skills", "/chat", "/contributions", "/permissions", "/question", "/secrets", "/agents", "/dashboards"]) {
     assert.deepEqual(resolveNavigation(path), { target: { kind: "home" }, path: "/" }, path);
   }
 });

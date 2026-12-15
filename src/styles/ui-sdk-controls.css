@@ -29,9 +29,9 @@ hui-date-range ui-calendar-next > button {
   font: inherit;
   cursor: var(--cursor-action);
   transition:
-    border-color 0.18s var(--ease-out),
-    background 0.18s var(--ease-out),
-    color 0.18s var(--ease-out);
+    border-color var(--duration-normal) var(--ease-out),
+    background var(--duration-normal) var(--ease-out),
+    color var(--duration-normal) var(--ease-out);
 }
 
 hui-date-range ui-date-picker-trigger > button:hover,
@@ -243,8 +243,8 @@ hui-switch :is(.hui-switch__track, ui-switch) {
   border-radius: 999px;
   background: var(--bg);
   transition:
-    background-color 0.18s var(--ease-out),
-    border-color 0.18s var(--ease-out);
+    background-color var(--duration-normal) var(--ease-out),
+    border-color var(--duration-normal) var(--ease-out);
 }
 
 hui-switch[data-checked] :is(.hui-switch__track, ui-switch) {
@@ -259,8 +259,8 @@ hui-switch :is(.hui-switch__thumb, ui-switch-thumb) {
   background: var(--muted);
   translate: calc((2.1875em - 1.25em) / -2);
   transition:
-    background-color 0.18s var(--ease-out),
-    translate 0.18s var(--ease-out);
+    background-color var(--duration-normal) var(--ease-out),
+    translate var(--duration-normal) var(--ease-out);
 }
 
 hui-switch[data-checked] :is(.hui-switch__thumb, ui-switch-thumb) {
@@ -918,9 +918,9 @@ hui-resizable-divider ui-resizable-handle::after {
   pointer-events: none;
   background: var(--resize-handle-rest-color, var(--border, #1e2028));
   transition:
-    background 150ms ease-out,
-    width 150ms ease-out,
-    height 150ms ease-out;
+    background var(--duration-normal) var(--ease-out),
+    width var(--duration-normal) var(--ease-out),
+    height var(--duration-normal) var(--ease-out);
 }
 
 hui-resizable-divider > ui-resizable[data-orientation="horizontal"] > ui-resizable-handle::after {

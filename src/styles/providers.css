@@ -83,7 +83,7 @@ hui-provider-settings, hui-local-provider-settings { display: block; min-width: 
 .hui-provider-picker > summary:focus-visible, .hui-provider-configuration > summary:focus-visible, .hui-provider-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The disclosure's own affordance: an element, so the summary's text stays whole
  * for readers and tests. It points right while closed and down once open. */
-.hui-provider-caret { flex: 0 0 auto; width: 0; height: 0; border-block: 4px solid transparent; border-left: 5px solid currentColor; transition: transform 120ms ease; }
+.hui-provider-caret { flex: 0 0 auto; width: 0; height: 0; border-block: 4px solid transparent; border-left: 5px solid currentColor; transition: transform var(--duration-fast) var(--ease-out); }
 .hui-provider-picker[open] > summary > .hui-provider-caret { transform: rotate(90deg); }
 .hui-provider-picker > summary .hui-provider-picker-count { margin-left: auto; color: var(--muted); font-size: var(--control-ui-text-sm); }
 .hui-provider-picker-panel { border-top: 1px solid var(--border); }

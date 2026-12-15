@@ -2,7 +2,6 @@
 // HUI retains ownership of routing, session state and every callback below.
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { icons } from "../lib/icons.ts";
-import { icons as openclawIcons } from "../components/openclaw/icons.ts";
 import { sessionMenuShortcuts } from "../lib/session/menu-shortcuts.ts";
 import { labelDropdown, closeDropdownOnEscape } from "../lib/web-awesome.ts";
 import { renderHoverMarquee } from "../lib/hover-marquee.ts";
@@ -59,7 +58,6 @@ const dashboardIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentC
 
 export const PRIMARY_NAV = [
   { id: "dashboard", label: "Dashboard", icon: dashboardIcon },
-  { id: "contributions", label: "Contributions", icon: openclawIcons.gitPullRequest },
   { id: "sessions", label: "Sessions", icon: icons.messageSquare },
   { id: "usage", label: "Usage", icon: usageIcon },
 ] as const;

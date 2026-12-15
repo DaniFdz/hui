@@ -16,7 +16,7 @@ import { pendingFindingReveal, settleFindingReveal } from "./lib/chat/finding-re
 import { HUI_PAGES } from "./lib/pages.ts";
 import type { NavigationTarget } from "./lib/navigation.ts";
 import { sessionPanes, singleSessionLayout, splitSessionPane, type SessionPane } from "./lib/session/multiplexer.ts";
-import type { HomeProps, LaunchInput, LaunchIntent } from "./views/home.ts";
+import type { HomeBot, HomeProps, LaunchInput, LaunchIntent } from "./views/home.ts";
 import { ToastSurface, type ToastNotice, type ToastOptions, type ToastPort } from "./components/ui-sdk/toast.ts";
 import type { NoteLevel } from "./lib/session/ui-state.ts";
 import type { RuntimeEvent } from "./api/sessions.ts";
@@ -24,6 +24,8 @@ import type { PowerNoticeProps } from "./views/power-notice.ts";
 import { closeDrawerOnEscape } from "./views/shell.ts";
 import { fakeMicrophone } from "./lib/dictation/fakes.ts";
 import { HuiApp } from "./hui-app.ts";
+import type { RunStatusProps } from "./views/chat/run-status.ts";
+import { botWorkQueue, EMPTY_WORK_QUEUE, type WorkQueue } from "./lib/bots/work-queue.ts";
 
 const api = vi.hoisted(() => ({ calls: [] as unknown[][], renameAnswers: [] as ((view: unknown) => void)[] }));
 const composers = vi.hoisted(() => ({ destroyed: [] as string[], byHost: new Map<string, { destroy: () => void }>() }));
@@ -141,6 +143,13 @@ type Shell = {
   transcriptWindowStart: number | undefined;
   continueRun: () => void;
   rename: (title: string) => void;
+  paneId: string;
+  paneBot: Omit<HomeBot, "onTogglePanel"> | undefined;
+  onPaneRunStatus: ((state: RunStatusProps | undefined) => void) | undefined;
+  botPaneRunStatus: RunStatusProps | undefined;
+  ensureBots: () => void;
+  syncBotPanelData: () => void;
+  botPanelIndicator: (queue: WorkQueue, run: RunStatusProps | undefined) => HomeBot["indicator"];
 };
 
 const shell = () => new HuiApp() as unknown as Shell;
@@ -149,6 +158,8 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 const session = (id: string, extra: Partial<SessionView> = {}) => ({ id, title: "Build", status: "idle", ...extra }) as SessionView;
 const pane = { id: "pane-1", sessionId: "s1" };
 const presented = { active: true, visible: true, narrow: false, split: true };
+/** The run a bot's pane reports, as the shell reads it: only the fields its dot and its panel use. */
+const paneRun = (overrides: Partial<RunStatusProps> = {}) => ({ session: session("chat-b1"), subagents: [], streaming: false, waiting: false, ...overrides } as unknown as RunStatusProps);
 
 function bindings(template: unknown): Map<string, unknown> {
   const { strings, values } = template as { strings: readonly string[]; values: unknown[] };
@@ -423,6 +434,39 @@ test("a finding in this session's own Run status expands its card in place and f
   assert.deepEqual(calls, ["scroll:f-own", "focus:f-own"]);
   assert.equal(pendingFindingReveal("own"), undefined, "this session's own finding leaves no reveal behind");
   settleFindingReveal("own", "f-own");
+});
+
+test("a bot pane sends the shell one report while its run stays as it was", async () => {
+  const app = shell();
+  app.embeddedPane = true;
+  app.paneId = "bot-b1";
+  app.paneBot = { bot: { id: "b1", name: "Ada" }, panelOpen: true, panelId: "bot-panel-b1" };
+  const reported: (RunStatusProps | undefined)[] = [];
+  app.onPaneRunStatus = (state) => reported.push(state);
+  app.conversation.select(session("chat-b1", { status: "running" }));
+  for (let frame = 0; frame < 5; frame += 1) app.homeProps();
+  await settle();
+  assert.equal(reported.length, 1, "five renders with the same inputs hand the shell one report");
+});
+
+test("a bot switch drops the run the previous bot's panel was holding", () => {
+  const app = shell();
+  app.renderRoot = { querySelector: () => null };
+  app.ensureBots = () => {};
+  app.syncBotPanelData = () => {};
+  app.botPaneRunStatus = paneRun();
+  app.applyNavigation({ kind: "bot", id: "b2" });
+  assert.equal(app.botPaneRunStatus, undefined, "the next bot's dot never reads a run its own panel does not hold");
+});
+
+test("a closed panel's toggle dot reads the run its own sections print", () => {
+  const app = shell();
+  const goal = (status: NonNullable<SessionView["goal"]>["status"]) => ({ objective: "Ship the rail", status, createdAt: new Date().toISOString(), continuations: 0 }) as SessionView["goal"];
+  assert.equal(app.botPanelIndicator(EMPTY_WORK_QUEUE, paneRun({ session: session("chat-b1", { goal: goal("blocked") }) })), "attention", "a blocked goal is what the Goal section shows");
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const stale = { taskId: "a", sessionId: "s-a", parentSessionId: "chat-b1", title: "Check the row", status: "failed", startedAt: hoursAgo(3), updatedAt: hoursAgo(2) } as SubagentTaskView;
+  assert.equal(app.botPanelIndicator(EMPTY_WORK_QUEUE, paneRun({ subagents: [stale] })), undefined, "the card stopped showing that failure an hour ago");
+  assert.equal(app.botPanelIndicator(botWorkQueue([session("s-wait", { status: "waiting" })]), undefined), "waiting", "a child holding a question needs the operator");
 });
 
 test("a pane's sleep notice dismisses and turns the lid switch off through the app that owns them", async () => {

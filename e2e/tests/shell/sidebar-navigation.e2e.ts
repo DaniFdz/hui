@@ -7,7 +7,6 @@ import { test } from "../../fixtures/hui.ts";
 /** Each destination, and text only its own page shows: the label alone also exists in the sidebar. */
 const DESTINATIONS = [
   ["Dashboard", "Host metrics"],
-  ["Contributions", "Commits and pull requests of the GitHub accounts signed in to"],
   ["Sessions", "Active sessions and defaults."],
   ["Usage", "Recorded tokens and PI cost estimates."],
 ] as const;

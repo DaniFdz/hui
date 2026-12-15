@@ -3,9 +3,11 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { botCallsLabel, botModelLabel, botTaggingLabel } from "./bot-settings.ts";
 import { renderBotPanel, renderBotRoster, type BotPanelProps, type BotRosterProps } from "./bots.ts";
+import type { RunStatusProps } from "./chat/run-status.ts";
+import type { WatcherActivityProps } from "./chat/watcher-activity.ts";
 import type { BotView } from "../lib/bots/bots.ts";
 import { botWorkQueue, botWorkQueues, EMPTY_WORK_QUEUE } from "../lib/bots/work-queue.ts";
-import type { SessionView } from "../api/sessions.ts";
+import type { SessionGoal, SessionView } from "../api/sessions.ts";
 import type { AutomationRun } from "../api/schema/automation.ts";
 import { formatTimestamp } from "./settings-automation.ts";
 
@@ -600,7 +602,7 @@ test("a bot that started nothing says so in one calm hint", () => {
   assert.doesNotMatch(page, /bot-work__lane|bot-overview__counts/u);
 });
 
-test("a Work row says what its session is doing beside its dot, for a reader who is not reading the lane", () => {
+test("a Work row reads in two lines, with a glyph for its state, for a reader who is not reading the lane", () => {
   const sessions = [
     startedSession("s-run", "Ship the rail", { status: "running", updatedAt: at(8) }),
     startedSession("s-wait", "Answer the review", { status: "waiting", updatedAt: at(9) }),
@@ -608,15 +610,111 @@ test("a Work row says what its session is doing beside its dot, for a reader who
     startedSession("s-done", "Read the old logs", { updatedAt: at(5) }),
   ];
   const page = markup(renderBotPanel(overviewProps({ queue: botWorkQueue(sessions), expanded: false, onToggle: () => {} })));
-  // The word sits where the dot's status was only announced, in the dot's own tone, between the title and the time.
-  assert.match(page, /<span class="bot-work__title">Ship the rail<\/span>\s*<span class="bot-status-word" data-tone=busy>Running<\/span>\s*<time class="bot-work__time"/u);
-  assert.match(page, /<span class="bot-work__title">Answer the review<\/span>\s*<span class="bot-status-word" data-tone=question>Waiting for your answer<\/span>/u);
-  assert.match(page, /<span class="bot-work__title">Lost the box<\/span>\s*<span class="bot-status-word" data-tone=error>Error<\/span>/u);
-  assert.match(page, /<span class="bot-work__title">Read the old logs<\/span>\s*<span class="bot-status-word" data-tone=rest>Idle<\/span>/u);
-  // It is no longer said twice: the link's name is the title, the word and the time, once each.
-  assert.doesNotMatch(page, /class="sr-only"/u, "the hidden copy of the status is gone");
+  // The glyph leads the row, the title and the state word are the copy beside it, and the time keeps the row's end.
+  assert.match(page, /<span class="bot-work__icon" data-kind=running aria-hidden="true"><span class="session-run-spinner" aria-hidden="true"><\/span><\/span>\s*<span class="bot-work__copy">\s*<span class="bot-work__title ">Ship the rail<\/span>\s*<span class="bot-work__sub"><span class="bot-status-word" data-tone=busy>Running<\/span><\/span>\s*<\/span>\s*<time class="bot-work__time"/u, "glyph, title, status, time, in that order");
+  assert.match(page, /<span class="bot-work__icon" data-kind=waiting aria-hidden="true"><svg/u);
+  assert.match(page, /<span class="bot-status-word" data-tone=question>Waiting for your answer<\/span>/u);
+  assert.match(page, /<span class="bot-work__icon" data-kind=failed aria-hidden="true"><svg/u);
+  assert.match(page, /<span class="bot-status-word" data-tone=error>Error<\/span>/u);
+  assert.match(page, /<span class="bot-work__icon" data-kind=idle aria-hidden="true"><svg/u);
+  assert.match(page, /<span class="bot-status-word" data-tone=rest>Idle<\/span>/u);
+  assert.equal(page.match(/class="bot-work__icon"/gu)?.length, 4, "one glyph per row");
+  // It is not said twice: the link's name is the title, the word and the time, once each.
+  assert.doesNotMatch(page, /class="sr-only"|bot-work__dot/u, "the old dot and its hidden copy are gone");
   assert.equal(page.match(/>Running</gu)?.length, 1, "a live row says it once, not in a copy beside the word");
-  assert.match(page, /<a class="bot-work__link" href=\/sessions\/s-run data-work-tone=busy[^>]*>\s*<span class="bot-work__dot" aria-hidden="true"><\/span>\s*<span class="bot-work__title">Ship the rail<\/span>\s*<span class="bot-status-word" data-tone=busy>Running<\/span>\s*<time/u, "title, status, time, in that order");
+});
+
+test("a Work row says what its session asks, why it stopped, how far it got, or what it opened", () => {
+  const sessions = [
+    startedSession("s-wait", "Answer the review", { status: "waiting", updatedAt: at(9), question: { title: "Which slice ships first?" } as SessionView["question"] }),
+    startedSession("s-bad", "Lost the box", { status: "error", updatedAt: at(7), failure: "The runtime could not start." }),
+    startedSession("s-run", "Ship the rail", { status: "running", updatedAt: at(8), progress: { markdown: "", steps: [
+      { step: "Read the code", status: "completed" },
+      { step: "Write the row", status: "in_progress" },
+    ] } }),
+    startedSession("s-done", "Read the old logs", { updatedAt: at(5), pullRequests: [{ number: 412, state: "merged" }] as SessionView["pullRequests"] }),
+  ];
+  const page = markup(renderBotPanel(overviewProps({ queue: botWorkQueue(sessions), expanded: false, onToggle: () => {} })));
+  // The same line the Run status section prints for the same session, under the state word that sets it off.
+  assert.match(page, /data-tone=question>Waiting for your answer<\/span><span class="bot-work__detail"> · Which slice ships first\?<\/span>/u);
+  assert.match(page, /data-tone=error>Error<\/span><span class="bot-work__detail"> · The runtime could not start\.<\/span>/u);
+  assert.match(page, /data-tone=busy>Running<\/span><span class="bot-work__detail"> · 1\/2 · Write the row<\/span>/u);
+  assert.match(page, /data-tone=rest>Idle<\/span><span class="bot-work__detail"> · #412 merged<\/span>/u);
+  // A session with nothing to add draws the state word alone, on one line.
+  const quiet = markup(renderBotPanel(overviewProps({ queue: botWorkQueue([startedSession("s-done", "Read the old logs", { updatedAt: at(5) })]), expanded: false, onToggle: () => {} })));
+  assert.doesNotMatch(quiet, /bot-work__detail/u);
+});
+
+test("a Recent row nobody has read draws the accent dot and a heavier title", () => {
+  const page = markup(renderBotPanel(overviewProps({ queue: botWorkQueue([
+    startedSession("s-unread", "Read the old logs", { unread: true, updatedAt: at(5) }),
+    startedSession("s-read", "Ship the rail", { updatedAt: at(4) }),
+  ]), expanded: false, onToggle: () => {} })));
+  assert.match(page, /<span class="bot-work__icon" data-kind=unread /u);
+  assert.match(page, /<span class="bot-work__icon" data-kind=unread aria-hidden="true"><span class="bot-work__unread-dot" aria-hidden="true"><\/span><\/span>/u);
+  assert.match(page, /<span class="bot-work__title bot-work__title--unread">Read the old logs<\/span>/u);
+  assert.match(page, /<span class="bot-work__title ">Ship the rail<\/span>/u, "a read row keeps the plain title");
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  assert.match(css, /\.bot-work__unread-dot \{ width: 7px; height: 7px; border-radius: var\(--radius-full\); background: var\(--accent\); \}/u);
+  assert.match(css, /\.bot-work__title--unread \{ font-weight: 650; \}/u);
+});
+
+/** Only the overview is rendered here, so a run status's calls are never invoked. */
+function runStatusProps(overrides: Partial<RunStatusProps> = {}): RunStatusProps {
+  return {
+    id: "bot-panel-run-status",
+    session: startedSession("chat-b1", "Ada", { status: "running" }),
+    subagents: [], childSessions: [], panelOpen: true, onPanelOpenChange: () => {},
+    findings: [], findingsFilter: "", onFindingsFilterChange: () => {}, onOpenFinding: () => {},
+    loading: false, streaming: true, waiting: false, sending: false, connectionLive: true,
+    goalPanel: { editing: false, error: "" }, progressRefresh: { pending: false, error: undefined },
+    onRecomputeProgress: () => {}, onGoalChange: () => {}, onGoalEdit: () => {}, onGoalSave: () => {},
+    onGoalCancelEdit: () => {}, onSelectSubagent: () => {},
+    ...overrides,
+  };
+}
+
+test("the overview draws a bot chat's Run status under Work, and nothing at all when the chat holds none of it", () => {
+  const ran = runStatusProps({
+    session: startedSession("chat-b1", "Ada", {
+      status: "running",
+      goal: { objective: "Cut the build in half", status: "active", createdAt: at(1), continuations: 0 } as SessionView["goal"],
+      progress: { markdown: "Wiring the row.", steps: [{ step: "Read the session", status: "completed" }, { step: "Write the card", status: "in_progress" }] },
+    }),
+    subagents: [{ taskId: "a", sessionId: "child", parentSessionId: "chat-b1", title: "Helper", status: "running", startedAt: at(8), updatedAt: at(8) }],
+    watchers: {
+      watchers: [{ id: "w1", sessionId: "chat-b1", purpose: "Watch the PR", command: "sleep 60", state: "running", startedAt: at(8) } as unknown as WatcherActivityProps["watchers"][number]],
+      pendingId: "", log: null, expanded: new Set(), onToggle: () => {}, onStop: () => {}, onRestart: () => {}, onDismiss: () => {},
+    },
+  });
+  const page = markup(renderBotPanel({ ...overviewProps({ queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} }), runStatus: ran }));
+  // Under Work, and above everything the bot does on its own: the same Goal, Plan, Helpers and Watchers the popover holds.
+  assert.match(page, /class="bot-run-status" data-testid="bot-run-status"/u);
+  assert.ok(page.indexOf(">Work<") < page.indexOf('data-testid="bot-run-status"'), "the chat's run sits right under Work");
+  assert.ok(page.indexOf('data-testid="bot-run-status"') < page.indexOf(">Routines<"), "and above what the bot does on its own");
+  assert.match(page, /Cut the build in half/u, "the goal's objective");
+  assert.match(page, /data-testid="task-progress"/u, "the plan");
+  assert.match(page, /Write the card/u, "its current step");
+  assert.match(page, />Helpers</u);
+  assert.match(page, />Watchers</u);
+  assert.match(page, /Watch the PR/u);
+  // A chat with no goal, plan, helpers or watchers draws no empty card at all.
+  const empty = markup(renderBotPanel({ ...overviewProps({ queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} }), runStatus: runStatusProps({ streaming: false }) }));
+  assert.doesNotMatch(empty, /bot-run-status|data-testid="bot-run-status"/u);
+  // The sections are the popover's own rows, so a helper row closes a popover only when it sits in one.
+  assert.match(read("./chat/run-status.ts"), /closest\("wa-popover"\)[\s\S]{0,90}?\?\.hide\?\.\(\)/u);
+});
+
+test("a bot panel's Goal section names the goal's own state, because no popover head sits above it", () => {
+  const page = (status: SessionGoal["status"]) => markup(renderBotPanel({
+    ...overviewProps({ queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} }),
+    runStatus: runStatusProps({
+      session: startedSession("chat-b1", "Ada", { goal: { objective: "Cut the build in half", status, createdAt: at(1), continuations: 0 } as SessionView["goal"] }),
+      streaming: false,
+    }),
+  }));
+  assert.match(page("paused"), /data-status=paused>Goal paused</u);
+  assert.match(page("blocked"), /data-status=blocked>Goal blocked</u);
 });
 
 test("a session row's status word shares the row with its title, which keeps a readable floor", () => {
@@ -640,19 +738,48 @@ test("a session row's status word shares the row with its title, which keeps a r
 });
 
 test("a Work row keeps the word Idle when a failed run left its session idle, and tones it as the failure", () => {
-  // The word stays the status label while the tone carries the failure: the lane and the colour do the work.
+  // The word stays the status label while the tone carries the failure: the lane and the glyph do the work.
   const failed = startedSession("s-failed", "Lost the box", { status: "idle", runFailed: true, updatedAt: at(6) });
   const page = markup(renderBotPanel(overviewProps({ queue: botWorkQueue([failed]), expanded: false, onToggle: () => {} })));
   assert.match(page, /data-lane=needs-you/u, "it sits in the lane that asks for the operator");
-  assert.match(page, /<span class="bot-work__title">Lost the box<\/span>\s*<span class="bot-status-word" data-tone=error>Idle<\/span>/u);
+  assert.match(page, /<span class="bot-work__icon" data-kind=failed /u, "and draws the failure's own glyph");
+  assert.match(page, /<span class="bot-work__title ">Lost the box<\/span>\s*<span class="bot-work__sub"><span class="bot-status-word" data-tone=error>Idle<\/span>/u);
 });
 
-test("a Work row draws an unreachable machine in the warn tone, not the muted dot of a finished one", () => {
+test("a Work row draws an unreachable machine apart from a failure, and a tinted row keeps its tint on hover", () => {
   const away = startedSession("s-away", "Lost the box", { status: "disconnected", worker: { id: "w1", name: "Box" } as SessionView["worker"] });
   const page = markup(renderBotPanel(overviewProps({ queue: botWorkQueue([away]), expanded: false, onToggle: () => {} })));
-  assert.match(page, /href=\/sessions\/s-away data-work-tone=away/u);
+  assert.match(page, /href=\/sessions\/s-away data-work-tone=away[^>]*>\s*<span class="bot-work__icon" data-kind=away /u);
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
-  assert.match(css, /\.bot-work__link\[data-work-tone="away"\] \.bot-work__dot \{ background: var\(--warn\); \}/u, "styled beside question, error and busy");
+  assert.match(css, /\.bot-work__icon\[data-kind="away"\] \{ color: var\(--status-stopped\); \}/u, "an unreachable machine is not drawn as a failure");
+  assert.match(css, /\.bot-work__icon\[data-kind="failed"\] \{ color: var\(--danger\); \}/u);
+  // Needs you carries its tint and a rule on its leading edge, and a pointer or a key deepens it rather than wiping it.
+  assert.match(css, /\.bot-work__link\[data-work-tone="question"\] \{ background: color-mix\(in srgb, var\(--warn\) 8%, transparent\); box-shadow: inset 2px 0 0 color-mix\(in srgb, var\(--warn\) 70%, transparent\); \}/u);
+  assert.match(css, /\.bot-work__link\[data-work-tone="error"\] \{ background: color-mix\(in srgb, var\(--danger\) 8%, transparent\); box-shadow: inset 2px 0 0 color-mix\(in srgb, var\(--danger\) 70%, transparent\); \}/u);
+  assert.match(css, /\.bot-work__link\[data-work-tone="question"\]:hover \{ background: color-mix\(in srgb, var\(--warn\) 14%, transparent\); \}/u);
+  assert.match(css, /\.bot-work__link\[data-work-tone="error"\]:hover \{ background: color-mix\(in srgb, var\(--danger\) 14%, transparent\); \}/u);
+  assert.match(css, /\.bot-work__link\[data-work-tone="question"\]:focus-visible \{ background: color-mix\(in srgb, var\(--warn\) 14%, transparent\); \}/u);
+  assert.match(css, /\.bot-work__link\[data-work-tone="error"\]:focus-visible \{ background: color-mix\(in srgb, var\(--danger\) 14%, transparent\); \}/u);
+  assert.doesNotMatch(css, /backdrop-filter/u, "no card in the panel blurs what is behind it");
+});
+
+test("a Work row is a three-column grid, and the chat's Run status sits in one card under Work", () => {
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  const link = between(css, ".bot-work__link {", "}");
+  assert.match(link, /display: grid;/u, "the glyph, the copy and the time are the row's own columns");
+  assert.match(link, /grid-template-columns: 16px minmax\(0, 1fr\) auto;/u);
+  assert.match(link, /align-items: start;/u, "the two lines start at the glyph and the time, not centred against them");
+  assert.match(link, /gap: 8px;/u);
+  assert.match(link, /padding: 8px 10px;/u, "the tint's leading rule is drawn on the row, not paid for in the text's own edge");
+  assert.match(css, /\.bot-run-status \{[^}]*border: 1px solid color-mix\(in srgb, var\(--border\) 80%, transparent\);[^}]*border-radius: var\(--radius-md\);[^}]*background: var\(--card\);/su,
+    "one card, as the overview's own lists are");
+  assert.match(css, /\.bot-work__sub \.bot-status-word \{ flex: none; max-width: none; \}/u, "the state word keeps its whole self on the row's second line");
+  const sub = between(css, ".bot-work__sub {", "}");
+  assert.match(sub, /overflow: hidden;/u);
+  assert.match(sub, /white-space: nowrap;/u, "the second line never wraps to a third");
+  const detail = between(css, ".bot-work__detail {", "}");
+  assert.match(detail, /color: var\(--muted\);/u);
+  assert.match(detail, /text-overflow: ellipsis;/u, "the detail is what gives way, once");
 });
 
 test("a bot's started-session rows close the navigation drawer without taking the link over", () => {

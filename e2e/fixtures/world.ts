@@ -1,6 +1,6 @@
 /**
  * Fixture worlds the shared suite can start for one test: a second disposable gateway, launched from this checkout's own
- * visual-verification launcher with the flag that seeds it (`--jira-fixture`, `--github-fixture`, `--activity-fixture`,
+ * visual-verification launcher with the flag that seeds it (`--jira-fixture`, `--github-fixture`,
  * `--datadog-fixture` for the fake `pup`, `--quota-fixture` for provider usage),
  * because a world is set on the gateway's *process environment* and the suite's own launcher starts once per target
  * without those flags (`e2e.config.ts` passes `--fast-fixture` and nothing else). A world therefore never replaces or
@@ -9,7 +9,7 @@
  * — the state a deleted Chief of Staff cannot be handed back from.
  *
  * What each world is comes from `e2e/visual-verification.mjs`; this module only starts it, reads the receipt it prints
- * on stdout, answers with the handful of gateway calls a board, contribution or calendar test needs, and stops it again
+ * on stdout, answers with the handful of gateway calls a board or GitHub test needs, and stops it again
  * with the launcher's own SIGTERM path. The worlds are dev builds rather than the shipped bundle the target serves:
  * a production launch builds the app first, which costs more per world than the tests around it, and none of these
  * worlds' use cases read the shipped service worker or offline files.
@@ -27,7 +27,7 @@ import { expect } from "e2e";
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 /** The worlds the launcher can seed, and the flag it takes for each. `plain` takes none: a gateway of its own. */
-export type WorldName = "jira" | "github" | "activity" | "datadog" | "quota" | "plain";
+export type WorldName = "jira" | "github" | "datadog" | "quota" | "plain";
 
 /** A receipt the launcher printed: the public half of `receipt.json`, plus the path of the private one. */
 type Receipt = { url: string; providerUrl: string; workspace: string; huiConfig: string; receipt: string; artifacts: string; jiraUrl?: string };

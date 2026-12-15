@@ -9,7 +9,10 @@
  * board's asks are the operator's decisions: the controller owns which ask the page has open (`?ask=<id>` names one), the
  * option and the words typed on each question of each card, and the answers and dismissals it sends. An answer carries
  * one request id per ask and answer, so a resend after a failure is the same decision rather than a second one, and both
- * a settled answer and a dismissal read the board again at once instead of waiting for the next poll.
+ * a settled answer and a dismissal read the board again instead of waiting for the next poll. A card the gateway
+ * delivered the answer to is not pulled out from under its own fold: it stays on the board, confirming itself, until the
+ * fold has played, and that read is what removes it: a read that would land during the fold waits for it, whether it has
+ * not started yet or is already on its way. A window that asked for less motion gets the card gone at once.
  *
  * A card answers every question it draws: a live questionnaire carries one per question, and any other ask is the one
  * question it always was. A questionnaire is stepped through one question at a time, as the chat's own card is, and the
@@ -42,9 +45,13 @@ import {
   summarizeSessions, unansweredAskQuestion, type AskDraft, type SessionFilters,
 } from "../lib/dashboard.ts";
 import { CHART_WINDOWS, type ChartMetric, type ChartWindow } from "../lib/metric-chart.ts";
+import { prefersReducedMotion } from "../lib/motion.ts";
 
 export const DASHBOARD_POLL_MS = 5_000;
 export const DASHBOARD_HISTORY_MS = 30 * 60_000;
+/** How long a delivered card stays for its fold before the board is read again and removes it. It outlasts the card's
+ * own 300ms fold, so the card is never cut off mid-animation. */
+export const ASK_RESOLVED_HOLD_MS = 340;
 /** This gateway's machine, named the way a session's worker is. */
 export const GATEWAY_MACHINE = "gateway";
 /** A read further apart than this from the last one left a gap the chart cannot fill from its samples. */
@@ -122,6 +129,9 @@ export class DashboardController implements ReactiveController {
   askErrorByAsk: ReadonlyMap<string, string> = new Map();
   /** Asks with an answer or a dismissal in flight, so a card cannot send twice. */
   busyAskIds: ReadonlySet<string> = new Set();
+  /** Delivered asks still on the board for their fold, with the words each card confirms itself with: the card says so,
+   * then the board is read again and the card goes. */
+  resolvingAskIds: ReadonlyMap<string, string> = new Map();
   readonly #host: Pick<ReactiveControllerHost, "requestUpdate">;
   readonly #shown: () => boolean;
   readonly #groups: () => readonly SessionGroup[];
@@ -144,6 +154,8 @@ export class DashboardController implements ReactiveController {
   /** Whether the first open ask has already been opened by itself, which happens once per visit. */
   #seeded = false;
   #timer: ReturnType<typeof setInterval> | undefined;
+  /** One fold per resolving card, cleared with it. */
+  readonly #resolveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** One read in flight per machine list, so a worker that is slow to answer never holds back this gateway's own
    * cards or the next poll of them. */
   #pendingHost: Promise<void> | undefined;
@@ -374,12 +386,12 @@ export class DashboardController implements ReactiveController {
     }
     const body = this.#answerBody(ask, confirmed);
     if (!body) return;
-    void this.#actOnAsk(ask, () => this.#answerAsk(ask.id, body));
+    void this.#actOnAsk(ask, () => this.#answerAsk(ask.id, body), "Answer sent");
   };
 
   /** Takes one ask off the board. */
   dismissDurableAsk = (ask: DurableAsk): void => {
-    void this.#actOnAsk(ask, () => this.#dismissAsk(ask.id));
+    void this.#actOnAsk(ask, () => this.#dismissAsk(ask.id), "Dismissed");
   };
 
   /** What sending this card would ask, or nothing when it holds no answer yet. A crossed `confirmed` is the answer to a
@@ -416,11 +428,14 @@ export class DashboardController implements ReactiveController {
   }
 
   /** Sends one ask's answer or dismissal: marks the card busy, then settles it with the request's answer or its error,
-   * reading the board again the moment it settled so the lane shows what the gateway now holds. A card the gateway has
+   * reading the board again the moment it settled — or, for a delivered card, once its fold has played — so the lane
+   * shows what the gateway now holds. A card the gateway has
    * not delivered the answer to keeps the operator's drafts and the request id it sent, because that decision is still
    * theirs to retry; a delivered one clears them, since the decision is the gateway's now. */
-  async #actOnAsk(ask: DurableAsk, request: () => Promise<AskAnswerResponse>): Promise<void> {
+  async #actOnAsk(ask: DurableAsk, request: () => Promise<AskAnswerResponse>, words: string): Promise<void> {
     if (this.busyAskIds.has(ask.id)) return;
+    // A newer action on the same card ends the fold the last one left, so its timer never outlives the answer it was for.
+    this.#releaseResolving(ask.id, false);
     this.busyAskIds = new Set(this.busyAskIds).add(ask.id);
     this.actionError = "";
     this.#host.requestUpdate();
@@ -447,9 +462,37 @@ export class DashboardController implements ReactiveController {
       const steps = new Map(this.askStepByAsk);
       steps.delete(ask.id);
       this.askStepByAsk = steps;
+      // The card confirms itself where it is, and the board is read again only once that fold has played: the removal
+      // is what the fold ends with. A window that asked for less motion has no fold to wait for.
+      if (this.#holdResolving(ask.id, words)) {
+        this.#host.requestUpdate();
+        return;
+      }
     }
     this.#host.requestUpdate();
     this.#refreshBoard();
+  }
+
+  /** Keeps a delivered card resolving for its fold, and reads the board again when it ends. False when this window
+   * asked for less motion: the card then goes at once, exactly as it always did. */
+  #holdResolving(id: string, words: string): boolean {
+    if (prefersReducedMotion()) return false;
+    this.resolvingAskIds = new Map(this.resolvingAskIds).set(id, words);
+    this.#resolveTimers.set(id, setTimeout(() => this.#releaseResolving(id, true), ASK_RESOLVED_HOLD_MS));
+    return true;
+  }
+
+  /** Ends one card's fold, and reads the board again unless the caller is tearing the page down. */
+  #releaseResolving(id: string, redraw: boolean): void {
+    const timer = this.#resolveTimers.get(id);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    this.#resolveTimers.delete(id);
+    const kept = new Map(this.resolvingAskIds);
+    kept.delete(id);
+    this.resolvingAskIds = kept;
+    this.#host.requestUpdate();
+    if (redraw) this.#refreshBoard();
   }
 
   /** Runs one action for a session: marks it busy, then settles it with the request's answer or its error. A request
@@ -542,6 +585,9 @@ export class DashboardController implements ReactiveController {
   stop(): void {
     clearInterval(this.#timer);
     this.#timer = undefined;
+    for (const timer of this.#resolveTimers.values()) clearTimeout(timer);
+    this.#resolveTimers.clear();
+    if (this.resolvingAskIds.size) this.resolvingAskIds = new Map();
   }
 
   refresh = (): void => {
@@ -562,7 +608,9 @@ export class DashboardController implements ReactiveController {
   }
 
   #beginBoardRead(): void {
-    if (this.#pendingBoard) return;
+    // A card confirming itself is still on the board, so a poll that read now would take it away before its fold has
+    // played: the read waits for it, and `#releaseResolving` asks for the one that removes it.
+    if (this.#pendingBoard || this.resolvingAskIds.size) return;
     this.#pendingBoard = this.#readCoordination().finally(() => { this.#pendingBoard = undefined; });
   }
 
@@ -676,6 +724,9 @@ export class DashboardController implements ReactiveController {
    * was given, for a card this page holds no draft for: a reload, or a card whose delivery failed, draws what the
    * operator chose. A draft the operator already has is never overwritten. */
   #applyBoard(board: CoordinationSnapshot): boolean {
+    // A card confirming itself is on the board this page holds, and a read that left before the answer settled lacks it:
+    // applying that one would cut the fold short. The fold's own read applies the board that removes it.
+    if (this.resolvingAskIds.size) return false;
     const changed = Boolean(this.boardError) || board.revision !== this.board?.revision;
     this.boardError = "";
     const seeded = this.#seedAskDrafts(board.asks);

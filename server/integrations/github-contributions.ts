@@ -16,7 +16,7 @@ import type { GitHubContributionAccount, GitHubContributions } from "../api/gith
 import { GH_ENV, GITHUB_HOST, parseAccounts, spawnFailure } from "./github.ts";
 
 const DAY_MS = 86_400_000;
-/** Covers the 53 calendar weeks the page draws in any browser time zone. */
+/** Covers the 53 calendar weeks a caller draws in any time zone. */
 const WINDOW_DAYS = 372;
 /** GitHub launched in 2008; no account has earlier activity. */
 export const FIRST_YEAR = 2008;

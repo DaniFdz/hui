@@ -1,7 +1,8 @@
 /**
  * The chat header's Run status: the compact summary of a conversation's goal,
  * its Task progress plan, child sessions, the latest batch of helpers and the findings its tree holds, the numbers the
- * trigger and its popover print, and whether that popover is open. The view in
+ * trigger and its popover print, how the Sessions section and a bot panel's Work rows sort,
+ * fold and word each child, and whether that popover is open. The view in
  * `views/chat/run-status.ts` owns the markup and the app owns the state behind it.
  * The popover opens only when the operator opens it: a run never opens or closes
  * it, and neither does the width of the window.
@@ -9,7 +10,9 @@
 import type { ProgressCard, ProgressStep, SessionFinding, SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
 import type { Watcher } from "../../api/watchers.ts";
 import { formatChangePercent, goalMeasure } from "../goal-attempts.ts";
+import { sessionStatusLabel } from "../session/labels.ts";
 import { latestSubagentBatch, subagentVisualState } from "../subagent-activity.ts";
+import { worktreeProgressLabel } from "../worktree-progress.ts";
 import { findingCountsPhrase, runStatusFindings, type RunStatusFindings } from "./findings.ts";
 
 export type RunStatusTone = "running" | "waiting" | "paused" | "blocked" | "attention" | "done" | "idle";
@@ -246,10 +249,132 @@ function planSummary(progress: ProgressCard | undefined): RunStatusPlan | undefi
   };
 }
 
+/** A child session's place in the Sessions section: what the operator has to answer, what is working, and what rests. */
+export type RunStatusSessionLane = "needs-you" | "working" | "idle";
+
+/** The glyph a session row draws, so the view never re-reads a status to choose one. */
+export type RunStatusSessionKind = "waiting" | "failed" | "away" | "running" | "unread" | "idle";
+
+/** One row of the Sessions section: the session, its lane, its glyph, its state word and the one line under its title. */
+export type RunStatusSessionRow = {
+  session: SessionView;
+  lane: RunStatusSessionLane;
+  kind: RunStatusSessionKind;
+  stateLabel: string;
+  detail: string | undefined;
+  tone: "warn" | "danger" | "accent" | "muted";
+};
+
+export type RunStatusSessions = {
+  /** What the section draws open: a child that needs the operator first, then live work, then idle rows alone. */
+  visible: readonly RunStatusSessionRow[];
+  /** Live rows past the open cap, and idle rows, each folded behind one disclosure. */
+  foldedActive: readonly RunStatusSessionRow[];
+  moreActive: number;
+  foldedIdle: readonly RunStatusSessionRow[];
+  moreIdle: number;
+  foldedIdleUnread: number;
+  /** How many children need the operator or are working. */
+  active: number;
+  header: { label: string; status?: "waiting" | "error" | "unread" };
+};
+
+/** How many rows the section draws open with live work present, how many idle rows it draws when there is none, and how
+ * many folded rows it lists. */
+const VISIBLE_ACTIVE = 8;
+const VISIBLE_IDLE = 4;
+const FOLDED = 16;
+
+const LANE_ORDER: Record<RunStatusSessionLane, number> = { "needs-you": 0, working: 1, idle: 2 };
+
+/** Which lane a child is in, its glyph and how urgent it is inside that lane: an unanswered question, then a failure,
+ * then a machine HUI cannot reach; a running turn, then one it is still reaching for, then one starting, then background
+ * work. The lanes follow the bot work queue's (`workLane`): a connection HUI is rebuilding still counts as work. */
+function childSessionRank(session: SessionView): { row: RunStatusSessionRow; rank: number } {
+  const row = (lane: RunStatusSessionLane, kind: RunStatusSessionKind, stateLabel: string, tone: RunStatusSessionRow["tone"], rank: number) =>
+    ({ row: { session, lane, kind, stateLabel, detail: childSessionDetail(session, lane), tone }, rank });
+  if (session.status === "waiting") return row("needs-you", "waiting", "Waiting", "warn", 0);
+  if (session.status === "error") return row("needs-you", "failed", "Error", "danger", 1);
+  if (session.status === "idle" && session.runFailed) return row("needs-you", "failed", "Failed", "danger", 1);
+  if (session.status === "disconnected") return row("needs-you", "away", sessionStatusLabel(session), "muted", 2);
+  if (session.status === "running") return row("working", "running", "Running", "accent", 0);
+  if (session.status === "reconnecting") return row("working", "away", sessionStatusLabel(session), "accent", 1);
+  if (session.status === "starting") return row("working", "running", "Starting", "accent", 2);
+  if (session.background) return row("working", "running", "Background", "accent", 3);
+  if (session.unread) return row("idle", "unread", "Unread", "accent", 0);
+  return row("idle", "idle", "Idle", "muted", 1);
+}
+
+/**
+ * The one line under a session's title, from fields its view already carries: what it asks, why it stopped, the worktree
+ * it is preparing, how far its plan got, or the latest pull request it opened. A finished plan says how many steps it
+ * finished, and a pull request rides along with it, because neither alone says the session is done with both. A bot
+ * panel's Work row reads it too, so both lists say the same thing about the same session.
+ */
+export function childSessionDetail(session: SessionView, lane: RunStatusSessionLane): string | undefined {
+  const steps = session.progress?.steps ?? [];
+  const done = steps.filter((step) => step.status === "completed").length;
+  const step = currentStep(steps);
+  const progress = step && done === steps.length && lane === "idle" ? `${steps.length}/${steps.length} steps`
+    : step ? `${done}/${steps.length} · ${step.step}`
+      : undefined;
+  const question = session.status === "waiting" ? session.question?.title?.trim() : undefined;
+  const failure = session.status === "error" || (session.status === "idle" && session.runFailed)
+    ? session.failure?.trim() || session.creationError?.trim() : undefined;
+  const creating = session.creating ? worktreeProgressLabel(session.creating) : undefined;
+  const pullRequest = session.pullRequests?.at(-1);
+  const pr = pullRequest ? `#${pullRequest.number}${pullRequest.state ? ` ${pullRequest.state}` : ""}` : undefined;
+  const line = question || failure || creating || progress;
+  if (!line) return pr;
+  return !question && !failure && !creating && lane === "idle" && done === steps.length && pr ? `${line} · ${pr}` : line;
+}
+
+/**
+ * The Sessions section: every child sorted into the lane that decides where its row sits, the rows drawn open, the rows
+ * folded behind their own disclosures, and the header's count. A child that needs the operator or is working pushes the
+ * idle rows behind a fold rather than spending the section on them, and a section of nothing but idle rows still draws a
+ * few, so a finished child stays in reach.
+ */
+export function runStatusSessions(sessions: readonly SessionView[]): RunStatusSessions {
+  const rows = sessions
+    .map(childSessionRank)
+    .sort((a, b) => LANE_ORDER[a.row.lane] - LANE_ORDER[b.row.lane]
+      || a.rank - b.rank
+      || b.row.session.updatedAt.localeCompare(a.row.session.updatedAt)
+      || a.row.session.id.localeCompare(b.row.session.id))
+    .map((entry) => entry.row);
+  const needsYou = rows.filter((row) => row.lane === "needs-you");
+  const working = rows.filter((row) => row.lane === "working");
+  const idle = rows.filter((row) => row.lane === "idle");
+  const visibleActive = [...needsYou, ...working];
+  const idleStart = visibleActive.length ? 0 : VISIBLE_IDLE;
+  const foldedIdle = idle.slice(idleStart, idleStart + FOLDED);
+  const unread = idle.filter((row) => row.session.unread).length;
+  const running = working.filter((row) => row.session.status === "running").length;
+  // A lane with only a machine out of reach has no question and no failure to tint: its count stays plain.
+  const needsYouStatus: RunStatusSessions["header"]["status"] = needsYou.some((row) => row.kind === "waiting") ? "waiting" : needsYou.some((row) => row.kind === "failed") ? "error" : undefined;
+  const header: RunStatusSessions["header"] = needsYou.length
+    ? { label: `${needsYou.length} ${needsYou.length === 1 ? "needs" : "need"} you`, ...(needsYouStatus ? { status: needsYouStatus } : {}) }
+    : working.length
+      ? { label: idle.length ? `${working.length} of ${rows.length} active` : running === working.length ? `${working.length} running` : `${working.length} active` }
+      : unread ? { label: `${unread} unread`, status: "unread" }
+        : { label: `${rows.length} ${rows.length === 1 ? "session" : "sessions"}` };
+  return {
+    visible: visibleActive.length ? visibleActive.slice(0, VISIBLE_ACTIVE) : idle.slice(0, VISIBLE_IDLE),
+    foldedActive: visibleActive.slice(VISIBLE_ACTIVE, VISIBLE_ACTIVE + FOLDED),
+    moreActive: Math.max(0, visibleActive.length - VISIBLE_ACTIVE - FOLDED),
+    foldedIdle,
+    moreIdle: Math.max(0, idle.length - idleStart - FOLDED),
+    foldedIdleUnread: foldedIdle.filter((row) => row.session.unread).length,
+    active: visibleActive.length,
+    header,
+  };
+}
+
 /**
  * What the Run status trigger says and which sections its popover has. The most urgent state wins: an open question,
- * a blocked goal, a running turn, a failed helper, a paused goal, a finished job. `now` is injectable for the batch
- * retention window.
+ * a blocked goal, a running turn, a child session waiting on the operator, a failed helper or session, a paused goal, a
+ * finished job. `now` is injectable for the batch retention window.
  */
 export function runStatus(options: {
   goal: SessionGoal | undefined;
@@ -281,6 +406,12 @@ export function runStatus(options: {
   const childSessions = options.childSessions ?? [];
   const runningSessions = childSessions.filter((session) => session.status === "running");
   const liveSessions = runningSessions.length;
+  // A child holding a question or a failure is the operator's to clear, so it escalates the pill even while the parent's
+  // own turn is still working.
+  const waitingSessions = childSessions.filter((session) => session.status === "waiting").length;
+  const failedSessions = childSessions.filter((session) => session.status === "error" || (session.status === "idle" && session.runFailed === true) || session.status === "disconnected").length;
+  const waitingLabel = waitingSessions === 1 ? "Session waiting" : `${waitingSessions} sessions waiting`;
+  const failedLabel = failedSessions === 1 ? "Session failed" : `${failedSessions} sessions failed`;
   const activeIds = [
     ...options.subagents.filter((task) => ["running", "queued"].includes(subagentVisualState(task.status))).map((task) => `helper:${task.taskId}`),
     ...runningSessions.map((session) => `session:${session.id}`),
@@ -288,7 +419,7 @@ export function runStatus(options: {
   ].sort();
   const activity: RunStatusActivity = { count: activeIds.length, signature: activeIds.join("|") };
   const visible = Boolean(goal || plan || helpers || childSessions.length || watchers || findings || options.streaming || options.waiting);
-  const attention = Boolean(goal?.status === "blocked" || helpers?.failed || watchers?.failed || options.waiting);
+  const attention = Boolean(goal?.status === "blocked" || helpers?.failed || watchers?.failed || options.waiting || waitingSessions || failedSessions);
 
   let tone: RunStatusTone = "idle";
   let label = "Status";
@@ -301,12 +432,18 @@ export function runStatus(options: {
   } else if (options.streaming || (helpers && !helpers.allFinished) || liveSessions || watchers?.running) {
     tone = "running";
     label = "Working";
+  } else if (waitingSessions > 0) {
+    tone = "waiting";
+    label = waitingLabel;
   } else if (watchers?.failed) {
     tone = "attention";
     label = "Watcher failed";
   } else if (helpers?.failed) {
     tone = "attention";
     label = "Helper failed";
+  } else if (failedSessions > 0) {
+    tone = "attention";
+    label = failedLabel;
   } else if (goal?.status === "paused") {
     tone = "paused";
     label = goalStatusLabel("paused");
@@ -338,6 +475,8 @@ export function runStatus(options: {
   details.push(...goalFacts);
   if (liveHelpers) details.push(`${liveHelpers} ${liveHelpers === 1 ? "helper" : "helpers"}`);
   if (liveSessions) details.push(`${liveSessions} ${liveSessions === 1 ? "session" : "sessions"}`);
+  if (tone === "running" && waitingSessions) details.push(`${waitingSessions} waiting`);
+  if (tone === "running" && failedSessions) details.push(`${failedSessions} failed`);
   if (watchers?.running) details.push(`${watchers.running} ${watchers.running === 1 ? "watcher" : "watchers"}`);
   if (findings) details.push(`${findings.counts.total} ${findings.counts.total === 1 ? "finding" : "findings"}`);
   const detail = details.length ? details.join(" · ") : undefined;
@@ -353,6 +492,8 @@ export function runStatus(options: {
       : `${helpers.running + helpers.queued} of ${helpers.total} helpers active`);
   }
   if (liveSessions) parts.push(`${liveSessions} ${liveSessions === 1 ? "session" : "sessions"} running`);
+  if (waitingSessions && label !== waitingLabel) parts.push(`${waitingSessions} ${waitingSessions === 1 ? "session" : "sessions"} waiting`);
+  if (failedSessions && label !== failedLabel) parts.push(`${failedSessions} ${failedSessions === 1 ? "session" : "sessions"} failed`);
   if (watchers) {
     parts.push(watchers.running
       ? `${watchers.running} of ${watchers.total} watchers running`
@@ -378,4 +519,15 @@ export function runStatus(options: {
     attention,
     summary: `Run status: ${parts.join(", ")}`,
   };
+}
+
+/**
+ * The dot a closed surface carries for this run — the bot panel's toggle — read from the model the run's own sections
+ * print, so the dot cannot name a state no card shows: the same question first, then what needs attention, then work
+ * under way.
+ */
+export function runStatusIndicator(model: Pick<RunStatusModel, "tone" | "attention">): "waiting" | "attention" | "running" | undefined {
+  if (model.tone === "waiting") return "waiting";
+  if (model.attention) return "attention";
+  return model.tone === "running" ? "running" : undefined;
 }

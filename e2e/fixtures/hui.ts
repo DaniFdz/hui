@@ -227,7 +227,7 @@ export type Hui = {
   openSubagent(child: { title: string }): Promise<void>;
   /**
    * Starts a fixture world for this test: its own disposable gateway, seeded by the launcher's `--jira-fixture`,
-   * `--github-fixture`, `--activity-fixture`, `--datadog-fixture` or `--quota-fixture` (`world.ts`), or by none of them
+   * `--github-fixture`, `--datadog-fixture` or `--quota-fixture` (`world.ts`), or by none of them
    * with `plain`, which is a gateway of this test's own. The world is another gateway on another port, so a test
    * opens its pages with `hui.open(`${world.url}/...`)` and calls it with `world.api`. On Android, opening that origin
    * rebuilds the real native bridge on it, with its port reverse-forwarded to this isolated host.
@@ -286,8 +286,9 @@ export type Hui = {
   /**
    * A morph's frames: the box's painted rect and the trigger it starts and ends on, read on every animation frame while
    * `action` runs, from before the box's first frame until its own animation ends. No sleep: the read ends when the
-   * animation does. `track` follows nodes inside the box — one per selector — and each frame carries their own x, width
-   * and the opacity they are painted with, so a test can prove a word never travels while it is readable.
+   * animation does. `track` follows nodes inside the box — one per selector — and each frame carries their own x, width,
+   * the opacity they are painted with and the text they read, folded the way `contentOf` folds it, so a test can prove a
+   * word never travels while it is readable, or that it was there at all.
    */
   morphFrames(box: string, trigger: string, action: () => Promise<void>, track?: readonly string[]): Promise<MorphFrame[]>;
   /** A task progress step's state, its `data-status`. */
@@ -447,11 +448,12 @@ type CardChrome = { background: string; shadow: string; border: number; radius: 
 
 /** One animation frame of a morph: the box travelling and whether it is painted at all, and the trigger it starts and
  * ends on. A frame before the box's own show holds the panel's still-unpainted settled rect, so its paint is what tells a
- * drawn frame from that one. `tracked` holds each node a test asked to follow, with the opacity it is painted with. */
+ * drawn frame from that one. `tracked` holds each node a test asked to follow, with the opacity it is painted with and
+ * the text it reads. */
 type MorphFrame = {
   box: { width: number; height: number; right: number; top: number; painted: boolean };
   trigger: { width: number; right: number; top: number; painted: boolean };
-  tracked?: Record<string, { x: number; width: number; opacity: number }>;
+  tracked?: Record<string, { x: number; width: number; opacity: number; text: string }>;
 };
 
 /**
@@ -488,12 +490,15 @@ const startMorphSampling = ({ box, trigger, track = [] }: { box: string; trigger
     }
     const shape = panel.getBoundingClientRect();
     const pill = anchor.getBoundingClientRect();
-    const tracked: Record<string, { x: number; width: number; opacity: number }> = {};
+    const tracked: Record<string, { x: number; width: number; opacity: number; text: string }> = {};
     for (const selector of track) {
       const node = document.querySelector(selector);
       if (!node) continue;
       const rect = node.getBoundingClientRect();
-      tracked[selector] = { x: round(rect.x), width: round(rect.width), opacity: opacityOf(node) };
+      tracked[selector] = {
+        x: round(rect.x), width: round(rect.width), opacity: opacityOf(node),
+        text: (node.textContent ?? "").replace(/\s+/gu, " ").trim(),
+      };
     }
     state.frames.push({
       box: { width: round(shape.width), height: round(shape.height), right: round(shape.right), top: round(shape.top), painted: painted(panel) },

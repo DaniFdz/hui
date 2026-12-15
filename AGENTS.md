@@ -107,6 +107,7 @@ corrects a new kind of slowness.
 | A model list read never cancels the catalog fetch it exists to show, and reads the saved catalog once per file change rather than once per provider. | `server/runtimes/model-catalog.test.ts` "a list read never aborts the catalog fetch it is meant to expose" and "the store answers a repeated read from its parse of the same file generation…" |
 | Usage reuses counted histories only when registry changes preserve attribution, and commits a conversation's counters only after every page succeeds. | `server/usage.test.ts` "a session that joins the registry…", "a cached scan rereads…" and "a repeated, emptied or interrupted read…" |
 | A change to what opening, streaming or listing a session sends or draws is measured on a slow link. | Judgment: the procedure and the last numbers are in `e2e/remote-loading.browser.md`. |
+| A number in a view counts to its new value in one bounded loop and then stops; a readout that ticks every second, like a clock, is never counted. | `src/components/hui-count.test.ts` "a change of value starts one loop, and the number already on screen starts none" and "nothing animates outside a change of value" |
 
 ## Presentation patterns
 

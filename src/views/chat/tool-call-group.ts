@@ -10,6 +10,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { brandMarks, icons } from "../../lib/icons.ts";
 import { activityDuration, toolReferenceLabel, toolReferences, type ToolReference } from "../../lib/activity-trail.ts";
+import { foldClosed } from "../../lib/fold-motion.ts";
 import {
   COMMAND_TOOLS, EDIT_TOOLS, FETCH_TOOLS, READ_TOOLS, SEARCH_TOOLS, WEB_SEARCH_TOOLS, WRITE_TOOLS,
   type ToolItem,
@@ -392,7 +393,7 @@ export function renderToolCallGroup(items: readonly ToolItem[], options: ToolCal
   return html`<div class="tool-call-group">
     <details class="tool-call-group__disclosure" .open=${options.expanded}
       @toggle=${(event: Event) => options.onToggle((event.currentTarget as HTMLDetailsElement).open)}>
-      <summary class="tool-call-group__head">
+      <summary class="tool-call-group__head" @click=${(event: Event) => foldClosed((event.currentTarget as Element).closest("details"), event)}>
         ${renderToolMarks(items, options)}
         <span class=${running ? "tool-call-group__label tool-call-group__label--live" : "tool-call-group__label"}>${running ? "Using" : "Used"} ${tools} ${tools === 1 ? "tool" : "tools"}</span>
         ${running ? html`<span class="tool-call-group__spin" aria-hidden="true"></span>` : nothing}

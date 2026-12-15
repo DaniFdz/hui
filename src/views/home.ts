@@ -61,6 +61,8 @@ import { dismissRunStatusPanel, renderRunStatus, type GoalPanelState } from "./c
 import { forkPoint } from "../lib/fork-point.ts";
 import { renderAgentMarkdown, renderMarkdown } from "../lib/markdown/markdown.ts";
 import "../components/file-link.ts";
+import "../components/working-label.ts";
+import "../components/hui-count.ts";
 import "../components/session-ref.ts";
 import "../components/github-embeds.ts";
 import "../components/datadog-embeds.ts";
@@ -75,8 +77,9 @@ import type { RunErrorNotice } from "../lib/run-error.ts";
 import { renderProviderBrandIcon } from "../lib/provider-icons.ts";
 import { parseSlackLink } from "../lib/markdown/slack-link.ts";
 import { expandedSkillText, splitSkillBlock } from "../lib/skill-block.ts";
-import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingLabel, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
+import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingStatus, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
 import { activityTrail, usefulReference } from "../lib/activity-trail.ts";
+import { foldClosed } from "../lib/fold-motion.ts";
 import { conversationMarkers } from "./chat/position-rail-model.ts";
 import { positionRail } from "./chat/position-rail.ts";
 import { stickyPrompt } from "./chat/sticky-prompt.ts";
@@ -353,6 +356,9 @@ export type HomeProps = {
   /** The Autonomous mode the session runs in; absent while it cannot carry one, or is off. */
   autonomousMode?: AutonomousMode;
   question: RuntimeQuestion | undefined;
+  /** The questionnaire the operator answered, whose confirmed row stays in the dock for the rest of the chat.
+   * `question` is already clear, so the working indicator and the waiting badge are back while it is drawn. */
+  answeredQuestion?: RuntimeQuestion;
   connection: SessionConnection;
   copiedId: string;
   /** Activity disclosures explicitly opened by the user. Runs are collapsed by default. */
@@ -536,11 +542,14 @@ export type HomeProps = {
   onOpenBot?: (botId: string) => void;
 };
 
-/** The bot view's header: who the bot is and the toggle for its panel (Routines, Triggers, Tools, Memory and Settings). */
+/** The bot view's header: who the bot is and the toggle for its panel (Routines, Triggers, Tools, Memory and Settings).
+ * A closed panel's toggle carries the run's state as a dot, because the bot's chat draws no Run status pill of its own. */
 export type HomeBot = {
   bot: Pick<BotView, "id" | "name" | "title" | "avatar" | "memory" | "worker">;
   panelOpen: boolean;
   panelId: string;
+  /** What the closed panel would answer: a question, a failure, or work under way. */
+  indicator?: "waiting" | "attention" | "running";
   onTogglePanel: () => void;
 };
 
@@ -1469,7 +1478,8 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
               // then closes on its own, until the trail is opened again.
               if (details.open) for (const key of groupKeys) props.onActivityExpanded(activityGroupClosedKey(key), false);
             }}>
-            <summary class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head" data-testid="activity-trail">
+            <summary class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head" data-testid="activity-trail"
+              @click=${(event: Event) => foldClosed((event.currentTarget as Element).closest("details"), event)}>
               <span class="chat-activity-group__icon" aria-hidden="true">${chevronDownIcon}</span>
               <span class=${live ? "chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live" : "chat-activity-group__label chat-activity-trail__label"}>${trail.label}</span>
               ${trail.failed ? html`<span class="chat-activity-trail__failed"><span class="chat-activity-trail__failed-mark" aria-hidden="true">${icons.alertTriangle}</span>${trail.failed === 1 ? "failed" : `${trail.failed} failed`}</span>` : nothing}
@@ -1627,12 +1637,12 @@ function renderLiveCompaction(compaction: RuntimeCompaction | undefined, onCance
 
 function renderWorkingIndicator(props: HomeProps) {
   if (!props.streaming || props.question || compactionBlocks(props.compaction)) return nothing;
-  const label = workingLabel(props.transcript, props.bot?.bot.memory);
+  const status = workingStatus(props.transcript, props.bot?.bot.memory);
   return html`<div class="chat-group assistant chat-group--working" aria-live="polite">
     <div class="chat-group-messages">
-      <div class="chat-working-indicator" role="status" aria-label=${`Agent activity: ${label}`}>
+      <div class="chat-working-indicator" role="status" aria-label=${`Agent activity: ${status.label}`}>
         <span class="chat-working-indicator__mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span class="chat-working-indicator__label">${label}</span>
+        <hui-working-label .label=${status.label}></hui-working-label>
       </div>
     </div>
   </div>`;
@@ -2338,6 +2348,9 @@ function sessionTotalText(total: NonNullable<RuntimeUsage["sessionTotal"]>): str
   return `${compactTokens(total.tokens)} tokens · ${total.usd === null ? "unpriced" : `$${total.usd.toFixed(2)}`}`;
 }
 
+/** A cost in dollars, to the two decimals the readouts show. */
+const dollars = (usd: number) => usd.toFixed(2);
+
 /** `onCompact` is absent while the session is busy; `compactable` is false
  * for a bot's permanent chat, whose memory summarizes older messages itself. */
 function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => void, compactable = true, botCost?: HomeProps["botCost"], modelMetric?: ModelMetric) {
@@ -2366,13 +2379,13 @@ function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => 
         ${renderModelMetricSection(modelMetric)}
         ${!usage ? html`<p>The runtime has not reported usage for this session yet.</p>` : usage.sessionTotal || botCost ? nothing : html`
           <div class="context-usage__section-label">Latest run tokens</div>
-          <dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : `$${usage.costUsd.toFixed(2)}`}</dd></div></dl>`}
+          <dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : html`$<hui-count .value=${usage.costUsd} .format=${dollars}>${dollars(usage.costUsd)}</hui-count>`}</dd></div></dl>`}
         ${botCost ? html`<div class="context-usage__section-label">Bot cost</div>
           <dl class="context-usage__stats"><div><dt>${botCost.remote ? "Kept on" : botCost.reading ? "Reading" : botCost.unavailable ? "Could not read" : botCost.subagents ? (botCost.subagents === 1 ? "Includes one subagent" : `Includes ${botCost.subagents} subagents`) : "Chat, subagents and memory"}</dt><dd>${botCost.remote ?? (botCost.reading ? "cost…" : botCost.unavailable ? "Unavailable" : botCost.usd === null || (botCost.usd === undefined && !botCost.memory) ? "Not reported" : `$${((botCost.usd ?? 0) + (botCost.memory ?? 0)).toFixed(2)}`)}</dd></div></dl>` : nothing}
         ${usage?.sessionTotal && !botCost ? html`<div class="context-usage__section-label">Session total</div>
           <dl class="context-usage__stats"><div><dt>All model calls</dt><dd>${sessionTotalText(usage.sessionTotal)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionTotal.asOf)}</dd></div></dl>` : nothing}
         ${usage?.sessionCost ? html`<div class="context-usage__section-label">Session cost</div>
-          <dl class="context-usage__stats"><div><dt>${usage.sessionCost.source}</dt><dd>$${usage.sessionCost.usd.toFixed(2)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionCost.asOf)}</dd></div></dl>` : nothing}
+          <dl class="context-usage__stats"><div><dt>${usage.sessionCost.source}</dt><dd>$<hui-count .value=${usage.sessionCost.usd} .format=${dollars}>${dollars(usage.sessionCost.usd)}</hui-count></dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionCost.asOf)}</dd></div></dl>` : nothing}
         ${compactable ? html`<button type="button" class="btn btn--ghost btn--sm context-usage__compact" ?disabled=${!onCompact}
           @click=${(event: Event) => { (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open"); onCompact?.(); }}>Compact now</button>` : nothing}
       </section>
@@ -2676,13 +2689,19 @@ function selectQuestionOption(form: HTMLFormElement, value: string) {
 
 function renderQuestion(props: HomeProps) {
   const question = props.question;
-  if (!question) return nothing;
-  if (question.method === "questionnaire") {
+  // An answered questionnaire keeps its confirmed row for the rest of the chat, which is why it is looked up apart
+  // from the question in front.
+  const questionnaire = question?.method === "questionnaire" ? question
+    : question === undefined && props.answeredQuestion?.method === "questionnaire" ? props.answeredQuestion
+      : undefined;
+  if (questionnaire) {
     // Its previews' code blocks copy and wrap as the transcript's do.
     return html`<div class="chat-question-dock" aria-live="polite">
-      <hui-questionnaire-card .prompt=${question} .onAnswer=${props.onAnswerQuestion} .idPrefix=${sessionControlId(props, "questionnaire")}></hui-questionnaire-card>
+      <hui-questionnaire-card .prompt=${questionnaire} .onAnswer=${props.onAnswerQuestion}
+        .resolved=${question === undefined} .idPrefix=${sessionControlId(props, "questionnaire")}></hui-questionnaire-card>
     </div>`;
   }
+  if (!question) return nothing;
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
@@ -2982,7 +3001,7 @@ function renderHeader(props: HomeProps, session: SessionView) {
         <div class="chat-pane__actions chat-pane__header-actions">
           ${renderSuggestedTasksToggle(props)}
           ${renderModelChip(props)}
-          ${renderRunStatus({
+          ${props.bot ? nothing : renderRunStatus({
             id: sessionControlId(props, "run-status"),
             session,
             loading: props.opening || session.status === "starting",
@@ -3011,7 +3030,8 @@ function renderHeader(props: HomeProps, session: SessionView) {
           ${props.bot ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-panel-toggle"
             aria-label=${props.bot.panelOpen ? "Hide the bot panel" : "Show the bot panel"} title="Bot panel"
             aria-expanded=${String(props.bot.panelOpen)} aria-controls=${props.bot.panelOpen ? props.bot.panelId : nothing}
-            @click=${props.bot.onTogglePanel}>${icons.panelRightOpen}</button>` : nothing}
+            @click=${props.bot.onTogglePanel}>${icons.panelRightOpen}${!props.bot.panelOpen && props.bot.indicator
+              ? html`<span class="bot-panel-toggle__dot" data-tone=${props.bot.indicator} aria-hidden="true"></span>` : nothing}</button>` : nothing}
           ${session.tool === "pi" ? html`<button type="button" class="btn btn--ghost btn--sm session-history-action" ?disabled=${props.connection !== "live" || props.opening || props.streaming || props.continuing || props.transcript.length === 0} @click=${props.onContinue} aria-label="Continue without a prompt">
             <span class="session-history-action__icon">${continueIcon}</span><span class="session-history-action__label">${props.continuing ? "Continuing…" : "Continue"}</span>
           </button>` : nothing}

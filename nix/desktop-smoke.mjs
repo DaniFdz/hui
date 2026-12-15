@@ -102,7 +102,7 @@ try {
         const nav = shell?.querySelector('[aria-label="Primary navigation"]');
         const settings = nav?.querySelector('a[data-testid="nav-settings"]');
         const content = app ? text(app) : '';
-        if (shell && nav && settings?.getAttribute('href') === '/settings/appearance' && content.includes('Contributions')) resolve({ title: document.title, url: location.href });
+        if (shell && nav && settings?.getAttribute('href') === '/settings/appearance' && content.includes('Usage')) resolve({ title: document.title, url: location.href });
         else if (Date.now() > deadline) reject(new Error('HUI shell did not render'));
         else requestAnimationFrame(check);
       };
