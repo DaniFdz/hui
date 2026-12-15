@@ -124,7 +124,8 @@ test("the selected rail destination carries a solid accent edge, not only a hove
   const css = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
   assert.match(css, /\.rail-item::before \{[^}]*background: transparent;/u);
   assert.match(css, /rail-item--active::before,[\s\S]*?rail-item\[aria-current="page"\]::before \{ background: var\(--accent\); \}/u);
-  assert.match(css, /rail-item--active,[\s\S]*?rail-item\[aria-current="page"\] \{[^}]*border-color: color-mix\(in srgb, var\(--accent\) 55%/u);
+  assert.match(css, /rail-item--active,[\s\S]*?rail-item\[aria-current="page"\] \{[^}]*background: var\(--accent\);/u);
+  assert.match(css, /rail-item--active > svg,[\s\S]*?rail-item\[aria-current="page"\] > svg \{ color: var\(--bg\); \}/u);
 });
 test("each destination marks itself current, and Settings when it is open", () => {
   const rendered = markup(renderSidebar({
