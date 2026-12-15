@@ -47,6 +47,8 @@ test("Task progress stays open, recomputes on request, and survives a reload", {
   // in a 12px box — an even 2px inset — so Chromium paints it centred on whole pixels, the path scaled and shifted to
   // centre its bbox in that box. The centre bounds below measure that DOM path bbox, not GPU paint snapping.
   // Both bounds hold each shape, so neither a tiny dot nor a drifted tray icon slips past.
+  // The check's pop animation scales it from 0.5 to none over 300ms, so its geometry is read once the box settles at 12px.
+  await expect.poll(async () => Math.round((await hui.rect("[data-testid='task-progress'] .agent-plan__step[data-status='completed'] .agent-plan__mark"))?.width ?? 0)).toBe(12);
   const completedMarker = await hui.rect("[data-testid='task-progress'] .agent-plan__step[data-status='completed'] .agent-plan__marker");
   const trayStatusIcon = await hui.rect("[data-testid='task-progress'] .agent-plan__status-icon");
   const completedCheck = await hui.rect("[data-testid='task-progress'] .agent-plan__step[data-status='completed'] .agent-plan__mark");
