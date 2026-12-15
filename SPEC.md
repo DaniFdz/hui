@@ -2645,8 +2645,9 @@ joins its batch): "complete of total", one dot per child (running, queued, faile
 or stopped, done), the running/queued/failed-or-stopped counts, and once all have
 finished, a note that the parent is processing their results or that its final
 response is in the conversation. Each child is an affectUI-inspired **Agent
-Monitor** card drawn in HUI's own tokens: its face, name, model and cost so far,
-a state pill (Running, Needs you while the child waits on a question, Finished,
+Monitor** card drawn in HUI's own tokens. Every card starts folded to a compact bar carrying its name, up to four
+distinct tool marks, its running clock or state and its state pill; pressing the bar expands the card to its face,
+name, model and cost so far, a state pill (Running, Needs you while the child waits on a question, Finished,
 Failed, Cancelled or Queued) and a fold; a well naming its current step with a
 live clock, or its outcome, error or waiting question; a proportional time strip
 of its steps; its finished steps newest first with each tool's mark and duration
@@ -2659,10 +2660,10 @@ titles), projected live from its session and kept in
 gateway memory only: no task or report text is added to the snapshot, and after
 a gateway restart a finished child shows only its registry summary. HUI is full
 access: the card has no Allow or Decline, and runtimes cannot pause a run. A
-batch larger than six folds its cards behind **Child details** and the cards
-start folded; its counts and dots stay visible. A batch that all succeeded folds
-into a single "N completed" row whose cards open expanded unless the batch is
-larger than six, where they start folded behind Child details. The batch stays in
+batch larger than six folds its cards behind **Child details**; every card still
+starts folded when the disclosure opens, and its counts and dots stay visible. A
+batch that all succeeded folds into a single "N completed" row whose cards start
+folded too; expanding one bar shows that helper. The batch stays in
 the popover for an hour after it finished (OpenClaw's retention). Child sessions
 nest below their parent in the sidebar, except collected children, which have no
 sidebar row (as in OpenClaw): the Helpers section lists and opens them, and the

@@ -2393,7 +2393,7 @@ test("the Run status popover counts the latest batch of helpers and folds a batc
   assert.equal(active.match(/class="chat-run-status__marker" data-state=/gu)?.length, 4);
   assert.match(active, /class="chat-run-status__monitors"/u);
   assert.equal(active.match(/<hui-subagent-monitor /gu)?.length, 4, "one Agent Monitor card per helper");
-  assert.match(active, /<hui-subagent-monitor \.task= \.now=\d+ \.startFolded=false \.onOpen= >/u, "each card is handed its own helper, one clock and the app's selector");
+  assert.match(active, /<hui-subagent-monitor \.task= \.now=\d+ \.startFolded=true \.onOpen= >/u, "each card is handed its own helper, one clock and the app's selector, starting folded");
   assert.doesNotMatch(active, /class="chat-run-status__helper chat-run-status__helper--/u, "the old helper row is gone from the Helpers section");
   assert.doesNotMatch(active, /Child runs finished/u);
 
@@ -2410,7 +2410,7 @@ test("the Run status popover counts the latest batch of helpers and folds a batc
   assert.equal(many.match(/<hui-subagent-monitor /gu)?.length, 7, "the cards are there behind the disclosure");
   assert.equal(many.match(/\.startFolded=true/gu)?.length, 7, "a batch over six starts each card folded");
   assert.doesNotMatch(active, /chat-run-status__children/u, "a small batch shows its cards directly");
-  assert.doesNotMatch(active, /\.startFolded=true/u, "a small batch's cards start expanded");
+  assert.equal(active.match(/\.startFolded=true/gu)?.length, 4, "a small batch starts every card folded too");
 
   const succeeded = await renderWorkerSession("idle", { subagents: [task("a", "completed", { endedAt }), task("b", "completed", { endedAt })] });
   assert.match(succeeded, /class="chat-run-status__success"/u);
@@ -2418,6 +2418,7 @@ test("the Run status popover counts the latest batch of helpers and folds a batc
   assert.doesNotMatch(succeeded, /class="chat-run-status__marker"/u);
   assert.match(succeeded, /Child runs finished\. Check the conversation for the final response\./u);
   assert.equal(succeeded.match(/<hui-subagent-monitor /gu)?.length, 2, "a folded successful batch still holds its two cards");
+  assert.equal(succeeded.match(/\.startFolded=true/gu)?.length, 2, "and its cards start folded when its disclosure opens");
 });
 
 test("messages HUI delivered from bots, sessions and routines show their sender on the left, never as yours", async () => {

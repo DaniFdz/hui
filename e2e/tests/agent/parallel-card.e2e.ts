@@ -40,10 +40,15 @@ test("helpers wait as Agent Monitor cards with their current step, clock, steps 
   await expect(helpers.getByText("0 of 2")).toBeVisible();
   await expect(helpers.getByText("2 running · 0 queued · 0 failed or stopped")).toBeVisible();
 
-  // Each helper is an Agent Monitor card. Wait for the first helper's read_file call to be in flight: its lane names
-  // the step, the strip and count carry it, and its state pill reads Running beside the model and the bill so far.
-  await expect.poll(async () => hui.textOf(helpers), { timeout: 60_000 }).toContain("Reading notes.md");
+  // Every card starts folded. Wait for the first helper's read_file call to be in flight: the bar names the current
+  // step and running state, and the card behind it carries the lane, strip, count, model and bill so far.
+  const firstBar = helpers.getByRole("button", { name: /^First helper: Running – Reading notes\.md – expand$/u });
+  const secondBar = helpers.getByRole("button", { name: /^Second helper: Running – Using fixture echo – expand$/u });
+  await expect(firstBar).toBeVisible({ timeout: 60_000 });
+  await expect(secondBar).toBeVisible({ timeout: 60_000 });
   const first = helpers.getByRole("region", { name: /^First helper: Running/u });
+  await expect(first).toBeHidden();
+  await firstBar.tap();
   await expect(first).toBeVisible();
   await expect(first.getByText("Reading notes.md", { exact: true })).toBeVisible();
   await expect(first.getByText(/^\d+:\d{2}$/u)).toBeVisible();
@@ -62,6 +67,7 @@ test("helpers wait as Agent Monitor cards with their current step, clock, steps 
   await runningDetails.press("Escape");
   await expect(runningDetails).toBeHidden();
   await expect(runningStep).toBeFocused();
+  await secondBar.tap();
   const second = helpers.getByRole("region", { name: /^Second helper: Running/u });
   await expect(second).toBeVisible();
   await expect.poll(async () => hui.textOf(second), { timeout: 60_000 }).toContain("Using fixture echo");
@@ -91,9 +97,13 @@ test("helpers wait as Agent Monitor cards with their current step, clock, steps 
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   const openedHelpers = await openHelpers(screen);
   await expect(openedHelpers.getByText("2 completed")).toBeVisible({ timeout: 90_000 });
-  // Success folds the batch into its summary; reopen it before reading the cards kept under that disclosure.
+  // Success folds the batch into its summary, then every card starts folded again when that disclosure opens.
+  const completedFirstBar = openedHelpers.getByRole("button", { name: /^First helper: Finished – expand$/u });
+  if (!(await completedFirstBar.isVisible())) await openedHelpers.getByText("2 completed").tap();
+  await expect(completedFirstBar).toBeVisible();
+  await expect(openedHelpers.getByRole("region", { name: /^First helper: Finished$/u })).toBeHidden();
+  await completedFirstBar.tap();
   const completedFirst = openedHelpers.getByRole("region", { name: /^First helper: Finished$/u });
-  if (!(await completedFirst.isVisible())) await openedHelpers.getByText("2 completed").tap();
   await expect(completedFirst).toBeVisible();
   await expect(openedHelpers.getByText("Child runs finished. Check the conversation for the final response.")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
@@ -118,6 +128,7 @@ test("helpers wait as Agent Monitor cards with their current step, clock, steps 
   await expect(step).toBeFocused();
 
   // The unphrased extension tool falls back to its own readable name in its finished row.
+  await openedHelpers.getByRole("button", { name: /^Second helper: Finished – expand$/u }).tap();
   const completedSecond = openedHelpers.getByRole("region", { name: /^Second helper: Finished$/u });
   await expect(completedSecond.getByRole("button", { name: "Used fixture echo – details" })).toBeVisible();
 
@@ -128,6 +139,7 @@ test("helpers wait as Agent Monitor cards with their current step, clock, steps 
   await expect(transcript.getByText("Parent reviewed 1 subagent result(s) against the task and continued on its own.")).toBeVisible();
   const timedOutHelpers = await openSettledHelpers(hui, screen, "Timed out helper");
   await expect(timedOutHelpers.getByText("0 completed · 1 failed or stopped")).toBeVisible({ timeout: 90_000 });
+  await timedOutHelpers.getByRole("button", { name: /^Timed out helper: Failed – expand$/u }).tap();
   const timedOut = timedOutHelpers.getByRole("region", { name: /^Timed out helper: Failed$/u });
   await expect(timedOut).toBeVisible();
   await expect(timedOut.getByText("The subagent exceeded 1 seconds.", { exact: true })).toBeVisible();

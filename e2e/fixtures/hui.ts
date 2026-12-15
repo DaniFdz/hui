@@ -1757,7 +1757,7 @@ function huiTest(offline: boolean) {
       },
       openSubagent: async ({ title }) => {
         // Run status holds each child as `Open subagent <title>`. An all-success batch folds the section, and a batch
-        // over six folds its cards under Child details (each card starting folded); open whichever disclosure or folded
+        // over six folds its cards under Child details, and every card starts folded; open whichever disclosure or folded
         // bar hides the row. A phone shows the same popover, so no target branches here.
         const trigger = fixtures.screen.getByTestId("run-status-trigger");
         const popover = fixtures.screen.getByLabel("Run status");
@@ -1784,7 +1784,7 @@ function huiTest(offline: boolean) {
           if (await completed.count()) await completed.tap();
         }
         if (!(await row.isVisible())) {
-          // A batch over six starts its Agent Monitor cards folded: the bar expands the child's card.
+          // Every Agent Monitor card starts folded: the bar expands the child's card.
           const folded = helpers.getByRole("button", { name: new RegExp(`^${escapeRegExp(title)}: .* – expand$`, "u") });
           if (await folded.count()) await folded.first().tap();
         }

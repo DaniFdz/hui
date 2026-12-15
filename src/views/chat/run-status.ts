@@ -124,9 +124,9 @@ function renderHelpers(props: RunStatusProps, model: RunStatusModel, id: string,
       : "Child runs finished. Check the conversation for the final response."
     : undefined;
   // One Agent Monitor card per helper, keyed by child session: a reordered batch keeps each card's own fold and
-  // opened step rather than handing them to whichever helper now sits in its slot. A batch of more than six starts
-  // its cards folded so the popover stays short.
-  const folded = helpers.tasks.length > 6;
+  // opened step rather than handing them to whichever helper now sits in its slot. Every card starts folded: the
+  // operator expands the helper whose detail they want, so one or seven helpers leave the same short list of bars.
+  const folded = true;
   const rows = html`<div class="chat-run-status__monitors">${repeat(helpers.tasks, (task) => task.sessionId, (task) => html`<hui-subagent-monitor
     .task=${task}
     .now=${now}
