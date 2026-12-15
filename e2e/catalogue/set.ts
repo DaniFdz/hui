@@ -5,7 +5,7 @@ const cases: UseCase[] = [
   {
     id: "SET-001",
     title: "Open a Settings page",
-    behaviour: "Settings lists its pages in groups (Connections, Agents & Tools, Privacy & Security, System) and shows the chosen one under its title; /settings/<page> opens that page directly and the old /worktrees link opens Settings → Worktrees. The chosen page is marked current and a reload keeps it. On a narrow screen “Open settings navigation” opens the page list as a drawer, and “Exit Settings” leaves Settings.",
+    behaviour: "Settings lists its pages in groups (Connections, Agents & Tools, Privacy & Security, System) and shows the chosen one under its title; /settings/<page> opens that page directly and the old /worktrees link opens Settings → Worktrees. The chosen page is marked current and a reload keeps it. On a narrow screen “Open navigation” opens the page list as a shared drawer; choosing Agents on the rail leaves Settings.",
     spec: ["SPEC.md#behaviour", "SPEC.md#worktrees"],
     surfaces: ["nav:settings"],
     journeys: ["gateway-settings", "shell-navigation", "visual-parity-2026-09-24"],
@@ -25,12 +25,12 @@ const cases: UseCase[] = [
   {
     id: "SET-003",
     title: "Leave Settings with Escape",
-    behaviour: "Escape in Settings first clears a filled search field, then closes an open navigation drawer, and otherwise leaves Settings like “Exit Settings”. Escape inside an open select or menu closes only that popup and stays in Settings.",
+    behaviour: "Escape in Settings first clears a filled search field, then closes an open navigation drawer, and otherwise leaves Settings. Escape inside an open select or menu closes only that popup and stays in Settings.",
     spec: ["SPEC.md#behaviour", "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21"],
     surfaces: ["nav:settings"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24", "webawesome-controls"],
     web: "required",
-    phone: { excluded: "Escape is a keyboard chord; the visible “Exit Settings” and “Clear settings search” buttons do the same on a phone.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
+    phone: { excluded: "Escape is a keyboard chord; the rail leaves Settings and the visible “Clear settings search” button clears the field on a phone.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
   {
     id: "SET-095",

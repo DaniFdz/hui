@@ -19,7 +19,7 @@ const pluginsCss = readFileSync(new URL("../styles/openclaw-reference/plugins.cs
 test("settings render inside the shared shell's sidebar and main regions", () => {
   const shellSource = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   assert.doesNotMatch(settingsSource, /settingsGlyph/);
-  assert.match(settingsSource, /settings-sidebar__back-icon[^\n]*icons\.arrowLeft/);
+  assert.doesNotMatch(settingsSource, /settings-sidebar__back|aria-label="Exit Settings"/u);
   assert.match(settingsSource, /settings-sidebar__search-icon[^\n]*icons\.search/);
   assert.match(settingsSource, /export function renderSettingsSidebar/u);
   assert.match(settingsSource, /export function renderSettingsMainContent/u);

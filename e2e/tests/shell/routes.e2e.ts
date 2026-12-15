@@ -54,7 +54,7 @@ test("the rail opens Dashboard, Sessions, Connectors and Usage as the current pa
   expect(await hui.url()).toMatch(/\/settings\/appearance$/u);
   await screen.getByTestId("settings-page-link").filter({ hasText: "Diagnostics" }).tap();
   await expect(settingsTitle).toHaveText("Diagnostics");
-  await screen.getByRole("button", "Exit Settings").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Usage", { exact: true }).tap();
   await expect(heading).toHaveText("Usage");
   expect(await hui.url()).toMatch(/\/usage$/u);
   await settings.tap();
@@ -177,11 +177,12 @@ test("Back and Forward return the address and the screen of each page, Settings 
   }
 });
 
-test("Exit Settings returns to the page or session it was opened from, or Home after a direct load, and Back does not reopen Settings", { tags: ["SHELL-007"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Settings is left from the rail, and Back returns to the Settings page it showed", { tags: ["SHELL-007"], platforms: ["web"] }, async ({ screen, hui }) => {
   const heading = screen.getByTestId("page-title");
   const settingsTitle = screen.getByTestId("settings-page-title");
-  const exit = screen.getByRole("button", "Exit Settings");
   const settings = screen.getByLabel("Primary navigation").getByLabel("Settings", { exact: true });
+  const rail = screen.getByLabel("Primary navigation");
+  const home = screen.getByRole("button", "Start session");
   const session = await hui.createSession({ title: "Settings opened here" });
 
   await hui.open("/usage");
@@ -190,26 +191,33 @@ test("Exit Settings returns to the page or session it was opened from, or Home a
   await expect(heading).toHaveText("Activity");
   await settings.tap();
   await expect(settingsTitle).toHaveText("Appearance");
-  await exit.tap();
-  await expect(heading).toHaveText("Activity");
-  await expect.poll(() => hui.url()).toMatch(/\/activity$/u);
-  await expect(settingsTitle).toBeHidden();
-
-  await hui.open(`/sessions/${session.id}`);
-  await expect(screen.getByTestId("session-title", { visible: true })).toHaveText("Settings opened here");
-  await settings.tap();
-  await expect(settingsTitle).toHaveText("Appearance");
-  await exit.tap();
-  await expect(screen.getByTestId("session-title", { visible: true })).toHaveText("Settings opened here");
-  await expect.poll(() => hui.url()).toMatch(new RegExp(`/sessions/${session.id}$`, "u"));
+  await expect(screen.getByRole("button", "Exit Settings")).toHaveCount(0);
+  await hui.settingsPages();
+  await screen.getByTestId("settings-page-link").filter({ hasText: "Models" }).tap();
+  await expect(settingsTitle).toHaveText("Models");
+  await rail.getByLabel("Usage", { exact: true }).tap();
+  await expect(heading).toHaveText("Usage");
+  expect(await hui.url()).toMatch(/\/usage$/u);
+  await hui.back();
+  await expect(settingsTitle).toHaveText("Models");
+  expect(await hui.url()).toMatch(/\/settings\/models$/u);
 
   await hui.open("/settings/models");
   await expect(settingsTitle).toHaveText("Models");
-  await exit.tap();
-  await expect(screen.getByRole("button", "Start session")).toBeVisible();
-  await expect.poll(() => hui.url()).toMatch(/\/$/u);
+  await rail.getByLabel("Agents", { exact: true }).tap();
+  await expect(home).toBeVisible();
+  expect(await hui.url()).toMatch(/:\d+\/$/u);
   await hui.back();
-  await expect.poll(() => hui.url()).toMatch(new RegExp(`/sessions/${session.id}$`, "u"));
+  await expect(settingsTitle).toHaveText("Models");
+  await expect(screen.getByRole("button", "Exit Settings")).toHaveCount(0);
+  await hui.open(`/sessions/${session.id}`);
+  await settings.tap();
+  await expect(settingsTitle).toHaveText("Appearance");
+  await rail.getByLabel("Agents", { exact: true }).tap();
+  await expect(home).toBeVisible();
+  await expect.poll(() => hui.url()).toMatch(/:\d+\/$/u);
+  await hui.back();
+  await expect(settingsTitle).toHaveText("Appearance");
+  await hui.back();
   await expect(screen.getByTestId("session-title", { visible: true })).toHaveText("Settings opened here");
-  await expect(settingsTitle).toBeHidden();
 });

@@ -152,7 +152,7 @@ test("widening the window with the drawer open closes it and leaves the desktop 
   await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
   await expect.poll(() => hui.reachable(width)).toBe(false);
   await hui.wideScreen();
-  await expect(screen.getByRole("button", "Exit Settings")).toBeVisible();
+  await expect(screen.getByLabel("Search settings")).toBeVisible();
   await expect.poll(() => hui.reachable(width)).toBe(true);
   await hui.phoneScreen();
   await expect(screen.getByRole("button", "Open navigation")).toHaveAttribute("aria-expanded", "false");

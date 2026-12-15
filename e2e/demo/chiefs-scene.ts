@@ -396,7 +396,7 @@ export const chiefsScene: Scene = {
 
     await d.caption("Three sessions, three worktrees");
     await d.say("sessions");
-    await d.click({ css: "#sidebar-tab-sessions" });
+    await d.click({ label: "Agents" });
     await bring(d, '[data-session-group="Referrals"]');
     for (const title of ["Invite API", "Invite page", "Invite tests"]) {
       await d.waitFor({ css: '[data-session-group="Referrals"] [data-testid="session-row"]', contains: title }, 60_000);

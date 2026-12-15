@@ -81,11 +81,10 @@ const cases: UseCase[] = [
   },
   {
     id: "SHELL-007",
-    title: "Leave Settings back to where you came from",
-    behaviour:
-      "**Exit Settings** returns to the page or session Settings was opened from, such as `/activity`, not to Home or a stale session; when Settings was loaded directly by its address it returns to Home. Back after leaving does not reopen Settings.",
+    title: "Leave Settings from the rail",
+    behaviour: "The Settings auxiliary sidebar's header holds only **Collapse sidebar** and **Settings**; there is no Exit Settings control or Esc hint. Choosing another destination on the rail leaves Settings, and Back returns to the Settings page it was showing; Escape still leaves Settings from the keyboard.",
     spec: [BEHAVIOUR],
-    surfaces: ["nav:settings"],
+    surfaces: ["nav:settings", "nav:page"],
     journeys: [
       "shell-navigation",
       "sidebar-toolbar",

@@ -43,6 +43,6 @@ test("the sidebar widens and narrows from its right edge, and Settings keeps tha
   await expect.poll(settingsWidth).toBe(264);
   await screen.getByLabel("Resize sidebar").press("ArrowRight");
   await expect.poll(settingsWidth).toBe(280);
-  await screen.getByRole("button", "Exit Settings").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
   await expect.poll(width).toBe(280);
 });

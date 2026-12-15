@@ -35,16 +35,6 @@
   min-height: 0;
 }
 .settings-sidebar .sidebar-brand--settings { gap: 2px; margin-block-end: 4px; }
-.settings-sidebar .settings-sidebar__back {
-  flex: none;
-  width: 28px;
-  min-height: 28px;
-  margin: 0;
-  padding: 0;
-  justify-content: center;
-}
-.settings-sidebar .settings-sidebar__back-icon { width: 16px; height: 16px; }
-.settings-sidebar .settings-sidebar__back-icon svg { width: 16px; height: 16px; }
 .settings-sidebar .settings-sidebar__title {
   flex: 1;
   min-width: 0;

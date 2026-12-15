@@ -147,7 +147,7 @@ test("Edit changes a saved gateway's name and address, and only the current gate
 
   // Every surface that names this gateway shows the saved name, including the rail gateway picker.
   await hui.settingsPages();
-  await screen.getByRole("button", "Exit Settings").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
   await hui.sessionList();
   await expect(screen.getByTestId("rail-gateway")).toHaveAttribute("aria-label", "Gateway: Studio Mac");
 });

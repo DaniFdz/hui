@@ -1,5 +1,5 @@
 /**
- * The Settings destination: its auxiliary sidebar (back control, search, page list and save status) and the render
+ * The Settings destination: its auxiliary sidebar (search, page list and save status) and the render
  * functions for the built-in pages, drawn inside the shared app shell's sidebar and main regions. Edits leave through
  * prop callbacks to the app; the pi-backed pages only report pi's configuration, and self-contained sections
  * (providers, model routes, integrations, tools, browser, workers, calls) are their own elements. Every page draws its
@@ -1520,13 +1520,6 @@ export function renderSettingsSidebar(props: SettingsProps) {
         aria-expanded="true"
         @click=${toggleDesktopSidebar}
       >${icons.panelLeftClose}</button>
-      <button
-        type="button"
-        class="sidebar-brand__icon settings-sidebar__back settings-nav__back"
-        aria-label="Exit Settings"
-        data-hui-tooltip="Exit Settings"
-        @click=${(event: Event) => { closeContainingDrawer(event); props.onClose(); }}
-      ><span class="settings-sidebar__back-icon" aria-hidden="true">${icons.arrowLeft}</span></button>
       <h1 class="settings-sidebar__title settings-nav__title">Settings</h1>
     </div>
     <div class="settings-sidebar__search" role="search">

@@ -1,16 +1,16 @@
-/** Settings lists its pages in groups and opens one from the list, a link or a reload, searches them, and closes with Exit Settings (SET-001, SET-002). */
+/** Settings lists its pages in groups and opens one from the list, a link or a reload, searches them, and leaves from the rail (SET-001, SET-002). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
 const EVERY_PAGE = "Appearance Notifications Connections Gateway Integrations Workers Agents & Tools Models Plugins Extensions Skills Tools Tool catalog Memory Automation Privacy & Security Privacy & Security System Worktrees Diagnostics";
 
-test("Settings opens the page chosen from its grouped list, a direct link or the old /worktrees link, keeps it across a reload, and Exit Settings leaves", { tags: ["SET-001"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Settings opens the page chosen from its grouped list, a direct link or the old /worktrees link, keeps it across a reload, and the rail leaves", { tags: ["SET-001"], platforms: ["web"] }, async ({ screen, hui }) => {
   const pages = screen.getByLabel("Settings pages");
   const page = (name: string) => screen.getByTestId("settings-page-link").filter({ hasText: name });
   const title = screen.getByTestId("settings-page-title");
 
   await hui.open("/settings/appearance");
-  // A phone keeps the page list in a drawer: the same list, and Exit Settings, live in it.
+  // A phone keeps the page list in a drawer: the same list lives in it.
   await hui.settingsPages();
   await expect(pages).toHaveText(EVERY_PAGE, { ignoreCase: true });
   await expect(title).toHaveText("Appearance");
@@ -37,28 +37,28 @@ test("Settings opens the page chosen from its grouped list, a direct link or the
   await expect.poll(() => hui.url()).toMatch(/\/settings\/worktrees$/u);
 
   await hui.settingsPages();
-  await screen.getByRole("button", "Exit Settings").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
   await expect(screen.getByRole("button", "Start session")).toBeVisible();
   await expect(title).toBeHidden();
 });
 
-test("on a phone Open settings navigation shows the page list as a drawer, and Exit Settings leaves from it", { tags: ["SET-001"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("on a phone Open settings navigation shows the page list as a drawer, and the rail leaves Settings from it", { tags: ["SET-001"], platforms: ["web"] }, async ({ screen, hui }) => {
   const open = screen.getByRole("button", "Open navigation");
   const title = screen.getByTestId("settings-page-title");
 
   await hui.phoneScreen();
   await hui.open("/settings/models");
   await expect(title).toHaveText("Models");
-  await expect(screen.getByRole("button", "Exit Settings")).toBeHidden();
+  await expect(screen.getByRole("button", "Exit Settings")).toHaveCount(0);
   await open.tap();
   await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
   await screen.getByTestId("settings-page-link").filter({ hasText: "Diagnostics" }).tap();
   await expect(title).toHaveText("Diagnostics");
   await expect(open).toBeVisible();
-  await expect(screen.getByRole("button", "Exit Settings")).toBeHidden();
+  await expect(screen.getByRole("button", "Exit Settings")).toHaveCount(0);
 
   await open.tap();
-  await screen.getByRole("button", "Exit Settings").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
   await expect(screen.getByRole("button", "Start session")).toBeVisible();
   await expect(title).toBeHidden();
 });

@@ -293,10 +293,13 @@ test("settings navigation contains only the sixteen accepted regions", () => {
   );
 });
 
-test("settings exit is direct and its pages live in the shared shell", () => {
+test("the Settings header keeps only its collapse control and title, and its pages live in the shared shell", () => {
   const source = readFileSync(new URL("settings.ts", import.meta.url), "utf8");
   const shell = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
-  assert.match(source, /aria-label="Exit Settings"[\s\S]{0,300}?closeContainingDrawer\(event\); props\.onClose\(\)/u);
+  const header = source.slice(source.indexOf("export function renderSettingsSidebar"), source.indexOf('<div class="settings-sidebar__search"'));
+  assert.match(header, /aria-label="Collapse sidebar"/u);
+  assert.match(header, /class="settings-sidebar__title settings-nav__title">Settings</u);
+  assert.doesNotMatch(header, /settings-sidebar__back|aria-label="Exit Settings"|icons\.arrowLeft/u);
   assert.match(source, /export function renderSettingsSidebar/u);
   assert.match(source, /export function renderSettingsMainContent/u);
   assert.doesNotMatch(source, /settings-mobile-topbar|settings-backdrop|setSettingsDrawer|handleSettingsEscape/u);
