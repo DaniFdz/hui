@@ -1,7 +1,9 @@
-/** Every stretch of activity between messages draws one always-visible Reasoning Summary card: its header, kind bar,
- * kinds and models, its sources and the Steps list that opens the transcript's own reasoning and tool bodies
+/** Every stretch of activity between messages draws one always-visible compact activity trail: a WAI-ARIA disclosure
+ * button carrying the live working line or the settled wording and its failed pill, with the proved chips in a sibling
+ * row under it, and whose opened fold holds the attributed Models list — provider mark, name, effort meter, tensed role
+ * word, time, proportional mini step bar and facts — right above the capped Steps list that opens each step's own body
  * (CHAT-023). A message written mid-turn keeps its own row with its links, live and after a reload, and only the
- * activity between messages is a Reasoning Summary card (CHAT-024). */
+ * activity between messages is a trail (CHAT-024). */
 import { expect, type Locator } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -17,8 +19,9 @@ const inOrder = async (...items: Locator[]) => {
 const call = (verb: "CALL" | "HOLD", calls: { name: string; input: Record<string, unknown> }[]) =>
   `E2E_${verb}:${Buffer.from(JSON.stringify(calls)).toString("base64url")}`;
 
-/** The Reasoning Summary card each stretch of activity draws, by the region name it carries. */
-const cardsIn = (transcript: Locator) => transcript.getByRole("region", "Reasoning summary");
+/** The activity trail each stretch draws: one disclosure over a sibling Steps region, whose button is the fold's own control. */
+const trailsIn = (transcript: Locator) => transcript.getByTestId("activity-trail-group");
+const summaryOf = (trail: Locator) => trail.getByTestId("activity-trail");
 
 test("a message written mid-turn keeps its own row with its links, live and after a reload", { tags: ["CHAT-024"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
@@ -36,66 +39,84 @@ test("a message written mid-turn keeps its own row with its links, live and afte
     await hui.expectLinkTo(transcript, "service dashboard", "https://example.com/dashboard/checkout");
     await hui.expectLinkTo(transcript, "error logs", "https://example.com/logs?query=status%3Aerror");
     await expect(transcript.getByText("Started two helpers in the background; I'll report when they're back.")).toBeVisible();
-    // Only the activity between the messages is a Reasoning Summary card: one stretch, one card, whose header reads
+    // Only the activity between the messages is an activity trail: one stretch, one disclosure button, which reads
     // its settled wording without anything being opened.
-    const cards = cardsIn(transcript);
-    await expect(cards).toHaveCount(1);
-    const card = cards.first();
-    await expect(card.getByText(/^Reasoned(?: for)?$/u)).toBeVisible();
-    // The call the card holds waits behind its Steps toggle: closed, the card draws no row at all.
-    const steps = card.getByTestId("activity-trail");
-    await hui.scrollTo(transcript, steps);
-    await expect(steps).toHaveAttribute("aria-expanded", "false");
-    await expect(card.getByRole("list", "Steps")).toHaveCount(0);
-    await steps.tap();
-    await expect(steps).toHaveAttribute("aria-expanded", "true");
-    const read = card.getByRole("button", /^Read fixture\.txt/u);
+    const trails = trailsIn(transcript);
+    await expect(trails).toHaveCount(1);
+    const trail = trails.first();
+    const summary = summaryOf(trail);
+    await expect(summary).toHaveAttribute("aria-expanded", "false");
+    await expect(trail).not.toHaveAttribute("data-open");
+    await expect(summary.getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 1 tool) · 1 read$/u)).toBeVisible();
+    // Closed, the trail draws no step row and no scroll region at all.
+    await hui.scrollTo(transcript, summary);
+    await expect(trail.getByRole("list", "Steps")).toHaveCount(0);
+    await expect(trail.getByRole("group", "Steps")).toHaveCount(0);
+    expect(await hui.drawn(".chat-reasoning-summary__steps")).toBe(false);
+    await summary.tap();
+    await expect(summary).toHaveAttribute("aria-expanded", "true");
+    await expect(trail).toHaveAttribute("data-open");
+    const read = trail.getByRole("button", /^Read fixture\.txt/u);
     await expect(read).toBeVisible();
     await read.tap();
-    await expect(card.getByTestId("tool-call-body")).toContainText("Real SDK browser fixture");
-    // The message written mid-turn keeps its own row above the card.
-    await inOrder(midTurn, card);
+    await expect(trail.getByTestId("tool-call-body")).toContainText("Real SDK browser fixture");
+    // The message written mid-turn keeps its own row above the trail.
+    await inOrder(midTurn, trail);
   }
 });
 
-test("each stretch of activity is one Reasoning Summary card that opens its steps in order", { tags: ["CHAT-023"] }, async ({ screen, hui }) => {
+test("each stretch of activity is one activity trail that opens its own steps in order", { tags: ["CHAT-023"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
   const idle = screen.getByLabel("Session status: Idle");
-  const session = await hui.createSession({ title: "Reasoning summary" });
+  const session = await hui.createSession({ title: "Activity trail" });
   await hui.open(`/sessions/${session.id}`);
   await expect(idle).toBeVisible();
-  const cards = cardsIn(transcript);
+  const trails = trailsIn(transcript);
 
-  // Reasoning alone is one stretch and one always-visible card: its header reads its settled wording, the kind bar and
-  // the kinds list name Reasoning, the fresh Durable session's model is listed, and a closed card draws no step at all.
+  // Reasoning alone is one stretch and one always-visible trail: its summary line reads its settled wording, no
+  // kind bar, kinds grid or models grid sits behind it, and a closed trail draws no step row at all.
   await message.fill("E2E_THINKING");
   await send.tap();
   await expect(transcript.getByText("Thought it through.")).toBeVisible();
   await expect(idle).toBeVisible();
-  await expect(cards).toHaveCount(1);
-  const thinking = cards.first();
+  await expect(trails).toHaveCount(1);
+  const thinking = trails.first();
+  const summary = summaryOf(thinking);
   expect(await thinking.getAttribute("data-live")).toBeNull();
-  await expect(thinking.getByText(/^Reasoned(?: for)?$/u)).toBeVisible();
-  // The card paints no blur behind it, and its bar names the kinds that took time.
-  expect(await hui.drawn(".chat-reasoning-summary__mark")).toBe(true);
-  expect(await hui.styleOf(".chat-reasoning-summary", "backdrop-filter")).toBe("none");
-  await expect(thinking.getByRole("img", { name: /^Reasoning /u })).toBeVisible();
-  await expect(thinking.getByRole("list", "Time per kind").getByRole("button", /^Reasoning /u)).toBeVisible();
-  const models = thinking.getByRole("list", "Models");
-  await expect(models.getByRole("button")).toHaveCount(1);
-  const steps = thinking.getByTestId("activity-trail");
-  await expect(steps).toHaveAttribute("aria-expanded", "false");
+  await expect(summary.getByText(/^(?:Thought for \d+(?:\.\d+)?s|Reasoning)$/u)).toBeVisible();
+  // The trail paints no blur behind it, no old kind bar or grids, and no native title on its own controls.
+  expect(await hui.styleOf(".chat-activity-trail", "backdrop-filter")).toBe("none");
+  await expect(thinking.getByRole("img", { name: /^Reasoning /u })).toHaveCount(0);
+  await expect(thinking.getByRole("list", "Time per kind")).toHaveCount(0);
+  await expect(thinking.getByRole("list", "Models")).toHaveCount(0);
+  await expect(thinking.getByRole("img", { name: / steps$/u })).toHaveCount(0);
+  await expect(thinking.getByText("No sources")).toHaveCount(0);
+  expect(await hui.measure(".chat-activity-trail [title]")).toHaveLength(0);
   await expect(thinking.getByRole("list", "Steps")).toHaveCount(0);
   await expect(thinking.getByRole("group", "Steps")).toHaveCount(0);
 
-  // Steps opens the one focusable scroll region, which lists the reasoning row: closed it draws only its own line, and
-  // opened it draws the Markdown the model thought.
-  await hui.scrollTo(transcript, steps);
-  await steps.tap();
-  await expect(steps).toHaveAttribute("aria-expanded", "true");
+  // Opening the fold draws the attributed Models list above the one focusable Steps region: the model's header row
+  // with its past-tense role word, its proportional mini step bar and its facts, all in the one click, and the Steps
+  // list holding the reasoning row. Closed the row draws only its own clipped line, and opened it draws the Markdown
+  // the model thought.
+  await hui.scrollTo(transcript, summary);
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await summary.tap();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  const models = thinking.getByRole("list", "Models");
+  await expect(models).toBeVisible();
+  await expect(models.getByRole("listitem")).toHaveCount(1);
+  await expect(models.getByText("HUI SDK Fixture")).toBeVisible();
+  const modelBar = models.getByRole("img", { name: / steps$/u });
+  await expect(modelBar).toBeVisible();
+  await expect(modelBar).toHaveAttribute("aria-label", "HUI SDK Fixture steps");
+  await expect(models.getByText("Reasoned", { exact: true })).toBeVisible();
+  await expect(models.getByText(/^1 step$/u)).toBeVisible();
+  await expect(models.getByText("High", { exact: true })).toBeVisible();
   const stepsRegion = thinking.getByRole("group", "Steps");
+  await inOrder(models, stepsRegion);
   await expect(stepsRegion).toHaveAttribute("tabindex", "0");
   await expect(thinking.getByRole("list", "Steps").getByRole("listitem")).toHaveCount(1);
   const reasoning = stepsRegion.getByRole("button", /^Weighing the fixture\./u);
@@ -106,67 +127,55 @@ test("each stretch of activity is one Reasoning Summary card that opens its step
   await expect(thinking.getByText("Weighing the fixture.")).toHaveCount(2);
   await expect.poll(() => hui.drawn(".chat-activity-message")).toBe(true);
 
-  // Escape closes the innermost open details first: the step body folds inside the open Steps list, and one more Escape
-  // closes the list itself.
+  // Escape closes the innermost open step body first and the fold after that, restoring focus to the disclosure button.
   await reasoning.press("Escape");
   await expect(reasoning).toHaveAttribute("aria-expanded", "false");
-  await expect(steps).toHaveAttribute("aria-expanded", "true");
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
   await expect.poll(() => hui.drawn(".chat-activity-message")).toBe(false);
-  await steps.press("Escape");
-  await expect(steps).toHaveAttribute("aria-expanded", "false");
+  await summary.press("Escape");
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(thinking).not.toHaveAttribute("data-open");
   await expect(thinking.getByRole("group", "Steps")).toHaveCount(0);
+  await expect(summary).toBeFocused();
 
-  // A model row names its own role, time and effort, and clicking it opens its details: a mini bar of its own steps and
-  // the facts of its work, closed again by Escape.
-  const model = models.getByRole("button").first();
-  expect(await model.getAttribute("aria-label")).toMatch(/, Reasoning, .+, .+ effort$/u);
-  await model.tap();
-  await expect(model).toHaveAttribute("aria-expanded", "true");
-  await expect(thinking.getByRole("img", { name: / steps$/u })).toBeVisible();
-  await expect(thinking.getByText(/^\d+ steps?$/u)).toBeVisible();
-  await expect(thinking.getByText("High")).toBeVisible();
-  await model.press("Escape");
-  await expect(model).toHaveAttribute("aria-expanded", "false");
-
-  // A turn the composer's send starts names the one call it is on while the call is held, and settles back to the
-  // header's own wording with a total beside it. The reasoning card above stays settled while the later turn runs.
+  // A turn the composer's send starts names what it is doing while the call is held, on the trail's own line: the
+  // breathing H mark and the rolling working label carry the working status, so no separate working row repeats it.
   await message.fill(call("HOLD", [{ name: "fixture_echo", input: { text: "live" } }]));
   await send.tap();
   await hui.provider.held();
-  await expect(cards).toHaveCount(2);
-  const liveCard = cards.nth(1);
-  await expect(liveCard).toHaveAttribute("data-live", "");
-  await expect(liveCard.getByText("Using fixture echo", { exact: true })).toBeVisible();
-  expect(await hui.drawn(".chat-reasoning-summary__spinner")).toBe(true);
+  await expect(trails).toHaveCount(2);
+  const live = trails.nth(1);
+  await expect(live).toHaveAttribute("data-live");
+  await expect(live.getByLabel("Agent activity: Working…")).toBeVisible();
+  await expect.poll(() => hui.contentOf(".chat-activity-trail__detail")).toBe("·Using fixture echo");
+  await expect.poll(() => hui.contentOf(".chat-activity-trail__total")).toMatch(/^·\d+(?:\.\d+)?s$/u);
+  expect(await hui.drawn(".chat-activity-trail__head--live .chat-working-indicator__mark")).toBe(true);
+  expect(await hui.drawn(".chat-group--working")).toBe(false);
+  // The earlier stretch stays a settled receipt while the later one runs.
   expect(await thinking.getAttribute("data-live")).toBeNull();
-  await expect(thinking.getByText(/^Reasoned(?: for)?$/u)).toBeVisible();
+  await expect(summary.getByText(/^(?:Thought for \d+(?:\.\d+)?s|Reasoning)$/u)).toBeVisible();
   await hui.provider.release();
   await expect(idle).toBeVisible();
-  expect(await liveCard.getAttribute("data-live")).toBeNull();
-  expect(await hui.drawn(".chat-reasoning-summary__spinner")).toBe(false);
-  await expect(liveCard.getByText(/^Reasoned for$/u)).toBeVisible();
-  await expect(liveCard.getByRole("status")).toHaveText(/^Reasoned for \d+(?:\.\d+)?s, 1 step$/u);
+  expect(await live.getAttribute("data-live")).toBeNull();
+  expect(await hui.drawn(".chat-activity-trail__head--live")).toBe(false);
+  await expect(summaryOf(live).getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 1 tool) · 1 call$/u)).toBeVisible();
+  await expect(transcript.getByRole("status").last()).toHaveText(/^(?:Worked for \d+(?:\.\d+)?s|Worked), 1 call, 1 step$/u);
 
-  // A thinking block and the call it shares a stretch with are one card: Steps lists both rows in transcript order, a
-  // row opens its own body, the bar names the kinds that took time, and the Sources button opens the list the call
-  // proved.
+  // A thinking block and the call it shares a stretch with are one trail: its summary line carries the proved file
+  // chip without opening anything, and Steps lists both rows in transcript order with each row's own body.
   await hui.prompt(session, "E2E_RICH");
   await expect(idle).toBeVisible();
-  await expect(cards).toHaveCount(3);
-  const rich = cards.nth(2);
-  await expect(rich.getByText(/^Reasoned for$/u)).toBeVisible();
-  await expect(rich.getByRole("img", { name: /^Reasoning .+, Reading .+$/u })).toBeVisible();
-  const richKinds = rich.getByRole("list", "Time per kind");
-  await expect(richKinds.getByRole("button", /^Reasoning /u)).toBeVisible();
-  await expect(richKinds.getByRole("button", /^Read /u)).toBeVisible();
-  await expect(rich.getByRole("list", "Models").getByRole("button")).toHaveCount(1);
-  // Nothing of the stretch is drawn while Steps stays closed, and its file link waits in the closed Sources list.
-  const richSteps = rich.getByTestId("activity-trail");
-  await hui.scrollTo(transcript, richSteps);
+  await expect(trails).toHaveCount(3);
+  const rich = trails.nth(2);
+  await expect(summaryOf(rich).getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 1 tool) · 1 read, 1 thought$/u)).toBeVisible();
+  await expect(rich.getByRole("link", { name: /^Open .*fixture\.txt in Files$/u })).toBeVisible();
+  await expect(rich.getByText("No sources")).toHaveCount(0);
+  const richSummary = summaryOf(rich);
+  await hui.scrollTo(transcript, richSummary);
   await expect(rich.getByRole("list", "Steps")).toHaveCount(0);
-  await expect(rich.getByRole("link", { name: /^Open .*fixture\.txt in Files$/u })).toHaveCount(0);
-  await richSteps.tap();
-  await expect(richSteps).toHaveAttribute("aria-expanded", "true");
+  await expect(rich.getByRole("group", "Steps")).toHaveCount(0);
+  await richSummary.tap();
+  await expect(richSummary).toHaveAttribute("aria-expanded", "true");
   const richRegion = rich.getByRole("group", "Steps");
   await expect(richRegion).toHaveAttribute("tabindex", "0");
   const inspected = richRegion.getByRole("button", /^Inspecting the fixture\./u);
@@ -178,34 +187,29 @@ test("each stretch of activity is one Reasoning Summary card that opens its step
   await expect(rich.getByText("Inspecting the fixture.")).toHaveCount(2);
   await inspected.tap();
   await expect(rich.getByText("Inspecting the fixture.")).toHaveCount(1);
-  // The call's row opens its own card body with the content it read.
+  // The call's row opens its own card body with the content it read, and folds again.
   await readRow.tap();
   await expect(rich.getByTestId("tool-call-body")).toContainText("Real SDK browser fixture");
   await readRow.tap();
   await expect(rich.getByTestId("tool-call-body")).toHaveCount(0);
-  const richSourcesButton = rich.getByRole("button", /^\d+ sources?$/u);
-  await expect(rich.getByRole("list", "Sources")).toHaveCount(0);
-  await hui.scrollTo(transcript, richSourcesButton);
-  await richSourcesButton.tap();
-  await expect(rich.getByRole("list", "Sources")).toBeVisible();
-  await expect(rich.getByRole("link", { name: /^Open .*fixture\.txt in Files$/u })).toBeVisible();
+  await expect(richSummary).toHaveAttribute("aria-expanded", "true");
 
-  // A failed call marks the header without opening anything, and the calls of the stretch share one card whose bar
-  // names every kind.
+  // A failed call marks the summary line itself without opening anything, and the shared stretch's Steps list holds
+  // the read, the command and the failed edit in transcript order.
   await hui.prompt(session, call("CALL", [
     { name: "read", input: { path: `${hui.workspace}/fixture.txt` } },
     { name: "bash", input: { command: "echo folded" } },
     { name: "edit", input: { path: `${hui.workspace}/missing.txt`, edits: [{ oldText: "before", newText: "after" }] } },
   ]));
   await expect(idle).toBeVisible();
-  await expect(cards).toHaveCount(4);
-  const calls = cards.nth(3);
+  await expect(trails).toHaveCount(4);
+  const calls = trails.nth(3);
   await expect(calls.getByText("failed", { exact: true })).toBeVisible();
-  await expect(calls.getByText(/^Reasoned for$/u)).toBeVisible();
-  await expect(calls.getByRole("img", { name: /^Reading .+, Running .+, Editing .+$/u })).toBeVisible();
-  const callSteps = calls.getByTestId("activity-trail");
-  await hui.scrollTo(transcript, callSteps);
-  await callSteps.tap();
+  await expect(summaryOf(calls).getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 3 tools) · 1 edit, 1 read, 1 run$/u)).toBeVisible();
+  const callSummary = summaryOf(calls);
+  await hui.scrollTo(transcript, callSummary);
+  await callSummary.tap();
+  await expect(callSummary).toHaveAttribute("aria-expanded", "true");
   const callRegion = calls.getByRole("group", "Steps");
   const readCall = callRegion.getByRole("button", /^Read fixture\.txt/u);
   const ranEcho = callRegion.getByRole("button", /^Ran echo folded/u);

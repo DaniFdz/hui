@@ -15,7 +15,7 @@ export const COMMAND_TOOLS: ReadonlySet<string> = new Set(["bash", "shell", "exe
 export const FETCH_TOOLS: ReadonlySet<string> = new Set(["web_fetch", "webfetch", "fetch"]);
 export const WEB_SEARCH_TOOLS: ReadonlySet<string> = new Set(["web_search", "websearch"]);
 
-/** The kind a call counts as, shared by the Reasoning Summary card's kinds and the legacy call counts: a web search is a
+/** The kind a call counts as, shared by the activity trail's kinds and the legacy call counts: a web search is a
  * search, a browse of a page a browser step, and a codemode script or an unknown tool is another call. */
 export type ToolActivityKind = "edit" | "write" | "read" | "search" | "run" | "fetch" | "browser" | "other";
 
