@@ -21,6 +21,7 @@ import { icons } from "../lib/icons.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import { closeModal, ensureModal } from "../lib/modal-dialog.ts";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
+import { markdownBlocks } from "../lib/markdown/blocks.ts";
 import { writeClipboardText } from "../lib/clipboard.ts";
 import { isMarkdownPath } from "../api/files.ts";
 import type { FileEntry, FileRead, FilesInfo, FilesSearch } from "../api/schema/files.ts";
@@ -1182,7 +1183,7 @@ export class HuiFilesView extends HuiElement {
     } else if (text && !this.editorReady && !rendered) other = html`<div class="hui-files-empty"><p>Loading the editor…</p></div>`;
     return html`<div class="hui-files-body">
       <div class="hui-files-editor" ${ref(this.editorHost)} ?hidden=${!text || rendered || !this.editorReady}></div>
-      ${rendered && this.draft ? html`<article class="hui-files-markdown sidebar-markdown" data-testid="files-markdown">${renderMarkdown(this.draft.content)}</article>` : nothing}
+      ${rendered && this.draft ? html`<article class="hui-files-markdown sidebar-markdown" data-testid="files-markdown" ${markdownBlocks()}>${renderMarkdown(this.draft.content)}</article>` : nothing}
       ${other}
     </div>`;
   }

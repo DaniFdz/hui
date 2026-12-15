@@ -11,6 +11,7 @@ import { html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { HuiElement } from "../lit/hui-element.ts";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
+import { markdownBlocks } from "../lib/markdown/blocks.ts";
 import { clearSideChat, sideChatFor, subscribeSideChat } from "../lib/session/side-chat-store.ts";
 import { icons } from "../lib/icons.ts";
 
@@ -53,7 +54,7 @@ export class SideChatView extends HuiElement {
           ? html`<div class="chat-working-indicator"><span class="chat-working-indicator__mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Asking utility model…</span></div>`
           : sideChat.error
             ? html`<div class="side-chat__error" role="alert">${sideChat.error}</div>`
-            : html`<div class="side-chat__answer">${renderMarkdown(sideChat.answer)}</div>`}
+            : html`<div class="side-chat__answer" ${markdownBlocks()}>${renderMarkdown(sideChat.answer)}</div>`}
       </div>
       <p class="side-chat__note">This exchange is not added to the main transcript.</p>`;
   }

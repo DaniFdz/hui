@@ -9,6 +9,7 @@ import { html, nothing } from "lit";
 import { callLineSpeaker, callMinutes } from "../lib/voice/calls.ts";
 import type { CallRecord, CallRecordLine } from "../api/schema/calls.ts";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
+import { markdownBlocks } from "../lib/markdown/blocks.ts";
 import { voiceIcons } from "./bot-voice.ts";
 
 /** "3 min", or seconds for a short one. */
@@ -36,7 +37,7 @@ export function renderCallCard(record: CallRecord & { id: string }) {
       <span class="chat-call-card__meta"><time datetime=${started.toISOString()} title=${started.toLocaleString()}>${started.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time> · ${callDuration(record)}</span>
     </header>
     ${record.summary
-      ? html`<div class="chat-text chat-call-card__summary">${renderMarkdown(record.summary)}</div>`
+      ? html`<div class="chat-text chat-call-card__summary" ${markdownBlocks()}>${renderMarkdown(record.summary)}</div>`
       : html`<p class="chat-call-card__unavailable">The summary is unavailable: the utility model did not write it. The transcript is complete.</p>`}
     <details class="chat-call-card__transcript">
       <summary>Transcript · ${record.lines.length} ${record.lines.length === 1 ? "line" : "lines"}</summary>

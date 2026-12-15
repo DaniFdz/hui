@@ -2954,9 +2954,9 @@ own toggle still closes it. */
 }
 @media (prefers-reduced-motion: reduce) { .context-window * { transition: none !important; animation: none !important; } }
 
-/* The operator's own prompt is the Markdown the composer wrote, so its fence is code in the transcript too. The
- * reference sheet strips a user bubble's `pre` back to the body face — a fence typed into a message reads as the prose
- * around it — and that is what a bot's, a session's, a routine's or a trigger's message (`chat-group--peer`) keeps. */
+/* The operator's own prompt is the Markdown the composer wrote, so its fence is code in the transcript too. A
+ * complete code-block-wrapper keeps its own card, tokens and fold from code-block.css; these rules retain the
+ * monospace fallback for a bare `pre` the reference sheet would draw as prose, in the operator's own bubble. */
 .chat-group.user:not(.chat-group--peer) .chat-text :is(.code-block-wrapper pre, pre code) {
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 12px;

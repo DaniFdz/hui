@@ -1926,13 +1926,16 @@ reopens the same durable session normally.
 
 ## Rich Markdown embeds
 
-Assistant Markdown has six bounded rich forms in addition to CommonMark/GFM:
+Assistant Markdown has six bounded rich forms in addition to CommonMark/GFM;
+other fenced code blocks render through the code-block presentation described
+below:
 
 - A fenced `mermaid` block becomes a `<hui-mermaid>` presentation element. The
   Mermaid runtime is a lazy browser chunk, uses strict security, and receives
   escaped source through a template child. Rendering is serialized because
   Mermaid configuration is process-global. Parse/render failures stay inside
-  the element; ordinary fenced code keeps HUI's copy, wrap and reveal controls.
+  the element; other fenced code blocks keep HUI's copy, wrap and reveal
+  controls described under the code-block format below.
 - Fenced `chart`, `vega-lite` or `vegalite` JSON becomes a
   `<hui-vega-chart>`. HUI rejects specifications above 100 KiB, excessive
   nesting and every `url`/`href` key before lazy-loading Vega/Vega-Lite. Data
@@ -1955,6 +1958,45 @@ Assistant Markdown has six bounded rich forms in addition to CommonMark/GFM:
   in a user message. HUI performs no Slack request, stores no Slack credential
   and never implies that the agent has read the private conversation. Labeled,
   mixed-prose, HTTP and non-canonical Slack URLs remain ordinary text or links.
+
+Fenced code blocks other than the rich forms above (a `mermaid`, `chart`,
+`vega-lite` or `vegalite` fence) render through the code-block presentation,
+which reads optional attributes from the fence's info string after the
+language. `filename="agents/reviewer.ts"` (`title` is an alias)
+labels the header instead of the language; `showLineNumbers` is a flag that
+draws sticky line numbers; `highlightLines="3,4-6"` (`highlight` is an alias)
+marks 1-based lines given as a comma/range list; `wrap` starts the block
+word-wrapped; `maxHeight="320"` limits the block's height (a positive integer or
+decimal with unit `px`, `rem`, `em`, `vh`, `dvh`, `svh`, `lvh`, `vw`, `vmin`,
+`vmax`, `ch` or `pt`; a bare number means `px`; `%`, zero, negative values,
+`calc()` and unknown units are ignored), so short code is not padded and taller
+code scrolls inside the block; `copyable=false` hides the copy button. Keys are
+case-insensitive and kebab-case or snake_case spellings are accepted (aliases
+such as `linenumbers` and `highlight` map to the same fields); a flag with an
+empty value (`wrap=`, `copyable=`) keeps its default; whitespace around `=` and
+around range hyphens is accepted; an attribute-only fence info string works
+with an empty language; and unknown attributes are ignored. The header shows
+the filename when set, otherwise the language's friendly name when known,
+otherwise the raw tag, otherwise `code`.
+
+HUI colours TypeScript/JavaScript, JSON, Bash and Python with its own syntax
+tokens and shows any other language as plain text; a source over 100,000
+characters after newline normalisation renders as plain text without colour
+tokens. `text`, `md` and `markdown` fences never fold. Other blocks fold to
+seven lines behind the reveal control unless `maxHeight` is set or a
+highlighted line lies past the seven-line preview; highlighted lines stay
+visible, and `highlightLines` whose marked lines all lie within the first seven
+lines, or match no line, do not suppress the fold. `maxHeight` scrolls instead
+of folding. Copying keeps the **Copy code** / **Copied** / **Copy failed**
+contract and copies the bare code without line numbers or the fence's trailing
+newline, preserving intentional trailing blank lines. Every Markdown surface —
+the transcript, Files Rendered preview, hovercards (including the session
+hovercard's Agent notepad), the resource reader, side chat, questionnaire
+preview, call summary and run-plan note — gets this code-block behavior, so the
+wrap control and a focusable scrolling region with an accessible label work
+everywhere, including blocks added later in a portal. The format adds no route
+and no persisted format: attributes travel in the Markdown HUI already stores
+and streams.
 
 In the transcript, X and Slack cards, like [GitHub](#github-link-previews) and
 [Datadog](#datadog-link-previews) link previews, appear only on the latest user

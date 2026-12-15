@@ -21,10 +21,12 @@ test("renders fenced code as escaped copyable content", () => {
   assert.match(html, /data-copy-code/);
   assert.match(html, /class="code-block-wrapper"/);
   assert.match(html, /class="code-block-header"/);
+  assert.match(html, /class="code-block-lang">TypeScript<\/span>/);
   assert.match(html, /class="code-block-copy" data-copy-code aria-label="Copy code"/);
   assert.match(html, /class="code-block-copy__done"/);
   assert.doesNotMatch(html, /markdown-code__copy/);
   assert.match(html, /class="language-ts"/);
+  assert.doesNotMatch(html, /code-block-line|has-line-numbers/);
   assert.match(html, /&lt;safe&gt;/);
   assert.doesNotMatch(html, /<safe>/);
 });
@@ -85,7 +87,7 @@ test("code fences retain the original viewport, controls and seven-line preview"
   const html = markdownToHtml(`\`\`\`unknown\n${code}\n\`\`\``);
   assert.match(html, /class="code-block-wrapper is-collapsible"/);
   assert.match(html, /class="code-block-viewport"><pre><code class="language-unknown">/);
-  assert.match(html, /line 10\n<\/code>/);
+  assert.match(html, /line 10<\/code>/);
   assert.match(html, /class="code-block-wrap" aria-label="Enable word wrap"/);
   assert.match(html, /aria-label="Show 3 hidden lines" aria-expanded="false"/);
   assert.doesNotMatch(markdownToHtml(`\`\`\`text\n${code}\n\`\`\``), /is-collapsible|code-block-expand/);
@@ -289,7 +291,15 @@ test("agent replies wrap path-shaped code spans and link targets as file referen
   assert.match(html, /<hui-file-ref data-path="src\/y\.ts"><code>code<\/code><\/hui-file-ref>/u, "a link's own code span is not wrapped twice");
   assert.match(html, /<a href="https:\/\/example\.com\/a\.ts" target="_blank"/u);
   assert.match(html, /Plain prose src\/lib\/x\.ts stays prose\./u);
-  assert.match(html, /import x from &quot;src\/lib\/x\.ts&quot;;/u);
+  const fenced = /<code class="language-ts">([\s\S]*?)<\/code>/u.exec(html);
+  assert.ok(fenced, "the fence renders a language-ts code element");
+  const fencedBody = fenced[1] ?? "";
+  assert.equal(
+    fencedBody.replace(/<span class="code-block-token--[a-z]+">/gu, "").replaceAll("</span>", ""),
+    "import x from &quot;src/lib/x.ts&quot;;",
+    "a fenced import stays code, not a file chip",
+  );
+  assert.doesNotMatch(fencedBody, /hui-file-ref/u, "file references never reach a fenced code block");
   assert.doesNotMatch(html, /<a href="docs\/guide\.md/u, "a file link is never a relative page link");
 });
 
