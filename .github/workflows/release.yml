@@ -11,6 +11,11 @@ jobs:
   plan:
     if: github.event.repository.private == false
     runs-on: ubuntu-latest
+    concurrency:
+      # A newer push to the same branch or pull request supersedes a release plan in progress. The plan is read-only;
+      # the publish job keeps its own non-cancellable group so this never interrupts a release.
+      group: release-plan-${{ github.ref }}
+      cancel-in-progress: true
     outputs:
       changed: ${{ steps.release.outputs.changed }}
       tag: ${{ steps.release.outputs.tag }}
@@ -74,6 +79,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.changed == 'true'
     uses: ./.github/workflows/nix.yml
+    with:
+      concurrency_group: release
   # The phone app's release APK, built from the commit `package` just validated. A release build is signed with the
   # owner's keystore and never falls back to the debug key or to no signature (mobile/AGENTS.md, owner decision
   # O4), so the keystore secrets are required here and their absence fails the job with a message that names them.
