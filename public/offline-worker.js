@@ -132,12 +132,12 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
+  // The next navigation is controlled by this worker; taking over the open page mid-boot can interrupt its fetches.
   event.waitUntil((async () => {
     const names = await caches.keys();
     await Promise.all(names
       .filter((name) => name.startsWith(CACHE_PREFIX) && name !== cacheName)
       .map((name) => caches.delete(name)));
-    await self.clients.claim();
   })());
 });
 
