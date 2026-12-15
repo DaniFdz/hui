@@ -1315,11 +1315,18 @@ test("Compact now returns focus to the picker before it compacts", async () => {
 
 test("a picker left open with focus outside it still closes on Escape and gives its trigger the focus", async () => {
   const { positionNativePicker } = await import("./home.ts");
-  const keydowns = new Set<EventListenerOrEventListenerObject>();
+  const keydowns = new Map<EventListenerOrEventListenerObject, boolean>();
   const document = {
     activeElement: null as unknown,
-    addEventListener: (type: string, listener: EventListenerOrEventListenerObject) => { if (type === "keydown") keydowns.add(listener); },
-    removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => { keydowns.delete(listener); },
+    addEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+      if (type === "keydown") keydowns.set(listener, typeof options === "boolean" ? options : options?.capture === true);
+    },
+    removeEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+      if (type !== "keydown") return;
+      const capture = typeof options === "boolean" ? options : options?.capture === true;
+      assert.equal(keydowns.get(listener), capture, "the listener is removed with the same capture flag it was added with");
+      keydowns.delete(listener);
+    },
   };
   const viewport = Object.assign(new EventTarget(), { offsetTop: 0, offsetLeft: 0, width: 412, height: 867 });
   const windowTarget = Object.assign(new EventTarget(), {
@@ -1342,18 +1349,25 @@ test("a picker left open with focus outside it still closes on Escape and gives 
   };
   const picker = details as unknown as HTMLDetailsElement;
   const press = (key: string) => {
-    for (const listener of [...keydowns]) (listener as unknown as (event: { key: string }) => void)({ key });
+    const event = { key, prevented: 0, stopped: 0, preventDefault() { this.prevented += 1; }, stopPropagation() { this.stopped += 1; } };
+    for (const listener of [...keydowns.keys()]) (listener as unknown as (e: typeof event) => void)(event);
+    return event;
   };
 
   positionNativePicker(picker);
   assert.equal(keydowns.size, 1, "an open picker listens on the document for the Escape it cannot hear itself");
+  assert.deepEqual([...keydowns.values()], [true], "in capture, before the app's bubble-phase global Escape handler");
   document.activeElement = trigger;
-  press("Escape");
+  const inside = press("Escape");
+  assert.equal(inside.prevented, 0, "an Escape inside the picker is the element's own handler's, untouched");
+  assert.equal(inside.stopped, 0, "and it leaves the press for the handler that owns it");
   assert.equal(details.open, true, "an Escape inside the picker is the element's own handler's");
   assert.equal(trigger.focused, 0);
 
   document.activeElement = {};
-  press("Escape");
+  const outside = press("Escape");
+  assert.equal(outside.prevented, 1, "closing the picker marks the press handled");
+  assert.equal(outside.stopped, 1, "and stops it before the global handler aborts a running turn");
   assert.equal(details.open, false, "focus elsewhere still lets Escape close the picker");
   assert.equal(trigger.focused, 1, "and hands focus back to the trigger");
 

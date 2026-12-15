@@ -2247,10 +2247,14 @@ export function positionNativePicker(picker: HTMLDetailsElement, preferred: "abo
   const setStyle = (name: string, value: string) => {
     if (menu.style.getPropertyValue(name) !== value) menu.style.setProperty(name, value);
   };
+  // Capture on the document, so this press is taken before `hui-app`'s bubble-phase Escape fallback: otherwise the
+  // press that closes an outside-focus picker also reaches the global handler and aborts a streaming turn.
   const onKeydown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !picker.open) return;
     const active = doc?.activeElement ?? null;
     if (active && picker.contains(active)) return;
+    event.preventDefault();
+    event.stopPropagation();
     picker.open = false;
     trigger.focus();
   };
@@ -2260,7 +2264,7 @@ export function positionNativePicker(picker: HTMLDetailsElement, preferred: "abo
     window.removeEventListener("scroll", schedule, true);
     viewport?.removeEventListener("resize", schedule);
     viewport?.removeEventListener("scroll", schedule);
-    doc?.removeEventListener("keydown", onKeydown);
+    doc?.removeEventListener("keydown", onKeydown, true);
     composerPickerLifecycles.delete(picker);
     menu.hidePopover?.();
   };
@@ -2298,7 +2302,7 @@ export function positionNativePicker(picker: HTMLDetailsElement, preferred: "abo
   window.addEventListener("scroll", schedule, true);
   viewport?.addEventListener("resize", schedule);
   viewport?.addEventListener("scroll", schedule);
-  doc?.addEventListener("keydown", onKeydown);
+  doc?.addEventListener("keydown", onKeydown, true);
   update();
 }
 
