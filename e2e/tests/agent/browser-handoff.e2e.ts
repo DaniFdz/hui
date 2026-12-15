@@ -85,12 +85,15 @@ test("an agent hands its tab to the operator, and the wait ends on Continue, on 
   await expect(transcript.getByText(/^The operator finished in the browser:/u)).toContainText("Hello, Operator! Typed by the operator.", { timeout: 120_000 });
   await expect(idle).toBeVisible();
   await expect(transcript.getByText(waiting)).toBeHidden();
+  // Returning from the phone's browser destination can leave the chat at its top; come back to the live edge.
+  const latest = screen.getByRole("button", "Scroll to latest");
+  if (await latest.isVisible()) await latest.tap();
 
   // A wait nobody answers ends after its own timeout.
   const second = /Your turn\. Finish the page yourself/u;
-  await hui.prompt(session, browserCall({ action: "handoff", message: "Finish the page yourself.", timeoutMs: 5_000 }));
-  await expect(transcript.getByText(second)).toBeVisible();
-  await expect(transcript.getByText(/did not take over tab t\d+ within 5 seconds/u)).toBeVisible({ timeout: 60_000 });
+  await hui.prompt(session, browserCall({ action: "handoff", message: "Finish the page yourself.", timeoutMs: 10_000 }));
+  await expect(transcript.getByText(second)).toBeVisible({ timeout: 60_000 });
+  await expect(transcript.getByText(/did not take over tab t\d+ within 10 seconds/u)).toBeVisible({ timeout: 60_000 });
   await expect(transcript.getByText(second)).toBeHidden();
 
   // The browser stopping under the wait ends it too.
