@@ -692,7 +692,7 @@ order. Only an open list draws rows; a closed card draws none. */
 /* Highlighting related kinds, segments and models dims the rest until the pointer or focus leaves. */
 .chat-reasoning-summary [data-dim] {
   opacity: .35;
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 /* The live label, a running kind segment, the busy header mark and a running step's spinner carry the card's motion. */
@@ -704,7 +704,7 @@ order. Only an open list draws rows; a closed card draws none. */
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-    animation: chat-reasoning-summary-shimmer 1.6s ease-in-out infinite;
+    animation: chat-reasoning-summary-shimmer 1.6s var(--ease-in-out) infinite;
   }
 
   .chat-reasoning-summary__segment[data-running] {
@@ -714,7 +714,7 @@ order. Only an open list draws rows; a closed card draws none. */
   }
 
   .chat-reasoning-summary__mark[data-busy] {
-    animation: chat-reasoning-summary-busy 1.4s ease-in-out infinite;
+    animation: chat-reasoning-summary-busy 1.4s var(--ease-in-out) infinite;
   }
 }
 

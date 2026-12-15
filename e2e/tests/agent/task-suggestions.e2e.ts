@@ -81,6 +81,7 @@ test("each suggest_task call adds a folded row at the end of the transcript, old
   const used = transcript.getByTestId("activity-trail");
   await expect(used).toHaveCount(2);
   await used.first().tap();
+  await used.nth(1).tap();
   await expect(transcript.getByRole("button", /^Used suggest task/u)).toHaveCount(2);
   await expect(transcript.getByRole("button", /^Used suggest task/u).first()).toBeVisible();
 
