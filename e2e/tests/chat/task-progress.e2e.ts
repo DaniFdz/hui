@@ -41,6 +41,24 @@ test("Task progress stays open, recomputes on request, and survives a reload", {
   await expect(plan.getByRole("listitem").filter({ hasText: "Read fixture" })).toHaveAttribute("data-status", "completed");
   await expect(plan.getByRole("listitem").filter({ hasText: "Verify presentation" })).toHaveAttribute("data-status", "in_progress");
   await expect(plan.getByRole("listitem").filter({ hasText: "Verify presentation" })).toHaveAttribute("aria-current", "step");
+  // The step markers sit at the card's own 13px icon scale: the completed step's disc is a 14 to 16px square that stands
+  // within a few pixels of the tray's 13px status icon, instead of a 20px badge towering over the 13px step text beside
+  // it. Both bounds hold each shape, so neither a tiny dot nor a drifted tray icon slips past.
+  const completedMarker = await hui.rect("[data-testid='task-progress'] .agent-plan__step[data-status='completed'] .agent-plan__marker");
+  const trayStatusIcon = await hui.rect("[data-testid='task-progress'] .agent-plan__status-icon");
+  const markerWidth = completedMarker?.width ?? 0;
+  const markerHeight = completedMarker?.height ?? 0;
+  const trayIconWidth = trayStatusIcon?.width ?? 0;
+  expect(completedMarker, "the completed step draws its marker on the row").not.toBeNull();
+  expect(trayStatusIcon, "and the tray draws its status icon beside the count").not.toBeNull();
+  expect(markerWidth, "the completed marker is a disc at the card's 16px scale, not a 20px badge over the 13px text").toBeLessThanOrEqual(16);
+  expect(markerWidth, "nor shrunk below the 14px floor that keeps it read as a disc").toBeGreaterThanOrEqual(14);
+  expect(markerHeight, "and it is no taller than that same 16px scale").toBeLessThanOrEqual(16);
+  expect(markerHeight, "nor shorter than that 14px floor").toBeGreaterThanOrEqual(14);
+  expect(Math.abs(markerWidth - markerHeight), "the marker is a square disc").toBeLessThanOrEqual(1);
+  expect(trayIconWidth, "the tray's status icon draws at the card's 13px scale").toBeLessThanOrEqual(14);
+  expect(trayIconWidth, "and not smaller than 12px either").toBeGreaterThanOrEqual(12);
+  expect(Math.abs(markerWidth - trayIconWidth), "the marker stays within a few pixels of the tray's 13px status icon, so neither drifts away from the other").toBeLessThanOrEqual(4);
 
   // The next turn rewrites it from the conversation: the plan moved on.
   await message.fill("E2E_PROGRESS_TWO");

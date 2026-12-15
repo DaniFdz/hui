@@ -736,6 +736,26 @@ test("Task progress lives in the Run status popover and never draws in the trans
   assert.match(html, /class="agent-plan__status-label">Running · <span class="agent-plan__count">1 of 2<\/span>/u);
   assert.match(html, /class="agent-plan__rail" aria-hidden="true"/u);
   assert.doesNotMatch(html, /session-progress-card/u, "the old composer card is gone");
+  // The card's step markers sit at the card's own 13px icon scale, not towering over the 13px step text: one token on the
+  // card sizes the disc, the check and the ray spinner inside it, and the rail derives its geometry from that same token
+  // so a smaller marker keeps its rail centred underneath.
+  const planStyles = readStyles("../styles/chat-agent-plan.css");
+  assert.match(planStyles, /\.agent-plan \{[^}]*--agent-plan-marker-size: 16px;/s,
+    "the card declares one 16px marker size at its icon scale");
+  assert.match(planStyles, /\.agent-plan__step \{[^}]*grid-template-columns: var\(--agent-plan-marker-size\) minmax\(0, 1fr\);/s,
+    "a step reserves exactly the marker's own column, so nothing leaves room for a 20px disc");
+  assert.match(planStyles, /\.agent-plan__marker \{[^}]*width: var\(--agent-plan-marker-size\);[^}]*height: var\(--agent-plan-marker-size\);/s,
+    "and the marker itself draws at that token");
+  assert.match(planStyles, /\.agent-plan__marker \{[^}]*margin-top: 1px;/s,
+    "the disc drops a pixel below the row's top so the rail under it reads centred");
+  assert.match(planStyles, /\.agent-plan__marker \{[^}]*font-size: calc\(var\(--agent-plan-marker-size\) - 6px\);/s,
+    "and the number inside the disc takes its size off the same token, six pixels under the disc");
+  assert.match(planStyles, /\.agent-plan__marker > \.agent-plan__spinner \{[^}]*width: calc\(var\(--agent-plan-marker-size\) - 5px\);[^}]*height: calc\(var\(--agent-plan-marker-size\) - 5px\);/s,
+    "the ray spinner inside the marker derives its 11px box from the token rather than a literal");
+  assert.match(planStyles, /\.agent-plan__mark \{[^}]*width: calc\(var\(--agent-plan-marker-size\) - 7px\);[^}]*height: calc\(var\(--agent-plan-marker-size\) - 7px\);/s,
+    "and the drawn check derives its 9px box from the same token");
+  assert.match(planStyles, /\.agent-plan__rail \{[^}]*top: calc\(var\(--agent-plan-marker-size\) \+ 10px\);[^}]*bottom: -8px;[^}]*left: calc\(8px \+ var\(--agent-plan-marker-size\) \/ 2 - 0\.5px\);/s,
+    "the rail runs from the marker's own underside to the next step, centred under it, all off that one token");
   assert.doesNotMatch(await renderWorkerSession("idle"), /chat-run-status__trigger/u, "nothing to report, nothing drawn");
 });
 
