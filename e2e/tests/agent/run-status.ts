@@ -62,6 +62,18 @@ export async function openSettledRunStatus(hui: Hui, screen: Screen, ...expected
   return openRunStatus(screen);
 }
 
+/** The one helper card with this title, expanded from its compact bar when it starts folded. Titles used here are
+ * plain words, so the name regexes need no escaping. */
+export async function openHelperCard(helpers: Locator, title: string): Promise<Locator> {
+  const card = helpers.getByRole("region", { name: new RegExp(`^${title}: `, "u") });
+  if (await card.isVisible()) return card;
+  const bar = helpers.getByRole("button", { name: new RegExp(`^${title}: .* – expand$`, "u") });
+  await expect(bar).toBeVisible();
+  await bar.tap();
+  await expect(card).toBeVisible();
+  return card;
+}
+
 /** Opens Run status after that run settled and returns its Helpers region; a successful batch stays folded inside it. */
 export async function openSettledHelpers(hui: Hui, screen: Screen, ...expected: readonly string[]): Promise<Locator> {
   const popover = await openSettledRunStatus(hui, screen, ...expected);

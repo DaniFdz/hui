@@ -2644,9 +2644,27 @@ of a conversation's children (a child spawned while an earlier one is still acti
 joins its batch): "complete of total", one dot per child (running, queued, failed
 or stopped, done), the running/queued/failed-or-stopped counts, and once all have
 finished, a note that the parent is processing their results or that its final
-response is in the conversation. Each child's row names its status, latest summary or error and run time; activating one opens the real child transcript. A
-batch larger than six folds those rows behind **Child details** while its counts and dots stay visible; a batch that all
-succeeded folds into a single "N completed" row. The batch stays in
+response is in the conversation. Each child is an affectUI-inspired **Agent
+Monitor** card drawn in HUI's own tokens. Every card starts folded to a compact bar carrying its name, up to four
+distinct tool marks, its running clock or state and its state pill, with a trailing chevron showing it expands; pressing
+the bar expands the card to its face (the provider mark when the runtime names one, else the title initial),
+name, model and cost so far, a state pill (Running, Needs you while the child waits on a question, Finished,
+Failed, Cancelled or Queued) and a fold; a well naming its current step with a
+live clock, or its outcome, error or waiting question; a proportional time strip
+of its steps; its finished steps newest first with each tool's mark and duration
+(three rows visible, the rest scroll); an inline details panel for a step's
+started offset, duration, share, state, detail and output; and a footer with its
+step count and **Open subagent**, which closes the popover and opens the real
+child transcript. Steps are the child's latest tool calls (at most eight, with
+bounded tool names, marks, labels, details, output previews and waiting
+titles), projected live from its session and kept in
+gateway memory only: no task or report text is added to the snapshot, and after
+a gateway restart a finished child shows only its registry summary. HUI is full
+access: the card has no Allow or Decline, and runtimes cannot pause a run. A
+batch larger than six folds its cards behind **Child details**; every card still
+starts folded when the disclosure opens, and its counts and dots stay visible. A
+batch that all succeeded folds into a single "N completed" row whose cards start
+folded too; expanding one bar shows that helper. The batch stays in
 the popover for an hour after it finished (OpenClaw's retention). Child sessions
 nest below their parent in the sidebar, except collected children, which have no
 sidebar row (as in OpenClaw): the Helpers section lists and opens them, and the
@@ -4439,11 +4457,11 @@ A bot's chat owns the run its operator reads: its Goal, its Task progress plan, 
 background watchers. The header pill that drew them on an ordinary conversation is not drawn on a bot's chat at all —
 not the trigger and not the popover — because the panel beside that chat is the surface, and the two would have said the
 same thing twice. The panel's overview draws those same four sections, in that order, in one card directly under
-**Work**: the goal with its controls and its measured runs, the plan with its steps, Recompute and total, the helper rows
+**Work**: the goal with its controls and its measured runs, the plan with its steps, Recompute and total, the helper cards
 and the watcher rows, all the markup the popover holds and none of its own. Its Goal section names the goal's own state
 in every case (*Goal paused*, *Goal blocked*) rather than leaving the word to a head, because the sidebar has no popover
 head above it. A conversation with none of the four adds no card. The card follows the chat live, without the panel being
-reopened: a helper that starts, a plan that moves or a watcher that settles redraws it. A helper row opens that
+reopened: a helper that starts, a plan that moves or a watcher that settles redraws it. A helper card's Open control opens that
 subagent's session as it does in the popover, and closes a popover only when it sits in one. The panel's content is built
 by the chat's own pane, which owns that conversation's goal editor, its plan refresh and its watchers, and it skips its
 report — and so the shell's redraw of the panel — while one of those inputs matches the last one it sent, so a chat that

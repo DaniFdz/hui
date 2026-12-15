@@ -22,6 +22,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { ref } from "lit/directives/ref.js";
 import { keyed } from "lit/directives/keyed.js";
+import { repeat } from "lit/directives/repeat.js";
 import type { SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
 import { compactRelativeTime } from "../../lib/bots/roster.ts";
 import { prefersReducedMotion } from "../../lib/motion.ts";
@@ -49,10 +50,11 @@ import {
   type RunStatusTone,
 } from "../../lib/chat/run-status.ts";
 import { relativeTime } from "../../lib/message-metadata.ts";
-import { subagentElapsed, subagentVisualState, type SubagentVisualState } from "../../lib/subagent-activity.ts";
+import { subagentVisualState, type SubagentVisualState } from "../../lib/subagent-activity.ts";
 import { icons } from "../../lib/icons.ts";
 import { renderAgentPlan } from "./agent-plan.ts";
 import { renderWatcherRows, type WatcherActivityProps } from "./watcher-activity.ts";
+import "../../components/subagent-monitor.ts";
 
 /** The goal editor's transient state: whether the objective is being retyped and why a save was refused. */
 export type GoalPanelState = { editing: boolean; error: string };
@@ -87,7 +89,6 @@ export type RunStatusProps = {
 
 const goalPauseIcon = html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5v14M14.5 5v14" /></svg>`;
 const goalTargetIcon = html`<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="3" /></svg>`;
-const orbitIcon = html`<span class="hui-orbit" aria-hidden="true"><i></i><i></i><i></i></span>`;
 
 /** The trigger's mark and the popover header's, one per Run status tone. */
 function renderRunStatusMark(tone: RunStatusTone): TemplateResult {
@@ -106,56 +107,12 @@ function renderActivity(model: RunStatusModel) {
   return html`<span class="chat-run-status__activity-dot" aria-hidden="true">${keyed(activity.signature, html`<span class="chat-run-status__activity-ping"></span>`)}</span>`;
 }
 
-function subagentSnippet(task: SubagentTaskView): string {
-  if (task.status === "queued") return "Waiting for a free slot…";
-  if (task.status === "starting") return "Starting…";
-  if (task.status === "running") return task.summary?.trim() || "Running…";
-  if (task.status === "completed") return task.summary?.trim() || "Completed";
-  if (task.status === "cancelled") return task.error?.trim() || "Cancelled";
-  if (task.status === "timed_out") return task.error?.trim() || "Timed out";
-  if (task.status === "interrupted") return task.error?.trim() || "Interrupted";
-  return task.error?.trim() || "Failed";
-}
-
-function renderSubagentStatusIcon(status: string) {
-  const state = subagentVisualState(status);
-  if (state === "running") return orbitIcon;
-  if (state === "completed") return html`<span class="hui-subagent-status hui-subagent-status--completed">${icons.check}</span>`;
-  if (state === "queued") return html`<span class="hui-subagent-status hui-subagent-status--queued">${icons.circle}</span>`;
-  if (state === "cancelled") return html`<span class="hui-subagent-status hui-subagent-status--cancelled">${icons.circleX}</span>`;
-  return html`<span class="hui-subagent-status hui-subagent-status--failed">${icons.alertTriangle}</span>`;
-}
-
-/** What a helper's row says under its name: the parent's latest summary, or why it stopped. */
-function helperRow(props: RunStatusProps, task: SubagentTaskView) {
-  const snippet = subagentSnippet(task).replace(/\s+/g, " ");
-  const elapsed = task.status === "queued" ? undefined : subagentElapsed(task);
-  return html`<button
-    type="button"
-    class="chat-run-status__helper chat-run-status__helper--${subagentVisualState(task.status)}"
-    data-subagent-task-id=${task.taskId}
-    data-subagent-session-id=${task.sessionId}
-    aria-label=${`Open subagent ${task.title}${elapsed ? `, ${elapsed}` : ""}`}
-    @click=${(event: Event) => {
-      ((event.currentTarget as Element).closest("wa-popover") as (Element & { hide?: () => void }) | null)?.hide?.();
-      props.onSelectSubagent(task.sessionId);
-    }}
-  >
-    <span class="chat-run-status__helper-icon">${renderSubagentStatusIcon(task.status)}</span>
-    <span class="chat-run-status__helper-copy">
-      <span class="chat-run-status__helper-title">${task.title}</span>
-      <span class="chat-run-status__helper-snippet">${snippet}</span>
-    </span>
-    ${elapsed ? html`<span class="chat-run-status__helper-time">${elapsed}</span>` : nothing}
-  </button>`;
-}
-
 function helperMark(task: SubagentTaskView): TemplateResult {
   const state: SubagentVisualState = subagentVisualState(task.status);
   return html`<span class="chat-run-status__marker" data-state=${state} aria-hidden="true"></span>`;
 }
 
-function renderHelpers(props: RunStatusProps, model: RunStatusModel, id: string) {
+function renderHelpers(props: RunStatusProps, model: RunStatusModel, id: string, now: number) {
   const helpers = model.helpers;
   if (!helpers) return nothing;
   const counts = helpers.allFinished
@@ -166,7 +123,16 @@ function renderHelpers(props: RunStatusProps, model: RunStatusModel, id: string)
       ? "Child runs finished. The parent is processing their results."
       : "Child runs finished. Check the conversation for the final response."
     : undefined;
-  const rows = html`<div class="chat-run-status__helpers-list">${helpers.tasks.map((task) => helperRow(props, task))}</div>${outcome ? html`<p class="chat-run-status__outcome">${outcome}</p>` : nothing}`;
+  // One Agent Monitor card per helper, keyed by child session: a reordered batch keeps each card's own fold and
+  // opened step rather than handing them to whichever helper now sits in its slot. Every card starts folded: the
+  // operator expands the helper whose detail they want, so one or seven helpers leave the same short list of bars.
+  const folded = true;
+  const rows = html`<div class="chat-run-status__monitors">${repeat(helpers.tasks, (task) => task.sessionId, (task) => html`<hui-subagent-monitor
+    .task=${task}
+    .now=${now}
+    .startFolded=${folded}
+    .onOpen=${(sessionId: string) => props.onSelectSubagent(sessionId)}
+  ></hui-subagent-monitor>`)}</div>${outcome ? html`<p class="chat-run-status__outcome">${outcome}</p>` : nothing}`;
   // A big batch folds its per-child rows behind one disclosure; the counts and dots stay visible above it.
   const children = helpers.tasks.length > 6
     ? html`<details class="chat-run-status__children"><summary>Child details<span class="chat-run-status__meta">${helpers.tasks.length}</span><span class="chat-run-status__chevron" aria-hidden="true">${icons.chevronDown}</span></summary>${rows}</details>`
@@ -847,18 +813,19 @@ function closeHeaderPickers(trigger: HTMLElement): void {
  */
 export function renderRunStatusSections(props: RunStatusProps) {
   if (props.loading) return nothing;
-  const model = runStatusModel(props, []);
+  const now = Date.now();
+  const model = runStatusModel(props, [], now);
   if (!model.goal && !model.plan && !model.helpers && !props.watchers?.watchers.length) return nothing;
   return html`<div class="bot-run-status" data-testid="bot-run-status">
     ${renderGoal(props, model, props.id, true)}
     ${renderPlan(props, model)}
-    ${renderHelpers(props, model, props.id)}
+    ${renderHelpers(props, model, props.id, now)}
     ${renderWatchers(props)}
   </div>`;
 }
 
 /** The model both surfaces print, from one place, so the pill, the popover and a bot's sidebar cannot disagree. */
-function runStatusModel(props: RunStatusProps, childSessions: readonly SessionView[]): RunStatusModel {
+function runStatusModel(props: RunStatusProps, childSessions: readonly SessionView[], now: number): RunStatusModel {
   return runStatus({
     goal: props.session.goal,
     progress: props.session.progress,
@@ -867,13 +834,15 @@ function runStatusModel(props: RunStatusProps, childSessions: readonly SessionVi
     ...(props.watchers ? { watchers: props.watchers.watchers } : {}),
     streaming: props.streaming,
     waiting: props.waiting,
+    now,
   });
 }
 
 /** The Run status trigger and its popover, or nothing when this conversation has no goal, plan or recent batch. */
 export function renderRunStatus(props: RunStatusProps) {
   if (props.loading) return nothing;
-  const model = runStatusModel(props, props.childSessions);
+  const now = Date.now();
+  const model = runStatusModel(props, props.childSessions, now);
   if (!model.visible) return nothing;
   const triggerId = `${props.id}-trigger`;
   const panelId = `${props.id}-panel`;
@@ -932,7 +901,7 @@ export function renderRunStatus(props: RunStatusProps) {
         <div class="chat-run-status__body">
           ${renderGoal(props, model, panelId)}
           ${renderPlan(props, model)}
-          ${renderHelpers(props, model, panelId)}
+          ${renderHelpers(props, model, panelId, now)}
           ${renderChildSessions(props, model)}
           ${renderWatchers(props)}
         </div>

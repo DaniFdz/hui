@@ -1858,7 +1858,7 @@ test("the primary runtime working state is contextual and child activity remains
   assert.doesNotMatch(source, /hui-run-elapsed/);
   assert.match(source, /class="chat-subagents__row/);
   assert.doesNotMatch(source, /subagentClawIcon/);
-  assert.match(runStatus, /props\.onSelectSubagent\(task\.sessionId\)/);
+  assert.match(runStatus, /\.onOpen=\$\{\(sessionId: string\) => props\.onSelectSubagent\(sessionId\)\}/u, "each helper card hands the child to the app's selector");
 });
 
 test("text inputs do not inherit the global focus halo", () => {
@@ -2391,9 +2391,10 @@ test("the Run status popover counts the latest batch of helpers and folds a batc
   assert.match(active, /<span class="chat-run-status__section-title" id=[^>]*>Helpers<\/span> <span class="chat-run-status__meta">1 of 4<\/span>/u);
   assert.match(active, /<p class="chat-run-status__counts">2 running · 1 queued · 1 failed or stopped<\/p>/u);
   assert.equal(active.match(/class="chat-run-status__marker" data-state=/gu)?.length, 4);
-  assert.match(active, /Waiting for a free slot…/u);
-  assert.match(active, /Provider refused/u);
-  assert.match(active, /aria-label=Open subagent Check a/u);
+  assert.match(active, /class="chat-run-status__monitors"/u);
+  assert.equal(active.match(/<hui-subagent-monitor /gu)?.length, 4, "one Agent Monitor card per helper");
+  assert.match(active, /<hui-subagent-monitor \.task= \.now=\d+ \.startFolded=true \.onOpen= >/u, "each card is handed its own helper, one clock and the app's selector, starting folded");
+  assert.doesNotMatch(active, /class="chat-run-status__helper chat-run-status__helper--/u, "the old helper row is gone from the Helpers section");
   assert.doesNotMatch(active, /Child runs finished/u);
 
   const finished = await renderWorkerSession("idle", { streaming: true, subagents: [
@@ -2401,18 +2402,23 @@ test("the Run status popover counts the latest batch of helpers and folds a batc
   ] });
   assert.match(finished, /1 completed · 1 failed or stopped/u);
   assert.match(finished, /Child runs finished\. The parent is processing their results\./u);
+  assert.equal(finished.match(/<hui-subagent-monitor /gu)?.length, 2);
 
   const many = await renderWorkerSession("idle", { subagents: Array.from({ length: 7 }, (_, index) => task(`m${index}`, "running")) });
   assert.match(many, /class="chat-run-status__children"/u);
   assert.match(many, /Child details/u);
-  assert.equal(many.match(/class="chat-run-status__helper /gu)?.length, 7, "the rows are there behind the disclosure");
-  assert.doesNotMatch(active, /chat-run-status__children/u, "a small batch shows its rows directly");
+  assert.equal(many.match(/<hui-subagent-monitor /gu)?.length, 7, "the cards are there behind the disclosure");
+  assert.equal(many.match(/\.startFolded=true/gu)?.length, 7, "a batch over six starts each card folded");
+  assert.doesNotMatch(active, /chat-run-status__children/u, "a small batch shows its cards directly");
+  assert.equal(active.match(/\.startFolded=true/gu)?.length, 4, "a small batch starts every card folded too");
 
   const succeeded = await renderWorkerSession("idle", { subagents: [task("a", "completed", { endedAt }), task("b", "completed", { endedAt })] });
   assert.match(succeeded, /class="chat-run-status__success"/u);
   assert.match(succeeded, /<span class="chat-run-status__meta">2 completed<\/span>/u);
   assert.doesNotMatch(succeeded, /class="chat-run-status__marker"/u);
   assert.match(succeeded, /Child runs finished\. Check the conversation for the final response\./u);
+  assert.equal(succeeded.match(/<hui-subagent-monitor /gu)?.length, 2, "a folded successful batch still holds its two cards");
+  assert.equal(succeeded.match(/\.startFolded=true/gu)?.length, 2, "and its cards start folded when its disclosure opens");
 });
 
 test("messages HUI delivered from bots, sessions and routines show their sender on the left, never as yours", async () => {

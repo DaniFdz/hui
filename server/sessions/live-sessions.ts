@@ -56,6 +56,7 @@ import { localProviders } from "../pi/local-providers.ts";
 import { readHuiSettings } from "../hui-settings.ts";
 import type { Settings } from "../hui-settings.ts";
 import { modelMetrics } from "../model-metrics.ts";
+import type { SubagentStep } from "./subagent-steps.ts";
 
 const MAX_AUTOMATIC_RECOVERY_ATTEMPTS = 3;
 /** A run that ends on a failure the next attempt can pass is retried by itself:
@@ -96,6 +97,17 @@ export type SubagentTaskView = {
   endedAt?: string;
   summary?: string;
   error?: string;
+  /** The child's model label: its runtime model name when known, else its `provider/id`. Kept in gateway memory by
+   * `subagent-monitor.ts`; absent on a child it does not know. */
+  model?: string;
+  /** The provider id its runtime reports, for the card's provider mark. */
+  provider?: string;
+  /** What the child has spent so far in USD; zero is a fact and an unknown cost is absent. */
+  costUsd?: number;
+  /** The question a waiting child holds, while it waits. */
+  waiting?: string;
+  /** The child's newest tool calls, oldest first, at most eight: what its Agent Monitor card draws. */
+  steps?: readonly SubagentStep[];
 };
 
 export type SessionSnapshot = {
@@ -914,6 +926,11 @@ export class LiveSessions {
   /** The model in use, so a header can render before it asks for the full list. */
   currentModel(id: string): RuntimeModel | undefined {
     return this.#live.get(id)?.runtime?.currentModel?.();
+  }
+
+  /** Context and cost the live runtime reports, for the helper monitor's cost reading. */
+  currentUsage(id: string): RuntimeUsage | undefined {
+    return this.#live.get(id)?.runtime?.currentUsage?.();
   }
 
   /** Models the session can switch to. Empty when the runtime cannot list. */

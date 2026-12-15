@@ -13895,6 +13895,90 @@
         }
       ]
     },
+    "SubagentStep": {
+      "type": "object",
+      "required": [
+        "id",
+        "tool",
+        "kind",
+        "label",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "read"
+            },
+            {
+              "type": "string",
+              "const": "search"
+            },
+            {
+              "type": "string",
+              "const": "edit"
+            },
+            {
+              "type": "string",
+              "const": "run"
+            },
+            {
+              "type": "string",
+              "const": "think"
+            },
+            {
+              "type": "string",
+              "const": "web"
+            },
+            {
+              "type": "string",
+              "const": "other"
+            }
+          ]
+        },
+        "mark": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "running"
+            },
+            {
+              "type": "string",
+              "const": "done"
+            },
+            {
+              "type": "string",
+              "const": "failed"
+            }
+          ]
+        },
+        "startedAt": {
+          "type": "number"
+        },
+        "tookMs": {
+          "type": "number"
+        }
+      }
+    },
     "SubagentTaskView": {
       "type": "object",
       "required": [
@@ -13944,6 +14028,24 @@
         },
         "error": {
           "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "costUsd": {
+          "type": "number"
+        },
+        "waiting": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SubagentStep"
+          }
         }
       }
     },
@@ -17580,6 +17682,7 @@
       "SessionThinkingRequest",
       "SessionThinkingResponse",
       "SideQuestionResult",
+      "SubagentStep",
       "SubagentTaskView",
       "TranscriptAttachment",
       "TranscriptEntry"
