@@ -14,7 +14,7 @@ import { gzipSync } from "node:zlib";
 
 /** Everything the host, Pi Durable and the PI SDK worker import from npm
  * (release.test.ts traces the imports). */
-const WORKER_DEPENDENCIES = ["@earendil-works/chord", "@earendil-works/pi-ai", "@earendil-works/pi-codemode", "@earendil-works/pi-coding-agent", "@earendil-works/pi-durable", "@earendil-works/pi-tui", "typebox"];
+const WORKER_DEPENDENCIES = ["@earendil-works/chord", "@earendil-works/pi-ai", "@earendil-works/pi-codemode", "@earendil-works/pi-coding-agent", "@earendil-works/pi-durable", "@earendil-works/pi-mcp", "@earendil-works/pi-tui", "typebox"];
 
 export type WorkerRelease = {
   id: string;
@@ -45,7 +45,7 @@ let cached: Promise<WorkerRelease> | undefined;
 export function workerRelease(): Promise<WorkerRelease> {
   cached ??= (async () => {
     const root = PACKAGE_ROOT;
-    const dirs = SOURCE ? ["server", "skills"] : ["build/server", "build/skills"];
+    const dirs = SOURCE ? ["server", "skills", "extensions"] : ["build/server", "build/skills", "build/extensions"];
     const files: WorkerRelease["files"] = [];
     for (const dir of dirs) if (existsSync(join(root, dir))) await collect(root, dir, files);
     const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as { version?: string; dependencies?: Record<string, string> };

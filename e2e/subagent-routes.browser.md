@@ -49,10 +49,10 @@ twice in one turn: `route: "deep"` (accepted) and `route: "no-such-route"`
    shows two `sessions_spawn` calls: one *Completed* whose input carries
    `route: "deep"` and no model, and one *Failed* whose output reads
    `Unknown route: no-such-route. Configured routes are fast, deep.`
-5. The sidebar nests **Routed worker** under its parent. The child's composer
-   reads **Model: HUI Route Fixture** and **Thinking: high** while the parent
-   reads **Model: HUI SDK Fixture**, so the route resolved to its model and the
-   pinned level, and the spawn never named either.
+5. The sidebar nests **Routed worker** under its parent. The child's header chip
+   reads **Model: HUI Route Fixture · Thinking: High** while the parent reads
+   **Model: HUI SDK Fixture · Thinking: High**, so the route resolved to its
+   model and the pinned level, and the spawn never named either.
 6. The parent's own prompt, read through `GET /__hui/sessions/<id>/tools`,
    carries a route block that opens with *Model routes for `sessions_spawn`* and
    then lists one line per route: `- fast: Cheap and quick: lookups, summaries,
@@ -72,7 +72,7 @@ repeated names, compact summaries, prefilled edits, rename, removal, optional
 thinking, reload persistence, editing at the limit and unavailable-model preservation,
 the routed child's model and thinking, the unchanged parent, and unknown-route
 or route-plus-model refusal before a child exists. Both cases are required on
-the web; iOS remains backlog. `src/lib/settings/settings-store.test.ts` covers
+the web. `src/lib/settings/settings-store.test.ts` covers
 failed add/edit saves and retries, a model-role change queued during a route save,
 and invalid replacements refused before writing, through the real write queue
 with controlled request responses.

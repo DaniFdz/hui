@@ -61,3 +61,14 @@ export function scrollSettingsSection(root: ParentNode, section: string): () => 
     },
   });
 }
+
+/**
+ * Puts keyboard and screen-reader focus on the section an overview card points at, so a jump lands where the operator
+ * asked and the reading order follows. The page only names the section; the anatomy's selector stays here.
+ */
+export function focusSettingsSectionHeading(root: ParentNode, section: string): void {
+  const heading = root.querySelector<HTMLElement>(`[data-settings-section="${CSS.escape(section)}"] .settings-section__heading`);
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}

@@ -13,4 +13,6 @@ delete process.env["NODE_OPTIONS"];
 const configHome = mkdtempSync(join(tmpdir(), "hui-test-config-"));
 process.env["XDG_CONFIG_HOME"] = configHome;
 delete process.env["HUI_CONFIG_DIR"];
+// A background model catalog refresh never reaches pi.dev from a test: a test that needs one serves its own catalog.
+process.env["HUI_MODEL_CATALOG_URL"] = "http://127.0.0.1:9/";
 afterAll(() => rmSync(configHome, { recursive: true, force: true }));

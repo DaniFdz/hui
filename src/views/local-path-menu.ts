@@ -1,10 +1,12 @@
 /**
- * The composer's list for `@` mentions: the bots a mention tags, then local files and folders. It renders the options
- * and their ids only; the composer owns the query, the active option and the lookups.
+ * The composer's list for `@` mentions: the bots a mention tags, then local files and folders, in one unlabelled group
+ * so the listbox holds them directly. It renders the options and their ids only; the composer owns the query, the
+ * active option and the lookups, and `components/ui-sdk/listbox.ts` draws the list.
  */
 import { html, nothing } from "lit";
 import { icons } from "../lib/icons.ts";
 import type { LocalPathSuggestion } from "../lib/local-paths.ts";
+import { listboxOptionId, renderListbox, type ListboxOption } from "../components/ui-sdk/listbox.ts";
 import { renderBotAvatar } from "./bots.ts";
 
 export type LocalPathMenuProps = {
@@ -19,16 +21,27 @@ export type LocalPathMenuProps = {
 };
 
 export const LOCAL_PATH_MENU_ID = "composer-local-paths";
-export const localPathOptionId = (index: number, menuId = LOCAL_PATH_MENU_ID) => `${menuId}-${index}`;
 
-function renderOption(suggestion: LocalPathSuggestion) {
+/** One mention's drawing: a bot's face, or a folder or file glyph, then what the row says. */
+function suggestionOption(suggestion: LocalPathSuggestion, id: string): ListboxOption<LocalPathSuggestion> {
   if (suggestion.kind === "bot") {
     const { bot } = suggestion;
-    return html`<span class="mention-menu__face" aria-hidden="true">${renderBotAvatar(bot, "sm")}</span>
-      <span class="slash-menu-copy"><span class="slash-menu-name">@${suggestion.path}</span><span class="slash-menu-desc">${bot.title ? `${bot.name} · ${bot.title}` : bot.name}</span></span>`;
+    return {
+      id,
+      label: `@${suggestion.path}`,
+      description: bot.title ? `${bot.name} · ${bot.title}` : bot.name,
+      icon: renderBotAvatar(bot, "sm"),
+      iconClass: "mention-menu__face",
+      value: suggestion,
+    };
   }
-  return html`<span class="slash-menu-icon" aria-hidden="true">${suggestion.kind === "directory" ? icons.folder : icons.fileText}</span>
-    <span class="slash-menu-copy"><span class="slash-menu-name">${suggestion.path}</span><span class="slash-menu-desc">${suggestion.kind}</span></span>`;
+  return {
+    id,
+    label: suggestion.path,
+    description: suggestion.kind,
+    icon: suggestion.kind === "directory" ? icons.folder : icons.fileText,
+    value: suggestion,
+  };
 }
 
 export function renderLocalPathMenu(props: LocalPathMenuProps) {
@@ -45,16 +58,14 @@ export function renderLocalPathMenu(props: LocalPathMenuProps) {
         ${!props.loading && !props.error && !props.paths.length
           ? html`<div class="slash-menu__status" role="status">No matching local paths.</div>`
           : nothing}
-        <div id=${menuId} role="listbox" aria-label=${bots ? "Bots and local paths" : "Local paths"} aria-busy=${String(props.loading)}>
-          ${props.paths.map((path, index) => html`
-            <button type="button" role="option" tabindex="-1" id=${localPathOptionId(index, menuId)}
-              class="slash-menu-item ${index === props.activeIndex ? "slash-menu-item--active" : ""}"
-              aria-selected=${String(index === props.activeIndex)}
-              @pointerdown=${(event: PointerEvent) => event.preventDefault()}
-              @click=${() => props.onSelect(path)}>
-              ${renderOption(path)}
-            </button>`)}
-        </div>
+        ${renderListbox<LocalPathSuggestion>({
+          id: menuId,
+          label: bots ? "Bots and local paths" : "Local paths",
+          busy: props.loading,
+          groups: [{ options: props.paths.map((path, index) => suggestionOption(path, listboxOptionId(menuId, index))) }],
+          activeId: listboxOptionId(menuId, props.activeIndex),
+          onPick: (path) => props.onSelect(path),
+        })}
       </div>
     </div>`;
 }

@@ -33,7 +33,7 @@ test("number keys, arrows, Space and Enter answer the card, and Escape declines 
   await expect(row("radio", "Reading")).toBeFocused();
   await expect(row("radio", "Writing")).toBeChecked();
   await row("radio", "Reading").press("ArrowRight");
-  await expect(card.getByText("2/3")).toBeVisible();
+  await expect(card.getByText("STEP 2 OF 3")).toBeVisible();
   await expect(row("checkbox", "Lint")).toBeFocused();
   await row("checkbox", "Lint").press("Space");
   await row("checkbox", "Lint").press("ArrowDown");
@@ -44,24 +44,26 @@ test("number keys, arrows, Space and Enter answer the card, and Escape declines 
   await expect(row("checkbox", "Unit tests")).toBeChecked({ checked: false });
   await expect(row("checkbox", "Lint")).toBeChecked();
   await row("checkbox", "Unit tests").press("ArrowLeft");
-  await expect(card.getByText("1/3")).toBeVisible();
+  await expect(card.getByText("STEP 1 OF 3")).toBeVisible();
   await expect(row("radio", "Writing")).toBeFocused();
   await row("radio", "Writing").press("Enter");
-  await expect(card.getByText("2/3")).toBeVisible();
+  await expect(card.getByText("STEP 2 OF 3")).toBeVisible();
   await expect(row("checkbox", "Lint")).toBeFocused();
   await card.getByRole("button", "Back").press("ControlOrMeta+Enter");
-  await expect(card.getByText("3/3")).toBeVisible();
+  await expect(card.getByText("STEP 3 OF 3")).toBeVisible();
   await expect(row("radio", "Staging")).toBeFocused();
   await row("radio", "Staging").press("ArrowLeft");
-  await expect(card.getByText("2/3")).toBeVisible();
+  await expect(card.getByText("STEP 2 OF 3")).toBeVisible();
   await expect(row("checkbox", "Lint")).toBeFocused();
   await row("checkbox", "Lint").press("Enter");
-  await expect(card.getByText("3/3")).toBeVisible();
+  await expect(card.getByText("STEP 3 OF 3")).toBeVisible();
   await expect(row("radio", "Staging")).toBeFocused();
   await row("radio", "Staging").press("ArrowDown");
   await expect(row("radio", "Production")).toBeFocused();
   await row("radio", "Production").press("Enter");
-  await expect(card).toBeHidden();
+  // The card keeps one row saying what was recorded, and no question is left on it.
+  await expect(card.getByTestId("question-resolved")).toHaveText("Answers sent");
+  await expect(card.getByText("Which checks should run?")).toHaveCount(0);
   await expect(transcript.getByText('tool answered: User has answered your questions: "What should the first release cover?"="Writing". "Which checks should run?"="Lint". "Where should it run first?"="Production". You can now continue with the user\'s answers in mind.')).toBeVisible();
 
   await screen.getByLabel("Message").fill(ask([{ header: "Scope", question: "What should the next release cover?", options: ["Reading", "Writing"] }]));
@@ -71,7 +73,7 @@ test("number keys, arrows, Space and Enter answer the card, and Escape declines 
   await expect(row("radio", "Reading")).toBeFocused();
   await expect(card.getByText("What should the next release cover?")).toBeVisible();
   await row("radio", "Reading").press("Escape");
-  await expect(card).toBeHidden();
+  await expect(card.getByTestId("question-resolved")).toHaveText("Cancelled");
   await expect(transcript.getByText("tool answered: User declined to answer questions")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 });

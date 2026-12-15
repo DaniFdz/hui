@@ -3,16 +3,18 @@ import { GitHubError } from "../api/github.ts";
 import { DatadogError } from "../api/datadog.ts";
 import { JiraError } from "../api/jira.ts";
 import { PiError } from "../api/pi.ts";
+import { AskListResponse, CoordinationError, CoordinationSnapshot } from "../api/coordination.ts";
+import { PromptImproveError } from "../api/prompt.ts";
 import { ToolsError } from "../api/tools.ts";
 import { ProviderError } from "../api/providers.ts";
 import { SettingsError } from "../api/settings.ts";
+import { ExtensionsResponse, PluginError } from "../api/extensions.ts";
 import { SessionError } from "../api/sessions.ts";
 import { AutomationError, AutomationSnapshot } from "../api/automation.ts";
 import { UpdateError, UpdateSnapshot } from "../api/updates.ts";
 import { WorkerError, WorkerMetricsHistoryResponse, WorkerMetricsResponse, WorkersResponse } from "../api/workers.ts";
 import { HostMetricsHistory } from "../api/host.ts";
 import { TerminalError } from "../api/terminals.ts";
-import { BacklogError } from "../api/backlog.ts";
 import { TaskSuggestionError } from "../api/task-suggestions.ts";
 import { WatcherError } from "../api/watchers.ts";
 import { WorktreeError, WorktreeInventory, WorkspaceInspection, WorktreeRemovalResponse } from "../api/worktrees.ts";
@@ -56,6 +58,7 @@ type Case = [request: string, status: number, keys: string[] | null, recorded: b
 const CASES: Case[] = [
   ["GET /__hui/widget-sandbox", 200, null, false, anonymous],
   ["GET /__hui/media/0/missing.png", 404, ["error"], false, anonymous],
+  ["GET /__hui/ext-ui/hello/index.html", 404, ["error"], false, anonymous],
   ["GET /__hui/sessions/missing/attachments/1/1", 404, ["error"], false, sameOrigin],
   ["GET /__hui/bots/missing/memory/html", 404, ["error"], false, sameOrigin],
   ["POST /__hui/vscode/enter", 405, null, false, anonymous],
@@ -69,15 +72,23 @@ const CASES: Case[] = [
   ["POST /__hui/sessions/missing/vscode/connect", 404, ["code", "error"], false],
   ["PUT /__hui/vscode-server", 405, ["code", "error"], false],
   ["POST /__hui/sessions/missing/browser/connect", 404, ["error"], false],
-  ["GET /__hui/update", 200, ["check", "currentVersion", "job"], false],
+  ["POST /__hui/screen/connect", 200, ["url"], false],
+  ["GET /__hui/update", 200, ["check", "currentVersion", "job", "name"], false],
   ["POST /__hui/update", 400, ["error"], true],
+  ["OPTIONS /__hui/update", 204, null, false, anonymous],
   ["DELETE /__hui/update/check", 405, ["error"], true],
   ["POST /__hui/directories", 405, ["error"], true],
   ["POST /__hui/local-paths", 405, ["error"], true],
   ["POST /__hui/git-checkout", 405, ["error"], true],
   ["POST /__hui/browser", 400, ["error"], true, { body: JSON.stringify({ action: "jump" }) }],
+  ["PUT /__hui/screen", 405, ["error"], true],
+  ["POST /__hui/screen", 400, ["error"], true, { body: JSON.stringify({ action: "explode" }) }],
   ["POST /__hui/browser/tabs/t1/preview", 405, ["error"], true],
   ["DELETE /__hui/settings", 405, ["error"], true],
+  ["GET /__hui/ext", 200, ["extensions"], false],
+  ["PUT /__hui/ext/hello", 404, ["error"], true, { body: JSON.stringify({ enabled: true }) }],
+  ["GET /__hui/ext/hello/hello", 404, ["error"], true],
+  ["POST /__hui/ext/hello/reload", 404, ["error"], true],
   ["GET /__hui/pi/packages/install", 405, ["error"], true],
   ["POST /__hui/tools", 405, ["error"], true],
   [`GET /__hui/pi/resources/skill/${"0".repeat(24)}`, 404, ["error"], true],
@@ -93,8 +104,11 @@ const CASES: Case[] = [
   ["GET /__hui/bots/missing/triggers", 404, ["error"], true],
   ["GET /__hui/bots/missing", 404, ["error"], true],
   ["GET /__hui/providers/a/b/c/d", 405, ["error"], true],
+  ["POST /__hui/providers/openai/test", 400, ["error"], true],
   ["POST /__hui/pi", 405, ["error"], true],
   ["PUT /__hui/power", 400, ["error"], true],
+  ["GET /__hui/prompt/improve", 405, ["error"], true],
+  ["POST /__hui/prompt/improve", 400, ["error"], true],
   ["GET /__hui/host-metrics/history", 200, ["history"], false],
   ["GET /__hui/host-metrics/history?minutes=30", 200, ["history"], false],
   ["GET /__hui/host-metrics/history?minutes=7", 400, ["error"], true],
@@ -114,7 +128,6 @@ const CASES: Case[] = [
   ["POST /__hui/themes/import", 400, ["error"], true],
   ["POST /__hui/github", 405, ["error"], true],
   ["GET /__hui/github/previews", 400, ["error"], true],
-  ["GET /__hui/session-activity", 400, ["error"], true],
   ["GET /__hui/github/contributions?year=1", 400, ["error"], true],
   ["GET /__hui/github/login", 405, ["error"], true],
   ["POST /__hui/datadog", 405, ["error"], true],
@@ -125,17 +138,24 @@ const CASES: Case[] = [
   ["POST /__hui/jira/projects", 405, ["error"], true],
   ["POST /__hui/jira/issues", 405, ["error"], true],
   ["GET /__hui/sessions/missing/jira", 405, ["error"], true],
+  ["GET /__hui/connectors", 200, ["connectors"], false],
+  ["POST /__hui/connectors", 400, ["error"], true],
+  ["DELETE /__hui/connectors/missing", 404, ["error"], true],
   ["DELETE /__hui/sessions/events", 405, ["error"], true],
   ["POST /__hui/session-groups", 400, ["error"], true],
   ["DELETE /__hui/session-groups/missing", 400, ["error"], true],
   ["DELETE /__hui/sessions", 405, ["error"], true],
-  ["POST /__hui/backlog", 405, ["error"], true],
-  ["DELETE /__hui/backlog/items/missing", 404, ["error"], true],
   ["DELETE /__hui/sessions/missing/suggestions/s1", 404, ["error"], true],
   ["DELETE /__hui/sessions/missing/watchers/w1", 404, ["error"], true],
   ["DELETE /__hui/sessions/missing", 404, ["error"], true],
   ["POST /__hui/sessions/missing/prompt", 404, ["error"], true],
   ["GET /__hui/themes/file/missing", 404, ["error"], true],
+  ["GET /__hui/coordination", 200, ["asks", "counts", "groups", "revision"], false],
+  ["GET /__hui/asks", 200, ["asks", "counts", "revision"], false],
+  ["POST /__hui/asks/missing/answer", 400, ["error"], true],
+  ["POST /__hui/asks/missing/dismiss", 404, ["error"], true],
+  ["POST /__hui/coordination/sessions/missing/supervisor", 400, ["error"], true],
+  ["GET /__hui/coordination/sessions/missing/supervisor", 405, ["error"], true],
   ["GET /__hui/missing", 404, ["error"], true],
   ["GET /missing", 404, null, false],
 ];
@@ -165,20 +185,22 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (["/__hui/health", "/__hui/observability", "/__hui/diagnostics/export", "/__hui/diagnostics/ui-errors"].includes(path)) expectSchema(DiagnosticsError, body);
     if (["/__hui/directories", "/__hui/local-paths", "/__hui/git-checkout"].includes(path)) expectSchema(LocalPathError, body);
     if (path.startsWith("/__hui/themes")) expectSchema(ThemeError, body);
-    if (path.startsWith("/__hui/backlog")) expectSchema(BacklogError, body);
     if (/\/suggestions\//u.test(path)) expectSchema(TaskSuggestionError, body);
     if (/\/watchers\//u.test(path)) expectSchema(WatcherError, body);
     if (path.startsWith("/__hui/worktrees") || path === "/__hui/workspaces") expectSchema(WorktreeError, body);
     if (path.startsWith("/__hui/pi")) expectSchema(PiError, body);
     if (path === "/__hui/tools" || /\/sessions\/[^/]+\/tools$/u.test(path)) expectSchema(ToolsError, body);
+    if (path === "/__hui/prompt/improve") expectSchema(PromptImproveError, body);
     if (path.startsWith("/__hui/providers")) expectSchema(ProviderError, body);
     if (path === "/__hui/settings") expectSchema(SettingsError, body);
+    if (path === "/__hui/ext" || path.startsWith("/__hui/ext/")) expectSchema(PluginError, body);
     if (path.startsWith("/__hui/automation")) expectSchema(AutomationError, body);
     if (path.startsWith("/__hui/update")) expectSchema(UpdateError, body);
     if (path.startsWith("/__hui/workers")) expectSchema(WorkerError, body);
     if (/\/terminals(?:\/|$)/u.test(path)) expectSchema(TerminalError, body);
-    if (path.startsWith("/__hui/github") || path.startsWith("/__hui/session-activity")) expectSchema(GitHubError, body);
+    if (path.startsWith("/__hui/github")) expectSchema(GitHubError, body);
     if (path.startsWith("/__hui/datadog")) expectSchema(DatadogError, body);
+    if (path.startsWith("/__hui/asks") || /^\/__hui\/coordination\/sessions\//u.test(path)) expectSchema(CoordinationError, body);
     if (path.startsWith("/__hui/jira") || /\/jira(?:\/|$)/u.test(path)) expectSchema(JiraError, body);
     if (/^\/__hui\/(?:session-groups(?:\/[^/]+)?|sessions(?:\/[^/]+(?:\/(?:prompt|steer|follow-up|continue|compact|reload|abort|rewind|resume|question|fork|fast|connect))?)?)$/u.test(path)) expectSchema(SessionError, body);
   }
@@ -189,6 +211,7 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (path.startsWith("/__hui/local-paths")) expectSchema(LocalPathsResponse, body);
     if (path.startsWith("/__hui/git-checkout")) expectSchema(GitCheckoutResponse, body);
     if (path === "/__hui/themes") expectSchema(ThemesResponse, body);
+    if (path === "/__hui/ext") expectSchema(ExtensionsResponse, body);
     if (path.startsWith("/__hui/themes/file/")) expectSchema(ThemeFile, body);
     if (path === "/__hui/worktrees") expectSchema(WorktreeInventory, body);
     if (path === "/__hui/workspaces") expectSchema(WorkspaceInspection, body);
@@ -199,6 +222,8 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (path === "/__hui/workers/metrics") expectSchema(WorkerMetricsResponse, body);
     if (path === "/__hui/workers/metrics/history") expectSchema(WorkerMetricsHistoryResponse, body);
     if (path === "/__hui/host-metrics/history") expectSchema(HostMetricsHistory, body);
+    if (path === "/__hui/coordination") expectSchema(CoordinationSnapshot, body);
+    if (path === "/__hui/asks") expectSchema(AskListResponse, body);
   }
   return [response.status, body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body).sort() : null];
 }

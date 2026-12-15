@@ -9,7 +9,7 @@ test("New Session starts on the default reasoning chosen in Models", { tags: ["S
   const before = new Set((await sessions()).map((session) => session.id));
 
   await hui.open("/settings/models");
-  await expect(screen.getByText("Saved by HUI and applied to new sessions.")).toBeVisible({ timeout: 60_000 });
+  await expect(screen.getByText("Saved by HUI. Model choices apply to new sessions; retries apply to every Durable session.")).toBeVisible({ timeout: 60_000 });
   await expect(screen.getByText(/^Default reasoning$/u)).toBeVisible();
   await screen.getByLabel("Default reasoning: PI default").tap();
   await screen.getByLabel("Thinking effort").fill("2");
@@ -19,10 +19,10 @@ test("New Session starts on the default reasoning chosen in Models", { tags: ["S
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
   await screen.getByPlaceholder("What should this session work on?").fill("Low effort, please");
-  await expect(screen.getByLabel("Thinking: low")).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: Low$/u, { visible: true })).toBeVisible();
   await screen.getByRole("button", "Start session").tap();
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
-  await expect(screen.getByLabel("Thinking: low")).toBeVisible();
+  await expect(screen.getByLabel(/^Model: HUI SDK Fixture · Thinking: Low$/u, { visible: true })).toBeVisible();
 
   const started = (await sessions()).find((session) => !before.has(session.id));
   expect(started?.thinking).toBe("low");

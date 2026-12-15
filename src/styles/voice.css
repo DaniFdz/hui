@@ -1,4 +1,4 @@
-/* Calls with bots (HUI-18): the call cards in the chat, the bot header's Call,
+/* Calls with bots: the call cards in the chat, the bot panel's Call,
  * and the call view with its minimized bar. Built on the shared tokens and the
  * chat classes; only what calls add is here. */
 
@@ -29,11 +29,12 @@
 .chat-call-card__asked { color: var(--muted); font-size: var(--font-size-xs, 12px); font-style: italic; }
 .chat-call-card__line[data-role="handoff"] .chat-call-card__text { color: var(--accent); }
 
-/* ── bot header: Call ── */
+/* ── bot panel: Call ── */
 @keyframes voice-dot { 50% { opacity: 0.35; } }
+
 /* Above the theme's ghost-icon color (:root[data-theme-mode] .btn--icon). */
 :root .chat-icon-btn.bot-call-toggle--active { color: var(--ok); }
-.bot-call-toggle--active svg { animation: voice-dot 1.6s ease-in-out infinite; }
+.bot-call-toggle--active svg { animation: voice-dot 1.6s var(--ease-in-out) infinite; }
 
 /* ── the call view, over the bot's chat ── */
 .bot-workspace__chat { position: relative; flex-direction: column; }
@@ -68,15 +69,15 @@
   border-radius: 50%;
   background: color-mix(in srgb, var(--accent) 8%, var(--panel));
   box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 30%, transparent);
-  transition: box-shadow var(--duration-normal, 200ms) ease, background var(--duration-normal, 200ms) ease;
+  transition: box-shadow var(--duration-normal, 200ms) var(--ease-out), background var(--duration-normal, 200ms) var(--ease-out);
 }
 .bot-call__orb .bot-avatar--xl .bot-avatar__glyph { font-size: 30px; }
 .bot-call__orb .bot-avatar--xl.bot-avatar--emoji .bot-avatar__glyph { font-size: 40px; }
-.bot-call__orb[data-phase="listening"] { animation: voice-breathe 3.2s ease-in-out infinite; }
+.bot-call__orb[data-phase="listening"] { animation: voice-breathe 3.2s var(--ease-in-out) infinite; }
 .bot-call__orb[data-phase="hearing"] { box-shadow: 0 0 0 10px color-mix(in srgb, var(--info, var(--accent)) 28%, transparent); }
 .bot-call__orb[data-phase="transcribing"],
-.bot-call__orb[data-phase="thinking"] { animation: voice-think 1.4s ease-in-out infinite; }
-.bot-call__orb[data-phase="speaking"] { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); animation: voice-speak 0.9s ease-in-out infinite; }
+.bot-call__orb[data-phase="thinking"] { animation: voice-think 1.4s var(--ease-in-out) infinite; }
+.bot-call__orb[data-phase="speaking"] { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); animation: voice-speak 0.9s var(--ease-in-out) infinite; }
 .bot-call__orb[data-phase="failed"] { background: color-mix(in srgb, var(--danger) 12%, var(--panel)); }
 /* A face is the call's whole stage: no disc and no rings, its body and eyes show the phase. */
 .bot-call__orb.bot-call__orb--face[data-phase] { width: auto; height: auto; background: none; box-shadow: none; animation: none; }
@@ -138,7 +139,7 @@
   border-radius: 50%;
   background: var(--panel-strong, var(--panel));
   border: 1px solid var(--border);
-  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .bot-call__control:hover svg { background: var(--panel-hover, var(--bg-hover)); }
@@ -149,19 +150,36 @@
 .bot-call__control:focus-visible svg { box-shadow: var(--focus-ring); }
 .bot-call__privacy { margin: 0; color: var(--muted); font-size: var(--font-size-xs, 12px); text-align: center; }
 
-/* ── the minimized call ── */
+/* ── the minimized call, a strip: the bar's own line and the newest thing said ── */
 .bot-call-bar {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  flex-direction: column;
+  gap: 2px;
   margin: 6px 12px 0;
-  padding: 4px 4px 4px 6px;
+  padding: 4px 4px 5px 6px;
   border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--border));
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-lg, 14px);
   background: color-mix(in srgb, var(--ok) 10%, var(--card, var(--panel)));
   color: var(--text);
   font-size: var(--text-sm, 13px);
 }
+.bot-call-bar__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+/* The newest caption, one bounded line: what is being said stays readable without opening the call. */
+.bot-call-bar__caption {
+  margin: 0;
+  padding: 0 10px 1px 34px;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-xs, 12px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-call-bar__caption[data-empty="true"] { color: var(--muted); }
 /* Away from the bot's chat the bar takes a band at the top of the shell's content cell, and the page moves down
  * to make room (`shell--call-bar`), so it never covers a header, a title or the navigation button. */
 .shell > .bot-call-bar--floating {
@@ -174,7 +192,10 @@
   margin: 8px 0 0;
   box-shadow: var(--shadow-md, 0 4px 18px rgb(0 0 0 / 0.18));
 }
-.shell.shell--call-bar > .content { margin-top: 58px; }
+/* The strip's second line makes it taller: the page starts below the band the shell reserves for it. */
+.shell.shell--call-bar > .content { margin-top: 78px; }
+/* A conversation's own call, open over the chat it belongs to: the view a bot's call draws, in the content cell. */
+.shell > .shell-call-view { grid-area: content; position: relative; z-index: 25; min-height: 0; display: grid; }
 .bot-call-bar__open {
   display: flex;
   align-items: center;
@@ -192,7 +213,7 @@
   cursor: var(--cursor-action, pointer);
 }
 .bot-call-bar__open:focus-visible, .bot-call-bar__button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.bot-call-bar__pulse { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--ok); animation: voice-dot 1.6s ease-in-out infinite; }
+.bot-call-bar__pulse { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--ok); animation: voice-dot 1.6s var(--ease-in-out) infinite; }
 .bot-call-bar .bot-avatar--face hui-bot-face { --bot-face-size: 26px; }
 .bot-call-bar .bot-avatar--emoji { width: 24px; height: 24px; font-size: 14px; }
 .bot-call-bar__name { font-weight: 600; white-space: nowrap; }

@@ -15,6 +15,7 @@ test("a command shows a bounded preview and opens to its output, state and copy"
   const message = screen.getByLabel("Message");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
+  const trail = transcript.getByTestId("activity-trail");
   const idle = screen.getByLabel("Session status: Idle");
   await hui.clipboard();
   const session = await openSession(hui, "Command cards");
@@ -25,15 +26,16 @@ test("a command shows a bounded preview and opens to its output, state and copy"
   await hui.prompt(session, call("CALL", "bash", { command }));
   await expect(transcript.getByText(/^tool answered: /u)).toBeVisible();
   await expect(idle).toBeVisible();
-  await hui.scrollTo(transcript, transcript.getByText("Used 1 tool"));
+  await hui.scrollTo(transcript, trail);
   const row = transcript.getByRole("button", /^Ran echo word0/u);
-  if (!(await row.isVisible())) await transcript.getByText("Used 1 tool").tap();
+  if (!(await row.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, row);
   await row.tap();
   await expect(transcript.getByText(command).first()).toBeVisible();
   const output = transcript.getByText(words).last();
   await expect(output).toBeVisible();
-  await expect(transcript.getByText("Completed")).toBeVisible();
+  // The card's own outcome, not a footer's model metrics, which also read "Completed in …".
+  await expect(screen.getByTestId("tool-call-body").getByText(/^Completed(?: in .*)?$/u)).toBeVisible();
   await hui.contextMenu(output);
   await screen.getByText("Copy as markdown").tap();
   await expect.poll(() => hui.copied()).toBe(`${words}\n`);
@@ -41,24 +43,24 @@ test("a command shows a bounded preview and opens to its output, state and copy"
   await message.fill("E2E_COMMAND_RUNNING");
   await send.tap();
   await hui.provider.held();
-  await hui.scrollTo(transcript, transcript.getByText("Using 1 tool"));
+  await hui.scrollTo(transcript, trail.last());
   const live = transcript.getByRole("button", /^Running curl --silent/u);
-  if (!(await live.isVisible())) await transcript.getByText("Using 1 tool").tap();
+  if (!(await live.isVisible())) await trail.last().tap();
   await hui.scrollTo(transcript, live);
   await live.tap();
   await expect(transcript.getByText("Running", { exact: true })).toBeVisible();
   await hui.provider.release();
   await expect(idle).toBeVisible();
-  await expect(transcript.getByText("Completed")).toHaveCount(2);
+  await expect(transcript.getByTestId("tool-call-body").getByText(/^Completed(?: in .*)?$/u)).toHaveCount(2);
 
   await openSession(hui, "Failed command");
   await message.fill("E2E_COMMAND_FAILURE");
   await send.tap();
   await expect(transcript.getByText("Tool complete")).toBeVisible();
   await expect(idle).toBeVisible();
-  await hui.scrollTo(transcript, transcript.getByText("Used 1 tool"));
+  await hui.scrollTo(transcript, trail);
   const failedCommand = transcript.getByRole("button", /^Ran false/u);
-  if (!(await failedCommand.isVisible())) await transcript.getByText("Used 1 tool").tap();
+  if (!(await failedCommand.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, failedCommand);
   await failedCommand.tap();
   await expect(transcript.getByText("false", { exact: true }).first()).toBeVisible();
@@ -67,14 +69,15 @@ test("a command shows a bounded preview and opens to its output, state and copy"
 
 test("a read's output copies from its context menu", { tags: ["CHAT-068"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
+  const trail = transcript.getByTestId("activity-trail");
   await hui.clipboard();
   await openSession(hui, "Read copy");
   await screen.getByLabel("Message").fill("E2E_RICH");
   await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText("Tool complete")).toBeVisible();
-  await hui.scrollTo(transcript, transcript.getByText("Used 1 tool"));
+  await hui.scrollTo(transcript, trail);
   const read = transcript.getByRole("button", /^Read fixture\.txt/u);
-  if (!(await read.isVisible())) await transcript.getByText("Used 1 tool").tap();
+  if (!(await read.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, read);
   await read.tap();
   const content = transcript.getByText("Real SDK browser fixture", { exact: false });
@@ -87,6 +90,7 @@ test("another tool shows its state, input and output, with Copy output", { tags:
   const message = screen.getByLabel("Message");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
+  const trail = transcript.getByTestId("activity-trail");
   const idle = screen.getByLabel("Session status: Idle");
   await hui.clipboard();
   await openSession(hui, "Other tools");
@@ -95,9 +99,9 @@ test("another tool shows its state, input and output, with Copy output", { tags:
   await message.fill(call("HOLD", "fixture_echo", { text: "from the model" }));
   await send.tap();
   await hui.provider.held();
-  await hui.scrollTo(transcript, transcript.getByText("Using 1 tool"));
+  await hui.scrollTo(transcript, trail);
   const echo = transcript.getByRole("button", /^Using fixture echo/u);
-  if (!(await echo.isVisible())) await transcript.getByText("Using 1 tool").tap();
+  if (!(await echo.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, echo);
   await echo.tap();
   await expect(transcript.getByText("Using fixture echo")).toBeVisible();
@@ -117,10 +121,10 @@ test("another tool shows its state, input and output, with Copy output", { tags:
   await send.tap();
   await expect(transcript.getByText(/^tool answered: /u).last()).toBeVisible();
   await expect(idle).toBeVisible();
-  await hui.scrollTo(transcript, transcript.getByText("Used 1 tool").last());
+  await hui.scrollTo(transcript, trail.last());
   // A settled turn's group starts folded, so its row is not on the screen yet, while an
   // earlier turn's row of the same name still is: open the newest group rather than look it up.
-  await transcript.getByText("Used 1 tool").last().tap();
+  await trail.last().tap();
   const empty = transcript.getByRole("button", /^Used fixture echo/u).last();
   await hui.scrollTo(transcript, empty);
   await empty.tap();
@@ -131,9 +135,9 @@ test("another tool shows its state, input and output, with Copy output", { tags:
   await send.tap();
   await expect(transcript.getByText(/^tool answered: /u)).toBeVisible();
   await expect(idle).toBeVisible();
-  await hui.scrollTo(transcript, transcript.getByText("Used 1 tool"));
+  await hui.scrollTo(transcript, trail);
   const failedTool = transcript.getByRole("button", /^Used fixture echo/u);
-  if (!(await failedTool.isVisible())) await transcript.getByText("Used 1 tool").tap();
+  if (!(await failedTool.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, failedTool);
   await failedTool.tap();
   await expect(transcript.getByText("Used fixture echo")).toBeVisible();
@@ -142,6 +146,7 @@ test("another tool shows its state, input and output, with Copy output", { tags:
 
 test("a failed tool call keeps its error live and after a reload", { tags: ["CHAT-029"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
+  const trail = transcript.getByTestId("activity-trail");
   await openSession(hui, "Failed read");
   await screen.getByLabel("Message").fill("E2E_TOOL_FAILURE");
   await screen.getByRole("button", "Send message").tap();
@@ -150,9 +155,9 @@ test("a failed tool call keeps its error live and after a reload", { tags: ["CHA
 
   for (const pass of ["live", "reloaded"]) {
     if (pass === "reloaded") await hui.reload();
-    await hui.scrollTo(transcript, transcript.getByText("Used 1 tool"));
+    await hui.scrollTo(transcript, trail);
     const read = transcript.getByRole("button", /^Read missing\.txt/u);
-    if (!(await read.isVisible())) await transcript.getByText("Used 1 tool").tap();
+    if (!(await read.isVisible())) await trail.tap();
     await hui.scrollTo(transcript, read);
     await read.tap();
     await expect(transcript.getByText("failed", { exact: true })).toBeVisible();

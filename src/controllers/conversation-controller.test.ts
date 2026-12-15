@@ -3,13 +3,17 @@ import { beforeEach, test, vi } from "vitest";
 import { OutdatedBuildError } from "../api/offline.ts";
 import { GatewayHttpError } from "../api/request.ts";
 import type { SessionSnapshot, SessionStatus, SessionStreamHandlers, SessionStreamSnapshot, SessionView, SubagentTaskView } from "../api/sessions.ts";
+import type { ModelMetric, ModelMetricSession } from "../api/schema/model-metrics.ts";
 import type { SavedConversation } from "../lib/session/offline-store.ts";
 import { ConversationController } from "./conversation-controller.ts";
 
 const fake = vi.hoisted(() => ({
   modelRequests: [] as string[],
   modelsFail: false,
+  modelChanges: [] as { id: string; provider: string; modelId: string; resolve: (model: { provider: string; id: string; name: string } | null) => void }[],
+  metricReads: [] as { session: string; resolve: (value: ModelMetricSession) => void }[],
   thinking: [] as { id: string; level: string; resolve: (level: string) => void }[],
+  fast: [] as { id: string; fast: boolean; resolve: (fast: boolean) => void }[],
   opens: [] as { id: string; signal?: AbortSignal; resolve: (status: SessionStatus, snapshot?: Partial<SessionSnapshot>) => void; reject: (error: unknown) => void }[],
   prompts: [] as { id: string; text: string; mode: string }[],
   streams: [] as { id: string; handlers: SessionStreamHandlers; heldRevision?: number; stopped: boolean }[],
@@ -23,6 +27,8 @@ vi.mock("../api/sessions.ts", () => ({
     return [{ provider: "gw", id: "opus", name: "Opus" }];
   },
   setSessionThinking: (id: string, level: string) => new Promise((resolve) => fake.thinking.push({ id, level, resolve })),
+  setSessionFast: (id: string, fast: boolean) => new Promise((resolve) => fake.fast.push({ id, fast, resolve })),
+  setSessionModel: (id: string, provider: string, modelId: string) => new Promise((resolve) => fake.modelChanges.push({ id, provider, modelId, resolve })),
   sendPrompt: async (id: string, text: string) => { fake.prompts.push({ id, text, mode: "prompt" }); return { duplicate: false }; },
   followUpSession: async (id: string, text: string) => { fake.prompts.push({ id, text, mode: "follow-up" }); return { duplicate: false }; },
   openSession: (id: string, signal?: AbortSignal) => new Promise((resolve, reject) => fake.opens.push({
@@ -41,6 +47,9 @@ vi.mock("../api/sessions.ts", () => ({
     return () => { stream.stopped = true; };
   },
 }));
+vi.mock("../api/model-metrics.ts", () => ({
+  loadSessionModelMetric: (session: string) => new Promise<ModelMetricSession>((resolve) => fake.metricReads.push({ session, resolve })),
+}));
 vi.mock("../lib/session/offline-store.ts", () => ({
   readSavedConversation: async (id: string) => { await fake.savedHeld; return fake.saved.get(id); },
   saveConversation: async () => {},
@@ -50,7 +59,10 @@ vi.mock("../lib/session/offline-store.ts", () => ({
 beforeEach(() => {
   fake.modelRequests = [];
   fake.modelsFail = false;
+  fake.modelChanges = [];
+  fake.metricReads = [];
   fake.thinking = [];
+  fake.fast = [];
   fake.opens = [];
   fake.prompts = [];
   fake.streams = [];
@@ -58,7 +70,7 @@ beforeEach(() => {
   fake.savedHeld = undefined;
 });
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function conversation(state: { selected?: SessionView; streaming?: boolean } = {}) {
   const errors: string[] = [];
@@ -115,22 +127,25 @@ test("models are requested once per selection once the runtime is ready, and aga
   assert.deepEqual(controller.props().models, []);
 });
 
-test("thinking waits while the session runs and only follows the session still selected", async () => {
+test("a level and a speed chosen while the session runs are sent, and only the session still selected takes them", async () => {
   const { controller } = conversation({ selected: { id: "s1" } as SessionView, streaming: true });
   controller.props().onSelectThinking("high");
-  assert.equal(fake.thinking.length, 0);
-
-  controller.streaming = false;
-  controller.props().onSelectThinking("high");
+  controller.props().onSelectFast(true);
+  assert.deepEqual(fake.thinking.map(({ id, level }) => `${id}:${level}`), ["s1:high"], "the level is sent while the turn runs");
+  assert.deepEqual(fake.fast.map(({ id, fast }) => `${id}:${fast}`), ["s1:true"], "and so is the speed");
   fake.thinking[0]?.resolve("high");
+  fake.fast[0]?.resolve(true);
   await settle();
-  assert.equal(controller.props().thinking, "high");
+  assert.deepEqual([controller.props().thinking, controller.props().fast], ["high", true]);
 
+  // A switch still in flight when the reader moves to another session is dropped, as every streamed answer is.
   controller.props().onSelectThinking("low");
+  controller.props().onSelectFast(false);
   controller.select({ id: "s2" } as SessionView);
   fake.thinking[1]?.resolve("low");
+  fake.fast[1]?.resolve(false);
   await settle();
-  assert.equal(controller.props().thinking, "high");
+  assert.deepEqual([controller.props().thinking, controller.props().fast], ["high", true]);
 });
 
 test("only the session still selected opens and streams; its status frames reach the shell", async () => {
@@ -172,6 +187,52 @@ test("only the session still selected opens and streams; its status frames reach
   controller.suspend();
   assert.equal(fake.streams[0]?.stopped, true);
   assert.equal(controller.streamOpen, false);
+});
+
+test("a stalled open is retried instead of asking for a reload", async () => {
+  vi.useFakeTimers();
+  try {
+    const { controller, errors } = conversation({ selected: { id: "s1" } as SessionView });
+    const opening = controller.open("s1");
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(fake.opens.length, 1);
+    fake.opens[0]?.reject(new GatewayHttpError(503, "The gateway is starting."));
+    await vi.advanceTimersByTimeAsync(0);
+    assert.match(controller.connectionNote, /Trying again in 10 seconds/u);
+    await vi.advanceTimersByTimeAsync(9_999);
+    assert.equal(fake.opens.length, 1, "the retry waits the full ten seconds");
+    await vi.advanceTimersByTimeAsync(1);
+    assert.equal(fake.opens.length, 2, "a busy gateway gets the same request again");
+    assert.equal(controller.connectionNote, "", "the next attempt is in flight");
+
+    fake.opens[1]?.reject(new GatewayHttpError(503, "The gateway is still starting."));
+    await vi.advanceTimersByTimeAsync(0);
+    assert.match(controller.connectionNote, /Trying again in 30 seconds/u);
+    await vi.advanceTimersByTimeAsync(29_999);
+    assert.equal(fake.opens.length, 2, "the second retry waits the full thirty seconds");
+    await vi.advanceTimersByTimeAsync(1);
+    assert.equal(fake.opens.length, 3);
+
+    fake.opens[2]?.resolve("idle");
+    await opening;
+    assert.equal(controller.opening, false);
+    assert.equal(controller.openError, "");
+    assert.equal(errors.length, 0);
+    assert.deepEqual(fake.streams.map(({ id }) => id), ["s1"]);
+    assert.equal(controller.connectionNote, "");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a refused open is not retried", async () => {
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  const opening = controller.open("s1");
+  fake.opens[0]?.reject(new GatewayHttpError(404, "unknown session: s1"));
+  await opening;
+  assert.equal(fake.opens.length, 1);
+  assert.equal(controller.opening, false);
+  assert.match(controller.openError, /unknown session/u);
 });
 
 test("a conversation whose element is removed starts no stream for an open still pending, and leaves no copy timer or stale state", async () => {
@@ -336,4 +397,154 @@ test("streamed text, thinking and tool output redraw the conversation once per a
   assert.equal(updates(), before + 1);
   stream.onEvent({ type: "tool_start", id: "t2", name: "bash" });
   assert.equal(updates(), before + 2, "a new tool row redraws at once");
+});
+
+test("the activity trail's clock starts with the live turn and is dropped the moment it settles", async () => {
+  // A settled turn announces itself to the page; the controller keeps no clock of its own past that.
+  vi.stubGlobal("window", { ...globalThis, dispatchEvent: () => true, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  void controller.open("s1");
+  fake.opens[0]?.resolve("idle");
+  await settle();
+  assert.equal(controller.streaming, false);
+  assert.equal(controller.turnStartedAt, undefined, "an idle conversation holds no start");
+  const stream = fake.streams[0]!.handlers;
+  stream.onEvent({ type: "turn_start" });
+  assert.equal(controller.streaming, true);
+  assert.equal(typeof controller.turnStartedAt, "number", "a live turn stamps its start");
+  // A settled event explains the next status but unlocks nothing on its own: the clock stops with the status frame.
+  stream.onEvent({ type: "settled" });
+  assert.equal(typeof controller.turnStartedAt, "number");
+  stream.onStatus("idle");
+  assert.equal(controller.streaming, false);
+  assert.equal(controller.turnStartedAt, undefined, "a settled turn keeps no clock");
+});
+
+test("opening a session that is already running stamps no clock, and a turn seen to begin stamps one", async () => {
+  vi.stubGlobal("window", { ...globalThis, dispatchEvent: () => true, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  void controller.open("s1");
+  fake.opens[0]?.resolve("running");
+  await settle();
+  assert.equal(controller.streaming, true, "the composer is locked by the running session");
+  assert.equal(controller.turnStartedAt, undefined,
+    "a turn that began minutes before this page loaded has no start this page could count from");
+  // A status frame that keeps it running says nothing new either.
+  fake.streams[0]?.handlers.onStatus("running");
+  assert.equal(controller.turnStartedAt, undefined);
+  // The next turn is one this page watches begin: its own frame stamps the clock.
+  fake.streams[0]?.handlers.onStatus("idle");
+  fake.streams[0]?.handlers.onEvent({ type: "turn_start" });
+  assert.equal(typeof controller.turnStartedAt, "number");
+  const stamped = controller.turnStartedAt;
+  // A second `turn_start` never restarts a running clock.
+  fake.streams[0]?.handlers.onEvent({ type: "turn_start" });
+  assert.equal(controller.turnStartedAt, stamped);
+  // `settled` explains the status that follows, and that status drops the clock.
+  fake.streams[0]?.handlers.onEvent({ type: "settled" });
+  fake.streams[0]?.handlers.onStatus("idle");
+  assert.equal(controller.streaming, false);
+  assert.equal(controller.turnStartedAt, undefined);
+});
+
+test("a component that leaves the screen drops the lock and the clock it was counting", async () => {
+  vi.stubGlobal("window", { ...globalThis, dispatchEvent: () => true, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  void controller.open("s1");
+  fake.opens[0]?.resolve("idle");
+  await settle();
+  fake.streams[0]?.handlers.onEvent({ type: "turn_start" });
+  assert.equal(controller.streaming, true);
+  assert.equal(typeof controller.turnStartedAt, "number");
+  controller.suspend();
+  assert.equal(controller.streaming, false, "nothing off screen keeps a live turn's redraw alive");
+  assert.equal(controller.turnStartedAt, undefined);
+});
+
+test("the composer's port stamps a turn it starts and drops the clock when a send is refused", () => {
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  assert.equal(controller.turnStartedAt, undefined);
+  controller.setStreaming(true, { started: true });
+  assert.equal(controller.streaming, true);
+  assert.equal(typeof controller.turnStartedAt, "number", "a send that starts a turn stamps it");
+  const stamped = controller.turnStartedAt;
+  // A status frame or a duplicate acknowledgement never restamps it.
+  controller.setStreaming(true);
+  assert.equal(controller.turnStartedAt, stamped);
+  controller.setStreaming(false);
+  assert.equal(controller.streaming, false);
+  assert.equal(controller.turnStartedAt, undefined, "a refused send leaves no clock behind");
+  // A frame that only keeps the lock says nothing about a start.
+  controller.setStreaming(true);
+  assert.equal(controller.streaming, true);
+  assert.equal(controller.turnStartedAt, undefined);
+});
+
+const metric = (at: number): ModelMetric => ({
+  at, provider: "gw", model: "opus", status: "ok", outputTokens: 1, ttftMs: 100, durationMs: 500, generationMs: 500,
+  tokensPerSecond: 2,
+});
+
+const snapshotWith = (modelMetric?: ModelMetric): SessionStreamSnapshot => ({
+  transcript: [], status: "idle", queue: { steering: [], followUp: [] }, questions: [], subagents: [],
+  ...(modelMetric ? { modelMetric } : {}),
+});
+
+test("a snapshot carries the session's last request, and never replaces a newer one", async () => {
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  void controller.open("s1");
+  fake.opens[0]?.resolve("idle");
+  await settle();
+  const stream = fake.streams[0]!.handlers;
+  assert.equal(controller.props().modelMetric, undefined, "nothing is measured yet");
+  controller.adoptSnapshot(snapshotWith(metric(1_000)));
+  assert.equal(controller.props().modelMetric?.at, 1_000, "the snapshot's sample is the composer's last request");
+  controller.adoptSnapshot(snapshotWith(metric(900)));
+  assert.equal(controller.props().modelMetric?.at, 1_000, "an older sample never replaces the one held");
+  stream.onEvent({ type: "model_metric", metric: metric(2_000) });
+  assert.equal(controller.props().modelMetric?.at, 2_000, "the live event of a newer request wins");
+  controller.adoptSnapshot(snapshotWith(metric(1_000)));
+  assert.equal(controller.props().modelMetric?.at, 2_000, "a snapshot never clobbers a newer live sample");
+  controller.adoptSnapshot(snapshotWith());
+  assert.equal(controller.props().modelMetric?.at, 2_000, "a snapshot without a sample leaves the one held alone");
+});
+
+test("a model switch hides the last request until a new one is measured, for as long as this view stays open", async () => {
+  const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+  void controller.open("s1");
+  fake.opens[0]?.resolve("idle");
+  await settle();
+  const before = metric(1_000);
+  controller.adoptSnapshot(snapshotWith(before));
+  assert.equal(controller.props().modelMetric?.at, 1_000);
+  controller.props().onSelectModel("openai", "gpt");
+  assert.equal(fake.modelChanges[0]?.modelId, "gpt");
+  fake.modelChanges[0]!.resolve({ provider: "openai", id: "gpt", name: "GPT" });
+  await settle();
+  assert.equal(controller.props().currentModel?.id, "gpt");
+  assert.equal(controller.props().modelMetric, undefined, "the previous model's request leaves with the switch");
+  controller.adoptSnapshot(snapshotWith(before));
+  assert.equal(controller.props().modelMetric, undefined, "a snapshot carrying it does not bring it back");
+  fake.streams[0]!.handlers.onEvent({ type: "model_metric", metric: metric(2_000) });
+  assert.equal(controller.props().modelMetric?.at, 2_000, "the first request on the new model shows again");
+});
+
+test("the one-shot sample read never replaces a newer sample", async () => {
+  const live = conversation({ selected: { id: "s1" } as SessionView });
+  void live.controller.open("s1");
+  fake.opens[0]?.resolve("idle");
+  await settle();
+  fake.streams[0]!.handlers.onEvent({ type: "model_metric", metric: metric(2_000) });
+  assert.equal(live.controller.props().modelMetric?.at, 2_000);
+  fake.metricReads[0]!.resolve({ metric: metric(1_000) });
+  await settle();
+  assert.equal(live.controller.props().modelMetric?.at, 2_000, "a read older than the stream's sample never replaces it");
+
+  const saved = conversation({ selected: { id: "s2" } as SessionView });
+  void saved.controller.open("s2");
+  fake.opens.at(-1)?.resolve("idle");
+  await settle();
+  fake.metricReads.at(-1)!.resolve({ metric: metric(3_000) });
+  await settle();
+  assert.equal(saved.controller.props().modelMetric?.at, 3_000, "the read is kept for a page the stream cannot fill");
 });

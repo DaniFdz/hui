@@ -6,6 +6,8 @@ const PROMPT = /\/__hui\/sessions\/[^/]+\/prompt$/u;
 
 test("a send locks the composer until the gateway answers, and one it rejects gives its text and attachment back once, with the reason", { tags: ["CHAT-012"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message", { visible: true });
+  // The draft's source: the form field gets it back; the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const send = screen.getByRole("button", "Send message", { visible: true });
   const attached = screen.getByRole("button", "Remove notes.txt", { visible: true });
   const transcript = screen.getByTestId("transcript", { visible: true });
@@ -29,12 +31,13 @@ test("a send locks the composer until the gateway answers, and one it rejects gi
   await held.reject(503, "The session runtime is restarting.");
   await expect(transcript.getByText("Not sent — draft recovered.")).toBeVisible();
   await expect(screen.getByText("The session runtime is restarting.")).toBeVisible();
-  await expect(message).toHaveValue("Recover me");
+  await expect(wire).toHaveValue("Recover me");
   await expect(attached).toBeVisible();
 });
 
 test("resending a send whose answer was lost doesn't run it twice", { tags: ["CHAT-012"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
 
@@ -47,12 +50,12 @@ test("resending a send whose answer was lost doesn't run it twice", { tags: ["CH
   await send.tap();
   await lost.deliverAndDrop();
   await expect(screen.getByText("Could not reach HUI. Check the connection and try again.")).toBeVisible();
-  await expect(message).toHaveValue("Run me once");
+  await expect(wire).toHaveValue("Run me once");
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 
   await send.tap();
-  await expect(message).toHaveValue("");
+  await expect(wire).toHaveValue("");
   await message.fill("And then this");
   await send.tap();
   await expect(transcript.getByText("And then this")).toBeVisible();

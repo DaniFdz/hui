@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { formatSubagentCompletionEvent } from "./subagent-completion.ts";
-import { activityLabel, attributedMessage, browserPreviewRow, projectChatTranscript, rowOfMessage, transcriptWindowStart, TRANSCRIPT_WINDOW_ROWS, workingLabel } from "./chat-projection.ts";
+import { activityLabel, attributedMessage, browserPreviewRow, projectChatTranscript, rowOfMessage, transcriptWindowStart, TRANSCRIPT_WINDOW_ROWS, workingLabel, workingStatus } from "./chat-projection.ts";
+import type { BotMemoryStatus } from "../api/schema/bots.ts";
 
 test("a message HUI delivered names its sender and keeps only what they wrote", () => {
   assert.deepEqual(attributedMessage("[from @grace · hop 2] PR #7 needs **your** decision."), { sender: { kind: "bot", handle: "grace" }, body: "PR #7 needs **your** decision." });
   assert.deepEqual(attributedMessage("[from @ada] hi"), { sender: { kind: "bot", handle: "ada" }, body: "hi" });
+  // A header a bot wrote itself before HUI tagged the brief a new session starts with.
+  assert.deepEqual(attributedMessage("[from roboto · relayed from Dani's Slack instruction through @slack-notifications-bot] This session owns PR #7."),
+    { sender: { kind: "bot", handle: "roboto" }, body: "This session owns PR #7." });
   // The gateway's own header for a session's tag, return address and hop included.
   assert.deepEqual(attributedMessage("[from agent: Fix retry now · reply-to agent:9b2e-41 · hop 2] Please babysit PR #7."),
     { sender: { kind: "session", title: "Fix retry now", id: "9b2e-41" }, body: "Please babysit PR #7." });
@@ -176,6 +180,60 @@ test("working labels stay contextual without exposing thinking content", () => {
   assert.equal(workingLabel([{ kind: "tool", id: "t", name: "apply_patch", status: "running" }]), "Editing files…");
   assert.equal(workingLabel([{ kind: "tool", id: "t", name: "bash", status: "running" }]), "Running command…");
   assert.equal(workingLabel([{ kind: "message", id: "a", role: "assistant", text: "partial" }]), "Writing response…");
+});
+
+test("a working status names the phase it took, in the order the phases occur", () => {
+  const tool = [{ kind: "tool" as const, id: "t", name: "read_file", status: "running" as const }];
+  const thinking = [...tool, { kind: "thinking" as const, id: "r", text: "private reasoning" }];
+  const writing = [...thinking, { kind: "message" as const, id: "a", role: "assistant" as const, text: "partial" }];
+  const memory = (extra: Partial<BotMemoryStatus>): BotMemoryStatus => ({
+    messages: 0, built: 0, pending: 0, viewBytes: 0, viewLines: 0,
+    usage: { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, ...extra,
+  });
+
+  assert.equal(workingStatus(tool).phase, "tool");
+  assert.equal(workingStatus(thinking).phase, "thinking");
+  assert.equal(workingStatus(writing).phase, "writing");
+  assert.equal(workingStatus(writing, memory({ waiting: true })).phase, "memory");
+  assert.equal(workingStatus(writing, memory({ failing: { node: "1+4", error: "boom", since: "2026-10-05T08:59:00.000Z" } })).phase, "memory-failing");
+  assert.equal(workingStatus([]).phase, "working");
+  // A tool that names nothing HUI has words for is not the phase the turn is in, exactly as the label alone said before.
+  assert.equal(workingStatus([{ kind: "tool", id: "t", name: "mcp__thing", status: "running" }]).phase, "working");
+
+  assert.equal(workingStatus(tool).label, workingLabel(tool), "the phase comes with the label it always had");
+  assert.equal(workingStatus(thinking).label, workingLabel(thinking));
+  assert.equal(workingStatus(writing).label, workingLabel(writing));
+  assert.equal(workingStatus(writing, memory({ waiting: true })).label, workingLabel(writing, memory({ waiting: true })));
+});
+
+test("a bot's working label says its memory is summarizing", () => {
+  const memory = (extra: Partial<BotMemoryStatus>): BotMemoryStatus => ({
+    messages: 0, built: 0, pending: 0, viewBytes: 0, viewLines: 0,
+    usage: { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, ...extra,
+  });
+  const writing = [{ kind: "message" as const, id: "a", role: "assistant" as const, text: "partial" }];
+
+  assert.equal(workingLabel(writing, memory({ waiting: true, built: 2, pending: 3 })), "Summarizing memory… 2 of 5 summaries");
+  assert.equal(workingLabel(writing, memory({ waiting: true })), "Summarizing memory…");
+  assert.equal(
+    workingLabel(writing, memory({ failing: { node: "1+4", error: "429 rate limited\n  by the provider", since: "2026-10-05T08:59:00.000Z" } })),
+    "Memory summaries retrying: 429 rate limited by the provider",
+  );
+  const long = "x".repeat(200);
+  assert.equal(
+    workingLabel(writing, memory({ failing: { node: "1+4", error: long, since: "2026-10-05T08:59:00.000Z" } })),
+    `Memory summaries retrying: ${"x".repeat(90)}…`,
+  );
+  assert.equal(workingLabel(writing, memory({})), "Writing response…");
+  assert.equal(workingLabel(writing), "Writing response…");
+
+  const reading = [{ kind: "tool" as const, id: "t", name: "read_file", status: "running" as const }];
+  assert.equal(
+    workingLabel(reading, memory({ failing: { node: "1+4", error: "429 rate limited", since: "2026-10-05T08:59:00.000Z" } })),
+    "Reading files…",
+    "a tool that is still running says what the turn is doing, whatever the memory is up to",
+  );
+  assert.equal(workingLabel(reading, memory({ waiting: true, built: 2, pending: 3 })), "Reading files…");
 });
 
 test("collapses a long tool-heavy run into one activity row", () => {

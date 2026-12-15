@@ -1,12 +1,18 @@
 /**
- * The app's calls with bots (HUI-18): the one call, run by GPT-Live
+ * The app's calls with bots: the one call, run by GPT-Live
  * (lib/voice/live-call.ts). The top-level app owns it and renders slices of it; a call
  * outlives navigating away from its bot (its bar stays in sight). Browser
  * capabilities are injected, so the rules run under test.
  */
 import { LiveCall, type CallView, type LiveCallPlatform } from "../lib/voice/live-call.ts";
 
-export type CallBot = { id: string; sessionId: string; name: string };
+export type CallBot = {
+  id: string;
+  sessionId: string;
+  name: string;
+  /** A bot's chat, whose call delegates to the bot; or a plain conversation, whose call delegates to the session. */
+  kind?: "bot" | "session";
+};
 export type ActiveCall = { bot: CallBot; state: CallView; minimized: boolean };
 
 /** What a call offers the controller. */
@@ -22,6 +28,8 @@ export type CallSession = {
   hangUp(leaving?: boolean): void;
   setMicMuted(muted: boolean): void;
   setSpeakerMuted(muted: boolean): void;
+  /** The operator typed this into the conversation: it reaches the live model and the call's record. */
+  say(text: string): boolean;
 };
 
 export type VoiceControllerDeps = {
@@ -56,15 +64,29 @@ export class VoiceController {
     return this.call ? this.#session?.voiceLevel : 0;
   }
 
-  /** Calls a bot, or brings its call back. Another bot's call must be hung up first (false). */
-  startCall(bot: CallBot): boolean {
+  /**
+   * Calls a bot or a conversation, or brings its call back. One live session at a time: a different target's call is
+   * refused (false), unless the caller asks to replace it — the composer's conversation button does, because there is
+   * one microphone and the operator pressed it to talk now; the call that replaces it opens with the sentence saying so.
+   */
+  startCall(bot: CallBot, options: { replace?: boolean } = {}): boolean {
+    let ended: string | undefined;
     if (this.call) {
-      if (this.call.bot.id !== bot.id) return false;
-      this.call = { ...this.call, minimized: false };
-      this.#host.requestUpdate();
-      return true;
+      if (this.call.bot.id !== bot.id || this.call.bot.sessionId !== bot.sessionId) {
+        if (!options.replace) return false;
+        ended = this.call.bot.name;
+        this.#session?.hangUp();
+        this.#endCall();
+      } else {
+        this.call = { ...this.call, minimized: false };
+        this.#host.requestUpdate();
+        return true;
+      }
     }
-    const session: CallSession = new LiveCall(this.#deps.platform(bot), { botName: bot.name });
+    const session: CallSession = new LiveCall(this.#deps.platform(bot), {
+      botName: bot.name,
+      ...(ended ? { notice: `The call with ${ended} ended: there is one live session at a time, and one microphone.` } : {}),
+    });
     this.#session = session;
     this.call = { bot, state: session.state, minimized: false };
     session.onChange((state) => {
@@ -97,6 +119,11 @@ export class VoiceController {
 
   toggleSpeaker(): void {
     if (this.call) this.#session?.setSpeakerMuted(!this.call.state.speakerMuted);
+  }
+
+  /** The composer's typed words, on their way to the live model: false when no call can hear them. */
+  say(text: string): boolean {
+    return this.#session?.say(text) ?? false;
   }
 
   minimize(): void {

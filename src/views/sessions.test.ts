@@ -8,13 +8,13 @@ const groups: SessionGroup[] = [
   {
     label: "client work",
     sessions: [
-      { id: "a", title: "Fix login", group: "client work", cwd: "/repo/app", tool: "pi", status: "idle", displayCwd: "", stage: "investigation", stageOrigin: "default", createdAt: "", updatedAt: "" },
+      { id: "a", title: "Fix login", group: "client work", cwd: "/repo/app", tool: "pi", status: "idle", displayCwd: "", createdAt: "", updatedAt: "" },
     ],
   },
   {
     label: "infra",
     sessions: [
-      { id: "b", title: "Deploy", group: "infra", cwd: "/repo/ops", tool: "pi", status: "running", archived: true, displayCwd: "", stage: "investigation", stageOrigin: "default", createdAt: "", updatedAt: "" },
+      { id: "b", title: "Deploy", group: "infra", cwd: "/repo/ops", tool: "pi", status: "running", archived: true, displayCwd: "", createdAt: "", updatedAt: "" },
     ],
   },
 ];
@@ -41,7 +41,7 @@ test("runtime telemetry uses compact truthful units", () => {
 
 test("the status filter narrows rows and Running includes starting sessions", () => {
   const withStarting: SessionGroup[] = [...groups, {
-    label: "", sessions: [{ id: "c", title: "Boot", group: "", cwd: "/repo/app", tool: "pi", status: "starting", displayCwd: "", stage: "investigation", stageOrigin: "default", createdAt: "", updatedAt: "" }],
+    label: "", sessions: [{ id: "c", title: "Boot", group: "", cwd: "/repo/app", tool: "pi", status: "starting", displayCwd: "", createdAt: "", updatedAt: "" }],
   }];
   assert.deepEqual(matchingSessions(withStarting, "", "all", "running").map(({ session }) => session.id), ["b", "c"]);
   assert.deepEqual(matchingSessions(withStarting, "", "all", "idle").map(({ session }) => session.id), ["a"]);
@@ -51,7 +51,7 @@ test("the status filter narrows rows and Running includes starting sessions", ()
 test("rows group by custom group or project directory in first-seen order", () => {
   const rows = [
     ...matchingSessions(groups, ""),
-    { group: "client work", session: { id: "c", title: "Docs", group: "client work", cwd: "/repo/ops", tool: "pi", status: "idle" as const, displayCwd: "", stage: "investigation" as const, stageOrigin: "default" as const, createdAt: "", updatedAt: "" } },
+    { group: "client work", session: { id: "c", title: "Docs", group: "client work", cwd: "/repo/ops", tool: "pi", status: "idle" as const, displayCwd: "", createdAt: "", updatedAt: "" } },
   ];
   assert.equal(groupSessionRows(rows, "none"), undefined);
   assert.deepEqual(groupSessionRows(rows, "group")?.map(({ label, rows }) => [label, rows.map(({ session }) => session.id)]),
@@ -90,8 +90,8 @@ test("workspace stylesheet keeps OpenClaw provenance and canonical breakpoints",
   assert.match(css, /@import "\.\/openclaw-reference\/sessions\.css"/);
   assert.match(css, /@import "\.\/openclaw-reference\/settings\.css"/);
   assert.match(css, /Copyright \(c\) 2026 OpenClaw Foundation/);
-  assert.doesNotMatch(css, /\.settings-shell/);
-  assert.match(css, /\.app-shell > \.content\.settings-main/);
+  // The Settings rail reads the one sidebar width (lib/sidebar-width.ts).
+  assert.match(css, /grid-template-columns: var\(--hui-sidebar-width, 258px\) minmax\(0, 1fr\)/);
   assert.match(reference, /max-width: 760px/);
   assert.match(reference, /max-width: 1120px/);
   assert.match(css, /max-width: 932px[\s\S]*max-height: 500px/);

@@ -1,5 +1,5 @@
 /**
- * Bots (HUI-18): create, edit, archive, delete and talk to them.
+ * Bots: create, edit, archive, delete and talk to them.
  *
  * A bot's chat is an ordinary Durable session registered through New
  * Session's code path, and its record carries `bot`; the bot registry
@@ -29,20 +29,23 @@
 import { BOT_FACTS_FILE, localBotFacts, type BotFacts } from "./facts.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, realpath, rm, rmdir, stat } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 
 import {
   agentReplyTo, agentTagPrefix, BOT_FACE_EARS_LABELS, BOT_FACE_SHAPE_LABELS, BOT_LIMITS, botColorName, botFaceColor, botKickoffName, botKickoffText, botLook,
+  botTagPrefix,
   handleFromName, isBotAccessQuestion, mentionsBot, previewLine, storedTagging,
   type BotAccessRequest, type BotCatalog, type BotFile, type BotSkillRef, type BotSkillSelector,
   type BotAccess, type BotCatalogSkill, type BotCatalogTool, type BotLastMessage, type BotMemoryStatus, type BotMessageResult, type BotPatch,
   type BotQuestion, type BotRecord, type BotReply, type BotView,
 } from "../bots-format.ts";
 import { botTurnOrigin, runTurnOrigins, type BotTurnOrigin } from "../runtimes/turn-origins.ts";
-import type { CallRecord } from "../calls-format.ts";
+import { CALL_LIMITS, type CallRecord } from "../calls-format.ts";
+import { recentMessages } from "./calls.ts";
 import type { AutomationTask } from "../automation.ts";
 import { SUBAGENT_COMPLETION_MARKER } from "../agent-tools/subagent-completion.ts";
 import { WATCHER_EVENT_MARKER } from "../agent-tools/watcher-events.ts";
+import { DefaultBotsStore, planShippedBots, SHIPPED_BOTS, type DefaultBotsFile, type ShippedBot } from "./defaults.ts";
 import { BotMemoryUnavailableError, type BotMemory, type BotMemorySettings } from "./memory.ts";
 import { AUTOMATION_SUSPENDED, AutomationRetryError } from "../automation.ts";
 import {
@@ -57,13 +60,22 @@ import { aggregateUsage } from "../observability.ts";
 import type { UsageTotals } from "../api/diagnostics.ts";
 import { resolveWorkingDirectory } from "../git/working-directories.ts";
 import { GATEWAY_ONLY_TOOLS } from "../worker/gateway-tools.ts";
+import { BOT_SKILL_NAME, type BotSkillFiles } from "./skills.ts";
+import type { BotOwnSkill } from "../api/bots.ts";
+import { isChiefBot, isChiefTitle } from "./chief-title.ts";
 
 /** `message_bot` messages one bot may send per hour: a backstop behind the hop guard. */
 const MESSAGES_PER_HOUR = 30;
 const HOUR_MS = 3_600_000;
+/** HUI's bot maker's own tool (`BOT_ADMIN_TOOL`, `admin.ts`), which `catalog` lists as always on for that one bot and
+ * never as a switch. Spelled here rather than imported: `admin.ts` reads this service's types, and a constant would
+ * close an import cycle (`R10` in docs/map.md). `service.test.ts` checks the two agree. */
+const BOT_ADMIN_ALWAYS_ON = { name: "bot_admin", description: "Make and change this HUI's other bots: only its bot maker has it" };
 /** Bot-to-bot messages a chain may cross before HUI stops it. */
 export const MAX_BOT_HOPS = 3;
 const READY_TIMEOUT_MS = 60_000;
+/** How long a permanent delete waits for the bot's turn to stop before removing the chat anyway. */
+const STOP_GRACE_MS = 5_000;
 /** How often the bot list looks at SOUL.md again by itself, for a hand edit; HUI's own writes and a settled turn count at once. */
 const SOUL_RECHECK_MS = 10_000;
 /** A bot's or session's attribution header, carrying the hop through agent replies as well as bot-to-bot tags. */
@@ -139,7 +151,7 @@ type BotPorts = {
 };
 
 /**
- * Remote workers' half of the bots that run on them (HUI-18): each worker's own Durable store holds their conversations
+ * Remote workers' half of the bots that run on them: each worker's own Durable store holds their conversations
  * and memories, and its HUI data directory their home folders with SOUL.md, reached through its host (`remote.ts`),
  * only over a live connection; nothing here connects one.
  */
@@ -230,14 +242,22 @@ export type BotServiceDeps = {
   conversations: BotConversations;
   memory: BotMemory;
   files: BotFiles;
+  /** A local bot's own skill files (`skills/` in its home); absent on a host that keeps none. */
+  skills?: BotSkillFiles;
   routines: BotRoutines;
   /** Bots on remote workers; absent, a bot can only run here. */
   workers?: BotWorkers;
   modelKeyUnavailable?: (provider: string, signal: AbortSignal) => Promise<boolean>;
   botsDir?: string;
+  /** `bot-defaults.json`, the marker of the bots HUI has seeded; absent: beside the registry's own file. */
+  defaultsFile?: string;
+  /** The bots HUI ships, seeded once at a start; absent: `SHIPPED_BOTS`. */
+  shippedBots?: readonly ShippedBot[];
   now?: () => number;
   messagesPerHour?: number;
   readyTimeoutMs?: number;
+  /** A permanent delete's graceful stop; absent, `STOP_GRACE_MS`. */
+  stopGraceMs?: number;
   /** Totals sessions' spend; absent, Durable sessions report their store unavailable. */
   usage?: (records: readonly SessionRecord[]) => Promise<UsageTotals>;
   report?: (event: { level: "info" | "warning" | "error"; action: string; summary: string; detail?: string }) => void;
@@ -270,9 +290,12 @@ export class BotService {
   readonly #sessions: BotSessions;
   readonly #deps: BotServiceDeps;
   readonly #botsDir: string;
+  readonly #defaultsFile: string;
+  readonly #shippedBots: readonly ShippedBot[];
   readonly #now: () => number;
   readonly #messagesPerHour: number;
   readonly #readyTimeoutMs: number;
+  readonly #stopGraceMs: number;
   /** `message_bot` send times per bot over the last hour; memory only. */
   #sent = new Map<string, number[]>();
   /** Newest message per bot, from its live transcript or one store read while no session holds it. */
@@ -280,6 +303,8 @@ export class BotService {
   /** Bots on a worker whose newest message, or whether they have a SOUL.md, is being read there, in the background. */
   #reading = new Set<string>();
   #readingSouls = new Set<string>();
+  /** The seeding run in flight: two starts in one process create each shipped bot once. */
+  #seeding: Promise<{ created: number; adopted: number }> | undefined;
   /** Whether each bot has a soul, and the chat state it was read in: the bot list asks every second, and only a turn
    * (the bot writing SOUL.md), HUI's own write or a hand edit (`SOUL_RECHECK_MS`) can change it. */
   #souls = new Map<string, { key: string; soul: boolean }>();
@@ -289,9 +314,12 @@ export class BotService {
     this.#registry = deps.registry;
     this.#sessions = deps.sessions;
     this.#botsDir = deps.botsDir ?? BOTS_DIR;
+    this.#defaultsFile = deps.defaultsFile ?? join(dirname(this.#registry.file), "bot-defaults.json");
+    this.#shippedBots = deps.shippedBots ?? SHIPPED_BOTS;
     this.#now = deps.now ?? Date.now;
     this.#messagesPerHour = deps.messagesPerHour ?? MESSAGES_PER_HOUR;
     this.#readyTimeoutMs = deps.readyTimeoutMs ?? READY_TIMEOUT_MS;
+    this.#stopGraceMs = deps.stopGraceMs ?? STOP_GRACE_MS;
     // A worker's runs go on while HUI is away from it: its chats' newest messages are read again once it is back, and
     // its bots' tool and skill lists checked against their documents there.
     deps.workers?.onConnected((id) => {
@@ -331,9 +359,97 @@ export class BotService {
     return bot ? { id: bot.id, handle: bot.handle, name: bot.name } : undefined;
   }
 
+  /** The same shape as `identity`, found by handle instead of id: what a bot tag in a transcript (`[from @handle] `)
+   * resolves to. From the last registry read. */
+  byHandle(handle: string): { id: string; handle: string; name: string } | undefined {
+    const bot = this.#registry.cached.find((candidate) => candidate.handle === handle);
+    return bot ? { id: bot.id, handle: bot.handle, name: bot.name } : undefined;
+  }
+
+  /** Whether the bot with this id is HUI's own bot maker, and still active: it, and only it, may make and change bots for
+   * the operator. From the last registry read, like `identity`. */
+  canConfigureBots(botId: string): boolean {
+    const bot = this.#registry.cached.find((candidate) => candidate.id === botId);
+    return bot?.shipped === "steve" && !bot.archived;
+  }
+
+  /** The shipped-bot key a bot carries (`defaults.ts`), by id, handle or name: undefined for every bot the operator made.
+   * Never part of a view: HUI's own bots are not templates. */
+  async shippedKey(target: string): Promise<string | undefined> {
+    return (await this.resolve(target)).shipped;
+  }
+
+  /**
+   * HUI's own bots (`SHIPPED_BOTS`), created once and recorded in `bot-defaults.json` so that archiving or deleting one
+   * never brings it back. Called at a gateway's start (`backend.ts`), after the Durable store opened: a shipped bot's
+   * chat is an ordinary Durable conversation. Each create and its marker write happen together, so a crash between
+   * them adopts the record at the next start instead of creating a second one. A `bots.json` or a marker that cannot be
+   * read skips the seeding of that boot (reported, and the marker is never overwritten).
+   */
+  seedDefaults(): Promise<{ created: number; adopted: number }> {
+    // One run at a time: the marker is read before anything is made, so two runs would both find it empty.
+    return this.#seeding ??= this.#seedDefaults().finally(() => { this.#seeding = undefined; });
+  }
+
+  async #seedDefaults(): Promise<{ created: number; adopted: number }> {
+    let records: readonly BotRecord[];
+    try {
+      records = await this.#registry.list();
+    } catch (error) {
+      this.#report("warning", "bot_defaults_registry_unreadable", "HUI's own bots were not created: bots.json could not be read", error);
+      return { created: 0, adopted: 0 };
+    }
+    const store = new DefaultBotsStore(this.#defaultsFile);
+    const read = await store.read();
+    if (!read.ok) {
+      this.#report("warning", "bot_defaults_marker_unreadable", "HUI's own bots were not created: bot-defaults.json could not be read, and HUI left it as it is", new Error(read.problem));
+      return { created: 0, adopted: 0 };
+    }
+    const plan = planShippedBots(this.#shippedBots, read.marker, records, new Date(this.#now()).toISOString());
+    let marker: DefaultBotsFile = plan.marker;
+    // A record already marked while the marker lost it: the marker follows the record, never a second bot.
+    if (plan.adopt.length) await this.#writeMarker(store, marker);
+    let created = 0;
+    for (const def of plan.create) {
+      let bot: BotView;
+      try {
+        bot = await this.create(shippedBotInput(def), { shipped: def.key });
+      } catch (error) {
+        this.#report("warning", "bot_defaults_seed_failed", `${def.name}, one of HUI's own bots, could not be created; HUI tries again at its next start`, error);
+        continue;
+      }
+      // Written at once, so a start that stops here finds the bot seeded rather than making a second one.
+      marker = { ...marker, seeded: { ...marker.seeded, [def.key]: { at: new Date(this.#now()).toISOString(), botId: bot.id, handle: bot.handle } } };
+      await this.#writeMarker(store, marker);
+      created += 1;
+      if (bot.handle !== def.key) {
+        this.#report("warning", "bot_defaults_handle_renamed", `@${def.key} was taken, so ${def.name}, one of HUI's own bots, is @${bot.handle}`);
+      }
+    }
+    return { created, adopted: plan.adopt.length };
+  }
+
+  /** The marker as it stands. A write that fails leaves it to the next start, which adopts the records it already made. */
+  async #writeMarker(store: DefaultBotsStore, marker: DefaultBotsFile): Promise<void> {
+    try {
+      await store.write(marker);
+    } catch (error) {
+      this.#report("warning", "bot_defaults_marker_write_failed", "bot-defaults.json could not be written; HUI adopts the bots it already made at its next start", error);
+    }
+  }
+
   /** The bot whose chat this session is. The registry decides: a record whose bot is gone is an ordinary session. */
   async botForSession(sessionId: string): Promise<BotRecord | undefined> {
     return (await this.#registry.list()).find((bot) => bot.sessionId === sessionId);
+  }
+
+  /** Whether the bot is a chief of staff (`chief-title.ts`): its record's `chief`, else its title. Only a chief's chat
+   * carries its delegation rule, and a worker's host asks this before each of that chat's prompts. From the last registry
+   * read, and read now for a bot it does not hold yet (the first prompt after a restart). */
+  async isChief(botId: string): Promise<boolean> {
+    const cached = this.#registry.cached.find((candidate) => candidate.id === botId);
+    const bot = cached ?? (await this.#registry.list()).find((candidate) => candidate.id === botId);
+    return isChiefBot(bot);
   }
 
   /**
@@ -346,8 +462,11 @@ export class BotService {
    * speaks first. On a worker, its home folder, SOUL.md and conversation are
    * made there, its chat is a remote session (the first turn goes through it
    * like any message), and HUI must be connected to the worker.
+   *
+   * `internal.shipped` is HUI's own (`seedDefaults`): the key of the bot HUI ships this creates, marked on its record and
+   * never in a view. No request reaches it.
    */
-  async create(body: unknown): Promise<BotView> {
+  async create(body: unknown, internal: { shipped?: string } = {}): Promise<BotView> {
     const input = normalizeBotInput(body);
     if (input.handle && (await this.#registry.list()).some((bot) => bot.handle === input.handle)) {
       throw new BotConflictError(`@${input.handle} is already taken.`);
@@ -438,7 +557,9 @@ export class BotService {
           handle: input.handle ?? uniqueHandle(handleFromName(input.name), handles),
           name: input.name,
           ...(input.title ? { title: input.title } : {}),
+          ...(isChiefTitle(input.title) ? { chief: true as const } : {}),
           ...(input.description ? { description: input.description } : {}),
+          ...(input.group ? { group: input.group } : {}),
           ...(tagging ? { tagging } : {}),
           cwd,
           ...(worker ? { worker: worker.id } : {}),
@@ -450,6 +571,7 @@ export class BotService {
           ...(input.voice ? { voice: input.voice } : {}),
           ...(input.hidden ? { hidden: true } : {}),
           ...mirrored(access ?? NOTHING_OFF),
+          ...(internal.shipped ? { shipped: internal.shipped } : {}),
           split: true,
           sessionId: session.id,
           createdAt: now,
@@ -580,6 +702,9 @@ export class BotService {
    * archived bot's chat, or one that can't start, gets only the tools every chat has (`live: false`). Its pending
    * access request comes along, so the Tools & skills page can answer it too. A bot on a worker: from its document and offer
    * there, skills by their mirrored paths; while HUI is not connected to the worker, a 503 that names it.
+   *
+   * For HUI's bot maker it also shows `bot_admin` as always on: the tool that makes and changes bots is his alone and
+   * nobody's to turn off, so it is not a switch in anyone's list.
    */
   async catalog(target: string): Promise<BotCatalog> {
     const bot = await this.resolve(target);
@@ -590,15 +715,49 @@ export class BotService {
     const [access, offer] = await Promise.all([conversations.access(reference), conversations.offer(reference, bot.cwd)]);
     await this.#mirror(bot.id, access);
     const request = this.#accessRequest(bot);
+    // HUI's bot maker also has `BOT_ADMIN_ALWAYS_ON`: the tool that makes and changes bots is his alone, and nobody's
+    // to turn off, so it is not a switch in anyone's list.
     return {
       tools: offer.tools.map((tool) => ({ ...tool, enabled: !access.disabledTools.includes(tool.name) })),
       skills: offer.skills.map((skill) => ({ ...skill, enabled: !access.disabledSkills.some((ref) => sameSkill(ref, skill)) })),
-      alwaysOn: offer.alwaysOn,
+      alwaysOn: this.canConfigureBots(bot.id) ? [...offer.alwaysOn, BOT_ADMIN_ALWAYS_ON] : offer.alwaysOn,
       disabledTools: access.disabledTools,
       disabledSkills: access.disabledSkills,
       live: offer.live,
       ...(request ? { request } : {}),
     };
+  }
+
+  /** One of a bot's own skills: the SKILL.md the operator edits in Tools & skills. Local bots only; a worker's
+   * files are edited on that worker. */
+  async ownSkill(target: string, name: string): Promise<BotOwnSkill> {
+    const bot = await this.resolve(target);
+    if (bot.worker) throw new BotConflictError("This bot runs on a worker; edit its skills in that worker's Files view.");
+    const skills = this.#deps.skills;
+    if (!skills) throw new BotConflictError("This gateway cannot read bots' own skills.");
+    if (!BOT_SKILL_NAME.test(name)) throw new BotInputError("That is not a skill name.");
+    const skill = (await skills.read(bot.id)).find((entry) => entry.name === name);
+    if (!skill) throw new BotNotFoundError(`No skill named ${name} in ${bot.name}'s own skills.`);
+    return { name, text: skill.text };
+  }
+
+  /** Replaces one own skill's SKILL.md; the files beside it stay. The folder name and the frontmatter name stay equal, so
+   * the skill keeps loading. */
+  async setOwnSkill(target: string, name: string, text: unknown): Promise<BotOwnSkill> {
+    const bot = await this.resolve(target);
+    if (bot.worker) throw new BotConflictError("This bot runs on a worker; edit its skills in that worker's Files view.");
+    const skills = this.#deps.skills;
+    if (!skills) throw new BotConflictError("This gateway cannot change bots' own skills.");
+    if (!BOT_SKILL_NAME.test(name)) throw new BotInputError("That is not a skill name.");
+    if (typeof text !== "string") throw new BotInputError("The skill text must be text.");
+    if (!text.trim()) throw new BotInputError("The skill text cannot be empty.");
+    if (Buffer.byteLength(text, "utf8") > 256 * 1024) throw new BotInputError("The skill text is larger than 256 KB.");
+    const frontmatter = /^---\n([\s\S]*?)\n---/u.exec(text)?.[1] ?? "";
+    const declared = /^name:\s*(.+)$/mu.exec(frontmatter)?.[1]?.trim().replace(/^["']|["']$/gu, "");
+    if (!declared) throw new BotInputError(`A SKILL.md needs frontmatter with a name, and the name must be ${name}.`);
+    if (declared !== name) throw new BotInputError(`The frontmatter name is ${declared}; keep it ${name}, the folder's name.`);
+    await skills.write(bot.id, [{ name, text }]);
+    return { name, text };
   }
 
   /** The access request the bot's chat is waiting on, if any. */
@@ -692,7 +851,7 @@ export class BotService {
     if (bot.archived) throw new BotConflictError("An archived bot cannot change its profile.");
     const origins = runTurnOrigins((await this.#deps.readSessions()).find((record) => record.id === callerSessionId)?.runPrompt, runOrigins);
     if (origins.some((origin) => origin.kind !== "operator" && origin.kind !== "kickoff")) {
-      throw new BotConflictError("Only the operator changes your name, title or look, and this turn was started by a routine, a trigger, another bot, a session or your import. Ask the operator instead.");
+      throw new BotConflictError("Only the operator changes your name, title or look, and this turn was started by a routine, a trigger, another bot, a subagent's report, a session or your import. Ask the operator instead.");
     }
     const unknown = Object.keys(params).filter((key) => !PROFILE_KEYS.includes(key));
     if (unknown.length) throw new BotInputError(`set_profile takes ${PROFILE_KEYS.join(", ")} only, not ${unknown.join(", ")}.`);
@@ -739,14 +898,28 @@ export class BotService {
   }
 
   /** Withdraws the messages still waiting in HUI's queue for the bot (they would start a new turn once the current one
-   * stops), then stops a running turn. */
-  async #quiet(bot: BotRecord, action: string): Promise<void> {
+   * stops), then stops a running turn. With `graceMs`, a turn that will not settle is detached after that grace instead
+   * of holding the caller: a permanent delete removes its chat and disposes the runtime anyway. */
+  async #quiet(bot: BotRecord, action: string, graceMs?: number): Promise<void> {
     for (const item of this.#sessions.snapshot(bot.sessionId).queue.items ?? []) {
       try { this.#sessions.removeFollowUp(bot.sessionId, item.id); } catch { /* sent meanwhile */ }
     }
     const status = this.#sessions.status(bot.sessionId);
     if (status === "running" || status === "waiting") {
-      await this.#sessions.abort(bot.sessionId).catch((error: unknown) => this.#report("warning", action, `@${bot.handle}'s turn could not be stopped`, error));
+      const stopping = this.#sessions.abort(bot.sessionId).catch((error: unknown) => this.#report("warning", action, `@${bot.handle}'s turn could not be stopped`, error));
+      if (graceMs === undefined) {
+        await stopping;
+        return;
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const graceOver = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), graceMs); });
+      try {
+        if (await Promise.race([stopping.then(() => false), graceOver])) {
+          this.#report("warning", "bot_delete_stop_timeout", `@${bot.handle}'s turn did not stop within ${graceMs} ms`, "The chat is removed and its runtime disposed, detaching the turn.");
+        }
+      } finally {
+        clearTimeout(timer);
+      }
     }
   }
 
@@ -777,12 +950,14 @@ export class BotService {
 
   /**
    * Deletes a bot for good, active or archived: withdraws messages still queued
-   * for it and stops a running turn; its conversation stops being a bot's chat
-   * and its memory is turned off and deleted (`BotConversations.forget`; the raw
-   * conversation stays in the Durable store, which cannot delete one, and HUI
-   * never opens it again); then every Automation task aimed at its chat, the
-   * chat's session record (its runtime stops), its home folder with everything
-   * in it (SOUL.md and every file HUI or the bot put there), and the bot. A
+   * for it and stops a running turn (waiting a bounded grace, then detaching a
+   * turn whose tool ignores Stop, which the chat's removal disposes); its
+   * conversation stops being a bot's chat and its memory is turned off and
+   * deleted (`BotConversations.forget`; the raw conversation stays in the
+   * Durable store, which cannot delete one, and HUI never opens it again); then
+   * every Automation task aimed at its chat, the chat's session record (its
+   * runtime stops), its home folder with everything in it (SOUL.md and every
+   * file HUI or the bot put there), and the bot. A
    * working directory the operator chose is never touched: when it lies inside
    * the home folder, only SOUL.md goes. Each step can run again, so deleting
    * again finishes what an interrupted attempt left.
@@ -796,7 +971,9 @@ export class BotService {
   async delete(target: string): Promise<{ queued: boolean }> {
     const bot = await this.resolve(target);
     if (!bot.worker) await this.#factsOf(bot).retire(bot.id);
-    await this.#quiet(bot, "bot_delete_stop_failed");
+    // The chat's removal disposes its runtime, so a turn whose tool ignores Stop must not hold the delete open: the
+    // stop is graceful for a bounded grace and the removal then detaches whatever is left.
+    await this.#quiet(bot, "bot_delete_stop_failed", this.#stopGraceMs);
     const record = (await this.#deps.readSessions()).find((candidate) => candidate.id === bot.sessionId);
     let queued = false;
     if (bot.worker) {
@@ -940,9 +1117,10 @@ export class BotService {
   /**
    * Delivers an operator's message. Without `wait`: `sent` (prompted) or
    * `queued` (a follow-up, or steering when requested). With it: the outcome of the run that answers it,
-   * `needs-input` as soon as that run asks a question, or `timeout`.
+   * `needs-input` as soon as that run asks a question, or `timeout`. `whenBusy: "refuse"` never queues: a chat that is
+   * not idle rejects with `SessionBusyError`, so a report that must not wait behind a turn is simply refused.
    */
-  async send(target: string, message: { text: string; attachments?: readonly PromptAttachment[]; whenBusy?: "followUp" | "steer" }, wait?: { timeoutMs: number; signal?: AbortSignal }): Promise<BotMessageResult> {
+  async send(target: string, message: { text: string; attachments?: readonly PromptAttachment[]; whenBusy?: "followUp" | "steer" | "refuse" }, wait?: { timeoutMs: number; signal?: AbortSignal }): Promise<BotMessageResult> {
     const bot = await this.resolve(target);
     if (bot.archived) throw new BotConflictError(`@${bot.handle} is archived. Restore it before messaging it.`);
     const record = await this.#sessionOf(bot);
@@ -954,7 +1132,7 @@ export class BotService {
    * What a GPT-Live call with the bot starts from: the bot, and its memory's view when it can be read (a call goes on
    * without it).
    */
-  async callContext(target: string): Promise<{ bot: BotRecord; view?: string; soul?: string }> {
+  async callContext(target: string): Promise<{ bot: BotRecord; view?: string; soul?: string; recent?: string }> {
     const bot = await this.resolve(target);
     if (bot.archived) throw new BotConflictError(`@${bot.handle} is archived. Restore it before calling it.`);
     const record = (await this.#deps.readSessions()).find((candidate) => candidate.id === bot.sessionId);
@@ -965,7 +1143,9 @@ export class BotService {
       // Its persona on the call too, read where its chat runs; a call goes on without one.
       ports.files.read(bot.id, "soul").catch(() => undefined),
     ]);
-    return { bot, ...(view ? { view } : {}), ...(soul ? { soul } : {}) };
+    // The newest messages verbatim, past the memory's summaries: a handoff given minutes before the call is still there.
+    const recent = recentMessages(this.#sessions.transcript(bot.sessionId), { name: bot.name, maxBytes: CALL_LIMITS.recentBytes });
+    return { bot, ...(view ? { view } : {}), ...(soul ? { soul } : {}), ...(recent ? { recent } : {}) };
   }
 
   /** A call's record into the bot's chat (one card) and so its memory (its transcript and summary). */
@@ -1296,7 +1476,7 @@ export class BotService {
     if (recent.length >= this.#messagesPerHour) {
       throw new BotConflictError(`${sender ? `@${sender.handle}` : "This session"} already sent ${this.#messagesPerHour} bot messages in the last hour. Wait before sending more.`);
     }
-    const from = sender ? `[from @${sender.handle}${hop === 1 ? "" : ` · hop ${hop}`}] ` : agentTagPrefix(caller.title, caller.id, hop);
+    const from = sender ? botTagPrefix(sender.handle, hop) : agentTagPrefix(caller.title, caller.id, hop);
     const delivery = await this.#deliver(record, `${from}${message}`, undefined, undefined, undefined, "steer");
     this.#sent.set(key, [...recent, now]);
     return { text: `Queued for ${target ? `@${target.handle}` : to}.`, to: target?.handle ?? to, status: delivery.status };
@@ -1322,6 +1502,12 @@ export class BotService {
     return self ? botsSection(self, bots.filter((bot) => bot.id !== self.id)) : undefined;
   }
 
+  /** Whether a bot's chat runs on `workerId`: what a worker's `bot.project` proves before answering with the bot's
+   * project directory, without building the `bots` section it does not send. */
+  async runsOn(workerId: string, botId: string): Promise<boolean> {
+    return (await this.#registry.list()).some((bot) => bot.id === botId && bot.worker === workerId);
+  }
+
   /** The section a worker's host asks for: a session's there, or a bot's whose chat runs on that worker only. */
   async workerSection(workerId: string, botId?: string): Promise<string | undefined> {
     if (botId === undefined) return this.section();
@@ -1340,7 +1526,7 @@ export class BotService {
     // A worker's bot: what the worker last reported, never a request to it.
     const memory = reference ? await Promise.resolve().then(() => this.#ports(bot).memory.status(reference)).catch(() => undefined) : undefined;
     const lastMessage = await this.#lastMessage(bot, record);
-    const { worker, split: _split, ...stored } = bot;
+    const { worker, split: _split, shipped: _shipped, ...stored } = bot;
     const soul = await this.#hasSoul(bot, record);
     return {
       ...stored,
@@ -1506,14 +1692,15 @@ export class BotService {
 
   /** A prompt while idle, else a follow-up or requested steering; with `wait`, also the outcome of the run that answers it. Every bot turn
    * HUI starts passes here (messages, routines, `message_bot`, calls' hand-offs, a new bot's first turn), and so does a
-   * bot's reply to a session. */
+   * bot's reply to a session. `whenBusy: "refuse"` answers a chat that is not idle with `SessionBusyError` and queues
+   * nothing, not even when another prompt wins the idle moment it waited on. */
   async #deliver(
     record: SessionRecord,
     text: string,
     attachments: readonly PromptAttachment[] | undefined,
     wait?: WaitOptions,
     promptOptions?: RuntimePromptOptions,
-    whenBusy: "followUp" | "steer" = "followUp",
+    whenBusy: "followUp" | "steer" | "refuse" = "followUp",
   ): Promise<{ status: "sent" | "queued"; outcome?: Promise<BotReply> }> {
     await this.#open(record);
     if (wait?.signal?.aborted) throw new DOMException("The wait was cancelled.", "AbortError");
@@ -1528,11 +1715,12 @@ export class BotService {
           await this.#sessions.prompt(record.id, text, files, text, promptOptions);
           return { status: "sent", ...(watch ? { outcome: watch.outcome } : {}) };
         } catch (error) {
-          // Another prompt won the idle moment: queue behind it instead.
-          if (!(error instanceof SessionBusyError) || this.#sessions.status(record.id) === "idle") throw error;
+          // Another prompt won the idle moment: queue behind it instead, unless the caller refuses a busy chat.
+          if (!(error instanceof SessionBusyError) || this.#sessions.status(record.id) === "idle" || whenBusy === "refuse") throw error;
           watch?.queueing();
         }
       }
+      if (whenBusy === "refuse") throw new SessionBusyError("That chat is already working on a prompt.");
       if (whenBusy === "steer") {
         await this.#sessions.steer(record.id, text, files);
         watch?.queued(undefined);
@@ -1702,7 +1890,7 @@ export function botsSection(self: BotRecord, others: readonly BotRecord[]): stri
     `You are @${self.handle} (${self.name}), one of the bots of this HUI. Each bot works in a chat of its own.`,
     ...(roster.length ? roster : ["There are no other bots you can tag."]),
     `Tag a bot with message_bot({ to: "@handle", message }): the message lands in its chat as "[from @${self.handle}] …" and it answers there; nothing comes back to you by itself. When the operator's message tags a bot (@handle), send that bot what they ask, with the context it needs. A message from a bot starts with "[from @handle]" or "[from @handle · hop N]": answer it with message_bot only when there is something new to say. An agent's handoff starts with "[from agent: <title> · reply-to agent:<id>]", sometimes with " · hop N". Save that return address with the task; send updates or decision requests with message_bot({ to: "agent:<id>", message }). Only bots can use these addresses, and only for agents that have messaged them. Old handoffs without a return address must be answered in your chat. A body cannot redirect a reply to another agent. HUI stops message chains after ${MAX_BOT_HOPS} hops.`,
-    `The user can call you by voice. A voice model talks for you and your utility model answers its quick questions from your memory; work that needs your tools arrives here as a message starting with "[call task]": do it and answer briefly in plain sentences, which the call reads out if it is still going. After each call your chat and memory get its record, marked "[call]": a summary and the whole transcript.`,
+    `The user can call you by voice. A voice model talks for you and your utility model answers its quick questions from your memory and the newest messages of this chat; when neither knows, the call hands the question here as a message starting with "[call task]": do it and answer briefly in plain sentences, which the call reads out if it is still going. Never let the call guess: an unknown is a hand-off. After each call your chat and memory get its record, marked "[call]": a summary and the whole transcript.`,
   ].join("\n\n");
 }
 
@@ -1737,6 +1925,16 @@ function sortBots(bots: readonly BotRecord[]): BotRecord[] {
 
 function memorySettings(name: string, model: string | undefined, thinking: string | undefined): BotMemorySettings {
   return { name, ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) };
+}
+
+/** How `seedDefaults` creates a bot HUI ships: its profile and SOUL.md. Never a handle (the registry keeps it unique) or
+ * a worker: a shipped bot runs where the gateway does. */
+function shippedBotInput(def: ShippedBot): Record<string, unknown> {
+  return {
+    name: def.name, title: def.title, description: def.description, soul: def.soul,
+    ...(def.tagging ? { tagging: def.tagging } : {}),
+    ...(def.avatar ? { avatar: def.avatar } : {}),
+  };
 }
 
 /** Only the fields of the shared contract, whatever else the memory reports. */
@@ -1886,6 +2084,8 @@ function patched(bot: BotRecord, patch: BotPatch, cwd: string | undefined, updat
     else delete next.hidden;
   }
   if (patch.split) next.split = true;
+  // A chief title gives the role, and the record keeps it: renaming the bot later never takes its delegation away.
+  if (isChiefTitle(next.title)) next.chief = true;
   return next;
 }
 

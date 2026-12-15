@@ -9,6 +9,8 @@ export type VscodeProviderPreference = Static<typeof VscodeProviderPreference>;
 
 export const BrowserSettings = Type.Object({
   enabled: Type.Boolean(), headless: Type.Boolean(), executablePath: Type.String(), mirrorState: Type.Boolean(),
+  /** Pages agents may reach; empty is anywhere. */
+  allowedOrigins: Type.Array(Type.String()),
 }, { $id: "BrowserSettings" });
 export type BrowserSettings = Static<typeof BrowserSettings>;
 
@@ -17,35 +19,96 @@ export const VscodeSettings = Type.Object({
 }, { $id: "VscodeSettings" });
 export type VscodeSettings = Static<typeof VscodeSettings>;
 
-const TypefaceId = Type.Union([
-  Type.Literal("instrument-sans"), Type.Literal("geist"), Type.Literal("dm-sans"), Type.Literal("ibm-plex-sans"),
-  Type.Literal("space-grotesk"), Type.Literal("atkinson-hyperlegible"), Type.Literal("fraunces"), Type.Literal("lora"),
-  Type.Literal("jetbrains-mono"), Type.Literal("system"),
-]);
+/** What a notification's tap opens: the gateway's own address in a browser, or one of the HUI apps. An app link
+ * carries no address — `hui://open?path=/sessions/<id>` for the phone shell, `hui://sessions/<id>` for the desktop app —
+ * so it opens on the gateway that app is already connected to, and a device without the app ignores the tap. */
+export const NtfyLink = Type.Union([
+  Type.Literal("web"), Type.Literal("phone"), Type.Literal("desktop"),
+], { $id: "NtfyLink" });
+export type NtfyLink = Static<typeof NtfyLink>;
+
+/** The ntfy relay a phone or another device subscribes to. An empty topic means no relay; the server defaults to
+ * `https://ntfy.sh`, and `HUI_NTFY_TOKEN` in the gateway's environment authenticates a protected topic without the
+ * token ever entering settings or a payload. */
+export const NtfySettings = Type.Object({
+  server: Type.String(), topic: Type.String(), link: NtfyLink,
+}, { $id: "NtfySettings" });
+export type NtfySettings = Static<typeof NtfySettings>;
+
+/** Web Push to this browser or a phone: off until the operator enables it on a device. `subject` is the VAPID `sub`
+ * claim, a `mailto:` or `https:` contact address a push service may use for this gateway; empty omits the claim. The
+ * gateway's private VAPID key never enters settings or a payload: it stays in `CONFIG_DIR/notifications/vapid.json`. */
+export const PushSettings = Type.Object({
+  enabled: Type.Boolean(), subject: Type.String(),
+}, { $id: "PushSettings" });
+export type PushSettings = Static<typeof PushSettings>;
+
+/**
+ * Dictation: the operator's microphone through a provider the gateway already holds. `provider` is `auto` or one of
+ * PI's provider ids, `model` empty for `whisper-1`, `language` empty for whatever the provider detects, and `command`
+ * the local command a whisper.cpp provider would run.
+ */
+export const DictationSettings = Type.Object({
+  provider: Type.String(), model: Type.String(), language: Type.String(), command: Type.String(),
+}, { $id: "DictationSettings" });
+export type DictationSettings = Static<typeof DictationSettings>;
+
+/** How HUI drives Autonomous sessions: by itself with the `supervisor` route or the utility model, or by its own rules
+ * alone with no model call at all. */
+export const SupervisorMode = Type.Union([Type.Literal("auto"), Type.Literal("rules-only")], { $id: "SupervisorMode" });
+export type SupervisorMode = Static<typeof SupervisorMode>;
+
+/** The mode a new session starts in when nobody picks one, `off` unless the operator saves another: the operator drives
+ * that session and no supervisor continues it. `plan-first` submits a plan and stops for approval, and `full-auto`
+ * records the plan and carries on to a draft pull request. */
+export const AutonomousDefault = Type.Union([
+  Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"),
+], { $id: "AutonomousDefault" });
+export type AutonomousDefault = Static<typeof AutonomousDefault>;
+
+/** HUI's own defaults for the sessions it runs, which never reach PI. */
+export const SessionDefaults = Type.Object({
+  /** `auto` drives an Autonomous session that stopped; `rules-only` only resumes and escalates, never asks a model. */
+  supervisorMode: SupervisorMode,
+  /** What New session offers a session nobody chose a mode for. */
+  autonomousDefault: AutonomousDefault,
+}, { $id: "SessionDefaults" });
+export type SessionDefaults = Static<typeof SessionDefaults>;
 
 /** HUI's default reasoning is one of PI's levels: Ultra is the orchestrating session's own choice. */
 const SavedReasoningLevel = Type.Exclude(ThinkingLevel, Type.Literal("ultra"));
 
 export const Settings = Type.Object({
-  theme: Type.String(),
-  themeMode: Type.Union([Type.Literal("system"), Type.Literal("light"), Type.Literal("dark")]),
-  accent: Type.String(), fontUi: TypefaceId, fontChat: TypefaceId, fontTerminal: Type.String(),
-  textScale: Type.Union([Type.Literal(90), Type.Literal(100), Type.Literal(110), Type.Literal(125), Type.Literal(140)]),
+  // A tool's own mark and icon stay on the gateway: the icon files live in its config directory, so every device
+  // that draws a tool call reads them from the gateway that serves it. Appearance is not here: a theme, colour
+  // mode, accent, typeface, text size or chat preference belongs to the device that shows it.
   chat: Type.Object({
-    messageWidth: Type.Union([Type.Literal("compact"), Type.Literal("comfortable"), Type.Literal("wide")]),
-    collapseTaskProgress: Type.Boolean(), sendShortcut: Type.Union([Type.Literal("enter"), Type.Literal("modifierEnter")]),
-    githubEmbeds: Type.Boolean(), datadogEmbeds: Type.Boolean(),
     toolMarks: Type.Record(Type.String(), Type.String()),
     toolIcons: Type.Record(Type.String(), Type.String()),
   }),
-  profileName: Type.String(), profileHandle: Type.String(), branchPrefix: Type.String(),
+  profileName: Type.String(), profileHandle: Type.String(),
+  /** The operator's name for this gateway; empty means the machine's hostname, which `GET /__hui/health` reports. */
+  name: Type.String(),
+  branchPrefix: Type.String(),
   browser: BrowserSettings, codemode: Type.Object({ enabled: Type.Boolean() }), questions: Type.Object({ timeoutMinutes: Type.Number() }),
+  /** What HUI does by itself in the sessions it runs; see `SessionDefaults`. */
+  sessions: SessionDefaults,
+  /** The agent's `screen` tool: off until the operator turns it on, beside the managed browser. */
+  screen: Type.Object({ enabled: Type.Boolean() }),
   vscode: VscodeSettings, power: Type.Object({ keepAwake: Type.Boolean() }),
-  notifications: Type.Object({ tool: Type.Boolean(), runFinished: Type.Boolean(), runFailed: Type.Boolean(), needsInput: Type.Boolean() }),
+  notifications: Type.Object({
+    tool: Type.Boolean(), runFinished: Type.Boolean(), runFailed: Type.Boolean(), needsInput: Type.Boolean(),
+    ntfy: NtfySettings,
+    // Web Push: the device subscribes through the browser, and the gateway's VAPID key signs for it.
+    push: PushSettings,
+  }),
   models: Type.Object({
-    primary: Type.String(), fallback: Type.String(), utility: Type.String(),
+    primary: Type.String(),
+    fallback: Type.String({ description: "Derived from the primary: the fallback model is always whatever models.primary is. Kept for compatibility." }),
+    utility: Type.String(),
     // Empty follows PI's own defaultThinkingLevel.
     thinking: Type.Union([Type.Literal(""), SavedReasoningLevel]),
+    retryAttempts: Type.Number(),
     routes: Type.Immutable(Type.Array(Type.Object({
       name: Type.String(), description: Type.String(), model: Type.String(),
       thinking: Type.Optional(SavedReasoningLevel),
@@ -55,11 +118,12 @@ export const Settings = Type.Object({
     Type.Literal("cove"), Type.Literal("arbor"), Type.Literal("breeze"), Type.Literal("ember"), Type.Literal("juniper"),
     Type.Literal("maple"), Type.Literal("sol"), Type.Literal("spruce"), Type.Literal("vale"),
   ]) }),
+  dictation: DictationSettings,
   disabledSkills: Type.Immutable(Type.Array(Type.Object({ name: Type.String(), path: Type.String() }))),
   disabledPlugins: Type.Immutable(Type.Array(Type.Object({
     id: Type.String(), name: Type.String(), kind: Type.Union([Type.Literal("package"), Type.Literal("extension")]),
   }))),
-  labs: Type.Object({ denseObservability: Type.Boolean(), detailedDebug: Type.Boolean(), dashboard: Type.Boolean() }),
+  labs: Type.Object({ denseObservability: Type.Boolean(), detailedDebug: Type.Boolean() }),
 }, { $id: "Settings" });
 export type Settings = Static<typeof Settings>;
 

@@ -8,7 +8,10 @@ function validMetric(value: unknown): number | undefined {
 export function sanitizeMetrics(value: unknown): TranscriptMetrics {
   if (!value || typeof value !== "object") return {};
   const result: TranscriptMetrics = {};
-  for (const key of ["timestamp", "completedAt", "durationMs", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "costUsd"] as const) {
+  for (const key of [
+    "timestamp", "completedAt", "durationMs", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens",
+    "costUsd", "ttftMs", "tokensPerSecond",
+  ] as const) {
     const number = validMetric((value as Record<string, unknown>)[key]);
     if (number !== undefined && (!(key === "timestamp" || key === "completedAt") || number <= 8.64e15)) result[key] = number;
   }

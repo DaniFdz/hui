@@ -12,6 +12,7 @@ import { renderBarTip } from "./usage.ts";
 
 const source = readFileSync(new URL("./usage.ts", import.meta.url), "utf8");
 const grid = readFileSync(new URL("../styles/card-grid.css", import.meta.url), "utf8");
+const styles = readFileSync(new URL("../styles/usage.css", import.meta.url), "utf8");
 
 test("the overview cards and the rankings take their columns from the number of cards they draw", () => {
   assert.match(source, /class="usage-summary-grid hui-card-grid" style=\$\{cardGridStyle\(cards\.length\)\}/u);
@@ -35,6 +36,19 @@ test("a session that reported its own cost names the source beside the figure", 
   assert.match(source, /cost\(session\.metrics, session\.reportedCost \? 0 : session\.metrics\.unpricedCalls\)/u, "a reported cost is the whole cost, never a lower bound");
 });
 
+test("the range's labels reach HUI's control as a property, never as an attribute Lit would stringify", () => {
+  // `labels` is declared `attribute: false` (src/components/ui-sdk/date-range.ts): an attribute binding would leave the
+  // property unset and the host carrying `labels="[object Object]"`, and both fields would be named by the default.
+  assert.match(source, /<hui-date-range[^>]*\.labels=\$\{\{ from: "From", to: "To" \}\}/u, "the from and to names are bound to the property");
+  assert.doesNotMatch(source, /\slabels=\$\{/u, "an attribute binding would never reach the control");
+});
+
+test("the range's two fields keep the width the native date inputs had", () => {
+  // The SDK's field is a text input, whose own 20-character box made each end 48px wider than the browser-sized date
+  // input it replaced and pushed the reporting row's controls around.
+  assert.match(styles, /hui-date-range \.usage-date-input \{ inline-size: 133px;/u, "the native date field's own width");
+});
+
 test("every hover or focus detail opens HUI's tooltip, never the browser's", () => {
   assert.doesNotMatch(source, /\btitle=/u, "a native title would open the browser's own tooltip");
   assert.match(source, /element.className = "usage-tip"/u, "a chart bar and a calendar day explain themselves in HUI's card");
@@ -49,6 +63,11 @@ test("a donut slice and its legend row name the model, and the rest of the model
   assert.match(source, /class="usage-donut__segment"[^`]*@pointerenter=\$\{\(event: PointerEvent\) => \{ if \(event\.pointerType !== "touch"\) this\.#showTip\(event\.currentTarget as Element, detail\(segment\)\); \}\}/u, "a slice opens HUI's card instead of nothing");
   assert.match(source, /data-hui-tooltip=\$\{`\$\{detail\(segment\)\} · Click to show only these sessions`\}/u, "a legend row keeps its truncated name readable and says what pressing it does");
   assert.match(source, /index === rows\.length - 1 \? "var\(--muted\)"/u, "the other models' slice never reuses a model's colour");
+});
+
+test("a counted figure travels as a whole number, never through a fraction", () => {
+  // `number` is Intl's own format: handed to the count as it is, the frames on the way read "12.487".
+  assert.match(source, /\.format=\$\{\(frame: number\) => format\(Math\.round\(frame\)\)\}/u, "the count rounds before it formats");
 });
 
 /** A template's text with every nested template and value in place; handlers and directives drop out. */

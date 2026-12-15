@@ -3,9 +3,24 @@
  * without changing `XDG_CONFIG_HOME` for the agent's own shells. */
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const CONFIG_DIR = process.env["HUI_CONFIG_DIR"]
   || (process.env["XDG_CONFIG_HOME"] ? join(process.env["XDG_CONFIG_HOME"], "hui") : join(homedir(), ".config", "hui"));
+
+/** HUI-managed provider connections: credentials, model selections and the local servers HUI can start. PI's own
+ * models.json stays in PI's agent directory. */
+export const PROVIDERS_DIR = process.env["HUI_PROVIDERS_DIR"] || join(CONFIG_DIR, "providers");
+
+/** Trusted local modules that add JSON routes to the gateway (docs/api.md, "Extension routes"). HUI owns this
+ * directory and the enable list beside it; nothing writes there but the operator and the toggle route. */
+export const EXTENSIONS_DIR = join(CONFIG_DIR, "extensions");
+export const EXTENSIONS_FILE = join(CONFIG_DIR, "extensions.json");
+
+/** Extensions HUI ships inside its package, beside `skills/`; a config extension with the same id wins. */
+export const EXTENSIONS_BUNDLED_DIR = fileURLToPath(new URL("../../extensions/", import.meta.url));
+/** The packaged ids a fresh config has on until `extensions.json` exists. */
+export const EXTENSIONS_DEFAULTS_FILE = join(EXTENSIONS_BUNDLED_DIR, "defaults.json");
 
 export const USER_THEME_DIR = join(CONFIG_DIR, "themes");
 
@@ -31,6 +46,14 @@ export const WORKTREES_DIR = join(CONFIG_DIR, "worktrees");
  * logins persist here; it is never the operator's personal browser profile. */
 export const BROWSER_PROFILE_DIR = join(CONFIG_DIR, "browser", "profile");
 
+/** Cookies an import parked while the managed browser was stopped: mode 0600, deleted once the browser has taken
+ * them, and never inside the Chromium profile directory, whose format HUI does not touch. */
+export const BROWSER_PENDING_IMPORT_FILE = join(CONFIG_DIR, "browser", "pending-import.json");
+
+/** The operator's site secrets (mode 0600): values an agent may type into a
+ * login form without ever seeing them. Never part of the synced settings file. */
+export const BROWSER_SECRETS_FILE = join(CONFIG_DIR, "browser-secrets.json");
+
 /** The VS Code view's openvscode-server: its server data, user data and
  * extensions, the connection-token file of the running server and its pid. */
 export const VSCODE_DIR = join(CONFIG_DIR, "vscode");
@@ -49,3 +72,9 @@ export const WATCHER_LOG_DIR = join(CONFIG_DIR, "watchers");
 
 /** How many images each model takes per request, as its provider's rejections taught the image limits. */
 export const IMAGE_CAPS_FILE = join(CONFIG_DIR, "image-caps.json");
+
+/** HUI-owned MCP connectors: definitions, private header/env secrets (0600), and OAuth 2.1 tokens (0600). */
+export const CONNECTORS_FILE = join(CONFIG_DIR, "connectors.json");
+export const CONNECTORS_SECRETS_FILE = join(CONFIG_DIR, "connectors-secrets.json");
+export const CONNECTORS_AUTH_FILE = join(CONFIG_DIR, "connectors-auth.json");
+

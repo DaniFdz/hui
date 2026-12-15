@@ -9,7 +9,10 @@ import { sumUsage, usageChartDays, usageComparison, usageCost, usageDailyCsv, us
 import { downloadTextFile } from "../lib/download.ts";
 import { icons } from "../lib/icons.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import "../components/hui-count.ts";
 import { renderPicker } from "../views/settings-picker.ts";
+// Registers `<hui-date-range>`, HUI's date range: the SDK's picker where the browser supports one, HUI's own inputs below it.
+import "./ui-sdk/date-range.ts";
 
 loadViewAssets(() => import("../styles/usage.css"));
 
@@ -43,7 +46,7 @@ const percent = (part: number, whole: number) => `${(part / whole * 100).toFixed
 /** The period a bar selects, ready to become the reporting range. */
 type Selection = { from: string; to: string; label: string; metrics: UsageMetrics; report: UsageReport };
 
-function statCard(label: string, value: string, detail: string, delta?: { change: number; against: string }) {
+function statCard(label: string, value: string | TemplateResult, detail: string, delta?: { change: number; against: string }) {
   const tone = delta === undefined || delta.change === 0 ? "flat" : delta.change > 0 ? "up" : "down";
   const marker = delta === undefined || delta.change === 0 ? "•" : delta.change > 0 ? "▲" : "▼";
   return html`<article class="usage-stat"><span class="usage-stat__label">${label}</span><strong class="usage-stat__value">${value}</strong><small class="usage-stat__detail">${detail}</small>
@@ -64,9 +67,14 @@ export function renderBarTip(label: string, metrics: UsageMetrics, models: reado
   </div>`;
 }
 
-function summary(title: string, value: string, description: string) {
+function summary(title: string, value: string | TemplateResult, description: string) {
   return html`<article class="stat usage-summary-card"><span class="usage-summary-title">${title}</span><strong class="usage-summary-value">${value}</strong><small class="usage-summary-sub">${description}</small></article>`;
 }
+
+/** A reported count, which travels from the figure it showed to this one instead of jumping to it. Every count is
+ * whole, so the frames on the way are read as one at every step. */
+const counted = (value: number, format: (value: number) => string) =>
+  html`<hui-count .value=${value} .format=${(frame: number) => format(Math.round(frame))}>${format(value)}</hui-count>`;
 
 function skeleton() {
   return html`<section class="settings-group usage-panel usage-loading-card" data-testid="usage-loading">
@@ -240,11 +248,11 @@ export class HuiUsagePage extends LitElement {
       ? compared.previous.errors / (compared.previous.userMessages + compared.previous.assistantMessages)
       : null;
     return html`<section class="usage-stats" data-testid="usage-totals">
-      ${statCard("Total tokens", compact(totals.totalTokens), count(totals.calls, "usage record"), delta(totals.totalTokens, compared.previous.totalTokens))}
+      ${statCard("Total tokens", counted(totals.totalTokens, compact), count(totals.calls, "usage record"), delta(totals.totalTokens, compared.previous.totalTokens))}
       ${statCard(reported ? "Cost" : "PI cost estimate", cost(totals, unpriced), reported
         ? `${count(reported, "session")} reported by its own source · recorded prices elsewhere`
         : totals.unpricedCalls ? `${count(totals.unpricedCalls, "unpriced record")}${totals.costUsd === null ? "" : " · partial estimate"}` : "Recorded prices, not a provider bill", reported ? undefined : delta(totals.costUsd, compared.previous.costUsd))}
-      ${statCard("Sessions", number(overview.sessions.length), `${number(report.coverage.readSessions)} local ${report.coverage.readSessions === 1 ? "history" : "histories"} read · ${count(report.coverage.registeredSessions, "registered session")}`)}
+      ${statCard("Sessions", counted(overview.sessions.length, number), `${number(report.coverage.readSessions)} local ${report.coverage.readSessions === 1 ? "history" : "histories"} read · ${count(report.coverage.registeredSessions, "registered session")}`)}
       ${statCard("Error rate", rate === null ? "Unavailable" : percent(rate, 1), `${count(totals.errors, "error")} across ${count(messages, "message")}`, delta(rate, previousRate))}
     </section>`;
   }
@@ -339,11 +347,11 @@ export class HuiUsagePage extends LitElement {
 
   #overviewCards(totals: UsageMetrics, overview: ReturnType<typeof usageOverview>) {
     const cards = [
-      summary("Messages", number(totals.userMessages + totals.assistantMessages), `${number(totals.userMessages)} user · ${number(totals.assistantMessages)} assistant`),
-      summary("Tool results", number(totals.toolResults), `${count(overview.tools.length, "tool")} recorded`),
+      summary("Messages", counted(totals.userMessages + totals.assistantMessages, number), `${number(totals.userMessages)} user · ${number(totals.assistantMessages)} assistant`),
+      summary("Tool results", counted(totals.toolResults, number), `${count(overview.tools.length, "tool")} recorded`),
       summary("Avg tokens / record", totals.calls ? compact(totals.totalTokens / totals.calls) : "Unavailable", "Across recorded usage metadata"),
       summary("Cache hit rate", totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens ? `${(totals.cacheReadTokens / (totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens) * 100).toFixed(1)}%` : "Unavailable", `${compact(totals.cacheReadTokens)} cache-read tokens`),
-      summary("Errors", number(totals.errors), "Recorded model and tool failures"),
+      summary("Errors", counted(totals.errors, number), "Recorded model and tool failures"),
       summary("Priced records", totals.calls ? `${number(totals.calls - totals.unpricedCalls)} / ${number(totals.calls)}` : "Unavailable", "A recorded zero is included"),
       summary("Avg cost / record", totals.calls && totals.costUsd !== null ? usageCost({ costUsd: totals.costUsd / totals.calls, unpricedCalls: totals.unpricedCalls }) : "Unavailable", "Recorded price per usage record"),
     ];
@@ -368,9 +376,8 @@ export class HuiUsagePage extends LitElement {
       <section class="settings-section"><h2 class="settings-section__heading">Reporting range</h2><div class="settings-group usage-panel usage-report__controls">
         <div class="usage-controls"><div class="settings-segmented usage-presets" role="group" aria-label="Range presets">${PRESETS.map(([preset, label]) => html`<button type="button" class="settings-segmented__btn ${state.preset === preset ? "settings-segmented__btn--active" : ""}" aria-pressed=${state.preset === preset} @click=${() => state.selectPreset(preset)}>${label}</button>`)}</div>
           <form class="usage-date-range" @submit=${(event: SubmitEvent) => { event.preventDefault(); state.applyRange(); }}>
-            <input class="usage-date-input" type="date" required aria-label="From" .value=${live(state.from)} @input=${(event: Event) => { state.from = (event.currentTarget as HTMLInputElement).value; }}>
-            <span class="usage-separator" aria-hidden="true">to</span>
-            <input class="usage-date-input" type="date" required aria-label="To" .value=${live(state.to)} @input=${(event: Event) => { state.to = (event.currentTarget as HTMLInputElement).value; }}>
+            <hui-date-range data-testid="usage-range" .from=${live(state.from)} .to=${live(state.to)} .labels=${{ from: "From", to: "To" }} required
+              @hui-input=${(event: CustomEvent<{ from: string; to: string }>) => { state.from = event.detail.from; state.to = event.detail.to; }}></hui-date-range>
             <button class="btn btn--sm" type="submit">Apply range</button>
           </form>
           <div class="usage-zone-picker">${renderPicker({ label: "Time zone", value: state.zone, options: ZONE_OPTIONS, showOptionTooltips: false, onChange: (value) => state.setZone(value === "utc" ? "utc" : "local") })}</div>

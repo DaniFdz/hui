@@ -3,8 +3,9 @@ import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
 test("Icon sets a preset, a custom emoji or no icon, and the icon survives a reload", { tags: ["SESS-033"] }, async ({ screen, hui }) => {
-  const row = screen.getByLabel("Iconic session, status idle, tool durable, stage investigation");
+  const row = screen.getByRole("link", { name: "Iconic session, status idle, tool durable" });
   const icon = async () => {
+    await hui.sessionList();
     await hui.sessionMenu("Iconic session");
     await screen.getByText("Icon", { exact: true, visible: true }).tap();
   };
@@ -49,7 +50,9 @@ test("the Icon panel's grid and custom emoji entry stay inside a phone screen", 
     }).toBe(true);
   };
   await hui.open(`/sessions/${session.id}`);
-  await screen.getByRole("button", "Open navigation").tap();
+  // `sessionList` is the one step that opens the navigation a phone keeps in a drawer: the shell draws a second
+  // "Open navigation" of its own, so a test's own press names a button that may never be on screen.
+  await hui.sessionList();
   await hui.sessionMenu("Phone icon");
   // The narrow drawer places the icon submenu over the item's label; tap the same row to the right of it.
   const iconItem = screen.getByText("Icon", { exact: true, visible: true });

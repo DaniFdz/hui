@@ -1,5 +1,5 @@
 /**
- * Bots (HUI-18): named, persistent agents, each with one forever chat whose
+ * Bots: named, persistent agents, each with one forever chat whose
  * memory is OptChat, whose persona is the SOUL.md it writes, and whose USER.md
  * and MEMORY.md hold what it knows and keeps (never exported; `home.ts`). The
  * gateway's and the `hui bot` CLI's records, limits, files, faces, kickoff and
@@ -106,8 +106,12 @@ export type BotRecord = {
   name: string;
   /** Its role, one line. */
   title?: string;
+  /** It is a Chief of Staff (`chief-title.ts`): written with a chief title, and kept when the bot is renamed. */
+  chief?: true;
   /** What it does and when to tag it, as a skill's description: what agents and other bots read to decide. */
   description?: string;
+  /** The custom session group this bot is the chief of, by label; absent for a bot that belongs to no group. */
+  group?: string;
   /** Who may tag it; absent: anyone. */
   tagging?: Exclude<BotTagging, "anyone">;
   /** Absolute working directory of its chat; on a worker, a directory there. Its persona is not here: it is SOUL.md in
@@ -141,6 +145,12 @@ export type BotRecord = {
    */
   disabledTools?: string[];
   disabledSkills?: BotSkillRef[];
+  /**
+   * HUI's own mark on a bot HUI ships (`bots/defaults.ts`): that bot's key. Never in a view and never set by a request;
+   * `bot-defaults.json` beside `bots.json` remembers that it was seeded once, so archiving or deleting it never brings
+   * it back.
+   */
+  shipped?: string;
   /** HUI session record of its chat. */
   sessionId: string;
   createdAt: string;
@@ -226,6 +236,12 @@ export const AGENT_TAG = /^\[from agent: ([^\]\n]*?)(?: · reply-to (agent:[A-Za
 /** The gateway's return address in an agent's attribution header; never one embedded in a forwarded message. */
 export function agentReplyTo(text: string | undefined): string | undefined {
   return AGENT_TAG.exec(text ?? "")?.[2];
+}
+
+/** How a bot's message starts in the chat it reaches, as `message_bot` tags it and as `create_session` tags the brief
+ * a bot starts a session with: the hop after the first. */
+export function botTagPrefix(handle: string, hop = 1): string {
+  return `[from @${handle}${hop === 1 ? "" : ` · hop ${hop}`}] `;
 }
 
 /** How a session's tag starts in the bot's chat: a sanitized title, its return address and the chain's current hop. */

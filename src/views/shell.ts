@@ -1,10 +1,7 @@
 // Shell markup adapted from OpenClaw Control UI v2026.9.5, MIT licensed.
 // HUI retains ownership of routing, session state and every callback below.
-// The shell is three regions: a compact icon rail of destinations, a contextual auxiliary sidebar (sessions, bots or
-// settings pages) and the routed main area; the right-hand Work/bot panel keeps its own component.
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { icons } from "../lib/icons.ts";
-import { icons as openclawIcons } from "../components/openclaw/icons.ts";
 import { sessionMenuShortcuts } from "../lib/session/menu-shortcuts.ts";
 import { labelDropdown, closeDropdownOnEscape } from "../lib/web-awesome.ts";
 import { renderHoverMarquee } from "../lib/hover-marquee.ts";
@@ -13,21 +10,26 @@ import { normalizeCustomSessionIcon, SESSION_ICONS, sessionGroupLabel, sessionMo
 import { subagentElapsed, subagentVisualState } from "../lib/subagent-activity.ts";
 import { customGroupOrder, sessionTreeRows, sidebarSessionGroups, type SidebarSessionGroup, type SidebarSessionOptions, type SidebarSessionTreeRow } from "../lib/session/sidebar-sessions.ts";
 import { renderSidebarSessionOptions } from "./sidebar-session-options.ts";
-import { kanbanIcon } from "./kanban.ts";
-import { isSessionStage } from "../lib/kanban.ts";
+import { treeExpandedChanges, treeExpandedIds, treeOpenedId, treeRowKey, treeRowPress } from "../components/ui-sdk/tree.ts";
 export { filterSessionGroups } from "../lib/session/sidebar-sessions.ts";
 import type { HuiPage } from "../lib/pages.ts";
+import type { ExtensionPageLink } from "../lib/extensions/pages.ts";
+import { extensionPanelIcon } from "../lib/extensions/panel-icons.ts";
 import { navigationPath } from "../lib/navigation.ts";
 import { writeSessionDrag } from "../lib/session/pane-layout.ts";
-import { applySidebarWidth, sidebarWidth, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN } from "../lib/sidebar-width.ts";
+import { resizeSidebarWithKeys, sidebarWidth, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, startSidebarResize } from "../lib/sidebar-width.ts";
 import { pullRequestAccessibleLabel } from "../lib/pull-requests.ts";
 import { pullRequestStateIcon } from "../components/pull-request-hovercard.ts";
 import { primaryJiraIssue } from "../lib/jira.ts";
 import { brandIcons } from "../lib/brand-icons.ts";
 import { sessionAccessibleName, sessionGlyph } from "../lib/session/labels.ts";
 import type { JiraBadgeData } from "../components/jira-hovercard.ts";
-import { renderBotRoster, renderNewBotButton, type BotPlace, type BotRosterProps } from "./bots.ts";
+import { renderBotAvatar, renderBotRoster, renderNewBotButton, type BotPlace, type BotRosterProps } from "./bots.ts";
+import type { BotView } from "../lib/bots/bots.ts";
+import { SIDEBAR_TABS, tabAfterKey, type SidebarTab } from "../lib/bots/roster.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import type { GatewayView } from "../lib/gateways/gateway-list.ts";
+import "../components/ui-sdk/menu.ts";
 
 // The real browser entry loads these before this view can render.
 loadViewAssets(
@@ -40,25 +42,24 @@ loadViewAssets(
 );
 
 /**
- * The app shell's three regions:
+ * The app shell, following OpenClaw's Control UI regions:
  *
- *   rail           icon-only destinations: Agents, Bots, pages and Settings
- *   aux sidebar    the active destination's list: sessions, bots or settings pages
- *   main           the routed page or conversation (with the right panel inside it)
+ *   header         collapse, the Agents | Bots switch and Settings on one row
+ *   nav            page destinations, then the session list
+ *   footer         the gateway this page came from, and this device's other gateways
  */
 
-/** Rail destinations. Applications live under Settings, so the rail only holds top-level places. */
+/** Sidebar destinations. Sessions are opened from the list below and New
+ * Session from the header, so there is no separate Home entry. Automations,
+ * Plugins and Skills live in Settings. */
 /** Local: the shared icon set is pinned to upstream geometry, so a HUI-only destination carries its own. */
 const usageIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<path d="M3 3v18h18" /><path d="M8 17v-4M13 17V9M18 17V6" />`}</svg>`;
 const dashboardIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<path d="M22 12h-4l-3 9L9 3l-3 9H2" />`}</svg>`;
-const botRailIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<rect x="3" y="11" width="18" height="10" rx="2" /><circle cx="12" cy="5" r="2" /><path d="M12 7v4" /><path d="M8 16h.01M16 16h.01" />`}</svg>`;
-const sessionsRailIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<rect x="3" y="4" width="18" height="6" rx="1" /><rect x="3" y="14" width="18" height="6" rx="1" /><path d="M7 7h.01M7 17h.01" />`}</svg>`;
 
 export const PRIMARY_NAV = [
   { id: "dashboard", label: "Dashboard", icon: dashboardIcon },
-  { id: "contributions", label: "Contributions", icon: openclawIcons.gitPullRequest },
-  { id: "kanban", label: "Kanban", icon: kanbanIcon },
-  { id: "sessions", label: "Sessions", icon: sessionsRailIcon },
+  { id: "sessions", label: "Sessions", icon: icons.messageSquare },
+  { id: "connectors", label: "Connectors", icon: icons.plug },
   { id: "usage", label: "Usage", icon: usageIcon },
 ] as const;
 
@@ -111,15 +112,19 @@ export function unbindDrawerMedia(drawer: HTMLElement) {
   drawerMediaListeners.delete(drawer);
 }
 
-export type NavId = "home" | "surface" | "kanban" | "bot" | "bots";
-export type GroupMenuAction = "defaults" | "rename" | "new" | "delete";
+export type NavId = "home" | "surface" | "bot";
+export type GroupMenuAction = "defaults" | "rename" | "new" | "delete" | "chief";
 export type SessionCopyAction = "link" | "markdown" | "id" | "jira";
 export type SessionOpenAction = "tab" | "window" | "editor" | "jira";
 export type GroupDropTarget = { group: string; position: "before" | "after" };
 
-/** The Bots auxiliary sidebar: the roster, its query and the actions in its toolbar. */
+/** The Agents | Bots switch fills the sidebar's top row, right after the
+ * collapse toggle. Both tabs keep the same navigation and swap only the list
+ * below it: Agents lists sessions, Bots the roster. */
 export type ShellBotsProps = {
-  /** The roster has its own query, kept separate from the Agents search. */
+  tab: SidebarTab;
+  onTab: (tab: SidebarTab) => void;
+  /** The roster has its own query, so switching tabs keeps each search. */
   search: string;
   onSearch: (value: string) => void;
   /** + creates a bot at once (Grok Bot's way: no form) and opens its chat. */
@@ -132,7 +137,7 @@ export type ShellBotsProps = {
   onWorkersMenu?: () => void;
   /** A bot is being created; + waits for it. */
   creating: boolean;
-  /** An unread bot marks the Bots destination while another is shown. */
+  /** An unread bot marks the Bots tab while Agents is shown. */
   unread: boolean;
   roster: BotRosterProps;
 };
@@ -141,16 +146,17 @@ export type ShellProps = {
   view: NavId;
   activePage?: HuiPage;
   pages: readonly HuiPage[];
-  /** Settings owns the auxiliary sidebar and main area while its route is open. */
-  settingsOpen?: boolean;
-  /** Pre-rendered settings sidebar content (owned by views/settings.ts). */
-  settingsSidebar?: TemplateResult;
-  /** The settings route's href, so a link opens the page last shown. */
-  settingsHref?: string;
+  /** Sidebar entries from enabled extension pages, after the built-in destinations. */
+  extensionPages: readonly ExtensionPageLink[];
+  activeExtensionPageId: string;
+  onOpenExtensionPage: (id: string) => void;
   selectedSessionId: string;
   splitSessionId: string;
   openSessionIds?: ReadonlySet<string>;
   groups: readonly SessionGroup[];
+  /** How many decisions wait on the operator, drawn on the Dashboard entry so the queue is visible from anywhere else in
+   * the app. Zero or absent draws nothing. */
+  dashboardNeedsCount?: number;
   draftSessionIds: ReadonlySet<string>;
   collapsed: ReadonlySet<string>;
   toggledSessionTrees: ReadonlySet<string>;
@@ -167,14 +173,23 @@ export type ShellProps = {
   menuFor: string;
   /** Which group menu is open. Empty means none. */
   groupMenuFor: string;
-  onOpenAgents: () => void;
-  onOpenBots: () => void;
-  onOpenKanban: () => void;
+  onSelectView: (id: NavId) => void;
   onOpenPage: (page: HuiPage) => void;
   onSelectSession: (session: SessionView) => void;
+  /** Opens a bot's chat: a row's face and a chat header's "Started by" chip lead to the bot that started the session. */
+  onOpenBot?: (botId: string) => void;
   onSplitSession: (session: SessionView) => void;
   onToggleGroup: (label: string) => void;
   onOpenSettings: () => void;
+  /** This device's gateways, the one serving this page first (SPEC.md "A device keeps a list of gateways"). */
+  gateways: readonly GatewayView[];
+  onSwitchGateway: (url: string) => void;
+  /** Opens the Add gateway dialog; Settings → Gateway also opens it and edits the saved ones. */
+  onAddGateway: () => void;
+  /** This page's gateway is not answering: the footer says Offline and keeps Retry connection reachable. */
+  gatewayOffline: boolean;
+  /** Asks this page's gateway for its session list again (the footer's Retry connection). */
+  onRetryGateway: () => void;
   onSearch: (value: string) => void;
   onToggleMenu: (sessionId: string) => void;
   /** Idempotent close, kept separate from toggle for document-level dismissal. */
@@ -270,7 +285,7 @@ function appearanceMenu(session: SessionView, props: ShellProps) {
     if (icon) choose(event, { icon }, `Session icon set to ${icon}.`);
   };
   return html`
-    <wa-dropdown-item class="session-menu__item">
+    <hui-menu-item class="session-menu__item">
       <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.palette}</span>
       <span class="session-menu__text">Icon</span>
       <div slot="submenu" class="session-menu__appearance">
@@ -308,7 +323,7 @@ function appearanceMenu(session: SessionView, props: ShellProps) {
           </div>
         </div>
       </div>
-    </wa-dropdown-item>
+    </hui-menu-item>
   `;
 }
 
@@ -354,13 +369,16 @@ function renderPullRequestBadges(session: SessionView) {
 }
 
 /** The newest linked Jira work item, left of the title. It lives inside the
- * session link, so it is a span: hover previews it, clicking opens Jira. */
+ * session link, so it is a span: hover previews it, clicking opens Jira. The
+ * test id names the mark itself, which is the only element carrying the status
+ * colour a shared test reads and the pointer its preview opens from. */
 function renderJiraBadge(session: SessionView) {
   const primary = primaryJiraIssue(session.jiraIssues);
   if (!primary) return nothing;
   const data: JiraBadgeData = primary;
   return html`<span
     class="session-jira-badge"
+    data-testid="jira-mark"
     data-state=${primary.issue.statusCategory ?? "unknown"}
     data-jira-key=${primary.issue.key}
     .jira=${data}
@@ -373,6 +391,14 @@ function renderJiraBadge(session: SessionView) {
 }
 
 const menusShown = new Set<string>();
+
+/** Each group's Chief of Staff by its group label, built once per shell render: the group header asks for the one bot
+ * that runs its sessions without searching the roster, and a group with none draws no chief at all. */
+function chiefsByGroup(bots: readonly BotView[]): ReadonlyMap<string, BotView> {
+  const index = new Map<string, BotView>();
+  for (const bot of bots) if (bot.group && !bot.archived) index.set(bot.group, bot);
+  return index;
+}
 
 function sessionRow(session: SessionView, selected: boolean, props: ShellProps, depth = 0, hasChildren = false, treeCollapsed = false) {
   const open = props.menuFor === session.id;
@@ -389,21 +415,19 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
   // The Jira mark sits in the leading status column, aligned with child
   // status glyphs. Live status (attention, running, child result) takes the
   // column while it applies; the Jira mark outranks a custom icon.
-  // Every session sits in a work stage (Investigation first); a legacy or
-  // missing stage from an older gateway draws no bar.
-  const stage = isSessionStage(session.stage) ? session.stage : undefined;
   const showJiraLead = Boolean(session.jiraIssues?.length) && !attention && !busy
     && !(depth > 0 && session.subagent);
   return html`
     <div
-      class="session-row-wrap session-row-host sidebar-recent-session sidebar-recent-session--single-line ${depth > 0 ? "sidebar-recent-session--child" : ""} ${selected ? "sidebar-recent-session--active" : ""} ${splitOpen ? "sidebar-recent-session--split" : ""} ${session.pinned ? "session-row-host--pinned" : ""} ${session.unread ? "sidebar-recent-session--unread" : ""} ${stage ? "sidebar-recent-session--staged" : ""} ${session.status === "running" ? "session-row-host--running" : ""} ${hasDraft ? "sidebar-recent-session--has-draft" : ""} ${session.status === "error" ? "sidebar-recent-session--attention-danger" : ""} ${dragging ? "sidebar-recent-session--dragging" : ""} ${props.sessionMovePendingId === session.id ? "sidebar-recent-session--moving" : ""}"
+      class="session-row-wrap session-row-host sidebar-recent-session sidebar-recent-session--single-line ${depth > 0 ? "sidebar-recent-session--child" : ""} ${selected ? "sidebar-recent-session--active" : ""} ${splitOpen ? "sidebar-recent-session--split" : ""} ${session.pinned ? "session-row-host--pinned" : ""} ${session.unread ? "sidebar-recent-session--unread" : ""} ${session.status === "running" ? "session-row-host--running" : ""} ${hasDraft ? "sidebar-recent-session--has-draft" : ""} ${session.status === "error" ? "sidebar-recent-session--attention-danger" : ""} ${dragging ? "sidebar-recent-session--dragging" : ""} ${props.sessionMovePendingId === session.id ? "sidebar-recent-session--moving" : ""}"
       data-testid="session-row"
       data-session-id=${session.id}
       data-session-key=${session.id}
-      data-session-stage=${stage ?? nothing}
       data-session-depth=${depth}
       style=${depth > 0 ? `--session-tree-depth:${Math.min(depth, 3)}` : nothing}
       .draggable=${canDrag}
+      @click=${treeRowPress}
+      @keydown=${treeRowKey}
       @dragstart=${(event: DragEvent) => {
         if (!canDrag || !event.dataTransfer) {
           event.preventDefault();
@@ -415,6 +439,7 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
       }}
       @dragend=${props.onSessionDragEnd}
     >
+      <ui-tree-item-label as-child>
       <a
         href=${navigationPath({ kind: "session", id: session.id })}
         class="session-row sidebar-recent-session__link"
@@ -425,7 +450,7 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
         @click=${(event: MouseEvent) => {
           if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
-          closeNavigationDrawer(event, false, true);
+          closeContainingDrawer(event, false, true);
           props.onSelectSession(session);
         }}
         @contextmenu=${(event: MouseEvent) => {
@@ -449,12 +474,14 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
             : nothing}
         </span>
         <span class="sidebar-recent-session__text">
-          <span class="sidebar-recent-session__title-row">${renderHoverMarquee(session.title, "sidebar-recent-session__name")}</span>
+          <span class="sidebar-recent-session__title-row" data-testid="session-row-title">${renderHoverMarquee(session.title, "sidebar-recent-session__name")}</span>
           <span class="sidebar-recent-session__details"></span>
           ${depth > 0 && session.subagent ? html`<span class="sidebar-recent-session__duration">${subagentElapsed(session.subagent) ?? ""}</span>` : nothing}
           ${session.creating?.percent !== undefined ? html`<span class="sidebar-recent-session__duration">${session.creating.percent}%</span>` : nothing}
         </span>
       </a>
+      </ui-tree-item-label>
+      <span data-hui-tree-actions>
       ${renderPullRequestBadges(session)}
       <span class="sidebar-recent-session__aside session-row-aside">
       <span class="session-row-actions">
@@ -466,7 +493,7 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
         aria-label=${session.pinned ? "Unpin session" : "Pin session"}
         @click=${() => props.onTogglePin(session)}
       >${icons.pin}</button>
-      <wa-dropdown class="session-menu" placement="bottom-end" distance="4" .open=${open}
+      <hui-menu class="session-menu" placement="bottom-end" distance="4" .open=${open}
         id=${menuId(session.id)} aria-label=${`Actions for ${session.title}`}
         @keydown=${sessionMenuShortcuts}
         @wa-after-show=${sessionMenuShortcuts}
@@ -477,60 +504,61 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
           const trigger = (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[slot="trigger"]');
           trigger?.focus();
           props.onCloseMenu();
-          if (event.detail.item.value === "rename") { props.onRenameSession(session); closeNavigationDrawer(event); }
+          if (event.detail.item.value === "rename") { props.onRenameSession(session); closeContainingDrawer(event); }
           if (event.detail.item.value === "pin") props.onTogglePin(session);
           if (event.detail.item.value === "unread") props.onUpdateSession(session, { unread: !session.unread }, session.unread ? "Marked as read." : "Marked as unread.");
           if (event.detail.item.value === "archive") props.onUpdateSession(session, { archived: true }, "Session archived.");
           if (event.detail.item.value.startsWith("move:")) props.onMoveSession(session, event.detail.item.value.slice(5));
           if (event.detail.item.value.startsWith("copy:")) props.onCopySession(session, event.detail.item.value.slice(5) as SessionCopyAction);
           if (event.detail.item.value.startsWith("open:")) props.onOpenSession(session, event.detail.item.value.slice(5) as SessionOpenAction);
-          if (event.detail.item.value === "split") { props.onSplitSession(session); closeNavigationDrawer(event); }
-          if (event.detail.item.value === "jira:create") { props.onCreateJiraIssue(session); closeNavigationDrawer(event); }
-          if (event.detail.item.value === "jira:link") { props.onLinkJiraIssue(session); closeNavigationDrawer(event); }
-          if (event.detail.item.value === "delete") { props.onDeleteSession(session); closeNavigationDrawer(event); }
+          if (event.detail.item.value === "split") { props.onSplitSession(session); closeContainingDrawer(event); }
+          if (event.detail.item.value === "jira:create") { props.onCreateJiraIssue(session); closeContainingDrawer(event); }
+          if (event.detail.item.value === "jira:link") { props.onLinkJiraIssue(session); closeContainingDrawer(event); }
+          if (event.detail.item.value === "delete") { props.onDeleteSession(session); closeContainingDrawer(event); }
         }}>
         <button slot="trigger" type="button"
           class="session-action session-row__menu-btn ${hasDraft ? "session-row__menu-btn--draft" : ""}"
-          aria-label=${`Actions for ${session.title}`} data-session-menu-trigger=${session.id}>
+          aria-label=${`Actions for ${session.title}`} data-session-menu-trigger=${session.id}
+          data-session-menu=${session.id}>
           <span class="session-row__draft-icon" aria-hidden="true">${icons.edit}</span>
           <span class="session-row__more-icon" aria-hidden="true">${icons.moreHorizontal}</span>
         </button>
-        ${menusShown.has(session.id) ? html`<wa-dropdown-item value="pin" aria-keyshortcuts="P" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.pin}</span><span class="session-menu__text">${session.pinned ? "Unpin session" : "Pin session"}</span>${shortcut("P")}</wa-dropdown-item>
-        <wa-dropdown-item value="rename" aria-keyshortcuts="R" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Rename…</span>${shortcut("R")}</wa-dropdown-item>
-        <wa-dropdown-item value="unread" aria-keyshortcuts="U" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.circle}</span><span class="session-menu__text">${session.unread ? "Mark as read" : "Mark as unread"}</span>${shortcut("U")}</wa-dropdown-item>
-        <wa-dropdown-item value="archive" aria-keyshortcuts="A" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive session</span>${shortcut("A")}</wa-dropdown-item>
-        <wa-dropdown-item value="split" class="session-menu__item" ?disabled=${!props.selectedSessionId || selected || splitOpen}><span class="session-menu__text">Open in split pane</span></wa-dropdown-item>
+        ${menusShown.has(session.id) ? html`<hui-menu-item value="pin" aria-keyshortcuts="P" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.pin}</span><span class="session-menu__text">${session.pinned ? "Unpin session" : "Pin session"}</span>${shortcut("P")}</hui-menu-item>
+        <hui-menu-item value="rename" aria-keyshortcuts="R" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Rename…</span>${shortcut("R")}</hui-menu-item>
+        <hui-menu-item value="unread" aria-keyshortcuts="U" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.circle}</span><span class="session-menu__text">${session.unread ? "Mark as read" : "Mark as unread"}</span>${shortcut("U")}</hui-menu-item>
+        <hui-menu-item value="archive" aria-keyshortcuts="A" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive session</span>${shortcut("A")}</hui-menu-item>
+        <hui-menu-item value="split" class="session-menu__item" ?disabled=${!props.selectedSessionId || selected || splitOpen}><span class="session-menu__text">Open in split pane</span></hui-menu-item>
         ${linkedJira ? nothing : html`
-        <wa-dropdown-item value="jira:create" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira" aria-hidden="true">${brandIcons.jira}</span><span class="session-menu__text">Create Jira work item…</span></wa-dropdown-item>
-        <wa-dropdown-item value="jira:link" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira" aria-hidden="true">${brandIcons.jira}</span><span class="session-menu__text">Link Jira work item…</span></wa-dropdown-item>`}
+        <hui-menu-item value="jira:create" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira" aria-hidden="true">${brandIcons.jira}</span><span class="session-menu__text">Create Jira work item…</span></hui-menu-item>
+        <hui-menu-item value="jira:link" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira" aria-hidden="true">${brandIcons.jira}</span><span class="session-menu__text">Link Jira work item…</span></hui-menu-item>`}
         <div class="session-menu__separator" role="separator"></div>
         ${appearanceMenu(session, props)}
-        <wa-dropdown-item class="session-menu__item session-menu__move-root">
+        <hui-menu-item class="session-menu__item session-menu__move-root">
           <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.folder}</span><span class="session-menu__text">Move to group</span>
-          ${sessionMoveGroupOptions(props.groups).map((group) => html`<wa-dropdown-item slot="submenu" value=${`move:${group.value}`}
+          ${sessionMoveGroupOptions(props.groups).map((group) => html`<hui-menu-item slot="submenu" value=${`move:${group.value}`}
             data-testid="session-move-group" class="session-menu__item session-menu__move-item" type="checkbox" .checked=${storedSessionGroup(session.group) === group.value}
             ?disabled=${storedSessionGroup(session.group) === group.value || props.sessionMovePendingId === session.id}>
             <span class="session-menu__text">${group.label}</span>
-          </wa-dropdown-item>`)}
-        </wa-dropdown-item>
+          </hui-menu-item>`)}
+        </hui-menu-item>
         <div class="session-menu__separator" role="separator"></div>
-        <wa-dropdown-item class="session-menu__item">
+        <hui-menu-item class="session-menu__item">
           <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.copy}</span><span class="session-menu__text">Copy</span>
-          <wa-dropdown-item slot="submenu" value="copy:link" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.externalLink}</span><span class="session-menu__text">Session link</span></wa-dropdown-item>
-          <wa-dropdown-item slot="submenu" value="copy:markdown" data-testid="session-copy-markdown" class="session-menu__item" ?disabled=${props.selectedSessionId !== session.id}><span slot="icon" class="session-menu__icon">${icons.fileText}</span><span class="session-menu__text">Conversation as Markdown</span></wa-dropdown-item>
-          <wa-dropdown-item slot="submenu" value="copy:id" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.copy}</span><span class="session-menu__text">Session ID</span></wa-dropdown-item>
-          ${linkedJira ? html`<wa-dropdown-item slot="submenu" value="copy:jira" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira">${brandIcons.jira}</span><span class="session-menu__text">Jira link · ${linkedJira.key}</span></wa-dropdown-item>` : nothing}
-        </wa-dropdown-item>
-        <wa-dropdown-item class="session-menu__item">
+          <hui-menu-item slot="submenu" value="copy:link" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.externalLink}</span><span class="session-menu__text">Session link</span></hui-menu-item>
+          <hui-menu-item slot="submenu" value="copy:markdown" data-testid="session-copy-markdown" class="session-menu__item" ?disabled=${props.selectedSessionId !== session.id}><span slot="icon" class="session-menu__icon">${icons.fileText}</span><span class="session-menu__text">Conversation as Markdown</span></hui-menu-item>
+          <hui-menu-item slot="submenu" value="copy:id" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.copy}</span><span class="session-menu__text">Session ID</span></hui-menu-item>
+          ${linkedJira ? html`<hui-menu-item slot="submenu" value="copy:jira" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira">${brandIcons.jira}</span><span class="session-menu__text">Jira link · ${linkedJira.key}</span></hui-menu-item>` : nothing}
+        </hui-menu-item>
+        <hui-menu-item class="session-menu__item">
           <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.externalLink}</span><span class="session-menu__text">Open in</span>
-          <wa-dropdown-item slot="submenu" value="open:tab" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.externalLink}</span><span class="session-menu__text">New tab</span></wa-dropdown-item>
-          <wa-dropdown-item slot="submenu" value="open:window" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.grid}</span><span class="session-menu__text">New window</span></wa-dropdown-item>
-          <wa-dropdown-item slot="submenu" value="open:editor" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.squareTerminal}</span><span class="session-menu__text">Workspace · VS Code</span></wa-dropdown-item>
-          ${linkedJira ? html`<wa-dropdown-item slot="submenu" value="open:jira" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira">${brandIcons.jira}</span><span class="session-menu__text">Jira · ${linkedJira.key}</span></wa-dropdown-item>` : nothing}
-        </wa-dropdown-item>
+          <hui-menu-item slot="submenu" value="open:tab" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.externalLink}</span><span class="session-menu__text">New tab</span></hui-menu-item>
+          <hui-menu-item slot="submenu" value="open:window" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.grid}</span><span class="session-menu__text">New window</span></hui-menu-item>
+          <hui-menu-item slot="submenu" value="open:editor" class="session-menu__item"><span slot="icon" class="session-menu__icon">${icons.squareTerminal}</span><span class="session-menu__text">Workspace · VS Code</span></hui-menu-item>
+          ${linkedJira ? html`<hui-menu-item slot="submenu" value="open:jira" class="session-menu__item"><span slot="icon" class="session-menu__icon session-menu__icon--jira">${brandIcons.jira}</span><span class="session-menu__text">Jira · ${linkedJira.key}</span></hui-menu-item>` : nothing}
+        </hui-menu-item>
         <div class="session-menu__separator" role="separator"></div>
-        <wa-dropdown-item value="delete" aria-keyshortcuts="D" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span>${shortcut("D")}</wa-dropdown-item>` : nothing}
-      </wa-dropdown>
+        <hui-menu-item value="delete" aria-keyshortcuts="D" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span>${shortcut("D")}</hui-menu-item>` : nothing}
+      </hui-menu>
       </span>
       </span>
       ${hasChildren ? html`<button
@@ -540,32 +568,62 @@ function sessionRow(session: SessionView, selected: boolean, props: ShellProps, 
         aria-expanded=${String(!treeCollapsed)}
         @click=${() => props.onToggleSessionTree(session.id)}
       ><span aria-hidden="true">${icons.chevronDown}</span></button>` : nothing}
+      </span>
     </div>
   `;
 }
 
-function groupSection(group: SidebarSessionGroup, props: ShellProps, filtering: boolean): TemplateResult {
+/** One root tree's rows, nested: the root is the item, and the rows below it at the next depth are its group. */
+function sessionTreeItems(rows: readonly SidebarSessionTreeRow[], props: ShellProps, root?: { className: string }): TemplateResult | typeof nothing {
+  const [first, ...rest] = rows;
+  if (!first) return nothing;
+  const children: SidebarSessionTreeRow[][] = [];
+  for (const row of rest) {
+    if (row.depth === first.depth + 1 || !children.length) children.push([row]);
+    else children.at(-1)!.push(row);
+  }
+  // The selected session's open tree draws the one panel around its whole subtree, on the item that spans it, so the
+  // panel stays the shape it had on the wrapper.
+  return html`<ui-tree-item value=${first.session.id} ?branch=${first.hasChildren}
+    class=${root?.className || nothing}>
+    ${sessionRow(first.session, first.session.id === props.selectedSessionId, props, first.depth, first.hasChildren, first.collapsed)}
+    ${!first.collapsed && children.length ? html`<ui-tree-group>${children.map((child) => sessionTreeItems(child, props))}</ui-tree-group>` : nothing}
+  </ui-tree-item>`;
+}
+
+function groupSection(group: SidebarSessionGroup, props: ShellProps, chiefs: ReadonlyMap<string, BotView>, filtering: boolean): TemplateResult {
   const fold = filtering ? undefined : { selectedId: props.selectedSessionId, toggled: props.toggledSessionTrees };
-  // Each root and its visible descendants form one tree; the selected session's
-  // open tree shares a panel so the parent and its subagents read as one unit.
+  // Each root and its visible descendants form one tree, nested the way the library reads it: a row's visible children
+  // sit in its own group and a folded branch renders none, so `sessionTreeRows` alone decides what shows. Once
+  // `components/ui-sdk/tree.ts` has loaded, the library owns the tree's roles, its roving tab stop and its keys; until
+  // then the same rows keep today's markup and every row keeps its own tab stop.
   const rows = () => {
+    const all = sessionTreeRows(group.sessions, fold);
     const trees: SidebarSessionTreeRow[][] = [];
-    for (const row of sessionTreeRows(group.sessions, fold)) {
+    for (const row of all) {
       if (row.depth === 0 || !trees.length) trees.push([row]);
       else trees.at(-1)!.push(row);
     }
-    return trees.map((tree) => {
-      const rendered = tree.map(({ session, depth, hasChildren, collapsed }) =>
-        sessionRow(session, session.id === props.selectedSessionId, props, depth, hasChildren, collapsed));
-      return tree.length > 1 && tree.some(({ session }) => session.id === props.selectedSessionId)
-        ? html`<div class="session-tree session-tree--active" data-session-stage=${isSessionStage(tree[0]!.session.stage) ? tree[0]!.session.stage : nothing}>${rendered}</div>`
-        : rendered;
-    });
+    // One tree per list, so the arrows walk every row on it; the selected session's own root carries the open panel.
+    const expanded = all.filter((row) => row.hasChildren && !row.collapsed).map((row) => row.session.id);
+    const open = (id: string) => {
+      const session = group.sessions.find((candidate) => candidate.id === id);
+      if (session) props.onSelectSession(session);
+    };
+    return html`<ui-tree aria-label=${group.kind === "none" ? "Sessions" : group.label || "Sessions"}
+      current=${props.selectedSessionId} .expanded=${expanded} expand-on-press="false"
+      @action=${(event: Event) => { const id = treeOpenedId(event); if (id) open(id); }}
+      @expandedchange=${(event: Event) => {
+        for (const id of treeExpandedChanges(treeExpandedIds(event), expanded)) props.onToggleSessionTree(id);
+      }}>${trees.map((tree) => sessionTreeItems(tree, props,
+        tree.length > 1 && tree.some(({ session }) => session.id === props.selectedSessionId)
+          ? { className: "session-tree session-tree--active" }
+          : undefined))}</ui-tree>`;
   };
   if (group.kind === "none") {
-    return html`<div class="session-group__rows sidebar-recent-sessions__list">
+    return html`<hui-tree-view class="session-group__rows sidebar-recent-sessions__list">
       ${rows()}
-    </div>`;
+    </hui-tree-view>`;
   }
   const isCollapsed = isSessionGroupCollapsed(
     props.collapsed,
@@ -590,6 +648,9 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, filtering: 
     return event.clientY < rect.top + rect.height / 2 ? "before" : "after";
   };
   const groupDrop = acceptsGroup && props.groupDropTarget?.group === group.label ? props.groupDropTarget.position : undefined;
+  // The group's Chief of Staff, when the roster holds one and the shell can open its chat: one link per group rather than
+  // a mark on every row a bot started.
+  const chief = chiefs.get(group.label);
   return html`
     <section
       class="session-group sidebar-recent-sessions__group ${dropActive ? "sidebar-recent-sessions__group--session-drop" : ""} ${groupDrop ? `sidebar-recent-sessions__group--section-drop-${groupDrop}` : ""} ${props.draggingGroup === group.label ? "sidebar-recent-sessions__group--dragging" : ""}"
@@ -671,12 +732,25 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, filtering: 
           <span class="session-group__label sidebar-recent-sessions__label-text">${sessionGroupLabel(group.label)}</span>
         </button>
         <span class="sidebar-session-group-actions">
+          ${chief && props.onOpenBot ? html`<a
+            href=${navigationPath({ kind: "bot", id: chief.id })}
+            class="session-group__chief"
+            draggable="false"
+            data-testid="session-group-chief"
+            aria-label=${`Open ${chief.name}'s chat`}
+            @click=${(event: MouseEvent) => {
+              if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              closeContainingDrawer(event, false, true);
+              props.onOpenBot?.(chief.id);
+            }}
+          >${renderBotAvatar(chief, "sm")}</a>` : nothing}
           <button type="button" aria-label=${`New session in ${sessionGroupLabel(group.label)}`} @click=${(event: Event) => {
-            closeNavigationDrawer(event);
+            closeContainingDrawer(event);
             openNewSession(props, group.kind === "project" ? { label: "ungrouped", cwd: group.cwd, sessions: [] } : group);
           }}>${icons.plus}</button>
           ${group.kind !== "custom" || group.label === "ungrouped" ? nothing : html`
-            <wa-dropdown class="session-menu sidebar-session-group-menu" placement="bottom-end" distance="4"
+            <hui-menu class="session-menu sidebar-session-group-menu" placement="bottom-end" distance="4"
               .open=${props.groupMenuFor === group.label} aria-label=${`Group options for ${group.label}`}
               @keydown=${closeDropdownOnEscape}
               @wa-show=${(event: Event) => { labelDropdown(event); if (props.groupMenuFor !== group.label) props.onToggleGroupMenu(group.label); }}
@@ -690,35 +764,36 @@ function groupSection(group: SidebarSessionGroup, props: ShellProps, filtering: 
                   (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[slot="trigger"]')?.focus();
                   return;
                 }
-                if (action !== "defaults" && action !== "rename" && action !== "new" && action !== "delete") return;
+                if (action !== "defaults" && action !== "rename" && action !== "new" && action !== "delete" && action !== "chief") return;
                 (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[slot="trigger"]')?.focus();
                 props.onCloseGroupMenu();
                 props.onGroupAction(action, group);
-                closeNavigationDrawer(event);
+                closeContainingDrawer(event);
               }}>
               <button slot="trigger" type="button" aria-label=${`Group options for ${group.label}`} data-group-menu-trigger=${group.label}>${icons.moreHorizontal}</button>
               ${([
                 ["defaults", "New session defaults", icons.settings],
                 ["rename", "Rename group", icons.edit],
                 ["new", "New group", icons.folder],
+                ["chief", "Create Chief of Staff", icons.zap],
               ] as const).map(([action, label, icon]) => html`
-                <wa-dropdown-item value=${action} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icon}</span><span class="session-menu__text">${label}</span></wa-dropdown-item>
+                <hui-menu-item value=${action} class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icon}</span><span class="session-menu__text">${label}</span></hui-menu-item>
               `)}
               <div class="session-menu__separator" role="separator"></div>
-              <wa-dropdown-item value="move-up" class="session-menu__item" ?disabled=${orderIndex <= 0 || props.groupReorderPending}><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.arrowUp}</span><span class="session-menu__text">Move group up</span></wa-dropdown-item>
-              <wa-dropdown-item value="move-down" class="session-menu__item" ?disabled=${orderIndex < 0 || orderIndex >= order.length - 1 || props.groupReorderPending}><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.arrowDown}</span><span class="session-menu__text">Move group down</span></wa-dropdown-item>
+              <hui-menu-item value="move-up" class="session-menu__item" ?disabled=${orderIndex <= 0 || props.groupReorderPending}><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.arrowUp}</span><span class="session-menu__text">Move group up</span></hui-menu-item>
+              <hui-menu-item value="move-down" class="session-menu__item" ?disabled=${orderIndex < 0 || orderIndex >= order.length - 1 || props.groupReorderPending}><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.arrowDown}</span><span class="session-menu__text">Move group down</span></hui-menu-item>
               <div class="session-menu__separator" role="separator"></div>
-              <wa-dropdown-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete group</span></wa-dropdown-item>
-            </wa-dropdown>`}
+              <hui-menu-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete group</span></hui-menu-item>
+            </hui-menu>`}
 
         </span>
       </div>
       ${
         isCollapsed
           ? nothing
-          : html`<div class="session-group__rows sidebar-recent-sessions__list">
+          : html`<hui-tree-view class="session-group__rows sidebar-recent-sessions__list">
               ${rows()}
-            </div>`
+            </hui-tree-view>`
       }
     </section>
   `;
@@ -744,199 +819,88 @@ function renderImportNote(props: ShellProps) {
   </p>`;
 }
 
-/** The auxiliary sidebar's content for the current destination. Page destinations keep only the rail. */
-type SidebarContext = "agents" | "bots" | "settings" | "none";
-
-function sidebarContext(props: ShellProps): SidebarContext {
-  if (props.settingsOpen) return "settings";
-  if (props.view === "bot" || props.view === "bots") return "bots";
-  if (props.view === "home" || (props.view === "surface" && props.activePage?.id === "new-session")) return "agents";
-  return "none";
+/** "Agents | Bots" as WAI-ARIA tabs with automatic activation. Agents keeps the
+ * `sessions` id that browsers already remember. */
+function renderSidebarTabs(bots: ShellBotsProps) {
+  const tabs = [["sessions", "Agents"], ["bots", "Bots"]] as const;
+  return html`<div class="sidebar-tabs" role="tablist" aria-label="Sidebar lists">
+    ${tabs.map(([tab, label]) => html`<button type="button" role="tab" class="sidebar-tabs__tab" id=${`sidebar-tab-${tab}`}
+      aria-selected=${String(bots.tab === tab)} aria-controls="sidebar-tabpanel" tabindex=${bots.tab === tab ? "0" : "-1"}
+      @click=${() => { if (bots.tab !== tab) bots.onTab(tab); }}
+      @keydown=${(event: KeyboardEvent) => {
+        const next = tabAfterKey(SIDEBAR_TABS, bots.tab, event.key);
+        if (!next) return;
+        event.preventDefault();
+        if (next !== bots.tab) bots.onTab(next);
+        const list = (event.currentTarget as HTMLElement).parentElement;
+        queueMicrotask(() => list?.querySelector<HTMLElement>(`#sidebar-tab-${next}`)?.focus());
+      }}>${label}${tab === "bots" && bots.unread && bots.tab !== "bots"
+        ? html`<span class="sidebar-tabs__dot" aria-hidden="true"></span><span class="sidebar-tabs__sr">, unread</span>`
+        : nothing}</button>`)}
+  </div>`;
 }
 
-/** Left-click navigation shared by the rail: modifiers keep the browser's own link behaviour, and a narrow drawer closes. */
-function railLink(event: MouseEvent, navigate: () => void) {
-  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  closeNavigationDrawer(event, false, true);
-  navigate();
-}
-
-/** The compact icon-only destination rail: Agents, Bots, page destinations and Settings. */
-function renderRail(props: ShellProps) {
-  const settingsActive = props.settingsOpen === true;
-  const agentsActive = !settingsActive && (props.view === "home" || (props.view === "surface" && props.activePage?.id === "new-session"));
-  const botsActive = !settingsActive && (props.view === "bot" || props.view === "bots");
-  return html`<nav class="shell-rail" aria-label="Primary navigation" data-testid="primary-navigation">
-    <a
-      class="rail-brand"
-      href="/"
-      aria-label="PI"
-      draggable="false"
-      @click=${(event: MouseEvent) => railLink(event, props.onOpenAgents)}
-    >
-      <img src="/pi-logo-3d.png" alt="" aria-hidden="true" />
-    </a>
-    <a
-      href="/"
-      class="rail-item ${agentsActive ? "rail-item--active" : ""}"
-      data-testid="rail-item"
-      aria-label="Agents"
-      data-hui-tooltip="Agents"
-      aria-current=${agentsActive ? "page" : "false"}
-      draggable="false"
-      @click=${(event: MouseEvent) => railLink(event, props.onOpenAgents)}
-    >${icons.messageSquare}</a>
-    <a
-      href=${navigationPath({ kind: "bots" })}
-      class="rail-item ${botsActive ? "rail-item--active" : ""}"
-      data-testid="rail-item"
-      aria-label="Bots"
-      data-hui-tooltip="Bots"
-      aria-current=${botsActive ? "page" : "false"}
-      draggable="false"
-      @click=${(event: MouseEvent) => railLink(event, props.onOpenBots)}
-    >${botRailIcon}${props.bots.unread ? html`<span class="rail-item__dot" aria-hidden="true"></span>` : nothing}</a>
-    <div class="rail-divider" role="presentation"></div>
-    ${PRIMARY_NAV.map((item) => {
-      if (item.id === "kanban") {
-        const active = !settingsActive && props.view === "kanban";
-        return html`<a
-          href=${navigationPath({ kind: "kanban" })}
-          class="rail-item ${active ? "rail-item--active" : ""}"
-          data-testid="nav-item"
-          aria-label=${item.label}
-          data-hui-tooltip=${item.label}
-          aria-current=${active ? "page" : "false"}
-          draggable="false"
-          @click=${(event: MouseEvent) => railLink(event, props.onOpenKanban)}
-        >${item.icon}</a>`;
+/** The sidebar footer: this page's gateway, with the others this device knows behind it. Choosing one navigates to
+ * it; Add a gateway… opens the Add gateway dialog in place. A gateway that stopped answering says Offline and keeps
+ * Retry connection first, so the way to another one never disappears behind the failure. Escape closes the menu and
+ * returns focus to the button, exactly as the session menus do. */
+function renderGatewayPicker(props: ShellProps) {
+  const current = props.gateways.find((gateway) => gateway.state === "current");
+  const name = current?.name ?? "HUI";
+  const offline = props.gatewayOffline;
+  return html`<hui-menu class="session-menu sidebar-gateway-menu" placement="top-start" distance="8"
+    aria-label="Gateways" @wa-show=${labelDropdown} @keydown=${closeDropdownOnEscape}
+    @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
+      (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[slot="trigger"]')?.focus();
+      const value = event.detail.item.value;
+      if (value === "add") {
+        closeContainingDrawer(event);
+        props.onAddGateway();
+        return;
       }
-      const page = props.pages.find((candidate) => candidate.id === item.id);
-      if (!page) return nothing;
-      const active = !settingsActive && props.view === "surface" && props.activePage?.id === page.id;
-      return html`<a
-        href=${navigationPath({ kind: "page", page })}
-        class="rail-item ${active ? "rail-item--active" : ""}"
-        data-testid="nav-item"
-        aria-label=${item.label}
-        data-hui-tooltip=${item.label}
-        aria-current=${active ? "page" : "false"}
-        draggable="false"
-        @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page))}
-      >${item.icon}</a>`;
-    })}
-    <div class="rail-spacer"></div>
-    <a
-      href=${props.settingsHref ?? "/settings/appearance"}
-      data-testid="nav-settings"
-      class="rail-item rail-item--settings ${settingsActive ? "rail-item--active" : ""}"
-      aria-label="Settings"
-      data-hui-tooltip="Settings"
-      aria-current=${settingsActive ? "page" : "false"}
-      draggable="false"
-      @click=${(event: MouseEvent) => railLink(event, props.onOpenSettings)}
-    >${icons.settings}</a>
-  </nav>`;
-}
-
-function renderSidebarHeader(title: string) {
-  return html`<div class="sidebar-brand" data-testid="sidebar-header">
-    <button
-      type="button"
-      class="sidebar-brand__icon sidebar-brand__header-control sidebar-brand__collapse"
-      aria-label="Collapse sidebar"
-      title="Collapse sidebar"
-      aria-expanded="true"
-      @click=${toggleDesktopSidebar}
-    >${icons.panelLeftClose}</button>
-    <span class="sidebar-brand__title">${title}</span>
-  </div>`;
-}
-
-function renderSidebarSearch(label: string, value: string, onInput: (value: string) => void) {
-  return html`<label class="sidebar-search">
-    <span class="sidebar-search__icon" aria-hidden="true">${icons.search}</span>
-    <input
-      type="search"
-      placeholder=${label}
-      aria-label=${label}
-      .value=${value}
-      @input=${(event: Event) => onInput((event.target as HTMLInputElement).value)}
-    />
-  </label>`;
-}
-
-function renderAgentsSidebar(props: ShellProps, visibleGroups: readonly SidebarSessionGroup[], filtering: boolean) {
-  return html`<div class="sidebar-shell__content">
-    <div class="sidebar-shell__body" id="sidebar-panel">
-      <div class="sidebar-sessions">
-        <div class="sidebar-recent-sessions__toolbar sidebar-session-toolbar">
-          <span>Sessions</span>
-          <span>
-            ${renderSidebarSessionOptions(props.sessionOptions, props.onSessionOptions)}
-            <button type="button" aria-label="New group" title="New group" data-new-group-trigger @click=${(event: Event) => {
-              props.onNewGroup();
-              closeNavigationDrawer(event);
-            }}>${icons.plus}</button>
-          </span>
-        </div>
-        <div class="sidebar-list sidebar-recent-sessions" aria-label="Sessions">
-          ${props.error
-            ? html`<p class="sidebar-list__note is-error">${props.error}</p>`
-            : props.loading
-              ? renderSessionPlaceholder()
-            : visibleGroups.length === 0
-              ? html`<div class="sidebar-empty">
-                  <p class="sidebar-list__note" role="status">${filtering ? "No matching sessions." : "No sessions yet."}</p>
-                  ${filtering ? nothing : renderImportNote(props)}
-                </div>`
-              : html`${visibleGroups.map((group) => groupSection(group, props, filtering))}`}
-        </div>
-      </div>
-    </div>
-  </div>`;
-}
-
-function renderBotsSidebar(props: ShellProps) {
-  return html`<div class="sidebar-shell__content">
-    <div class="sidebar-shell__body" id="sidebar-panel">
-      <div class="sidebar-sessions sidebar-sessions--bots">
-        <div class="sidebar-recent-sessions__toolbar sidebar-session-toolbar">
-          <span>Bots</span>
-          <span>
-            ${renderNewBotButton({
-              workers: props.bots.workers, onNew: props.bots.onNew, onCreate: props.bots.onCreate, onImport: props.bots.onImport, creating: props.bots.creating,
-              ...(props.bots.onWorkersMenu ? { onOpen: props.bots.onWorkersMenu } : {}),
-              closeDrawer: (event) => closeNavigationDrawer(event),
-            })}
-          </span>
-        </div>
-        <div class="sidebar-list sidebar-recent-sessions bot-roster" aria-label="Bots">
-          ${renderBotRoster(props.bots.roster, {
-            navigate: (event) => closeNavigationDrawer(event, false, true),
-            dialog: (event) => closeNavigationDrawer(event),
-          })}
-        </div>
-      </div>
-    </div>
-  </div>`;
+      if (value === "retry") {
+        closeContainingDrawer(event);
+        props.onRetryGateway();
+        return;
+      }
+      if (value.startsWith("switch:")) props.onSwitchGateway(value.slice("switch:".length));
+    }}>
+    <button slot="trigger" type="button" class="sidebar-gateway" data-testid="sidebar-gateway"
+      aria-label=${offline ? `Gateway offline: ${name}. Choose another gateway.` : `Gateway: ${name}`} aria-haspopup="menu">
+      <span class="sidebar-gateway__dot sidebar-gateway__dot--${offline ? "offline" : "current"}" aria-hidden="true"></span>
+      <span class="sidebar-gateway__name">${name}</span>
+      <span class="sidebar-gateway__chevron" aria-hidden="true">${icons.chevronDown}</span>
+    </button>
+    <div class="sidebar-session-sort-menu__label">Gateways</div>
+    ${props.gateways.map((gateway) => html`<hui-menu-item class="session-menu__item sidebar-gateway-menu__item"
+      value=${`switch:${gateway.url}`} data-url=${gateway.url} data-state=${gateway.state}
+      ?disabled=${gateway.state === "current"}>
+      <span slot="icon" class="sidebar-gateway__dot sidebar-gateway__dot--${gateway.state}" aria-hidden="true"></span>
+      <span class="session-menu__text sidebar-gateway-menu__name">${gateway.name}</span>
+      <span slot="details" class="sidebar-gateway-menu__state">${gateway.state === "current" ? (offline ? "Offline" : "Current") : gateway.state === "offline" ? "Offline" : nothing}</span>
+    </hui-menu-item>`)}
+    ${offline ? html`<hui-menu-item class="session-menu__item sidebar-gateway-menu__retry" value="retry">
+      <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.refresh}</span>
+      <span class="session-menu__text">Retry connection</span>
+    </hui-menu-item>` : nothing}
+    <div class="session-menu__separator" role="separator"></div>
+    <hui-menu-item class="session-menu__item sidebar-gateway-menu__add" value="add">
+      <span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.plus}</span>
+      <span class="session-menu__text">Add a gateway…</span>
+    </hui-menu-item>
+  </hui-menu>`;
 }
 
 export function renderSidebar(props: ShellProps) {
   const query = props.search.trim().toLocaleLowerCase();
   const filtering = Boolean(query) || props.sessionOptions.status !== "all";
   const visibleGroups = sidebarSessionGroups(props.groups, props.search, props.sessionOptions);
-  const context = sidebarContext(props);
-  const settings = context === "settings";
-  const searchLabel = settings ? "Search settings" : context === "bots" ? "Search bots" : "Search sessions";
-  const content = settings
-    ? props.settingsSidebar ?? nothing
-    : context === "none"
-      ? nothing
-      : html`${renderSidebarHeader(context === "bots" ? "Bots" : "Agents")}
-        ${renderSidebarSearch(searchLabel, context === "bots" ? props.bots.search : props.search, (value) => (context === "bots" ? props.bots.onSearch : props.onSearch)(value))}
-        ${context === "bots" ? renderBotsSidebar(props) : renderAgentsSidebar(props, visibleGroups, filtering)}`;
+  // One index for the whole list, so a group header never searches the roster.
+  const chiefs = chiefsByGroup(props.bots.roster.bots);
+  // The Agents and Bots lists keep the same destinations: the tab only swaps
+  // the session list for the bot roster and the search's name.
+  const botsTab = props.bots.tab === "bots" ? props.bots : undefined;
+  const searchLabel = botsTab ? "Search bots" : "Search sessions";
   return html`<hui-session-hovercard-provider .sessions=${props.groups.flatMap((group) => group.sessions)}>
     <header class="topbar">
       <div class="topnav-shell">
@@ -955,9 +919,9 @@ export function renderSidebar(props: ShellProps) {
           </div>
         </div>
         <div class="topnav-shell__actions">
-          ${context === "none" ? nothing : html`<button type="button" class="topbar-search" aria-label="Focus search" @click=${focusSessionSearch}>
+          <button type="button" class="topbar-search" aria-label=${searchLabel} @click=${focusSessionSearch}>
             ${icons.search}
-          </button>`}
+          </button>
         </div>
       </div>
     </header>
@@ -966,50 +930,168 @@ export function renderSidebar(props: ShellProps) {
       class="shell-nav-backdrop sidebar-backdrop"
       tabindex="-1"
       aria-label="Close navigation"
-      @click=${(event: Event) => closeNavigationDrawer(event, true)}
+      @click=${(event: Event) => closeContainingDrawer(event, true)}
     ></button>
-    ${renderRail(props)}
     <div class="shell-nav" id="primary-navigation-drawer" data-testid="shell-sidebar">
-      <aside
-        class="sidebar ${settings ? "settings-sidebar settings-nav" : ""} ${context === "none" ? "sidebar--none" : ""}"
-        data-open=${String(SHELL_DRAWER_DEFAULT_OPEN)}
-        tabindex="-1"
-        @keydown=${(event: KeyboardEvent) => {
-          if (event.key === "Escape" && props.groupMenuFor) {
-            event.preventDefault();
-            event.stopPropagation();
-            const trigger = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-group-menu-trigger="${CSS.escape(props.groupMenuFor)}"]`);
-            props.onCloseGroupMenu();
-            queueMicrotask(() => trigger?.focus());
-            return;
-          }
-          if (event.key === "Escape" && props.menuFor) {
-            event.preventDefault();
-            event.stopPropagation();
-            const sidebar = event.currentTarget as HTMLElement;
-            const trigger = [...sidebar.querySelectorAll<HTMLElement>("[data-session-menu-trigger]")]
-              .find((candidate) => candidate.dataset.sessionMenuTrigger === props.menuFor);
-            props.onCloseMenu();
-            queueMicrotask(() => trigger?.focus());
-            return;
-          }
-          closeDrawerOnEscape(event);
-        }}
-      >
-        <div class="sidebar-shell sidebar-drawer__body">${content}</div>
-      </aside>
-      <div
-        class="sidebar-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize sidebar"
-        aria-valuemin=${SIDEBAR_WIDTH_MIN}
-        aria-valuemax=${SIDEBAR_WIDTH_MAX}
-        aria-valuenow=${sidebarWidth()}
-        tabindex="0"
-        @pointerdown=${startSidebarResize}
-        @keydown=${resizeSidebarWithKeys}
-      ></div>
+    <aside
+      class="sidebar"
+      data-open=${String(SHELL_DRAWER_DEFAULT_OPEN)}
+      tabindex="-1"
+      @keydown=${(event: KeyboardEvent) => {
+        if (event.key === "Escape" && props.groupMenuFor) {
+          event.preventDefault();
+          event.stopPropagation();
+          const trigger = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-group-menu-trigger="${CSS.escape(props.groupMenuFor)}"]`);
+          props.onCloseGroupMenu();
+          queueMicrotask(() => trigger?.focus());
+          return;
+        }
+        if (event.key === "Escape" && props.menuFor) {
+          event.preventDefault();
+          event.stopPropagation();
+          const sidebar = event.currentTarget as HTMLElement;
+          const trigger = [...sidebar.querySelectorAll<HTMLElement>("[data-session-menu-trigger]")]
+            .find((candidate) => candidate.dataset.sessionMenuTrigger === props.menuFor);
+          props.onCloseMenu();
+          queueMicrotask(() => trigger?.focus());
+          return;
+        }
+        closeDrawerOnEscape(event);
+      }}
+    >
+        <div class="sidebar-shell sidebar-drawer__body">
+          <div class="sidebar-brand" data-testid="sidebar-header">
+            <button type="button" class="sidebar-brand__icon sidebar-brand__header-control sidebar-brand__collapse" aria-label="Collapse sidebar" title="Collapse sidebar" aria-expanded="true" @click=${toggleDesktopSidebar}>${icons.panelLeftClose}</button>
+            <div class="sidebar-switch">${renderSidebarTabs(props.bots)}</div>
+          </div>
+
+          <label class="sidebar-search ${(botsTab ? botsTab.search.trim() : query) ? "sidebar-search--active" : ""}">
+            <span class="sidebar-search__icon" aria-hidden="true">${icons.search}</span>
+            <input
+              type="search"
+              placeholder=${searchLabel}
+              aria-label=${searchLabel}
+              .value=${botsTab ? botsTab.search : props.search}
+              @input=${(event: Event) => (botsTab ? botsTab.onSearch : props.onSearch)((event.target as HTMLInputElement).value)}
+            />
+          </label>
+
+          <div class="sidebar-shell__content">
+          <div class="sidebar-shell__body" id="sidebar-tabpanel" role="tabpanel" aria-labelledby="sidebar-tab-${props.bots.tab}">
+          <nav class="sidebar-nav" aria-label="Primary navigation" data-testid="primary-navigation">
+            ${PRIMARY_NAV.map((item) => {
+              const page = props.pages.find((candidate) => candidate.id === item.id);
+              return page ? html`
+                <a
+                  href=${navigationPath({ kind: "page", page })}
+                  class="nav-item sidebar-nav__item ${props.view === "surface" && props.activePage?.id === page.id ? "nav-item--active" : ""}"
+                  data-testid="nav-item"
+                  aria-current=${props.view === "surface" && props.activePage?.id === page.id ? "page" : "false"}
+                  @click=${(event: MouseEvent) => {
+                    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    closeContainingDrawer(event, false, true);
+                    props.onOpenPage(page);
+                  }}
+                >
+                  <span class="nav-item__icon" aria-hidden="true">${item.icon}</span>
+                  <span class="nav-item__text">${item.label}</span>
+                  ${item.id === "dashboard" && (props.dashboardNeedsCount ?? 0) > 0
+                    ? html`<span class="settings-count nav-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
+                    : nothing}
+                </a>` : nothing;
+            })}
+            ${props.extensionPages.map((page) => html`<a
+              href=${navigationPath({ kind: "extension-page", id: page.id })}
+              class="nav-item sidebar-nav__item ${props.activeExtensionPageId === page.id ? "nav-item--active" : ""}"
+              data-testid="nav-extension-page"
+              aria-current=${props.activeExtensionPageId === page.id ? "page" : "false"}
+              @click=${(event: MouseEvent) => {
+                if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                closeContainingDrawer(event, false, true);
+                props.onOpenExtensionPage(page.id);
+              }}
+            >
+              <span class="nav-item__icon" aria-hidden="true">${extensionPanelIcon(page.icon)}</span>
+              <span class="nav-item__text">${page.title}</span>
+            </a>`)}
+            <a
+              href="/settings/appearance"
+              data-testid="nav-settings"
+              class="nav-item sidebar-nav__item sidebar-nav__settings"
+              aria-current="false"
+              @click=${(event: MouseEvent) => {
+                if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                closeContainingDrawer(event, false, true);
+                props.onOpenSettings();
+              }}
+            >
+              <span class="nav-item__icon" aria-hidden="true">${icons.settings}</span>
+              <span class="nav-item__text">Settings</span>
+            </a>
+          </nav>
+
+          <div class=${botsTab ? "sidebar-sessions sidebar-sessions--bots" : "sidebar-sessions"}>
+          <div class="sidebar-recent-sessions__toolbar sidebar-session-toolbar">
+            <span>${botsTab ? "Bots" : "Sessions"}</span>
+            <span>
+              ${botsTab ? renderNewBotButton({
+                workers: botsTab.workers, onNew: botsTab.onNew, onCreate: botsTab.onCreate, onImport: botsTab.onImport, creating: botsTab.creating,
+                ...(botsTab.onWorkersMenu ? { onOpen: botsTab.onWorkersMenu } : {}),
+                closeDrawer: (event) => closeContainingDrawer(event),
+              }) : html`
+              ${renderSidebarSessionOptions(props.sessionOptions, props.onSessionOptions)}
+              <button type="button" aria-label="New group" title="New group" data-new-group-trigger @click=${(event: Event) => {
+                props.onNewGroup();
+                closeContainingDrawer(event);
+              }}>${icons.plus}</button>`}
+            </span>
+          </div>
+
+          ${botsTab ? html`<div class="sidebar-list sidebar-recent-sessions bot-roster" aria-label="Bots">
+            ${renderBotRoster(botsTab.roster, {
+              navigate: (event) => closeContainingDrawer(event, false, true),
+              dialog: (event) => closeContainingDrawer(event),
+            })}
+          </div>` : html`<div class="sidebar-list sidebar-recent-sessions" aria-label="Sessions">
+        ${
+          props.error
+            ? html`<p class="sidebar-list__note is-error">${props.error}</p>`
+            : props.loading
+              ? renderSessionPlaceholder()
+            : visibleGroups.length === 0
+              ? html`
+                    <div class="sidebar-empty">
+                      <p class="sidebar-list__note" role="status">${filtering ? "No matching sessions." : "No sessions yet."}</p>
+                      ${filtering ? nothing : renderImportNote(props)}
+                    </div>
+                  `
+                : html`${visibleGroups.map((group) => groupSection(group, props, chiefs, filtering))}`
+        }
+          </div>`}
+          </div>
+          </div>
+
+          </div>
+          <div class="sidebar-footer">
+            ${renderGatewayPicker(props)}
+          </div>
+        </div>
+    </aside>
+    <div
+      class="sidebar-resize-handle"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      aria-valuemin=${SIDEBAR_WIDTH_MIN}
+      aria-valuemax=${SIDEBAR_WIDTH_MAX}
+      aria-valuenow=${sidebarWidth()}
+      tabindex="0"
+      @pointerdown=${startSidebarResize}
+      @keydown=${resizeSidebarWithKeys}
+    ></div>
     </div>
     <button type="button" class="shell-chrome-controls" aria-label="Expand sidebar" @click=${toggleDesktopSidebar}>${icons.panelLeftOpen}</button>
   </hui-session-hovercard-provider>`;
@@ -1031,10 +1113,10 @@ function focusSessionSearch(event: Event) {
   if (sidebar && matchMedia(APP_SHELL_DRAWER_MEDIA).matches && sidebar.dataset.open !== "true") {
     setNavigationDrawer(sidebar, true, false);
   }
-  queueMicrotask(() => shell?.querySelector<HTMLInputElement>(".sidebar input[type=\"search\"]")?.focus());
+  queueMicrotask(() => shell?.querySelector<HTMLInputElement>(".sidebar-search input")?.focus());
 }
 
-export function toggleDesktopSidebar(event: Event) {
+function toggleDesktopSidebar(event: Event) {
   const shell = shellFromEvent(event);
   if (!shell || matchMedia(APP_SHELL_DRAWER_MEDIA).matches) {
     return;
@@ -1047,63 +1129,6 @@ export function toggleDesktopSidebar(event: Event) {
   // whichever is now shown: a second click or Enter in place undoes the first.
   const next = collapsed ? ".shell-chrome-controls" : ".sidebar-brand__collapse";
   requestAnimationFrame(() => shell.querySelector<HTMLElement>(next)?.focus());
-}
-
-/** One drag at a time, so a second finger cannot compete with the one that started it. */
-let sidebarResizing = false;
-
-/** The sidebar's right edge. A drag writes `--hui-sidebar-width` straight to the
- * document, so resizing never re-renders the shell; the choice is stored once
- * the pointer is released. */
-function startSidebarResize(event: PointerEvent) {
-  const handle = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-  const nav = handle?.closest<HTMLElement>(".shell-nav");
-  const startWidth = nav?.getBoundingClientRect().width ?? 0;
-  if (!handle || !nav || event.button !== 0 || startWidth <= 0 || sidebarResizing) return;
-  const shell = nav.closest<HTMLElement>(".app-shell");
-  const { pointerId } = event;
-  const startX = event.clientX;
-  let width = startWidth;
-  let done = false;
-  const resize = (value: number) => {
-    width = applySidebarWidth(value);
-    handle.setAttribute("aria-valuenow", String(width));
-  };
-  const move = (moveEvent: PointerEvent) => {
-    if (moveEvent.pointerId === pointerId) resize(startWidth + moveEvent.clientX - startX);
-  };
-  const finish = (endEvent?: Event) => {
-    if (done || (endEvent instanceof PointerEvent && endEvent.pointerId !== pointerId)) return;
-    done = true;
-    sidebarResizing = false;
-    handle.removeEventListener("pointermove", move);
-    handle.removeEventListener("pointerup", finish);
-    handle.removeEventListener("pointercancel", finish);
-    handle.removeEventListener("lostpointercapture", finish);
-    window.removeEventListener("blur", finish);
-    shell?.classList.remove("shell--sidebar-resizing");
-    if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
-    applySidebarWidth(width, true);
-  };
-  event.preventDefault();
-  sidebarResizing = true;
-  handle.focus({ preventScroll: true });
-  handle.setPointerCapture(pointerId);
-  shell?.classList.add("shell--sidebar-resizing");
-  handle.addEventListener("pointermove", move);
-  handle.addEventListener("pointerup", finish);
-  handle.addEventListener("pointercancel", finish);
-  handle.addEventListener("lostpointercapture", finish);
-  window.addEventListener("blur", finish);
-}
-
-function resizeSidebarWithKeys(event: KeyboardEvent) {
-  const handle = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-  const step = event.shiftKey ? 48 : 16;
-  const delta = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
-  if (!handle || delta === 0) return;
-  event.preventDefault();
-  handle.setAttribute("aria-valuenow", String(applySidebarWidth(sidebarWidth() + delta, true)));
 }
 
 export function closeDrawerOnEscape(event: KeyboardEvent) {
@@ -1131,8 +1156,7 @@ export function toggleNavigationDrawer(event: Event) {
   }
 }
 
-/** Closes the narrow navigation drawer around a control that navigated; on wide screens it is a no-op. */
-export function closeNavigationDrawer(event: Event, returnFocus = false, focusMain = false) {
+function closeContainingDrawer(event: Event, returnFocus = false, focusMain = false) {
   const target = event.currentTarget;
   if (!(target instanceof HTMLElement) || !matchMedia(APP_SHELL_DRAWER_MEDIA).matches) {
     return;
@@ -1145,7 +1169,7 @@ export function closeNavigationDrawer(event: Event, returnFocus = false, focusMa
   if (focusMain) {
     queueMicrotask(() =>
       sidebar.closest<HTMLElement>(".app-shell")
-        ?.querySelector<HTMLElement>(".page-title, .main-header__title")
+        ?.querySelector<HTMLElement>(".main-header__title")
         ?.focus(),
     );
   }
@@ -1180,35 +1204,33 @@ export function setNavigationDrawer(
   trigger?.setAttribute("aria-expanded", String(reconciledOpen));
   trigger?.setAttribute("aria-label", reconciledOpen ? "Close navigation" : "Open navigation");
   main?.toggleAttribute("inert", reconciledOpen);
-  sidebar.closest?.(".hui-application")?.querySelector(".hui-update-notice")?.toggleAttribute("inert", reconciledOpen);
+  // Direct children only: the chat draws its own sleep notice with this class, and the drawer must not inert that one.
+  sidebar.closest?.(".hui-application")?.querySelector(":scope > .hui-update-notice")?.toggleAttribute("inert", reconciledOpen);
   if (reconciledOpen && typeof sidebar.focus === "function") {
-    queueMicrotask(() => {
-      // A destination without an auxiliary sidebar opens the rail drawer alone, so focus moves to the rail.
-      if (sidebar.offsetParent === null) {
-        const rail = shell?.querySelector<HTMLElement>(".shell-rail .rail-item[aria-current=\"page\"], .shell-rail a[href]");
-        if (rail) {
-          rail.focus();
-          return;
-        }
-      }
-      sidebar.focus();
-    });
+    queueMicrotask(() => sidebar.focus());
   }
   if (!reconciledOpen && returnFocus) {
     trigger?.focus();
   }
 }
 
+/** A back press closes the phone's navigation drawer the way Escape does. False when no drawer is open (a wide
+ * layout keeps its sidebar), so the press falls through to the next thing that can take it. */
+export function closeNavigationDrawerOnBack(root: ParentNode): boolean {
+  const sidebar = root.querySelector<HTMLElement>('.sidebar[data-open="true"]');
+  if (!sidebar || !matchMedia(APP_SHELL_DRAWER_MEDIA).matches) return false;
+  setNavigationDrawer(sidebar, false, true);
+  return true;
+}
+
 /** Every routed view renders its own header, so main only hosts the body. */
 export function renderMain(props: ShellProps, body: TemplateResult) {
-  const chatLike = !props.settingsOpen && (
+  const chatLike =
     props.view === "home" ||
     props.view === "bot" ||
-    props.view === "bots" ||
-    (props.view === "surface" && props.activePage?.id === "new-session")
-  );
+    (props.view === "surface" && props.activePage?.id === "new-session");
   return html`
-    <main id="control-ui-main" class="main content ${props.settingsOpen ? "settings-main" : ""} ${chatLike ? "content--chat" : ""}">
+    <main id="control-ui-main" class="main content ${chatLike ? "content--chat" : ""}">
       ${body}
     </main>
   `;

@@ -6,12 +6,13 @@ test("Tools sets how long a question card waits and keeps it after a reload", { 
   const page = screen.getByTestId("settings-page");
 
   await hui.open("/settings/tools");
-  await expect(page.getByRole("button", "Question timeout: Off")).toBeVisible();
-  await page.getByRole("button", "Question timeout: Off").tap();
-  await screen.getByLabel("Question timeout").getByText("15 minutes", { exact: true }).tap();
-  const chosen = page.getByRole("button", "Question timeout: 15 minutes");
+  await expect(hui.picker(page, "Question timeout: Off")).toBeVisible();
+  await hui.picker(page, "Question timeout: Off").tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByText("15 minutes", { exact: true }).tap();
+  const chosen = hui.picker(page, "Question timeout: 15 minutes");
   await expect(chosen).toBeVisible();
-  expect((await hui.api<{ questions: { timeoutMinutes: number } }>("GET", "/__hui/settings")).questions.timeoutMinutes).toBe(15);
+  // The picker shows the choice as it is patched locally; the gateway's copy lands when the queued write does.
+  await expect.poll(async () => (await hui.api<{ questions: { timeoutMinutes: number } }>("GET", "/__hui/settings")).questions.timeoutMinutes).toBe(15);
 
   await hui.reload();
   await expect(chosen).toBeVisible();
