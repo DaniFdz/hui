@@ -206,7 +206,7 @@ const cases: UseCase[] = [
   {
     id: "PAGE-044",
     title: "Open the Dashboard from the sidebar or its address",
-    behaviour: "**Dashboard** is the first sidebar destination on every install, with no Labs switch to turn on: **Primary navigation** reads Dashboard, Sessions and Usage. Opening it from the sidebar, or from `/dashboard`, shows the page under its own title, with no subtitle under it, and a reload keeps it.",
+    behaviour: "**Dashboard** is the first sidebar destination on every install, with no Labs switch to turn on: **Primary navigation** reads Dashboard, Sessions, Connectors and Usage. Opening it from the sidebar, or from `/dashboard`, shows the page under its own title, with no subtitle under it, and a reload keeps it.",
     spec: ["SPEC.md#the-dashboard-is-on-for-everyone-2026-11-06", "SPEC.md#a-dashboard-row-opens-its-own-status-2026-12-09"],
     surfaces: ["page:dashboard"],
     web: "required",
