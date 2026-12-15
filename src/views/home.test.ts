@@ -737,7 +737,7 @@ test("Task progress lives in the Run status popover and never draws in the trans
   assert.match(html, /class="agent-plan__rail" aria-hidden="true"/u);
   assert.doesNotMatch(html, /session-progress-card/u, "the old composer card is gone");
   // The card's step markers sit at the card's own 13px icon scale, not towering over the 13px step text: one token on the
-  // card sizes the 16px disc, the drawn check keeps its original 11px tick inside a 12px box (an even 2px inset in the
+  // card sizes the 16px disc, the drawn check keeps its original drawn size inside a 12px box (an even 2px inset in the
   // disc, so the tick centres on whole pixels) beside the ray spinner's original 13px box, and the rail derives its
   // geometry from that same token so a smaller marker keeps its rail centred underneath.
   const planStyles = readStyles("../styles/chat-agent-plan.css");
@@ -758,7 +758,7 @@ test("Task progress lives in the Run status popover and never draws in the trans
   assert.match(planStyles, /\.agent-plan__mark \{[^}]*stroke-width: 1\.74px;/s,
     "the declared 1.74px weight keeps the tick's original rendered ~1.31px stroke on the wider 12px box");
   assert.match(planView, /<path d="M4\.52 8\.18 6\.9 10\.57l4\.58-5\.14" pathLength="1" class="agent-plan__draw">/u,
-    "and the tick's own path is scaled 11/12 around the viewBox centre, so its box centre lands exactly on (8, 8)");
+    "and the tick's own path is the old one scaled 11/12 around the viewBox centre and shifted 0.2 units onto it, so its box centre lands exactly on (8, 8)");
   assert.match(planStyles, /\.agent-plan__spinner line \{[^}]*stroke-width: 1\.7px;/s,
     "and the spinner's rays keep their original weight too");
   assert.match(planStyles, /\.agent-plan__rail \{[^}]*top: calc\(var\(--agent-plan-marker-size\) \+ 10px\);[^}]*bottom: -8px;[^}]*left: calc\(8px \+ var\(--agent-plan-marker-size\) \/ 2 - 0\.5px\);/s,

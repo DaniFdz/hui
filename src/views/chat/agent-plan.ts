@@ -43,8 +43,8 @@ const listIcon = html`<svg viewBox="0 0 16 16" aria-hidden="true">
 </svg>`;
 
 // The 12px box gives the check an even 2px inset in the 16px disc, so Chromium does not snap the tick half a pixel off
-// centre; the path is the old 11px tick scaled 11/12 around the viewBox centre and shifted onto it, so the tick keeps
-// that same visual size with its box centre exactly at (8, 8).
+// centre; the path is the old 11px box's tick scaled 11/12 around the viewBox centre and shifted onto it, so the drawn
+// check keeps its original size with its box centre exactly at (8, 8).
 const checkMark = html`<svg class="agent-plan__mark" viewBox="0 0 16 16" aria-hidden="true">
   <path d="M4.52 8.18 6.9 10.57l4.58-5.14" pathLength="1" class="agent-plan__draw"></path>
 </svg>`;

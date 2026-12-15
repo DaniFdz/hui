@@ -43,8 +43,9 @@ test("Task progress stays open, recomputes on request, and survives a reload", {
   await expect(plan.getByRole("listitem").filter({ hasText: "Verify presentation" })).toHaveAttribute("aria-current", "step");
   // The step markers sit at the card's own 13px icon scale: the completed step's disc is a 14 to 16px square that stands
   // within a few pixels of the tray's 13px status icon, instead of a 20px badge towering over the 13px step text beside
-  // it. Only the circle shrank, though: the ray spinner inside it kept its original 13px box, and the tick kept its 11px
-  // drawn size inside a 12px box whose even 2px inset lets it paint centred on whole pixels.
+  // it. Only the circle shrank, though: the ray spinner inside it kept its original 13px box, and the check's tick sits
+  // in a 12px box — an even 2px inset — so Chromium paints it centred on whole pixels, the path scaled and shifted to
+  // centre its bbox in that box. The centre bounds below measure that DOM path bbox, not GPU paint snapping.
   // Both bounds hold each shape, so neither a tiny dot nor a drifted tray icon slips past.
   const completedMarker = await hui.rect("[data-testid='task-progress'] .agent-plan__step[data-status='completed'] .agent-plan__marker");
   const trayStatusIcon = await hui.rect("[data-testid='task-progress'] .agent-plan__status-icon");
@@ -77,11 +78,11 @@ test("Task progress stays open, recomputes on request, and survives a reload", {
     const tickCentreY = completedTick.y + completedTick.height / 2;
     const checkCentreX = completedCheck.x + completedCheck.width / 2;
     const checkCentreY = completedCheck.y + completedCheck.height / 2;
-    expect(Math.abs(tickCentreX - checkCentreX), "the tick is centred horizontally in its box, not snapped half a pixel off centre").toBeLessThanOrEqual(0.25);
-    expect(Math.abs(tickCentreY - checkCentreY), "and centred vertically in it").toBeLessThanOrEqual(0.25);
-    expect(completedTick.width, "the tick keeps its original 11px visual width inside the wider box").toBeGreaterThanOrEqual(5);
+    expect(Math.abs(tickCentreX - checkCentreX), "the tick path is centred horizontally in its box").toBeLessThanOrEqual(0.1);
+    expect(Math.abs(tickCentreY - checkCentreY), "and centred vertically in it").toBeLessThanOrEqual(0.1);
+    expect(completedTick.width, "the tick keeps its original drawn width inside the wider box").toBeGreaterThanOrEqual(5);
     expect(completedTick.width, "and is no wider than that tick").toBeLessThanOrEqual(5.5);
-    expect(completedTick.height, "the tick keeps its original 11px visual height too").toBeGreaterThanOrEqual(3.6);
+    expect(completedTick.height, "the tick keeps its original drawn height too").toBeGreaterThanOrEqual(3.6);
     expect(completedTick.height, "and is no taller than it").toBeLessThanOrEqual(4.1);
   }
   expect(spinnerWidth, "the ray spinner keeps its original 13px box inside the smaller disc").toBeGreaterThanOrEqual(12);

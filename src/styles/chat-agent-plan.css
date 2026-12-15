@@ -8,8 +8,8 @@
 
 /* The 16px step disc sits at the card's 13px icon scale, not towering over the 13px step text. Inside it the tick holds
    a 12px box — an even 2px inset, so Chromium paints the check centred on whole pixels instead of snapping it half a
-   pixel off — while the 11px drawn check and the 13px ray spinner keep their original sizes, and the rail derives from
-   the same token. */
+   pixel off — while the check keeps the drawn size it had in the old 11px box (scaled into the 12px box) and the 13px
+   ray spinner keeps its original size; the rail derives from the same token. */
 .agent-plan {
   container-type: inline-size;
   --agent-plan-marker-size: 16px;
