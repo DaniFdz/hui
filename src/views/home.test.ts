@@ -755,7 +755,7 @@ test("Task progress lives in the Run status popover and never draws in the trans
   assert.match(planStyles, /\.agent-plan__mark \{[^}]*width: calc\(var\(--agent-plan-marker-size\) - 5px\);[^}]*height: calc\(var\(--agent-plan-marker-size\) - 5px\);/s,
     "and the drawn check keeps its 11px box inside the same 16px disc");
   assert.match(planStyles, /\.agent-plan__mark \{[^}]*stroke-width: 1\.9px;/s,
-    "the check keeps its original weight, so shrinking the disc does not thicken the tick");
+    "the check keeps its original 1.9px declared weight on the restored 11px box");
   assert.match(planStyles, /\.agent-plan__spinner line \{[^}]*stroke-width: 1\.7px;/s,
     "and the spinner's rays keep their original weight too");
   assert.match(planStyles, /\.agent-plan__rail \{[^}]*top: calc\(var\(--agent-plan-marker-size\) \+ 10px\);[^}]*bottom: -8px;[^}]*left: calc\(8px \+ var\(--agent-plan-marker-size\) \/ 2 - 0\.5px\);/s,
