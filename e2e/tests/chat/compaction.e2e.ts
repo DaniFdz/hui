@@ -66,6 +66,7 @@ test("The context ring opens Context usage with occupancy over the estimate of w
   const { transcript, idle } = chat(screen);
   const ring = screen.getByLabel(/^Context window: \d+% used$/u);
   const usage = screen.getByLabel("Context usage");
+  const card = usage.getByRole("group", "Context window");
   const compactNow = usage.getByRole("button", "Compact now");
   const failed = screen.getByLabel("Compaction failed");
 
@@ -79,7 +80,7 @@ test("The context ring opens Context usage with occupancy over the estimate of w
   await expect(usage).toBeVisible();
   await expect(usage).toContainText(/Session total All model calls No calls recorded yet Checked (?:just now|\d+[sm] ago)/iu);
   await expect(usage).not.toContainText(/\b0 tokens/u);
-  await expect(usage).not.toContainText("Latest run tokens");
+  await expect(usage).not.toContainText(/Latest run tokens/iu);
   await emptyRing.tap();
   await expect(usage).toBeHidden();
 
@@ -88,20 +89,43 @@ test("The context ring opens Context usage with occupancy over the estimate of w
   const session = await startSession(screen, hui, "Check context usage", ["A short turn E2E_SLOW_TTFT"]);
 
   await ring.tap();
-  await expect(usage).toHaveText(/Context window\s*\S+ \/ \S+ · \d+%.*System prompt\s+\S+\s+\d+%.*Tool definitions\s+\d[\d,]* tools\s+\S+\s+\d+%.*Conversation\s+\d+ messages\s+\S+\s+\d+%.*Category breakdown is estimated.*Session total\s*All model calls\s*\S+ tokens · \$\d+\.\d\d\s*Checked\s*.+?\s*Compact now/isu);
+  await expect(usage).toBeVisible();
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("Context window");
+  await expect(card).toContainText("HUI SDK Fixture");
+  await expect(card.getByTestId("context-window-figure")).toContainText(/of \S+ tokens/u);
+  await expect(card.getByTestId("context-window-percent")).toHaveText(/^\d+%$/u);
+  await expect(card.getByTestId("context-window-field")).toBeVisible();
+  await expect(card.getByTestId("context-window-cell")).toHaveCount(216);
+  await expect(usage).toContainText("Category breakdown is estimated");
+  // The estimated split: each row names its part, its count where it has one, its tokens and its share of the window.
+  const rows = card.getByTestId("context-window-row");
+  await expect(rows.filter({ hasText: /^System prompt/u })).toContainText(/System prompt\s+\S+\s+\d+%/u);
+  await expect(rows.filter({ hasText: /^Tool definitions/u })).toContainText(/Tool definitions\s+\d[\d,]* tools\s+\S+\s+\d+%/u);
+  await expect(rows.filter({ hasText: /^Conversation/u })).toContainText(/Conversation\s+\d+ messages?\s+\S+\s+\d+%/u);
+  await expect(card.getByTestId("context-window-remaining")).toHaveText(/^\d+(?:\.\d)?k left$/u);
+  await expect(usage).toContainText(/Session total/iu);
+  await expect(usage).toContainText("All model calls");
+  await expect(usage).toContainText("Checked");
+  await expect(usage).toContainText("Compact now");
   // The same popover carries the latest request HUI measured itself: its decode speed and its wait to the first token,
   // then the prompt rate, cache split and call detail behind them.
   await expect(usage).toContainText(/Last model request\s*Speed\s*\d+(?:\.\d)? tok\/s\s*TTFT\s*(?:\d+\.\d+|\d+) s/iu);
   await expect(usage).toContainText(/Prefill\s*\S+ tok\/s prompt \(est\.\)/iu);
   await expect(usage).toContainText(/Duration\s*\S+ s\s*Status\s*OK/iu);
   await expect(compactNow).toBeEnabled();
+  // Compact now keeps the popover open after the compaction, so the summary it landed is read in the field it rewrote.
   await compactNow.tap();
   await expect(chat(screen).compacted).toBeVisible();
-  await ring.tap();
+  await expect(usage).toBeVisible();
+  await expect(rows.filter({ hasText: /^Summarized conversation/u })).toContainText(/Summarized conversation\s+\S+\s+\d+%/u);
+  await expect(card.getByTestId("context-window-remaining")).toHaveText(/^\d+(?:\.\d)?k left$/u);
   await compactNow.tap();
   await expect(failed).toBeVisible();
   await expect(transcript).toHaveText(/Compaction failed\s*Nothing to compact \(session too small\)\s*$/su);
   await expect(idle).toBeVisible();
+  await ring.tap();
+  await expect(usage).toBeHidden();
 
   await send(screen, "E2E_REPLAY");
   await hui.provider.held();
