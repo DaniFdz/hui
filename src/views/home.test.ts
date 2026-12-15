@@ -1572,13 +1572,25 @@ test("each activity stretch draws one activity trail whose steps wait for the re
   // proved chips sit in a sibling row, and its opened body is the Steps list that opens each step's own body.
   assert.match(card, /<div class="chat-activity-group chat-activity-trail" data-testid="activity-trail-group"/u);
   assert.match(card, /<button type="button" class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head /u);
-  assert.match(card, /data-testid="activity-trail"\s*\n\s*aria-expanded=\$\{String\(open\)\} aria-controls=\$\{stepsId\} @click=\$\{\(\) => options\.onToggle\(foldKey, !open\)\}/u);
+  assert.match(card, /data-testid="activity-trail"\s*\n\s*aria-expanded=\$\{String\(open\)\} aria-controls=\$\{panelId\} @click=\$\{\(\) => options\.onToggle\(foldKey, !open\)\}/u);
   assert.match(card, /\$\{chips\.length \? html`<div class="chat-activity-trail__chips" data-testid="activity-trail-chips">\$\{chips\}<\/div>` : nothing\}/u,
     "the chip row is a sibling of the disclosure button, so no click inside it toggles the fold");
   assert.doesNotMatch(card, /<details|<summary/u, "no nested interactive summary owns the trail");
-  assert.match(card, /\$\{open && hasSteps\s*\n\s*\? html`<div class="chat-activity-group__body chat-reasoning-summary__steps" id=\$\{stepsId\} role="group" aria-label="Steps" tabindex="0" \$\{ref\(scrollStepsToEnd\)\}>/u);
+  // Opening the fold reveals the attributed Models list — each model's header row above its directly visible mini step
+  // bar and facts — right above the capped Steps region, all inside the trail's own body.
+  assert.match(card, /\$\{open && \(hasModels \|\| hasSteps\)\s*\n\s*\? html`<div class="chat-activity-group__body" id=\$\{panelId\}>/u);
+  assert.match(card, /\$\{hasModels\s*\n\s*\? html`<ul class="chat-reasoning-summary__models" aria-label="Models">/u);
+  assert.match(card, /<div class="chat-reasoning-summary__model">[\s\S]*?chat-reasoning-summary__effort[\s\S]*?model\.running \? model\.roleVerb : model\.roleDone/u,
+    "a model row reads its role verb while live and its past-tense word once settled");
+  assert.match(card, /<div class="chat-reasoning-summary__mini-bar" role="img" aria-label=\$\{`\$\{model\.name\} steps`\}>/u);
+  assert.match(card, /<p class="chat-reasoning-summary__model-facts">\$\{facts\.map\(\(fact\) => html`<span>\$\{fact\}<\/span>`\)\}<\/p>/u);
+  assert.match(card, /\$\{hasSteps\s*\n\s*\? html`<div class="chat-reasoning-summary__steps" role="group" aria-label="Steps" tabindex="0" \$\{ref\(scrollStepsToEnd\)\}>/u);
+  assert.ok(card.indexOf('aria-label="Models"') < card.indexOf('aria-label="Steps"'),
+    "the Models list sits above the Steps region inside the opened body");
+  assert.doesNotMatch(card, /reasoningModelKey|data-rs-highlight/u,
+    "the model row carries no nested toggle and no highlight tokens");
   assert.match(card, /renderReferenceChips\(summary\.sources, CHIP_LIMIT\)/u, "the trail draws its chips straight from the summary's proved sources");
-  assert.doesNotMatch(card, /reasoningMarkPixels|BAR_SEGMENT_LIMIT|No sources/u, "no bar, kinds grid, models grid or empty sources footer");
+  assert.doesNotMatch(card, /reasoningMarkPixels|BAR_SEGMENT_LIMIT|No sources/u, "no kind bar, kinds grid or empty sources footer");
   assert.ok(styles.includes(".chat-activity-trail {"), "the chat sheet imports the trail's stylesheet");
   // One capped scroll region opens at its newest work and keeps its own scroll chaining.
   assert.match(cardStyles, /\.chat-reasoning-summary__steps \{[^}]*max-height: min\(420px, 58vh\);[^}]*overflow-y: auto;[^}]*overscroll-behavior: contain;/su);
@@ -1593,14 +1605,22 @@ test("each activity stretch draws one activity trail whose steps wait for the re
   // the clock it sits beside.
   assert.match(cardStyles, /@container chat-activity-trail \(max-width: 430px\) \{\s*\.chat-activity-trail__counts \{ display: none; \}/su);
   assert.match(cardStyles, /\.chat-activity-trail__failed \{[^}]*border-radius: var\(--radius-full\);[^}]*font-weight: 600;/su);
+  // The model card carries a subtle panel surface with its proportional colored mini step bar and facts line.
+  assert.match(cardStyles, /\.chat-reasoning-summary__model-item \{[^}]*border: 1px solid var\(--border\);[^}]*border-radius: var\(--radius-md\);[^}]*background: color-mix\(in srgb, var\(--panel-strong\) 45%, transparent\);[^}]*padding: 8px 10px;/su);
+  assert.match(cardStyles, /\.chat-reasoning-summary__mini-bar \{[^}]*display: flex;[^}]*gap: 2px;[^}]*height: 5px;[^}]*border-radius: var\(--radius-full\);/su);
+  assert.match(cardStyles, /\.chat-reasoning-summary__mini-segment \{[^}]*flex: var\(--rs-grow, 1\) 1 0;[^}]*min-width: 4px;[^}]*background: var\(--rs-kind-color, var\(--muted\)\);/su);
+  assert.match(cardStyles, /@container chat-activity-trail \(max-width: 340px\) \{\s*\.chat-reasoning-summary__role \{ display: none; \}/su);
   assert.match(cardStyles, /@media \(prefers-reduced-motion: reduce\)/u);
   assert.match(cardStyles, /@media \(pointer: coarse\)/u);
   // The trail's label carries the activity group's own specificity, so the pinned tool-card sheet's
   // `.chat-group--activity .chat-activity-group__label { color: inherit; }` cannot swallow its ink or its shimmer.
   assert.match(cardStyles, /\.chat-group--activity \.chat-activity-trail__label \{/u);
-  assert.match(cardStyles, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.chat-group--activity \.chat-activity-trail__label--live \{/su);
+  assert.match(cardStyles, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.chat-group--activity \.chat-activity-trail__label--live,\s*\.chat-reasoning-summary__role--live \{/su);
+  const liveMotionBlock = cardStyles.slice(cardStyles.indexOf("@media (prefers-reduced-motion: no-preference)"));
+  assert.match(liveMotionBlock, /\.chat-reasoning-summary__role--live \{/u, "a live model's role word carries the trail's shimmer");
   const reducedMotionBlock = cardStyles.slice(cardStyles.indexOf("@media (prefers-reduced-motion: reduce)"));
-  assert.match(reducedMotionBlock, /\.chat-group--activity \.chat-activity-trail__label--live \{/u);
+  assert.match(reducedMotionBlock, /\.chat-group--activity \.chat-activity-trail__label--live,\s*\.chat-reasoning-summary__role--live \{/u,
+    "reduced motion turns the live label and the live model's role word shimmer off");
 });
 
 test("a settled trail reads what the stretch did with its measured clock, names failed calls and shows no invented clock", async () => {

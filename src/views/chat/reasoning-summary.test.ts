@@ -1,13 +1,16 @@
 /**
  * What the activity trail draws and how its helpers behave: the closed disclosure button (the breathing H mark and
  * rolling working label while a stretch is live, or the settled sentence and a failed pill), the sibling chips row its
- * calls' proved references sit in, the Steps list the fold opens with one row per step in transcript order and each
- * step's own reasoning, error or tool card body behind its row, and the keys and Escape close that fold the trail.
+ * calls' proved references sit in, the opened body the fold reveals — the attributed Models list with each model's
+ * effort meter, tensed role word, mini step bar and facts above the Steps list — the Steps list with one row per step
+ * in transcript order and each step's own reasoning, error or tool card body behind its row, and the keys and Escape
+ * close that fold the trail.
  */
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { html, nothing } from "lit";
 import {
+  growFor,
   reasoningEscapeTarget,
   reasoningFoldKey,
   reasoningStepKey,
@@ -83,7 +86,7 @@ test("a closed settled trail reads what the stretch did and how long it took, wi
   const rendered = card(items);
   assert.match(rendered, /<div class="chat-activity-group chat-activity-trail" data-testid="activity-trail-group"/u);
   assert.match(rendered, /<button type="button" class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head /u);
-  assert.match(rendered, /data-testid="activity-trail" aria-expanded="false" aria-controls="rs-[a-z0-9]+-steps"/u);
+  assert.match(rendered, /data-testid="activity-trail" aria-expanded="false" aria-controls="rs-[a-z0-9]+-body"/u);
   assert.doesNotMatch(rendered, /data-open/u, "a closed trail carries no open mark");
   assert.doesNotMatch(rendered, /<details|<summary/u, "the disclosure is a button, never a nested interactive summary");
   assert.match(rendered, /class="chat-activity-group__label chat-activity-trail__label">Worked for 7\.4s · 2 reads, 1 run, 1 thought<\/span>/u);
@@ -91,8 +94,10 @@ test("a closed settled trail reads what the stretch did and how long it took, wi
   assert.doesNotMatch(rendered, /chat-working-indicator__mark|hui-working-label/u, "the settled line carries no working mark");
   assert.doesNotMatch(rendered, /chat-reasoning-summary__step-toggle/u, "a closed trail draws no step rows");
   assert.doesNotMatch(rendered, /chat-reasoning-summary__steps/u, "and no step scroll region");
-  assert.doesNotMatch(rendered, /chat-reasoning-summary__bar|data-rs-kind-seg|chat-reasoning-summary__kinds|chat-reasoning-summary__models/u,
-    "no bar, kind grid or models grid sits behind the trail");
+  assert.doesNotMatch(rendered, /chat-reasoning-summary__models|chat-reasoning-summary__model-item|chat-reasoning-summary__mini-bar/u,
+    "a closed trail draws no model row and no mini step bar");
+  assert.doesNotMatch(rendered, /chat-reasoning-summary__bar|data-rs-kind-seg|chat-reasoning-summary__kinds/u,
+    "no bar or kind grid sits behind the trail");
   assert.doesNotMatch(rendered, /No sources/u, "a stretch that proved nothing draws no empty footer");
   assert.match(rendered, /role="status" aria-live="polite">Worked for 7\.4s, 2 reads, 1 run, 1 thought, 4 steps<\/span>/u);
 });
@@ -218,8 +223,9 @@ test("the opened fold draws one Steps row per step, in transcript order, with it
 
   const open = card(items, { expandedIds: new Set([fold("s:t1")]) });
   assert.match(open, /data-open=""/u, "an open trail marks itself open for its chevron");
-  assert.match(open, /data-testid="activity-trail" aria-expanded="true" aria-controls="rs-[a-z0-9]+-steps"/u);
-  assert.match(open, /<div class="chat-activity-group__body chat-reasoning-summary__steps" id="rs-[a-z0-9]+-steps" role="group" aria-label="Steps" tabindex="0" >/u);
+  assert.match(open, /data-testid="activity-trail" aria-expanded="true" aria-controls="rs-[a-z0-9]+-body"/u);
+  assert.match(open, /<div class="chat-activity-group__body" id="rs-[a-z0-9]+-body">/u);
+  assert.match(open, /<div class="chat-reasoning-summary__steps" role="group" aria-label="Steps" tabindex="0" >/u);
   assert.match(open, /<ol aria-label="Steps">/u);
   const labels = [...open.matchAll(/class="chat-reasoning-summary__step-label">([^<]*)</gu)].map((match) => match[1]);
   assert.deepEqual(labels, [
@@ -233,6 +239,69 @@ test("the opened fold draws one Steps row per step, in transcript order, with it
   assert.doesNotMatch(open, /class="chat-activity-message"/u, "reasoning body waits for its row");
   assert.doesNotMatch(open, /chat-run-error/u, "the error body waits for its row");
   assert.doesNotMatch(open, /chat-tool-msg-body/u, "a call's own card waits for its row");
+});
+
+test("the opened fold draws the attributed Models list above Steps, and a closed trail draws neither", () => {
+  const items = [
+    attributed(thinking({ id: "th", text: "plan", metrics: { durationMs: 1_000, inputTokens: 100, outputTokens: 20, costUsd: 0.23 } }), {
+      model: "ai-gw-google/gemini-4-neon",
+      thinkingLevel: "high",
+    }),
+    attributed(call("bash", { id: "b1", args: { command: "npm test" }, status: "succeeded", metrics: { durationMs: 2_000 } }), {
+      model: "ai-gw-google/gemini-4-neon",
+      thinkingLevel: "medium",
+    }),
+  ];
+  const models = [{ provider: "ai-gw-google", id: "gemini-4-neon", name: "Gemini 4 Neon" }];
+  const closed = card(items, {}, { models });
+  assert.doesNotMatch(closed, /aria-label="Models"/u, "a closed trail draws no Models list");
+  assert.doesNotMatch(closed, /chat-reasoning-summary__model-item|chat-reasoning-summary__mini-bar/u,
+    "a closed trail draws no model row and no mini step bar");
+  assert.doesNotMatch(closed, /chat-reasoning-summary__step-toggle|chat-reasoning-summary__steps"/u, "and no step rows");
+
+  const open = card(items, { expandedIds: new Set([fold("s:t1")]) }, { models });
+  assert.match(open, /<ul class="chat-reasoning-summary__models" aria-label="Models">\s*<li class="chat-reasoning-summary__model-item">/u);
+  // The header row: provider mark, name with a HUI tooltip, four-bar effort meter, tensed role word and clock.
+  assert.match(open, /<div class="chat-reasoning-summary__model">\s*<span class="chat-reasoning-summary__provider" aria-hidden="true"><span class="provider-brand-icon provider-brand-icon--fallback chat-reasoning-summary__provider-icon" aria-hidden="true">A<\/span><\/span>/u);
+  assert.match(open, /class="chat-reasoning-summary__model-name" data-hui-tooltip="Gemini 4 Neon">Gemini 4 Neon<\/span>/u);
+  assert.match(open, /<span class="chat-reasoning-summary__effort" aria-hidden="true"><i data-on=""><\/i><i data-on=""><\/i><i data-on=""><\/i><i><\/i><\/span>/u,
+    "the effort meter fills the highest attributed level's bars");
+  assert.match(open, /<span class="chat-reasoning-summary__role">Ran<\/span>\s*<span class="chat-reasoning-summary__time">3\.0s<\/span>/u,
+    "a settled model reads its past-tense role word beside its summed clock");
+  // Directly visible details: the proportional colored mini step bar and the facts line.
+  assert.match(open, /<div class="chat-reasoning-summary__mini-bar" role="img" aria-label="Gemini 4 Neon steps">\s*<span class="chat-reasoning-summary__mini-segment" data-kind="reasoning" style="--rs-grow:1000"><\/span><span class="chat-reasoning-summary__mini-segment" data-kind="run" style="--rs-grow:2000"><\/span>/u,
+    "each step's segment grows with its measured time and carries its kind's color");
+  assert.match(open, /<p class="chat-reasoning-summary__model-facts"><span>ai-gw-google<\/span><span>2 steps<\/span><span>120 tokens<\/span><span>\$0\.23<\/span><span>High<\/span><\/p>/u,
+    "the facts line prints provider, step count, tokens, cost and effort");
+  assert.ok(open.indexOf('aria-label="Models"') < open.indexOf('aria-label="Steps"'),
+    "the Models list sits above the Steps region");
+  assert.equal(open.split("<button").length - 1, 3,
+    "only the disclosure and the two step rows are buttons: the model row carries no nested toggle");
+
+  // A live model reads its present-tense verb with the live shimmer class.
+  const live = card([
+    attributed(call("bash", { id: "b2", args: { command: "npm test" }, status: "running", metrics: { timestamp: 1_000 } }), {
+      model: "ai-gw-google/gemini-4-neon",
+      thinkingLevel: "high",
+    }),
+  ], { expandedIds: new Set([fold("s:t1")]) }, { models, streaming: true, now: 10_000 });
+  assert.match(live, /<span class="chat-reasoning-summary__role chat-reasoning-summary__role--live">Running<\/span>/u);
+  assert.match(live, /style="--rs-grow:9000"/u, "a live step's segment grows with its live span");
+
+  // A model nothing measured prints no tokens, no cost and no effort word, and draws a minimum segment per step.
+  const bare = card([
+    attributed(call("read", { id: "r1", args: { path: "a.ts" }, status: "succeeded" }), { model: "bare-model" }),
+  ], { expandedIds: new Set([fold("s:t1")]) });
+  assert.match(bare, /<span class="chat-reasoning-summary__provider-fallback" aria-hidden="true">B<\/span>/u,
+    "a model with no provider draws the name's first letter");
+  assert.match(bare, /<p class="chat-reasoning-summary__model-facts"><span>1 step<\/span><\/p>/u,
+    "one step is counted singular, and nothing measured prints no tokens, cost or effort");
+  assert.match(bare, /style="--rs-grow:1"/u);
+
+  // growFor gives a step nothing measured one unit and a measured step its span.
+  assert.equal(growFor(undefined), 1);
+  assert.equal(growFor(2_000), 2_000);
+  assert.equal(growFor(-5), 0);
 });
 
 test("tool steps name their result size and carry a done, failed or running status mark after the time", () => {

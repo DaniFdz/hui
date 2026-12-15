@@ -5,17 +5,21 @@
  * mark and `<hui-working-label>` in a polite `role="status"` region (the working status the chat would otherwise draw
  * again below it), or the settled sentence — what the stretch thought or worked on, how long it measured and what it
  * counted — beside a failed pill. The up to three references its calls proved sit in a sibling chips row, so a click
- * on a chip or its padding never reaches the disclosure button. Its opened body is the Steps list, one row per step in
- * transcript order (its own icon, tensed label, result size, attributed model mark, clock and status mark) with each
- * step's own reasoning, error or tool card body behind its row. It reads the pure summary `lib/reasoning-summary.ts`
- * decides and owns the trail's DOM helpers: the fold and step keys and Escape closing the focused or last open step
- * body first, then the fold, returning focus to the closed step's toggle or the disclosure button. Its settled polite
- * status line sits beside the fold rather than inside it, so a closed trail still announces its settled stretch.
- * Presentation only: `views/home.ts` places the trail and owns the open keys and callbacks.
+ * on a chip or its padding never reaches the disclosure button. Its opened body holds the attributed Models list —
+ * each model's provider mark, name, four-bar effort meter, tensed role word and time with its proportional colored
+ * mini step bar and facts (provider, steps, tokens, cost, effort) directly visible — right above the Steps list, one
+ * row per step in transcript order (its own icon, tensed label, result size, attributed model mark, clock and status
+ * mark) with each step's own reasoning, error or tool card body behind its row. Only an open fold draws model or step
+ * rows; a closed trail draws neither. It reads the pure summary `lib/reasoning-summary.ts` decides and owns the
+ * trail's DOM helpers: the fold and step keys and Escape closing the focused or last open step body first, then the
+ * fold, returning focus to the closed step's toggle or the disclosure button. Its settled polite status line sits
+ * beside the fold rather than inside it, so a closed trail still announces its settled stretch. Presentation only:
+ * `views/home.ts` places the trail and owns the open keys and callbacks.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { ref } from "lit/directives/ref.js";
 import "../../components/working-label.ts";
+import { formatCount } from "../../lib/message-metadata.ts";
 import { icons } from "../../lib/icons.ts";
 import type { TranscriptItem } from "../../api/sessions.ts";
 import { renderMarkdown } from "../../lib/markdown/markdown.ts";
@@ -24,6 +28,7 @@ import {
   reasoningAnnouncement,
   reasoningCounts,
   reasoningDuration,
+  type ReasoningModel,
   type ReasoningStep,
   type ReasoningSummary,
 } from "../../lib/reasoning-summary.ts";
@@ -152,7 +157,61 @@ function scrollStepsToEnd(element?: Element) {
   requestAnimationFrame(() => { element.scrollTop = element.scrollHeight; });
 }
 
+/** A segment's share of a mini step bar: measured time, one unit for a step nothing measured. */
+export function growFor(ms: number | undefined): number {
+  return ms === undefined ? 1 : Math.max(ms, 0);
+}
+
+function formatCost(usd: number): string {
+  if (!Number.isFinite(usd) || usd < 0) return "$0.00";
+  if (usd === 0) return "$0.00";
+  if (usd < 0.01) return `$${usd.toFixed(3)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
 type CardContext = { summary: ReasoningSummary; options: ReasoningSummaryCardOptions; idBase: string };
+
+/** A model's provider mark: its brand icon when the attributed provider has one, else the model's first letter. */
+function modelProviderMark(model: ReasoningModel): TemplateResult | typeof nothing {
+  if (model.provider) return renderProviderBrandIcon(model.provider, "chat-reasoning-summary__provider-icon");
+  const name = model.name || model.id;
+  return html`<span class="chat-reasoning-summary__provider-fallback" aria-hidden="true">${name.slice(0, 1).toUpperCase()}</span>`;
+}
+
+/** What one model's own entries measured, in the order the facts line prints them: provider, step count, tokens and
+ * cost only when measured, and the effort word only when an attributed level named one. */
+function modelFacts(model: ReasoningModel): string[] {
+  const facts: string[] = [];
+  if (model.provider) facts.push(model.provider);
+  facts.push(`${model.steps.length} ${model.steps.length === 1 ? "step" : "steps"}`);
+  if (model.tokens !== undefined) facts.push(`${formatCount(model.tokens)} tokens`);
+  if (model.costUsd !== undefined) facts.push(formatCost(model.costUsd));
+  if (model.effortLabel) facts.push(model.effortLabel);
+  return facts;
+}
+
+/** One attributed model inside the opened fold: its header row and, directly visible under it, the proportional mini
+ * step bar and the facts of its work. A live model reads its role verb with the live shimmer; a settled one reads its
+ * past-tense word. */
+function renderModelRow(model: ReasoningModel): TemplateResult {
+  const time = reasoningDuration(model.ms) ?? "—";
+  const facts = modelFacts(model);
+  return html`<li class="chat-reasoning-summary__model-item">
+    <div class="chat-reasoning-summary__model">
+      <span class="chat-reasoning-summary__provider" aria-hidden="true">${modelProviderMark(model)}</span>
+      <span class="chat-reasoning-summary__model-name" data-hui-tooltip=${model.name}>${model.name}</span>
+      <span class="chat-reasoning-summary__effort" aria-hidden="true">${[0, 1, 2, 3].map((step) => html`<i data-on=${step < model.effort ? "" : nothing}></i>`)}</span>
+      <span class=${model.running ? "chat-reasoning-summary__role chat-reasoning-summary__role--live" : "chat-reasoning-summary__role"}>${model.running ? model.roleVerb : model.roleDone}</span>
+      <span class="chat-reasoning-summary__time">${time}</span>
+    </div>
+    <div class="chat-reasoning-summary__model-details">
+      <div class="chat-reasoning-summary__mini-bar" role="img" aria-label=${`${model.name} steps`}>
+        ${model.steps.map((step) => html`<span class="chat-reasoning-summary__mini-segment" data-kind=${step.kind} style=${`--rs-grow:${growFor(step.ms)}`}></span>`)}
+      </div>
+      <p class="chat-reasoning-summary__model-facts">${facts.map((fact) => html`<span>${fact}</span>`)}</p>
+    </div>
+  </li>`;
+}
 
 function stepGlyph(context: CardContext, step: ReasoningStep): TemplateResult {
   const item = step.item;
@@ -274,7 +333,7 @@ function trailKeyDown(event: KeyboardEvent, summary: ReasoningSummary, options: 
 }
 
 /** One stretch's activity trail: the disclosure button the reader scans closed, the proved chips beside it, and the
- * Steps list its own fold opens. */
+ * opened body its own fold reveals — the attributed Models list above the Steps list. */
 export function renderReasoningSummary(summary: ReasoningSummary, options: ReasoningSummaryCardOptions): TemplateResult {
   const live = summary.live;
   const idBase = `rs-${hashString(options.expansionId).toString(36)}`;
@@ -283,7 +342,8 @@ export function renderReasoningSummary(summary: ReasoningSummary, options: Reaso
   const time = reasoningDuration(summary.ms);
   const counts = reasoningCounts(summary);
   const hasSteps = summary.steps.length > 0;
-  const stepsId = `${idBase}-steps`;
+  const hasModels = summary.models.length > 0;
+  const panelId = `${idBase}-body`;
   const chips = renderReferenceChips(summary.sources, CHIP_LIMIT);
   // The absorbed working status names what the turn is doing in the chat's own words; the running call beside it says
   // which call those words are about, and is dropped when it would only repeat them.
@@ -304,7 +364,7 @@ export function renderReasoningSummary(summary: ReasoningSummary, options: Reaso
   return html`<div class="chat-activity-group chat-activity-trail" data-testid="activity-trail-group" data-open=${open ? "" : nothing} data-live=${live ? "" : nothing}
     @keydown=${(event: KeyboardEvent) => trailKeyDown(event, summary, options)}>
     <button type="button" class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head ${live ? "chat-activity-trail__head--live" : ""}" data-testid="activity-trail"
-      aria-expanded=${String(open)} aria-controls=${stepsId} @click=${() => options.onToggle(foldKey, !open)}>
+      aria-expanded=${String(open)} aria-controls=${panelId} @click=${() => options.onToggle(foldKey, !open)}>
       <span class="chat-activity-group__icon" aria-hidden="true">${icons.chevronDown}</span>
       ${liveWorking !== undefined
         ? html`<span class="chat-working-indicator__mark" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -318,9 +378,18 @@ export function renderReasoningSummary(summary: ReasoningSummary, options: Reaso
         : nothing}
     </button>
     ${chips.length ? html`<div class="chat-activity-trail__chips" data-testid="activity-trail-chips">${chips}</div>` : nothing}
-    ${open && hasSteps
-      ? html`<div class="chat-activity-group__body chat-reasoning-summary__steps" id=${stepsId} role="group" aria-label="Steps" tabindex="0" ${ref(scrollStepsToEnd)}>
-        <ol aria-label="Steps">${summary.steps.map((step, index) => renderStepRow(context, step, index))}</ol>
+    ${open && (hasModels || hasSteps)
+      ? html`<div class="chat-activity-group__body" id=${panelId}>
+        ${hasModels
+          ? html`<ul class="chat-reasoning-summary__models" aria-label="Models">
+            ${summary.models.map((model) => renderModelRow(model))}
+          </ul>`
+          : nothing}
+        ${hasSteps
+          ? html`<div class="chat-reasoning-summary__steps" role="group" aria-label="Steps" tabindex="0" ${ref(scrollStepsToEnd)}>
+            <ol aria-label="Steps">${summary.steps.map((step, index) => renderStepRow(context, step, index))}</ol>
+          </div>`
+          : nothing}
       </div>`
       : nothing}
     <span class="chat-reasoning-summary__status" role="status" aria-live="polite">${reasoningAnnouncement(summary)}</span>

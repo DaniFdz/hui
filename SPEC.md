@@ -585,7 +585,22 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   the wall time since a known turn start, or that wall span alone when no step
   measured one, so two parallel calls never double it. An earlier stretch stays
   a settled receipt while a later one runs, and a turn's start is only known
-  when this page watched it begin. Opening the fold draws one capped
+  when this page watched it begin. Opening the fold draws, inside one body, the
+  attributed **Models** list right above the **Steps** region — and nothing of
+  either while the trail is closed, so a closed trail draws no model row, no
+  mini step bar and no step row at all. The Models list appears only when the
+  transcript attributed work to at least one model (never a fallback to the
+  page's current selection, which only names a model that already worked):
+  each model's header row shows its provider mark (or its name's first letter),
+  name with a HUI tooltip, four-bar effort meter from the highest level its
+  steps attributed, role word — the live verb while the model still runs, the
+  past-tense word once settled — and its summed time — with, directly visible
+  under it, a proportional colored mini step bar (one segment per step, growing
+  with its measured span and colored by its kind, named **<model> steps**) and
+  a facts line of provider, step count, tokens and cost when its own entries
+  measured them, and its effort word when an attributed level named one. No
+  extra click is needed to see a model's timeline and facts: opening the trail
+  reveals them with Steps. Directly below the Models list sits one capped
   (`min(420px, 58vh)`), focusable (`role="group" aria-label="Steps"`,
   tabindex 0) scroll region that lands at its newest work and holds one row per
   step in transcript order: its kind icon (the reader's own tool emoji or icon
@@ -606,9 +621,10 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   it announces the stretch once as **Worked for <time>, 1 read, 1 thought, 2
   steps** (or **Thought for <time>, 1 step**, **Worked, …** when nothing was
   measured), announcing nothing while it runs. Nothing behind the trail is blurred (no `backdrop-filter`), no control
-  carries a native `title`, a phone width drops the repeated kind counts
-  instead of scrolling sideways, coarse pointers get full-size targets, and
-  reduced motion turns every shimmer, spinner and transition off.
+  carries a native `title`, a phone width drops the repeated kind counts and a
+  narrow trail drops the model role word instead of scrolling sideways, coarse
+  pointers get full-size targets, and reduced motion turns every shimmer,
+  spinner and transition off.
 - The desktop transcript has OpenClaw's left conversation-position rail: one
   marker per visible user/assistant message, a bounded text preview, current and
   visible-position feedback, and click/keyboard jumps. Collapsed activity is not

@@ -1,8 +1,9 @@
 /** Every stretch of activity between messages draws one always-visible compact activity trail: a WAI-ARIA disclosure
  * button carrying the live working line or the settled wording and its failed pill, with the proved chips in a sibling
- * row under it, and whose opened fold is the capped Steps list that opens each step's own body (CHAT-023). A message
- * written mid-turn keeps its own row with its links, live and after a reload, and only the activity between messages is
- * a trail (CHAT-024). */
+ * row under it, and whose opened fold holds the attributed Models list — provider mark, name, effort meter, tensed role
+ * word, time, proportional mini step bar and facts — right above the capped Steps list that opens each step's own body
+ * (CHAT-023). A message written mid-turn keeps its own row with its links, live and after a reload, and only the
+ * activity between messages is a trail (CHAT-024). */
 import { expect, type Locator } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -90,18 +91,32 @@ test("each stretch of activity is one activity trail that opens its own steps in
   await expect(thinking.getByRole("img", { name: /^Reasoning /u })).toHaveCount(0);
   await expect(thinking.getByRole("list", "Time per kind")).toHaveCount(0);
   await expect(thinking.getByRole("list", "Models")).toHaveCount(0);
+  await expect(thinking.getByRole("img", { name: / steps$/u })).toHaveCount(0);
   await expect(thinking.getByText("No sources")).toHaveCount(0);
   expect(await hui.measure(".chat-activity-trail [title]")).toHaveLength(0);
   await expect(thinking.getByRole("list", "Steps")).toHaveCount(0);
   await expect(thinking.getByRole("group", "Steps")).toHaveCount(0);
 
-  // Opening the fold draws the one focusable Steps region, which lists the reasoning row: closed the row draws only
-  // its own clipped line, and opened it draws the Markdown the model thought.
+  // Opening the fold draws the attributed Models list above the one focusable Steps region: the model's header row
+  // with its past-tense role word, its proportional mini step bar and its facts, all in the one click, and the Steps
+  // list holding the reasoning row. Closed the row draws only its own clipped line, and opened it draws the Markdown
+  // the model thought.
   await hui.scrollTo(transcript, summary);
   await expect(summary).toHaveAttribute("aria-expanded", "false");
   await summary.tap();
   await expect(summary).toHaveAttribute("aria-expanded", "true");
+  const models = thinking.getByRole("list", "Models");
+  await expect(models).toBeVisible();
+  await expect(models.getByRole("listitem")).toHaveCount(1);
+  await expect(models.getByText("HUI SDK Fixture")).toBeVisible();
+  const modelBar = models.getByRole("img", { name: / steps$/u });
+  await expect(modelBar).toBeVisible();
+  await expect(modelBar).toHaveAttribute("aria-label", "HUI SDK Fixture steps");
+  await expect(models.getByText("Reasoned", { exact: true })).toBeVisible();
+  await expect(models.getByText(/^1 step$/u)).toBeVisible();
+  await expect(models.getByText("High", { exact: true })).toBeVisible();
   const stepsRegion = thinking.getByRole("group", "Steps");
+  await inOrder(models, stepsRegion);
   await expect(stepsRegion).toHaveAttribute("tabindex", "0");
   await expect(thinking.getByRole("list", "Steps").getByRole("listitem")).toHaveCount(1);
   const reasoning = stepsRegion.getByRole("button", /^Weighing the fixture\./u);
