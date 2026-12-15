@@ -114,8 +114,9 @@ test("an answered card says what it recorded: the pick, the words, the number, o
   assert.equal(recordedAnswer(hours, draft([])), "6 h", "a slider reads back the answer with its unit");
 });
 
-test("the resolved card draws one confirmed row and keeps it, with nothing left to press", () => {
+test("the resolved card draws one confirmed row, with no control left on it", () => {
   const resolved = source.slice(source.indexOf("#renderResolved() {"), source.indexOf("protected override render()"));
+  assert.match(resolved, /data-resolved="true"/u, "the stylesheet folds the card on this attribute");
   assert.match(resolved, /<p class="questionnaire-card__resolved" data-testid="question-resolved">/u, "the row carries what was recorded and nothing else");
   assert.doesNotMatch(resolved, /role="status"/u, "the chat dock around the card is the live region that announces it, once");
   assert.match(resolved, /this\.#cancelled \? "Cancelled" : several \? "Answers sent" : "Answer sent"/u,
@@ -123,35 +124,17 @@ test("the resolved card draws one confirmed row and keeps it, with nothing left 
   assert.match(resolved, /several \? \(answered < this\.questions\.length \? `\$\{answered\} of \$\{this\.questions\.length\}` : ""\)/u,
     "a card of several questions adds how many it answered only when one was left blank, never repeating its own label");
   assert.match(resolved, /questionnaire-card__resolved-detail">\$\{recorded\}/u, "what was recorded rides beside it");
+  assert.match(resolved, /style=\$\{this\.#resolvedHeight === undefined \? nothing : `--questionnaire-card-height: \$\{this\.#resolvedHeight\}px`\}/u,
+    "the fold starts at the height the card was read at");
   assert.doesNotMatch(resolved, /<(button|input|textarea|select|hui-slider)/u, "nothing on it can be pressed or typed into");
-  // The row is what the card keeps: no timer, no removal and no height trap is left on the way to it.
-  assert.match(source, /if \(this\.resolved\) return this\.#renderResolved\(\);/u, "a resolved card draws the row from there on");
-  assert.doesNotMatch(source, /setTimeout|setInterval|requestAnimationFrame|\.remove\(\)/u, "and nothing later takes the card away");
-  assert.doesNotMatch(source, /questionnaire-card-height|data-resolved/u, "no stylesheet state or trapped height folds it any more");
+  assert.match(source, /this\.#resolvedHeight = this\.querySelector\("form"\)\?\.getBoundingClientRect\(\)\.height;/u,
+    "that height is measured once, while the question is still on screen");
   const focused = source.slice(source.indexOf("protected override willUpdate"), source.indexOf("A snapshot re-sends the same card"));
-  assert.match(focused, /this\.#readHeight = this\.querySelector\("form"\)\?\.getBoundingClientRect\(\)\.height;/u,
-    "the height the card was read at is measured once, while the question is still on screen");
   assert.match(focused, /if \(focused instanceof HTMLElement && this\.contains\(focused\)\) focused\.blur\(\);/u,
     "focus leaves before the card has nothing left to hold it");
-  assert.match(focused, /else if \(changed\.get\("resolved"\) === true\)/u, "a card whose answer was refused knows it is back");
-  assert.match(focused, /void this\.updateComplete\.then\(\(\) => this\.focusCurrent\(\)\);/u,
+  assert.match(focused, /if \(!this\.resolved && this\.#resolvedHeight !== undefined\)/u, "a card whose answer was refused knows it is back");
+  assert.match(focused, /this\.#resolvedHeight = undefined;\s*void this\.updateComplete\.then\(\(\) => this\.focusCurrent\(\)\);/u,
     "and the control the operator was on takes the focus the confirmation took away");
-});
-
-test("the card collapses once, to the row it keeps, and never when the window asked for less motion", () => {
-  const collapse = source.slice(source.indexOf("protected override updated()"), source.indexOf("/** The control the card focuses"));
-  assert.equal(source.match(/\.animate\(/gu)?.length, 1, "one animation, and it is the collapse");
-  assert.match(collapse, /const form = read === undefined \? null : this\.querySelector\("form"\);/u,
-    "a card that never resolved, or already collapsed, animates nothing");
-  assert.match(collapse, /this\.#readHeight = undefined;\s*const row = form\.getBoundingClientRect\(\)\.height;/u,
-    "so the height it started from is spent before it runs, and a render that hands the card `resolved` again never restarts it");
-  assert.match(collapse, /form\.animate\(\[\{ height: `\$\{read\}px` \}, \{ height: `\$\{row\}px` \}\],\s*\{ duration: 300, easing: "cubic-bezier\(0\.16, 1, 0\.3, 1\)" \}\);/u,
-    "from the height it was read at to the row's own height, over the shared curve");
-  assert.match(collapse, /if \(prefersReducedMotion\(\)\) return;/u, "a window that asked for less motion is handed the row at once");
-  assert.match(collapse, /form\.style\.overflow = "hidden";/u, "the card is clipped while it collapses, and only then");
-  assert.match(collapse, /void collapse\.finished\.catch\(\(\) => \{\}\)\.then\(\(\) => \{ form\.style\.overflow = ""; \}\);/u,
-    "and comes to rest at its row height once the collapse ends");
-  assert.doesNotMatch(collapse, /fill: "/u, "with no fill, so the row is the card's own height after it");
 });
 
 test("a resolved card takes no second answer, no key and no fold", () => {
@@ -170,12 +153,13 @@ test("a resolved card takes no second answer, no key and no fold", () => {
     "a submit clears a mark a cancel that never left HUI, or a refused answer, left behind");
 });
 
-test("the stylesheet keeps the row's styling and no fold of its own", () => {
+test("the stylesheet folds a resolved card away, and nothing at all when motion is reduced", () => {
   const cardStyles = readFileSync(new URL("../styles/questionnaire-card.css", import.meta.url), "utf8");
-  assert.doesNotMatch(cardStyles, /@keyframes|animation|max-height|questionnaire-card-height|data-resolved/u,
-    "the collapse is one measured animation in the component, so no fold, height trap or motion override is left");
-  assert.match(cardStyles, /\.questionnaire-card__resolved \{[^}]*display: flex;[^}]*gap: 8px;[^}]*margin: 0;/su,
-    "the confirmed row keeps the styling it had");
-  assert.match(cardStyles, /\.questionnaire-card__resolved-detail \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/su,
-    "and what it recorded stays on one line");
+  assert.match(cardStyles, /\.questionnaire-card\[data-resolved\] \{[^}]*max-height: var\(--questionnaire-card-height, 36rem\);[^}]*overflow: hidden;[^}]*animation: questionnaire-card-fold var\(--duration-slow, 300ms\) var\(--ease-out, cubic-bezier\(0\.16, 1, 0\.3, 1\)\) both;/su,
+    "the fold runs from the height it was read at, over the shared tokens");
+  const keyframes = cardStyles.slice(cardStyles.indexOf("@keyframes questionnaire-card-fold"), cardStyles.indexOf(".questionnaire-card__resolved {"));
+  assert.match(keyframes, /100% \{\s*height: 0;\s*max-height: 0;\s*padding-block: 0;\s*border-width: 0;\s*opacity: 0;\s*transform: translateY\(-6px\);/u,
+    "it closes to nothing, its padding and border with it, fading as it lifts");
+  assert.match(keyframes, /55% \{\s*opacity: 1;\s*\}/u, "the confirmation holds still and readable for most of the fold");
+  assert.match(cardStyles, /@media \(prefers-reduced-motion: reduce\) \{\s*\.questionnaire-card\[data-resolved\] \{\s*height: auto;\s*max-height: none;\s*animation: none;/u);
 });
