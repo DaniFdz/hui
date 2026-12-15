@@ -1161,6 +1161,7 @@ function renderTrailTools(props: HomeProps, tools: readonly ToolCallItem[], expa
     expandedIds: props.expandedActivityIds,
     onRowToggle: (id, next) => props.onActivityExpanded(id, next),
     onCopy: (text, copyKey) => void props.onCopy(text, copyKey),
+    copiedId: props.copiedId,
     marks: props.chatPreferences.toolMarks,
     icons: props.chatPreferences.toolIcons,
   });
