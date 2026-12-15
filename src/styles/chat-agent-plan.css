@@ -6,8 +6,8 @@
  * No backdrop-filter: the card composites nothing behind it.
  */
 
-/* The step markers sit at the card's 13px icon scale, not towering over the 13px step text: the
-   check, the ray spinner, the number and the rail under them all derive from this one size. */
+/* The 16px step disc sits at the card's 13px icon scale, not towering over the 13px step text, while the check
+   (11px) and the ray spinner (13px) inside it keep their original sizes and the rail derives from the same token. */
 .agent-plan {
   container-type: inline-size;
   --agent-plan-marker-size: 16px;
@@ -159,8 +159,8 @@
 }
 
 .agent-plan__marker > .agent-plan__spinner {
-  width: calc(var(--agent-plan-marker-size) - 5px);
-  height: calc(var(--agent-plan-marker-size) - 5px);
+  width: calc(var(--agent-plan-marker-size) - 3px);
+  height: calc(var(--agent-plan-marker-size) - 3px);
 }
 
 .agent-plan__step[data-status="in_progress"] .agent-plan__marker {
@@ -175,12 +175,12 @@
 }
 
 .agent-plan__mark {
-  width: calc(var(--agent-plan-marker-size) - 7px);
-  height: calc(var(--agent-plan-marker-size) - 7px);
+  width: calc(var(--agent-plan-marker-size) - 5px);
+  height: calc(var(--agent-plan-marker-size) - 5px);
   overflow: visible;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2.2px;
+  stroke-width: 1.9px;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -199,7 +199,7 @@
 
 .agent-plan__spinner line {
   stroke: currentColor;
-  stroke-width: 1.9px;
+  stroke-width: 1.7px;
   stroke-linecap: round;
   opacity: 0.18;
   animation: agent-plan-ray 800ms linear infinite;
