@@ -204,7 +204,7 @@ test("filename, language and code are escaped in markup attributes and text", ()
   assert.match(html, /class="code-block-lang" data-hui-tooltip="[^"]*">a&lt;b&gt;&amp;&quot;c&#39;&lt;\/b&gt;\.ts<\/span>/u);
   assert.match(html, /class="language-x&lt;y"/u);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/u);
-  assert.doesNotMatch(html, /<script>/u);
+  assert.equal(html.includes("<script>"), false);
   assert.doesNotMatch(html, /\btitle=/u);
 });
 

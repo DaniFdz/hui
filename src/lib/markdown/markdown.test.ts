@@ -294,7 +294,11 @@ test("agent replies wrap path-shaped code spans and link targets as file referen
   const fenced = /<code class="language-ts">([\s\S]*?)<\/code>/u.exec(html);
   assert.ok(fenced, "the fence renders a language-ts code element");
   const fencedBody = fenced[1] ?? "";
-  assert.equal(fencedBody.replace(/<\/?span[^>]*>/gu, ""), "import x from &quot;src/lib/x.ts&quot;;", "a fenced import stays code, not a file chip");
+  assert.equal(
+    fencedBody.replace(/<span class="code-block-token--[a-z]+">/gu, "").replaceAll("</span>", ""),
+    "import x from &quot;src/lib/x.ts&quot;;",
+    "a fenced import stays code, not a file chip",
+  );
   assert.doesNotMatch(fencedBody, /hui-file-ref/u, "file references never reach a fenced code block");
   assert.doesNotMatch(html, /<a href="docs\/guide\.md/u, "a file link is never a relative page link");
 });
