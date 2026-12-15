@@ -36,7 +36,8 @@ jobs:
           name: release-changelog
           path: release-changelog.md
           if-no-files-found: error
-  package:
+  # Named `release-package` so it does not collide with `nix.yml`'s required `package` status check context.
+  release-package:
     needs: plan
     if: needs.plan.outputs.changed == 'true'
     runs-on: ubuntu-latest
@@ -77,7 +78,7 @@ jobs:
   # owner's keystore and never falls back to the debug key or to no signature (mobile/AGENTS.md, owner decision
   # O4), so the keystore secrets are required here and their absence fails the job with a message that names them.
   android:
-    needs: [plan, package]
+    needs: [plan, release-package]
     if: needs.plan.outputs.changed == 'true'
     runs-on: ubuntu-latest
     # The SDK download, the Gradle distribution and the release build; a hang fails here, not at GitHub's six hours.
@@ -162,7 +163,7 @@ jobs:
   # device, so this runs on the macOS runner; CODE_SIGNING_ALLOWED=NO leaves the signature to SideStore, which signs the
   # IPA with the user's own Apple ID (owner decision O1).
   ios:
-    needs: [plan, package]
+    needs: [plan, release-package]
     if: needs.plan.outputs.changed == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
@@ -253,7 +254,7 @@ jobs:
             hui-sidestore.json.sha256
           if-no-files-found: error
   publish:
-    needs: [plan, package, nix, android, ios]
+    needs: [plan, release-package, nix, android, ios]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     concurrency:
