@@ -39,17 +39,17 @@ test("Minimize the call leaves a bar with the bot's face, name, status and timer
     const view = screen.getByLabel("Call with Juno");
     await expect(view).toBeVisible();
     await start.arrived();
-    // The call's own face is on its stage, at the size only the call view draws.
-    await expect.poll(async () => await smaller("xl")).toBe(1);
+    // The card carries the bot's face as its mark, small: the view draws no large face of its own.
+    await expect.poll(async () => await smaller("xl")).toBe(0);
     const smallFaces = await smaller("sm");
 
     await view.getByRole("button", "Minimize the call").tap();
     const bar = screen.getByLabel("Call with Juno, minimized");
     await expect(bar).toBeVisible();
     await expect(view).toHaveCount(0);
-    // The bar carries the bot's face — the call's own gone, one small one added — and its name, status and timer.
+    // The bar carries the bot's face in place of the card's mark — one small face either way — and its name, status and timer.
     await expect.poll(async () => await smaller("xl")).toBe(0);
-    await expect.poll(async () => await smaller("sm")).toBe(smallFaces + 1);
+    await expect.poll(async () => await smaller("sm")).toBe(smallFaces);
     await expect(bar.getByText("Juno")).toBeVisible();
     await expect(bar.getByText("Connecting…")).toBeVisible();
     await expect(bar.getByText("0:00", { exact: true })).toBeVisible();
