@@ -659,7 +659,8 @@ Usage follows OpenClaw's reporting layout with HUI's recorded data:
   not once per copy. Dates come from recorded message timestamps, never session
   update times. Remote, unreadable and undated history is identified as a gap.
   The page always explains that remote workers and provider billing are
-  outside this report. Diagnostics and bot lifetime spend retain their separate
+  outside this report, beside how many histories it read and how many sessions
+  are registered. Diagnostics and bot lifetime spend retain their separate
   ledger-based totals.
 - Durable also records spend outside the entries: compaction summarization, model
   calls made from inside a tool, and imported history its entries do not carry.
@@ -671,9 +672,17 @@ Usage follows OpenClaw's reporting layout with HUI's recorded data:
   cannot be mistaken for spend outside the entries.
   It is never folded into the ranged totals or the chart. Legacy PI compaction
   records do carry usage and count on their own day.
-- A headline strip shows tokens, recorded PI cost estimates, sessions and error
-  rate, each with the same window's earlier half as a change when it has one, so
-  a range reads against itself. Missing or invalid prices show Unpriced, a
+- A headline meter states the range in one card: its token total and recorded
+  cost estimate, the change against the same window's earlier half when it has
+  one, the session count and the average tokens per day, its token figure
+  travelling to its new number rather than jumping to it, then one stacked bar
+  over the four token types with a row for each — its tokens, its share of the
+  range and its own change. Every figure is text on the card, so nothing is
+  hover-only, and the bar's parts and the ratios below explain themselves in
+  HUI's tooltip. Three thin meters carry the counts that have a real whole:
+  priced records, cache reads as a share of input tokens, and errors as a share
+  of messages. The change column is left out of the rows when the earlier window
+  recorded nothing to compare with. Missing or invalid prices show Unpriced, a
   recorded numeric zero remains $0.00, and a mix of priced and unpriced calls
   labels cost as partial. HUI never adds external session cost reports to PI
   estimates or presents either as a provider bill.
@@ -694,15 +703,17 @@ Usage follows OpenClaw's reporting layout with HUI's recorded data:
   stays readable. Selecting a bar selects its period and offers **Show
   only <period>**; narrowing the report is explicit, so exploring the chart never
   changes the range. The chart draws one bar per day up to 32 days, per week up to
-  32 weeks, and per month beyond. A token-type bar and legend show the same range.
-- Overview cards show recorded messages, tool results, errors, error rate,
-  average tokens and average recorded cost per usage record, and cache hit rate.
+  32 weeks, and per month beyond. Its bars keep the colours the meter's rows use
+  for the same token types.
+- Overview cards show recorded messages, tool results and the average tokens and
+  average recorded cost per usage record; the meter above already carries the
+  error, priced-record and cache shares.
   Ranked model, provider and tool lists use the same period, and a model or
   provider names its share of the range's recorded cost. A further list names the
   days whose messages failed most often. Unknown model/provider labels stay
   unknown rather than being guessed from the session's current model. Overview
   cards and the ranked lists fill their rows: a card stack takes its column count
-  from how many cards it draws (the seven overview cards make four columns) and
+  from how many cards it draws (the four overview cards make four columns) and
   narrows to fewer columns on smaller screens, so no last row trails off with a
   single card.
 - Every hover or focus detail on the page opens HUI's own tooltip, never the

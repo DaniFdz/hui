@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { UsageDay, UsageMetrics, UsageModel, UsageReport, UsageSession } from "../api/schema/diagnostics.ts";
-import { sumUsage, usageChartDays, usageComparison, usageCost, usageDailyCsv, usageDetail, usageErrorDays, usageHeatmap, usageInvestigations, usageOverview, usagePullRequests, usageSessionCsv } from "./usage.ts";
+import { sumUsage, usageChartDays, usageComparison, usageCost, usageDailyCsv, usageDetail, usageErrorDays, usageHeatmap, usageInvestigations, usageOverview, usagePullRequests, usageSessionCsv, usageTypeShares } from "./usage.ts";
 
 const metrics = (tokens: number, costUsd: number | null): UsageMetrics => ({ inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: tokens, costUsd, calls: 1, unpricedCalls: costUsd === null ? 1 : 0, userMessages: 1, assistantMessages: 1, toolResults: 1, errors: 0 });
 const model = (name: string, usage: UsageMetrics): UsageModel => ({ provider: "fixture", model: name, metrics: usage });
@@ -73,7 +73,7 @@ test("the chart keeps empty days and leap days, groups wide ranges by week and l
 
 test("a bar's detail names its tokens, price, type split and records", () => {
   const mixed = { ...metrics(2048, 0.5), inputTokens: 1000, outputTokens: 400, cacheReadTokens: 648, cacheWriteTokens: 0, calls: 3, unpricedCalls: 1, errors: 1 };
-  assert.deepEqual(usageDetail(mixed), ["2,048 tokens · ≥ $0.50", "Input 1,000 · Output 400 · Cache read 648", "3 usage records · 1 unpriced · 1 error"]);
+  assert.deepEqual(usageDetail(mixed), ["2,048 tokens · ≥ $0.50", "Output 400 · Input 1,000 · Cache read 648", "3 usage records · 1 unpriced · 1 error"]);
   assert.deepEqual(usageDetail({ ...metrics(0, null), calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0, unpricedCalls: 0 }), ["0 tokens · No recorded usage", "0 usage records"]);
   assert.deepEqual(usageDetail({ ...metrics(7, 0), calls: 1, inputTokens: 7, outputTokens: 0, errors: 2 }), ["7 tokens · $0.00", "Input 7", "1 usage record · 2 errors"]);
 });
@@ -172,4 +172,22 @@ test("the page matches an answered target with the report HUI already started fo
   assert.equal(answered.get("session:x")?.id, "answered-session");
   assert.equal(answered.get("pullRequest:acme/web#12")?.id, "answered-pr", "a repository matches whatever its case");
   assert.equal(answered.size, 2);
+});
+
+test("the meter's token types keep the page's order, with each share and its change against the earlier window", () => {
+  const now: UsageMetrics = { ...metrics(0, null), outputTokens: 10, inputTokens: 30, cacheWriteTokens: 10, cacheReadTokens: 50, totalTokens: 100 };
+  const parts = usageTypeShares(now, { ...now, outputTokens: 5, inputTokens: 30, cacheWriteTokens: 20, cacheReadTokens: 45 });
+  assert.deepEqual(parts.map(({ label }) => label), ["Output", "Input", "Cache write", "Cache read"]);
+  assert.deepEqual(parts.map(({ share }) => Math.round(share * 100)), [10, 30, 10, 50]);
+  assert.equal(parts[0]?.change, 1, "a type that doubled says so");
+  assert.equal(parts[1]?.change, 0);
+  assert.equal(parts[2]?.change, -0.5);
+});
+
+test("a type the earlier window never recorded has no change to show, and an empty range has no shares", () => {
+  const now: UsageMetrics = { ...metrics(0, null), outputTokens: 10, totalTokens: 10 };
+  assert.deepEqual(usageTypeShares(now, { ...now, outputTokens: 0 }).map(({ change }) => change), [null, null, null, null]);
+  assert.deepEqual(usageTypeShares(now).map(({ change }) => change), [null, null, null, null], "no earlier window, no change");
+  const shares = usageTypeShares({ ...metrics(0, null), totalTokens: 0 });
+  assert.deepEqual(shares.map(({ share }) => share), [0, 0, 0, 0]);
 });
