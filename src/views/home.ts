@@ -936,7 +936,6 @@ function renderLaunchForm(props: HomeProps) {
                       disabled: props.launching,
                       onSelect: props.onSelectLaunchThinking,
                       ...(props.launchModel?.fast ? { fast: { on: props.launchFast, onSelect: props.onSelectLaunchFast } } : {}),
-                      autonomy: { mode: props.launchAutonomous, onSelect: props.onSelectLaunchAutonomous },
                     },
                   })}
                 </div>
@@ -2675,8 +2674,8 @@ type ModelPickerOptions = {
   /** Not connected: the models are drawn but cannot be taken. */
   disabled: boolean;
   onSelect: (provider: string, modelId: string) => void;
-  /** The reasoning controls, drawn below the list in the same popover so Effort, Speed and Autonomy stay one click from
-   * the chip that names the model. */
+  /** The reasoning controls, drawn below the list in the same popover so Effort and Speed stay one click from the chip
+   * that names the model. */
   reasoning: EffortPanelOptions;
 };
 

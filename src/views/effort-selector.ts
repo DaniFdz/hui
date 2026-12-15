@@ -1,8 +1,9 @@
 /**
  * The effort controls shared by the chat's model chip, New Session and Settings → Models: the gauge that reads a level
  * at a glance, the panel body (Effort, Speed and Autonomy), and the standalone trigger Settings draws. The panel body is
- * rendered on its own inside the model picker's popover, so Effort, Speed and Autonomy stay one click from the chip,
- * and behind a trigger of its own for Settings' row; each caller owns that panel's placement and dismissal.
+ * rendered on its own inside the model picker's popover, so Effort and Speed stay one click from the chip, and behind a
+ * trigger of its own for Settings' row; each caller owns that panel's placement and dismissal. Autonomy appears where
+ * the caller offers it, which is an open session's header chip: New Session carries the mode on its own switch instead.
  */
 import { html, nothing } from "lit";
 import { icons } from "../lib/icons.ts";
@@ -14,7 +15,7 @@ import "../components/ui-sdk/slider.ts";
 
 /** The three Autonomous modes, in the order the control draws them and named as the operator reads them: nothing is
  * hidden behind a second click, and `Off` is a real choice rather than an absence. This one list names them for the
- * panel and for New Session's own chip, so the two controls can never call a mode two things. */
+ * panel and for New Session's own switch, so the two controls can never call a mode two things. */
 export const AUTONOMY_CHOICES = [
   ["off", "Off"], ["plan-first", "Plan-first"], ["full-auto", "Full-auto"],
 ] as const satisfies readonly (readonly [AutonomousMode, string])[];

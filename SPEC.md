@@ -6417,3 +6417,16 @@ disables PI's per-session `builtin:mcp` in Durable sessions.
 - **Web proof first**: `/connectors` and the composer Connectors menu have no native iOS
   screen yet, so `PAGE-049` is proven on the web and excluded on iOS until the iPhone app
   adds its own Connectors screen.
+
+### New Session's model picker leaves autonomy to the form (2026-12-15)
+
+The owner read the same Off, Plan-first and Full-auto choice twice on New Session, once in the form's switch and
+again inside the model popover, and asked to see it once. This reverses the "Two controls, one value" bullet of
+*New Session names its autonomy mode on the form* (2026-12-14) and the "on New Session" half of *Autonomy has three
+modes* (2026-12-08); the rest of both decisions stands.
+
+- **The form's switch is the only autonomy control on New Session.** The popover keeps Effort and Speed and draws no
+  Autonomy group, so the mode is read and changed in one place, before the chip is opened, and the chip's name no
+  longer appends it.
+- **A session keeps its own choice.** The header chip of an open chat still carries Autonomy under Speed, where no
+  switch exists to read it, and its name still ends with the mode.
