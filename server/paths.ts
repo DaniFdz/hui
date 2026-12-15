@@ -72,3 +72,9 @@ export const WATCHER_LOG_DIR = join(CONFIG_DIR, "watchers");
 
 /** How many images each model takes per request, as its provider's rejections taught the image limits. */
 export const IMAGE_CAPS_FILE = join(CONFIG_DIR, "image-caps.json");
+
+/** HUI-owned MCP connectors: definitions, private header/env secrets (0600), and OAuth 2.1 tokens (0600). */
+export const CONNECTORS_FILE = join(CONFIG_DIR, "connectors.json");
+export const CONNECTORS_SECRETS_FILE = join(CONFIG_DIR, "connectors-secrets.json");
+export const CONNECTORS_AUTH_FILE = join(CONFIG_DIR, "connectors-auth.json");
+

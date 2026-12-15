@@ -21,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { CONFIG_DIR } from "./paths.ts";
+import { CONFIG_DIR, CONNECTORS_AUTH_FILE, CONNECTORS_FILE, CONNECTORS_SECRETS_FILE } from "./paths.ts";
 import { resolvePiAgentDir } from "./pi/paths.ts";
 import { credentialStore, ProviderAccounts, type CredentialStore } from "./pi/provider-accounts.ts";
 import { PROVIDERS_DIR, readProviderSelections } from "./runtimes/hui-models.ts";
@@ -398,6 +398,15 @@ class WorkerConnection {
     const agentDir = resolvePiAgentDir();
     const plan = await buildSyncPlan({ agentDir, home: homedir(), remoteMirror: this.host.mirrorDir, extraPaths: this.worker.extraPaths, providerFiles });
     plan.files.push(contentFile("hui/settings.json", Buffer.from(`${JSON.stringify(await this.#remoteSettings(plan.pluginIds), null, 2)}\n`)));
+    // Plain file sync of HUI's MCP connectors, secrets and OAuth tokens into the worker mirror (0600).
+    for (const [local, mirror, mutable] of [
+      [CONNECTORS_FILE, "hui/connectors.json", false],
+      [CONNECTORS_SECRETS_FILE, "hui/connectors-secrets.json", false],
+      [CONNECTORS_AUTH_FILE, "hui/connectors-auth.json", true],
+    ] as const) {
+      const content = await readFile(local).catch(() => undefined);
+      if (content) plan.files.push({ ...contentFile(mirror, content, 0o600), ...(mutable ? { mutable: true } : {}) });
+    }
     const integrations = await gatherIntegrationLogins({ gh: process.env["HUI_GITHUB_CLI"] || "gh" });
     plan.files.push(...integrations.files);
     plan.skipped.push(...integrations.skipped);

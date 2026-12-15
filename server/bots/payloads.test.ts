@@ -153,7 +153,7 @@ type LegacyBotReply = {
 };
 type LegacyBotMessageResult = LegacyBotDelivery | LegacyBotReply;
 type LegacyBotsUpdate = { revision: number; ids?: string[]; upserts: LegacyBotView[] };
-type LegacyBotToolGroup = "files" | "shell" | "hui" | "extension" | "bots";
+type LegacyBotToolGroup = "files" | "shell" | "hui" | "connector" | "extension" | "bots";
 type LegacyBotCatalogTool = {
   name: string;
   label: string;

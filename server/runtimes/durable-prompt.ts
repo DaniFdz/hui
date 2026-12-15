@@ -115,7 +115,7 @@ const HUI_TOOL_CONTRIBUTIONS: Record<string, Contribution> = {
  * `before_agent_start` follow PI's, already tagged, in `extension_sections`. */
 const SECTION_KEYS = [
   "preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "cwd", "extension_sections",
-  "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_goal", "hui_coordination", "hui_extensions", "hui_ultra",
+  "mcp_servers", "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_goal", "hui_coordination", "hui_extensions", "hui_ultra",
   "hui_autonomous",
 ] as const;
 const KNOWN_SECTIONS = new Set<string>(SECTION_KEYS);
@@ -251,6 +251,8 @@ export class DurablePrompt {
   coordinationFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The active goal of the conversation's session, as its own prompt section. The Durable host answers. */
   goalFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
+  /** The enabled MCP connectors section for this conversation. The Durable host answers. */
+  mcpServersFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The PR-lead section of a session a chief created, if it is one. The Durable host answers. */
   leadFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** Whether the conversation is a Chief of Staff bot's chat, which carries `chiefSection`. The Durable host answers. */
@@ -392,6 +394,8 @@ export class DurablePrompt {
     });
     const goal = conversationId === undefined ? undefined : await this.goalFor(conversationId);
     if (goal) base.sections = { ...base.sections, hui_goal: goal };
+    const mcpServers = conversationId === undefined ? undefined : await this.mcpServersFor(conversationId);
+    if (mcpServers) base.sections = { ...base.sections, mcp_servers: mcpServers };
     const coordination = conversationId === undefined ? undefined : await this.coordinationFor(conversationId);
     if (coordination) base.sections = { ...base.sections, hui_coordination: coordination };
     if (lead) base.sections = { ...base.sections, hui_lead: lead };

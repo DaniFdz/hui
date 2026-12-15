@@ -142,6 +142,11 @@ export function describeTool(tool: { readonly name: string; readonly description
       const known = BOT_TOOLS[tool.name];
       return { name: tool.name, label: known?.label ?? tool.name, description: known?.description ?? fallback, group: "bots", source: "HUI", powerful };
     }
+    case "connector":
+      return {
+        name: tool.name, label: tool.name.replace(/^mcp__[^_]+__/u, ""), description: fallback,
+        group: "connector", source: origin.connectorName, powerful: false,
+      };
     case "extension":
       return {
         name: tool.name, label: origin.label || tool.name, description: origin.snippet || fallback,

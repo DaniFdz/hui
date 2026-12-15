@@ -86,6 +86,8 @@ export type StartOptions = {
   huiSessionId?: string;
   /** Remote worker that hosts the session; absent means this machine. */
   worker?: string;
+  /** Per-conversation MCP connector enablement overrides (merged Group → Chat `+`). */
+  connectors?: Record<string, boolean>;
   /** The bot whose own skills this subagent's prompt loads (a bot's workers carry the staff pack). */
   botSkills?: string;
 };
@@ -143,6 +145,8 @@ export type RuntimeSession = {
   /** Fast mode: the session's requests to a model with one (`RuntimeModel.fast`) ask for it. */
   currentFast?(): boolean;
   setFast?(on: boolean): Promise<void>;
+  /** Update per-session MCP connector overrides (`connectorId -> enabled`); applies from the next turn. */
+  setConnectors?(overrides: Record<string, boolean>): Promise<void>;
   /** Autonomous mode: the session's prompt makes it the lead of its own task, reporting to its chief of staff. */
   currentAutonomous?(): boolean;
   setAutonomous?(on: boolean): Promise<void>;
