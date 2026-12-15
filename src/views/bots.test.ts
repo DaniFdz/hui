@@ -814,5 +814,5 @@ test("the bot panel offers the Inspector activity view and a Work Tree toggle wh
     ...overviewProps({ queue: botWorkQueue([]), expanded: false, onToggle: () => {} }),
     view: "activity",
   }));
-  assert.match(activity, /<hui-activity-view/u);
+  assert.match(activity, /<hui-activity-view[^>]*\bcompact\b/u);
 });
