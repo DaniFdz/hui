@@ -6,6 +6,7 @@ import {
   type LiveSessions,
   type SubagentTaskView,
 } from "../sessions/live-sessions.ts";
+import { latestBatchSessionIds, SubagentMonitor } from "../sessions/subagent-monitor.ts";
 import type { SessionStatus } from "../api/sessions.ts";
 import type { Settings } from "../api/settings.ts";
 import { recordDiagnosticEvent } from "../observability.ts";
@@ -52,6 +53,7 @@ type SessionAccess = Pick<
   | "abort"
   | "accept"
   | "close"
+  | "currentUsage"
   | "ensure"
   | "followUp"
   | "models"
@@ -139,8 +141,12 @@ function taskView(record: SessionRecord): SubagentTaskView | undefined {
   };
 }
 
+/** A card's text at most `maximum` characters including its ellipsis, never cutting a surrogate pair in half. */
 function truncate(value: string, maximum: number): string {
-  return value.length <= maximum ? value : `${value.slice(0, maximum - 1)}…`;
+  if (value.length <= maximum) return value;
+  const cut = maximum - 1;
+  const end = /[\uD800-\uDBFF]/.test(value[cut - 1] ?? "") && /[\uDC00-\uDFFF]/.test(value[cut] ?? "") ? cut - 1 : cut;
+  return `${value.slice(0, end)}…`;
 }
 
 /** What a child's run left: its status, the error that explains a failure, and the error its runtime reported during
@@ -196,6 +202,11 @@ export class SubagentService {
   private readonly registryUpdater: typeof updateRegistry;
   private readonly now: () => Date;
   private readonly uuid: () => string;
+  /** What each live child's Agent Monitor card shows (steps, model, cost, waiting), in gateway memory only. */
+  private readonly monitor: SubagentMonitor;
+  /** Parents whose snapshot the monitor dirtied, coalesced into one notification per turn of the event loop. */
+  #monitorDirty = new Set<string>();
+  #monitorFlush = false;
 
   constructor(
     sessions: SessionAccess = liveSessions,
@@ -209,6 +220,12 @@ export class SubagentService {
     this.registryUpdater = registryUpdater;
     this.now = now;
     this.uuid = uuid;
+    this.monitor = new SubagentMonitor({
+      watch: (sessionId, subscriber) => sessions.watch(sessionId, subscriber),
+      usage: (sessionId) => sessions.currentUsage(sessionId),
+      now: () => now().getTime(),
+      notify: (parentId) => this.#monitorChanged(parentId),
+    });
     sessions.setSubagentSnapshotProvider((parentId) => this.snapshot(parentId));
   }
 
@@ -247,10 +264,14 @@ export class SubagentService {
           this.#queue.set(subagent.taskId, { child: record, root: rootSessionId(records, record.id), runTimeoutSeconds: 0 });
           continue;
         }
-        if (this.sessions.ensure(record)) void this.#run(record, 0);
+        if (this.sessions.ensure(record)) {
+          this.#watchChild(record);
+          void this.#run(record, 0);
+        }
         continue;
       }
       if (!this.sessions.ensure(record)) continue;
+      this.#watchChild(record);
       if (subagent.collect) this.#running.set(subagent.taskId, rootSessionId(records, record.id));
       void this.#resumeRun(record);
     }
@@ -259,6 +280,8 @@ export class SubagentService {
 
   dispose(): void {
     this.#disposed = true;
+    this.monitor.dispose();
+    this.#monitorDirty.clear();
     if (this.#deliveryTimer) clearTimeout(this.#deliveryTimer);
     this.#deliveryTimer = undefined;
     this.#admitted.clear();
@@ -271,7 +294,15 @@ export class SubagentService {
   }
 
   snapshot(parentId: string): readonly SubagentTaskView[] {
-    return (this.#tasks.get(parentId) ?? []).map((task) => this.#queue.has(task.taskId) ? { ...task, status: "queued" } : task);
+    const views = (this.#tasks.get(parentId) ?? []).map((task) =>
+      this.#queue.has(task.taskId) ? { ...task, status: "queued" as const } : task);
+    // Only the latest batch's cards are drawn, so only they carry monitor steps/model/cost/waiting: an older batch
+    // kept in the registry adds no bytes beyond its own card.
+    const shown = latestBatchSessionIds(views, this.now().getTime());
+    return views.map((view) => {
+      const facts = shown.has(view.sessionId) ? this.monitor.facts(view.sessionId) : undefined;
+      return facts ? { ...view, ...facts } : view;
+    });
   }
 
   #status(record: SessionRecord): SubagentTaskView["status"] | null {
@@ -281,6 +312,7 @@ export class SubagentService {
 
   /** Drop task projections after a registry subtree was durably removed. */
   forgetSessions(ids: ReadonlySet<string>): void {
+    this.monitor.forget(ids);
     for (const [parentId, tasks] of this.#tasks) {
       const kept = tasks.filter((task) => {
         if (!ids.has(parentId) && !ids.has(task.sessionId)) return true;
@@ -445,6 +477,7 @@ export class SubagentService {
     // A fresh UUID has no old tombstone to clear. Preserve any concurrent
     // ancestor deletion that committed after registration and before launch.
     this.sessions.ensure(child);
+    this.#watchChild(child);
     void this.#run(child, runTimeoutSeconds).catch((error: unknown) => {
       recordDiagnosticEvent({
         area: "session",
@@ -453,6 +486,28 @@ export class SubagentService {
         summary: error instanceof Error ? error.message : "Could not finish subagent bookkeeping.",
         sessionId: child.parentId,
       });
+    });
+  }
+
+  /** Follows a launched child's own session stream for the facts its Agent Monitor card shows. */
+  #watchChild(child: SessionRecord): void {
+    if (!child.parentId) return;
+    this.monitor.watch({ id: child.id, parentId: child.parentId, ...(child.model ? { model: child.model } : {}) });
+  }
+
+  /** A child's facts changed: its parent's snapshot goes out once per turn of the event loop, however many tool
+   * events made it stale. */
+  #monitorChanged(parentId: string): void {
+    if (this.#disposed) return;
+    this.#monitorDirty.add(parentId);
+    if (this.#monitorFlush) return;
+    this.#monitorFlush = true;
+    queueMicrotask(() => {
+      this.#monitorFlush = false;
+      const parents = [...this.#monitorDirty];
+      this.#monitorDirty.clear();
+      if (this.#disposed) return;
+      for (const parentId of parents) this.sessions.notifySnapshot(parentId);
     });
   }
 
@@ -631,6 +686,8 @@ export class SubagentService {
       };
     }));
     if (!finished) return;
+    // The child's runtime is still here: read its cost and close its open step before the session is released.
+    this.monitor.finish(sessionId, status);
     // Request release before publishing the terminal snapshot. A caller that
     // reacts to that snapshot may immediately reopen the durable session;
     // publishing first would let this cleanup race with the new runtime.

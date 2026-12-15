@@ -940,12 +940,12 @@ export const scenes: Scene[] = [
       await d.type("Review PR #142 before we merge: security, performance and test coverage, in parallel");
       await d.press("Enter");
 
-      // The helpers' run leaves the panel shut; open it and wait for the rows before the line names them.
+      // The helpers' run leaves the panel shut; open it and wait for the cards before the line names them.
       await openRunStatus(d);
       await unfoldHelpers(d);
       await narrate(d, "Run status tracks every helper", "children");
       await unfoldHelpers(d);
-      await d.waitFor({ css: ".chat-run-status__helpers-list" }, 30_000);
+      await d.waitFor({ css: ".chat-run-status__monitors" }, 30_000);
       await d.zoom({ css: ".chat-run-status__panel" }, 1.6);
       await d.pause(2_400);
       await d.zoom();
@@ -990,12 +990,13 @@ export const scenes: Scene[] = [
       // Open a helper only once its pane shows what it did; a header with an empty body is not the beat. The pane's load
       // is a cut: the goal's line stays on the panel, then the opened helper arrives with its work already on screen.
       await unfoldHelpers(d);
-      const helper = { css: ".chat-run-status__helper", contains: "Security review" };
+      const helper = { css: ".hui-subagent-monitor", contains: "Security review" };
+      const helperOpen = { css: '.hui-subagent-monitor__open[aria-label^="Open subagent Security review"]' };
       await d.waitFor(helper, 20_000);
       await centre(d, helper);
       await narrate(d, "Open any helper to see its work", "open");
       await d.cut(async () => {
-        await d.click(helper);
+        await d.click(helperOpen);
         await d.waitFor({ css: ".session-history-action[aria-label='Open parent']" }, 20_000);
         await d.waitFor({ contains: "1 blocking issue" }, 30_000);
       });

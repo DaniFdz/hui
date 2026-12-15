@@ -689,8 +689,10 @@ test("the overview draws a bot chat's Run status under Work, and nothing at all 
   // A chat with no goal, plan, helpers or watchers draws no empty card at all.
   const empty = markup(renderBotPanel({ ...overviewProps({ queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} }), runStatus: runStatusProps({ streaming: false }) }));
   assert.doesNotMatch(empty, /bot-run-status|data-testid="bot-run-status"/u);
-  // The sections are the popover's own rows, so a helper row closes a popover only when it sits in one.
-  assert.match(read("./chat/run-status.ts"), /closest\("wa-popover"\)[\s\S]{0,90}?\?\.hide\?\.\(\)/u);
+  // The sections are the popover's own cards, so a session row and a helper card each close a popover only when it
+  // sits in one.
+  assert.match(read("./chat/run-status.ts"), /closest\("wa-popover"\) as RunStatusPopover \| null\)\?\.hide\(\)/u);
+  assert.match(read("../components/subagent-monitor.ts"), /closest\("wa-popover"\) as \(Element & \{ hide\?: \(\) => void \}\) \| null\)\?\.hide\?\.\(\)/u);
 });
 
 test("a bot panel's Goal section names the goal's own state, because no popover head sits above it", () => {

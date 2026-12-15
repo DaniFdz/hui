@@ -334,3 +334,28 @@ snippet (200 runs on the same host):
 The transcript memoises rendered Markdown per source in
 `src/lib/markdown/markdown.ts`, so the cost is paid once per message or stream
 update, not per redraw.
+
+## Agent Monitor facts on a slow link (2026-12-14)
+
+Linux, Node 24, headless Playwright Chromium 1248, the production build served
+by the visual-verification launcher, and a fresh browser context at 390×844
+over `slow-link-proxy.mjs` (300 ms RTT, 1.6 Mbit/s down, 800 kbit/s up). The
+gateway's deterministic provider ran two collected helpers, each holding one
+`read_file` or `fixture_echo` call, so each helper's Monitor card had one
+running step, its model and its cost.
+
+| Measurement | Without monitor facts | With monitor facts | Added |
+| --- | ---: | ---: | ---: |
+| `POST /__hui/sessions/:id/open` response | 4,421 B | 4,847 B | 426 B |
+| Parent state snapshot frame (transcript omitted) | 4,137 B | 4,563 B | 426 B |
+
+The 426 B is the two helpers' model and cost keys plus their two one-step JSON
+arrays; the latest-batch filter keeps older batches out, and each child's steps
+are capped at eight with bounded strings, so this is the representative cost of
+a two-helper monitor, not a per-transcript cost. Over the same slow link,
+opening the session URL from a fresh context to the conversation visible took
+12.3 s, and opening Run status to the first card visible took 95 ms with zero
+network requests (the card facts arrived in the session snapshot before the
+click). Once the popover's morph settled, the panel measured 316 px wide and
+the card 294 px, with matching client and scroll widths, so the card adds no
+sideways scroll. One local run; not a native-phone network measurement.
