@@ -44,9 +44,10 @@ if (args[0] === "--version") {
     : {};
   process.stdout.write(`${JSON.stringify({ hosts })}\n`);
 } else if (args[0] === "auth" && args[1] === "token") {
-  const login = args[args.indexOf("--user") + 1];
-  if (!accounts().includes(login)) {
-    process.stderr.write(`no oauth token found for github.com account ${login}\n`);
+  const userFlag = args.indexOf("--user");
+  const login = userFlag >= 0 ? args[userFlag + 1] : accounts()[0];
+  if (!login || !accounts().includes(login)) {
+    process.stderr.write(`no oauth token found for github.com${login ? ` account ${login}` : ""}\n`);
     process.exit(1);
   }
   process.stdout.write(`fake-token-${login}\n`);

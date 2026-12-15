@@ -1907,7 +1907,7 @@ function renderConnectorAuthCards(props: HomeProps) {
       : undefined;
     return html`<div class="chat-connector-auth" role="region" aria-label=${`Sign in to ${connector.name}`}>
       <div class="chat-connector-auth__row">
-        <span><strong>${connector.name}</strong> requires OAuth sign-in to use its tools.</span>
+        <span><strong>${connector.name}</strong> requires sign-in to use its tools.</span>
         <div class="connectors-page__actions">
           ${active?.url
             ? html`<a class="btn primary btn--sm" href=${active.url} target="_blank" rel="noopener noreferrer">Open sign-in page</a>
@@ -1915,7 +1915,12 @@ function renderConnectorAuthCards(props: HomeProps) {
             : html`<button type="button" class="btn primary btn--sm" @click=${() => props.onStartConnectorOAuth?.(connector.id)}>Sign in</button>`}
         </div>
       </div>
-      ${active && props.onSubmitConnectorRedirect ? html`
+      ${active?.userCode
+        ? html`<div class="connectors-oauth-card__code">
+            <span>One-time code</span>
+            <code>${active.userCode}</code>
+          </div>`
+        : active && props.onSubmitConnectorRedirect ? html`
         <form class="connectors-oauth-card__paste" @submit=${(event: Event) => {
           event.preventDefault();
           const url = (props.connectorRedirectDraft ?? "").trim();

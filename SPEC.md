@@ -6408,7 +6408,13 @@ disables PI's per-session `builtin:mcp` in Durable sessions.
   auto-falling back to `deferred` via `tool_search` when Codemode is off), `deferred`
   or `direct` exposure, overriding individual tools (`toolExposure` / `hidden`), real
   multi-color brand logos, and OAuth 2.1 sign-in/out with loopback callback plus
-  paste-redirect-URL fallback for remote and mobile browsers.
+  paste-redirect-URL fallback for remote and mobile browsers. Because GitHub's OAuth
+  server does not support dynamic client registration, connectors targeting
+  `api.githubcopilot.com` without an explicit `Authorization` header or custom OAuth
+  `clientId` automatically authenticate with `GITHUB_TOKEN` / `GH_TOKEN` or `gh auth token`
+  and launch `gh auth login --web` device sign-in when signed out. Adding a connector
+  probes it right away, and after OAuth sign-in completes the Connectors page keeps
+  polling while a connector is connecting so its state settles without another Probe.
 - **Scoping & precedence**: normal chats resolve `Global default → Sidebar Group New
   session defaults → Chat + Connectors submenu` (toggles only, plus Manage connectors…).
   Bot chats never show Connectors in `+` and configure connector tools exclusively through

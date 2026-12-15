@@ -1,6 +1,6 @@
 /**
  * Lit controller for HUI's MCP connectors: loads the live snapshot, drives CRUD/probe/OAuth mutations,
- * and polls only while an OAuth sign-in is pending (one request in flight at a time).
+ * and polls while an OAuth sign-in is pending or a connector is still connecting (one request in flight at a time).
  */
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 import {
@@ -19,7 +19,7 @@ import {
   type ConnectorView,
 } from "../api/connectors.ts";
 
-const OAUTH_POLL_MS = 2_000;
+const POLL_MS = 2_000;
 
 export class ConnectorsController implements ReactiveController {
   readonly #host: ReactiveControllerHost;
@@ -44,7 +44,9 @@ export class ConnectorsController implements ReactiveController {
 
   hostConnected(): void {
     this.#connected = true;
-    if (this.#enabled() && !this.loaded) void this.load();
+    if (!this.#enabled()) return;
+    if (!this.loaded) void this.load();
+    else this.#syncPoll();
   }
 
   hostDisconnected(): void {
@@ -65,8 +67,7 @@ export class ConnectorsController implements ReactiveController {
       this.connectors = snapshot.connectors;
       this.login = snapshot.login;
       this.loaded = true;
-      if (this.login?.phase === "pending") this.#schedulePoll();
-      else this.#stopPoll();
+      this.#syncPoll();
     } catch (error) {
       if (request !== this.#request) return;
       if (!silent) this.error = error instanceof Error ? error.message : "Connectors could not be loaded.";
@@ -87,6 +88,7 @@ export class ConnectorsController implements ReactiveController {
       this.connectors = [...this.connectors, created];
       this.notice = `Added connector “${created.name}”.`;
       this.#host.requestUpdate();
+      this.#syncPoll();
       // Probe right away in background so tools and status populate.
       void this.probe(created.id, true);
       return created;
@@ -101,6 +103,7 @@ export class ConnectorsController implements ReactiveController {
     return this.#withBusy(id, async () => {
       const updated = await updateConnector(id, patch);
       this.#replace(updated);
+      this.#syncPoll();
       return updated;
     }, "Could not update connector.");
   }
@@ -111,6 +114,7 @@ export class ConnectorsController implements ReactiveController {
       this.connectors = this.connectors.filter((c) => c.id !== id);
       if (this.login?.connectorId === id) this.login = undefined;
       this.notice = "Connector removed.";
+      this.#syncPoll();
       return true;
     }, "Could not remove connector.");
     return result === true;
@@ -120,11 +124,12 @@ export class ConnectorsController implements ReactiveController {
     return this.#withBusy(id, async () => {
       const updated = await probeConnector(id);
       this.#replace(updated);
+      this.#syncPoll();
       if (!quiet) {
         this.notice = updated.state === "connected"
           ? `Connected to “${updated.name}” (${updated.tools.length} tool${updated.tools.length === 1 ? "" : "s"}).`
           : updated.state === "needs-auth"
-            ? `“${updated.name}” requires OAuth sign-in.`
+            ? updated.error || `“${updated.name}” requires sign-in.`
             : updated.error || `Probe finished (${updated.state}).`;
       }
       return updated;
@@ -135,8 +140,11 @@ export class ConnectorsController implements ReactiveController {
     return this.#withBusy(id, async () => {
       const login = await startConnectorOAuth(id);
       this.login = login;
-      if (login.phase === "pending") this.#schedulePoll();
-      else await this.load(true);
+      if (login.phase === "pending") this.#syncPoll();
+      else {
+        if (login.phase === "complete" && login.message) this.notice = login.message;
+        await this.load(true);
+      }
       return login;
     }, "Could not start OAuth sign-in.");
   }
@@ -148,10 +156,8 @@ export class ConnectorsController implements ReactiveController {
     try {
       const login = await submitConnectorOAuthRedirect(loginId, redirectUrl);
       this.login = login;
-      if (login.phase !== "pending") {
-        this.#stopPoll();
-        await this.load(true);
-      }
+      if (login.phase !== "pending") await this.load(true);
+      else this.#syncPoll();
       this.#host.requestUpdate();
       return login;
     } catch (error) {
@@ -178,6 +184,7 @@ export class ConnectorsController implements ReactiveController {
     return this.#withBusy(id, async () => {
       const updated = await signOutConnectorOAuth(id);
       this.#replace(updated);
+      this.#syncPoll();
       this.notice = `Signed out of “${updated.name}”.`;
       return updated;
     }, "Could not sign out.");
@@ -207,17 +214,26 @@ export class ConnectorsController implements ReactiveController {
     }
   }
 
+  #shouldPoll(): boolean {
+    return this.login?.phase === "pending" || this.connectors.some((connector) => connector.state === "connecting");
+  }
+
+  #syncPoll(): void {
+    if (this.#connected && this.#shouldPoll()) this.#schedulePoll();
+    else this.#stopPoll();
+  }
+
   #schedulePoll(): void {
     if (!this.#connected || this.#pollTimer !== undefined) return;
     this.#pollTimer = window.setTimeout(() => {
       this.#pollTimer = undefined;
-      if (!this.#connected || this.#polling || this.login?.phase !== "pending") return;
+      if (!this.#connected || this.#polling || !this.#shouldPoll()) return;
       this.#polling = true;
       void this.load(true).finally(() => {
         this.#polling = false;
-        if (this.#connected && this.login?.phase === "pending") this.#schedulePoll();
+        this.#syncPoll();
       });
-    }, OAUTH_POLL_MS);
+    }, POLL_MS);
   }
 
   #stopPoll(): void {
