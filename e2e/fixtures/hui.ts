@@ -747,6 +747,9 @@ const clearOfflineFiles = async () => {
  */
 const SHELL_ARRIVAL_TIMEOUT_MS = 30_000;
 
+/** Makes each held app chunk a distinct module URL, so WebKit's module map never answers a later hold from cache. */
+let holdSequence = 0;
+
 /** Ordinary tests isolate routed requests from WebKit's worker; offline tests explicitly exercise the real worker. */
 function huiTest(offline: boolean) {
   return base.extend<{ hui: Hui }>({
@@ -1454,14 +1457,34 @@ function huiTest(offline: boolean) {
       },
       holdAppChunks: async () => {
         // The production build may preload the app chunk and import it again; hold every copy, not the entry
-        // module, so the page still reaches `load` and the boot screen can be read.
+        // module, so the page reaches `load` and the boot screen can be read. Each hold gives the app chunk a fresh
+        // query URL by rewriting the entry module's import: WebKit otherwise serves the module from its module map
+        // on a later reload without consulting the route, which would leave a second hold waiting forever.
+        const hold = ++holdSequence;
         let release!: () => void;
         const gate = new Promise<void>((resolve) => { release = resolve; });
         let arrive!: () => void;
         const arrival = new Promise<void>((resolve) => { arrive = resolve; });
         let rejectWith: { status: number; error: string } | undefined;
         const pending = new Set<Promise<void>>();
-        const appChunk = /\/assets\/hui-app-[^/]+\.js$/u;
+        const indexChunk = /\/assets\/index-[^/]+\.js(?:\?[^/]*)?$/u;
+        const appChunk = /\/assets\/hui-app-[^/]+\.js(?:\?[^/]*)?$/u;
+        const rewriteIndex = async (route: WebRoute) => {
+          if (route.request.method !== "GET") return route.fallback();
+          try {
+            const response = await fetch(route.request.url);
+            const headers = new Headers(response.headers);
+            headers.delete("content-encoding");
+            headers.delete("content-length");
+            headers.set("cache-control", "no-store");
+            const source = await response.text();
+            const body = source.replace(/hui-app-[A-Za-z0-9_.-]+\.js/gu, (match) => `${match}?hui-hold=${hold}`);
+            await route.fulfill({ status: response.status, headers: Object.fromEntries(headers), body });
+          } catch {
+            await route.continue();
+          }
+        };
+        await browser().route(indexChunk, rewriteIndex);
         await browser().route(appChunk, (route) => {
           if (route.request.method !== "GET") return route.fallback();
           arrive();
@@ -1477,14 +1500,18 @@ function huiTest(offline: boolean) {
           return work;
         });
         const drain = async () => { while (pending.size) await Promise.all([...pending]); };
+        const stop = async () => {
+          await browser().unroute(indexChunk);
+          await browser().unroute(appChunk);
+        };
         return {
           arrived: () => arrival,
-          deliver: async () => { release(); await drain(); await browser().unroute(appChunk); },
+          deliver: async () => { release(); await drain(); await stop(); },
           reject: async (status, error) => {
             rejectWith = { status, error };
             release();
             await drain();
-            await browser().unroute(appChunk);
+            await stop();
           },
         };
       },
