@@ -1496,11 +1496,12 @@ test("New Session opens the same model and reasoning picker the chat's chip does
   assert.match(html, /class="chat-pane__model-effort-word">Low</u);
   assert.match(html, /aria-label="Reasoning"> <div class="chat-controls__reasoning-panel">/u, "and the panel is in the same popover");
   assert.match(html, /aria-label="Speed"/u);
+  assert.doesNotMatch(html, /aria-label="Autonomy"/u, "the form's own switch carries the mode, so the popover does not repeat it");
   assert.equal(html.match(/data-testid="model-picker"/gu)?.length, 1, "New Session draws one picker");
   assert.doesNotMatch(html, /chat-controls__effort-picker/u, "and no separate effort trigger beside it");
 });
 
-test("New Session draws the mode it will start on as one three-way switch, and a click on it sets the mode the model chip shows", async () => {
+test("New Session draws the mode it will start on as one three-way switch, and a click on it sets the mode the session starts on", async () => {
   const { renderHome } = await import("./home.ts");
   const styles = readStyles("../styles/openclaw-launch.css");
   const form = (overrides: Record<string, unknown> = {}) => renderWorkerSession("idle", { session: undefined, groups: [], workers: [], directorySuggestions: [], launchModels: [OPUS], launchModel: OPUS, ...overrides });

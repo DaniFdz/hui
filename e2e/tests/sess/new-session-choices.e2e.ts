@@ -19,9 +19,9 @@ test("the model, effort and speed chosen on New Session are what the session sta
   await picker.tap();
   await expect(effort()).toBeVisible();
   await expect(popover.getByRole("region", { name: "Reasoning" })).toBeVisible();
-  // The fixture model has no fast mode, so the picker holds Effort and Autonomy alone.
+  // The fixture model has no fast mode, and New Session's own switch carries the autonomy mode: the picker holds Effort alone.
   await expect(popover.getByRole("radiogroup", { name: "Speed" })).toHaveCount(0);
-  await expect(popover.getByRole("radiogroup", { name: "Autonomy" }).getByRole("radio")).toHaveCount(3);
+  await expect(popover.getByRole("radiogroup", { name: "Autonomy" })).toHaveCount(0);
   await picker.tap();
   await expect(effort()).toBeHidden();
 

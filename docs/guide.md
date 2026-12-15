@@ -775,10 +775,10 @@ choices are kept per session and apply to its next model request; a proxy that
 does not support fast mode serves the request at standard speed or refuses it.
 
 Under Speed, **Autonomy** chooses how much the session decides on its own: **Off**,
-**Plan-first** or **Full-auto**, in the composer and on New Session. New Session's
-form carries the same three modes as a small switch beside the group and checkout
-picks, so the mode it will start on is on screen before you open the model chip and
-one tap changes it; either control changes the same choice. Plan-first and Full-auto
+**Plan-first** or **Full-auto**, in the composer of an open session. New Session's form
+carries the same three modes as a small switch beside the group and checkout picks
+instead, and its model chip draws no Autonomy group, so the mode it will start on is on
+screen before you open the chip and one tap changes it. Plan-first and Full-auto
 make the session drive its task to a draft pull request at whatever Effort you
 picked, and it follows the staff pack's own `chief-mode` skill in its own checkout.
 It investigates, then submits its plan with `submit_plan`: one card on the dashboard
