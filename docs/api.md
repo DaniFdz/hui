@@ -7614,6 +7614,10 @@ and returns `{ connector: ConnectorView }`.
 
 Starts an OAuth 2.1 PKCE sign-in flow for an HTTP connector with a loopback callback listener and returns
 `ConnectorLogin` carrying the authorization `url` (and `redirectUrl` for remote/phone paste fallback).
+For GitHub's hosted MCP server (`api.githubcopilot.com`) without an explicit `Authorization` header or custom
+OAuth `clientId`, HUI reuses `GITHUB_TOKEN` / `GH_TOKEN` or `gh auth token --hostname github.com` directly;
+if signed out, this endpoint starts `gh auth login --web` and returns a pending `ConnectorLogin` with `url`
+(`https://github.com/login/device`) and `userCode`, then automatically probes the connector once approved.
 
 ### `POST /__hui/connectors/oauth/:loginId/redirect`
 

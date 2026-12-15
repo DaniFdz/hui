@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, it } from "vitest";
 import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
 import { McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
+import { GitHubCli } from "../integrations/github.ts";
 import { waitFor } from "../test-support/wait-for.ts";
+import { readGitHubCliToken } from "./github-auth.ts";
 import { McpManager } from "./manager.ts";
 import { DurableConnectors, LIST_MCP_RESOURCES_TOOL, READ_MCP_RESOURCE_TOOL } from "./durable.ts";
+
+const GH_FIXTURE = fileURLToPath(new URL("../../e2e/fixtures/github-cli-fixture.mjs", import.meta.url));
 
 const temps: string[] = [];
 
@@ -193,6 +198,108 @@ describe("McpManager + DurableConnectors", () => {
       assert.ok(section?.includes("sign-in required"));
     } finally {
       await manager.close();
+    }
+  });
+
+  it("authenticates the seeded GitHub connector through gh CLI and completes device sign-in when signed out", async () => {
+    const dir = await tempDir();
+    const ghDir = await tempDir();
+    const ghEnv: NodeJS.ProcessEnv = {
+      PATH: process.env["PATH"] ?? "",
+      HUI_FAKE_GH_DIR: ghDir,
+      HUI_FAKE_GH_CODE: "ABCD-9876",
+    };
+    const seenTokens: Array<string | undefined> = [];
+    const githubCli = new GitHubCli({ command: GH_FIXTURE, env: ghEnv });
+    const manager = new McpManager({
+      file: join(dir, "connectors.json"),
+      secretsFile: join(dir, "connectors-secrets.json"),
+      authFile: join(dir, "connectors-auth.json"),
+      seedDefaults: true,
+      githubCli,
+      readGitHubToken: () => readGitHubCliToken({ command: GH_FIXTURE, env: ghEnv }),
+      createTransport: (_connector, _resolved, authProvider) => {
+        const inner = fakeMcpTransport({
+          tools: [{ name: "list_issues", description: "List GitHub issues", annotations: { readOnlyHint: true } }],
+        });
+        const base = inner.clientTransport;
+        return {
+          start: async () => {
+            seenTokens.push(await authProvider?.token());
+            await base.start();
+          },
+          send: (message) => base.send(message),
+          close: () => base.close(),
+          onMessage: (listener) => base.onMessage(listener),
+          onError: (listener) => base.onError(listener),
+          onClose: (listener) => base.onClose(listener),
+        };
+      },
+    });
+
+    try {
+      // Signed out: probing GitHub sets needs-auth with a gh CLI hint instead of failing with DCR.
+      const before = await manager.probe("github");
+      assert.equal(before.state, "needs-auth");
+      assert.match(before.error ?? "", /gh auth login/u);
+
+      // Starting sign-in launches `gh auth login --web` and exposes the one-time code.
+      const pending = await manager.startOAuth("github");
+      assert.equal(pending.phase, "pending");
+      assert.equal(pending.url, "https://github.com/login/device");
+      assert.equal(pending.userCode, "ABCD-9876");
+      assert.equal(pending.redirectUrl, undefined);
+
+      // Approving the device login completes sign-in and auto-probes GitHub with the gh token.
+      await writeFile(join(ghDir, "approve"), "1\n");
+      await waitFor(
+        "GitHub connector connected after gh device approval",
+        async () => (await manager.snapshot()).connectors.find((c) => c.id === "github")?.state === "connected",
+      );
+      assert.deepEqual(seenTokens, ["fake-token-hui-e2e"]);
+      const snap = await manager.snapshot();
+      assert.equal(snap.login?.phase, "complete");
+      assert.equal(snap.connectors.find((c) => c.id === "github")?.tools[0]?.name, "list_issues");
+
+      // Calling startOAuth when already signed in with gh reuses the gh token directly without DCR.
+      const instant = await manager.startOAuth("github");
+      assert.equal(instant.phase, "complete");
+      assert.match(instant.message, /GitHub CLI/u);
+    } finally {
+      await manager.close();
+      githubCli.dispose();
+    }
+  });
+
+  it("cancels a pending GitHub CLI device login cleanly", async () => {
+    const dir = await tempDir();
+    const ghDir = await tempDir();
+    const ghEnv: NodeJS.ProcessEnv = {
+      PATH: process.env["PATH"] ?? "",
+      HUI_FAKE_GH_DIR: ghDir,
+      HUI_FAKE_GH_CODE: "WXYZ-1111",
+    };
+    const githubCli = new GitHubCli({ command: GH_FIXTURE, env: ghEnv });
+    const manager = new McpManager({
+      file: join(dir, "connectors.json"),
+      secretsFile: join(dir, "connectors-secrets.json"),
+      authFile: join(dir, "connectors-auth.json"),
+      seedDefaults: true,
+      githubCli,
+      readGitHubToken: () => readGitHubCliToken({ command: GH_FIXTURE, env: ghEnv }),
+    });
+
+    try {
+      const pending = await manager.startOAuth("github");
+      assert.equal(pending.phase, "pending");
+      assert.equal(pending.userCode, "WXYZ-1111");
+
+      await manager.cancelOAuth(pending.id);
+      const snap = await manager.snapshot();
+      assert.equal(snap.login?.phase, "cancelled");
+    } finally {
+      await manager.close();
+      githubCli.dispose();
     }
   });
 });

@@ -61,6 +61,26 @@ test("Connectors page ships preconfigured defaults, adds, filters, inspects in d
   await expect(screen.getByLabel("Paste OAuth redirect URL")).toBeVisible();
   await oauthMock.stop();
 
+  // Stub a pending GitHub CLI device-code sign-in and verify the one-time code replaces the redirect URL paste form.
+  const deviceMock = await hui.answerAll("GET", /\/__hui\/connectors$/u, JSON.stringify({
+    connectors: [{
+      id: "github", name: "GitHub", transport: "http", url: "https://api.githubcopilot.com/mcp/",
+      secretHeaders: [], secretEnv: [], defaultEnabled: false, exposure: "codemode", toolExposure: {},
+      timeout: 60, state: "needs-auth", authenticated: false, hasResources: false, tools: [],
+      createdAt: "2026-12-14T00:00:00.000Z", updatedAt: "2026-12-14T00:00:00.000Z",
+    }],
+    login: {
+      id: "login-gh", connectorId: "github", phase: "pending",
+      url: "https://github.com/login/device",
+      userCode: "GHUB-4242",
+      message: "Enter one-time code GHUB-4242 on GitHub, then wait a moment for HUI to connect.",
+    },
+  }));
+  await screen.getByRole("button", "Refresh").tap();
+  await expect(screen.getByText("GHUB-4242", { exact: true })).toBeVisible();
+  await expect(screen.getByLabel("Paste OAuth redirect URL")).toBeHidden();
+  await deviceMock.stop();
+
   // Reload to restore real gateway state, then open a normal session and toggle Docs MCP inside nested `+ → Connectors ›`.
   await hui.reload();
   const session = await hui.createSession({ title: "Connector toggle chat" });

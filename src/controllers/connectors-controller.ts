@@ -124,7 +124,7 @@ export class ConnectorsController implements ReactiveController {
         this.notice = updated.state === "connected"
           ? `Connected to “${updated.name}” (${updated.tools.length} tool${updated.tools.length === 1 ? "" : "s"}).`
           : updated.state === "needs-auth"
-            ? `“${updated.name}” requires OAuth sign-in.`
+            ? updated.error || `“${updated.name}” requires sign-in.`
             : updated.error || `Probe finished (${updated.state}).`;
       }
       return updated;
@@ -136,7 +136,10 @@ export class ConnectorsController implements ReactiveController {
       const login = await startConnectorOAuth(id);
       this.login = login;
       if (login.phase === "pending") this.#schedulePoll();
-      else await this.load(true);
+      else {
+        if (login.phase === "complete" && login.message) this.notice = login.message;
+        await this.load(true);
+      }
       return login;
     }, "Could not start OAuth sign-in.");
   }

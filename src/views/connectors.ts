@@ -294,20 +294,25 @@ function renderOAuthBanner(props: ConnectorsPageProps) {
         </div>
       </div>
       <p class="connectors-oauth-card__desc">${login.message}</p>
-      <form class="connectors-oauth-card__paste" @submit=${(event: Event) => {
-        event.preventDefault();
-        if (props.redirectDraft.trim()) props.onSubmitRedirect(login.id, props.redirectDraft.trim());
-      }}>
-        <input
-          type="url"
-          class="settings-input"
-          aria-label="Paste OAuth redirect URL"
-          placeholder=${login.redirectUrl ? `Paste redirect URL (starts with ${login.redirectUrl})` : "Paste redirect URL from browser address bar"}
-          .value=${live(props.redirectDraft)}
-          @input=${(event: Event) => props.onRedirectDraft((event.currentTarget as HTMLInputElement).value)}
-        />
-        <button type="submit" class="btn btn--sm" ?disabled=${!props.redirectDraft.trim()}>Complete sign-in</button>
-      </form>
+      ${login.userCode
+        ? html`<div class="connectors-oauth-card__code">
+            <span>One-time code</span>
+            <code>${login.userCode}</code>
+          </div>`
+        : html`<form class="connectors-oauth-card__paste" @submit=${(event: Event) => {
+            event.preventDefault();
+            if (props.redirectDraft.trim()) props.onSubmitRedirect(login.id, props.redirectDraft.trim());
+          }}>
+            <input
+              type="url"
+              class="settings-input"
+              aria-label="Paste OAuth redirect URL"
+              placeholder=${login.redirectUrl ? `Paste redirect URL (starts with ${login.redirectUrl})` : "Paste redirect URL from browser address bar"}
+              .value=${live(props.redirectDraft)}
+              @input=${(event: Event) => props.onRedirectDraft((event.currentTarget as HTMLInputElement).value)}
+            />
+            <button type="submit" class="btn btn--sm" ?disabled=${!props.redirectDraft.trim()}>Complete sign-in</button>
+          </form>`}
     </section>
   `;
 }
@@ -388,6 +393,7 @@ function renderDetailDrawer(props: ConnectorsPageProps) {
 
         <div class="connector-drawer__body">
           ${connector.error ? html`<p class="connector-drawer__error" role="alert">${connector.error}</p>` : nothing}
+          ${props.login?.connectorId === connector.id && props.login.phase === "pending" ? renderOAuthBanner(props) : nothing}
 
           <section class="connector-drawer__section">
             <h3 class="connector-drawer__section-title">Connection</h3>
@@ -407,7 +413,9 @@ function renderDetailDrawer(props: ConnectorsPageProps) {
                     ${connector.transport === "http"
                       ? connector.authenticated
                         ? html`<button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onSignOutOAuth(connector.id)}>Sign out</button>`
-                        : html`<button type="button" class="btn ${connector.state === "needs-auth" ? "primary" : ""} btn--sm" ?disabled=${busy} @click=${() => props.onStartOAuth(connector.id)}>Sign in</button>`
+                        : connector.state !== "connected"
+                          ? html`<button type="button" class="btn ${connector.state === "needs-auth" ? "primary" : ""} btn--sm" ?disabled=${busy} @click=${() => props.onStartOAuth(connector.id)}>Sign in</button>`
+                          : nothing
                       : nothing}
                     <button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onProbe(connector.id)}>${connector.state === "connected" ? "Reconnect" : "Probe"}</button>
                   </div>
@@ -634,7 +642,7 @@ function renderConnectorDialog(props: ConnectorsPageProps) {
                 <input id="connector-url" type="url" class="settings-input" required placeholder="https://mcp.example.com/mcp"
                   .value=${live(draft.url)}
                   @input=${(event: Event) => props.onChangeDialog({ url: (event.currentTarget as HTMLInputElement).value })} />
-                <span class="connector-form__hint">HTTPS (or localhost http://). Servers without an Authorization header use OAuth 2.1 automatically on 401.</span>
+                <span class="connector-form__hint">HTTPS (or localhost http://). Servers without an Authorization header use OAuth 2.1 automatically (GitHub reuses gh CLI auth).</span>
               </div>
               <div class="connector-form__field">
                 <label for="connector-headers">Headers (optional, Key: value per line)</label>
@@ -770,7 +778,7 @@ export function renderConnectorsPage(props: ConnectorsPageProps) {
 
       ${props.error ? html`<div class="connectors-page__banner connectors-page__banner--error" role="alert">${props.error}</div>` : nothing}
       ${props.notice ? html`<div class="connectors-page__banner connectors-page__banner--notice" role="status">${props.notice}</div>` : nothing}
-      ${renderOAuthBanner(props)}
+      ${props.selectedId && props.login?.connectorId === props.selectedId ? nothing : renderOAuthBanner(props)}
 
       ${props.connectors.length ? html`
         <div class="connectors-toolbar">
