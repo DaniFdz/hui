@@ -283,6 +283,17 @@ const cases: UseCase[] = [
     web: "required",
     phone: "backlog",
   },
+  {
+    id: "CALL-034",
+    title: "See who is speaking, and how long the bot took",
+    behaviour: "The call card draws both voices as audio lanes, *You* above and the bot's name below, sampled from the microphone and from the bot's audio as it plays; the lanes are decoration, so the words stay the record. When a reply follows something the caller said, the pause between their last word and the bot's first shows between the lanes and as *<n> ms voice to voice*, with the call's median (P50) beside it; before one is measured neither number shows, and the card counts the caller's turns (*Turn 2*) once one has started.",
+    spec: ["SPEC.md#bots", "SPEC.md#bots-have-animated-faces-2026-10-06"],
+    surfaces: ["route:POST /__hui/bots/:id/calls"],
+    web: "required",
+    // Opening a call needs the microphone, which the phone app grants itself while the headless phone targets have no
+    // capture device to grant: CALL-033's exclusion states the same decision for the call itself.
+    phone: { excluded: "Opening a call needs the microphone granted, and the headless phone targets have no capture device to grant: the lanes and the measured pause are proved on the web with Chromium's fake microphone.", decision: "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03" },
+  },
 ];
 
 export default cases;

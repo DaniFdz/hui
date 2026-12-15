@@ -79,13 +79,16 @@ function markup(value: unknown): string {
 
 const BOT = { id: "bot-1", name: "Juno", title: "Research bot", avatar: undefined } as unknown as CallViewProps["bot"];
 
-function props(state: CallViewProps["state"]): CallViewProps {
+function props(state: CallViewProps["state"], levels: { mic?: number; voice?: number } = {}): CallViewProps {
   return {
     bot: BOT, state, now: state.startedAt + 75_000, summarizing: false,
+    micLevel: () => levels.mic ?? 0, voiceLevel: () => levels.voice ?? 0,
     onToggleMic: () => undefined, onToggleSpeaker: () => undefined, onMinimize: () => undefined,
     onExpand: () => undefined, onHangUp: () => undefined, onClose: () => undefined,
   };
 }
+
+const card = (state: CallViewProps["state"], levels?: { mic?: number; voice?: number }) => markup(renderCallView(props(state, levels)));
 
 test("the strip keeps the bot's face, its status and the newest words said, while the chat stays under it", async () => {
   const fixture = platform();
@@ -125,9 +128,9 @@ test("the strip keeps the bot's face, its status and the newest words said, whil
   assert.match(hearing, /<span class="bot-call-bar__status">Hearing you…<\/span>/u);
   assert.match(hearing, /<p class="bot-call-bar__caption" data-empty="?false"? aria-live="polite">What is on my calendar<\/p>/u);
 
-  // The full view stays: both sides, each in its own caption block.
-  const view = markup(renderCallView(props(call.state)));
-  assert.match(view, /bot-call__caption--you/u);
+  // The full view stays: both sides, each under its own name.
+  const view = card(call.state);
+  assert.match(view, /<span class="bot-call__speaker">You<\/span>/u);
   assert.match(view, /What is on my calendar/u);
   assert.match(view, /Two things: the standup at nine\./u);
 });
@@ -144,4 +147,36 @@ test("the strip's caption falls back to the other side and stays empty before an
   assert.doesNotMatch(strip({ phase: "failed", you: "", bot: "", error: "The microphone was refused." }), /Mute microphone/u);
   assert.match(strip({ phase: "failed", you: "", bot: "", error: "The microphone was refused." }), /Hang up/u);
   assert.match(strip({ phase: "listening" }), /Mute microphone/u);
+});
+
+test("the card heads the bot's call with its mark and name, counts the caller's turns, and measures the pause", async () => {
+  const fixture = platform();
+  const call = new LiveCall(fixture.live, { botName: "Juno" });
+  await call.start();
+  fixture.open();
+
+  // Before a turn: the row says what this is, both sides' hints stand, and nothing has been measured.
+  const quiet = card(call.state);
+  assert.match(quiet, /<h2 class="bot-call__title">Juno<\/h2>/u, "the bot's name is the card's heading");
+  assert.match(quiet, /<p class="bot-call__turn">\s*<span>Voice call<\/span>\s*<span class="bot-call__status"[^>]*>Listening<\/span>/u);
+  assert.match(quiet, /role="status"[^>]*>Listening</u, "the status stays in text");
+  assert.match(quiet, /aria-label="?Call time 1:15/u);
+  assert.match(quiet, /Talk whenever you like; you can interrupt\./u);
+  assert.match(quiet, /<hui-call-lanes /u);
+  assert.doesNotMatch(quiet, /voice to voice/u, "no pause shows before one was measured");
+
+  // The caller talks, stops, and the bot answers 550 ms later: the card counts the turn and shows the pause.
+  fixture.message(USER_TURN);
+  fixture.hear(0.8);
+  fixture.advance(1_000);
+  fixture.hear(0);
+  fixture.advance(500);
+  fixture.speak(0.8);
+  fixture.advance(50);
+  assert.equal(call.state.pauseMs, 550, "the pause is measured, not estimated");
+  const answered = card(call.state, { voice: 0.8 });
+  assert.match(answered, /<span>Turn 1<\/span>/u);
+  assert.match(answered, /role="status"[^>]*>Speaking</u);
+  assert.match(answered, /<span class="bot-call__latency-value">550 ms<\/span>[^]*voice to voice/u);
+  assert.match(answered, /P50 550 ms/u, "a call with one pause has it for its median");
 });

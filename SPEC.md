@@ -3505,9 +3505,12 @@ everything the Bots tab can, through the same routes.
   and a language it speaks on calls
   (its Settings page, or `--call-voice`/`--language`): one of Whisper's
   languages, never a translation, or Auto to answer in the language spoken. The
-  call view takes the bot's color and shows its face listening to the
-  microphone and speaking with the bot's audio, a timer, both sides' captions,
-  Mute, Speaker and Hang up, and minimizes to a bar; hanging up deletes
+  call view takes the bot's color and is one card: the bot's mark and name, the
+  turn and the status, the latest exchange in both sides' words, a timer, Mute,
+  Speaker and Hang up. Two audio lanes — yours and the bot's — draw each
+  voice's level, and the pause measured between your last word and the bot's
+  first shows there since that reply, with the call's median beside it. The
+  call minimizes to a bar; hanging up deletes
   nothing. The microphone opens only for a call and closes with it; HUI stores
   no audio, only the call's card in the chat.
 - **Import and export**: + → **Import bot…** makes a bot from another platform's
@@ -5052,12 +5055,12 @@ offline (unreachable or archived).
   `--emoji ""`, and `hui bot show` prints the look.
 - **Real states only.** Roster rows follow the bot's status (a running turn is
   thinking); its open chat adds a running tool, a pending question, memory
-  waits and a failed turn; a call listens with the microphone's level and
-  speaks with the level of the bot's audio as it plays (analysers on both
-  streams, without rerouting the audio). Text badges and status lines stay;
-  faces are `aria-hidden`.
+  waits and a failed turn; a call's mark shows its listening and speaking, and
+  the call draws the microphone's and the bot's audio levels as two lanes
+  (analysers on both streams, without rerouting the audio). Text badges and
+  status lines stay; faces are `aria-hidden`.
 - **Cheap.** CSS keyframes carry the motion; small faces only blink and glance
-  on timers. Large faces (empty chat, call) also follow
+  on timers. Large faces (the empty chat) also follow
   the pointer and morph on animation frames. Faces pause while hidden or off
   screen, and prefers-reduced-motion leaves a still expression per state.
 - **Later, if wanted:** accessories (Dots' glasses, hats), more shapes, a custom

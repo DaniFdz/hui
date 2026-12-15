@@ -56,7 +56,7 @@ function axisLabels(totalMs: number, timed: boolean): readonly string[] {
 @customElement("hui-activity-view")
 export class HuiActivityView extends HuiElement {
   @property() sessionId = "";
-  @property({ type: Boolean }) compact = false;
+  @property({ type: Boolean, reflect: true }) compact = false;
   @property({ type: Boolean }) visible = true;
   @state() private tab: ActivitySubTab = "tree";
   @state() private selectedTurn = -1;

@@ -176,17 +176,6 @@ test("the chat's header and empty chat show the open chat's state; the large fac
   assert.match(state, /failed: Boolean\(props\.runError\)/u);
 });
 
-test("a call shows the bot's face listening to the microphone and speaking with its voice, tinted with its color", () => {
-  const source = read("./bot-voice.ts");
-  const view = between(source, "export function renderCallView(", "/** The minimized call");
-  assert.match(view, /style=\$\{`--bot-color: \$\{look\.color\}`\} data-face-stage/u);
-  assert.match(view, /renderBotAvatar\(bot, "xl", \{ state: callFaceState\(state, props\.summarizing\), \.\.\.\(props\.level \? \{ level: props\.level \} : \{\}\) \}\)/u);
-  assert.match(view, /<p class="bot-call__status" role="status" aria-live="polite">\$\{callStatusLabel\(state, props\.summarizing, bot\.name\)\}<\/p>/u, "the status stays in text");
-  const bar = between(source, "export function renderCallBar(", "\n}\n");
-  assert.match(bar, /renderBotAvatar\(bot, "sm", \{ state: callFaceState\(state, props\.summarizing\) \}\)/u);
-  assert.match(bar, /class="bot-call-bar__pulse"/u, "the bar keeps its live dot");
-});
-
 test("faces are decorative, pause when unseen and keep still under reduced motion", () => {
   const component = read("../components/bot-face.ts");
   assert.match(component, /this\.setAttribute\("aria-hidden", "true"\);/u);
@@ -816,5 +805,5 @@ test("the bot panel offers the Inspector activity view and a Work Tree toggle wh
     ...overviewProps({ queue: botWorkQueue([]), expanded: false, onToggle: () => {} }),
     view: "activity",
   }));
-  assert.match(activity, /<hui-activity-view/u);
+  assert.match(activity, /<hui-activity-view[^>]*\bcompact\b/u);
 });
