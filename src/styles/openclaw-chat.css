@@ -20,6 +20,7 @@
 
 @import "./chat-metrics.css";
 @import "./chat-run-status.css";
+@import "./chat-agent-plan.css";
 @import "./composer-dictation.css";
 @import "./composer-rewrite.css";
 

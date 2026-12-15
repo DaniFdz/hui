@@ -2239,11 +2239,19 @@ HUI keeps each conversation's Task progress card itself, not the agent. A
 session's turn settling, and every five minutes while one is still running, send
 a bounded digest of the conversation to the configured utility model; its
 summary and `done`/`doing`/`todo` plan become the Plan section of the chat
-header's Run status popover, stored with the session. Nothing waits on that call: without a
+header's Run status popover, stored with the session. The Plan section is drawn
+as an affectUI Agent Plan-style card: a `Plan · N steps` eyebrow and the session
+title head a numbered marker rail whose step in hand carries a spinning ray
+marker and whose completed steps carry a drawn check with the rail filled behind
+them, above a status tray reading Running, Paused or Done with the done-of-total
+count and Recompute. A notes-only card with no steps draws its title, summary
+and Recompute with no status tray or invented count, and its status text is a
+polite live region when steps do exist. The card is HUI's own status report, so
+it has no rename, reorder, add, remove, run or retry controls. Nothing waits on that call: without a
 utility model, on a failure, or on an answer with neither a summary nor a plan,
 the previous plan stays and the turn is unaffected. Subagent sessions get no
 plan of their own; their work is the parent's. HUI never infers plan state from
-prose in the transcript, and the agent has no tool for it. The Plan head's **Recompute**
+prose in the transcript, and the agent has no tool for it. The Plan tray's **Recompute**
 asks this same HUI writer to refresh from what is actually done and running, never
 starting an agent turn. It works while idle or running with a live connection.
 While waiting it reads **Recomputing…** and is disabled; a failure keeps the old
@@ -2330,9 +2338,10 @@ it, and their close holds until they open it again, so no run
 the conversation starts on its own — a watcher settling, a helper finishing —
 opens or shuts the panel. A reload starts closed.
 The popover holds **Goal** (the objective, its status note, when it was set, its
-automatic turns, and Pause/Resume, Edit and Clear), **Plan** (the Task progress
-steps and summary, always visible, including completed steps; a non-interactive head
-keeps the current step, done of total and Recompute, with no fold or device preference), **Helpers** (the latest batch, its counts, one dot per child
+automatic turns, and Pause/Resume, Edit and Clear), **Plan** (the Agent Plan-style
+Task progress card: the session title, summary and numbered marker rail above a
+status tray reading Running, Paused or Done with done of total and Recompute;
+always visible, including completed steps, with no fold or device preference), **Helpers** (the latest batch, its counts, one dot per child
 and each child's row), **Sessions** (ordinary, unarchived children: each row carries the
 child's title, one state word and, when it has one, the single line that says what it needs or
 how far it got, and pressing the row opens that session) and **Watchers** (each watcher's purpose, latest output,

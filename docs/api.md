@@ -6808,10 +6808,14 @@ The central `x-hui` guard applies. Available while idle or running.
 Returns `{ ok: true }` once the refresh has answered and any generated card
 has been stored/published. A refresh already waiting or running for this session
 returns 409 without queueing another. A failed refresh returns 502 with the
-error and leaves the previous card untouched. The Plan section stays open,
-with its current step and done-of-total; Recompute reads Recomputing… and is
-disabled while pending (and disabled without a live connection). A failure
-shows a small alert in Plan and allows retry without discarding the old card.
+error and leaves the previous card untouched. The Plan section stays open as
+an affectUI Agent Plan-style card — the session title, summary, numbered marker
+rail and a status tray reading Paused, Running or Done with done-of-total.
+Recompute sits in that tray, reads Recomputing… and is disabled while pending
+(and disabled without a live connection). A notes-only card with no steps keeps
+the title, summary and Recompute only, without a status tray or invented count.
+A failure shows a small alert in Plan and allows retry without discarding the
+old card.
 The closed pill and panel head show unit-bearing live goal/helper/session/watcher detail
 (the browser counts running, unarchived ordinary children from the existing session list),
 not plan completion; the Plan section alone carries done-of-total.
