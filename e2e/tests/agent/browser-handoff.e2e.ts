@@ -87,7 +87,7 @@ test("an agent hands its tab to the operator, and the wait ends on Continue, on 
   await expect(transcript.getByText(waiting)).toBeHidden();
   // Returning from the phone's browser destination can leave the chat at its top; come back to the live edge.
   const latest = screen.getByRole("button", "Scroll to latest");
-  if (await latest.isVisible()) await latest.tap();
+  if (await latest.count()) await latest.tap();
 
   // A wait nobody answers ends after its own timeout.
   const second = /Your turn\. Finish the page yourself/u;
