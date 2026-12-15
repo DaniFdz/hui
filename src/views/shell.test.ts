@@ -641,6 +641,8 @@ test("the icon rail replaces the sidebar tabs and marks Agents and Bots", () => 
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /renderSidebarTabs|sidebar-tabs__tab|SIDEBAR_TABS/u);
   assert.match(source, /aria-label="Agents"/u);
+  assert.match(source, /const agentsRailIcon/u, "Agents has its own mark");
+  assert.match(source, /\$\{agentsRailIcon\}<span class="sr-only">Agents/u);
   assert.match(source, /"Bots, unread" : "Bots"/u);
   assert.match(source, /const botsActive = !settingsActive && \(props\.view === "bot" \|\| props\.view === "bots"\);/u);
   const rail = sidebar(1).match(/<nav class="shell-rail"[\s\S]*?<\/nav>/u)?.[0] ?? "";
