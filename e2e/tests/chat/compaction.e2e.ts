@@ -93,14 +93,17 @@ test("The context ring opens Context usage with occupancy over the estimate of w
   await expect(card).toBeVisible();
   await expect(card).toContainText("Context window");
   await expect(card).toContainText("HUI SDK Fixture");
-  await expect(card).toContainText(/of \S+ tokens/u);
-  await expect(card).toContainText(/\d+%/u);
+  await expect(card.getByTestId("context-window-figure")).toContainText(/of \S+ tokens/u);
+  await expect(card.getByTestId("context-window-percent")).toHaveText(/^\d+%$/u);
   await expect(card.getByTestId("context-window-field")).toBeVisible();
   await expect(card.getByTestId("context-window-cell")).toHaveCount(216);
   await expect(usage).toContainText("Category breakdown is estimated");
-  await expect(usage).toContainText(/Tool definitions\s+\d[\d,]* tools/u);
-  await expect(usage).toContainText(/Conversation\s+\d+ messages?/u);
-  await expect(usage).toContainText(/\d+(?:\.\d)?k left|Window full/u);
+  // The estimated split: each row names its part, its count where it has one, its tokens and its share of the window.
+  const rows = card.getByTestId("context-window-row");
+  await expect(rows.filter({ hasText: /^System prompt/u })).toContainText(/System prompt\s+\S+\s+\d+%/u);
+  await expect(rows.filter({ hasText: /^Tool definitions/u })).toContainText(/Tool definitions\s+\d[\d,]* tools\s+\S+\s+\d+%/u);
+  await expect(rows.filter({ hasText: /^Conversation/u })).toContainText(/Conversation\s+\d+ messages?\s+\S+\s+\d+%/u);
+  await expect(card.getByTestId("context-window-remaining")).toHaveText(/^\d+(?:\.\d)?k left$/u);
   await expect(usage).toContainText(/Session total/iu);
   await expect(usage).toContainText("All model calls");
   await expect(usage).toContainText("Checked");
@@ -111,12 +114,12 @@ test("The context ring opens Context usage with occupancy over the estimate of w
   await expect(usage).toContainText(/Prefill\s*\S+ tok\/s prompt \(est\.\)/iu);
   await expect(usage).toContainText(/Duration\s*\S+ s\s*Status\s*OK/iu);
   await expect(compactNow).toBeEnabled();
-  // Compact now keeps the popover open, so the summary the compaction landed is read in the field it rewrote.
+  // Compact now keeps the popover open after the compaction, so the summary it landed is read in the field it rewrote.
   await compactNow.tap();
   await expect(chat(screen).compacted).toBeVisible();
   await expect(usage).toBeVisible();
-  await expect(usage).toContainText("Summarized conversation");
-  await expect(usage).toContainText(/\d+(?:\.\d)?k left|Window full/u);
+  await expect(rows.filter({ hasText: /^Summarized conversation/u })).toContainText(/Summarized conversation\s+\S+\s+\d+%/u);
+  await expect(card.getByTestId("context-window-remaining")).toHaveText(/^\d+(?:\.\d)?k left$/u);
   await compactNow.tap();
   await expect(failed).toBeVisible();
   await expect(transcript).toHaveText(/Compaction failed\s*Nothing to compact \(session too small\)\s*$/su);

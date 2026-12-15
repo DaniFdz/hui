@@ -7,7 +7,7 @@
  * leave through callbacks; the app element owns that state, and the chat projection decides the transcript's rows.
  */
 import { formatCount, metricSummary, relativeTime, replyDraft } from "../lib/message-metadata.ts";
-import { contextBreakdown, type ContextBreakdownRow } from "../lib/context-breakdown.ts";
+import { compactTokens, contextBreakdown, type ContextBreakdownRow } from "../lib/context-breakdown.ts";
 import { CONTEXT_WINDOW_FULL, CONTEXT_WINDOW_WARN, contextWindowCells, contextWindowLevel, contextWindowPartShare, contextWindowRemaining } from "../lib/context-window.ts";
 import { metricCache, metricCount, metricPrefillRate, metricRate, metricSeconds, metricSecondsCompact } from "../lib/model-metrics.ts";
 import { messageShare, nativeShell, type NativeShell } from "../lib/native-shell.ts";
@@ -2240,9 +2240,19 @@ export function positionNativePicker(picker: HTMLDetailsElement, preferred: "abo
   }
   if (composerPickerLifecycles.has(picker)) return;
   const viewport = window.visualViewport;
+  // The element's own handler closes the picker while focus sits inside it; when focus has left the `<details>` and the
+  // popover is still open, the document is the only place left to hear the Escape that closes it.
+  const doc = typeof document === "undefined" ? null : document;
   let frame = 0;
   const setStyle = (name: string, value: string) => {
     if (menu.style.getPropertyValue(name) !== value) menu.style.setProperty(name, value);
+  };
+  const onKeydown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !picker.open) return;
+    const active = doc?.activeElement ?? null;
+    if (active && picker.contains(active)) return;
+    picker.open = false;
+    trigger.focus();
   };
   const stop = () => {
     window.cancelAnimationFrame(frame);
@@ -2250,6 +2260,7 @@ export function positionNativePicker(picker: HTMLDetailsElement, preferred: "abo
     window.removeEventListener("scroll", schedule, true);
     viewport?.removeEventListener("resize", schedule);
     viewport?.removeEventListener("scroll", schedule);
+    doc?.removeEventListener("keydown", onKeydown);
     composerPickerLifecycles.delete(picker);
     menu.hidePopover?.();
   };
@@ -2287,6 +2298,7 @@ export function positionNativePicker(picker: HTMLDetailsElement, preferred: "abo
   window.addEventListener("scroll", schedule, true);
   viewport?.addEventListener("resize", schedule);
   viewport?.addEventListener("scroll", schedule);
+  doc?.addEventListener("keydown", onKeydown);
   update();
 }
 
@@ -2306,12 +2318,6 @@ function closeComposerPicker(event: KeyboardEvent) {
   event.stopPropagation();
   details.open = false;
   details.querySelector<HTMLElement>("summary")?.focus();
-}
-
-function compactTokens(value: number): string {
-  if (value < 1_000) return String(Math.round(value));
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}k`;
-  return `${(value / 1_000_000).toFixed(1)}m`;
 }
 
 /** The latest request's own speed and timings, inside the context popover: the decode rate and time to first token the
@@ -2372,33 +2378,37 @@ type ContextPickerProps = {
 function renderContextPicker({ usage, currentModel, compaction, onCompact, compactable = true, botCost, modelMetric }: ContextPickerProps) {
   const percent = usage?.percent;
   const knownPercent = typeof percent === "number" && Number.isFinite(percent) ? percent : null;
-  const level = contextWindowLevel(knownPercent);
-  const label = knownPercent === null
-    ? (usage?.contextWindow ? `Context window: ${compactTokens(usage.contextWindow)} · usage unavailable` : "Context usage unavailable")
-    : `Context window: ${Math.round(knownPercent)}% used`;
-  const circumference = 2 * Math.PI * 6.5;
-  // The dial warns from 80% and turns to the danger ink at 95%, mixing between them as the ring fills.
-  const warningMix = Math.min(1, Math.max(0, ((knownPercent ?? 0) - CONTEXT_WINDOW_WARN * 100) / ((CONTEXT_WINDOW_FULL - CONTEXT_WINDOW_WARN) * 100)));
-  const color = level === "full" ? "var(--danger)" : level === "warn" ? `color-mix(in srgb, var(--warn) ${(1 - warningMix) * 100}%, var(--danger))` : "var(--muted)";
   const windowTokens = usage?.contextWindow ?? 0;
   const reported = usage?.contextTokens ?? null;
   const total = typeof reported === "number" && Number.isFinite(reported) ? reported : null;
+  // One occupancy percent agrees everywhere it is read: the runtime's own when it reported one, else derived from the
+  // measured total, and rounded once so the pill, the sentence, the ring, the level and the caption say one figure.
+  const occupancyPercent = total === null ? null : knownPercent ?? (windowTokens > 0 ? Math.min(100, (total / windowTokens) * 100) : null);
+  const roundedPercent = occupancyPercent === null ? null : Math.round(occupancyPercent);
+  const level = contextWindowLevel(roundedPercent);
+  const label = roundedPercent === null
+    ? (usage?.contextWindow ? `Context window: ${compactTokens(usage.contextWindow)} · usage unavailable` : "Context usage unavailable")
+    : `Context window: ${roundedPercent}% used`;
+  const circumference = 2 * Math.PI * 6.5;
+  // The dial warns from 80% and turns to the danger ink at 95%, mixing between them as the ring fills.
+  const warningMix = Math.min(1, Math.max(0, ((roundedPercent ?? 0) - CONTEXT_WINDOW_WARN * 100) / ((CONTEXT_WINDOW_FULL - CONTEXT_WINDOW_WARN) * 100)));
+  const color = level === "full" ? "var(--danger)" : level === "warn" ? `color-mix(in srgb, var(--warn) ${(1 - warningMix) * 100}%, var(--danger))` : "var(--muted)";
   // A split fits the occupancy the runtime reported: with no total there is nothing to fit it to, so no rows.
   const breakdown = total === null ? [] : contextBreakdown(usage?.breakdown ?? [], total, windowTokens);
   const fieldHtml = contextWindowField(usage, breakdown, total, windowTokens);
   const compacting = compaction?.status === "running";
   const totalValue = total === null ? "—" : compactTokens(total);
   const totalUnit = windowTokens > 0 ? `of ${compactTokens(windowTokens)} tokens` : "usage unavailable";
-  const percentText = total !== null && knownPercent !== null ? `${Math.round(knownPercent)}%` : "—";
+  const percentText = roundedPercent === null ? "—" : `${roundedPercent}%`;
   // One sentence for assistive tech carries what the decorative figure and rolling rows draw: a percent is only said
-  // when it was measured, so an unknown one never reads as zero.
+  // when it is known or derived, so an unknown one never reads as zero.
   const sentence = total !== null
-    ? `${compactTokens(total)} of ${compactTokens(windowTokens)} tokens used${knownPercent === null ? "" : `, ${Math.round(knownPercent)} percent`}`
+    ? `${compactTokens(total)} of ${compactTokens(windowTokens)} tokens used${roundedPercent === null ? "" : `, ${roundedPercent} percent`}`
     : usage ? "Context occupancy unavailable" : "Context usage unavailable";
-  const caption = compacting ? "Compacting…" : !usage ? "" : total === null ? "Occupancy unavailable" : contextWindowRemaining(percent, total, windowTokens);
+  const caption = compacting ? "Compacting…" : !usage ? "" : total === null ? "Occupancy unavailable" : contextWindowRemaining(roundedPercent, total, windowTokens);
   return html`<div class="context-usage" data-level=${level} style=${`--ctx-color: ${color}`}><details class="chat-controls__context-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
     <summary class="context-ring" aria-label=${label} data-hui-tooltip=${label} @click=${prepareComposerPicker}>
-      <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, knownPercent ?? 0)) / 100)).toFixed(2)} /></svg>
+      <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, roundedPercent ?? 0)) / 100)).toFixed(2)} /></svg>
     </summary>
     <section class="context-usage__popover chat-composer__context-popover" popover="manual" aria-label="Context usage">
       <div class="context-window${compacting ? " context-window--compacting" : ""}" role="group" aria-label="Context window" data-level=${level}>
@@ -2406,20 +2416,20 @@ function renderContextPicker({ usage, currentModel, compaction, onCompact, compa
           <span class="context-window__title">Context window</span>
           ${currentModel ? html`<span class="context-window__model">${renderProviderIcon(currentModel.provider, true)}<span class="context-window__model-name">${currentModel.name}</span></span>` : nothing}
         </div>
-        <div class="context-window__figure" aria-hidden="true">
+        <div class="context-window__figure" data-testid="context-window-figure" aria-hidden="true">
           <div class="context-window__roll">
             <span class="context-window__roll-row context-window__roll-row--total"><span class="context-window__roll-value">${totalValue}</span><span class="context-window__roll-unit">${totalUnit}</span></span>
             ${breakdown.map((row) => html`<span class="context-window__roll-row" data-part=${row.id}><span class="context-window__roll-value">${compactTokens(row.tokens)}</span><span class="context-window__roll-unit">${row.label}</span></span>`)}
           </div>
-          <span class="context-window__percent">${percentText}</span>
+          <span class="context-window__percent" data-testid="context-window-percent">${percentText}</span>
         </div>
         <span class="sr-only">${sentence}</span>
         ${fieldHtml ? unsafeHTML(fieldHtml) : nothing}
-        ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}" data-part=${row.id}><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${contextWindowPartShare(row.tokens, windowTokens)}%</span></li>`)}</ul>
+        ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}" data-part=${row.id} data-testid="context-window-row"><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${contextWindowPartShare(row.tokens, windowTokens)}%</span></li>`)}</ul>
           <p class="context-usage__note">Category breakdown is estimated</p>` : nothing}
         <div class="context-window__tray">
           <div class="context-window__caption" aria-live="polite">
-            <span class="context-window__caption-line context-window__caption-line--summary">${caption}</span>
+            <span class="context-window__caption-line context-window__caption-line--summary" data-testid="context-window-remaining">${caption}</span>
             ${breakdown.map((row) => html`<span class="context-window__caption-line" data-part=${row.id} aria-hidden="true">${`${row.label} · ${contextWindowPartShare(row.tokens, windowTokens)}% of the window`}</span>`)}
           </div>
           ${compactable ? html`<button type="button" class="btn btn--ghost btn--sm context-usage__compact" ?disabled=${!onCompact}

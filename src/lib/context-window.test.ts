@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { contextBreakdown } from "./context-breakdown.ts";
+import { contextBreakdown, type ContextBreakdownRow } from "./context-breakdown.ts";
 import {
   CONTEXT_WINDOW_CELLS,
   CONTEXT_WINDOW_FULL,
@@ -85,6 +85,17 @@ test("a context larger than the window fills the whole field", () => {
   const plain = contextWindowCells([], 300_000, 200_000);
   assert.equal(plain.length, 216);
   assert.equal(plain.every((cell) => cell.part === "used"), true, "with no rows the whole field is used");
+});
+
+test("a token sum too large to divide by still shares the field over its rows", () => {
+  // Two finite token counts whose sum overflows to Infinity: the rows share the used cells evenly rather than vanish.
+  const rows: ContextBreakdownRow[] = [
+    { id: "system", label: "System prompt", tokens: Number.MAX_VALUE, percent: 50 },
+    { id: "conversation", label: "Conversation", tokens: Number.MAX_VALUE, percent: 50 },
+  ];
+  const cells = contextWindowCells(rows, 100_000, 200_000);
+  assert.equal(cells.length, 216);
+  assert.deepEqual(runs(cells), [["system", 54], ["conversation", 54], ["empty", 108]]);
 });
 
 test("without rows the field marks the used share of the window", () => {

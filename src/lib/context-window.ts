@@ -40,7 +40,7 @@ function windowShare(total: number, window: number): number {
  * tokens gets one cell, and the remaining fitted cells are shared over the rows' token sum with cumulative rounding,
  * so each run follows its share and the used cells total exactly the fitted count, never more than `cells`. With more
  * rows than cells the field keeps the first rows that fit. With no positive row the field is one used run and the
- * empty remainder.
+ * empty remainder; a token sum too large to divide by shares the remainder evenly instead of dropping every row.
  */
 export function contextWindowCells(
   rows: readonly ContextBreakdownRow[],
@@ -66,11 +66,14 @@ export function contextWindowCells(
     const fitted = Math.min(cells, Math.max(Math.round(share * cells), parts.length));
     const estimated = parts.reduce((sum, row) => sum + row.tokens, 0);
     const extra = Math.max(0, fitted - parts.length);
+    const byTokens = Number.isFinite(estimated) && estimated > 0;
     let seen = 0;
+    let counted = 0;
     let previousTarget = 0;
     for (const row of parts) {
       seen += row.tokens;
-      const target = Math.round((seen / estimated) * extra);
+      counted += 1;
+      const target = Math.round((byTokens ? seen / estimated : counted / parts.length) * extra);
       push(row.id, 1 + (target - previousTarget));
       previousTarget = target;
     }
