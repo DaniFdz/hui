@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 
 export type McpOAuthServer = {
   url: string;
-  /** Follows the authorization URL's redirect to the callback address the connector's OAuth grant expects. */
+  /** Answers the authorization URL with the loopback callback the connector's OAuth grant expects. */
   redirectUrl: (authorizeUrl: string) => Promise<string>;
   close: () => Promise<void>;
 };
@@ -91,14 +91,6 @@ export async function startMcpOAuthServer(options: { initializeDelayMs?: number 
         const body = JSON.parse(await readBody(request)) as { redirect_uris?: string[] };
         return reply(response, 200, { client_id: "e2e-client", redirect_uris: body.redirect_uris ?? [] });
       }
-      if (path === "/authorize") {
-        const redirect = url.searchParams.get("redirect_uri");
-        if (!redirect) return reply(response, 400, { error: "missing redirect_uri" });
-        const state = url.searchParams.get("state") ?? "";
-        response.writeHead(302, { location: `${redirect}?code=e2e-code&state=${encodeURIComponent(state)}` });
-        response.end();
-        return;
-      }
       if (path === "/token" && request.method === "POST") {
         const body = new URLSearchParams(await readBody(request));
         tokens.add("e2e-token");
@@ -110,8 +102,8 @@ export async function startMcpOAuthServer(options: { initializeDelayMs?: number 
         });
       }
       reply(response, 404, { error: "not found" });
-    } catch (error) {
-      reply(response, 500, { error: error instanceof Error ? error.message : String(error) });
+    } catch {
+      reply(response, 500, { error: "The MCP OAuth stub failed." });
     }
   });
 
@@ -123,10 +115,19 @@ export async function startMcpOAuthServer(options: { initializeDelayMs?: number 
   return {
     url: `${origin}/mcp`,
     async redirectUrl(authorizeUrl: string): Promise<string> {
-      const response = await fetch(authorizeUrl, { redirect: "manual" });
-      const location = response.headers.get("location");
-      if (!location) throw new Error(`The MCP OAuth stub did not redirect (HTTP ${response.status}).`);
-      return location;
+      const authorize = new URL(authorizeUrl);
+      if (authorize.origin !== origin || authorize.pathname !== "/authorize") {
+        throw new Error("That URL does not belong to this MCP OAuth stub.");
+      }
+      const callback = authorize.searchParams.get("redirect_uri");
+      if (!callback) throw new Error("The authorization URL has no redirect_uri.");
+      const target = new URL(callback);
+      if (target.protocol !== "http:" || target.hostname !== "127.0.0.1" || target.pathname !== "/callback") {
+        throw new Error("The authorization URL asks for an unexpected callback.");
+      }
+      target.searchParams.set("code", "e2e-code");
+      target.searchParams.set("state", authorize.searchParams.get("state") ?? "");
+      return target.toString();
     },
     async close(): Promise<void> {
       server.closeAllConnections();
