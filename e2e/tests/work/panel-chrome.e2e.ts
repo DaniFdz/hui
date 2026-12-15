@@ -1,10 +1,10 @@
-/** The Work pane and the bot panel share one header, title, icon controls, resizer and surface (SHELL-049). */
+/** The Work pane and the bot panel share one header, title, icon controls, resizer and surface (SHELL-059). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
 const soul = "# Who I am\nA terse fixture bot.\n";
 
-test("the Work pane and the bot panel share the same header height, title style, control size and surface", { tags: ["SHELL-049"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Work pane and the bot panel share the same header height, title style, control size and surface", { tags: ["SHELL-059"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Shared panel chrome" });
   await hui.open(`/sessions/${session.id}`);
   await screen.getByRole("button", "Show Work pane").tap();

@@ -13,7 +13,7 @@ test("Answering its question with a name makes a new bot rename itself in the he
   const transcript = screen.getByTestId("transcript");
   const header = screen.getByTestId("chat-header");
   await hui.api("POST", "/__hui/bots", { name: "Zeta", soul: "# Who I am\nA fixture bot.\n" });
-  await screen.getByLabel("Primary navigation").getByLabel("Bots", { exact: true }).tap();
+  await screen.getByLabel("Primary navigation").getByLabel(/^Bots(?:, unread)?$/u).tap();
   await screen.getByRole("button", "New bot", { visible: true }).first().tap();
   await screen.getByText("New bot", { exact: true, visible: true }).first().tap();
   await expect(transcript.getByText("New Bot was created")).toBeVisible();

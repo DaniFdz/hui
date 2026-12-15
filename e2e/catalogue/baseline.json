@@ -303,9 +303,8 @@
     "Jira work items",
     "Look",
     "Markdown display mode",
-    "Open VS Code in a new tab",
     "Open in new tab",
-    "PI",
+    "Open VS Code in a new tab",
     "Panel tabs",
     "Reload VS Code",
     "Send mode",
@@ -314,11 +313,10 @@
     "Session state",
     "Session workspace",
     "Shape",
-    "Sidebar lists",
+    "tweakcn theme link",
     "Worktree filters",
     "Worktree removal progress",
     "Worktree scope",
-    "Zoom",
-    "tweakcn theme link"
+    "Zoom"
   ]
 }

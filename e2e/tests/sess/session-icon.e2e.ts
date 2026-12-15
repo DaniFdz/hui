@@ -54,10 +54,7 @@ test("the Icon panel's grid and custom emoji entry stay inside a phone screen", 
   // "Open navigation" of its own, so a test's own press names a button that may never be on screen.
   await hui.sessionList();
   await hui.sessionMenu("Phone icon");
-  // The narrow drawer places the icon submenu over the item's label; tap the same row to the right of it.
-  const iconItem = screen.getByText("Icon", { exact: true, visible: true });
-  const iconBox = (await iconItem.boundingBox())!;
-  await screen.tapAt({ x: iconBox.x + iconBox.width + 40, y: iconBox.y + iconBox.height / 2 });
+  await screen.getByText("Icon", { exact: true, visible: true }).tap();
   for (const control of [screen.getByRole("button", "Set icon 🦞"), screen.getByRole("button", "Set icon 🎯"), screen.getByRole("button", "No icon"), screen.getByRole("button", "Custom emoji…")]) await inside(control);
   await screen.getByRole("button", "Custom emoji…").tap();
   for (const control of [screen.getByLabel("Custom emoji", { visible: true }), screen.getByRole("button", "Set"), screen.getByRole("button", "Back")]) await inside(control);

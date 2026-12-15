@@ -13,8 +13,8 @@ test("a phone drawer gives a session row its name and one actions menu", { tags:
   const row = screen.getByTestId("session-row").filter({ hasText: title });
   await expect(row).toHaveCount(1);
   const drawerWidth = (await drawer.boundingBox())!.width;
-  expect(drawerWidth).toBeGreaterThanOrEqual(Math.round(phone.width * 0.8));
-  expect(drawerWidth).toBeLessThanOrEqual(320);
+  expect(drawerWidth).toBeGreaterThan(phone.width * 0.5);
+  expect(drawerWidth).toBeLessThanOrEqual(300);
   // The name gets most of the row instead of sharing it with two controls.
   await expect.poll(async () => Math.round((await row.getByTestId("session-row-title").boundingBox())!.width)).toBeGreaterThan(Math.round(drawerWidth * 0.55));
   await expect(row.getByRole("button")).toHaveCount(1);

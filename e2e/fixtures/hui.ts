@@ -1048,8 +1048,8 @@ function huiTest(offline: boolean) {
           if (sidebar === null) return "booting";
           return sidebar.getAttribute("data-open") === "true" ? "open" : "closed";
         });
-        if ((await drawer()) === "booting") await expect.poll(drawer, { timeout: SHELL_ARRIVAL_TIMEOUT_MS, message: "the phone shell draws the settings drawer and its Open settings navigation trigger" }).not.toBe("booting");
-        if ((await drawer()) === "closed") await fixtures.screen.getByRole("button", "Open settings navigation", { visible: true }).first().tap();
+        if ((await drawer()) === "booting") await expect.poll(drawer, { timeout: SHELL_ARRIVAL_TIMEOUT_MS, message: "the phone shell draws the shared navigation drawer and its Open navigation trigger" }).not.toBe("booting");
+        if ((await drawer()) === "closed") await fixtures.screen.getByRole("button", "Open navigation", { visible: true }).first().tap();
         await expect.poll(drawer).toBe("open");
       },
       sessionMenu: async (title) => {

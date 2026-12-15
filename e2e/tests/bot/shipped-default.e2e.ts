@@ -25,7 +25,7 @@ test("a gateway that has never run lists Steve, the bot maker, whose chat create
   const before = (await bots()).length;
 
   await hui.open("/");
-  await screen.getByRole("tab", "Bots").tap();
+  await screen.getByLabel("Primary navigation").getByLabel(/^Bots(?:, unread)?$/u).tap();
   const row = screen.getByLabel(/^Steve,/u);
   await expect(row).toBeVisible();
   await expect(row.getByText("Bot maker")).toBeVisible();

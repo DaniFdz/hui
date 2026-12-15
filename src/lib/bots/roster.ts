@@ -1,9 +1,44 @@
 /**
- * Pure presentation rules for the Bots sidebar: which bots the roster shows and in what order, how a row reads, and
- * the browser-local choices (the side panel's open state and width) that are reading preferences, not gateway state.
+ * Pure presentation rules for the sidebar's Bots tab: which bots the roster
+ * shows and in what order, how a row reads, and the browser-local choices
+ * (selected tab, the side panel's open state and width) that are reading
+ * preferences, not gateway state.
  */
 import type { BotView } from "./bots.ts";
 import { sessionsInFlight } from "./work-queue.ts";
+
+/* ── sidebar tab strip ────────────────────────────────────────────────────── */
+
+export type SidebarTab = "sessions" | "bots";
+export const SIDEBAR_TABS: readonly SidebarTab[] = ["sessions", "bots"];
+export const SIDEBAR_TAB_KEY = "hui.sidebar-tab";
+
+export function normalizeSidebarTab(value: unknown): SidebarTab {
+  return value === "bots" ? value : "sessions";
+}
+
+export function readSidebarTab(): SidebarTab {
+  try {
+    return normalizeSidebarTab(localStorage.getItem(SIDEBAR_TAB_KEY));
+  } catch {
+    return "sessions";
+  }
+}
+
+export function writeSidebarTab(tab: SidebarTab) {
+  try { localStorage.setItem(SIDEBAR_TAB_KEY, tab); } catch { /* Keep the in-memory choice if storage is unavailable. */ }
+}
+
+/** WAI-ARIA tabs with automatic activation: arrows wrap, Home/End jump.
+ * Undefined for keys a tab strip does not own. */
+export function tabAfterKey<Tab extends string>(tabs: readonly Tab[], current: Tab, key: string): Tab | undefined {
+  const index = Math.max(0, tabs.indexOf(current));
+  if (key === "ArrowRight" || key === "ArrowDown") return tabs[(index + 1) % tabs.length];
+  if (key === "ArrowLeft" || key === "ArrowUp") return tabs[(index - 1 + tabs.length) % tabs.length];
+  if (key === "Home") return tabs[0];
+  if (key === "End") return tabs.at(-1);
+  return undefined;
+}
 
 /* ── side panel ───────────────────────────────────────────────────────────── */
 

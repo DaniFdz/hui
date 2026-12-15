@@ -432,7 +432,7 @@ test("the roster's + is a menu, New bot (on Local or on each worker while a work
   assert.doesNotMatch(source, /<wa-dropdown/u, "the roster's menus are the seam's, on both paths");
   assert.match(source, /import "\.\.\/components\/ui-sdk\/menu\.ts";/u, "and the seam is what registers them");
   const shell = read("./shell.ts");
-  assert.match(shell, /\$\{renderNewBotButton\(\{\n\s+workers: props\.bots\.workers, onNew: props\.bots\.onNew, onCreate: props\.bots\.onCreate,/u);
+  assert.match(shell, /renderNewBotButton\(\{\n\s+workers: props\.bots\.workers, onNew: props\.bots\.onNew, onCreate: props\.bots\.onCreate,/u);
 });
 
 test("Settings → Workspace shows the machine a bot runs on, read-only, and offers only that machine's folders", () => {

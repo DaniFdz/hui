@@ -1310,7 +1310,7 @@ test("the main app's bot roster redraws for its clock every 30 seconds", () => {
   stub(app["control"], "refreshPower", "loadPreviews");
   stub(app["launcher"], "loadWorkers");
   stub(app.composer, "switchDraft", "refreshDraftIndicators");
-  app["view"] = "bots";
+  (app["bots"] as { tab: string }).tab = "bots";
   let redraws = 0;
   app.requestUpdate = () => { redraws += 1; };
   try {

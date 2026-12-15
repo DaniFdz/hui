@@ -53,7 +53,7 @@ test("a session a chief started draws its chief in the group header, and its own
     // leaves the sidebar on its Bots tab, so the Agents list comes back first.
     await hui.open("/");
     await hui.sessionList();
-    await screen.getByRole("tab", "Agents").tap();
+    await screen.getByLabel("Primary navigation").getByLabel(/^Agents$/u).tap();
     await screen.getByTestId("session-row").filter({ hasText: title }).getByRole("link", { name: new RegExp(`^${escaped(title)}, status`, "u") }).tap();
     await expect.poll(() => hui.url()).toMatch(new RegExp(`/sessions/${created!.id}$`, "u"));
     await hui.expectLinkTo(screen.getByTestId("chat-header"), `Started by ${chief.name}`, `/bots/${chief.id}`);

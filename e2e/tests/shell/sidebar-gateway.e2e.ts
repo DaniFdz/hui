@@ -3,15 +3,15 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-test("the sidebar footer lists the gateways this device knows, marks the current one and adds another", { tags: ["SHELL-049"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the rail gateway picker lists the gateways this device knows, marks the current one and adds another", { tags: ["SHELL-049"], platforms: ["web"] }, async ({ screen, hui }) => {
   const loft = await hui.gatewayStub("Loft Studio");
   const name = (await hui.api<{ name: string }>("GET", "/__hui/health")).name;
 
   await hui.open("/");
   await hui.sessionList();
-  const trigger = screen.getByTestId("sidebar-gateway");
+  const trigger = screen.getByTestId("rail-gateway");
   await expect(trigger).toBeVisible();
-  await expect(trigger).toContainText(name);
+  await expect(trigger).toHaveAttribute("aria-label", `Gateway: ${name}`);
   await trigger.tap();
 
   // The current gateway is marked, and Add a gateway… is the last item.
@@ -40,7 +40,7 @@ test("the sidebar footer lists the gateways this device knows, marks the current
   await expect(screen.getByText("Add a gateway…", { exact: true })).toBeHidden();
 });
 
-test("choosing another gateway in the footer opens its own page", { tags: ["SHELL-049"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("choosing another gateway in the rail opens its own page", { tags: ["SHELL-049"], platforms: ["web"] }, async ({ screen, hui }) => {
   const there = new URL(hui.gateway);
   there.hostname = "localhost";
   const name = (await hui.api<{ name: string }>("GET", "/__hui/health")).name;
@@ -55,11 +55,11 @@ test("choosing another gateway in the footer opens its own page", { tags: ["SHEL
   await expect(page.getByRole("button", `Switch to ${name}`)).toBeVisible();
   await hui.open("/");
   await hui.sessionList();
-  await screen.getByTestId("sidebar-gateway").tap();
+  await screen.getByTestId("rail-gateway").tap();
   // The disabled current item also has Current in its accessible name; this is the other gateway's item.
   await screen.getByRole("menuitem", { name, exact: true }).tap();
   await expect.poll(() => hui.url()).toMatch(/^http:\/\/localhost:\d+\//u);
   await hui.sessionList();
-  await expect(screen.getByTestId("sidebar-gateway")).toContainText(name);
+  await expect(screen.getByTestId("rail-gateway")).toHaveAttribute("aria-label", `Gateway: ${name}`);
   await hui.open("/");
 });

@@ -4,23 +4,13 @@ import type { UseCase } from "./types.ts";
 const cases: UseCase[] = [
   {
     id: "BOT-001",
-    title: "Switch the sidebar between Agents and Bots",
-    behaviour: "The sidebar's top row always offers Agents and Bots, with no setting to turn bots on. Bots swaps the session list for the roster, with Search bots and its + (New bot), while both lists keep the same navigation ending with Settings; the choice survives a reload, and a bot's page keeps the Bots tab, in the mobile drawer too.",
-    spec: ["SPEC.md#bots", "SPEC.md#bots-are-always-on-2026-10-20", "SPEC.md#bots-are-named-chats-not-an-agent-selector-2026-10-05", "docs/api.md#bots-are-always-on"],
-    surfaces: ["route:GET /__hui/bots", "route:GET /__hui/bots/events"],
+    title: "Switch between Agents and Bots from the rail",
+    behaviour: "The rail always offers Agents and Bots, with no setting to turn bots on. Agents shows the session auxiliary sidebar with Search sessions; Bots opens /bots with the roster only, Search bots and its + (New bot); a bot's chat keeps Bots marked current on the rail, in the mobile drawer too.",
+    spec: ["SPEC.md#bots", "SPEC.md#bots-are-always-on-2026-10-20", "SPEC.md#bots-are-named-chats-not-an-agent-selector-2026-10-05", "SPEC.md#what-the-layout-is", "docs/api.md#bots-are-always-on"],
+    surfaces: ["route:GET /__hui/bots", "route:GET /__hui/bots/events", "nav:bot", "nav:bots"],
     journeys: ["bots"],
     web: "required",
     phone: "required",
-  },
-  {
-    id: "BOT-002",
-    title: "Move between Agents and Bots with the arrow keys",
-    behaviour: "With a tab focused, ArrowLeft and ArrowRight select the previous or next tab, wrapping at the ends, and Home and End select the first and last tab; the focus moves with the selection.",
-    spec: ["SPEC.md#bots", "SPEC.md#bots-are-named-chats-not-an-agent-selector-2026-10-05"],
-    surfaces: [],
-    journeys: ["bots"],
-    web: "required",
-    phone: { excluded: "Arrow keys on the tab bar are a keyboard-only affordance; tapping a tab is BOT-001.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
   },
   {
     id: "BOT-003",
@@ -85,7 +75,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-009",
     title: "Tell what each bot is doing from the roster",
-    behaviour: "A bot with nothing running and nothing unread sleeps with closed eyes and a z; one that finished a turn nobody read shows a green dot and marks the Bots tab while Agents shows; one at work has no badge. Waiting for an answer shows a hand and \"Waiting for your answer\", a failed or unreachable one a warning or a plug, and the bot whose chat is open stays awake with no badge, even when a list read arrives after its turn ended.",
+    behaviour: "A bot with nothing running and nothing unread sleeps with closed eyes and a z; one that finished a turn nobody read shows a green dot and marks the Bots rail item while Agents shows; one at work has no badge. Waiting for an answer shows a hand and \"Waiting for your answer\", a failed or unreachable one a warning or a plug, and the bot whose chat is open stays awake with no badge, even when a list read arrives after its turn ended.",
     spec: ["SPEC.md#bots", "SPEC.md#resting-bots-sleep-and-a-green-dot-means-done-2026-10-19", "SPEC.md#bots-have-animated-faces-2026-10-06"],
     surfaces: ["route:GET /__hui/bots/events"],
     journeys: ["bot-faces"],
@@ -694,7 +684,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-072",
     title: "Create a Chief of Staff for a custom project group",
-    behaviour: "A custom group's ⋯ menu offers Create Chief of Staff, whether or not the group holds a session. It creates one bot named Chief of Staff · <group>, working in its own bot folder on the group's machine, which Settings → Workspace names as “Its own folder” rather than the group's project directory, with the staff pack's skills, and its prompt carries the group's project context beside its own. The group keeps its own sessions apart from that folder. Asking again opens that same chief, and the Bots tab lists it.",
+    behaviour: "A custom group's ⋯ menu offers Create Chief of Staff, whether or not the group holds a session. It creates one bot named Chief of Staff · <group>, working in its own bot folder on the group's machine, which Settings → Workspace names as “Its own folder” rather than the group's project directory, with the staff pack's skills, and its prompt carries the group's project context beside its own. The group keeps its own sessions apart from that folder. Asking again opens that same chief, and the Bots rail destination lists it.",
     spec: ["SPEC.md#bots", "docs/api.md#post-__huistaffchiefs"],
     surfaces: ["route:POST /__hui/staff/chiefs"],
     journeys: ["bots"],
@@ -714,7 +704,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-070",
     title: "A fresh gateway ships a Chief of Staff and its staff pack",
-    behaviour: "The Bots tab lists “Chief of Staff” without the operator creating one. Its Tools & skills page lists the pack's own skills under “Its own skills”, including chief-mode and plan. Settings → Models → Subagent routes lists planner, explorer, worker, reviewer and verifier, each starting on “Inherit the caller's model”.",
+    behaviour: "The Bots rail destination lists “Chief of Staff” without the operator creating one. Its Tools & skills page lists the pack's own skills under “Its own skills”, including chief-mode and plan. Settings → Models → Subagent routes lists planner, explorer, worker, reviewer and verifier, each starting on “Inherit the caller's model”.",
     spec: ["SPEC.md#bots", "SPEC.md#session-born-subagents"],
     surfaces: ["route:GET /__hui/bots", "route:PUT /__hui/settings", "setting:models.routes"],
     journeys: ["bots", "subagent-routes"],
@@ -775,7 +765,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-081",
     title: "See what a bot has in flight from its roster row",
-    behaviour: "A Bots tab row counts in its top line the sessions its bot has in Needs you or Working (Recent never counts), hidden at zero and never moving the time or widening the row; the row's accessible name says \"1 session in flight\" or \"2 sessions in flight\" while it does. \"Expand sessions of <name>\" adds under the row, outside its hover and focus styles, its own chat (\"Chat with <name>\", opening /bots/<id>, with the time of its latest activity) and then the sessions it started with their status in words (e.g. \"Running\", \"Idle\") and their times, each once; \"Collapse sessions of <name>\" hides them. A bot that started nothing has no disclosure, and a hidden or archived bot has neither count nor disclosure.",
+    behaviour: "A Bots rail row counts in its top line the sessions its bot has in Needs you or Working (Recent never counts), hidden at zero and never moving the time or widening the row; the row's accessible name says \"1 session in flight\" or \"2 sessions in flight\" while it does. \"Expand sessions of <name>\" adds under the row, outside its hover and focus styles, its own chat (\"Chat with <name>\", opening /bots/<id>, with the time of its latest activity) and then the sessions it started with their status in words (e.g. \"Running\", \"Idle\") and their times, each once; \"Collapse sessions of <name>\" hides them. A bot that started nothing has no disclosure, and a hidden or archived bot has neither count nor disclosure.",
     spec: ["SPEC.md#a-bots-roster-row-counts-and-lists-the-work-it-started-2026-11-25"],
     surfaces: ["route:GET /__hui/sessions", "nav:bot"],
     journeys: ["bots"],

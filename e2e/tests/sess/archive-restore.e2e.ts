@@ -157,7 +157,7 @@ test("Sessions, Archived restores a tree that stays restored, and a message to a
   }
   await screen.getByRole("button", "Restore Archived plan").tap();
   await expect(screen.getByText("No matching sessions")).toBeVisible();
-  await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
+  await hui.sessionList();
   await expect(screen.getByLabel(row("Archived plan"))).toBeVisible();
   await tree();
   await hui.reload();

@@ -18,9 +18,7 @@ import {
   adaptedSettingsCopy,
   filterSettingsPages,
   piSettingsState,
-  renderSettingsPage,
-  setSettingsDrawer,
-  SETTINGS_DRAWER_DEFAULT_OPEN,
+  renderSettingsMainContent,
   SETTINGS_PAGES,
   type SettingsProps,
 } from "./settings.ts";
@@ -108,29 +106,21 @@ function controlledMedia(initialMatches = true) {
   };
 }
 
-test("the primary sidebar lists work destinations, ending with Settings, above the gateway footer", () => {
+test("the icon rail lists Agents, Bots, work destinations, the gateway picker and Settings", () => {
   assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["dashboard", "sessions", "connectors", "usage"]);
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
-  const navStart = source.indexOf('<nav class="sidebar-nav"');
+  const navStart = source.indexOf('<nav class="shell-rail"');
   const nav = source.slice(navStart, source.indexOf("</nav>", navStart));
   assert.doesNotMatch(nav, /(?<![A-Z_])NAV\.map|icons\.home/u);
-  // Every entry is a catalogue page: nothing splices a route-owned destination in beside them.
-  assert.doesNotMatch(nav, /[a-zA-Z]+NavItem\(/u);
-  // Settings is the last destination, below Usage and every extension page, in the list both tabs share.
-  assert.ok(nav.indexOf("sidebar-nav__settings") > nav.indexOf("props.extensionPages.map"), "Settings follows the mapped destinations");
-  assert.match(nav.slice(nav.indexOf("sidebar-nav__settings")), /props\.onOpenSettings\(\)[\s\S]*>Settings<\/span>/u);
-  // The top row holds only the collapse control and the tabs.
-  const top = source.slice(source.indexOf('<div class="sidebar-brand"'), source.indexOf('<label class="sidebar-search'));
-  assert.doesNotMatch(top, /nav-settings|onOpenSettings|sidebar-brand__settings/u);
-  // The footer is the gateway this page came from, not a Settings link.
-  const footer = source.indexOf('class="sidebar-footer"');
-  assert.ok(footer > source.indexOf('class="sidebar-shell__content"'), "the footer follows the scrolling content");
-  const footerMarkup = source.slice(footer, source.indexOf('<div\n      class="sidebar-resize-handle"'));
-  assert.match(footerMarkup, /\$\{renderGatewayPicker\(props\)\}/u);
-  assert.doesNotMatch(footerMarkup, /sidebar-nav__settings|>Settings<\/span>/u);
+  assert.match(nav, /aria-label="Agents"/u);
+  assert.match(nav, /"Bots, unread" : "Bots"/u);
+  assert.ok(nav.indexOf("nav-settings") > nav.indexOf("props.extensionPages.map"), "Settings follows the mapped destinations");
+  assert.match(nav.slice(nav.indexOf("nav-settings")), /aria-label="Settings"[\s\S]*props\.onOpenSettings/u);
+  assert.ok(nav.indexOf("renderGatewayPicker(props, true)") < nav.indexOf("nav-settings"), "the gateway picker sits above Settings");
+  assert.doesNotMatch(source, /class="sidebar-footer"/u, "the gateway picker moved into the rail");
 });
 
-test("each destination marks itself current, and Settings never does", () => {
+test("each destination marks itself current, and Settings when it is open", () => {
   const rendered = markup(renderSidebar({
     view: "surface", activePage: { id: "usage" }, pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [], draftSessionIds: new Set(),
     collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "", importFailed: false, search: "",
@@ -139,13 +129,24 @@ test("each destination marks itself current, and Settings never does", () => {
     bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
     gateways: GATEWAYS,
   } as unknown as Parameters<typeof renderSidebar>[0]));
-  const current = (path: string) => new RegExp(`href=\\${path}\\b[\\s\\S]{0,160}?aria-current=page`, "u");
+  const current = (path: string) => new RegExp("href=" + path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[\\s\\S]{0,220}?aria-current=page", "u");
   assert.match(rendered, current("/usage"));
   assert.doesNotMatch(rendered, current("/sessions"));
   assert.doesNotMatch(rendered, current("/settings/appearance"));
+  assert.doesNotMatch(rendered, /data-testid="rail-item"[^>]*aria-current=page/u);
+  const settings = markup(renderSidebar({
+    view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [], draftSessionIds: new Set(),
+    collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "", importFailed: false, search: "",
+    sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "",
+    sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined, groupReorderPending: false,
+    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    gateways: GATEWAYS, settingsOpen: true,
+  } as unknown as Parameters<typeof renderSidebar>[0]));
+  assert.match(settings, current("/settings/appearance"));
+  assert.doesNotMatch(settings, current("/usage"));
 });
 
-test("the sidebar lists Dashboard with the other destinations", () => {
+test("the rail lists Dashboard with the other destinations", () => {
   const rendered = markup(renderSidebar({
     view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [],
     draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
@@ -154,52 +155,45 @@ test("the sidebar lists Dashboard with the other destinations", () => {
     groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
     gateways: GATEWAYS,
   } as unknown as Parameters<typeof renderSidebar>[0]));
-  assert.match(rendered, /href=\/dashboard\b[\s\S]*>Dashboard</u);
+  assert.match(rendered, /href=\/dashboard\b[\s\S]*?aria-label=Dashboard/u);
   assert.match(rendered, /href=\/usage\b/u, "the other destinations stay");
 });
 
 test("the Dashboard entry counts the decisions waiting on the operator, and draws no count when there are none", () => {
-  const rendered = markup(renderSidebar({
+  const view = (dashboardNeedsCount?: number) => markup(renderSidebar({
     view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [],
     draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
     importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
     draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
     groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
-    gateways: GATEWAYS, dashboardNeedsCount: 3,
+    gateways: GATEWAYS, ...(dashboardNeedsCount === undefined ? {} : { dashboardNeedsCount }),
   } as unknown as Parameters<typeof renderSidebar>[0]));
+  const rendered = view(3);
   const dashboard = rendered.slice(rendered.indexOf("href=/dashboard"), rendered.indexOf("href=/sessions"));
-  assert.match(dashboard, /<span class="settings-count nav-item__count" data-testid="nav-dashboard-count">3<\/span>/u,
+  assert.match(dashboard, /<span class="rail-item__count" data-testid="nav-dashboard-count">3<\/span>/u,
     "the count sits inside the Dashboard entry, where the operator sees the queue from anywhere");
-  assert.match(dashboard, />Dashboard</u, "and the entry keeps its own name");
+  assert.match(dashboard, /aria-label=Dashboard/u, "and the entry keeps its own name");
   assert.doesNotMatch(rendered.slice(rendered.indexOf("href=/usage")), /nav-dashboard-count/u, "no other destination counts it");
   for (const count of [0, undefined]) {
-    const quiet = markup(renderSidebar({
-      view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [],
-      draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
-      importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
-      draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
-      groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
-      gateways: GATEWAYS, ...(count === undefined ? {} : { dashboardNeedsCount: count }),
-    } as unknown as Parameters<typeof renderSidebar>[0]));
-    assert.doesNotMatch(quiet, /nav-dashboard-count/u, `${count} decisions draw no badge`);
+    assert.doesNotMatch(view(count), /nav-dashboard-count/u, `${count} decisions draw no badge`);
   }
 });
 
-test("both sidebar lists show the same destinations and Settings", () => {
+test("both sidebar lists keep the same rail destinations and Settings", () => {
   for (const tab of ["agents", "bots"] as const) {
     const rendered = sidebar(1, "", tab);
     assert.match(rendered, /data-testid="primary-navigation"/u);
     for (const label of ["Sessions", "Usage", "Settings"]) {
-      assert.match(rendered, new RegExp(`>${label}<`), `${tab} lists ${label}`);
+      assert.match(rendered, new RegExp('aria-label="?' + label), `${tab} lists ${label}`);
     }
   }
 });
 
-test("the footer is this page's gateway, and its menu lists the others with the current one marked", () => {
+test("the rail gateway picker lists the others with the current one marked", () => {
   const switched: string[] = [];
   let openedAdd = 0;
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
-  assert.match(source, /<hui-menu class="session-menu sidebar-gateway-menu"[^>]*@keydown=\$\{closeDropdownOnEscape\}/u, "Escape closes it and returns focus to the trigger, as the session menus do");
+  assert.match(source, /<hui-menu class="session-menu sidebar-gateway-menu[^"]*"[^>]*@keydown=\$\{closeDropdownOnEscape\}/u, "Escape closes it and returns focus to the trigger, as the session menus do");
   const view = renderSidebar({
     view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "",
     groups: [], draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
@@ -211,9 +205,8 @@ test("the footer is this page's gateway, and its menu lists the others with the 
     onAddGateway: () => { openedAdd += 1; },
   } as unknown as Parameters<typeof renderSidebar>[0]);
   const rendered = markup(view);
-  // One button, showing the gateway serving this page.
-  assert.match(rendered, /data-testid="sidebar-gateway"[\s\S]{0,200}?aria-label=Gateway: Studio Mac/u);
-  assert.match(rendered, /class="sidebar-gateway__name">Studio Mac</u);
+  // One icon-only button in the rail, with the gateway shown by its dot and its menu.
+  assert.match(rendered, /data-testid="rail-gateway"[\s\S]{0,250}?aria-label=Gateway: Studio Mac/u);
   assert.match(rendered, /class="sidebar-gateway__dot sidebar-gateway__dot--current"/u);
   // Every gateway this device knows, with the current one marked and not offered again.
   assert.match(rendered, /data-url=http:\/\/127\.0\.0\.1:8787[\s\S]{0,160}?data-state=current[\s\S]{0,500}?>Current</u);
@@ -222,8 +215,7 @@ test("the footer is this page's gateway, and its menu lists the others with the 
   assert.match(rendered, />Loft</u);
   assert.match(rendered, />Attic</u);
   assert.match(rendered, />Add a gateway…</u);
-  // Choosing another one navigates; the last item opens the Add gateway dialog in place.
-  const select = handlers(view, "@wa-select=").at(-1);
+  const select = handlers(view, "@wa-select=")[0];
   assert.equal(typeof select, "function", "the menu reports the chosen item");
   const choose = (value: string) => select!({
     currentTarget: { querySelector: () => null },
@@ -232,14 +224,13 @@ test("the footer is this page's gateway, and its menu lists the others with the 
   } as unknown as { preventDefault(): void });
   choose("switch:http://loft.local:8787");
   assert.deepEqual(switched, ["http://loft.local:8787"]);
-  // The drawer helpers need a DOM; this menu closes the phone drawer before it navigates.
   vi.stubGlobal("HTMLElement", class HTMLElement {});
   choose("add");
   assert.equal(openedAdd, 1);
   vi.unstubAllGlobals();
 });
 
-test("a gateway that stopped answering says so in the footer and keeps Retry connection, the other gateways and Add", () => {
+test("a gateway that stopped answering says so in the rail and keeps Retry connection, the other gateways and Add", () => {
   const switched: string[] = [];
   let retried = 0;
   const view = renderSidebar({
@@ -255,27 +246,21 @@ test("a gateway that stopped answering says so in the footer and keeps Retry con
     onRetryGateway: () => { retried += 1; },
   } as unknown as Parameters<typeof renderSidebar>[0]);
   const rendered = markup(view);
-  // The button says the gateway is offline instead of naming it as if it were serving the page.
-  assert.match(rendered, /data-testid="sidebar-gateway"[\s\S]{0,200}?aria-label=Gateway offline: Studio Mac\. Choose another gateway\./u);
+  assert.match(rendered, /data-testid="rail-gateway"[\s\S]{0,250}?aria-label=Gateway offline: Studio Mac\. Choose another gateway\./u);
   assert.match(rendered, /class="sidebar-gateway__dot sidebar-gateway__dot--offline"/u);
-  assert.match(rendered, /class="sidebar-gateway__name">Studio Mac</u);
-  // The current row stays where it is and reads Offline; Retry connection is offered above the others.
   assert.match(rendered, /data-url=http:\/\/127\.0\.0\.1:8787[\s\S]{0,160}?data-state=current[\s\S]{0,500}?>Offline</u);
   assert.match(rendered, /value="retry"[\s\S]{0,400}?>Retry connection</u);
-  // The gateways this device saved and Add a gateway… are still there, exactly as before.
   assert.match(rendered, /data-url=http:\/\/loft\.local:8787[\s\S]{0,160}?data-state=known/u);
   assert.match(rendered, /data-url=http:\/\/attic\.local:8787[\s\S]{0,160}?data-state=offline[\s\S]{0,500}?>Offline</u);
   assert.match(rendered, />Loft</u);
   assert.match(rendered, />Add a gateway…</u);
-
-  const select = handlers(view, "@wa-select=").at(-1);
+  const select = handlers(view, "@wa-select=")[0];
   assert.equal(typeof select, "function", "the menu reports the chosen item");
   const choose = (value: string) => select!({
     currentTarget: { querySelector: () => null },
     detail: { item: { value } },
     preventDefault: () => undefined,
   } as unknown as { preventDefault(): void });
-  // The drawer helpers need a DOM; this menu closes the phone drawer before it retries or navigates.
   vi.stubGlobal("HTMLElement", class HTMLElement {});
   choose("retry");
   assert.equal(retried, 1, "Retry connection asks this page's gateway again");
@@ -308,11 +293,15 @@ test("settings navigation contains only the sixteen accepted regions", () => {
   );
 });
 
-test("settings exit is direct and Escape is handled from navigation and content", () => {
+test("settings exit is direct and its pages live in the shared shell", () => {
   const source = readFileSync(new URL("settings.ts", import.meta.url), "utf8");
-  assert.match(source, /class="settings-sidebar__back settings-nav__back"\s+@click=\$\{props\.onClose\}/u);
-  assert.match(source, /class="content settings-main" @keydown=\$\{\(event: KeyboardEvent\) => handleSettingsEscape\(event, props\)\}/u);
-  assert.match(source, /class="shell-nav settings-sidebar settings-nav"[^>]*@keydown=\$\{\(event: KeyboardEvent\) => handleSettingsEscape\(event, props\)\}/u);
+  const shell = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
+  assert.match(source, /aria-label="Exit Settings"[\s\S]{0,300}?closeContainingDrawer\(event\); props\.onClose\(\)/u);
+  assert.match(source, /export function renderSettingsSidebar/u);
+  assert.match(source, /export function renderSettingsMainContent/u);
+  assert.doesNotMatch(source, /settings-mobile-topbar|settings-backdrop|setSettingsDrawer|handleSettingsEscape/u);
+  assert.match(shell, /settingsSidebar\?: TemplateResult/u);
+  assert.match(shell, /const settings = context === "settings";/u);
 });
 
 test("settings search is case-insensitive and also matches group names", () => {
@@ -539,7 +528,7 @@ test("session group headers do not display session counts", () => {
 
 test("narrow navigation drawers start closed and share the reference breakpoint", () => {
   assert.equal(SHELL_DRAWER_DEFAULT_OPEN, false);
-  assert.equal(SETTINGS_DRAWER_DEFAULT_OPEN, false);
+  assert.doesNotMatch(readFileSync(new URL("./settings.ts", import.meta.url), "utf8"), /settings-mobile-topbar|settings-backdrop/u);
   assert.match(SHELL_NARROW_MEDIA, /max-width: 768px/);
   assert.match(SHELL_NARROW_MEDIA, /orientation: landscape/);
   assert.equal(APP_SHELL_DRAWER_MEDIA, "(max-width: 900px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape)");
@@ -549,13 +538,13 @@ test("a phone drawer keeps one row control so session names fit, and hosts the e
   const css = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
   const opened = css.indexOf("@media (max-width: 900px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape)");
   const drawer = css.slice(opened, css.indexOf("@media (hover: none), (pointer: coarse)", opened));
-  assert.match(drawer, /width:\s*min\(86vw, 320px\)/);
+  assert.match(drawer, /width:\s*min\(calc\(100vw - var\(--shell-rail-width\) - 16px\), 300px\)/);
   // The row's one trailing control is its actions menu, which carries Pin session.
   assert.match(drawer, /\.app-shell \.session-row-actions \.session-action--pin \{\s*display: none;/);
   assert.match(drawer, /\.app-shell \.sidebar-recent-session\.session-row-host \{\s*--session-row-actions-reserve: 48px;/);
   // A drag writes the drawer's own transform until it settles into a state.
-  assert.match(drawer, /\.app-shell\.shell--drawer-dragging \.shell-nav,\s*\.app-shell\.shell--drawer-dragging \.shell-nav-backdrop \{\s*transition: none;/);
-  assert.match(drawer, /\.app-shell\.shell--drawer-settling \.shell-nav[\s\S]{0,160}visibility: visible/);
+  assert.match(drawer, /\.app-shell\.shell--drawer-dragging \.shell-rail,\s*\.app-shell\.shell--drawer-dragging \.shell-nav,\s*\.app-shell\.shell--drawer-dragging \.shell-nav-backdrop \{\s*transition: none;/);
+  assert.match(drawer, /\.app-shell\.shell--drawer-settling \.shell-rail[\s\S]{0,500}visibility: visible/);
   // The wide layout keeps both row controls and none of the drag states.
   const wide = css.slice(0, opened);
   assert.doesNotMatch(wide, /session-action--pin \{\s*display: none/);
@@ -588,7 +577,7 @@ test("the floating sidebar restore control matches the in-sidebar collapse contr
   assert.match(rule(".app-shell .sidebar-shell"), /padding:\s*var\(--shell-sidebar-pad-top\) var\(--sidebar-pad-x\)/);
   assert.match(rule(".app-shell .sidebar-brand"), /min-height:\s*var\(--shell-sidebar-top-row-height\)/);
   assert.match(restore, /top:\s*calc\(var\(--shell-sidebar-pad-top\) \+ \(var\(--shell-sidebar-top-row-height\) - var\(--shell-chrome-control-size\)\) \/ 2\)/);
-  assert.match(restore, /left:\s*var\(--shell-chrome-controls-inset\)/);
+  assert.match(restore, /left:\s*calc\(var\(--shell-rail-width\) \+ var\(--shell-chrome-controls-inset\)\)/);
   // Focus moves to whichever control is now shown, so a second Enter undoes the first.
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   assert.match(source, /const next = collapsed \? "\.shell-chrome-controls" : "\.sidebar-brand__collapse";/);
@@ -597,99 +586,49 @@ test("the floating sidebar restore control matches the in-sidebar collapse contr
   assert.match(css, /@media \(hover: none\), \(pointer: coarse\) \{[^@]*\.app-shell \{ --shell-chrome-control-size: 44px; \}[^@]*\.app-shell \.sidebar-brand__icon \{\s*width: 44px;\s*height: 44px;/u);
 });
 
-test("the shell retains reference chrome geometry with header utilities", () => {
+test("the shell keeps reference chrome geometry and the three regions", () => {
   const css = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
 
+  assert.match(css, /--shell-rail-width:\s*56px/);
   assert.match(css, /--shell-nav-expanded-width:\s*var\(--hui-sidebar-width, 258px\)/);
   assert.match(css, /--shell-topbar-height:\s*58px/);
   assert.match(css, /--shell-chrome-safe-area-left:\s*12px/);
-  assert.match(
-    css,
-    /data-nav-collapsed="true"[^}]*--shell-chrome-safe-area-left:\s*calc\(/s,
-  );
-  assert.match(
-    css,
-    /\.app-shell:not\(\.shell--mobile-nav\)\[data-nav-collapsed="true"\] > \.content--chat > \.chat-pane__header\s*\{\s*padding-left:\s*var\(--shell-chrome-safe-area-left\)/,
-  );
-  // Multiplexed panes nest their header below the content column; the pane
-  // at the top-left origin must still clear the floating restore control.
-  assert.match(
-    css,
-    /\.app-shell:not\(\.shell--mobile-nav\)\[data-nav-collapsed="true"\] \.chat-split-view__cell--origin \.chat-pane-cache__pane--visible \.chat-pane__header\s*\{\s*padding-left:\s*var\(--shell-chrome-safe-area-left\)/,
-  );
+  assert.match(css, /grid-template-areas:\s*"rail nav topbar"\s*"rail nav content"/);
+  assert.match(css, /data-nav-collapsed="true"[^}]*--shell-chrome-safe-area-left:\s*calc\(/s);
+  assert.match(css, /\.app-shell:not\(\.shell--mobile-nav\)\[data-nav-collapsed="true"\] > \.content--chat > \.chat-pane__header\s*\{\s*padding-left:\s*var\(--shell-chrome-safe-area-left\)/);
+  assert.match(css, /\.app-shell:not\(\.shell--mobile-nav\)\[data-nav-collapsed="true"\] \.chat-split-view__cell--origin \.chat-pane-cache__pane--visible \.chat-pane__header\s*\{\s*padding-left:\s*var\(--shell-chrome-safe-area-left\)/);
   const multiplexer = readFileSync(new URL("../components/session-multiplexer.ts", import.meta.url), "utf8");
   assert.match(multiplexer, /rect\.left === 0 && rect\.top === 0 \? "chat-split-view__cell--origin"/);
   assert.doesNotMatch(css, /@media \(min-width: 1101px\)/);
-  assert.match(css, /width:\s*min\(86vw, 320px\)/);
+  assert.match(css, /width:\s*min\(calc\(100vw - var\(--shell-rail-width\) - 16px\), 300px\)/);
   assert.match(source, /class="topbar"/);
   assert.match(source, /class="shell-nav"/);
+  assert.match(source, /class="shell-rail"/);
   assert.match(source, /class="sidebar-shell sidebar-drawer__body"/);
   assert.doesNotMatch(source, /sidebar-shell__footer|sidebar-footer-bar|renderFooter/);
   assert.doesNotMatch(source, /sidebar-agent-card|deck-card/);
-  // The top row's only control is the collapse toggle: New session and search left it
-  // on 2026-10-06 (owner), and Settings moved into the navigation on 2026-11-12.
-  const header = source.slice(source.indexOf('<div class="sidebar-brand"'), source.indexOf('<label class="sidebar-search'));
-  assert.match(header, /^<div class="sidebar-brand" data-testid="sidebar-header">\s*<button type="button" class="[^"]*sidebar-brand__collapse"/u);
-  assert.deepEqual([...header.matchAll(/aria-label=(?:"([^"]+)"|\$\{(\w+)\})/gu)].map((match) => match[1] ?? match[2]), ["Collapse sidebar"]);
+  const header = source.slice(source.indexOf("function renderSidebarHeader"), source.indexOf("function renderSidebarSearch"));
+  assert.match(header, /aria-label="Collapse sidebar"/u);
+  assert.match(header, /class="sidebar-brand__title">\$\{title\}/u);
   assert.doesNotMatch(source, /sidebar-brand__(new-thread|search|utilities|actions|settings)/u);
   assert.match(source, /aria-label=\$\{`New session in \$\{sessionGroupLabel\(group\.label\)\}`\}/u);
   assert.match(source, /class="topbar-search" aria-label=\$\{searchLabel\} @click=\$\{focusSessionSearch\}/u);
-  assert.match(source, /const searchLabel = botsTab \? "Search bots" : "Search sessions";/);
-  // The footer keeps one button: the gateway this page came from.
-  assert.match(source.slice(source.indexOf('<div class="sidebar-footer">')), /^<div class="sidebar-footer">\s*\$\{renderGatewayPicker\(props\)\}/u);
-  assert.match(source.slice(source.indexOf('<label class="sidebar-search')), /^<label class="sidebar-search /u);
-  assert.doesNotMatch(source.slice(source.indexOf('<div class="sidebar-sessions">')), /aria-label="Search sessions"/);
+  assert.match(source, /const searchLabel = settings \? "Search settings" : context === "bots" \? "Search bots" : "Search sessions";/);
+  assert.match(source.slice(source.indexOf("function renderSidebarSearch")), /^function renderSidebarSearch[\s\S]*?<label class="sidebar-search /u);
   assert.doesNotMatch(source, /sidebar-identity-card/);
 });
 
-test("the Bots tab's Agents | Bots switch tops the sidebar, and both tabs keep the navigation", () => {
+test("the icon rail replaces the sidebar tabs and marks Agents and Bots", () => {
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
-  const tabs = source.slice(source.indexOf("function renderSidebarTabs"), source.indexOf("export function renderSidebar("));
-  // Agents keeps the `sessions` id that browsers already remember.
-  assert.match(tabs, /\[\["sessions", "Agents"\], \["bots", "Bots"\]\]/u);
-  const sidebar = source.slice(source.indexOf("export function renderSidebar("));
-  const at = (marker: string) => {
-    const index = sidebar.indexOf(marker);
-    assert.notEqual(index, -1, marker);
-    return index;
-  };
-  // The top row: the collapse toggle and the switch. Nothing sits above them, and each tab
-  // keeps the navigation above its own list.
-  const top = sidebar.slice(at('<div class="sidebar-shell sidebar-drawer__body">'), at('<label class="sidebar-search'));
-  assert.match(top, /^<div class="sidebar-shell sidebar-drawer__body">\s*<div class="sidebar-brand" data-testid="sidebar-header">\s*<button type="button" class="[^"]*sidebar-brand__collapse"[^>]*>\$\{icons\.panelLeftClose\}<\/button>\s*<div class="sidebar-switch">\$\{renderSidebarTabs\(props\.bots\)\}<\/div>\s*<\/div>\s*$/u);
-  assert.ok(at('<label class="sidebar-search') < at('<nav class="sidebar-nav"'));
-  assert.equal(sidebar.split("renderSidebarTabs(").length, 2, "one switch, not one per list");
-  // Both tabs keep the primary navigation above their list; the toolbar names the roster.
-  assert.match(sidebar, /<nav class="sidebar-nav"/u);
-  assert.doesNotMatch(sidebar, /\$\{botsTab \? nothing : html`<nav class="sidebar-nav"/u);
-  assert.match(sidebar, /<span>\$\{botsTab \? "Bots" : "Sessions"\}<\/span>/u);
-  // The lists under the header are its tab panel, labelled by the selected tab.
-  assert.match(sidebar, /role="tabpanel" aria-labelledby="sidebar-tab-\$\{props\.bots\.tab\}"/u);
-  // A full-width tab bar over a divider, unlike the uppercase section labels below it.
-  const rule = (selector: string) => {
-    const start = css.indexOf(`${selector} {`);
-    assert.notEqual(start, -1, selector);
-    return css.slice(start, css.indexOf("}", start));
-  };
-  assert.match(rule(".app-shell .sidebar-brand:has(> .sidebar-switch)"), /border-bottom:\s*1px solid var\(--border\)/u);
-  assert.match(rule(".app-shell .sidebar-switch"), /flex:\s*1 1 auto/u);
-  assert.match(rule(".app-shell .sidebar-tabs__tab"), /flex:\s*1 1 0/u);
-  assert.match(rule(".app-shell .sidebar-tabs__tab"), /height:\s*var\(--shell-sidebar-top-row-height\)/u);
-  assert.doesNotMatch(rule(".app-shell .sidebar-switch") + rule(".app-shell .sidebar-tabs__tab"), /text-transform:\s*uppercase/u);
-  // Flat tabs: no rounded top, and a hovered tab only brightens its label, so nothing reads as a raised tab.
-  assert.match(rule(".app-shell .sidebar-tabs__tab"), /border-radius:\s*0;/u);
-  assert.doesNotMatch(rule(".app-shell .sidebar-tabs__tab:hover"), /background/u);
-  assert.match(rule(".app-shell .sidebar-brand:has(> .sidebar-switch)"), /margin-block-end:\s*8px/u);
-  // The Bots list starts under the tab row, its header aligned with the avatars.
-  assert.match(sidebar, /class=\$\{botsTab \? "sidebar-sessions sidebar-sessions--bots" : "sidebar-sessions"\}/u);
-  assert.match(rule(".app-shell .sidebar-sessions--bots"), /margin-top:\s*4px/u);
-  assert.match(rule(".app-shell .sidebar-sessions--bots > .sidebar-recent-sessions__toolbar"), /padding-inline-start:\s*14px/u);
-  assert.doesNotMatch(css, /sidebar-recent-sessions__toolbar \.sidebar-tabs__tab/u, "the tabs no longer sit in the sessions toolbar");
-  // The drawer hides the toggle, so the top row shows there only with the switch in it.
-  const shellCss = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
-  assert.match(shellCss, /\.app-shell \.sidebar-brand:not\(:has\(> \.sidebar-switch\)\) \{\s*display: none;/u);
+  assert.doesNotMatch(source, /renderSidebarTabs|sidebar-tabs__tab|SIDEBAR_TABS/u);
+  assert.match(source, /aria-label="Agents"/u);
+  assert.match(source, /"Bots, unread" : "Bots"/u);
+  assert.match(source, /const botsActive = !settingsActive && \(props\.view === "bot" \|\| props\.view === "bots"\);/u);
+  const rail = sidebar(1).match(/<nav class="shell-rail"[\s\S]*?<\/nav>/u)?.[0] ?? "";
+  assert.match(rail, /aria-label="Agents"/u);
+  assert.match(rail, /aria-label=Bots/u);
+  assert.match(rail, /data-testid="nav-settings"/u);
 });
 
 test("a collapsed sidebar keeps the bot view's header clear of the restore control", () => {
@@ -750,7 +689,7 @@ test("security renders implemented settings instead of placeholders", () => {
 
 test("appearance exposes OpenClaw accent presets and a custom color", () => {
   const result = renderedText(
-    renderSettingsPage({
+    renderSettingsMainContent({
       page: "appearance",
       settings: DEFAULT_SETTINGS,
       appearance: { ...DEFAULT_DEVICE_APPEARANCE, accent: "#ff8066" },
@@ -778,19 +717,17 @@ test("appearance exposes OpenClaw accent presets and a custom color", () => {
   assert.match(result, /settings-row__value[\s\S]{0,120}?>Coral</u);
 });
 
-test("app and settings drawers use the same narrow CSS breakpoint", () => {
+test("app and settings share the shell's narrow drawer breakpoint", () => {
   const css = readFileSync(new URL("../styles/app.css", import.meta.url), "utf8");
   const settingsSource = readFileSync(new URL("./settings.ts", import.meta.url), "utf8");
   const shellCss = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
   const workspaceCss = readFileSync(new URL("../styles/openclaw-workspaces.css", import.meta.url), "utf8");
   assert.ok(shellCss.includes(`@media ${APP_SHELL_DRAWER_MEDIA}`));
   assert.ok(workspaceCss.includes(`@media ${APP_SHELL_DRAWER_MEDIA}`));
-  const sharedRule = `@media ${SHELL_NARROW_MEDIA}`;
-
-  assert.equal(css.split(sharedRule).length - 1, 1);
-  assert.doesNotMatch(css, /@media \(max-width: 768px\) \{\s*\.settings-shell/);
-  assert.equal(settingsSource.split("matchMedia(APP_SHELL_DRAWER_MEDIA)").length - 1, 2);
-  assert.doesNotMatch(settingsSource, /matchMedia\("\(max-width: 768px\)"\)/);
+  assert.doesNotMatch(css, /\.settings-mobile-topbar|\.settings-backdrop|\.settings-sidebar__drawer/u);
+  assert.doesNotMatch(css, /\.settings-mobile-topbar|\.settings-backdrop|\.settings-sidebar__drawer/u);
+  assert.doesNotMatch(settingsSource, /matchMedia\(APP_SHELL_DRAWER_MEDIA\)|matchMedia\("\(max-width: 768px\)"\)/);
+  assert.doesNotMatch(workspaceCss, /\.settings-shell/u);
 });
 
 test("navigation drawer makes main inert and clears it before returning focus", () => {
@@ -864,48 +801,6 @@ test("a back press closes the narrow drawer and leaves a wide sidebar alone", ()
   assert.equal(sidebar.dataset.open, "true");
 });
 
-test("settings drawer makes its workspace inert and clears it before returning focus", () => {
-  const attributes = new Map<string, string>();
-  const sequence: string[] = [];
-  const trigger = {
-    setAttribute(name: string, value: string) {
-      attributes.set(name, value);
-    },
-    focus() {
-      sequence.push("focus-trigger");
-    },
-  };
-  const main = {
-    toggleAttribute(name: string, force: boolean) {
-      sequence.push(`${force ? "set" : "clear"}-${name}`);
-      return force;
-    },
-  };
-  const sidebar = {
-    dataset: {} as DOMStringMap,
-    querySelector(selector: string) {
-      return selector === ".settings-mobile-topbar" ? trigger
-        : selector === ".settings-sidebar__search-input" ? { focus: () => sequence.push("focus-search") } : null;
-    },
-    parentElement: {
-      querySelector(selector: string) {
-        return selector === ".settings-main" ? main : null;
-      },
-    },
-  } as unknown as HTMLElement;
-  const narrow = controlledMedia();
-
-  setSettingsDrawer(sidebar, true, false, narrow.media);
-  assert.equal(sidebar.dataset.open, "true");
-  assert.equal(attributes.get("aria-expanded"), "true");
-  assert.deepEqual(sequence, ["set-inert", "focus-search"]);
-
-  setSettingsDrawer(sidebar, false, true);
-  assert.equal(sidebar.dataset.open, "false");
-  assert.equal(attributes.get("aria-expanded"), "false");
-  assert.deepEqual(sequence, ["set-inert", "focus-search", "clear-inert", "focus-trigger"]);
-});
-
 test("app drawer closes and releases its media listener when the layout becomes desktop", () => {
   const attributes = new Map<string, string>();
   const inertStates: boolean[] = [];
@@ -932,51 +827,20 @@ test("app drawer closes and releases its media listener when the layout becomes 
   assert.equal(narrow.listenerCount(), 0);
 });
 
-test("settings drawer closes and releases its media listener when the layout becomes desktop", () => {
-  const attributes = new Map<string, string>();
-  const inertStates: boolean[] = [];
-  const narrow = controlledMedia();
+test("the mobile drawer makes the global update notice inert until closed", () => {
+  const states: boolean[] = [];
+  const queried: string[] = [];
+  const notice = { toggleAttribute: (_name: string, value: boolean) => states.push(value) };
   const sidebar = {
-    dataset: {} as DOMStringMap,
-    querySelector(selector: string) {
-      return selector === ".settings-mobile-topbar"
-        ? { setAttribute: (name: string, value: string) => attributes.set(name, value) }
-        : null;
-    },
-    parentElement: {
-      querySelector() {
-        return { toggleAttribute: (_name: string, force: boolean) => inertStates.push(force) };
-      },
-    },
+    dataset: {},
+    closest: (selector: string) => selector === ".hui-application" ? { querySelector: (query: string) => { queried.push(query); return notice; } } : null,
+    querySelector: () => null,
   } as unknown as HTMLElement;
-
-  setSettingsDrawer(sidebar, true, false, narrow.media);
-  assert.equal(narrow.listenerCount(), 1);
-  narrow.setMatches(false);
-
-  assert.equal(sidebar.dataset.open, "false");
-  assert.equal(attributes.get("aria-expanded"), "false");
-  assert.deepEqual(inertStates, [true, false]);
-  assert.equal(narrow.listenerCount(), 0);
-});
-
-test("both mobile drawers make the global update notice inert until closed", () => {
-  for (const setDrawer of [setNavigationDrawer, setSettingsDrawer]) {
-    const states: boolean[] = [];
-    const queried: string[] = [];
-    const notice = { toggleAttribute: (_name: string, value: boolean) => states.push(value) };
-    const sidebar = {
-      dataset: {},
-      closest: (selector: string) => selector === ".hui-application" ? { querySelector: (query: string) => { queried.push(query); return notice; } } : null,
-      querySelector: () => null,
-    } as unknown as HTMLElement;
-    const narrow = controlledMedia();
-    setDrawer(sidebar, true, false, narrow.media);
-    setDrawer(sidebar, false, false);
-    assert.deepEqual(states, [true, false]);
-    // The shell's own notices are direct children; the chat draws its sleep notice deeper, so the drawer leaves that one alone.
-    assert.deepEqual(queried, [":scope > .hui-update-notice", ":scope > .hui-update-notice"]);
-  }
+  const narrow = controlledMedia();
+  setNavigationDrawer(sidebar, true, false, narrow.media);
+  setNavigationDrawer(sidebar, false, false);
+  assert.deepEqual(states, [true, false]);
+  assert.deepEqual(queried, [":scope > .hui-update-notice", ":scope > .hui-update-notice"]);
 });
 
 test("session link names retain upstream single-line navigation semantics", () => {
@@ -1267,7 +1131,7 @@ test("an enabled extension page is a primary destination with its own icon", () 
   } as unknown as Parameters<typeof renderSidebar>[0]));
   assert.match(rendered, /href=\/ext\/hello\b/u);
   assert.match(rendered, /aria-current=page/u);
-  assert.match(rendered, />Hello page</u);
+  assert.match(rendered, /aria-label=Hello page/u);
   assert.match(rendered, /viewBox="0 0 16 16"/u, "the named icon is drawn");
 });
 
@@ -1281,13 +1145,8 @@ test("the sidebar's right edge is a separator the arrow keys move, with none in 
   assert.match(handle, /aria-valuemin=200/);
   assert.match(handle, /aria-valuemax=460/);
   assert.match(handle, /aria-valuenow=258/);
-  assert.match(css, /:is\(\.app-shell, \.settings-shell\) \.sidebar-resize-handle \{[^}]*cursor: col-resize/u);
-  // The drawer has its own width, so it shows no boundary.
-  assert.match(css, /@media \(max-width: 900px\)[^@]*?:is\(\.app-shell, \.settings-shell\) \.sidebar-resize-handle \{\s*display: none;/u);
-  // Settings' rail is the same sidebar: same stored width, same handle.
-  const workspaces = readFileSync(new URL("../styles/openclaw-workspaces.css", import.meta.url), "utf8");
-  assert.match(workspaces, /\.settings-shell \{[^}]*grid-template-columns: var\(--hui-sidebar-width, 258px\) minmax\(0, 1fr\)/u);
-  assert.match(workspaces, /@media \(max-width: 900px\)[^@]*?\.settings-shell \.sidebar-resize-handle \{\s*display: none;/u);
-  const settingsSource = readFileSync(new URL("./settings.ts", import.meta.url), "utf8");
-  assert.match(settingsSource, /class="sidebar-resize-handle"[\s\S]*?aria-label="Resize sidebar"[\s\S]*?@pointerdown=\$\{startSidebarResize\}[\s\S]*?@keydown=\$\{resizeSidebarWithKeys\}/u);
+  assert.match(css, /\.app-shell \.sidebar-resize-handle \{[^}]*cursor: col-resize/u);
+  assert.match(css, /@media \(max-width: 900px\)[^@]*?\.app-shell \.sidebar-resize-handle \{\s*display: none;/u);
+  assert.doesNotMatch(readFileSync(new URL("./settings.ts", import.meta.url), "utf8"), /class="sidebar-resize-handle"/u);
+  assert.match(readFileSync(new URL("./shell.ts", import.meta.url), "utf8"), /class="sidebar-resize-handle"[\s\S]*?aria-label="Resize sidebar"[\s\S]*?@pointerdown=\$\{startSidebarResize\}[\s\S]*?@keydown=\$\{resizeSidebarWithKeys\}/u);
 });

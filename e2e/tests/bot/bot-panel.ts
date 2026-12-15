@@ -42,11 +42,13 @@ export const hideBotPanel = async (screen: Screen): Promise<void> => {
   await expect(screen.getByRole("button", "Show the bot panel")).toBeVisible();
 };
 
-/** The roster, switched to Bots: the sidebar's tab on the web, the drawer a phone opens first. The tab's own label
- * carries the roster's mark while a bot has a turn nobody read ("Bots , unread"), which is still the Bots tab. */
+/** The Bots destination from the rail: the roster is in the sidebar on the web, and the drawer a phone opens
+ * first. The rail item's own label carries the roster's mark while a bot has a turn nobody read. */
 export const roster = async (screen: Screen, hui: Hui): Promise<void> => {
   await hui.sessionList();
-  await screen.getByRole("tab", /^Bots(?:\s*, unread)?$/u).tap();
+  await screen.getByLabel("Primary navigation").getByLabel(/^Bots(?:, unread)?$/u).tap();
+  await expect.poll(() => hui.url()).toMatch(/\/bots$/u);
+  await hui.sessionList();
   await expect(screen.getByPlaceholder("Search bots")).toBeVisible();
 };
 

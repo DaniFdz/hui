@@ -23,7 +23,7 @@ test("a bot's chat and the subagents it spawns never appear in a session list, i
   // The sidebar lists the operator's session alone, on the Agents tab.
   await hui.open("/");
   await hui.sessionList();
-  await screen.getByRole("tab", "Agents").tap();
+  await screen.getByLabel("Primary navigation").getByLabel(/^Agents$/u).tap();
   const row = (title: string) => screen.getByTestId("session-row").filter({ hasText: title });
   await expect(row(control)).toBeVisible();
   await expect(row(chat.title)).toBeHidden();

@@ -42,7 +42,7 @@ test("Settings opens the page chosen from its grouped list, a direct link or the
   await expect(title).toBeHidden();
 });
 
-test("on a phone Open navigation shows the Settings page list in the shared drawer, and Exit Settings leaves from it", { tags: ["SET-001"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("on a phone Open settings navigation shows the page list as a drawer, and Exit Settings leaves from it", { tags: ["SET-001"], platforms: ["web"] }, async ({ screen, hui }) => {
   const open = screen.getByRole("button", "Open navigation");
   const title = screen.getByTestId("settings-page-title");
 

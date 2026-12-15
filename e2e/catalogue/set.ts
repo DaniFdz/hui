@@ -979,7 +979,7 @@ const cases: UseCase[] = [
     id: "SET-094",
     title: "Switch this page to another gateway",
     behaviour:
-      "**Switch** on a saved gateway, or choosing it in the sidebar footer's list, opens that address: this page becomes that gateway's own UI, and its footer names the gateway serving it as *Current*. The list travels with the switch — the new address carries this device's rows in its fragment, the page saves them and drops the fragment — so the gateway it left is one tap away and its address never has to be retyped.",
+      "**Switch** on a saved gateway, or choosing it in the rail's gateway picker, opens that address: this page becomes that gateway's own UI, and its footer names the gateway serving it as *Current*. The list travels with the switch — the new address carries this device's rows in its fragment, the page saves them and drops the fragment — so the gateway it left is one tap away and its address never has to be retyped.",
     spec: ["SPEC.md#a-device-keeps-a-list-of-gateways-2026-11-11", "SPEC.md#installed-gateway"],
     surfaces: ["settings-page:connection", "route:GET /__hui/update"],
     journeys: ["gateway-settings"],
