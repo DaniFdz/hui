@@ -1,22 +1,20 @@
 name: Mobile
 # The phone shell (mobile/AGENTS.md): the Connect page, Capacitor's sync into the Android project, the debug
 # APK and its JVM unit tests. It runs on the paths the app is made of, and on every push to a `mobile/**` package
-# branch, so a package gets its CI without a pull request of its own (section 6).
+# branch, so a package gets its CI without a pull request of its own (section 6). Dependency-only changes
+# (`package.json`, `package-lock.json`) do not wake it: its six advisory emulator shards would spend the account's
+# 20-job budget for up to 45 minutes, so dispatch this workflow when a dependency bump needs a phone proof.
 on:
   pull_request:
     paths:
       - "mobile/**"
       - "capacitor.config.ts"
-      - "package.json"
-      - "package-lock.json"
       - ".github/workflows/mobile.yml"
   push:
     branches: [main, "mobile/**"]
     paths:
       - "mobile/**"
       - "capacitor.config.ts"
-      - "package.json"
-      - "package-lock.json"
       - ".github/workflows/mobile.yml"
   # A phone-catch-up branch has no emulator of its own: it dispatches this workflow on itself with scope=all and reads
   # the failures (and their traces) from the run's artifacts. See mobile/AGENTS.md, "Proving a phone change in CI".
@@ -44,8 +42,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   # The private jobs that come later (WP4's `android-e2e`, WP5's `ios-smoke`) are one job each in this file, so no two
-  # packages edit the same lines. WP6's `webkit-phone` is its own workflow (mobile-webkit-phone.yml): it triggers on the
-  # page's paths, which must not wake the Android build here.
+  # packages edit the same lines. WP6's `webkit-phone` is its own workflow (mobile-webkit-phone.yml): it runs on its own
+  # schedule and dispatch so its advisory shards do not wake the Android build here.
   android-build:
     # An IPA-only dispatch rebuilds the shell for a phone and spends no Linux minutes on it.
     if: inputs.ios_ipa != 'true'
