@@ -57,7 +57,7 @@ import { botCallsLabel, botModelLabel, botTaggingLabel, renderBotSettings, type 
 import { renderBotToolsTab, type BotToolsProps } from "./bot-tools.ts";
 import { agoLabel, renderBotTriggers, TRIGGER_RUN_LABELS, type BotTriggersProps } from "./bot-triggers.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
-import type { AgentTreeNode } from "../lib/agent-tree.ts";
+import { pruneFocusedTree, type AgentTreeNode } from "../lib/agent-tree.ts";
 import "../components/activity-view.ts";
 import "../components/agent-tree.ts";
 import "../components/ui-sdk/menu.ts";
@@ -421,6 +421,9 @@ export type BotPanelProps = {
     tree?: AgentTreeNode;
     mode?: "lanes" | "tree";
     onMode?: (mode: "lanes" | "tree") => void;
+    /** The Work Tree shows finished branches too, rather than folding them behind `Show N finished`. */
+    treeShowFinished?: boolean;
+    onTreeShowFinished?: () => void;
   };
   /** The bot chat's Run status, reported by its own pane: its Goal, Plan, Helpers and Watchers, drawn under Work. */
   runStatus?: RunStatusProps;
@@ -718,13 +721,17 @@ function renderWorkRow(props: BotPanelProps, row: WorkRow, now: number) {
 }
 
 /** What the bot started, first on the overview: what needs the operator, what is being worked on, then what finished,
- * newest first, with the rest behind Show more. Nothing started says so in one line. */
+ * newest first, with the rest behind Show more. Its Tree mode draws the bot's own branch, live work first, with the
+ * finished branches behind `Show N finished`. Nothing started says so in one line. */
 function renderWorkSummary(props: BotPanelProps, now: number) {
-  const { queue, expanded, onToggle, tree, mode = "lanes", onMode } = props.work;
+  const { queue, expanded, onToggle, tree, mode = "lanes", onMode, treeShowFinished = false, onTreeShowFinished } = props.work;
   const { rows, more } = workQueueRows(queue, expanded);
   const lanes = workLanes(rows);
   const hasTree = Boolean(tree && tree.children.length > 0 && onMode);
   const showTree = hasTree && mode === "tree";
+  const live = tree ? pruneFocusedTree(tree, props.bot.sessionId) : undefined;
+  const shownTree = tree && (treeShowFinished ? tree : live?.root);
+  const hidden = live?.hidden ?? 0;
   return html`<section class="bot-overview__section" aria-labelledby=${`${props.id}-overview-work`}>
     <div class="bot-overview__head">
       <h3 class="bot-panel__heading" id=${`${props.id}-overview-work`}>Work</h3>
@@ -733,9 +740,12 @@ function renderWorkSummary(props: BotPanelProps, now: number) {
         <button type="button" class="bot-work__mode-btn" aria-pressed=${String(!showTree)} @click=${() => onMode!("lanes")}>Lanes</button>
         <button type="button" class="bot-work__mode-btn" aria-pressed=${String(showTree)} @click=${() => onMode!("tree")}>Tree</button>
       </span>` : nothing}
+      ${showTree && hidden > 0 ? html`<button type="button" class="btn btn--sm btn--ghost bot-work__finished"
+        aria-expanded=${String(treeShowFinished)} data-testid="bot-work-finished"
+        @click=${() => onTreeShowFinished?.()}>${treeShowFinished ? "Hide finished" : `Show ${hidden} finished`}</button>` : nothing}
     </div>
-    ${showTree && tree
-      ? html`<hui-agent-tree .roots=${[tree]} .activeSessionId=${props.bot.sessionId} .now=${now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`
+    ${showTree && tree && shownTree
+      ? html`<hui-agent-tree .roots=${[shownTree]} .activeSessionId=${props.bot.sessionId} .now=${now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`
       : lanes.length
         ? html`${lanes.map((group) => {
             const labelId = `${props.id}-work-${group.lane}`;

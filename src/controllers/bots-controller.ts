@@ -70,6 +70,8 @@ export class BotsController implements ReactiveController {
    * opens. */
   panelWorkExpanded = false;
   panelWorkMode: "lanes" | "tree" = "lanes";
+  /** The panel's Work Tree shows finished branches too, rather than folding them behind `Show N finished`. */
+  panelWorkShowFinished = false;
   /** Narrow layouts open the panel as a sheet only on request; never remembered. */
   sheetOpen = false;
   /** The Settings page's saves, per bot: each change is one PATCH, sent in order, and a newer change to the same row
@@ -243,6 +245,7 @@ export class BotsController implements ReactiveController {
     this.panelExpanded = false;
     this.panelWorkExpanded = false;
     this.panelWorkMode = "lanes";
+    this.panelWorkShowFinished = false;
     this.#host.requestUpdate();
   }
 
@@ -304,6 +307,12 @@ export class BotsController implements ReactiveController {
   setPanelWorkMode = (mode: "lanes" | "tree"): void => {
     if (this.panelWorkMode === mode) return;
     this.panelWorkMode = mode;
+    this.#host.requestUpdate();
+  };
+
+  /** Shows or folds the finished branches of the panel's Work Tree. */
+  togglePanelWorkShowFinished = (): void => {
+    this.panelWorkShowFinished = !this.panelWorkShowFinished;
     this.#host.requestUpdate();
   };
 

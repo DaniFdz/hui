@@ -6449,3 +6449,30 @@ modes* (2026-12-08); the rest of both decisions stands.
   longer appends it.
 - **A session keeps its own choice.** The header chip of an open chat still carries Autonomy under Speed, where no
   switch exists to read it, and its name still ends with the mode.
+
+### Agent and bot tree shows live work and aligned rows (2026-12-15)
+
+The owner opened the Agent & Bot Tree on a busy bot and found every finished session the bot had ever started mixed
+into what was running, the focused conversation's own branch buried among its siblings, and the cards drawn in
+alternating centered and full-width rows with connectors that dangled past the last child or ran under a card far from
+it. This revises the "Live Agent & Bot Tree" bullet of *Agent and bot activity visuals: Context Map, Trace Waterfall
+and Live Tree* (2026-12-14); the rest of that decision stands.
+
+- **The tree draws the focused conversation's own branch.** The Activity view's Tree and a bot panel's Work Tree walk
+  up to the highest ancestor the focus came through (a bot or a parent session), keep only the child on the path down
+  to the focus, and keep every subagent the focus started; the sibling sessions an ancestor created are left out. A
+  bot's own chat is the exception it always was: focusing the bot lists every session it started under it.
+- **Live work stays, finished branches fold.** Running, starting, reconnecting, waiting, failed, disconnected and a
+  failed run stay drawn with the ancestors that hold them; every finished node folds behind one **Show N finished** /
+  **Hide finished** toggle. Folding keeps the focused path even when it finished, and the counts and rollups (agents,
+  trees, running/waiting/failed pills) show only what is drawn, with `N` being what the toggle would add.
+- **The Dashboard hides the toggle while a filter or search is active**, drawing the whole filtered forest instead, so
+  a match that already finished is never hidden behind a toggle the operator cannot see. Where folding finished trees
+  leaves nothing drawn, the empty state says no live agents or bots are running and points at **Show finished**.
+- **One aligned indented column.** Every card is the same width up to 560px and left-aligned in its node, with no
+  alternating 320px/full-width cards and no wide org-chart row: the rail drops from the parent card's avatar center to
+  each child's elbow at that card's left edge, and only a non-last sibling continues the rail to the next elbow, so
+  nothing dangles past the last child or sits under a centered card.
+- **Archived parents no longer promote their children as roots.** When archived sessions are excluded (the bot panel's
+  Work Tree), a session whose parent chain reaches an archived session leaves the index with it instead of appearing as
+  a new top-level tree; a parent id that is simply missing still leaves its child a root.
