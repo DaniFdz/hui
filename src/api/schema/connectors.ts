@@ -6,7 +6,7 @@ export type ConnectorExposure = ("codemode") | ("deferred") | ("direct");
 
 export type ConnectorInput = { "id"?: string; "name": string; "description"?: string; "icon"?: string; "transport": ConnectorTransport; "url"?: string; "headers"?: Record<string, string>; "secretHeaders"?: Record<string, ConnectorSecretPatch>; "oauth"?: (ConnectorOAuthInput) | (null); "command"?: string; "args"?: Array<string>; "cwd"?: string; "env"?: Record<string, string>; "secretEnv"?: Record<string, ConnectorSecretPatch>; "defaultEnabled"?: boolean; "exposure"?: ConnectorExposure; "toolExposure"?: Record<string, ConnectorToolExposure>; "timeout"?: number; };
 
-export type ConnectorLogin = { "id": string; "connectorId": string; "phase": ConnectorLoginPhase; "message": string; "url"?: string; "redirectUrl"?: string; };
+export type ConnectorLogin = { "id": string; "connectorId": string; "phase": ConnectorLoginPhase; "message": string; "url"?: string; "redirectUrl"?: string; "userCode"?: string; };
 
 export type ConnectorLoginPhase = ("pending") | ("complete") | ("failed") | ("cancelled");
 
