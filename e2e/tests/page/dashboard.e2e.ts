@@ -482,7 +482,7 @@ test("a decision card leaves Needs you by itself once its session is answered in
   await expect(answer).toHaveCount(1);
   await answer.getByTestId("question-option").filter({ hasText: "The page and its route" }).tap();
   await answer.getByRole("button", "Submit").tap();
-  await expect(answer.getByTestId("question-resolved")).toBeVisible();
+  await expect(answer).toBeHidden();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 
   // Back on the Dashboard in the app, with no reload, the card has gone: nobody dismissed it and the board was never
