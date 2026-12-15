@@ -218,7 +218,7 @@ test("a registration the browser leaves unanswered is tried again until it answe
   vi.useFakeTimers();
   try {
     const pending = ensureOfflineWorker({ register }, WORKER);
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(1_500);
     assert.equal(await pending, fresh);
     assert.equal(register.mock.calls.length, 2, "the stuck call is retried once the worker teardown has had time to land");
   } finally {
@@ -259,7 +259,7 @@ test("a registration step the browser never answers does not stall the recovery"
   vi.useFakeTimers();
   try {
     const pending = ensureOfflineWorker({ register }, WORKER);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(500);
     assert.equal(await pending, fresh);
     assert.equal(stale.unregister.mock.calls.length, 1, "the recovery moved past the unanswered update");
   } finally {

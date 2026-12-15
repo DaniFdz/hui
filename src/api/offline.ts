@@ -49,8 +49,8 @@ export function workerless(registration: Pick<ServiceWorkerRegistration, "instal
  * the workerless registration it ran on, so its outcome is read from the next state, not from its own promise.
  */
 /** How long one registration call may stay unanswered before the browser's previous worker teardown is tried again. */
-const REGISTER_ATTEMPT_MS = 5_000;
-const REGISTER_ATTEMPTS = 3;
+const REGISTER_ATTEMPT_MS = 1_500;
+const REGISTER_ATTEMPTS = 2;
 
 class RegisterTimeout extends Error {}
 
@@ -88,7 +88,7 @@ async function settle(action: Promise<unknown>, ms: number): Promise<void> {
   }
 }
 
-const REGISTRATION_STEP_MS = 1_000;
+const REGISTRATION_STEP_MS = 500;
 
 async function recoverOfflineWorker(
   container: Pick<ServiceWorkerContainer, "register">,
@@ -115,7 +115,7 @@ export async function ensureOfflineWorker(
 
 /** How often and how long `prepareOffline` retries a registration the browser handed back with no worker at all. */
 const WORKERLESS_RETRY_MS = 500;
-const WORKERLESS_RETRIES = 15;
+const WORKERLESS_RETRIES = 8;
 
 export function prepareOffline(): void {
   if (!BUILD_ID || globalThis.isSecureContext !== true) return;
@@ -123,14 +123,17 @@ export function prepareOffline(): void {
   const container = navigator.serviceWorker;
   const url = `${WORKER_URL}?build=${encodeURIComponent(BUILD_ID)}`;
   const attempt = (remaining: number) => {
-    void recoverOfflineWorker(container, url, false).then((registration) => {
-      if (!workerless(registration)) return;
+    const retry = () => {
       if (remaining > 0) {
         setTimeout(() => attempt(remaining - 1), WORKERLESS_RETRY_MS);
         return;
       }
       console.warn("[hui.offlineWorker] the browser kept a registration with no worker after a second install: this page cannot serve itself offline.");
-    }).catch(() => {});
+    };
+    void recoverOfflineWorker(container, url, false).then((registration) => {
+      if (!workerless(registration)) return;
+      retry();
+    }, retry);
   };
   attempt(WORKERLESS_RETRIES);
 }
