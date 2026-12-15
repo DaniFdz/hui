@@ -4,6 +4,10 @@ on:
     types: [opened, edited, synchronize, reopened]
 permissions:
   contents: read
+concurrency:
+  # A newer push or description edit supersedes a run in progress.
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   rules:
     runs-on: ubuntu-latest

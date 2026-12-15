@@ -723,7 +723,7 @@ export class DurableHost implements ExtensionHost {
       // selection: only an OptChat conversation, or a bot's chat, adds them.
       // Codemode is in the default selection, last, so a conversation stores nothing while Settings keep it on.
       const bots = this.#botExtensions;
-      await this.connectors.manager.ready();
+      await this.connectors.manager.reopen();
       this.connectors.attach(this.#registry);
       const base = [CodingTools, this.#tools, this.prompt.extension, this.#identity, this.optchat.extension, ImageLimits, ...(bots ? [bots.section] : []), this.codemode];
       for (const extension of [...base, this.optchat.toolsExtension, ...(bots ? [bots.tools, bots.tag] : [])]) this.#registry.install(extension);

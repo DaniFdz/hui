@@ -1,42 +1,19 @@
 name: Mobile WebKit
 # The shared e2e suite in the engine the iPhone runs (mobile/AGENTS.md, WP6): Playwright's WebKit at an iPhone's
 # viewport, with touch, on a Linux runner and with no device. It proves what the iPhone's engine renders and lays out,
-# not that the app's shell works, so its paths are the page's: every UI change runs it in its own pull request, beside
-# `web` (e2e.yml). It is a file of its own rather than a third job of mobile.yml because mobile.yml triggers on
-# `mobile/**` alone: adding the page's paths there would wake the Android build and its four emulator shards for every UI
-# change, which is the cost the plan exists to avoid.
+# not that the app's shell works. It is a file of its own rather than a third job of mobile.yml because mobile.yml
+# triggers on `mobile/**` alone: adding the page's paths there would wake the Android build and its six emulator shards
+# for every UI change.
 #
-# The suite runs whole, unfiltered: a failure here is a phone backlog entry (the catalogue's phone status says whether it
-# is one already), so the run's list IS the work of a WP7 area. Advisory until that backlog closes, like the `android`
-# job.
+# Advisory until the phone backlog closes, like the `android` job (owner decision O2): its four shards ran on every UI
+# pull request and competed with required checks for the account's 20 concurrent jobs, so it runs on a daily schedule
+# and by dispatch instead. A scheduled run proves only the use cases the catalogue requires on the phone; dispatch it
+# on the branch that changes the phone layout, with scope=all to run the whole suite for a backlog area.
 on:
-  pull_request:
-    paths:
-      - "src/**"
-      - "index.html"
-      - "public/**"
-      - "themes/**"
-      - "vite.config.ts"
-      - "e2e/**"
-      - "e2e.config.ts"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/mobile-webkit-phone.yml"
-  push:
-    branches: [main, "mobile/**"]
-    paths:
-      - "src/**"
-      - "index.html"
-      - "public/**"
-      - "themes/**"
-      - "vite.config.ts"
-      - "e2e/**"
-      - "e2e.config.ts"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/mobile-webkit-phone.yml"
-  # Like the android job, a catch-up dispatches this on its own branch with scope=all and reads the failures from the
-  # artifacts; a push or a pull request proves only the use cases the catalogue requires on the phone.
+  schedule:
+    - cron: "23 4 * * *"
+  # Like the android job, a branch with no pull request dispatches this on itself and reads the failures from the
+  # artifacts.
   workflow_dispatch:
     inputs:
       scope:
@@ -47,7 +24,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  # A newer push to the same branch or pull request supersedes a run in progress; a manual run supersedes nothing.
+  # A newer scheduled run supersedes one in progress; a manual run supersedes nothing.
   group: mobile-webkit-phone-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
   cancel-in-progress: true
 jobs:
