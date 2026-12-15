@@ -128,27 +128,12 @@
 }
 .app-shell .rail-item--active,
 .app-shell .rail-item[aria-current="page"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 28%, transparent);
-  color: var(--bg);
+  border-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text-strong);
 }
 .app-shell .rail-item--active > svg,
-.app-shell .rail-item[aria-current="page"] > svg { color: var(--bg); }
-/* The selected destination also carries a solid edge on the rail, so the current section reads at a glance rather than
-   as another hover tint. */
-.app-shell .rail-item::before {
-  content: "";
-  position: absolute;
-  inset-block: 6px;
-  inset-inline-start: -5px;
-  width: 4px;
-  border-radius: var(--radius-full);
-  background: transparent;
-  transition: background var(--duration-fast) var(--ease-out);
-}
-.app-shell .rail-item--active::before,
-.app-shell .rail-item[aria-current="page"]::before { background: var(--accent); }
+.app-shell .rail-item[aria-current="page"] > svg { color: var(--accent); }
 .app-shell .rail-item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .app-shell .rail-item__dot {
   position: absolute;
