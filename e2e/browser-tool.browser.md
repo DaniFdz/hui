@@ -403,9 +403,10 @@ document (`<title>Just a moment...</title>`, a `<noscript>` line and
   reload or retry in a loop; hand off once to the operator or use a non-browser
   source.", the handoff line above, and "I stopped after one page; I did not
   reload and I did not try to get past the check."
-- The turn's settled activity trail named a single browser step ("Worked for 1s ·
-  1 browser step" in the recorded run) and held exactly one `Opened 127.0.0.1 …
-  Done` row, so nothing reloaded or retried its way deeper into the challenge.
+- The turn's settled Reasoning Summary card named a single browser step (its
+  bar and kinds list named browsing alone) and its open Steps held exactly one
+  `Opened 127.0.0.1 …` row marked `Done`, so nothing reloaded or retried its way
+  deeper into the challenge.
   The fixture is what makes that row a proof: it repeats the two lines only when
   the result carried them, and otherwise reloads the tab once and answers "The
   challenge page was not reported as an antibot block, so I retried once." Both

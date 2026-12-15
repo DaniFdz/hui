@@ -75,9 +75,9 @@ export class ConversationController implements ReactiveController {
   /** Why the selected session's open request failed; its view offers a retry. */
   openError = "";
   streaming = false;
-  /** When a turn this page watched begin started, for its activity trail's clock: absent while nothing runs, and for a
-   * session that was already running when it opened, so a settled, idle or merely reopened row never reads the wall
-   * clock. */
+  /** When a turn this page watched begin started, for its Reasoning Summary card's live clock: absent while nothing
+   * runs, and for a session that was already running when it opened, so a settled, idle or merely reopened row never
+   * reads the wall clock. */
   turnStartedAt: number | undefined;
   /** `sessionId\0errorKey` of run errors the operator dismissed this page load. */
   dismissedRunErrors: ReadonlySet<string> = new Set();
@@ -501,7 +501,11 @@ export class ConversationController implements ReactiveController {
       case "tool_update":
       case "tool_end":
       case "error":
-        this.transcript = reduceTranscript(this.transcript, event);
+        // The rows this event writes are attributed to the model and effort in use as it arrives.
+        this.transcript = reduceTranscript(this.transcript, event, {
+          ...(this.currentModel ? { model: `${this.currentModel.provider}/${this.currentModel.id}` } : {}),
+          ...(this.thinking ? { thinkingLevel: this.thinking } : {}),
+        });
         break;
       case "turn_start":
         // The one frame that reports a turn beginning on this page: it stamps the trail's clock.

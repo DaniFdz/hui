@@ -13,19 +13,24 @@ export type TranscriptAttachment = Static<typeof TranscriptAttachment>;
 
 const metrics = { metrics: Type.Optional(TranscriptMetrics) };
 
+/** Which model answered and with how much effort, on the entries an assistant message produced: its answer, the
+ * reasoning and calls it carried and the error it stopped on. A user message carries neither, and so does an entry
+ * from a runtime that could not attribute it. */
+const attribution = { model: Type.Optional(Type.String()), thinkingLevel: Type.Optional(Type.String()) };
+
 export const TranscriptEntry = Type.Union([
   Type.Object({
-    ...metrics, kind: Type.Literal("message"), role: Type.Union([Type.Literal("user"), Type.Literal("assistant")]), text: Type.String(),
+    ...metrics, ...attribution, kind: Type.Literal("message"), role: Type.Union([Type.Literal("user"), Type.Literal("assistant")]), text: Type.String(),
     entryId: Type.Optional(Type.String()), attachments: Type.Optional(Type.Immutable(Type.Array(TranscriptAttachment))),
   }),
   Type.Object({ ...metrics, kind: Type.Literal("call"), ...CallRecord.properties }),
   Type.Object({ ...metrics, kind: Type.Literal("compaction"), summary: Type.String(), tokensBefore: Type.Number() }),
-  Type.Object({ ...metrics, kind: Type.Literal("thinking"), text: Type.String() }),
+  Type.Object({ ...metrics, ...attribution, kind: Type.Literal("thinking"), text: Type.String() }),
   Type.Object({
-    ...metrics, kind: Type.Literal("tool"), id: Type.String(), name: Type.String(), args: Type.Optional(Type.Unknown()),
+    ...metrics, ...attribution, kind: Type.Literal("tool"), id: Type.String(), name: Type.String(), args: Type.Optional(Type.Unknown()),
     output: Type.Optional(Type.String()), details: Type.Optional(Type.Unknown()), failed: Type.Optional(Type.Boolean()),
   }),
-  Type.Object({ ...metrics, kind: Type.Literal("error"), message: Type.String() }),
+  Type.Object({ ...metrics, ...attribution, kind: Type.Literal("error"), message: Type.String() }),
 ], { $id: "TranscriptEntry" });
 export type TranscriptEntry = Static<typeof TranscriptEntry>;
 

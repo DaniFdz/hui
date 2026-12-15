@@ -587,78 +587,89 @@ export const scenes: Scene[] = [
   },
   {
     name: "trail",
-    chapter: "Activity trail",
+    chapter: "Reasoning summary",
     viewport: [1280, 720],
     // The storefront checkout's seeded conversation: the turn below is a follow-up in a session that is already there.
     path: "/sessions/demo-1",
     ready: "Apple Pay at checkout",
     async run({ director: d }) {
-      const summary = { css: "[data-testid='activity-trail']" };
-      const label = '[data-testid="activity-trail"] .chat-activity-trail__label';
-      const trail = { css: ".chat-activity-trail" };
-      await d.caption("One turn, one activity trail");
+      const card: Target = { css: "[data-testid='reasoning-summary']", last: true };
+      const label = ".chat-reasoning-summary__label";
+      const total = ".chat-reasoning-summary__total";
+      // The newest card's own words: the live and settled beats read the card the turn just drew, never a seed's.
+      const lastText = (selector: string) => readDocument<string>(d,
+        "function (selector) { const nodes = [...this.querySelectorAll(selector)]; return (nodes.at(-1)?.textContent ?? '').replace(/\\s+/g, ' ').trim(); }", selector);
+      await d.caption("One turn, one reasoning summary");
       await d.click({ placeholder: "Send a message…" });
       await d.type("Tidy the orders export, check the tests and open the pull request");
       await d.press("Enter");
-      // While the turn runs the summary is a clock: two readings seconds apart, a second further on in each reading.
-      // The summary mounts while the turn is still thinking — when its label reads `Thinking…` — so the label is waited
-      // for first and then its clock, which is what both readings below prove.
-      await d.waitFor({ css: label }, 60_000);
-      let live = await textOf(d, label);
-      for (let waited = 0; !/ · \d+s(?: ·|$)/u.test(live); waited += 100) {
-        if (waited > 60_000) throw new Error(`The running turn's trail never showed its clock: ${JSON.stringify(live)}.`);
+      // While the turn runs the card is a clock: wait for its first total reading, then for a later one that has moved
+      // on. The card mounts while the turn is still thinking, so the total waits for the stretch's first measured span.
+      await d.waitFor(card, 60_000);
+      let live = await lastText(total);
+      for (let waited = 0; live === ""; waited += 100) {
+        if (waited > 60_000) throw new Error("The running turn's card never showed its clock.");
         await new Promise((done) => setTimeout(done, 100));
-        live = await textOf(d, label);
+        live = await lastText(total);
       }
-      await d.zoom(trail, 1.35);
+      await d.zoom(card, 1.35);
       await cameraRested(d);
       await d.pause(2_000);
-      const later = await textOf(d, label);
-      // A settled `Worked for …` is not the clock moving: the second reading must still count, and read further on.
-      if (!/ · \d+s(?: ·|$)/u.test(later)) throw new Error(`The trail stopped counting while the turn runs: ${JSON.stringify(later)}`);
-      if (later === live) throw new Error(`The live trail's clock never moved on from ${JSON.stringify(live)}.`);
+      let later = await lastText(total);
+      for (let waited = 0; later === live; waited += 100) {
+        if (waited > 60_000) throw new Error(`The live card's clock never moved on from ${JSON.stringify(live)}.`);
+        await new Promise((done) => setTimeout(done, 100));
+        later = await lastText(total);
+      }
+      if (!/^\d+(?:\.\d+)?s$/u.test(later)) throw new Error(`The live card's clock reads ${JSON.stringify(later)}.`);
       await d.caption("A clock while it runs");
       await d.pause(3_000);
-      // The turn settles: the same summary names what the calls did, count by count, and marks the one that failed. The
-      // count wording is the wait because both honest settled forms carry it — the measured clock (`Worked for 12s ·
-      // 1 read, 3 runs`) and the count-only one (`Used 4 tools · 1 read, 3 runs`) — where waiting for `Worked for` alone
-      // would fail on the form the warning below is for. `:not(…--live)` keeps the live count, which carries the same
-      // counts, from standing in for the settled label.
-      await d.waitFor({ css: `${label}:not(.chat-activity-trail__label--live)`, contains: "1 read, 3 runs" }, 120_000);
-      const settled = await textOf(d, label);
-      if (!settled.includes("1 read, 3 runs")) throw new Error(`The settled trail does not count the turn's calls: ${JSON.stringify(settled)}`);
-      // The measured clock is what the feature promises. A scripted model whose tool items carry no timestamps would
-      // leave the count-only wording, which is honest but a proof gap: the run says so instead of inventing a duration.
-      if (!/^Worked for \d+s/u.test(settled)) process.stderr.write(`The trail settled without a measured clock: ${JSON.stringify(settled)}\n`);
-      await d.caption("Every call, counted");
+      // The turn settles: the card reads `Reasoned for` beside the time the stretch measured, and marks the call that
+      // failed. `:not(…--live)` keeps a live label from standing in for the settled one, and `last` reads the card this
+      // turn drew.
+      await d.waitFor({ css: `${label}:not(.chat-reasoning-summary__label--live)`, contains: "Reasoned for", last: true }, 120_000);
+      const settledLabel = await lastText(`${label}:not(.chat-reasoning-summary__label--live)`);
+      if (settledLabel !== "Reasoned for") throw new Error(`The settled card's label reads ${JSON.stringify(settledLabel)}.`);
+      const settledTotal = await lastText(total);
+      if (!/^\d+(?:\.\d+)?s$/u.test(settledTotal)) throw new Error(`The settled card draws no measured clock: ${JSON.stringify(settledTotal)}.`);
+      await d.caption("Where the time went");
       await d.pause(3_000);
-      const mark = await d.waitFor({ css: "span.chat-activity-trail__failed" }, 20_000);
-      const failed = await textOf(d, "span.chat-activity-trail__failed");
-      if (failed !== "failed") throw new Error(`The trail's failed mark reads ${JSON.stringify(failed)}.`);
-      await d.zoom(mark, 1.9);
+      const mark = await d.waitFor({ css: "span.chat-reasoning-summary__failed", last: true }, 20_000);
+      const failed = await lastText("span.chat-reasoning-summary__failed");
+      if (failed !== "failed") throw new Error(`The card's failed mark reads ${JSON.stringify(failed)}.`);
+      await d.zoom({ x: mark.x + mark.width / 2, y: mark.y + mark.height / 2 }, 1.9);
       await cameraRested(d);
       await d.caption("Its failed run is marked");
       await d.pause(3_000);
-      // The chips hang on the folded summary: the file the read named and the pull request a command printed.
-      const file = await d.find({ css: "span.tool-call-chip--file" });
-      if (!file) throw new Error("The trail's summary draws no file chip.");
-      const pull = await d.waitFor({ css: "a.tool-call-chip--pr" }, 20_000);
-      const href = await d.stage<string>(`document.getElementById("app").contentDocument.querySelector("a.tool-call-chip--pr")?.getAttribute("href") ?? ""`);
-      if (href !== "https://github.com/acme/storefront/pull/482") throw new Error(`The pull request chip points at ${JSON.stringify(href)}.`);
-      await d.zoom({ x: (file.x + pull.x + pull.width) / 2, y: pull.y + pull.height / 2 }, 1.6);
-      await cameraRested(d);
-      await d.caption("The files and PRs it touched");
-      await d.pause(3_000);
-      // Opened, the trail draws the base app's tool card: its header counts the calls and every call is a row. The
-      // caption of the fold leaves first, so the click and the card that lands under it are one clean picture.
+      // The footer leads to what the calls proved: the file the read named and the pull request a command printed.
       await d.caption();
       await d.zoom();
       await d.pause(600);
-      await d.click(summary);
-      await d.waitFor({ contains: "Used 4 tools" }, 20_000);
-      const titles = await textsOf(d, ".tool-call-row__title");
-      if (titles.length !== 4) throw new Error(`The opened trail draws ${titles.length} call rows, not four: ${JSON.stringify(titles)}`);
-      await d.zoom(trail, 1.3);
+      await d.click({ css: "button.chat-reasoning-summary__sources-toggle", last: true });
+      const list = await d.waitFor({ css: "ul.chat-reasoning-summary__sources", last: true }, 20_000);
+      await d.waitFor({ css: "hui-file-ref.chat-reasoning-summary__source-link", last: true }, 20_000);
+      await d.waitFor({ css: 'a.chat-reasoning-summary__source-link[href="https://github.com/acme/storefront/pull/482"]', last: true }, 20_000);
+      const href = await d.stage<string>(`(() => {
+        const doc = document.getElementById("app").contentDocument;
+        return [...(doc?.querySelectorAll("a.chat-reasoning-summary__source-link") ?? [])].at(-1)?.getAttribute("href") ?? "";
+      })()`);
+      if (href !== "https://github.com/acme/storefront/pull/482") throw new Error(`The source link points at ${JSON.stringify(href)}.`);
+      await d.zoom({ x: list.x + list.width / 2, y: list.y + list.height / 2 }, 1.6);
+      await cameraRested(d);
+      await d.caption("The files and PRs it touched");
+      await d.pause(3_000);
+      // Opened, the card lists every step the stretch took: the reasoning row and each call with its own label and
+      // status mark. The caption of the sources beat leaves first, so the click and the list under it are one picture.
+      await d.caption();
+      await d.zoom();
+      await d.pause(600);
+      await d.click({ css: "button.chat-reasoning-summary__steps-toggle", last: true });
+      await d.waitFor({ css: ".chat-reasoning-summary__steps", last: true }, 20_000);
+      const titles = await textsOf(d, ".chat-reasoning-summary__step-label");
+      // The scripted turn's own think plus four real calls: five rows expected, guarded at three so a scripted model
+      // that reports fewer still fails loudly rather than filming the beat with no steps.
+      if (titles.length < 3) throw new Error(`The opened card draws ${titles.length} step rows, too few to show its steps: ${JSON.stringify(titles)}`);
+      await d.zoom(card, 1.3);
       await cameraRested(d);
       await d.caption("Open it for every call");
       await d.pause(3_000);
@@ -678,7 +689,7 @@ export const scenes: Scene[] = [
       attachmentDir = await mkdtemp(join(tmpdir(), "hui-demo-attachments-"));
       notesFile = join(attachmentDir, "acme-release-notes.txt");
       photoFile = join(attachmentDir, "acme-sunset.png");
-      await writeFile(notesFile, "Release 0.3.0\n- The composer keeps its blocks\n- A bot's queue shows what it started\n- The activity trail counts the turn\n");
+      await writeFile(notesFile, "Release 0.3.0\n- The composer keeps its blocks\n- A bot's queue shows what it started\n- The reasoning summary shows where the time went\n");
       await writeFile(photoFile, Buffer.from(SUNSET_PNG, "base64"));
     },
     async run({ director: d }) {

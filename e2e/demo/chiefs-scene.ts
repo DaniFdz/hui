@@ -147,36 +147,38 @@ async function settledChat(d: Director, quietMs = 2_500, timeout = 120_000) {
   }
 }
 
-/** Opens the chief's activity trail, the one disclosure HUI folds a turn's calls into: a call's row is drawn only while
- * it is open. A settling turn can re-render the row under a new id, which folds the trail again, so the open is repeated
- * until the third row is drawn rather than trusted from one click. */
+/** Opens the chief's Reasoning Summary card's Steps list, which holds a row per call while it is open: a row is drawn
+ * only then. A settling turn can re-render the card with a fresh key, which closes the list again, so the open is
+ * repeated until the third row is drawn rather than trusted from one click. */
 async function showCalls(d: Director, timeout = 45_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
-    if (await d.find({ css: ".tool-call-row", nth: 2 })) return;
-    const open = await d.stage<boolean>(`Boolean(document.getElementById("app").contentDocument?.querySelector(".chat-activity-trail")?.open)`);
+    const rows = await d.stage<number>(`document.getElementById("app").contentDocument?.querySelectorAll(".chat-reasoning-summary__step-toggle").length ?? 0`);
+    if (rows >= 3) return;
+    const open = await d.stage<boolean>(`Boolean(document.getElementById("app").contentDocument?.querySelector("button.chat-reasoning-summary__steps-toggle[aria-expanded='true']"))`);
     if (!open) {
-      // The transcript can move under the cursor while it glides: click where the head is now, then let the loop check
-      // that the trail opened instead of blocking on a click that missed.
-      const head = await d.find({ css: ".chat-activity-trail__head", last: true });
-      if (head) await d.click({ x: head.x + head.width / 2, y: head.y + head.height / 2 });
+      // The transcript can move under the cursor while it glides: click where the newest card's toggle is now, then let
+      // the loop check that the list opened instead of blocking on a click that missed.
+      const toggle = await d.find({ css: "button.chat-reasoning-summary__steps-toggle", last: true });
+      if (toggle) await d.click({ x: toggle.x + toggle.width / 2, y: toggle.y + toggle.height / 2 });
     }
-    if (Date.now() > deadline) throw new Error("The chief's activity trail never listed its three rows.");
+    if (Date.now() > deadline) throw new Error("The chief's Reasoning Summary card never listed its three rows.");
     await sleep(300);
   }
 }
 
-/** Waits until the trail's three rows have all answered and its header says so: the completed rows the clip reads. A
- * settled call's row carries `data-status="succeeded"`; `running` is the spinner and `failed` the alert. The header is
- * read in both of its settled wordings, the clock a measured stretch shows and the count a receipt without timings
- * keeps, so a turn that reported no measurements cannot hang the recording. */
+/** Waits until the card's three call rows have all answered and its label says the stretch settled: the completed rows
+ * the clip reads. A settled call's row carries the done status mark (`role="img"` named `Done`), while a running row
+ * draws the spinner and a failed one the alert. The label is waited without its live class, in the settled wording it
+ * reads with a measured clock (`Reasoned for`) or without one (`Reasoned`), so a turn that reported no measurements
+ * cannot hang the recording. */
 async function callsDone(d: Director, timeout = 60_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
     await showCalls(d);
-    if (await d.find({ css: `.tool-call-row[data-status="succeeded"]`, nth: 2 })
-      && (await d.find({ css: ".chat-activity-trail__label", contains: "Worked for" })
-        || await d.find({ css: ".chat-activity-trail__label", contains: "Used " }))) return;
+    const done = await d.stage<number>(`document.getElementById("app").contentDocument?.querySelectorAll(".chat-reasoning-summary__step-status--done").length ?? 0`);
+    const settled = await d.find({ css: ".chat-reasoning-summary__label:not(.chat-reasoning-summary__label--live)", contains: "Reasoned", last: true });
+    if (done >= 3 && settled) return;
     if (Date.now() > deadline) throw new Error("The chief's three calls did not draw as completed rows.");
     await sleep(400);
   }
@@ -366,8 +368,9 @@ export const chiefsScene: Scene = {
     await d.pause(600);
     await d.press("Enter");
     await d.pause(2_800);
-    // HUI folds a turn's calls into one card, and a row exists only while that card is open: open it as soon as the
-    // three create_session calls have answered, while the chief is still reading their results, and hold on the rows.
+    // HUI draws a turn's calls as one Reasoning Summary card, and a call's row exists only while its Steps list is
+    // open: open it as soon as the three create_session calls have answered, while the chief is still reading their
+    // results, and hold on the rows.
     await callsDone(d);
     await d.pause(2_200);
     // Three sessions in three worktrees; the clip skips their creation and lands on the chief's ledger line.
@@ -378,9 +381,9 @@ export const chiefsScene: Scene = {
       await callsDone(d);
     });
     await latest(d);
-    // A settled turn folds its card again: open it after the cut and check the three completed rows are drawn.
+    // A settled turn may close its card again: open it after the cut and check the three completed rows are drawn.
     await callsDone(d);
-    const card: Target = { css: ".tool-call-group", last: true };
+    const card: Target = { css: ".chat-reasoning-summary", last: true };
     await centre(d, card);
     await callsDone(d);
     const rows = await d.find(card);

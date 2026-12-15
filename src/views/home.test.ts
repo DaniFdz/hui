@@ -392,15 +392,17 @@ test("the primary chat uses the OpenClaw transcript and composer hierarchy", () 
 
   assert.match(source, /class="chat-thread chat-thread--direct"/);
   assert.match(source, /props\.mobileNavLayout \? html`<button/);
-  // The tool card's anatomy lives in the module that owns it (`views/chat/tool-call-group.ts`), which the trail's body
-  // draws; the chat view itself only places the trail.
+  // The tool card's anatomy lives in the module that owns it (`views/chat/tool-call-group.ts`), which the Reasoning
+  // Summary card's step bodies draw; the chat view itself only places the card.
+  const toolCard = readFileSync(new URL("./chat/tool-call-group.ts", import.meta.url), "utf8");
+  assert.match(toolCard, /class="chat-tool-card__header"/);
   const toolCard = readFileSync(new URL("./chat/tool-call-group.ts", import.meta.url), "utf8");
   assert.match(toolCard, /class="chat-tool-card__header"/);
   assert.match(toolCard, /class="chat-tool-card__block-header"/);
   assert.match(toolCard, /<hui-tool-code /);
   assert.doesNotMatch(toolCard, /class="chat-tool-card__block-content"/, "the generic body draws its blocks through the shared code element");
-  assert.match(source, /renderToolCallGroup\(tools, \{/);
-  assert.match(source, /copiedId: props\.copiedId/u, "the trail passes the copied key through to its tool card");
+  assert.match(source, /renderReasoningSummary\(summary, \{/);
+  assert.match(readFileSync(new URL("./chat/reasoning-summary.ts", import.meta.url), "utf8"), /renderToolBody\(item, context\.options\.onCopy\)/);
   assert.doesNotMatch(styles, /\.chat-tool-msg-body pre\s*\{/);
   assert.match(source, /class="chat-group \$\{row\.role\} chat-group--with-footer \$\{row\.id === latestAssistantRowId/);
   assert.match(source, /<div class="agent-chat__composer-shell"/);
@@ -1551,117 +1553,87 @@ test("New Session draws the mode it will start on as one three-way switch, and a
   assert.match(styles, /@media \(max-width: 560px\) \{\s*\.new-session-page__autonomy-option \{ min-height: 28px; padding: 0 11px; font-size: 12.5px; \}/u);
 });
 
-test("one activity disclosure holds a stretch, closed until the user asks to inspect it", () => {
+test("each activity stretch draws one always-visible Reasoning Summary card whose steps wait for the reader", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
+  const card = readFileSync(new URL("./chat/reasoning-summary.ts", import.meta.url), "utf8");
   const styles = readStyles("../styles/openclaw-chat.css");
+  const cardStyles = readFileSync(new URL("../styles/chat-reasoning-summary.css", import.meta.url), "utf8");
 
-  assert.match(source, /const expansionId = `\$\{props\.session\?\.id/);
-  // One fold per stretch: the reasoning and the calls it shares a row with open together, under the row's own key.
+  // One card per stretch: the reasoning and the calls it shares a row with live in the same card, keyed by the
+  // stretch's first transcript position and never by its row id, so a live row id settling to a history id keeps the
+  // card's open steps and step bodies open.
+  assert.match(source, /const expansionId = firstIndex >= 0\s*\n\s*\? `\$\{props\.session\?\.id \?\? "session"\}:\$\{firstIndex\}`\s*\n\s*: `\$\{props\.session\?\.id \?\? "session"\}:\$\{row\.id\}`;/u);
   assert.doesNotMatch(source, /:reasoning/u);
-  assert.match(source, /<details class="chat-activity-group chat-activity-trail" \.open=\$\{open\} data-testid="activity-trail-group"/);
-  assert.match(source, /props\.onActivityExpanded\(expansionId, details\.open\)/);
-  // Opening the trail opens the tool cards it holds: the base app's box is what its body draws, never a second fold.
-  assert.match(source, /if \(details\.open\) for \(const key of groupKeys\) props\.onActivityExpanded\(activityGroupClosedKey\(key\), false\)/);
-  assert.doesNotMatch(source, /\?open=\$\{props\.streaming/);
-  assert.match(styles, /\.chat-activity-group:not\(\[open\]\) \.chat-activity-group__body\s*\{\s*display: none;/);
-  // The body keeps the one cap the base tool card gave it and scrolls inside the page, carrying the trail's own scale
-  // and its own scroll chaining.
-  const bodies = [...styles.matchAll(/\.chat-activity-group__body \{([^}]*)\}/gu)].map((match) => match[1] ?? "");
-  const capped = readFileSync(new URL("../styles/openclaw-reference/chat/tool-cards.css", import.meta.url), "utf8");
-  assert.match(capped, /\.chat-activity-group__body \{[^}]*max-height: min\(420px, 58vh\);[^}]*overflow-y: auto;/u, "one capped scroll body");
-  const trailBody = bodies.find((body) => body.includes("font-size"));
-  assert.match(trailBody ?? "", /overscroll-behavior: contain;/u, "the body keeps its own scroll, never the transcript's");
-  assert.match(trailBody ?? "", /font-size: calc\(var\(--control-ui-text-sm\) \+ 2px\);/u, "the body carries the call rows' scale");
-  assert.doesNotMatch(trailBody ?? "", /max-height/u, "the body keeps the cap it already had");
-  // Folded reasoning takes that scale and its quieter colour, and keeps the reading face its own rule gives it.
-  const folded = styles.match(/\.chat-activity-group__body \.chat-activity-message \{([^}]*)\}/u)?.[1] ?? "";
-  assert.match(folded, /font-size: inherit;/u, "folded reasoning reads at the body's scale");
-  assert.doesNotMatch(folded, /font:/u, "and never shadows the font its own rule sets");
-  // A closed trail is its summary alone; every item waits for the open.
-  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body" role="group" aria-label="Activity trail" tabindex="0" \$\{ref\(scrollTrailToEnd\)\}>\$\{renderActivityTrailItems\(props, row\.items, expansionId\)\}<\/div>` : nothing\}/);
-  // The summary is the one place the chips are drawn, and only the trail's own body runs the tool card.
-  assert.match(source, /<span class="chat-activity-trail__chips" @click=\$\{\(event: Event\) => event\.stopPropagation\(\)\}>\$\{chips\}<\/span>/);
-  assert.match(source, /<summary class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head" data-testid="activity-trail"\s+@click=\$\{\(event: Event\) => foldClosed\(\(event\.currentTarget as Element\)\.closest\("details"\), event\)\}>/u);
-  assert.match(source, /\$\{open \? html`<div class="chat-activity-group__body"[^>]*>[\s\S]*?renderActivityTrailItems/u);
+  assert.match(source, /<div class="chat-group tool chat-group--activity chat-group--with-footer" data-chat-row-key=\$\{row\.id\} data-testid="activity-trail-group">/u);
+  assert.match(source, /renderReasoningSummary\(summary, \{/u);
+  assert.match(source, /onToggle: \(key, open\) => props\.onActivityExpanded\(key, open\)/u);
+  assert.doesNotMatch(source, /<details class="chat-activity-group/u, "no outer fold decides the card's open state");
+  assert.doesNotMatch(source, /activityGroupClosedKey|renderToolCallGroup|renderActivityTrailItems|scrollTrailToEnd/u);
+  assert.doesNotMatch(source, /\?open=\$\{props\.streaming/u);
+  // The card is its own section; the closed card draws no steps, and the Steps toggle is the one thing that opens them.
+  assert.match(card, /<section class="chat-reasoning-summary" aria-label="Reasoning summary" data-testid="reasoning-summary"/u);
+  assert.match(card, /data-testid="activity-trail"\s*\n\s*@click=\$\{\(\) => options\.onToggle\(stepsKey, !stepsOpen\)\}/u);
+  assert.match(card, /\$\{stepsOpen && hasSteps\s*\n\s*\? html`<div class="chat-reasoning-summary__steps" id=\$\{stepsId\} role="group" aria-label="Steps" tabindex="0" \$\{ref\(scrollStepsToEnd\)\}>/u);
+  assert.match(card, /summary\.kinds\.slice\(0, BAR_SEGMENT_LIMIT\)\.map\(/u, "one bar segment per kind, never one per call");
+  assert.ok(styles.includes(".chat-reasoning-summary {"), "the chat sheet imports the card's stylesheet");
+  // One capped scroll region opens at its newest work and keeps its own scroll chaining.
+  assert.match(cardStyles, /\.chat-reasoning-summary__steps \{[^}]*max-height: min\(420px, 58vh\);[^}]*overflow-y: auto;[^}]*overscroll-behavior: contain;/su);
+  assert.match(cardStyles, /\.chat-reasoning-summary__steps:focus-visible \{[^}]*outline: 2px solid var\(--accent\);/su);
+  assert.doesNotMatch(cardStyles, /backdrop-filter/u, "no blurred layer sits behind the card");
+  assert.doesNotMatch(card, /\btitle=/u, "the card uses HUI tooltips, never native titles");
+  // A reference that resolves to nothing reads as plain text, never as a link it cannot follow.
+  assert.match(cardStyles, /\.chat-reasoning-summary__source-link:is\(hui-file-ref:not\(\.is-linked\), hui-session-ref:not\(:has\(\.session-ref\)\)\) \{[^}]*color: var\(--text\);[^}]*cursor: default;/su,
+    "an unresolved source loses the link color and pointer cursor");
+  assert.match(cardStyles, /@container chat-reasoning-summary \(max-width: 340px\) \{[^}]*\.chat-reasoning-summary__role \{ display: none; \}/su, "a narrow card drops the role word");
+  assert.match(cardStyles, /@media \(prefers-reduced-motion: reduce\)/u);
+  assert.match(cardStyles, /@media \(pointer: coarse\)/u);
 });
 
-test("an activity trail's header times the turn, counts what it did, and names a failed call while closed", async () => {
-  const call = (id: string, name: string, at: number, extra: Record<string, unknown> = {}) =>
-    ({ kind: "tool", id, name, status: "succeeded", metrics: { completedAt: at }, ...extra });
-  // One stretch from 1s to 185s: 3m 04s of work, whose calls count in the header's fixed order.
+test("a settled card reads Reasoned for with its measured clock, names failed calls and shows no invented clock", async () => {
+  const call = (id: string, name: string, extra: Record<string, unknown> = {}) =>
+    ({ kind: "tool", id, name, status: "succeeded", metrics: { durationMs: 1_000 }, ...extra });
   const measured = await renderWorkerSession("idle", { transcript: [
     { kind: "message", id: "u", role: "user", text: "go" },
-    { kind: "thinking", id: "th", text: "plan", metrics: { timestamp: 1_000, completedAt: 2_000 } },
-    call("b1", "bash", 185_000),
-    call("e1", "edit", 185_000),
-    call("r1", "read", 185_000),
-    call("x1", "mystery", 185_000, { failed: true }),
+    { kind: "thinking", id: "th", text: "plan", metrics: { durationMs: 2_000 } },
+    call("r1", "read", { args: { path: "a.ts" }, metrics: { durationMs: 3_800 } }),
+    call("b1", "bash", { args: { command: "npm test" }, metrics: { durationMs: 1_200 } }),
     { kind: "message", id: "a", role: "assistant", text: "Done" },
   ] });
-  assert.match(measured, /<span class=chat-activity-group__label chat-activity-trail__label>Worked for 3m 04s · 1 edit, 1 read, 1 run, 1 other call<\/span>/u);
-  assert.match(measured, /class="chat-activity-group chat-activity-trail" .open=false data-testid="activity-trail-group" @toggle=/u);
-  // A failure is named where the closed header is read, never only inside the fold.
-  assert.match(measured, /chat-activity-trail__failed"><span class="chat-activity-trail__failed-mark" aria-hidden="true">[\s\S]*?<\/span>failed<\/span>/u);
-  // The header draws no row until it opens.
-  assert.doesNotMatch(measured, /class="tool-call-row"/u);
+  assert.match(measured, /class="?chat-reasoning-summary__label"?>Reasoned for<\/span>/u);
+  assert.match(measured, /class="?chat-reasoning-summary__total"?>7\.0s<\/span>/u);
+  assert.match(measured, /data-testid="activity-trail-group"/u);
+  assert.match(measured, /aria-label="?Reasoning 2\.0s, Reading 3\.8s, Running 1\.2s/u);
+  assert.doesNotMatch(measured, /chat-reasoning-summary__step-toggle/u, "the closed card draws no step rows");
 
+  // A failure is named on the card itself, never only inside the steps.
+  const failed = await renderWorkerSession("idle", { transcript: [
+    { kind: "message", id: "u", role: "user", text: "go" },
+    call("f1", "read", { failed: true }),
+  ] });
+  assert.match(failed, /class="?chat-reasoning-summary__failed"?><span class="?chat-reasoning-summary__failed-mark"? aria-hidden="true">[\s\S]*?<\/span>failed<\/span>/u);
   const twoFailed = await renderWorkerSession("idle", { transcript: [
     { kind: "message", id: "u", role: "user", text: "go" },
-    call("a1", "read", 9_000, { failed: true }),
-    call("a2", "edit", 9_000, { status: "failed" }),
+    call("f1", "read", { failed: true }),
+    call("f2", "edit", { status: "failed" }),
   ] });
-  assert.match(twoFailed, /<\/span>2 failed<\/span>/u, "each failed call is counted");
+  assert.match(twoFailed, /<\/span>2 failed<\/span>/u);
 
-  // A call set that never reported a start keeps the count wording instead of inventing a clock.
+  // Nothing measured is no clock at all: the card says Reasoned and draws no total.
   const unmeasured = await renderWorkerSession("idle", { transcript: [
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "a.ts" } },
   ] });
-  assert.match(unmeasured, />Used 1 tool · 1 read<\/span>/u);
-
-  // Reasoning alone keeps its own words, live and settled, until it measured a span of its own.
+  assert.match(unmeasured, /class="?chat-reasoning-summary__label"?>Reasoned<\/span>/u);
+  assert.doesNotMatch(unmeasured, /chat-reasoning-summary__total/u);
   const reasoning = await renderWorkerSession("idle", { transcript: [
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "thinking", id: "th", text: "plan" },
   ] });
-  assert.match(reasoning, />Reasoning<\/span>/u);
-  const thinking = await renderWorkerSession("running", { transcript: [
-    { kind: "message", id: "u", role: "user", text: "go" },
-    { kind: "thinking", id: "th", text: "plan" },
-  ], streaming: true });
-  assert.match(thinking, />Thinking…<\/span>/u);
-  // With both ends measured it reads the clock alone: there is no count for reasoning to give.
-  const measuredReasoning = await renderWorkerSession("idle", { transcript: [
-    { kind: "message", id: "u", role: "user", text: "go" },
-    { kind: "thinking", id: "th", text: "plan", metrics: { timestamp: 1_000, completedAt: 13_000 } },
-  ] });
-  assert.match(measuredReasoning, /<span class=chat-activity-group__label chat-activity-trail__label>Worked for 12s<\/span>/u);
-  const thinkingLive = await renderWorkerSession("running", { transcript: [
-    { kind: "message", id: "u", role: "user", text: "go" },
-    { kind: "thinking", id: "th", text: "plan", metrics: { timestamp: Date.now() - 4_000 } },
-  ], streaming: true });
-  assert.match(thinkingLive, /chat-activity-trail__label--live>Working for \d+s<\/span>/u, "reasoning alone has no call to name, so it keeps the clock's words");
-
-  // A live turn counts from the turn's own start while none of its calls has reported a timestamp.
-  const live = await renderWorkerSession("running", { transcript: [
-    { kind: "message", id: "u", role: "user", text: "go" },
-    { kind: "tool", id: "t1", name: "bash", status: "running", args: { command: "sleep 5" } },
-  ], streaming: true, turnStartedAt: Date.now() - 5_000 });
-  // The live turn's header names the call it is on before the clock it has been running, then counts what its calls did.
-  assert.match(live, /<span class=chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live>Running sleep 5 · \d+s · 1 run<\/span>/u);
-
-  // The phrase is the newest call's: a call that already settled does not speak for the turn it is still running.
-  const newest = await renderWorkerSession("running", { transcript: [
-    { kind: "message", id: "u", role: "user", text: "go" },
-    { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "a.ts" }, metrics: { timestamp: Date.now() - 5_000, completedAt: Date.now() - 3_000 } },
-    { kind: "tool", id: "t2", name: "edit", status: "running", args: { path: "b.ts" } },
-  ], streaming: true });
-  assert.match(newest, /chat-activity-trail__label--live>Editing b\.ts · \d+s · 1 edit, 1 read<\/span>/u);
+  assert.match(reasoning, /class="?chat-reasoning-summary__label"?>Reasoned<\/span>/u);
+  assert.match(reasoning, /aria-label="?Reasoning —>/u);
 });
 
-test("only the running turn's latest stretch is live: an earlier stretch stays settled and never counts", async () => {
-  // A turn that splits around a message: its first stretch reported both ends of every item, its second is still
-  // working. The earlier row must stay a settled receipt and must never animate or count the later turn's wall clock.
+test("only the running turn's latest stretch is live, naming the call it is on while it runs", async () => {
   const html = await renderWorkerSession("running", { streaming: true, turnStartedAt: Date.now() - 5_000, transcript: [
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "thinking", id: "th1", text: "plan", metrics: { timestamp: 1_000, completedAt: 2_000 } },
@@ -1669,127 +1641,213 @@ test("only the running turn's latest stretch is live: an earlier stretch stays s
     { kind: "message", id: "a1", role: "assistant", text: "Halfway there." },
     { kind: "tool", id: "t2", name: "bash", status: "running", args: { command: "sleep 5" } },
   ] });
-  const trails = [...html.matchAll(/<span class=(chat-activity-group__label chat-activity-trail__label[^>]*)>([^<]*)<\/span>/gu)];
-  assert.equal(trails.length, 2, "one trail per stretch, never one fold for both");
-  assert.equal(trails[0]?.[1], "chat-activity-group__label chat-activity-trail__label", "the settled stretch is not live");
-  assert.equal(trails[0]?.[2], "Worked for 12s · 1 run", "it reads what it measured, never the wall clock");
-  assert.equal(trails[1]?.[1], "chat-activity-group__label chat-activity-trail__label chat-activity-trail__label--live");
-  assert.match(trails[1]?.[2] ?? "", /^Running sleep 5 · \d+s · 1 run$/u);
-  assert.equal(html.split("chat-activity-trail__label--live").length - 1, 1, "exactly one stretch is live");
-  // The same settled receipt while a later turn runs never counts either: nothing about it reads `now`.
+  const labels = [...html.matchAll(/<span class=(chat-reasoning-summary__label[^>]*)>([^<]*)<\/span>/gu)];
+  assert.equal(labels.length, 2, "one card per stretch, never one for both");
+  assert.equal(labels[0]?.[1], "chat-reasoning-summary__label", "the settled stretch is not live");
+  assert.equal(labels[0]?.[2], "Reasoned for", "it reads what it measured, never the wall clock");
+  assert.equal(labels[1]?.[1], "chat-reasoning-summary__label chat-reasoning-summary__label--live");
+  assert.equal(labels[1]?.[2], "Running sleep 5");
+  assert.match(html, /chat-reasoning-summary__total"?>13s<\/span>/u, "the settled stretch totals the durations it measured");
+  assert.match(html, /chat-reasoning-summary__total"?>5\.\ds<\/span>/u, "the live stretch counts from the turn's own start");
+  assert.equal(html.split("chat-reasoning-summary__label--live").length - 1, 1, "exactly one stretch is live");
+
+  // Reasoning alone live names nothing but keeps the clock it measured.
+  const thinkingLive = await renderWorkerSession("running", { streaming: true, transcript: [
+    { kind: "message", id: "u", role: "user", text: "go" },
+    { kind: "thinking", id: "th", text: "plan", metrics: { timestamp: Date.now() - 4_000 } },
+  ] });
+  assert.match(thinkingLive, /chat-reasoning-summary__label--live>Reasoning<\/span>/u);
+  assert.match(thinkingLive, /chat-reasoning-summary__total"?>\d\.\ds<\/span>/u);
+
+  // The phrase is the newest call's while it runs; a call that already settled does not speak for it.
+  const newest = await renderWorkerSession("running", { streaming: true, transcript: [
+    { kind: "message", id: "u", role: "user", text: "go" },
+    { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "a.ts" }, metrics: { timestamp: Date.now() - 5_000, completedAt: Date.now() - 3_000 } },
+    { kind: "tool", id: "t2", name: "edit", status: "running", args: { path: "b.ts" } },
+  ] });
+  assert.match(newest, /chat-reasoning-summary__label--live>Editing b\.ts<\/span>/u);
+
+  // Parallel calls: a settled call after a still-running one never hides the call the turn is waiting on.
+  const parallel = await renderWorkerSession("running", { streaming: true, transcript: [
+    { kind: "message", id: "u", role: "user", text: "go" },
+    { kind: "tool", id: "t1", name: "read", status: "running", args: { path: "a.ts" } },
+    { kind: "tool", id: "t2", name: "bash", status: "succeeded", args: { command: "echo done" }, metrics: { timestamp: 1_000, completedAt: 2_000 } },
+  ] });
+  assert.match(parallel, /chat-reasoning-summary__label--live>Reading a\.ts<\/span>/u);
+
+  // A later turn running never makes an earlier settled stretch count: nothing about it reads now.
   const settledOnly = await renderWorkerSession("running", { streaming: true, turnStartedAt: Date.now() - 5_000, transcript: [
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "a.ts" }, metrics: { timestamp: 1_000, completedAt: 4_000 } },
     { kind: "message", id: "a1", role: "assistant", text: "Reading done, working on the rest." },
   ] });
-  assert.match(settledOnly, /<span class=chat-activity-group__label chat-activity-trail__label>Worked for 3s · 1 read<\/span>/u);
-  assert.doesNotMatch(settledOnly, /chat-activity-trail__label--live/u, "a stretch whose messages follow it settled");
+  assert.match(settledOnly, /class="?chat-reasoning-summary__label"?>Reasoned for<\/span>/u);
+  assert.match(settledOnly, /class="?chat-reasoning-summary__total"?>3\.0s<\/span>/u);
+  assert.doesNotMatch(settledOnly, /chat-reasoning-summary__label--live/u, "a stretch whose messages follow it settled");
 });
 
-test("an opened trail lists reasoning and calls in order: the base app's box around each run, with each call's duration", async () => {
+test("the Steps toggle opens the transcript's own reasoning and tool bodies in transcript order", async () => {
   const transcript = [
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "thinking", id: "th", text: "Inspecting the fixture." },
-    { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "/repo/fixture.txt" }, output: "a\nb\nc\n", metrics: { completedAt: 20_000, durationMs: 12_000 } },
-    { kind: "tool", id: "t2", name: "bash", status: "succeeded", args: { command: "gh pr view 580" }, output: "https://github.com/DaniFdz/HUI/pull/580 session:8f14e45f-ceea-467a-9b1d-000000000001", metrics: { completedAt: 21_000, durationMs: 1_000 } },
+    { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "/repo/fixture.txt" }, output: "a\nb\nc\n", metrics: { durationMs: 12_000 } },
+    { kind: "tool", id: "t2", name: "bash", status: "succeeded", args: { command: "gh pr view 580" }, output: "https://github.com/DaniFdz/HUI/pull/580 session:8f14e45f-ceea-467a-9b1d-000000000001", metrics: { durationMs: 1_000 } },
     { kind: "tool", id: "t3", name: "bash", status: "running", args: { command: "echo later" }, metrics: { durationMs: 0 } },
     { kind: "message", id: "a", role: "assistant", text: "Done" },
   ];
-  const html = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:th"]) });
-  const body = html.slice(html.indexOf('class="chat-activity-group__body"'));
-  // The reasoning keeps its transcript place, in the card it had, before the calls it was written above.
-  assert.match(body, /class="chat-activity-message"><p>Inspecting the fixture\.<\/p>/u);
-  assert.ok(body.indexOf("Inspecting the fixture.") < body.indexOf("Read fixture.txt"));
-  // Each run of calls is the base app's own box: its disclosure and header, then one row per call in transcript order.
-  assert.match(body, /<div class="tool-call-group"> <details class="tool-call-group__disclosure" .open=true @toggle=/u);
-  // A run still working names itself in the present tense; once it settles the same header reads as the receipt.
-  assert.match(body, /<span class=tool-call-group__label tool-call-group__label--live>Using 3 tools<\/span>/u);
-  const settled = await renderWorkerSession("idle", {
-    transcript: transcript.map((item) => item.id === "t3" ? { ...item, status: "succeeded", output: "later\n" } : item),
-    expandedActivityIds: new Set(["s:th"]),
+  const closed = await renderWorkerSession("idle", { transcript });
+  assert.doesNotMatch(closed, /chat-reasoning-summary__step-toggle/u, "a closed card draws no step rows");
+  assert.doesNotMatch(closed, /chat-reasoning-summary__step-body/u);
+  assert.doesNotMatch(closed, /tool-call-group/u, "the old tool card group is gone from a closed stretch");
+  // The footer counts the sources its calls proved, without listing them yet.
+  assert.match(closed, /chat-reasoning-summary__sources-label"?>3 sources<\/span>/u);
+  assert.match(closed, /aria-label="?3 sources"?/u);
+  assert.match(closed, /data-rs-sources/u);
+  assert.doesNotMatch(closed, /<ul class="chat-reasoning-summary__sources"/u);
+
+  const stepsOpen = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:1:steps"]) });
+  assert.match(stepsOpen, /role="group" aria-label="Steps" tabindex="0"/u);
+  const labels = [...stepsOpen.matchAll(/class="?chat-reasoning-summary__step-label"?>([^<]*)</gu)].map((match) => match[1]);
+  assert.deepEqual(labels, ["Inspecting the fixture.", "Read fixture.txt", "Ran gh pr view 580", "Running echo later"], "every step is a row in transcript order");
+  assert.match(stepsOpen, /class="?chat-reasoning-summary__step-time"?>12s<\/span>/u);
+  assert.doesNotMatch(stepsOpen, /chat-tool-msg-body/u, "no step's body is drawn until its row opens");
+  assert.doesNotMatch(stepsOpen, /class="chat-activity-message"/u, "the reasoning body waits for its row");
+
+  const open = await renderWorkerSession("idle", {
+    transcript,
+    expandedActivityIds: new Set(["s:1:steps", "s:1:step:0", "s:1:step:1", "s:1:sources"]),
   });
-  assert.match(settled, /<span class=tool-call-group__label>Used 3 tools<\/span>/u);
-  assert.match(settled, /<span class=tool-call-row__title>Ran echo later<\/span>/u);
-  const settledTitles = [...settled.matchAll(/class=tool-call-row__title>([^<]*)</gu)].map((match) => match[1]);
-  assert.deepEqual(settledTitles, ["Read fixture.txt", "Ran gh pr view 580", "Ran echo later"], "every call of the run is a row of it");
-  const titles = [...body.matchAll(/class=tool-call-row__title(?: tool-call-row__title--live)?>([^<]*)</gu)].map((match) => match[1]);
-  assert.deepEqual(titles, ["Read fixture.txt", "Ran gh pr view 580", "Running echo later"], "the rows keep the transcript's order");
-  // A settled call's own measurement joins whatever its output proved; a running one shows none.
-  assert.match(body, /<span class="tool-call-row__meta">3 lines · 12s<\/span>/u);
-  assert.equal(body.split("tool-call-row__meta").length - 1, 2, "only the two settled calls carry a meta, the running one has none");
-  assert.doesNotMatch(body, /· 0s/u, "a running call reports no duration");
-  // The chips hang on the summary, never inside a row: a folded trail says what its calls touched.
-  const summary = html.slice(html.indexOf('data-testid="activity-trail"'), html.indexOf('class="chat-activity-group__body"'));
-  assert.match(summary, /<span class="chat-activity-trail__chips" @click=>/u);
-  assert.match(summary, /<span class="tool-call-chip tool-call-chip--file"><hui-file-ref data-path=\/repo\/fixture\.txt>\/repo\/fixture\.txt<\/hui-file-ref><\/span>/u);
-  assert.match(summary, /<a class="tool-call-chip tool-call-chip--pr" href=https:\/\/github\.com\/DaniFdz\/HUI\/pull\/580 target="_blank" rel="noopener">PR #580<\/a>/u);
-  // The session chip is drawn from its query alone: no child text, so a Lit template that holds this row owns no part
-  // of the element the widget rewrites (an ejected marker throws on the transcript's next render).
-  assert.match(summary, /<hui-session-ref class="tool-call-chip tool-call-chip--session" data-query=8f14e45f-ceea-467a-9b1d-000000000001><\/hui-session-ref>/u);
-  assert.doesNotMatch(summary, /hui-session-ref[^>]*>session:/u, "the chip writes its own words, never a Lit child expression");
-  assert.doesNotMatch(body, /tool-call-chip/u, "a row draws no chips of its own");
-  // One body scrolls the stretch: the box has no scroll region of its own, and every call waits for its own row.
-  assert.equal(html.split('class="chat-activity-group__body"').length - 1, 1, "one scroll body per stretch");
-  assert.doesNotMatch(body, /chat-tool-msg-body/u, "no call's body is drawn until its row opens");
+  assert.match(open, /class="chat-activity-message"><p>Inspecting the fixture\.<\/p>/u);
+  assert.ok(open.indexOf("Inspecting the fixture.") < open.indexOf("Read fixture.txt"));
+  assert.match(open, /class="chat-tool-msg-body"/u);
+  const sources = open.slice(open.indexOf('<ul class="chat-reasoning-summary__sources"'));
+  assert.match(sources, /<hui-file-ref class="chat-reasoning-summary__source-link" data-path="?\/repo\/fixture\.txt"?>\/repo\/fixture\.txt<\/hui-file-ref>/u);
+  assert.match(sources, /<a class="chat-reasoning-summary__source-link" href="?https:\/\/github\.com\/DaniFdz\/HUI\/pull\/580"? target="_blank" rel="noopener">PR #580<\/a>/u);
+  assert.match(sources, /<hui-session-ref class="chat-reasoning-summary__source-link" data-query="?8f14e45f-ceea-467a-9b1d-000000000001"?><\/hui-session-ref>/u);
+  assert.doesNotMatch(sources, /hui-session-ref[^>]*>session:/u, "the chip writes its own words, never a Lit child expression");
 });
 
-test("a temp path earns no chip unless the conversation works there", async () => {
+test("an open Steps list and step body survive a live row id settling to its history id", async () => {
+  const live = [
+    { kind: "message", id: "u", role: "user", text: "go" },
+    { kind: "thinking", id: "streaming-thinking", text: "Inspecting the fixture." },
+    { kind: "tool", id: "t1", name: "read", status: "running", args: { path: "a.ts" } },
+  ];
+  const settled = [
+    { kind: "message", id: "u", role: "user", text: "go" },
+    { kind: "thinking", id: "history-1", text: "Inspecting the fixture.", metrics: { timestamp: 1_000, completedAt: 2_000 } },
+    { kind: "tool", id: "history-2", name: "read", status: "succeeded", args: { path: "a.ts" }, output: "a\n", metrics: { timestamp: 2_000, completedAt: 3_000 } },
+  ];
+  // The page keeps the same open keys through the turn: what the reader opened while the row was live stays open once
+  // the refreshed transcript renames its first item and the row id with it.
+  const expandedActivityIds = new Set(["s:1:steps", "s:1:step:0"]);
+  const before = await renderWorkerSession("running", { streaming: true, transcript: live, expandedActivityIds });
+  assert.match(before, /data-chat-row-key=streaming-thinking/u);
+  assert.match(before, /role="group" aria-label="Steps" tabindex="0"/u);
+  assert.match(before, /class="chat-activity-message"/u, "the reasoning body is open while the row is live");
+  const after = await renderWorkerSession("idle", { transcript: settled, expandedActivityIds });
+  assert.match(after, /data-chat-row-key=history-1/u, "the row's id changed at settle");
+  assert.match(after, /role="group" aria-label="Steps" tabindex="0"/u, "the open Steps list stays open");
+  assert.match(after, /class="chat-activity-message"><p>Inspecting the fixture\.<\/p>/u, "and the open step body with it");
+});
+
+test("a temp path earns no source unless the conversation works there", async () => {
   const transcript = [
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "/tmp/hui-fixture/scratch.log" }, output: "https://github.com/DaniFdz/HUI/pull/580\n" },
   ];
-  const elsewhere = await renderWorkerSession("idle", { transcript });
-  assert.doesNotMatch(elsewhere, /tool-call-chip--file/u, "a temp file the conversation does not work in earns no chip");
-  assert.match(elsewhere, /<a class="tool-call-chip tool-call-chip--pr" href=https:\/\/github\.com\/DaniFdz\/HUI\/pull\/580/u, "the link the same call printed still does");
+  const elsewhere = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:1:sources"]) });
+  assert.match(elsewhere, /chat-reasoning-summary__sources-label"?>1 source<\/span>/u);
+  assert.match(elsewhere, /aria-label="?1 source"?/u);
+  assert.doesNotMatch(elsewhere, /hui-file-ref/u, "a temp file the conversation does not work in earns no source");
+  assert.match(elsewhere, /href="?https:\/\/github\.com\/DaniFdz\/HUI\/pull\/580/u, "the link the same call printed still does");
   // The session's own directory is what the rule reads, so one rooted in the temp tree keeps its file.
-  const there = await renderWorkerSession("idle", { transcript, session: {
+  const there = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:1:sources"]), session: {
     id: "s", title: "Build", group: "", cwd: "/tmp/hui-fixture", displayCwd: "devbox:/tmp/hui-fixture", tool: "durable", status: "idle", worker: { id: "w", name: "devbox" },
   } });
-  assert.match(there, /<span class="tool-call-chip tool-call-chip--file"><hui-file-ref data-path=\/tmp\/hui-fixture\/scratch\.log>/u);
+  assert.match(there, /<hui-file-ref class="chat-reasoning-summary__source-link" data-path="?\/tmp\/hui-fixture\/scratch\.log"?>/u);
 });
 
-test("an opened call still draws its own body, and a closed trail draws neither a row nor the reasoning", async () => {
+test("a closed card draws no row, no reasoning body and no call body; each waits for its own open", async () => {
   const transcript = [
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "thinking", id: "th", text: "Inspecting the fixture." },
     { kind: "tool", id: "t1", name: "bash", status: "succeeded", args: { command: "echo hi" }, output: "hi" },
   ];
   const closed = await renderWorkerSession("idle", { transcript });
-  assert.doesNotMatch(closed, /chat-activity-group__body/u);
-  assert.doesNotMatch(closed, /tool-call-group__disclosure/u, "no tool card sits outside the fold");
-  assert.doesNotMatch(closed, /tool-call-row/u);
+  assert.doesNotMatch(closed, /chat-reasoning-summary__step-toggle/u);
+  assert.doesNotMatch(closed, /chat-reasoning-summary__step-body/u);
+  assert.doesNotMatch(closed, /chat-activity-message/u);
   assert.doesNotMatch(closed, /chat-tool-msg-body/u);
-  assert.doesNotMatch(closed, /Inspecting the fixture\./u, "no reasoning sits outside the fold");
-  const trailOpen = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:th"]) });
-  assert.match(trailOpen, /<span class=tool-call-row__title>Ran echo hi<\/span>/u);
-  assert.match(trailOpen, /Inspecting the fixture\./u);
-  assert.doesNotMatch(trailOpen, /class="chat-tool-msg-body"/u, "the call's own body waits for its row");
-  const rowOpen = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:th", "s:tool:2:t1"]) });
+  assert.doesNotMatch(closed, /Inspecting the fixture\./u, "no reasoning text sits outside the steps");
+  const stepsOpen = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:1:steps"]) });
+  assert.match(stepsOpen, /step-label"?>Inspecting the fixture\.<\/span>/u);
+  assert.match(stepsOpen, /step-label"?>Ran echo hi<\/span>/u);
+  assert.doesNotMatch(stepsOpen, /chat-activity-message/u, "the reasoning body waits for its row");
+  assert.doesNotMatch(stepsOpen, /class="chat-tool-msg-body"/u, "the call's own body waits for its row");
+  const rowOpen = await renderWorkerSession("idle", {
+    transcript,
+    expandedActivityIds: new Set(["s:1:steps", "s:1:step:0", "s:1:step:1"]),
+  });
+  assert.match(rowOpen, /class="chat-activity-message"/u);
   assert.match(rowOpen, /class="chat-tool-msg-body"/u);
   assert.match(rowOpen, /chat-tool-term__out/u);
 });
 
-test("a chip click never toggles the trail it hangs on", async () => {
+test("a card's sources and steps toggles expand only their own keys", async () => {
   const { renderHome } = await import("./home.ts");
-  const view = renderHome(await workerSession("idle", { transcript: [
-    { kind: "message", id: "u", role: "user", text: "go" },
-    { kind: "tool", id: "t1", name: "bash", status: "succeeded", args: { command: "gh pr view 580" }, output: "https://github.com/DaniFdz/HUI/pull/580" },
-  ] }) as unknown as import("./home.ts").HomeProps);
-  const click = clickHandler(view, 'class="chat-activity-trail__chips"');
-  assert.equal(typeof click, "function", "the chips bind their own click handler");
-  let stopped = false;
-  click!({ stopPropagation: () => { stopped = true; } } as unknown as MouseEvent);
-  assert.equal(stopped, true, "a chip's click, and the keypress that fires one, never reaches the summary");
+  const calls: [string, boolean][] = [];
+  const view = renderHome(await workerSession("idle", {
+    transcript: [
+      { kind: "message", id: "u", role: "user", text: "go" },
+      { kind: "tool", id: "t1", name: "bash", status: "succeeded", args: { command: "gh pr view 580" }, output: "https://github.com/DaniFdz/HUI/pull/580" },
+    ],
+    onActivityExpanded: (key: string, open: boolean) => calls.push([key, open]),
+  }) as unknown as import("./home.ts").HomeProps);
+  const sources = clickHandler(view, 'class="chat-reasoning-summary__sources-toggle"');
+  assert.equal(typeof sources, "function", "the sources toggle binds its own click handler");
+  sources!({} as unknown as MouseEvent);
+  const steps = clickHandler(view, 'class="chat-reasoning-summary__steps-toggle"');
+  assert.equal(typeof steps, "function", "the steps toggle binds its own click handler");
+  steps!({} as unknown as MouseEvent);
+  assert.deepEqual(calls, [["s:1:sources", true], ["s:1:steps", true]]);
+  // A source link itself is an anchor, never a second fold.
+  assert.match(readFileSync(new URL("./chat/reasoning-summary.ts", import.meta.url), "utf8"), /<a class="chat-reasoning-summary__source-link" href=\$\{reference\.href\}/u);
+  // Arrow-key navigation walks the buttons alone; an open model details block is never a stop on that path.
+  const cardSource = readFileSync(new URL("./chat/reasoning-summary.ts", import.meta.url), "utf8");
+  assert.match(cardSource, /'button\[data-rs-highlight="kind"\]' : 'button\[data-rs-highlight="model"\]'/u);
 });
 
-test("thinking renders as plain intermediate text without a reasoning label", () => {
-  const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
-  const item = source.slice(source.indexOf("function renderActivityItem("), source.indexOf("/** What an open trail draws"));
+test("two activity rows that share a tool id open their steps independently", async () => {
+  const transcript = [
+    { kind: "message", id: "u1", role: "user", text: "one" },
+    { kind: "tool", id: "x", name: "bash", status: "succeeded", args: { command: "echo one" }, output: "one" },
+    { kind: "message", id: "a1", role: "assistant", text: "done one" },
+    { kind: "message", id: "u2", role: "user", text: "two" },
+    { kind: "tool", id: "x", name: "bash", status: "succeeded", args: { command: "echo two" }, output: "two" },
+    { kind: "message", id: "a2", role: "assistant", text: "done two" },
+  ];
+  const firstOpen = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:1:steps"]) });
+  assert.equal(firstOpen.split('class="chat-reasoning-summary__step-toggle"').length - 1, 1, "only the first row's steps open");
+  assert.match(firstOpen, /step-label"?>Ran echo one<\/span>/u);
+  assert.doesNotMatch(firstOpen, /step-label"?>Ran echo two<\/span>/u);
+  const secondOpen = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:4:steps"]) });
+  assert.equal(secondOpen.split('class="chat-reasoning-summary__step-toggle"').length - 1, 1, "only the second row's steps open");
+  assert.match(secondOpen, /step-label"?>Ran echo two<\/span>/u);
+  assert.doesNotMatch(secondOpen, /step-label"?>Ran echo one<\/span>/u);
+  const bothOpen = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:1:steps", "s:4:steps"]) });
+  assert.equal(bothOpen.split('class="chat-reasoning-summary__step-toggle"').length - 1, 2, "their keys differ, so both stay open independently");
+});
 
-  assert.match(item, /class="chat-activity-message"/u);
-  assert.match(item, /item\.kind === "error"/u);
-  assert.doesNotMatch(source, /_Reasoning:_/);
-  assert.doesNotMatch(source, /class="chat-thinking"/);
+test("thinking renders as plain intermediate text inside the steps, never with a reasoning label", () => {
+  const source = readFileSync(new URL("./chat/reasoning-summary.ts", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("function stepBody("), source.indexOf("function renderStepRow("));
+  assert.match(body, /class="chat-activity-message">\$\{renderMarkdown\(item\.text\)\}/u);
+  assert.match(body, /item\.kind === "error"/u);
+  assert.match(body, /class="chat-run-error" role="alert"/u);
+  assert.doesNotMatch(source, /_Reasoning:_/u);
+  assert.doesNotMatch(source, /class="chat-thinking"/u);
+  assert.doesNotMatch(readFileSync(new URL("./home.ts", import.meta.url), "utf8"), /_Reasoning:_|class="chat-thinking"/u);
 });
 
 test("the primary runtime working state is contextual and child activity remains explicit", () => {
@@ -2457,7 +2515,7 @@ test("what an agent sends shows its target: a bot by handle or name, the calling
   // No target yet (its arguments still on their way): an ordinary tool row, never "Sending to @".
   const pending = html.slice(html.indexOf("data-chat-row-key=pending"));
   assert.doesNotMatch(pending, /chat-handoff/u);
-  assert.match(pending, /tool-call-group/u);
+  assert.match(pending, /chat-reasoning-summary/u);
 });
 
 test("an unanswered questionnaire reads as expired with what it asked, never as declined", async () => {
@@ -2481,7 +2539,7 @@ test("an unanswered questionnaire reads as expired with what it asked, never as 
   assert.match(row("declined"), /You declined to answer\./u);
 });
 
-test("a long conversation renders its latest rows and offers the earlier ones; a folded tool group renders no calls", async () => {
+test("a long conversation renders its latest rows and offers the earlier ones; a closed card renders no steps", async () => {
   const { TRANSCRIPT_WINDOW_ROWS } = await import("../lib/chat-projection.ts");
   const transcript = Array.from({ length: TRANSCRIPT_WINDOW_ROWS + 10 }, (_, index) => [
     { kind: "message", id: `u${index}`, role: "user", text: `Step ${index}` },
@@ -2495,56 +2553,85 @@ test("a long conversation renders its latest rows and offers the earlier ones; a
   assert.doesNotMatch(latest, /Step 0</u);
   assert.match(latest, /Done 59</u);
   assert.match(latest, /class="chat-history-boundary__action" @click=>Show earlier messages</u);
-  assert.match(latest, /<span class=chat-activity-group__label chat-activity-trail__label>Used 1 tool · 1 run<\/span>/u);
-  assert.doesNotMatch(latest, /tool-call-row/u, "a folded group renders no call rows");
+  assert.match(latest, /class="?chat-reasoning-summary__label"?>Reasoned<\/span>/u);
+  assert.doesNotMatch(latest, /chat-reasoning-summary__step-toggle/u, "a closed card renders no step rows");
   const all = await renderWorkerSession("idle", { transcript, transcriptWindowStart: 0 });
   assert.match(all, /Step 0</u);
   assert.doesNotMatch(all, /Show earlier messages/u);
-  const open = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set([`s:t${TRANSCRIPT_WINDOW_ROWS + 9}`]) });
-  assert.match(open, /<span class=tool-call-row__title>Ran echo step-59<\/span>/u, "an opened group names each call");
+  const lastTurn = TRANSCRIPT_WINDOW_ROWS + 9;
+  const lastActivity = `s:${lastTurn * 3 + 1}`;
+  const open = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set([`${lastActivity}:steps`]) });
+  assert.match(open, /step-label"?>Ran echo step-59<\/span>/u, "an opened steps list names each call");
   assert.doesNotMatch(open, /class="chat-tool-msg-body"/u, "a call's body waits for its own row to open");
-  // t59 is the third item of its turn: 59 turns before it, two items each, plus the prompt.
-  const rowOpen = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set([`s:t${TRANSCRIPT_WINDOW_ROWS + 9}`, "s:tool:178:t59"]) });
+  const rowOpen = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set([`${lastActivity}:steps`, `${lastActivity}:step:0`]) });
   assert.match(rowOpen, /class="chat-tool-msg-body"/u);
   assert.match(rowOpen, /chat-tool-term__out/u);
 });
 
-test("an opened tool call scrolls inside its own card, and no inner block adds a second vertical scrollbar", () => {
+test("an opened tool call scrolls inside its own well in the step, and no inner block adds a second vertical scrollbar", () => {
   const styles = readStyles("../styles/openclaw-chat.css").replace(/\/\*[\s\S]*?\*\//gu, "");
+  /** One selector with every `:is(a, b)` group expanded, so a grouped rule answers each selector it names. */
+  const expandIs = (selector: string): string[] => {
+    const normalized = selector.replace(/\s+/gu, " ").trim();
+    const match = /^(.*?):is\(([^()]*)\)(.*)$/u.exec(normalized);
+    if (!match) return [normalized];
+    return (match[2] ?? "").split(",").flatMap((part) => expandIs(`${match[1] ?? ""}${part}${match[3] ?? ""}`));
+  };
+  /** Every selector a rule prelude names, split at top-level commas. */
+  const selectorsOf = (prelude: string): string[] => {
+    const parts: string[] = [];
+    let depth = 0;
+    let current = "";
+    for (const character of prelude) {
+      if (character === "(") depth += 1;
+      if (character === ")") depth -= 1;
+      if (character === "," && depth === 0) {
+        parts.push(current);
+        current = "";
+      } else current += character;
+    }
+    parts.push(current);
+    return parts.flatMap(expandIs);
+  };
   /** Every declaration of every rule whose selector list holds `selector` whole, so a grouped or @media rule counts too. */
   const declarationsOf = (selector: string): string[] => {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-    const rule = new RegExp(`(?<=^|[{};])\\s*([^{};]*?${escaped}[^{};]*?)\\s*\\{([^}]*)\\}`, "gu");
-    const holds = (prelude: string) => {
-      let depth = 0;
-      for (const part of prelude.split(",")) {
-        if (depth === 0 && part.trim() === selector) return true;
-        depth += (part.match(/\(/gu)?.length ?? 0) - (part.match(/\)/gu)?.length ?? 0);
-      }
-      return false;
-    };
+    const rule = /(?<=^|[{};])\s*([^{};]+?)\s*\{([^{}]*)\}/gu;
     return [...styles.matchAll(rule)]
       .map((match) => ({ prelude: match[1] ?? "", body: match[2] ?? "" }))
-      .filter(({ prelude }) => holds(prelude))
+      .filter(({ prelude }) => selectorsOf(prelude).includes(selector))
       .flatMap(({ body }) => body.split(";").map((line) => line.trim()).filter(Boolean));
   };
   const declares = (selector: string, declaration: RegExp) => declarationsOf(selector).some((line) => declaration.test(line));
-  const body = ".tool-call-row .chat-tool-msg-body";
-  const out = ".tool-call-row .chat-tool-term__out";
-  const block = ".tool-call-row .chat-tool-card__block-content";
-  const calls = ".tool-call-row .chat-tool-codemode__calls";
+  const step = ".chat-reasoning-summary__step-body";
+  const body = `${step} .chat-tool-msg-body`;
+  const card = `${body} > .chat-tool-card`;
+  const out = `${step} .chat-tool-term__out`;
+  const block = `${step} .chat-tool-card__block-content`;
+  const calls = `${step} .chat-tool-codemode__calls`;
 
-  // The well is the one scroll container of the card: it scrolls its own overflow instead of clipping it.
+  // The well is the one scroll container of the opened call: it scrolls its own overflow, capped like the old row's.
   assert.ok(declares(body, /^overflow(?:-y)?:\s*auto$/u), "the opened call's well scrolls vertically");
   assert.ok(!declares(body, /^overflow(?:-y)?:\s*hidden$/u), "the well never clips what it cannot scroll");
-  assert.ok(declares(".chat-tool-msg-body", /^max-height:\s*min\(520px, 60vh\)$/u), "a call stays capped while it scrolls");
+  assert.ok(declares(body, /^max-height:\s*min\(520px, 60vh\)$/u), "a call stays capped while it scrolls");
+  // The well resets the base card frame into the inset the old tool row gave it.
+  for (const [declaration, label] of [
+    [/^margin:\s*0$/u, "margin"],
+    [/^padding:\s*2px 0 0$/u, "padding"],
+    [/^border:\s*0$/u, "border"],
+    [/^border-radius:\s*0$/u, "radius"],
+  ] as const) assert.ok(declares(body, declaration), `the well's ${label} resets the base card frame`);
+  // The card inside the well is one quiet, contained frame.
+  assert.ok(declares(card, /^padding:\s*2px 0$/u), "the card keeps its quiet padding");
+  assert.ok(declares(card, /^border:\s*1px solid var\(--border\)$/u), "the card keeps its border");
+  assert.ok(declares(card, /^border-radius:\s*var\(--radius-md\)$/u), "the card keeps its radius");
+  assert.ok(declares(card, /^overflow:\s*hidden$/u), "the card clips its own corners");
+  assert.ok(declares(card, /^background:\s*color-mix\(in srgb, var\(--bg-elevated\) 55%, transparent\)$/u), "the card keeps its tint");
 
   // Horizontal containment stays: an unbroken line scrolls sideways inside its block, never widening the card or the page.
-  for (const selector of [body, out, block]) assert.ok(declares(selector, /^max-width:\s*100%$/u), `${selector} keeps max-width: 100%`);
-  // The body and the terminal output also keep the min-width: 0 the containment group gives them; a block-level pre's own
-  // min-width is already 0, which is why the group never lists it.
-  for (const selector of [body, out]) assert.ok(declares(selector, /^min-width:\s*0$/u), `${selector} keeps min-width: 0`);
+  for (const selector of [body, card, out, block]) assert.ok(declares(selector, /^max-width:\s*100%$/u), `${selector} keeps max-width: 100%`);
+  for (const selector of [body, card, out]) assert.ok(declares(selector, /^min-width:\s*0$/u), `${selector} keeps min-width: 0`);
   assert.ok(declares(out, /^overflow-x:\s*auto$/u), "a long output line scrolls sideways in its own pre");
+  assert.ok(declares(out, /^overflow-y:\s*hidden$/u), "a terminal output pre never adds a vertical scrollbar");
   assert.ok(declares(block, /^overflow-x:\s*auto$/u), "a long block line scrolls sideways in its own pre");
 
   // The inner blocks release their own caps, so the well holds one scrollbar and the whole tail is reachable through it.
@@ -2557,13 +2644,9 @@ test("an opened tool call scrolls inside its own card, and no inner block adds a
     );
   }
 
-  // The fix adds scroll only: the well keeps today's own padding, border and height, so a short call draws exactly as before.
-  assert.deepEqual(
-    declarationsOf(body).filter((line) => /^(?:height|min-height|max-height|padding(?:-[a-z]+)?|border(?:-(?!radius)[a-z]+)?):/u.test(line)).sort(),
-    ["border: 0", "padding-left: 13px", "padding: 0 12px 8px 41px", "padding: 2px 10px 10px", "padding: 2px 14px 12px 41px"],
-    "the well's own geometry is today's",
-  );
-
+  // A narrow viewport pulls the well left so the call still fits its card.
+  assert.match(styles, /@media \(max-width: 460px\) \{\s*\.chat-reasoning-summary__step-body \{ padding-left: 12px; \}/u,
+    "a narrow card gives the step body back its left room");
   // The generic tool card's code block is never a second vertical scroller: closed it clips at its cap with the fade mask,
   // open it releases the cap so the well scrolls the whole body, and no rule gives it its own vertical scrollbar.
   const code = ".tool-code__content";
@@ -2585,6 +2668,7 @@ test("an opened tool call scrolls inside its own card, and no inner block adds a
     "an opened block releases its cap to the well",
   );
   assert.ok(declares(codeOpen, /^overflow:\s*visible$/u), "an opened block keeps no inner scroll container");
+
 });
 
 test("suggested tasks are folded rows at the transcript's live edge, not an overlay", async () => {

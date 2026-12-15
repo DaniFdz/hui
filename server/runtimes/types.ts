@@ -204,7 +204,9 @@ export type TranscriptAttachment = {
   source?: { message: number; image: number } | { message: number; file: number };
 };
 
-export type TranscriptEntry = { metrics?: TranscriptMetrics } & (
+/** `model` (`provider/modelId`) and `thinkingLevel` say which model and effort produced an assistant message's entries;
+ * neither is set on a user message or on an entry a runtime could not attribute. */
+export type TranscriptEntry = { metrics?: TranscriptMetrics; model?: string; thinkingLevel?: string } & (
   | {
       kind: "message";
       role: "user" | "assistant";

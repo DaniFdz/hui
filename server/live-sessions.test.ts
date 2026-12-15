@@ -1198,7 +1198,11 @@ test("a primary failure before output retries once on the configured fallback", 
   };
 
   const notices: unknown[] = [];
-  manager.subscribe("fallback", (message) => { if (message.kind === "event" && message.event.type === "notice") notices.push(message.event); });
+  const models: RuntimeModel[] = [];
+  manager.subscribe("fallback", (message) => {
+    if (message.kind === "event" && message.event.type === "notice") notices.push(message.event);
+    if (message.kind === "model") models.push(message.model);
+  });
   await manager.prompt("fallback", "keep working");
   session.history = [
     { kind: "message", role: "user", text: "keep working" },
@@ -1220,6 +1224,10 @@ test("a primary failure before output retries once on the configured fallback", 
   assert.deepEqual(session.prompts, ["keep working", "keep working"], "fallback is attempted only once");
   await restored;
   assert.deepEqual(session.switched, ["anthropic/sonnet", "openai/gpt"], "the session returns to its own model");
+  assert.deepEqual(models, [
+    { provider: "anthropic", id: "sonnet", name: "sonnet" },
+    { provider: "openai", id: "gpt", name: "gpt" },
+  ], "the browser is told the fallback model before the retry and its own model again on restore");
 });
 
 test("a primary failure whose fallback is the same model retries nothing and says nothing", async () => {
@@ -1613,7 +1621,9 @@ test("a runtime error's process output reaches diagnostics but never the browser
   assert.deepEqual(seen.flatMap((message) => message.kind === "event" ? [message.event] : []), [
     { type: "error", message: "pi exited with code 1" },
   ]);
-  assert.deepEqual(manager.transcript(record.id).at(-1), { kind: "error", message: "pi exited with code 1" });
+  assert.deepEqual(manager.transcript(record.id).at(-1), {
+    model: "anthropic/sonnet", thinkingLevel: "medium", kind: "error", message: "pi exited with code 1",
+  });
 });
 
 test("a turn that settles on a provider error is logged once with its cause", async () => {
@@ -2469,10 +2479,16 @@ test("a reconnect snapshot replays the projected in-flight turn and settle repla
   const watched = manager.watch("replay", () => {});
   assert.deepEqual(watched.snapshot.transcript.slice(-5), [
     { kind: "message", role: "user", text: "stream this" },
-    { kind: "thinking", text: "checking" },
-    { kind: "tool", id: "call-1", name: "read", args: { path: "a.txt" }, output: "partial", failed: false },
-    { kind: "tool", id: "call-2", name: "codemode", args: { code: "x" }, details: { calls } },
-    { kind: "message", role: "assistant", text: "Hello " },
+    { model: "anthropic/sonnet", thinkingLevel: "medium", kind: "thinking", text: "checking" },
+    {
+      model: "anthropic/sonnet", thinkingLevel: "medium",
+      kind: "tool", id: "call-1", name: "read", args: { path: "a.txt" }, output: "partial", failed: false,
+    },
+    {
+      model: "anthropic/sonnet", thinkingLevel: "medium",
+      kind: "tool", id: "call-2", name: "codemode", args: { code: "x" }, details: { calls },
+    },
+    { model: "anthropic/sonnet", thinkingLevel: "medium", kind: "message", role: "assistant", text: "Hello " },
   ]);
   assert.equal(watched.snapshot.status, "running");
   watched.unsubscribe();
@@ -2484,6 +2500,36 @@ test("a reconnect snapshot replays the projected in-flight turn and settle repla
   started[0]?.emit({ type: "settled" });
   assert.deepEqual(manager.snapshot("replay").transcript, started[0]!.history);
   assert.equal(manager.snapshot("replay").status, "idle");
+});
+
+test("streamed transcript rows carry the model and effort they started under, even across a mid-call switch", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  manager.ensure(recordFor("attributed-projection"));
+  await waitForBoot(manager, "attributed-projection");
+  const session = started[0]!;
+  await manager.prompt("attributed-projection", "go");
+
+  session.thinking = "high";
+  session.emit({ type: "thinking", delta: "plan" });
+  session.emit({ type: "tool_start", id: "call-1", name: "read", args: { path: "a.txt" } });
+  // The runtime switches model and effort while the call runs: the row it completes keeps the origin it started under.
+  await session.setModel("openai", "gpt");
+  session.thinking = "low";
+  session.emit({ type: "tool_update", id: "call-1", name: "read", output: "par" });
+  session.emit({ type: "tool_end", id: "call-1", name: "read", output: "done", failed: false });
+  session.emit({ type: "text", delta: "answer" });
+
+  const watched = manager.watch("attributed-projection", () => {});
+  assert.deepEqual(watched.snapshot.transcript.slice(-3), [
+    { model: "anthropic/sonnet", thinkingLevel: "high", kind: "thinking", text: "plan" },
+    {
+      model: "anthropic/sonnet", thinkingLevel: "high",
+      kind: "tool", id: "call-1", name: "read", args: { path: "a.txt" }, output: "done", failed: false,
+    },
+    { model: "openai/gpt", thinkingLevel: "low", kind: "message", role: "assistant", text: "answer" },
+  ], "a mid-turn snapshot carries each row's start attribution, and a later row takes the new origin");
+  watched.unsubscribe();
 });
 
 test("a failed history refresh settles idle without replacing the streamed projection", async () => {

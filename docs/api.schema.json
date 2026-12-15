@@ -14689,6 +14689,12 @@
             "metrics": {
               "$ref": "#/$defs/TranscriptMetrics"
             },
+            "model": {
+              "type": "string"
+            },
+            "thinkingLevel": {
+              "type": "string"
+            },
             "kind": {
               "type": "string",
               "const": "message"
@@ -14796,6 +14802,12 @@
             "metrics": {
               "$ref": "#/$defs/TranscriptMetrics"
             },
+            "model": {
+              "type": "string"
+            },
+            "thinkingLevel": {
+              "type": "string"
+            },
             "kind": {
               "type": "string",
               "const": "thinking"
@@ -14815,6 +14827,12 @@
           "properties": {
             "metrics": {
               "$ref": "#/$defs/TranscriptMetrics"
+            },
+            "model": {
+              "type": "string"
+            },
+            "thinkingLevel": {
+              "type": "string"
             },
             "kind": {
               "type": "string",
@@ -14845,6 +14863,12 @@
           "properties": {
             "metrics": {
               "$ref": "#/$defs/TranscriptMetrics"
+            },
+            "model": {
+              "type": "string"
+            },
+            "thinkingLevel": {
+              "type": "string"
             },
             "kind": {
               "type": "string",

@@ -41,7 +41,9 @@ export type { GitCheckoutInfo } from "./schema/local-paths.ts";
 /** `url` is an opaque gateway route (or a local data URL while pending) for images. */
 export type TranscriptAttachment = { name: string; kind?: "image" | "file"; mimeType?: string; url?: string };
 
-export type TranscriptEntry = { metrics?: TranscriptMetrics } & (
+/** `model` (`provider/modelId`) and `thinkingLevel` say which model and effort produced an assistant message's entries;
+ * neither is set on a user message or on an entry a runtime could not attribute. */
+export type TranscriptEntry = { metrics?: TranscriptMetrics; model?: string; thinkingLevel?: string } & (
   | {
       kind: "message";
       id?: string;
@@ -104,7 +106,7 @@ export type RuntimeEvent =
  * sends user/assistant messages, so tool calls and errors are client-side
  * additions that keep their place in the conversation.
  */
-export type TranscriptItem = { metrics?: TranscriptMetrics } & (
+export type TranscriptItem = { metrics?: TranscriptMetrics; model?: string; thinkingLevel?: string } & (
   | { kind: "message"; id: string; entryId?: string; role: "user" | "assistant"; text: string; attachments?: readonly (string | TranscriptAttachment)[]; pending?: boolean; failed?: boolean }
   | ({ kind: "call"; id: string } & CallRecord)
   | { kind: "compaction"; id: string; summary: string; tokensBefore: number }
