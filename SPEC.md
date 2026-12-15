@@ -2902,6 +2902,22 @@ composer. The folded row, Enter on it or Escape opens the card again where the
 operator left it; Escape on the folded row opens it rather than declining the
 questions. A new call's card, and a reload, open unfolded.
 
+The card keeps the answer once it is sent. *Submit*, *Cancel* and Escape
+answer at once — the answer is on its way before anything is drawn — and the
+questions and the footer give way to one row saying *Answer sent*, *Answers
+sent* when the card asked several, or *Cancelled* when the operator declined,
+beside what was recorded: the pick, the typed words or a slider's value as it
+reads, and on a card of several questions the share of them answered, *2 of 3*,
+only when one was left blank. Nothing on that row is a control, so a
+second submit, a key or a fold does nothing, and focus leaves the card as the
+questions go, back to the composer once the answer has landed. The card
+collapses once to that row, over 300ms from the height it was read at, and the
+row then stays above the composer for the rest of the chat, under every later
+turn, until a new question takes its place or the operator leaves the session;
+a window that asked for less motion is handed the row at once. An answer the
+gateway refuses puts the questions back exactly as they were, with focus on the
+question the card is showing.
+
 The agent learns each answer as `"question"="answer"` (several joined by
 commas, a chosen option's Markdown preview after it; an HTML mockup is not
 echoed back; a slider's value as it reads, such
@@ -5901,7 +5917,12 @@ that waits.
   “<header>”, or cancel.*, instead of committing half a decision. A card whose
   committed answer did not reach its session keeps what the operator picked and
   typed, and a board read draws a stored answer back as picked, so a reload never
-  loses a decision the gateway holds.
+  loses a decision the gateway holds. A card the gateway delivered the answer
+  to confirms it where it stands: its options and its actions give way to one
+  row saying *Answer sent*, the head still naming the decision it was, and the
+  card folds closed from the height it was read at before the board is read
+  again and takes it off the lane — a window that asked for less motion has it
+  go at once.
 - **The activity monitor is unchanged** and sits beside the lanes from 1200px
   and below them otherwise.
 

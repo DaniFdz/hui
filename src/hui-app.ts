@@ -4089,6 +4089,7 @@ export class HuiApp extends HuiElement {
         filters: this.dashboard.filters,
         busy: this.dashboard.busy,
         busyAskIds: this.dashboard.busyAskIds,
+        resolvingAskIds: this.dashboard.resolvingAskIds,
         actionError: this.dashboard.actionError,
         now: Date.now(),
         onTab: this.dashboard.setTab,

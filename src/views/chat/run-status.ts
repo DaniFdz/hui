@@ -24,6 +24,7 @@ import { ref } from "lit/directives/ref.js";
 import { keyed } from "lit/directives/keyed.js";
 import type { SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
 import { compactRelativeTime } from "../../lib/bots/roster.ts";
+import { prefersReducedMotion } from "../../lib/motion.ts";
 import { mountEditorAtEnd } from "../../lib/composer/textarea.ts";
 import { formatChangePercent, formatMetricValue, formatSignedValue, goalMeasure } from "../../lib/goal-attempts.ts";
 import {
@@ -482,11 +483,6 @@ function pinRunStatusPanel(popover: RunStatusPopover, trigger: HTMLElement): voi
   if (height > 0) popover.distance = -height;
   const actionsGroup = trigger.closest(".chat-pane__header-actions");
   popover.skidding = actionsGroup ? actionsGroup.getBoundingClientRect().right - trigger.getBoundingClientRect().right : 0;
-}
-
-/** Whether this window asked for no motion; a morph then never starts and the panel opens and closes at once. */
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 /** The shell's own timing for the morph, read from the panel it animates so the CSS and the animation cannot drift. */
