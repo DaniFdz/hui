@@ -396,8 +396,11 @@ test("the primary chat uses the OpenClaw transcript and composer hierarchy", () 
   // draws; the chat view itself only places the trail.
   const toolCard = readFileSync(new URL("./chat/tool-call-group.ts", import.meta.url), "utf8");
   assert.match(toolCard, /class="chat-tool-card__header"/);
-  assert.match(toolCard, /class="chat-tool-card__block-content"/);
+  assert.match(toolCard, /class="chat-tool-card__block-header"/);
+  assert.match(toolCard, /<hui-tool-code /);
+  assert.doesNotMatch(toolCard, /class="chat-tool-card__block-content"/, "the generic body draws its blocks through the shared code element");
   assert.match(source, /renderToolCallGroup\(tools, \{/);
+  assert.match(source, /copiedId: props\.copiedId/u, "the trail passes the copied key through to its tool card");
   assert.doesNotMatch(styles, /\.chat-tool-msg-body pre\s*\{/);
   assert.match(source, /class="chat-group \$\{row\.role\} chat-group--with-footer \$\{row\.id === latestAssistantRowId/);
   assert.match(source, /<div class="agent-chat__composer-shell"/);
@@ -2319,6 +2322,28 @@ test("an opened tool call scrolls inside its own card, and no inner block adds a
     ["border: 0", "padding-left: 13px", "padding: 0 12px 8px 41px", "padding: 2px 10px 10px", "padding: 2px 14px 12px 41px"],
     "the well's own geometry is today's",
   );
+
+  // The generic tool card's code block is never a second vertical scroller: closed it clips at its cap with the fade mask,
+  // open it releases the cap so the well scrolls the whole body, and no rule gives it its own vertical scrollbar.
+  const code = ".tool-code__content";
+  const codeClosed = ".tool-code:not(.is-open) .tool-code__content";
+  const codeShort = ".tool-code.is-short:not(.is-open) .tool-code__content";
+  const codeOpen = ".tool-code.is-open .tool-code__content";
+  for (const selector of [code, codeClosed, codeShort, codeOpen]) {
+    assert.ok(!declares(selector, /^overflow(?:-y)?:\s*(?:auto|scroll)$/u), `${selector} never adds a vertical scrollbar inside the well`);
+    assert.ok(!declares(selector, /^overflow:\s*(?:auto|scroll)(?:\s+(?:auto|scroll))?$/u), `${selector} adds no inner scroll container`);
+  }
+  assert.deepEqual(
+    declarationsOf(codeClosed).filter((line) => line.startsWith("max-height:")),
+    ["max-height: 220px"],
+    "a closed block clips at its cap",
+  );
+  assert.deepEqual(
+    declarationsOf(codeOpen).filter((line) => line.startsWith("max-height:")),
+    ["max-height: none"],
+    "an opened block releases its cap to the well",
+  );
+  assert.ok(declares(codeOpen, /^overflow:\s*visible$/u), "an opened block keeps no inner scroll container");
 });
 
 test("suggested tasks are folded rows at the transcript's live edge, not an overlay", async () => {
