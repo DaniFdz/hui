@@ -35,7 +35,7 @@ const cases: UseCase[] = [
   {
     id: "SESS-004",
     title: "Choose the model and thinking level for a new session",
-    behaviour: "New Session's one model chip (\"Model: <name> · Thinking: <level>\") opens its model picker (with Search models) and, in the same popover, the reasoning controls: Thinking effort, Speed when the model offers Fast and Autonomy, whose choice is offered there and not carried into the next New Session. Together they set what the session starts on, and the session's own header chip reads the same. The session runs on the chosen model, including a model ID that contains slashes after its provider.",
+    behaviour: "New Session's one model chip (\"Model: <name> · Thinking: <level>\") opens its model picker (with Search models) and, in the same popover, the reasoning controls: Thinking effort and Speed when the model offers Fast; the form's own switch carries the autonomy mode, and the popover does not repeat it. Together they set what the session starts on, and the session's own header chip reads the same model and level while naming the autonomy mode it carries. The session runs on the chosen model, including a model ID that contains slashes after its provider.",
     spec: ["docs/api.md#post-__huisessions", "docs/api.md#model-catalog-selection"],
     surfaces: ["page:new-session", "route:POST /__hui/sessions"],
     journeys: ["session-launch"],
