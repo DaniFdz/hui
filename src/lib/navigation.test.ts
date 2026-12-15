@@ -18,6 +18,7 @@ test("every route kind, page and settings area is covered by the production relo
     page: HUI_PAGES.map((page) => ({ kind: "page", page })),
     settings: ROUTABLE_SETTINGS_PAGES.map((page) => ({ kind: "settings", page })),
     session: [{ kind: "session", id: "fixture" }, { kind: "session", id: "4f0c2d9e-7a1b-4c3d-9e8f-0a1b2c3d4e5f" }],
+    bots: [{ kind: "bots" }],
     bot: [{ kind: "bot", id: "4f0c2d9e-7a1b-4c3d-9e8f-0a1b2c3d4e5f" }, { kind: "bot", id: "scout" }, { kind: "bot", id: "4f0c bot?#" }],
   };
   assert.deepEqual(Object.values(targets).flat().map(navigationPath).sort(), [...routes.app].sort());
@@ -76,8 +77,8 @@ test("only retained settings areas are routable", () => {
   });
 });
 
-test("the old Settings → Sessions URL opens the Sessions page", () => {
-  assert.equal(resolveNavigation("/settings/sessions").path, "/sessions");
+test("Settings → Sessions keeps its settings address", () => {
+  assert.deepEqual(resolveNavigation("/settings/sessions"), { target: { kind: "settings", page: "sessions" }, path: "/settings/sessions" });
 });
 
 test("the old Worktrees page URL opens its Settings page", () => {
@@ -91,13 +92,18 @@ test("session ids are encoded and decoded without changing identity", () => {
   assert.deepEqual(resolveNavigation(path), { target, path });
 });
 
+test("the Bots landing is its own route", () => {
+  assert.deepEqual(resolveNavigation("/bots"), { target: { kind: "bots" }, path: "/bots" });
+  assert.equal(navigationPath({ kind: "bots" }), "/bots");
+});
+
 test("a bot's chat has its own route, distinct from its session's", () => {
   const target = { kind: "bot", id: "4f0c bot?#" } as const;
   const path = navigationPath(target);
   assert.equal(path, "/bots/4f0c%20bot%3F%23");
   assert.deepEqual(resolveNavigation(path), { target, path });
   assert.deepEqual(resolveNavigation("/bots/scout/"), { target: { kind: "bot", id: "scout" }, path: "/bots/scout" });
-  for (const invalid of ["/bots", "/bots/scout/memory", "/bots/%E0%A4%A"]) {
+  for (const invalid of ["/bots/scout/memory", "/bots/%E0%A4%A"]) {
     assert.deepEqual(resolveNavigation(invalid), { target: { kind: "home" }, path: "/" }, invalid);
   }
   assert.deepEqual(settingsReturnTarget({ kind: "bot", id: "scout" }), { kind: "bot", id: "scout" });

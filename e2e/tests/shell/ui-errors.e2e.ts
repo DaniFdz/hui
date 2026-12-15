@@ -32,8 +32,8 @@ test("a request that could not reach the gateway reaches Logs as one ui entry wi
   await hui.network("offline");
   await goTo("Usage");
   await expect(title).toHaveText("Usage");
-  await goTo("Sessions");
-  await expect(title).toHaveText("Sessions");
+  await goTo("Dashboard");
+  await expect(screen.getByTestId("dashboard")).toBeVisible();
   await goTo("Usage");
   await expect(title).toHaveText("Usage");
 

@@ -12,7 +12,7 @@ test("Hide takes a bot off the roster, Show hidden lists it with a Hidden tag, U
   const others = (await bots()).filter((bot) => bot.id !== napper.id);
   try {
     await hui.open("/");
-    await screen.getByRole("tab", "Bots").tap();
+    await screen.getByLabel("Primary navigation").getByLabel(/^Bots(?:, unread)?$/u).tap();
     const row = screen.getByLabel(/^Napper,/u);
     const menu = screen.getByRole("button", "Actions for Napper");
     await expect(row).toBeVisible();

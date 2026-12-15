@@ -5,7 +5,7 @@ import { startMcpOAuthServer } from "../../fixtures/mcp-oauth-server.ts";
 
 test("Connectors page ships preconfigured defaults, adds, filters, inspects in detail drawer and normal chats toggle them from nested + submenu", { tags: ["PAGE-049"] }, async ({ screen, hui }) => {
   await hui.open("/connectors");
-  await expect(screen.getByLabel("Connectors")).toBeVisible();
+  await expect(screen.getByRole("region", { name: "Connectors" })).toBeVisible();
   for (const name of ["GitHub", "Atlassian", "Datadog", "Figma"]) {
     await expect(screen.getByText(name, { exact: true })).toBeVisible();
   }
