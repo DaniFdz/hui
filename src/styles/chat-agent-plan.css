@@ -6,8 +6,10 @@
  * No backdrop-filter: the card composites nothing behind it.
  */
 
-/* The 16px step disc sits at the card's 13px icon scale, not towering over the 13px step text, while the check
-   (11px) and the ray spinner (13px) inside it keep their original sizes and the rail derives from the same token. */
+/* The 16px step disc sits at the card's 13px icon scale, not towering over the 13px step text. Inside it the tick holds
+   a 12px box — an even 2px inset, so Chromium paints the check centred on whole pixels instead of snapping it half a
+   pixel off — while the 11px drawn check and the 13px ray spinner keep their original sizes, and the rail derives from
+   the same token. */
 .agent-plan {
   container-type: inline-size;
   --agent-plan-marker-size: 16px;
@@ -175,12 +177,12 @@
 }
 
 .agent-plan__mark {
-  width: calc(var(--agent-plan-marker-size) - 5px);
-  height: calc(var(--agent-plan-marker-size) - 5px);
+  width: calc(var(--agent-plan-marker-size) - 4px);
+  height: calc(var(--agent-plan-marker-size) - 4px);
   overflow: visible;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.9px;
+  stroke-width: 1.74px;
   stroke-linecap: round;
   stroke-linejoin: round;
 }

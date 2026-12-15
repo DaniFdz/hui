@@ -43,11 +43,13 @@ test("Task progress stays open, recomputes on request, and survives a reload", {
   await expect(plan.getByRole("listitem").filter({ hasText: "Verify presentation" })).toHaveAttribute("aria-current", "step");
   // The step markers sit at the card's own 13px icon scale: the completed step's disc is a 14 to 16px square that stands
   // within a few pixels of the tray's 13px status icon, instead of a 20px badge towering over the 13px step text beside
-  // it. Only the circle shrank, though: the tick and the ray spinner inside it kept their original 11px and 13px sizes.
+  // it. Only the circle shrank, though: the ray spinner inside it kept its original 13px box, and the tick kept its 11px
+  // drawn size inside a 12px box whose even 2px inset lets it paint centred on whole pixels.
   // Both bounds hold each shape, so neither a tiny dot nor a drifted tray icon slips past.
   const completedMarker = await hui.rect("[data-testid='task-progress'] .agent-plan__step[data-status='completed'] .agent-plan__marker");
   const trayStatusIcon = await hui.rect("[data-testid='task-progress'] .agent-plan__status-icon");
   const completedCheck = await hui.rect("[data-testid='task-progress'] .agent-plan__step[data-status='completed'] .agent-plan__mark");
+  const completedTick = await hui.rect("[data-testid='task-progress'] .agent-plan__step[data-status='completed'] .agent-plan__mark path");
   const runningSpinner = await hui.rect("[data-testid='task-progress'] .agent-plan__step[data-status='in_progress'] .agent-plan__spinner");
   const markerWidth = completedMarker?.width ?? 0;
   const markerHeight = completedMarker?.height ?? 0;
@@ -59,16 +61,29 @@ test("Task progress stays open, recomputes on request, and survives a reload", {
   expect(completedMarker, "the completed step draws its marker on the row").not.toBeNull();
   expect(trayStatusIcon, "and the tray draws its status icon beside the count").not.toBeNull();
   expect(completedCheck, "the completed step draws its check inside the disc").not.toBeNull();
+  expect(completedTick, "and the check draws its tick path inside that box").not.toBeNull();
   expect(runningSpinner, "and the step in hand draws its ray spinner inside the disc").not.toBeNull();
   expect(markerWidth, "the completed marker is a disc at the card's 16px scale, not a 20px badge over the 13px text").toBeLessThanOrEqual(16);
   expect(markerWidth, "nor shrunk below the 14px floor that keeps it read as a disc").toBeGreaterThanOrEqual(14);
   expect(markerHeight, "and it is no taller than that same 16px scale").toBeLessThanOrEqual(16);
   expect(markerHeight, "nor shorter than that 14px floor").toBeGreaterThanOrEqual(14);
   expect(Math.abs(markerWidth - markerHeight), "the marker is a square disc").toBeLessThanOrEqual(1);
-  expect(checkWidth, "the drawn check keeps its original 11px tick rather than shrinking with the disc").toBeGreaterThanOrEqual(10);
-  expect(checkWidth, "and is no wider than that 11px tick").toBeLessThanOrEqual(12);
-  expect(checkHeight, "the check is no taller than that 11px tick").toBeLessThanOrEqual(12);
-  expect(checkHeight, "nor shorter than it").toBeGreaterThanOrEqual(10);
+  expect(checkWidth, "the check's 12px box leaves an even 2px inset in the 16px disc").toBeGreaterThanOrEqual(11.5);
+  expect(checkWidth, "and is no wider than that 12px box").toBeLessThanOrEqual(12.5);
+  expect(checkHeight, "the check's box is no taller than that 12px box").toBeLessThanOrEqual(12.5);
+  expect(checkHeight, "nor shorter than it").toBeGreaterThanOrEqual(11.5);
+  if (completedCheck && completedTick) {
+    const tickCentreX = completedTick.x + completedTick.width / 2;
+    const tickCentreY = completedTick.y + completedTick.height / 2;
+    const checkCentreX = completedCheck.x + completedCheck.width / 2;
+    const checkCentreY = completedCheck.y + completedCheck.height / 2;
+    expect(Math.abs(tickCentreX - checkCentreX), "the tick is centred horizontally in its box, not snapped half a pixel off centre").toBeLessThanOrEqual(0.25);
+    expect(Math.abs(tickCentreY - checkCentreY), "and centred vertically in it").toBeLessThanOrEqual(0.25);
+    expect(completedTick.width, "the tick keeps its original 11px visual width inside the wider box").toBeGreaterThanOrEqual(5);
+    expect(completedTick.width, "and is no wider than that tick").toBeLessThanOrEqual(5.5);
+    expect(completedTick.height, "the tick keeps its original 11px visual height too").toBeGreaterThanOrEqual(3.6);
+    expect(completedTick.height, "and is no taller than it").toBeLessThanOrEqual(4.1);
+  }
   expect(spinnerWidth, "the ray spinner keeps its original 13px box inside the smaller disc").toBeGreaterThanOrEqual(12);
   expect(spinnerWidth, "and is no wider than that 13px box").toBeLessThanOrEqual(14);
   expect(spinnerHeight, "the spinner is no taller than that 13px box").toBeLessThanOrEqual(14);
