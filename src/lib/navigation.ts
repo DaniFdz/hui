@@ -6,6 +6,7 @@ import { HUI_PAGES, type HuiPage } from "./pages.ts";
 
 export const ROUTABLE_SETTINGS_PAGES = [
   "appearance",
+  "sessions",
   "notifications",
   "connection",
   "integrations",
@@ -64,10 +65,6 @@ export function resolveNavigation(pathname: string): NavigationResolution {
   // Worktrees moved into Settings; keep old links working.
   if (segments.length === 1 && segments[0] === "worktrees") {
     return { target: { kind: "settings", page: "worktrees" }, path: "/settings/worktrees" };
-  }
-
-  if (segments.length === 2 && segments[0] === "settings" && segments[1] === "sessions") {
-    return resolveNavigation("/sessions");
   }
 
   if (segments.length === 1 && segments[0] === "bots") {

@@ -61,6 +61,7 @@ import "../components/settings/workers.ts";
 import "../components/settings/extensions.ts";
 import { renderAutomationPage, type AutomationProps } from "./settings-automation.ts";
 import { renderWorktreesPage, type WorktreesPageProps } from "./worktrees.ts";
+import { renderSessionsPage, type SessionsPageProps } from "./sessions.ts";
 import { closeContainingDrawer, toggleDesktopSidebar } from "./shell.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 
@@ -71,6 +72,8 @@ loadViewAssets(() => import("../styles/openclaw-workspaces.css"));
 export type SettingsProps = AutomationProps & {
   page: SettingsPage;
   worktrees: WorktreesPageProps;
+  /** The Sessions registry, shown inside Settings → Sessions. */
+  sessionsPage: SessionsPageProps;
   /** `undefined` while loading, so an empty list is never shown as "none". */
   pi: PiSnapshot | undefined;
   piLoading: boolean;
@@ -1452,7 +1455,7 @@ function renderSecurityPage(props: SettingsProps) {
     }) : nothing}`;
 }
 
-const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "tool-catalog" | "models" | "automation" | "security" | "worktrees" | "workers" | "extensions">, string> = {
+const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "tool-catalog" | "models" | "sessions" | "automation" | "security" | "worktrees" | "workers" | "extensions">, string> = {
   connection: "HUI server, local PI runtime, reconnect behaviour and health.",
   integrations: "Connections to external services such as Jira and GitHub.",
   plugins: "Packages, extensions, permissions and provider adapters.",
@@ -1492,6 +1495,7 @@ function renderSettingsPageBody(props: SettingsProps) {
     case "skills": return renderSkillsPage(props);
     case "tools": return renderToolsPage(props);
     case "tool-catalog": return renderToolCatalogPage(props);
+    case "sessions": return renderSessionsPage(props.sessionsPage);
     case "models": return renderModelsPage(props);
     case "connection": return renderConnectionPage(props);
     case "integrations": return renderIntegrationsPage();
@@ -1588,7 +1592,26 @@ export function renderSettingsSidebar(props: SettingsProps) {
 }
 
 /** The Settings destination's main page, rendered inside the app shell's shared main region. */
+function renderSessionsSettingsPage(props: SettingsProps) {
+  return html`
+    <header class="content-header content-header--settings">
+      <div>
+        <div class="page-title" tabindex="-1" data-testid="settings-page-title">Sessions</div>
+        <div class="page-subtitle">Every session, its runtime and lifecycle.</div>
+      </div>
+    </header>
+    <div class="settings-workspace"><div class="settings-workspace__body">
+      <div class="settings-page settings-page--wide" data-testid="settings-page">
+        <div class="sessions-settings-embed">${renderSessionsPage(props.sessionsPage)}</div>
+      </div>
+    </div>
+    </div>
+  `;
+}
+
+/** The Settings destination's main page, rendered inside the app shell's shared main region. */
 export function renderSettingsMainContent(props: SettingsProps) {
+  if (props.page === "sessions") return renderSessionsSettingsPage(props);
   return html`
     <header class="content-header content-header--settings">
       <div>

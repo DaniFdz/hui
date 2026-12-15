@@ -56,7 +56,6 @@ const dashboardIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentC
 
 export const PRIMARY_NAV = [
   { id: "dashboard", label: "Dashboard", icon: dashboardIcon },
-  { id: "sessions", label: "Sessions", icon: icons.messageSquare },
   { id: "connectors", label: "Connectors", icon: icons.plug },
   { id: "usage", label: "Usage", icon: usageIcon },
 ] as const;
@@ -834,7 +833,6 @@ function sidebarContext(props: ShellProps): SidebarContext {
 }
 
 /** The compact icon-only destination rail: Agents, Bots, page destinations, the gateway picker and Settings. */
-const agentsRailIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" />`}</svg>`;
 const botRailIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<rect x="3" y="11" width="18" height="10" rx="2" /><circle cx="12" cy="5" r="2" /><path d="M12 7v4" /><path d="M8 16h.01M16 16h.01" />`}</svg>`;
 
 /** Left-click navigation shared by the rail: modifiers keep the browser's own link behaviour, and a narrow drawer closes. */
@@ -906,7 +904,7 @@ function renderGatewayPicker(props: ShellProps, rail = false) {
 
 function renderRail(props: ShellProps) {
   const settingsActive = props.settingsOpen === true;
-  const agentsActive = !settingsActive && props.view === "home";
+  const agentsActive = !settingsActive && (props.view === "home" || (props.view === "surface" && props.activePage?.id === "new-session"));
   const botsActive = !settingsActive && (props.view === "bot" || props.view === "bots");
   const botsUnread = props.bots.unread && !botsActive;
   return html`<nav class="shell-rail" aria-label="Primary navigation" data-testid="primary-navigation">
@@ -928,7 +926,7 @@ function renderRail(props: ShellProps) {
       aria-current=${agentsActive ? "page" : "false"}
       draggable="false"
       @click=${(event: MouseEvent) => railLink(event, props.onOpenAgents)}
-    >${agentsRailIcon}<span class="sr-only">Agents</span></a>
+    >${icons.messageSquare}<span class="sr-only">Agents</span></a>
     <a
       href=${navigationPath({ kind: "bots" })}
       class="rail-item ${botsActive ? "rail-item--active" : ""}"
@@ -941,12 +939,7 @@ function renderRail(props: ShellProps) {
     >${botRailIcon}<span class="sr-only">Bots</span>${botsUnread ? html`<span class="rail-item__dot" aria-hidden="true"></span>` : nothing}</a>
     <div class="rail-divider" role="presentation"></div>
     ${PRIMARY_NAV.map((item) => {
-      // The Sessions destination opens the New Session form; the registry page stays reachable at /sessions by address
-      // and the command palette.
-      const opensNewSession = item.id === "sessions";
-      const page = opensNewSession
-        ? props.pages.find((candidate) => candidate.id === "new-session")
-        : props.pages.find((candidate) => candidate.id === item.id);
+      const page = props.pages.find((candidate) => candidate.id === item.id);
       if (!page) return nothing;
       const active = !settingsActive && props.view === "surface" && props.activePage?.id === page.id;
       const threshold = item.id === "dashboard" && (props.dashboardNeedsCount ?? 0) > 0;
@@ -958,7 +951,7 @@ function renderRail(props: ShellProps) {
         data-hui-tooltip=${item.label}
         aria-current=${active ? "page" : "false"}
         draggable="false"
-        @click=${(event: MouseEvent) => railLink(event, () => (opensNewSession ? props.onNewSession() : props.onOpenPage(page)))}
+        @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page))}
       >${item.icon}<span class="sr-only">${item.label}</span>${threshold
         ? html`<span class="rail-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
         : nothing}</a>`;
@@ -1086,7 +1079,7 @@ export function renderSidebar(props: ShellProps) {
     ? props.settingsSidebar ?? nothing
     : context === "none"
       ? nothing
-      : html`${renderSidebarHeader(context === "bots" ? "Bots" : props.view === "surface" && props.activePage?.id === "new-session" ? "Sessions" : "Agents")}
+      : html`${renderSidebarHeader(context === "bots" ? "Bots" : "Agents")}
         ${renderSidebarSearch(searchLabel, context === "bots" ? props.bots.search : props.search, (value) => (context === "bots" ? props.bots.onSearch : props.onSearch)(value))}
         ${context === "bots" ? renderBotsSidebar(props) : renderAgentsSidebar(props, visibleGroups, filtering)}`;
   return html`<hui-session-hovercard-provider .sessions=${props.groups.flatMap((group) => group.sessions)}>

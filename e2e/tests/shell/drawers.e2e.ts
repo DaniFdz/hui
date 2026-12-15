@@ -9,7 +9,7 @@ test("on a phone held either way Open navigation shows the rail and sidebar draw
   const open = screen.getByRole("button", "Open navigation");
   const close = screen.getByRole("button", { name: "Close navigation", expanded: true });
   const rail = screen.getByLabel("Primary navigation");
-  const sessions = rail.getByLabel("Sessions", { exact: true });
+  const destination = rail.getByLabel("Usage", { exact: true });
   const review = screen.getByRole("button", "Review update");
 
   for (const orientation of ["portrait", "landscape"] as const) {
@@ -19,33 +19,33 @@ test("on a phone held either way Open navigation shows the rail and sidebar draw
     await check.answer(available);
     await expect(review).toBeVisible();
     await expect(open).toBeVisible();
-    await expect(sessions).toBeHidden();
+    await expect(destination).toBeHidden();
     await expect.poll(() => hui.reachable(screen.getByRole("button", "Start session"))).toBe(true);
     await expect.poll(() => hui.reachable(review)).toBe(true);
     expect(await hui.overflowsSideways()).toBe(false);
 
     await open.tap();
     await expect(close).toBeVisible();
-    await expect(sessions).toBeVisible();
+    await expect(destination).toBeVisible();
     await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
     await expect(rail.getByLabel("Agents", { exact: true })).toBeVisible();
     await expect.poll(() => hui.reachable(screen.getByRole("button", "Start session"))).toBe(false);
     await expect.poll(() => hui.reachable(review)).toBe(false);
     expect(await hui.overflowsSideways()).toBe(false);
-    await sessions.tap();
-    await expect(screen.getByTestId("new-session-composer")).toBeVisible();
+    await destination.tap();
+    await expect(screen.getByTestId("page-title")).toHaveText("Usage");
     await expect(open).toBeVisible();
-    await expect(sessions).toBeHidden();
-    expect(await hui.url()).toMatch(/\/new-session$/u);
+    await expect(destination).toBeHidden();
+    expect(await hui.url()).toMatch(/\/usage$/u);
     expect(await hui.overflowsSideways()).toBe(false);
 
     await open.tap();
     await expect(close).toBeVisible();
     await screen.tapAt({ x: phone.width - 12, y: phone.height / 2 });
     await expect(open).toBeFocused();
-    await expect(sessions).toBeHidden();
+    await expect(destination).toBeHidden();
     await expect.poll(() => hui.reachable(review)).toBe(true);
-    expect(await hui.url()).toMatch(/\/new-session$/u);
+    expect(await hui.url()).toMatch(/\/usage$/u);
   }
 });
 
@@ -166,7 +166,7 @@ test("Collapse sidebar hides the auxiliary sidebar beside the rail and Expand si
   const collapse = screen.getByRole("button", "Collapse sidebar");
   const expand = screen.getByRole("button", "Expand sidebar");
   const rail = screen.getByLabel("Primary navigation");
-  const sessions = rail.getByLabel("Sessions", { exact: true });
+  const destination = rail.getByLabel("Usage", { exact: true });
   const search = screen.getByPlaceholder("Search sessions");
   const settled = async (target: typeof collapse) => {
     let last = "";
@@ -187,7 +187,7 @@ test("Collapse sidebar hides the auxiliary sidebar beside the rail and Expand si
   await collapse.tap();
   await expect(expand).toBeFocused();
   await expect(search).toBeHidden();
-  await expect(sessions).toBeVisible();
+  await expect(destination).toBeVisible();
   const heading = await settled(title);
   const restore = await settled(expand);
   expect(Math.abs(restore.x - collapsed.x)).toBeLessThan(collapsed.width);

@@ -13,7 +13,7 @@ const cases: UseCase[] = [
     id: "SHELL-001",
     title: "Open Home",
     behaviour:
-      "Loading `/` shows the app shell and, in the main area, the new-session form with no session selected. The left icon rail lists Agents, Bots, Dashboard, Sessions, Connectors and Usage, with the gateway picker and Settings at the bottom; its links carry only icons with accessible names and tooltips, and there are no Agents or Bots tabs. Agents marks the current destination and the auxiliary sidebar shows **Collapse sidebar** beside the Agents title, an always-visible **Search sessions** field and the session groups. The gateway picker sits on the rail, not in a sidebar footer.",
+      "Loading `/` shows the app shell and, in the main area, the new-session form with no session selected. The left icon rail lists Agents (the sessions mark), Bots, Dashboard, Connectors and Usage, with the gateway picker and Settings at the bottom; its links carry only icons with accessible names and tooltips, and there are no Agents or Bots tabs. Agents marks the current destination and the auxiliary sidebar shows **Collapse sidebar** beside the Agents title, an always-visible **Search sessions** field and the session groups. The gateway picker sits on the rail, not in a sidebar footer.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:home"],
     journeys: ["shell-navigation", "sidebar-toolbar"],
@@ -24,7 +24,7 @@ const cases: UseCase[] = [
     id: "SHELL-002",
     title: "Go to a destination from the rail",
     behaviour:
-      'Selecting Dashboard, Sessions, Connectors or Usage on the rail opens `/dashboard`, `/new-session`, `/connectors` or `/usage`: Sessions shows the New Session form with its auxiliary sidebar titled Sessions and marks Sessions `aria-current="page"`; the other destinations show their page heading with full-width content without an auxiliary sidebar, and mark their rail item the same way. Settings opens the Settings page last shown (Appearance at first) with the rail still visible and the Settings pages in the auxiliary sidebar. The Sessions registry page remains reachable at `/sessions` by address and the command palette. Reloading keeps each route.',
+      'Selecting Dashboard, Connectors or Usage on the rail opens `/dashboard`, `/connectors` or `/usage` with that page\'s heading and full-width content without an auxiliary sidebar, and the selected rail item has `aria-current="page"`. Settings keeps the rail visible and lists the Settings pages in the auxiliary sidebar, including **Sessions** under Agents & Tools, which opens the session registry inside Settings; the old `/sessions` registry page still resolves by address and the command palette. Reloading keeps each route.',
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:page", "nav:settings"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],
@@ -35,7 +35,7 @@ const cases: UseCase[] = [
     id: "SHELL-003",
     title: "Open a page that has no sidebar entry by its address",
     behaviour:
-      "Loading the address of a page outside the rail, such as `/activity`, `/logs`, `/about`, `/cron`, `/usage` or `/skills`, shows that page with its heading, and a reload stays there. Old addresses are rewritten: `/worktrees` becomes `/settings/worktrees` and `/settings/sessions` becomes `/sessions`.",
+      "Loading the address of a page outside the rail, such as `/activity`, `/logs`, `/about`, `/cron`, `/usage` or `/skills`, shows that page with its heading, and a reload stays there. Old addresses are rewritten: `/worktrees` becomes `/settings/worktrees`. Settings → Sessions is its own address at `/settings/sessions`; the old top-level `/sessions` registry page still resolves for existing links.",
     spec: [BEHAVIOUR, LAYOUT, "docs/api.md#gateway-lifecycle-boundary"],
     surfaces: ["nav:page", "nav:settings"],
     journeys: [

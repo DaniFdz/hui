@@ -6,7 +6,6 @@ import { test } from "../../fixtures/hui.ts";
 /** Each page destination, and a locator only its own page shows. */
 const DESTINATIONS = [
   ["Dashboard", "/dashboard"],
-  ["Sessions", "/new-session"],
   ["Connectors", "/connectors"],
   ["Usage", "/usage"],
 ] as const;
@@ -19,7 +18,7 @@ test("the rail lists compact icon destinations with the gateway picker and Setti
 
   await expect(rail).toBeVisible();
   let previous = -Infinity;
-  for (const name of ["Agents", "Bots", "Dashboard", "Sessions", "Connectors", "Usage"]) {
+  for (const name of ["Agents", "Bots", "Dashboard", "Connectors", "Usage"]) {
     const item = link(name);
     await expect(item).toBeVisible();
     const box = await item.boundingBox();
@@ -28,6 +27,7 @@ test("the rail lists compact icon destinations with the gateway picker and Setti
     previous = box.y;
   }
   await expect(link("PI")).toBeVisible();
+  await expect(link("Sessions")).toHaveCount(0);
   const gateway = screen.getByTestId("rail-gateway");
   await expect(gateway).toBeVisible();
   const gatewayBox = await gateway.boundingBox();
@@ -65,7 +65,6 @@ test("a destination opens its page and keeps it across a reload", { tags: ["SHEL
     expect(await hui.url()).toMatch(new RegExp(`${path}$`, "u"));
     if (label === "Dashboard") await expect(screen.getByTestId("dashboard")).toBeVisible();
     else if (label === "Connectors") await expect(screen.getByRole("heading", { name: "Connectors", exact: true })).toBeVisible();
-    else if (label === "Sessions") await expect(screen.getByTestId("new-session-composer")).toBeVisible();
     else await expect(screen.getByTestId("page-title")).toBeVisible();
     await hui.reload();
     await expect(rail.getByLabel(label, { exact: true })).toHaveAttribute("aria-current", "page");

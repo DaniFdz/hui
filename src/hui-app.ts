@@ -4182,6 +4182,19 @@ export class HuiApp extends HuiElement {
     const settingsProps: SettingsProps | undefined = this.settingsOpen
       ? {
           page: this.settingsPage,
+          sessionsPage: {
+            groups: this.listedGroups,
+            loading: this.sessions.loading,
+            error: this.sessions.error,
+            query: this.search,
+            onQuery: this.updateSearch,
+            onOpen: this.selectSession,
+            onRestore: (session) => this.setSessionMetadata(session, { archived: false }, "Session restored."),
+            onCopyPath: this.copyPath,
+            onNew: () => this.openPageById("new-session"),
+            onRefresh: () => void this.refreshSessions(),
+            ...this.sessions.sessionsPageProps(),
+          },
           worktrees: {
             ...this.sessions.worktreesProps(),
             onOpenSession: (id) => this.navigate({ kind: "session", id }),

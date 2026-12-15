@@ -77,8 +77,8 @@ test("only retained settings areas are routable", () => {
   });
 });
 
-test("the old Settings → Sessions URL opens the Sessions page", () => {
-  assert.equal(resolveNavigation("/settings/sessions").path, "/sessions");
+test("Settings → Sessions keeps its settings address", () => {
+  assert.deepEqual(resolveNavigation("/settings/sessions"), { target: { kind: "settings", page: "sessions" }, path: "/settings/sessions" });
 });
 
 test("the old Worktrees page URL opens its Settings page", () => {

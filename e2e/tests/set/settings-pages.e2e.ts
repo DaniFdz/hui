@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-const EVERY_PAGE = "Appearance Notifications Connections Gateway Integrations Workers Agents & Tools Models Plugins Extensions Skills Tools Tool catalog Memory Automation Privacy & Security Privacy & Security System Worktrees Diagnostics";
+const EVERY_PAGE = "Appearance Notifications Connections Gateway Integrations Workers Agents & Tools Sessions Models Plugins Extensions Skills Tools Tool catalog Memory Automation Privacy & Security Privacy & Security System Worktrees Diagnostics";
 
 test("Settings opens the page chosen from its grouped list, a direct link or the old /worktrees link, keeps it across a reload, and the rail leaves", { tags: ["SET-001"], platforms: ["web"] }, async ({ screen, hui }) => {
   const pages = screen.getByLabel("Settings pages");
@@ -40,6 +40,24 @@ test("Settings opens the page chosen from its grouped list, a direct link or the
   await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
   await expect(screen.getByRole("button", "Start session")).toBeVisible();
   await expect(title).toBeHidden();
+});
+
+test("Settings → Sessions shows the session registry inside Settings", { tags: ["SET-001", "SESS-058"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const pages = screen.getByLabel("Settings pages");
+  const title = screen.getByTestId("settings-page-title");
+  await hui.createSession({ title: "Registry inside Settings" });
+
+  await hui.open("/settings/sessions");
+  await expect(title).toHaveText("Sessions");
+  await expect(pages).toBeVisible();
+  await expect(screen.getByTestId("settings-page-link").filter({ hasText: "Sessions" })).toHaveAttribute("aria-current", "page");
+  await expect(screen.getByTestId("session-data-row").filter({ hasText: "Registry inside Settings" })).toBeVisible();
+  expect(await hui.url()).toMatch(/\/settings\/sessions$/u);
+
+  // The old top-level address still reaches the registry as a compatibility route.
+  await hui.open("/sessions");
+  await expect(screen.getByTestId("page-title")).toHaveText("Sessions");
+  await expect(screen.getByTestId("session-data-row").filter({ hasText: "Registry inside Settings" })).toBeVisible();
 });
 
 test("on a phone Open settings navigation shows the page list as a drawer, and the rail leaves Settings from it", { tags: ["SET-001"], platforms: ["web"] }, async ({ screen, hui }) => {

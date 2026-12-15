@@ -12,7 +12,7 @@ test("Home shows the new-session form with the icon rail, the Agents sidebar and
   await expect(screen.getByLabel(/^Not selected, status idle/u)).toBeVisible();
   await expect(screen.getByTestId("session-title")).toBeHidden();
   const rail = screen.getByLabel("Primary navigation");
-  for (const name of ["PI", "Agents", "Bots", "Dashboard", "Sessions", "Connectors", "Usage", "Settings"]) {
+  for (const name of ["PI", "Agents", "Bots", "Dashboard", "Connectors", "Usage", "Settings"]) {
     await expect(rail.getByLabel(name, { exact: true })).toBeVisible();
   }
   await expect(rail.getByLabel("Agents", { exact: true })).toHaveAttribute("aria-current", "page");
@@ -32,17 +32,15 @@ test("the rail opens Dashboard, Sessions, Connectors and Usage as the current pa
   const settingsTitle = screen.getByTestId("settings-page-title");
 
   await hui.open("/");
-  for (const [name, path] of [["Dashboard", "/dashboard"], ["Sessions", "/new-session"], ["Connectors", "/connectors"], ["Usage", "/usage"]] as const) {
+  for (const [name, path] of [["Dashboard", "/dashboard"], ["Connectors", "/connectors"], ["Usage", "/usage"]] as const) {
     await item(name).tap();
     if (name === "Dashboard") await expect(screen.getByTestId("dashboard")).toBeVisible();
-    else if (name === "Sessions") await expect(screen.getByTestId("new-session-composer")).toBeVisible();
     else if (name === "Connectors") await expect(screen.getByRole("heading", { name: "Connectors", exact: true })).toBeVisible();
     else await expect(heading).toHaveText(name);
     await expect(item(name)).toHaveAttribute("aria-current", "page");
     expect(await hui.url()).toMatch(new RegExp(`${path}$`, "u"));
     await hui.reload();
     if (name === "Dashboard") await expect(screen.getByTestId("dashboard")).toBeVisible();
-    else if (name === "Sessions") await expect(screen.getByTestId("new-session-composer")).toBeVisible();
     else if (name === "Connectors") await expect(screen.getByRole("heading", { name: "Connectors", exact: true })).toBeVisible();
     else await expect(heading).toHaveText(name);
     await expect(item(name)).toHaveAttribute("aria-current", "page");
@@ -80,8 +78,8 @@ test("pages outside the rail open by their address and survive a reload, old add
   await expect(screen.getByTestId("settings-page-title")).toHaveText("Worktrees");
   await expect.poll(() => hui.url()).toMatch(/\/settings\/worktrees$/u);
   await hui.open("/settings/sessions");
-  await expect(heading).toHaveText("Sessions");
-  await expect.poll(() => hui.url()).toMatch(/:\d+\/sessions$/u);
+  await expect(screen.getByTestId("settings-page-title")).toHaveText("Sessions");
+  await expect.poll(() => hui.url()).toMatch(/\/settings\/sessions$/u);
 
   for (const path of ["/agents", "/approvals", "/channels", "/sessions/one/two", "/settings/no-such-page"]) {
     await hui.open(path);

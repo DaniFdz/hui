@@ -27,6 +27,11 @@
 
 /* Settings lives in the shared shell: the rail stays visible, its pages sit in the auxiliary sidebar and the main
  * area uses the settings workspace. */
+.sessions-settings-embed > .sessions-workspace { max-width: none; }
+.sessions-settings-embed > .sessions-workspace > .content-header { display: none; }
+.sessions-settings-embed .settings-workspace__body { max-width: none; margin: 0; }
+.sessions-settings-embed .settings-page { max-width: none; padding: 0; }
+
 .settings-sidebar .settings-sidebar__content {
   display: flex;
   flex: 1 1 auto;

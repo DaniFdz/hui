@@ -25,7 +25,7 @@ test("a session's address or a Sessions row opens the pane that already shows it
   const palette = screen.getByPlaceholder("Search or jump to…");
   await hui.paletteChord();
   await palette.fill("Sessions");
-  await screen.getByRole("option", { name: /^Sessions/u }).tap();
+  await screen.getByRole("option", { name: /^Sessions Session registry/u }).tap();
   await expect(screen.getByTestId("page-title")).toHaveText("Sessions");
   await screen.getByRole("button", "Open First width").tap();
   await unchanged();

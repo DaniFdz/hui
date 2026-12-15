@@ -29,7 +29,7 @@ test("a drag from a chat's left edge pulls the navigation drawer open, while a s
   await hui.open("/");
   const open = screen.getByRole("button", "Open navigation");
   const close = screen.getByRole("button", { name: "Close navigation", expanded: true });
-  const sessions = screen.getByTestId("nav-item").filter({ hasText: "Sessions" });
+  const sessions = screen.getByTestId("nav-item").filter({ hasText: "Usage" });
   const drawer = screen.getByTestId("shell-sidebar");
   await expect(open).toBeVisible();
   await expect(sessions).toBeHidden();

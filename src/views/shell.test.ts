@@ -107,7 +107,7 @@ function controlledMedia(initialMatches = true) {
 }
 
 test("the icon rail lists Agents, Bots, work destinations, the gateway picker and Settings", () => {
-  assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["dashboard", "sessions", "connectors", "usage"]);
+  assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["dashboard", "connectors", "usage"]);
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   const navStart = source.indexOf('<nav class="shell-rail"');
   const nav = source.slice(navStart, source.indexOf("</nav>", navStart));
@@ -120,21 +120,14 @@ test("the icon rail lists Agents, Bots, work destinations, the gateway picker an
   assert.doesNotMatch(source, /class="sidebar-footer"/u, "the gateway picker moved into the rail");
 });
 
-test("the Sessions rail destination opens the New Session form and marks both Sessions and the sidebar current", () => {
-  const newSession = HUI_PAGES.find((page) => page.id === "new-session");
-  assert.ok(newSession);
-  const rendered = markup(renderSidebar({
-    view: "surface", activePage: newSession, pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [], draftSessionIds: new Set(),
-    collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "", importFailed: false, search: "",
-    sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "",
-    sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined, groupReorderPending: false,
-    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
-    gateways: GATEWAYS,
-  } as unknown as Parameters<typeof renderSidebar>[0]));
-  assert.match(rendered, /href=\/new-session[\s\S]{0,220}?aria-label=Sessions[\s\S]{0,220}?aria-current=page/u);
-  assert.match(rendered, /href="\/"[\s\S]{0,220}?aria-label="Agents"[\s\S]{0,220}?aria-current=false/u);
-  assert.match(rendered, /class="sidebar-brand__title">Sessions</u);
+test("Agents is the only sessions mark on the rail, and Settings owns the Sessions registry", () => {
+  const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
+  const rail = source.slice(source.indexOf("function renderRail"), source.indexOf("function renderSidebarHeader"));
+  assert.match(rail, /\$\{icons\.messageSquare\}<span class="sr-only">Agents/u);
+  assert.doesNotMatch(rail, /aria-label="Sessions"|>Sessions</u);
+  assert.match(readFileSync(new URL("../lib/settings/pages.ts", import.meta.url), "utf8"), /id: "sessions", label: "Sessions", group: "Agents & Tools", icon: "messageSquare"/u);
 });
+
 test("each destination marks itself current, and Settings when it is open", () => {
   const rendered = markup(renderSidebar({
     view: "surface", activePage: { id: "usage" }, pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [], draftSessionIds: new Set(),
@@ -284,7 +277,7 @@ test("a gateway that stopped answering says so in the rail and keeps Retry conne
   vi.unstubAllGlobals();
 });
 
-test("settings navigation contains only the sixteen accepted regions", () => {
+test("settings navigation contains only the seventeen accepted regions", () => {
   assert.deepEqual(
     SETTINGS_PAGES.map((page) => page.id),
     [
@@ -293,6 +286,7 @@ test("settings navigation contains only the sixteen accepted regions", () => {
       "connection",
       "integrations",
       "workers",
+      "sessions",
       "models",
       "plugins",
       "extensions",
@@ -326,7 +320,7 @@ test("settings search is case-insensitive and also matches group names", () => {
   assert.deepEqual(filterSettingsPages("  MODEL  ").map((page) => page.id), ["models"]);
   assert.deepEqual(
     filterSettingsPages("agents & tools").map((page) => page.id),
-    ["models", "plugins", "extensions", "skills", "tools", "tool-catalog", "memory", "automation"],
+    ["sessions", "models", "plugins", "extensions", "skills", "tools", "tool-catalog", "memory", "automation"],
   );
   assert.deepEqual(filterSettingsPages("does not exist"), []);
   assert.equal(filterSettingsPages("").length, SETTINGS_PAGES.length);
@@ -641,8 +635,6 @@ test("the icon rail replaces the sidebar tabs and marks Agents and Bots", () => 
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /renderSidebarTabs|sidebar-tabs__tab|SIDEBAR_TABS/u);
   assert.match(source, /aria-label="Agents"/u);
-  assert.match(source, /const agentsRailIcon/u, "Agents has its own mark");
-  assert.match(source, /\$\{agentsRailIcon\}<span class="sr-only">Agents/u);
   assert.match(source, /"Bots, unread" : "Bots"/u);
   assert.match(source, /const botsActive = !settingsActive && \(props\.view === "bot" \|\| props\.view === "bots"\);/u);
   const rail = sidebar(1).match(/<nav class="shell-rail"[\s\S]*?<\/nav>/u)?.[0] ?? "";
