@@ -178,16 +178,38 @@ function row(sessionId: string, overrides: Partial<CoordinationSessionRow> = {})
 
 function view(overrides: Partial<DashboardProps> = {}) {
   return renderDashboard({
-    groups: [], sessionsLoading: false, sessionsError: "", board: undefined, boardError: "", tab: "work", focusedAskId: null,
+    groups: [], sessionsLoading: false, sessionsError: "", board: undefined, boardError: "", tab: "work", treeShowFinished: false,
+    focusedAskId: null,
     filters: EMPTY_FILTERS, busy: new Set(), busyAskIds: new Set(), resolvingAskIds: new Map(), actionError: "",
     metrics: undefined, metricsError: "", workers: [], workersError: "", chart: chart(), expandedLists: new Set(),
     expandedRows: new Set(),
     expandedAskIds: new Set(), askDraftsByAsk: new Map(), askStepByAsk: new Map(), askErrorByAsk: new Map(), now: NOW,
-    onTab: () => {}, onRetry: () => {}, onToggleList: () => {}, onToggleRow: () => {}, onToggleAskContext: () => {}, onSelectAskOption: () => {},
+    onTab: () => {}, onRetry: () => {}, onToggleList: () => {}, onTreeShowFinished: () => {}, onToggleRow: () => {}, onToggleAskContext: () => {}, onSelectAskOption: () => {},
     onAskText: () => {}, onAskStep: () => {}, onAnswerAsk: () => {}, onDismissAsk: () => {}, onFilters: () => {}, onClearFilters: () => {},
     onDismissActionError: () => {}, onAnswer: () => {}, onResume: () => {}, onOpenSession: () => {},
     ...overrides,
   });
+}
+
+/** The trees a rendered view hands `<hui-agent-tree>` through its `.roots` binding. */
+function treeRoots(value: unknown): readonly { session: { id: string }; children: readonly { session: { id: string } }[] }[] | undefined {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = treeRoots(item);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!value || typeof value !== "object" || !("strings" in value && "values" in value)) return undefined;
+  const template = value as { strings: readonly string[]; values: readonly unknown[] };
+  for (const [index, part] of template.strings.entries()) {
+    if (part.includes(".roots=")) return template.values[index] as ReturnType<typeof treeRoots>;
+  }
+  for (const bound of template.values) {
+    const found = treeRoots(bound);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 const page = (overrides: Partial<DashboardProps> = {}) => text(view(overrides));
@@ -305,6 +327,50 @@ test("the page is three views behind one tab strip: Work, Tree and Host metrics"
   assert.match(treeMarkup, /data-testid="dashboard-tree"/u);
   assert.match(treeMarkup, /data-testid="dashboard-tree-summary"/u);
   assert.match(treeMarkup, /<hui-agent-tree/u);
+});
+
+test("the Dashboard Tree draws live work first, counts what it draws and folds finished trees behind Show N finished", () => {
+  const finished = session("done-1", { title: "Old lead", updatedAt: "2026-10-23T11:00:00Z" });
+  const live = session("live-1", { title: "Shipping", status: "running" });
+  const helper = session("live-child", { title: "Finished helper", parentId: "live-1" });
+  const groups = listed(finished, live, helper);
+
+  const page = view({ tab: "tree", groups });
+  const roots = treeRoots(page);
+  assert.deepEqual(roots?.map((node) => node.session.id), ["live-1"], "the finished root is folded away by default");
+  assert.equal(roots?.[0]?.children.length, 0, "the live root's finished child folds with it");
+  const markup = text(page);
+  assert.match(markup, /1 agent · 1 tree/u, "the summary counts what is drawn");
+  assert.match(markup, /data-testid="dashboard-tree-finished"/u);
+  assert.match(markup, /Show 2 finished/u, "the hidden count covers the finished root and its child");
+  const toggleAt = markup.indexOf('data-testid="dashboard-tree-finished"');
+  assert.match(markup.slice(toggleAt, toggleAt + 240), /\baria-expanded=false/u, "the toggle reads closed while the finished work is folded");
+
+  const shown = view({ tab: "tree", groups, treeShowFinished: true });
+  const shownMarkup = text(shown);
+  assert.match(shownMarkup, /3 agents · 2 trees/u, "every tree and agent draws when finished work is shown");
+  assert.match(shownMarkup, /Hide finished/u, "the open toggle names what it folds back");
+  const shownToggleAt = shownMarkup.indexOf('data-testid="dashboard-tree-finished"');
+  assert.match(shownMarkup.slice(shownToggleAt, shownToggleAt + 240), /\baria-expanded=true/u);
+  assert.deepEqual(treeRoots(shown)?.map((node) => node.session.id), ["live-1", "done-1"]);
+  assert.equal(treeRoots(shown)?.[0]?.children.length, 1, "the finished helper draws under its live lead");
+
+  const filtered = view({ tab: "tree", groups, filters: { ...EMPTY_FILTERS, query: "Old" } });
+  assert.doesNotMatch(text(filtered), /dashboard-tree-finished/u, "a search already narrows the forest, so no finished toggle is drawn");
+  assert.deepEqual(treeRoots(filtered)?.map((node) => node.session.id), ["done-1"], "the match that already finished is still drawn");
+
+  // Folding every finished tree leaves the view empty while the toggle still holds them.
+  const foldedOnly = text(view({ tab: "tree", groups: listed(finished) }));
+  assert.match(foldedOnly, /emptyText=No live agents or bots right now\. Use Show finished to see finished work\./u, "an empty folded view names the toggle that reveals the finished work");
+  assert.match(foldedOnly, /Show 1 finished/u);
+  assert.match(text(view({ tab: "tree" })), /emptyText=No active agents or bots yet\./u, "an empty forest with nothing folded keeps the plain empty state");
+
+  let toggles = 0;
+  const clickable = view({ tab: "tree", groups, onTreeShowFinished: () => { toggles += 1; } });
+  const button = actions(clickable, "@click=").find((action) => action.label === "Show 2 finished");
+  assert.ok(button, "the finished toggle is a button labelled with what it reveals");
+  button.handler({});
+  assert.equal(toggles, 1, "the toggle reports to the dashboard controller");
 });
 
 test("picking a tab reports which one, and nothing else", () => {

@@ -1,7 +1,10 @@
 /**
  * Pure projection of HUI's live Agent & Bot Tree: turns the flat session list and optional coordination board into a
  * foldable forest connecting bots to the sessions they started (`createdBy`) and sessions to their subagents
- * (`parentId`), with single-pass indexing and rolled-up branch counts. Rendering belongs to `components/agent-tree.ts`.
+ * (`parentId`), with single-pass indexing and rolled-up branch counts. It also scopes the tree to one focused
+ * conversation's own branch (the ancestors it came through, keeping only the child on the way down, and every subagent
+ * the focus started) and prunes finished branches for the `Show N finished` toggles, recomputing the counts the views
+ * draw. Rendering belongs to `components/agent-tree.ts`.
  */
 import type { CoordinationSessionRow, CoordinationSessionState, CoordinationSnapshot } from "../api/schema/coordination.ts";
 import type { SessionGroup, SessionView } from "../api/schema/sessions.ts";
@@ -35,13 +38,13 @@ export type AgentTreeNode = {
 
 export type AgentForestOptions = {
   includeArchived?: boolean;
-  /** Keep only roots that are bots, have children, or are actively running/waiting. */
-  onlyActiveOrConnected?: boolean;
 };
 
 const ACTIVE_STATUSES = new Set<SessionView["status"]>(["running", "starting", "reconnecting"]);
 const WAITING_STATUSES = new Set<SessionView["status"]>(["waiting"]);
 const FAILED_STATUSES = new Set<SessionView["status"]>(["error", "disconnected"]);
+/** The statuses a card paints as live work rather than a finished tone (`components/agent-tree.ts`'s `nodeTone`). */
+const LIVE_STATUSES = new Set<SessionView["status"]>(["running", "starting", "reconnecting", "waiting", "error", "disconnected"]);
 
 function isActive(session: SessionView): boolean {
   return ACTIVE_STATUSES.has(session.status);
@@ -53,6 +56,12 @@ function isWaiting(session: SessionView): boolean {
 
 function isFailed(session: SessionView): boolean {
   return FAILED_STATUSES.has(session.status) || Boolean(session.runFailed);
+}
+
+/** Whether a session still shows live work: its card draws running, waiting or failed, so finished pruning keeps it.
+ * `session.runFailed` counts, exactly as the card's failed tone does. */
+export function sessionHasLiveWork(session: SessionView): boolean {
+  return LIVE_STATUSES.has(session.status) || session.runFailed === true;
 }
 
 function nodeKind(session: SessionView): AgentNodeKind {
@@ -91,19 +100,61 @@ type IndexedSessions = {
 };
 
 function indexSessions(groups: readonly SessionGroup[], includeArchived: boolean): IndexedSessions {
-  const sessions: SessionView[] = [];
-  const byId = new Map<string, SessionView>();
+  const archivedIds = new Set<string>();
+  const candidates: SessionView[] = [];
+  const candidateById = new Map<string, SessionView>();
+  // Bot chats by bot id: the candidates that are drawn, and the archived ones that were left out, so a session a bot
+  // started is seen to hang off a hidden bot and a live bot chat still wins over an archived one for the same id.
   const botSessionByBotId = new Map<string, string>();
-
+  const archivedBotSessionByBotId = new Map<string, string>();
   for (const group of groups) {
     for (const session of group.sessions) {
-      if (session.archived && !includeArchived) continue;
-      if (byId.has(session.id)) continue;
-      sessions.push(session);
-      byId.set(session.id, session);
-      if (session.bot) botSessionByBotId.set(session.bot.id, session.id);
+      if (session.archived) {
+        archivedIds.add(session.id);
+        if (!includeArchived) {
+          if (session.bot && !archivedBotSessionByBotId.has(session.bot.id)) archivedBotSessionByBotId.set(session.bot.id, session.id);
+          continue;
+        }
+      }
+      if (candidateById.has(session.id)) continue;
+      candidates.push(session);
+      candidateById.set(session.id, session);
+      if (session.bot && !botSessionByBotId.has(session.bot.id)) botSessionByBotId.set(session.bot.id, session.id);
     }
   }
+  for (const botId of botSessionByBotId.keys()) archivedBotSessionByBotId.delete(botId);
+  const botSessionIdOf = (botId: string): string | undefined =>
+    botSessionByBotId.get(botId) ?? archivedBotSessionByBotId.get(botId);
+
+  // A session whose parent chain, or whose `createdBy` bot link, reaches an archived (excluded) session leaves the index
+  // with it rather than being promoted as a new root. A parent id that is simply missing keeps the orphan-root
+  // behaviour below.
+  const reachesArchivedMemo = new Map<string, boolean>();
+  const reachesArchived = (id: string): boolean => {
+    const trail: string[] = [];
+    const seen = new Set<string>();
+    let cursor: string | undefined = id;
+    let result = false;
+    while (cursor) {
+      if (archivedIds.has(cursor)) { result = true; break; }
+      const known = reachesArchivedMemo.get(cursor);
+      if (known !== undefined) { result = known; break; }
+      const current = candidateById.get(cursor);
+      if (!current) break;
+      const botSessionId = current.createdBy ? botSessionIdOf(current.createdBy.id) : undefined;
+      if (botSessionId && botSessionId !== current.id && archivedIds.has(botSessionId)) { result = true; break; }
+      if (seen.has(cursor)) break;
+      seen.add(cursor);
+      trail.push(cursor);
+      if (!current.parentId || current.parentId === current.id) break;
+      cursor = current.parentId;
+    }
+    for (const visited of trail) reachesArchivedMemo.set(visited, result);
+    return result;
+  };
+  const sessions = includeArchived ? candidates : candidates.filter((session) => !reachesArchived(session.id));
+  const byId = new Map<string, SessionView>();
+  for (const session of sessions) byId.set(session.id, session);
 
   const parentOf = new Map<string, { parentId: string; edge: Exclude<AgentEdgeKind, "root"> }>();
   const childrenOf = new Map<string, { session: SessionView; edge: Exclude<AgentEdgeKind, "root"> }[]>();
@@ -131,6 +182,50 @@ function indexSessions(groups: readonly SessionGroup[], includeArchived: boolean
   return { sessions, byId, parentOf, childrenOf };
 }
 
+function rollupOf(session: SessionView, children: readonly AgentTreeNode[]): AgentBranchRollup {
+  const rollup: AgentBranchRollup = {
+    total: 1,
+    active: isActive(session) ? 1 : 0,
+    waiting: isWaiting(session) ? 1 : 0,
+    failed: isFailed(session) ? 1 : 0,
+  };
+  for (const child of children) {
+    rollup.total += child.rollup.total;
+    rollup.active += child.rollup.active;
+    rollup.waiting += child.rollup.waiting;
+    rollup.failed += child.rollup.failed;
+  }
+  return rollup;
+}
+
+function makeNode(
+  session: SessionView,
+  edge: AgentEdgeKind,
+  depth: number,
+  children: readonly AgentTreeNode[],
+  coordRows: ReadonlyMap<string, CoordinationSessionRow>,
+): AgentTreeNode {
+  const row = coordRows.get(session.id);
+  const coordination: AgentNodeCoordination | undefined = row
+    ? {
+        state: row.state,
+        ...(row.prLabel ? { prLabel: row.prLabel } : {}),
+        ...(row.prUrl ? { prUrl: row.prUrl } : {}),
+        dependsOnCount: row.dependsOn.length,
+      }
+    : undefined;
+
+  return {
+    session,
+    kind: nodeKind(session),
+    edge,
+    depth,
+    children,
+    rollup: rollupOf(session, children),
+    ...(coordination ? { coordination } : {}),
+  };
+}
+
 function buildNode(
   session: SessionView,
   edge: AgentEdgeKind,
@@ -148,39 +243,7 @@ function buildNode(
   }
   ancestors.delete(session.id);
   children.sort(compareNodes);
-
-  const rollup: AgentBranchRollup = {
-    total: 1,
-    active: isActive(session) ? 1 : 0,
-    waiting: isWaiting(session) ? 1 : 0,
-    failed: isFailed(session) ? 1 : 0,
-  };
-  for (const child of children) {
-    rollup.total += child.rollup.total;
-    rollup.active += child.rollup.active;
-    rollup.waiting += child.rollup.waiting;
-    rollup.failed += child.rollup.failed;
-  }
-
-  const row = coordRows.get(session.id);
-  const coordination: AgentNodeCoordination | undefined = row
-    ? {
-        state: row.state,
-        ...(row.prLabel ? { prLabel: row.prLabel } : {}),
-        ...(row.prUrl ? { prUrl: row.prUrl } : {}),
-        dependsOnCount: row.dependsOn.length,
-      }
-    : undefined;
-
-  return {
-    session,
-    kind: nodeKind(session),
-    edge,
-    depth,
-    children,
-    rollup,
-    ...(coordination ? { coordination } : {}),
-  };
+  return makeNode(session, edge, depth, children, coordRows);
 }
 
 /** All top-level agent and bot trees across `groups`, sorted with waiting/failed and active branches first. */
@@ -200,19 +263,11 @@ export function buildAgentForest(
     for (const child of node.children) markPlaced(child);
   };
 
-  const keep = (node: AgentTreeNode): boolean =>
-    !options.onlyActiveOrConnected
-    || node.children.length > 0
-    || node.kind === "bot"
-    || node.rollup.active > 0
-    || node.rollup.waiting > 0
-    || node.rollup.failed > 0;
-
   for (const session of index.sessions) {
     if (index.parentOf.has(session.id)) continue;
     const node = buildNode(session, "root", 0, index, coordRows, ancestors);
     markPlaced(node);
-    if (keep(node)) roots.push(node);
+    roots.push(node);
   }
 
   // Promote any cyclic component so corrupted parentId/createdBy cycles never silently vanish.
@@ -220,33 +275,111 @@ export function buildAgentForest(
     if (placed.has(session.id)) continue;
     const node = buildNode(session, "root", 0, index, coordRows, ancestors);
     markPlaced(node);
-    if (keep(node)) roots.push(node);
+    roots.push(node);
   }
 
   roots.sort(compareNodes);
   return roots;
 }
 
-/** The full tree that `sessionId` belongs to, rooted at its highest ancestor (bot or parent session). */
+/** The focused conversation's own branch: the highest ancestor it came through (a bot or a parent session), each
+ * ancestor keeping only the child on the path down to `sessionId`, and `sessionId` keeping every subagent it started.
+ * Sibling sessions an ancestor created are left out, so the tree reads in O(path + focused subtree).
+ *
+ * `includeArchived` defaults to true, since the Activity view can focus a session that was archived; the bot panel
+ * passes false. */
 export function sessionAgentTree(
   groups: readonly SessionGroup[],
   sessionId: string,
   board?: CoordinationSnapshot,
+  options: { includeArchived?: boolean } = {},
 ): AgentTreeNode | undefined {
   if (!sessionId) return undefined;
-  const index = indexSessions(groups, true);
+  const index = indexSessions(groups, options.includeArchived !== false);
+  if (!index.byId.has(sessionId)) return undefined;
+
+  // The chain the focus came through, highest ancestor first.
+  const chain: SessionView[] = [];
+  const seen = new Set<string>();
   let current = sessionId;
-  if (!index.byId.has(current)) return undefined;
-  const seen = new Set<string>([current]);
   while (true) {
+    const session = index.byId.get(current);
+    if (!session || seen.has(current)) break;
+    seen.add(current);
+    chain.unshift(session);
     const link = index.parentOf.get(current);
     if (!link || seen.has(link.parentId)) break;
-    seen.add(link.parentId);
     current = link.parentId;
   }
-  const root = index.byId.get(current);
-  if (!root) return undefined;
-  return buildNode(root, "root", 0, index, coordinationMap(board), new Set<string>());
+
+  const focus = chain[chain.length - 1]!;
+  const coordRows = coordinationMap(board);
+  const ancestors = new Set(chain.slice(0, -1).map((session) => session.id));
+  const focusEdge: AgentEdgeKind = chain.length === 1 ? "root" : index.parentOf.get(focus.id)?.edge ?? "subagent";
+  let node = buildNode(focus, focusEdge, chain.length - 1, index, coordRows, ancestors);
+  for (let at = chain.length - 2; at >= 0; at -= 1) {
+    const parent = chain[at]!;
+    const edge: AgentEdgeKind = at === 0 ? "root" : index.parentOf.get(parent.id)?.edge ?? "subagent";
+    node = makeNode(parent, edge, at, [node], coordRows);
+  }
+  return node;
+}
+
+type PruneKeep = (node: AgentTreeNode) => boolean;
+
+/** One branch with finished nodes dropped: a node stays when it is kept or still holds a kept descendant, and its
+ * rollup is recomputed from the children that stayed. */
+function pruneBranch(node: AgentTreeNode, keep: PruneKeep, force: boolean): { node: AgentTreeNode | undefined; hidden: number } {
+  const children: AgentTreeNode[] = [];
+  for (const child of node.children) {
+    const kept = pruneBranch(child, keep, false);
+    if (kept.node) children.push(kept.node);
+  }
+  if (!force && !keep(node) && children.length === 0) return { node: undefined, hidden: node.rollup.total };
+  const kept = { ...node, children, rollup: rollupOf(node.session, children) };
+  return { node: kept, hidden: node.rollup.total - kept.rollup.total };
+}
+
+/** Drops every finished branch of one tree: a node stays only while it is live or still holds live work below it. */
+function pruneFinishedTree(root: AgentTreeNode): { root: AgentTreeNode | undefined; hidden: number } {
+  const kept = pruneBranch(root, (node) => sessionHasLiveWork(node.session), false);
+  return { root: kept.node, hidden: kept.hidden };
+}
+
+/** Drops the roots of a forest that hold no live work. */
+export function pruneFinishedForest(forest: readonly AgentTreeNode[]): { forest: AgentTreeNode[]; hidden: number } {
+  const kept: AgentTreeNode[] = [];
+  let hidden = 0;
+  for (const root of forest) {
+    const branch = pruneFinishedTree(root);
+    hidden += branch.hidden;
+    if (branch.root) kept.push(branch.root);
+  }
+  return { forest: kept, hidden };
+}
+
+/** Prunes a focused lineage: the root and every node on the path down to `focusId` always stay, since that is the
+ * conversation the operator is looking at, while finished branches off that path and below the focus fold away. */
+export function pruneFocusedTree(root: AgentTreeNode | undefined, focusId: string): { root: AgentTreeNode | undefined; hidden: number } {
+  if (!root) return { root: undefined, hidden: 0 };
+  const path = new Set<string>();
+  const find = (node: AgentTreeNode): boolean => {
+    if (node.session.id === focusId) {
+      path.add(node.session.id);
+      return true;
+    }
+    for (const child of node.children) {
+      if (find(child)) {
+        path.add(node.session.id);
+        return true;
+      }
+    }
+    return false;
+  };
+  find(root);
+  const keep: PruneKeep = (node) => path.has(node.session.id) || sessionHasLiveWork(node.session);
+  const kept = pruneBranch(root, keep, true);
+  return { root: kept.node, hidden: kept.hidden };
 }
 
 /** Elapsed milliseconds for a session's subagent run or live update age. */

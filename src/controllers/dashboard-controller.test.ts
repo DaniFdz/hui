@@ -539,6 +539,17 @@ test("a link opens the work view and the card it names, and an ordinary visit ma
   assert.equal(controller.tab, "work");
 });
 
+test("the Tree view's finished toggle flips and redraws the page", () => {
+  const { controller, host } = setup();
+  assert.equal(controller.treeShowFinished, false, "finished work starts folded");
+  const before = host.updates;
+  controller.toggleTreeShowFinished();
+  assert.equal(controller.treeShowFinished, true);
+  assert.equal(host.updates, before + 1, "the page redraws for the tree it shows now");
+  controller.toggleTreeShowFinished();
+  assert.equal(controller.treeShowFinished, false);
+});
+
 test("the first ask that wants the operator opens by itself, once, and stays folded after the operator closes it", async () => {
   const { controller, boardReads } = setup();
   controller.refresh();
