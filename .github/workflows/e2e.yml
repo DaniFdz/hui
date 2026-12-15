@@ -1,14 +1,11 @@
 name: E2E
-# The shared e2e suite: e2e/tests/ against a disposable gateway, on the web in headless Chromium. A `mobile/**` package
-# branch push runs it too, without a pull request of its own.
+# The shared e2e suite: e2e/tests/ against a disposable gateway, on the web in headless Chromium.
+# `main` pushes are validated by Nightly's identical 12-shard `e2e` job; a `mobile/**` package branch push still runs
+# this workflow without a pull request of its own.
 on:
   pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - ".agents/**"
   push:
-    branches: [main, "mobile/**"]
+    branches: ["mobile/**"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +14,40 @@ concurrency:
   group: e2e-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
   cancel-in-progress: true
 jobs:
+  # Always runs on every pull request so the required `e2e` check still reports on documentation-only changes while
+  # skipping the 12 Chromium shards.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check whether non-documentation files changed
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          run=false
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              *.md|docs/*|.agents/*) ;;
+              *) run=true; break ;;
+            esac
+          done < <(git diff -z --name-only "$BASE_SHA...HEAD")
+          echo "run=$run" >> "$GITHUB_OUTPUT"
   web:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -62,3 +92,32 @@ jobs:
             /tmp/hui-visual-*/artifacts/
           include-hidden-files: true
           if-no-files-found: warn
+  # Single stable required check for "Protect main": succeeds when every web shard passes or when a documentation-only
+  # pull request skipped them, and fails if any shard fails or times out.
+  e2e:
+    needs: [changes, web]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify web E2E result
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SHOULD_RUN: ${{ needs.changes.outputs.run }}
+          WEB_RESULT: ${{ needs.web.result }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "::error::changes job did not succeed (result: $CHANGES_RESULT)."
+            exit 1
+          fi
+          if [ "$SHOULD_RUN" != "true" ]; then
+            echo "Documentation-only change; web E2E shards skipped."
+            exit 0
+          fi
+          if [ "$WEB_RESULT" = "success" ]; then
+            echo "All web E2E shards passed."
+            exit 0
+          fi
+          echo "::error::web E2E shards did not succeed (result: $WEB_RESULT)."
+          exit 1

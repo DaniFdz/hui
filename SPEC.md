@@ -6400,10 +6400,11 @@ and on synced remote workers, which receive those files in their mirror under
 disables PI's per-session `builtin:mcp` in Durable sessions.
 
 - **Top-level Connectors page (`/connectors`)**: reachable from the primary sidebar
-  alongside Dashboard, Sessions and Usage. Ships preconfigured (off by default until
-  enabled or signed in) with **GitHub**, **Atlassian**, **Datadog**, and **Figma**
-  official public Streamable HTTP endpoints when `~/.config/hui/connectors.json` does
-  not exist yet. Supports adding, editing, probing/reconnecting and deleting Streamable
+  alongside Dashboard, Sessions and Usage. Ships preconfigured with **GitHub**,
+  **Atlassian**, **Datadog**, and **Figma** official public Streamable HTTP endpoints
+  when `~/.config/hui/connectors.json` does not exist yet: Atlassian points at
+  `https://mcp.atlassian.com/v2/mcp` and is enabled by default, while the other three
+  stay off until enabled or signed in. Supports adding, editing, probing/reconnecting and deleting Streamable
   HTTP and stdio connectors, toggling `defaultEnabled`, choosing `codemode` (default,
   auto-falling back to `deferred` via `tool_search` when Codemode is off), `deferred`
   or `direct` exposure, overriding individual tools (`toolExposure` / `hidden`), real
@@ -6412,7 +6413,15 @@ disables PI's per-session `builtin:mcp` in Durable sessions.
   server does not support dynamic client registration, connectors targeting
   `api.githubcopilot.com` without an explicit `Authorization` header or custom OAuth
   `clientId` automatically authenticate with `GITHUB_TOKEN` / `GH_TOKEN` or `gh auth token`
-  and launch `gh auth login --web` device sign-in when signed out.
+  and launch `gh auth login --web` device sign-in when signed out. Adding a connector
+  probes it right away, and after OAuth sign-in completes the Connectors page keeps
+  polling while a connector is connecting so its state settles without another Probe.
+- **Atlassian MCP v2 migration**: `hui doctor --fix` moves saved Atlassian v1
+  connectors (`https://mcp.atlassian.com/v1/mcp` and `/v1/mcp/authv2`) to
+  `https://mcp.atlassian.com/v2/mcp`, turns on the untouched seeded Atlassian
+  connector's new default, and discards cached v1 OAuth state. v2 is a separate OAuth
+  resource whose credentials do not carry over, so the operator signs in again on the
+  Connectors page.
 - **Scoping & precedence**: normal chats resolve `Global default → Sidebar Group New
   session defaults → Chat + Connectors submenu` (toggles only, plus Manage connectors…).
   Bot chats never show Connectors in `+` and configure connector tools exclusively through
