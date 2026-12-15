@@ -1,6 +1,7 @@
 /** Top-level Connectors page compact list, detail drawer, OAuth banner, and nested composer `+ → Connectors ›` submenu (PAGE-049). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
+import { startMcpOAuthServer } from "../../fixtures/mcp-oauth-server.ts";
 
 test("Connectors page ships preconfigured defaults, adds, filters, inspects in detail drawer and normal chats toggle them from nested + submenu", { tags: ["PAGE-049"] }, async ({ screen, hui }) => {
   await hui.open("/connectors");
@@ -101,4 +102,41 @@ test("Connectors page ships preconfigured defaults, adds, filters, inspects in d
 
   // Clean up test connector.
   await hui.api("DELETE", "/__hui/connectors/docs-mcp");
+});
+
+test("an OAuth connector reaches Connected after sign-in without another Probe", { tags: ["PAGE-049"] }, async ({ screen, hui }) => {
+  const mcp = await startMcpOAuthServer({ initializeDelayMs: 2_500 });
+  try {
+    await hui.open("/connectors");
+    await screen.getByRole("button", "Add connector").first().tap();
+    await screen.getByLabel("Name").fill("OAuth MCP");
+    await screen.getByLabel("ID (optional)").fill("e2e-oauth-mcp");
+    await screen.getByLabel("Server URL").fill(mcp.url);
+    await screen.getByRole("button", "Add connector").last().tap();
+
+    const row = screen.getByRole("button", { name: /^OAuth MCP /u });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("Sign-in required");
+
+    // Start OAuth sign-in from the detail drawer, then keep the page open while the connector connects.
+    await row.tap();
+    const drawer = screen.getByLabel("Connector details");
+    await expect(drawer.getByRole("button", "Sign in")).toBeVisible();
+    await drawer.getByRole("button", "Sign in").tap();
+    const href = await screen.getByRole("link", "Open sign-in page").getAttribute("href");
+    expect(href, "the sign-in link carries the authorization URL").toBeTruthy();
+    const redirectUrl = await mcp.redirectUrl(href!);
+    await drawer.getByRole("button", "Close connector details").tap();
+    await expect(drawer).toBeHidden();
+
+    await screen.getByLabel("Paste OAuth redirect URL").fill(redirectUrl);
+    await screen.getByRole("button", "Complete sign-in").tap();
+
+    // The connector settles from Connecting… to Connected on its own; no Probe press.
+    await expect(row).toContainText("Connected");
+    await expect(row).toContainText("1 tool");
+  } finally {
+    await hui.api("DELETE", "/__hui/connectors/e2e-oauth-mcp").catch(() => undefined);
+    await mcp.close();
+  }
 });
