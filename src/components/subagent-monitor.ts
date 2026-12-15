@@ -1,6 +1,6 @@
 /**
  * `<hui-subagent-monitor>`: one helper's Agent Monitor card in the Run status popover's Helpers section — a face
- * tile, name, role line, cost and state pill over a lane that says what the child is doing now (or how it ended), a
+ * (the provider mark or the title initial), name, role line, cost and state pill over a lane that says what the child is doing now (or how it ended), a
  * proportional strip of its tool calls, its finished steps newest first, an inline details panel for the step the
  * operator opened, and Open as the one way into the child's own transcript. Folding leaves a bar of the name, its
  * distinct marks and its state. A finished step opens from its row and a running one from the lane itself, so the
@@ -13,6 +13,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import type { SubagentTaskView } from "../api/schema/session-events.ts";
 import { HuiElement } from "../lit/hui-element.ts";
 import { huiIcons, icons } from "../lib/icons.ts";
+import { renderProviderBrandIcon } from "../lib/provider-icons.ts";
 import { monitorState, subagentMonitor, type MonitorStep, type MonitorWell, type SubagentMonitorModel } from "../lib/subagent-monitor.ts";
 import { QUESTION_GLYPH, THINK_GLYPH } from "../lib/tool-marks.ts";
 
@@ -73,6 +74,12 @@ function renderLaneTile(well: MonitorWell): TemplateResult {
 /** A CLI's brand tint, when the mark has one: the tile's ink is the mark's own colour. */
 function markStyle(glyph: { color?: string }): string | typeof nothing {
   return glyph.color ? `--tool-mark:${glyph.color}` : nothing;
+}
+
+/** The face tile: the child's provider mark when the runtime names one, else its title initial. */
+function renderFace(model: SubagentMonitorModel): TemplateResult {
+  const mark = model.provider ? renderProviderBrandIcon(model.provider, "hui-subagent-monitor__provider-icon", false) : nothing;
+  return html`<span class="hui-subagent-monitor__face${mark === nothing ? "" : " hui-subagent-monitor__face--provider"}" aria-hidden="true">${mark === nothing ? model.initial : mark}</span>`;
 }
 
 /** The lane under the header: what the child is doing, what it just finished, or why it stopped. A running step's
@@ -185,7 +192,7 @@ function renderExpanded(model: SubagentMonitorModel, view: SubagentMonitorState,
       handlers.onStepEscape();
     }}>
     <header class="hui-subagent-monitor__head">
-      <span class="hui-subagent-monitor__face" aria-hidden="true">${model.initial}</span>
+      ${renderFace(model)}
       <span class="hui-subagent-monitor__ident">
         <span class="hui-subagent-monitor__name">${model.title}</span>
         <span class="hui-subagent-monitor__role">${model.role}</span>
@@ -218,7 +225,7 @@ function renderFolded(model: SubagentMonitorModel, handlers: SubagentMonitorHand
     data-live=${String(model.live)}
     @click=${() => handlers.onFold(false)}
   >
-    <span class="hui-subagent-monitor__face" aria-hidden="true">${model.initial}</span>
+    ${renderFace(model)}
     <span class="hui-subagent-monitor__name">${model.title}</span>
     ${model.marks.length > 0
       ? html`<span class="hui-subagent-monitor__marks" aria-hidden="true">${model.marks.map((mark) => html`<span class="hui-subagent-monitor__mark" data-mark=${mark.key} data-hui-tooltip=${mark.tip} style=${markStyle(mark.glyph)}>${mark.glyph.glyph}</span>`)}${model.extraMarks > 0 ? html`<span class="hui-subagent-monitor__mark hui-subagent-monitor__mark--more">+${model.extraMarks}</span>` : nothing}</span>`

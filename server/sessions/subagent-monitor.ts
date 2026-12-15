@@ -1,6 +1,6 @@
 /**
- * The live facts a helper's Agent Monitor card shows: its latest tool steps, its model and cost so far, and the
- * question it waits on, read from the child's own session stream and kept in gateway memory only.
+ * The live facts a helper's Agent Monitor card shows: its latest tool steps, its model, provider and cost so far, and
+ * the question it waits on, read from the child's own session stream and kept in gateway memory only.
  *
  * It subscribes once per child, seeds from that child's first snapshot (its model, questions and whatever its
  * transcript already proves) and then follows the stream — tool calls, questions, status and model frames — without
@@ -54,6 +54,8 @@ export function latestBatchSessionIds(
 export type SubagentFacts = {
   /** The child's model label: its runtime model name when known, else its `provider/id`. */
   model?: string;
+  /** The provider id its runtime reports (`anthropic`, `openai`, …), for the card's provider mark. */
+  provider?: string;
   /** What the child has spent so far in USD. Zero is a fact; absent is unknown. */
   costUsd?: number;
   /** The question a waiting child holds, while it waits. */
@@ -81,6 +83,7 @@ type MonitoredChild = {
   sessionId: string;
   parentId: string;
   model?: string;
+  provider?: string;
   status?: SessionStatus;
   costUsd?: number;
   waiting?: string;
@@ -113,6 +116,12 @@ function modelLabel(model: RuntimeModel | undefined): string | undefined {
   if (name) return name;
   const id = `${model.provider}/${model.id}`.trim();
   return id === "/" ? undefined : id;
+}
+
+/** The provider id a runtime reports, for the card's provider mark. */
+function providerLabel(model: RuntimeModel | undefined): string | undefined {
+  const provider = model?.provider.trim();
+  return provider || undefined;
 }
 
 /** What a session's usage says it spent: an extension's own report when there is one, else the runtime's own cost. */
@@ -178,6 +187,7 @@ export class SubagentMonitor {
     const costUsd = child.finished ? child.costUsd : (costOf(this.#deps.usage(sessionId)) ?? child.costUsd);
     return {
       ...(child.model ? { model: child.model } : {}),
+      ...(child.provider ? { provider: child.provider } : {}),
       ...(costUsd !== undefined ? { costUsd } : {}),
       ...(child.waiting !== undefined && !child.finished ? { waiting: child.waiting } : {}),
       ...(child.steps.length ? { steps: child.steps.map((step) => ({ ...step })) } : {}),
@@ -216,6 +226,8 @@ export class SubagentMonitor {
   #seed(child: MonitoredChild, snapshot: SessionSnapshot): void {
     const model = modelLabel(snapshot.model);
     if (model) child.model = model;
+    const provider = providerLabel(snapshot.model);
+    if (provider) child.provider = provider;
     child.status = snapshot.status;
     const costUsd = costOf(snapshot.usage);
     if (costUsd !== undefined) child.costUsd = costUsd;
@@ -249,6 +261,11 @@ export class SubagentMonitor {
     const model = modelLabel(snapshot.model);
     if (model && model !== child.model) {
       child.model = model;
+      changed = true;
+    }
+    const provider = providerLabel(snapshot.model);
+    if (provider && provider !== child.provider) {
+      child.provider = provider;
       changed = true;
     }
     if (child.status !== snapshot.status) {
@@ -347,10 +364,18 @@ export class SubagentMonitor {
   }
 
   #onModel(child: MonitoredChild, model: RuntimeModel): void {
+    let changed = false;
     const label = modelLabel(model);
-    if (!label || label === child.model) return;
-    child.model = label;
-    this.#changed(child);
+    if (label && label !== child.model) {
+      child.model = label;
+      changed = true;
+    }
+    const provider = providerLabel(model);
+    if (provider && provider !== child.provider) {
+      child.provider = provider;
+      changed = true;
+    }
+    if (changed) this.#changed(child);
   }
 
   /** The child's runtime is gone: nothing it started can still be running, and it is no longer watched. */

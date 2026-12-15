@@ -1504,6 +1504,7 @@ type SubagentTaskView = Omit<SubagentRecord, "status" | "task"> & {
   // absence). After a gateway restart a finished child keeps only its registry
   // card above. No task or report text is ever added here.
   model?: string;      // the runtime's model name, else its provider/id
+  provider?: string;   // the runtime provider id, for the card's provider mark
   costUsd?: number;    // what the child spent so far in USD
   waiting?: string;    // the question a waiting child holds, at most 120 characters, while it waits
   steps?: readonly SubagentStep[]; // its newest tool calls, oldest first, at most 8

@@ -148,7 +148,7 @@ export const SubagentTaskView = Type.Object({
   status: Type.Union([SubagentStatus, Type.Literal("queued")]), startedAt: Type.String(), updatedAt: Type.String(),
   endedAt: Type.Optional(Type.String()), summary: Type.Optional(Type.String()), error: Type.Optional(Type.String()),
   /** Live gateway-memory facts from the child's own session stream; absent when unknown, never persisted. */
-  model: Type.Optional(Type.String()), costUsd: Type.Optional(Type.Number()), waiting: Type.Optional(Type.String()),
+  model: Type.Optional(Type.String()), provider: Type.Optional(Type.String()), costUsd: Type.Optional(Type.Number()), waiting: Type.Optional(Type.String()),
   steps: Type.Optional(Type.Immutable(Type.Array(SubagentStep))),
 }, { $id: "SubagentTaskView" });
 export type SubagentTaskView = Static<typeof SubagentTaskView>;

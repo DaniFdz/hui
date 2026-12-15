@@ -2646,7 +2646,8 @@ or stopped, done), the running/queued/failed-or-stopped counts, and once all hav
 finished, a note that the parent is processing their results or that its final
 response is in the conversation. Each child is an affectUI-inspired **Agent
 Monitor** card drawn in HUI's own tokens. Every card starts folded to a compact bar carrying its name, up to four
-distinct tool marks, its running clock or state and its state pill; pressing the bar expands the card to its face,
+distinct tool marks, its running clock or state and its state pill, with a trailing chevron showing it expands; pressing
+the bar expands the card to its face (the provider mark when the runtime names one, else the title initial),
 name, model and cost so far, a state pill (Running, Needs you while the child waits on a question, Finished,
 Failed, Cancelled or Queued) and a fold; a well naming its current step with a
 live clock, or its outcome, error or waiting question; a proportional time strip

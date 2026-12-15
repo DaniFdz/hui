@@ -68,6 +68,22 @@ hui-subagent-monitor {
   line-height: 1;
 }
 
+/* A provider mark replaces the title letter when the runtime names its provider; the neutral tile lets the brand ink
+   read instead of dyeing it with the accent. */
+.hui-subagent-monitor__face--provider {
+  background: color-mix(in srgb, var(--text) 6%, var(--card));
+}
+
+.hui-subagent-monitor__provider-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.hui-subagent-monitor__bar .hui-subagent-monitor__provider-icon {
+  width: 14px;
+  height: 14px;
+}
+
 .hui-subagent-monitor__ident {
   display: flex;
   flex: 1 1 auto;

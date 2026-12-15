@@ -120,6 +120,14 @@ test("an expanded card is a named region with its face, role, cost, state pill a
   assert.doesNotMatch(html, /\(object Object\)|\[object Object\]/u, "no bound object leaks into the markup");
 });
 
+test("a known provider replaces the title letter with its brand mark", () => {
+  const provider = drawn({ provider: "anthropic", model: "anthropic/claude-opus-4-5" });
+  assert.match(provider.html, /<span class="hui-subagent-monitor__face hui-subagent-monitor__face--provider" aria-hidden="true"><span class=?provider-brand-icon hui-subagent-monitor__provider-icon data-provider-icon=claude /u);
+  assert.doesNotMatch(provider.html, /hui-subagent-monitor__face" aria-hidden="true">C<\/span>/u, "the title letter is not drawn over the provider mark");
+  const fallback = drawn({ model: "HUI SDK Fixture" });
+  assert.match(fallback.html, /<span class="hui-subagent-monitor__face" aria-hidden="true">C<\/span>/u, "an unknown provider keeps the letter tile");
+});
+
 test("each state has its own pill word, lane and live flag", () => {
   const cases: [Record<string, unknown>, string, string, RegExp][] = [
     [{ status: "queued" }, "queued", "Queued", /<div class="hui-subagent-monitor__well" data-tile=queued data-status=queued data-live=false>.*>Waiting for a free slot…</u],

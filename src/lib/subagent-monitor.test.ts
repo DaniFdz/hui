@@ -12,6 +12,7 @@ import {
   monitorClock,
   monitorCost,
   monitorInitial,
+  monitorProvider,
   monitorRole,
   monitorState,
   monitorStateLabel,
@@ -465,4 +466,17 @@ test("a card reads at most the newest eight steps, however many a payload carrie
   const within = Array.from({ length: 3 }, (_, index) => step({ id: `w${index}`, tookMs: 100 }));
   assert.deepEqual(subagentMonitor(task({ steps: within }), T0 + 5_000).steps.map((entry) => entry.id), ["w0", "w1", "w2"]);
   assert.equal(subagentMonitor(task({ steps: within }), T0 + 5_000).stepCount, "3/3");
+});
+
+
+test("a card draws the provider a runtime names, or the provider prefix of a model id", () => {
+  assert.equal(monitorProvider({ provider: "anthropic", model: "Opus" }), "anthropic");
+  assert.equal(monitorProvider({ model: "openai/gpt-5" }), "openai");
+  assert.equal(monitorProvider({ model: "  google/gemini-2.5  " }), "google");
+  assert.equal(monitorProvider({ model: "Opus" }), undefined, "a bare model name names no provider");
+  assert.equal(monitorProvider({ provider: "  ", model: "" }), undefined);
+  const model = subagentMonitor(task({ provider: "anthropic", model: "claude-opus-4-5" }), T0 + 5_000);
+  assert.equal(model.provider, "anthropic");
+  assert.equal(subagentMonitor(task({ model: "anthropic/claude-opus-4-5" }), T0 + 5_000).provider, "anthropic");
+  assert.equal(subagentMonitor(task({ model: "Opus" }), T0 + 5_000).provider, undefined);
 });

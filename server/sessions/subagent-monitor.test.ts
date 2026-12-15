@@ -134,7 +134,7 @@ test("model and cost come from the child's snapshot and its live usage, and zero
     usage: { contextTokens: null, contextWindow: 0, percent: null, inputTokens: 0, outputTokens: 0, costUsd: 0.2, sessionCost: { usd: 0.12, source: "provider report", asOf: 10 } },
   }));
   state.monitor.watch({ id: "child-1", parentId: "parent-1", model: "gateway/fallback" });
-  assert.deepEqual(state.monitor.facts("child-1"), { model: "Opus", costUsd: 0.12 });
+  assert.deepEqual(state.monitor.facts("child-1"), { model: "Opus", provider: "gateway", costUsd: 0.12 });
   assert.deepEqual(state.notified, []);
 
   // Usage the runtime reports now wins over the frame it was seeded with.
@@ -352,7 +352,7 @@ test("a child watched twice keeps one subscription, and an older callback is ign
   assert.equal(state.child.unsubscribes(), 1, "the first subscription was dropped");
   callbacks[0]!({ kind: "event", event: { type: "tool_start", id: "stale", name: "bash", args: { command: "echo old" } } });
   assert.equal(monitor.facts("child-1")?.steps, undefined, "a replaced subscription changes nothing");
-  assert.deepEqual(monitor.facts("child-1"), { model: "Opus" });
+  assert.deepEqual(monitor.facts("child-1"), { model: "Opus", provider: "gateway" });
   assert.deepEqual(state.notified, []);
 });
 

@@ -100,6 +100,8 @@ export type SubagentTaskView = {
   /** The child's model label: its runtime model name when known, else its `provider/id`. Kept in gateway memory by
    * `subagent-monitor.ts`; absent on a child it does not know. */
   model?: string;
+  /** The provider id its runtime reports, for the card's provider mark. */
+  provider?: string;
   /** What the child has spent so far in USD; zero is a fact and an unknown cost is absent. */
   costUsd?: number;
   /** The question a waiting child holds, while it waits. */

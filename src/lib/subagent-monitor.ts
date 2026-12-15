@@ -106,6 +106,8 @@ export type SubagentMonitorModel = {
   title: string;
   /** The face tile's letter: the title's first grapheme, uppercased, or `?` for a title with no letter. */
   initial: string;
+  /** The runtime provider whose brand mark replaces the letter when it is known. */
+  provider: string | undefined;
   /** `Subagent · <short model>`, or `Subagent` when no model is known. */
   role: string;
   state: MonitorState;
@@ -218,6 +220,17 @@ function firstGrapheme(text: string): string {
   const base = String.fromCodePoint(code);
   const rest = text.slice(base.length);
   return base + (/^(?:\p{M}|[\uFE0E\uFE0F])*/u.exec(rest)?.[0] ?? "");
+}
+
+/** The provider a card draws when it knows one: an explicit runtime provider, else the provider prefix of a
+ * `provider/id` model label. A model name with no provider prefix leaves the letter face in place. */
+export function monitorProvider(task: Pick<SubagentTaskView, "provider" | "model">): string | undefined {
+  const explicit = task.provider?.trim();
+  if (explicit) return explicit;
+  const model = task.model?.trim();
+  if (!model) return undefined;
+  const slash = model.indexOf("/");
+  return slash > 0 ? model.slice(0, slash).trim() || undefined : undefined;
 }
 
 /** The face tile's letter: the title's first grapheme, uppercased and kept to one grapheme (`ß` reads `S`, not `SS`),
@@ -443,6 +456,7 @@ export function subagentMonitor(task: SubagentTaskView, now: number): SubagentMo
   return {
     title,
     initial: monitorInitial(task.title),
+    provider: monitorProvider(task),
     role: monitorRole(task.model),
     state,
     stateLabel,

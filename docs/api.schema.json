@@ -14032,6 +14032,9 @@
         "model": {
           "type": "string"
         },
+        "provider": {
+          "type": "string"
+        },
         "costUsd": {
           "type": "number"
         },
