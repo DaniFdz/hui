@@ -534,9 +534,7 @@ test("the library's overlay parts are the seam's vocabulary, never a view's", ()
  */
 const TAB_OWNER = "src/components/ui-sdk/tabs.ts";
 const TREE_OWNER = "src/components/ui-sdk/tree.ts";
-const TABS_BY_DECISION = [
-  { file: "src/views/shell.ts", why: "P4: both sidebar tabs control one shared #sidebar-tabpanel, and ui-tabs can only point a tab at a panel it owns" },
-];
+const TABS_BY_DECISION = [];
 /** The attribute as HTML allows it, and `tab` but not `tabpanel`: a tablist is a list, a panel is the surface's own. */
 const TAB_ROLE = /\brole\s*=\s*["']?tab(?:list)?(?=["'\s/>])/u;
 const TREE_ROLE = /\brole\s*=\s*["']?tree(?:item)?(?=["'\s/>])/u;

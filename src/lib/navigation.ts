@@ -6,6 +6,7 @@ import { HUI_PAGES, type HuiPage } from "./pages.ts";
 
 export const ROUTABLE_SETTINGS_PAGES = [
   "appearance",
+  "sessions",
   "notifications",
   "connection",
   "integrations",
@@ -32,6 +33,8 @@ export type NavigationTarget =
   | { kind: "extension-page"; id: string }
   | { kind: "settings"; page: RoutableSettingsPage }
   | { kind: "session"; id: string }
+  /** The Bots landing: the roster is in the sidebar and main names the destination. */
+  | { kind: "bots" }
   /** A bot's one permanent chat, opened from the sidebar's Bots tab. */
   | { kind: "bot"; id: string };
 
@@ -64,8 +67,8 @@ export function resolveNavigation(pathname: string): NavigationResolution {
     return { target: { kind: "settings", page: "worktrees" }, path: "/settings/worktrees" };
   }
 
-  if (segments.length === 2 && segments[0] === "settings" && segments[1] === "sessions") {
-    return resolveNavigation("/sessions");
+  if (segments.length === 1 && segments[0] === "bots") {
+    return { target: { kind: "bots" }, path: "/bots" };
   }
 
   if (segments.length === 2 && segments[0] === "ext") {
@@ -115,6 +118,8 @@ export function navigationPath(target: NavigationTarget): string {
       return `/settings/${encodeURIComponent(target.page)}`;
     case "session":
       return `/sessions/${encodeURIComponent(target.id)}`;
+    case "bots":
+      return "/bots";
     case "bot":
       return `/bots/${encodeURIComponent(target.id)}`;
   }

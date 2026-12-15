@@ -1,6 +1,6 @@
 /**
  * The roster says what each bot is doing: a bot with nothing running and nothing unread sleeps, one whose finished turn
- * nobody read reads done and marks the Bots tab while Agents shows, one at work reads working with no badge, one waiting
+ * nobody read reads done and marks the Bots rail item while Agents shows, one at work reads working with no badge, one waiting
  * for an answer reads waiting for your answer, one whose worker is gone reads unreachable, and the bot whose chat is open
  * stays awake with no badge, even when a list read arrives after its turn ended (BOT-009).
  *
@@ -66,17 +66,18 @@ test("the roster reads sleeping, done with the Bots tab marked, working, waiting
   await expect(screen.getByLabel("Asker, waiting for your answer")).toBeVisible();
   await expect(screen.getByLabel("Far, on Far box, unreachable")).toBeVisible();
 
-  // Released, the turn nobody read is done, and it marks the Bots tab while Agents shows — which a bot whose chat is
-  // open never does. The mark is the tab's own label: "Bots , unread", with the screen reader text beside it.
+  // Released, the turn nobody read is done, and it marks the Bots rail item while Agents shows — which a bot whose
+  // chat is open never does. The mark is the rail item's own label: "Bots, unread".
   await hui.provider.release();
   await expect.poll(async () => (await read(hui, busy)).unread).toBe(true);
   await hui.open("/");
-  await screen.getByRole("tab", "Agents").tap();
-  await expect(screen.getByRole("tab", "Agents")).toHaveAttribute("aria-selected", "true");
-  await expect(screen.getByRole("tab", /^Bots\s*, unread$/u)).toBeVisible();
+  await hui.sessionList();
+  const rail = screen.getByLabel("Primary navigation");
+  await expect(rail.getByLabel(/^Agents$/u)).toHaveAttribute("aria-current", "page");
+  await expect(rail.getByLabel(/^Bots, unread$/u)).toBeVisible();
   await roster(screen, hui);
   await expect(screen.getByLabel("Busy, done, unread")).toBeVisible();
-  await expect(screen.getByRole("tab", /^Bots$/u)).toBeVisible();
+  await expect(rail.getByLabel(/^Bots$/u)).toBeVisible();
 
   // The bot whose chat is open stays awake: its next turn ends while the chat reads it, and a list read that arrives
   // afterwards still finds it up and with no badge.
@@ -87,7 +88,8 @@ test("the roster reads sleeping, done with the Bots tab marked, working, waiting
   await expect(screen.getByTestId("transcript").getByText("Written while the chat was open.")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   await hui.reload();
+  await hui.sessionList();
   await expect(screen.getByLabel("Busy, idle")).toBeVisible();
   await expect(screen.getByLabel(/^Busy, done/u)).toHaveCount(0);
-  await expect(screen.getByRole("tab", /^Bots$/u)).toBeVisible();
+  await expect(screen.getByLabel("Primary navigation").getByLabel(/^Bots$/u)).toBeVisible();
 });
