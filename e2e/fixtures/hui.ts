@@ -1059,7 +1059,8 @@ function huiTest(offline: boolean) {
         await webSteps.sessionList();
         const row = fixtures.screen.getByTestId("session-row").filter({ hasText: title });
         const actions = row.getByRole("button", `Actions for ${title}`);
-        await actions.focus();
+        const finePointer = await browser().evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches);
+        if (finePointer) await row.hover();
         await actions.tap();
         return row;
       },

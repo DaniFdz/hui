@@ -362,9 +362,9 @@ export type HomeProps = {
   /** The Autonomous mode the session runs in; absent while it cannot carry one, or is off. */
   autonomousMode?: AutonomousMode;
   question: RuntimeQuestion | undefined;
-  /** The questionnaire the operator answered, whose confirmed row stays in the dock for the rest of the chat.
-   * `question` is already clear, so the working indicator and the waiting badge are back while it is drawn. */
-  answeredQuestion?: RuntimeQuestion;
+  /** The questionnaire the operator just answered, kept on screen until its fold ends. `question` is already clear, so
+   * the working indicator and the waiting badge are back while it plays. */
+  resolvedQuestion?: RuntimeQuestion;
   connection: SessionConnection;
   copiedId: string;
   /** Activity disclosures explicitly opened by the user. Runs are collapsed by default. */
@@ -874,7 +874,8 @@ function renderLaunchForm(props: HomeProps) {
       <form class="launch new-session-page__draft" aria-describedby=${props.note ? "launch-feedback" : nothing} @submit=${onSubmit(props)}>
         <div class="new-session-page__triggers">
           ${renderWorkerPicker(props)}
-          ${renderDirectoryPicker({ id: "launch-cwd", label: "Project directory", value: props.launchDefaults?.cwd ?? "~/", suggestions: props.directorySuggestions, onInput: props.onDirectoryInput, inputClass: "new-session-page__trigger", required: true })}
+          <label class="new-session-page__choice-caption" for="launch-cwd">Project directory</label>
+          ${renderDirectoryPicker({ id: "launch-cwd", label: "Project directory", externalLabel: true, value: props.launchDefaults?.cwd ?? "~/", suggestions: props.directorySuggestions, onInput: props.onDirectoryInput, inputClass: "new-session-page__trigger", required: true })}
           <details class="new-session-page__group-picker" @keydown=${closeComposerPicker}>
             <summary class="new-session-page__trigger" aria-label="Choose session group">
               <span class="new-session-page__group-label">Group</span>
@@ -936,7 +937,6 @@ function renderLaunchForm(props: HomeProps) {
                       disabled: props.launching,
                       onSelect: props.onSelectLaunchThinking,
                       ...(props.launchModel?.fast ? { fast: { on: props.launchFast, onSelect: props.onSelectLaunchFast } } : {}),
-                      autonomy: { mode: props.launchAutonomous, onSelect: props.onSelectLaunchAutonomous },
                     },
                   })}
                 </div>
@@ -2675,8 +2675,8 @@ type ModelPickerOptions = {
   /** Not connected: the models are drawn but cannot be taken. */
   disabled: boolean;
   onSelect: (provider: string, modelId: string) => void;
-  /** The reasoning controls, drawn below the list in the same popover so Effort, Speed and Autonomy stay one click from
-   * the chip that names the model. */
+  /** The reasoning controls, drawn below the list in the same popover so Effort and Speed stay one click from the chip
+   * that names the model. */
   reasoning: EffortPanelOptions;
 };
 
@@ -2859,10 +2859,9 @@ function selectQuestionOption(form: HTMLFormElement, value: string) {
 
 function renderQuestion(props: HomeProps) {
   const question = props.question;
-  // An answered questionnaire keeps its confirmed row for the rest of the chat, which is why it is looked up apart
-  // from the question in front.
+  // An answered questionnaire stays for its fold, which is why it is looked up apart from the question in front.
   const questionnaire = question?.method === "questionnaire" ? question
-    : question === undefined && props.answeredQuestion?.method === "questionnaire" ? props.answeredQuestion
+    : question === undefined && props.resolvedQuestion?.method === "questionnaire" ? props.resolvedQuestion
       : undefined;
   if (questionnaire) {
     // Its previews' code blocks copy and wrap as the transcript's do.

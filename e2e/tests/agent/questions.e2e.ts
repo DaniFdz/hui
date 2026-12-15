@@ -72,9 +72,7 @@ test("one question's card takes a pick or typed text and leaves a summary", { ta
   await expect(option("SQLite")).toBeChecked({ checked: false });
   await submit.tap();
 
-  // The questions went, and the card keeps one row saying what was recorded.
-  await expect(card.getByTestId("question-option")).toHaveCount(0);
-  await expect(card.getByTestId("question-resolved")).toHaveText("Answer sent MySQL, as the team knows it");
+  await expect(card).toBeHidden();
   await expect(transcript.getByText('tool answered: User has answered your questions: "Which database should the service use?"="MySQL, as the team knows it". You can now continue with the user\'s answers in mind.')).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   const summary = transcript.getByLabel("Your answers");
@@ -304,8 +302,7 @@ test("an option's HTML mockup runs in the sandboxed preview and swaps with a Mar
 
   // The agent gets the chosen label; the mockup's HTML is not echoed back.
   await card.getByRole("button", "Submit").tap();
-  await expect(card.getByLabel("Preview")).toHaveCount(0);
-  await expect(card.getByTestId("question-resolved")).toHaveText("Answer sent Sidebar");
+  await expect(card).toBeHidden();
   await expect(transcript.getByText('"Which settings layout should we build?"="Sidebar". You can now continue with the user\'s answers in mind.', { exact: false })).toBeVisible();
   await expect(transcript.getByText("selected preview:", { exact: false })).toHaveCount(0);
 });
@@ -316,7 +313,7 @@ test("Cancel declines the questions and the agent goes on", { tags: ["AGENT-006"
   await asked(hui, screen, "Declined questions", ask([DATABASE]));
   await card.getByRole("button", "Cancel").tap();
 
-  await expect(card.getByTestId("question-resolved")).toHaveText("Cancelled");
+  await expect(card).toBeHidden();
   await expect(transcript.getByText("tool answered: User declined to answer questions")).toBeVisible();
   await expect(transcript.getByLabel("Your answers").getByText("You declined to answer.")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
