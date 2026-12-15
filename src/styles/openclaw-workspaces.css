@@ -72,9 +72,6 @@
   overflow-y: auto;
 }
 
-/* The keyboard hint belongs to the parent Exit Settings click target. */
-.settings-sidebar__esc { pointer-events: none; }
-
 /* HUI's scheduler retains form-associated controls and the reference rows. */
 .hui-automation-form:not([data-schedule="cron"]) .automation-field--cron,
 .hui-automation-form:not([data-schedule="every"]) .automation-field--every,

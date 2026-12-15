@@ -1528,7 +1528,6 @@ export function renderSettingsSidebar(props: SettingsProps) {
         @click=${(event: Event) => { closeContainingDrawer(event); props.onClose(); }}
       ><span class="settings-sidebar__back-icon" aria-hidden="true">${icons.arrowLeft}</span></button>
       <h1 class="settings-sidebar__title settings-nav__title">Settings</h1>
-      <kbd class="settings-sidebar__esc" aria-hidden="true">esc</kbd>
     </div>
     <div class="settings-sidebar__search" role="search">
       <span class="settings-sidebar__search-icon" aria-hidden="true">${icons.search}</span>
