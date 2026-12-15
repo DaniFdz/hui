@@ -251,6 +251,22 @@ test("prepareOffline retries a workerless registration after a pause and stops o
   }
 });
 
+test("a registration step the browser never answers does not stall the recovery", async () => {
+  const stale = registration({ active: null, update: vi.fn<() => Promise<void>>(() => new Promise(() => {})) });
+  const fresh = registration();
+  const register = registrar(stale, fresh);
+  const { ensureOfflineWorker } = await load(true);
+  vi.useFakeTimers();
+  try {
+    const pending = ensureOfflineWorker({ register }, WORKER);
+    await vi.advanceTimersByTimeAsync(1_000);
+    assert.equal(await pending, fresh);
+    assert.equal(stale.unregister.mock.calls.length, 1, "the recovery moved past the unanswered update");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a registration that cannot be made at all is swallowed and leaves no page failure behind", async () => {
   const register = vi.fn<(url: string | URL) => Promise<ServiceWorkerRegistration>>(async () => {
     throw new TypeError("Failed to register a ServiceWorker");

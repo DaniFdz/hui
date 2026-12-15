@@ -75,6 +75,21 @@ async function registerWorker(
   }
 }
 
+/** Bounds one browser bookkeeping call: a step WebKit leaves unanswered must not stall the recovery. */
+async function settle(action: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      action.catch(() => {}),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const REGISTRATION_STEP_MS = 1_000;
+
 async function recoverOfflineWorker(
   container: Pick<ServiceWorkerContainer, "register">,
   url: string,
@@ -82,9 +97,9 @@ async function recoverOfflineWorker(
 ): Promise<ServiceWorkerRegistration> {
   let registration = await registerWorker(container, url);
   if (!workerless(registration)) return registration;
-  await registration.update().catch(() => {});
+  await settle(registration.update(), REGISTRATION_STEP_MS);
   if (!workerless(registration)) return registration;
-  await registration.unregister().catch(() => {});
+  await settle(registration.unregister(), REGISTRATION_STEP_MS);
   registration = await registerWorker(container, url);
   if (!workerless(registration)) return registration;
   if (report) console.warn("[hui.offlineWorker] the browser kept a registration with no worker after a second install: this page cannot serve itself offline.");
@@ -100,7 +115,7 @@ export async function ensureOfflineWorker(
 
 /** How often and how long `prepareOffline` retries a registration the browser handed back with no worker at all. */
 const WORKERLESS_RETRY_MS = 500;
-const WORKERLESS_RETRIES = 40;
+const WORKERLESS_RETRIES = 15;
 
 export function prepareOffline(): void {
   if (!BUILD_ID || globalThis.isSecureContext !== true) return;
