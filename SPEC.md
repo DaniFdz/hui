@@ -1116,12 +1116,16 @@ selects nothing. Remaining PI models follow the operator's `models.json`
 provider/model selection using the `model-name` extension's rules. The catalog
 itself follows pi.dev: HUI refreshes its own copy of the upstream model list in
 the background for providers that hold a credential, so a model released
-upstream appears without a HUI release. A new model is never selected for the
-operator. HUI owns three model roles over that catalog: **primary** starts
-normal sessions, **fallback** is derived from it and always equal to it — the key
-stays in the settings document only for compatibility, so no separately chosen retry
-model survives a read, and the model-switch retry that once handed a failed turn to a
-second model is retired — and **utility** runs cheap, fast, tool-free calls
+upstream appears without a HUI release. For HUI-managed providers whose own model
+list HUI knows (OpenCode Go), HUI also replaces the pi.dev display name,
+context/output limits and cost of matching models with the provider's own and
+persists the merge in the same store; pi.dev still decides which models exist. A
+new model is never selected for the operator. HUI owns three model roles over
+that catalog: **primary** starts normal sessions, **fallback** is derived from it
+and always equal to it — the key stays in the settings document only for
+compatibility, so no separately chosen retry model survives a read, and the
+model-switch retry that once handed a failed turn to a second model is retired —
+and **utility** runs cheap, fast, tool-free calls
 for concise (3–6 word, at most 60 character) new-session names in the prompt's language, generated worktree branch names and `/btw`. A primary turn that fails before text, thinking or tool
 activity is reported to the chat rather than replayed elsewhere; `retryAttempts`
 still retries it on the same model. These settings never rewrite PI files.

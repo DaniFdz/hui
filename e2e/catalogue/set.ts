@@ -408,11 +408,11 @@ const cases: UseCase[] = [
   {
     id: "SET-109",
     title: "See the models a newer upstream catalog added",
-    behaviour: "A card's Models disclosure lists HUI's own copy of the pi.dev catalog as well as the models the pinned Pi data ships, restored without a network: an OpenAI model released upstream after that data is listed with its context and output limits beside the pinned models, and is ticked, saved and offered like any of them.",
+    behaviour: "A card's Models disclosure lists HUI's own copy of the pi.dev catalog as well as the models the pinned Pi data ships, restored without a network: an OpenAI model released upstream after that data is listed with its context and output limits beside the pinned models, and is ticked, saved and offered like any of them. Provider-specific metadata persisted in HUI's models-store.json (for example a provider's own display name and limits for a matching model) replaces the pi.dev label and limits shown in Settings → Models.",
     spec: ["docs/api.md#model-catalog-selection", "docs/api.md#hui-managed-model-providers"],
     surfaces: ["settings-page:models", "route:GET /__hui/providers"],
     web: "required",
-    phone: "backlog",
+    phone: "required",
   },
   {
     id: "SET-038",
