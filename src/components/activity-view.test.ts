@@ -4,6 +4,7 @@ import { test } from "vitest";
 import { clearActivityStore, syncActivityGlobal, syncActivitySession } from "../lib/session/activity-store.ts";
 import "./activity-view.ts";
 import "./agent-tree.ts";
+import "./agent-time-split.ts";
 
 test("agent-activity CSS uses no backdrop-filter and honors prefers-reduced-motion", () => {
   const css = readFileSync(new URL("../styles/agent-activity.css", import.meta.url), "utf8");
@@ -53,7 +54,17 @@ test("activity store sync feeds Tree, Trace and Context state cleanly", () => {
     });
     assert.equal(customElements.get("hui-activity-view") !== undefined, true);
     assert.equal(customElements.get("hui-agent-tree") !== undefined, true);
+    assert.equal(customElements.get("hui-agent-time-split") !== undefined, true);
   } finally {
     clearActivityStore();
   }
+});
+
+test("the Activity view offers a Time tab that reads the session split on demand", () => {
+  const source = readFileSync(new URL("./activity-view.ts", import.meta.url), "utf8");
+  assert.match(source, /mk\("time", "Time"\)/u);
+  assert.match(source, /loadSessionTimeSplit\(sessionId\)/u);
+  assert.match(source, /<hui-agent-time-split[\s\S]*?\.slices=\$\{slices\}/u);
+  assert.match(source, /actionLabel=\$\{time\.loading \? "Refreshing…" : "Refresh"\}/u);
+  assert.match(source, /testid="activity-time-empty"/u);
 });
