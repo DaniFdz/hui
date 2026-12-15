@@ -2514,7 +2514,8 @@ own toggle still closes it. */
 .tool-call-row .chat-tool-card,
 .tool-call-row .chat-tool-term,
 .tool-call-row .chat-tool-term__cmd,
-.tool-call-row .chat-tool-term__out { min-width: 0; max-width: 100%; }
+.tool-call-row .chat-tool-term__out,
+.tool-call-row hui-tool-code { min-width: 0; max-width: 100%; }
 
 /* The well is the card's one scroll container: a call taller than its cap scrolls inside it instead of clipping. */
 .tool-call-row .chat-tool-msg-body { overflow-x: hidden; overflow-y: auto; }
@@ -2592,6 +2593,97 @@ own toggle still closes it. */
 /* Inside a group's 24px ring an emoji's ink covers all but the ring itself at 14px, so three marks read as three
    different sizes. Its ink is about 1.28em, which leaves the ring clear at 10px. */
 .tool-call-group__emoji { font-size: 10px; }
+
+/* A generic tool card's JSON, coloured with the same syntax palette as highlighted code. */
+.tool-json__key { color: var(--text-strong); }
+.tool-json__string { color: var(--hljs-string); }
+.tool-json__number { color: var(--hljs-number); }
+.tool-json__literal { color: var(--hljs-keyword); }
+
+/* The generic tool card's Input and Output: one capped block that opens in place (components/tool-code-block.ts). */
+hui-tool-code { display: block; min-width: 0; max-width: 100%; }
+.tool-code { min-width: 0; max-width: 100%; }
+.tool-code__content {
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: hidden;
+}
+.tool-code__content code {
+  display: block;
+  font-family: inherit;
+  white-space: inherit;
+  overflow-wrap: anywhere;
+  word-break: inherit;
+}
+/* A closed block is capped and its last line fades into the card behind it. The mask is on the content itself, so the
+   translucent card's background shows through instead of an overlay gradient that would not match it. */
+.tool-code:not(.is-open) .tool-code__content {
+  max-height: 220px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
+}
+/* A block that fits needs no fade: the mask would dim its own short last line. */
+.tool-code.is-short:not(.is-open) .tool-code__content {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+/* Opening releases the cap so the card's well owns the one vertical scrollbar: the block never scrolls inside the well. */
+.tool-code.is-open .tool-code__content { max-height: none; overflow: visible; }
+.tool-code__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: calc(var(--control-ui-text-xs) + 1px);
+  cursor: pointer;
+}
+.tool-code__toggle:hover,
+.tool-code__toggle:focus-visible { color: var(--text); border-color: var(--border-strong); }
+.tool-code__toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* A section's copy button sits at the end of its header; the tool card's other blocks keep their own spacing. */
+.chat-tool-card--generic .chat-tool-card__block-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.chat-tool-card__block-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.chat-tool-card__block-copy:hover,
+.chat-tool-card__block-copy:focus-visible { color: var(--text); background: color-mix(in srgb, var(--bg-hover) 70%, transparent); }
+.chat-tool-card__block-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chat-tool-card__block-copy svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
 
 /* HUI sends a run's queued steers now, so the queue carries one row above them: a blocking tool call can hold a steer
    for minutes, and stopping the turn is the only way past it. */

@@ -165,3 +165,60 @@ test("a failed tool call keeps its error live and after a reload", { tags: ["CHA
     await expect(transcript.getByText(/ENOENT.*missing\.txt/u)).toBeVisible();
   }
 });
+test("a generic tool card copies its Input and Output separately and folds a long output with Show all", { tags: ["CHAT-023"] }, async ({ screen, hui }) => {
+  const message = screen.getByLabel("Message");
+  const send = screen.getByRole("button", "Send message");
+  const transcript = screen.getByTestId("transcript");
+  const trail = transcript.getByTestId("activity-trail");
+  const idle = screen.getByLabel("Session status: Idle");
+  await hui.clipboard();
+  await openSession(hui, "Generic tool blocks");
+  await expect(idle).toBeVisible();
+
+  await message.fill(call("HOLD", "fixture_echo", { text: "from the model" }));
+  await send.tap();
+  await hui.provider.held();
+  await hui.scrollTo(transcript, trail);
+  const echo = transcript.getByRole("button", /^Using fixture echo/u);
+  if (!(await echo.isVisible())) await trail.tap();
+  await hui.scrollTo(transcript, echo);
+  await echo.tap();
+  await expect(transcript.getByText("Input")).toBeVisible();
+  await hui.provider.release();
+  await expect(idle).toBeVisible();
+  await expect(transcript.getByText("Used fixture echo")).toBeVisible();
+  await expect(transcript.getByText("Output")).toBeVisible();
+  await expect(transcript.getByText(/"text": "from the model"/u)).toBeVisible();
+  await expect(transcript.getByText("Extension tool executed: from the model")).toBeVisible();
+  const copyInput = transcript.getByRole("button", "Copy input");
+  await hui.scrollTo(transcript, copyInput);
+  await copyInput.tap();
+  await expect.poll(() => hui.copied()).toBe('{\n  "text": "from the model"\n}');
+  const copyOutput = transcript.getByRole("button", "Copy output");
+  await hui.scrollTo(transcript, copyOutput);
+  await copyOutput.tap();
+  await expect.poll(() => hui.copied()).toBe("Extension tool executed: from the model");
+
+  // A block taller than its cap folds behind Show all and comes back with Show less.
+  const lines = Array.from({ length: 24 }, (_, index) => `line-${index + 1}`).join("\n");
+  await message.fill(call("CALL", "fixture_echo", { text: lines }));
+  await send.tap();
+  await expect(transcript.getByText(/^tool answered: /u).last()).toBeVisible();
+  await expect(idle).toBeVisible();
+  await hui.scrollTo(transcript, trail.last());
+  await trail.last().tap();
+  const newest = transcript.getByRole("button", /^Used fixture echo/u).last();
+  await hui.scrollTo(transcript, newest);
+  await newest.tap();
+  await expect(transcript.getByText("Output").last()).toBeVisible();
+  const showAll = transcript.getByRole("button", "Show all");
+  await hui.scrollTo(transcript, showAll);
+  await expect(showAll).toBeVisible();
+  await showAll.tap();
+  await expect(transcript.getByRole("button", "Show less")).toBeVisible();
+  await expect(transcript.getByText(/^Extension tool executed: [\s\S]*line-24/u)).toBeVisible();
+  const showLess = transcript.getByRole("button", "Show less");
+  await hui.scrollTo(transcript, showLess);
+  await showLess.tap();
+  await expect(transcript.getByRole("button", "Show all")).toBeVisible();
+});
