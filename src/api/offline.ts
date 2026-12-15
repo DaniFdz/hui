@@ -48,16 +48,43 @@ export function workerless(registration: Pick<ServiceWorkerRegistration, "instal
  * `register()` after `unregister()` replaces the registration that is on its way out. A rejected step is no worse than
  * the workerless registration it ran on, so its outcome is read from the next state, not from its own promise.
  */
+/** How long one registration call may stay unanswered before the browser's previous worker teardown is tried again. */
+const REGISTER_ATTEMPT_MS = 5_000;
+const REGISTER_ATTEMPTS = 3;
+
+class RegisterTimeout extends Error {}
+
+async function registerWorker(
+  container: Pick<ServiceWorkerContainer, "register">,
+  url: string,
+): Promise<ServiceWorkerRegistration> {
+  for (let attempt = 1; ; attempt += 1) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        container.register(url),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new RegisterTimeout("offline worker registration timed out")), REGISTER_ATTEMPT_MS);
+        }),
+      ]);
+    } catch (error) {
+      if (!(error instanceof RegisterTimeout) || attempt >= REGISTER_ATTEMPTS) throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
 export async function ensureOfflineWorker(
   container: Pick<ServiceWorkerContainer, "register">,
   url: string,
 ): Promise<ServiceWorkerRegistration> {
-  let registration = await container.register(url);
+  let registration = await registerWorker(container, url);
   if (!workerless(registration)) return registration;
   await registration.update().catch(() => {});
   if (!workerless(registration)) return registration;
   await registration.unregister().catch(() => {});
-  registration = await container.register(url);
+  registration = await registerWorker(container, url);
   if (!workerless(registration)) return registration;
   console.warn("[hui.offlineWorker] the browser kept a registration with no worker after a second install: this page cannot serve itself offline.");
   return registration;

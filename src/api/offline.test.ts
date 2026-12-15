@@ -207,6 +207,25 @@ test("an update or unregister the browser refuses is decided by the state it rep
   assert.equal(warn.mock.calls.length, 0);
 });
 
+test("a registration the browser leaves unanswered is tried again until it answers", async () => {
+  const fresh = registration();
+  let calls = 0;
+  const register = vi.fn<(url: string | URL) => Promise<ServiceWorkerRegistration>>(() => {
+    calls += 1;
+    return calls === 1 ? new Promise(() => {}) : Promise.resolve(fresh as unknown as ServiceWorkerRegistration);
+  });
+  const { ensureOfflineWorker } = await load(true);
+  vi.useFakeTimers();
+  try {
+    const pending = ensureOfflineWorker({ register }, WORKER);
+    await vi.advanceTimersByTimeAsync(5_000);
+    assert.equal(await pending, fresh);
+    assert.equal(register.mock.calls.length, 2, "the stuck call is retried once the worker teardown has had time to land");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a registration that cannot be made at all is swallowed and leaves no page failure behind", async () => {
   const register = vi.fn<(url: string | URL) => Promise<ServiceWorkerRegistration>>(async () => {
     throw new TypeError("Failed to register a ServiceWorker");
