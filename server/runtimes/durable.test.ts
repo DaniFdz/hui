@@ -31,7 +31,8 @@ process.env["XDG_CONFIG_HOME"] = join(root, "config");
 // the store without leaving a fetch in flight for a list read. Set before any runtime is built, which is when a runtime
 // reads it.
 process.env["PI_OFFLINE"] = "1";
-afterAll(() => rm(root, { recursive: true, force: true }));
+// A background MCP connector-auth write can land while the temporary config is removed; the retry lets that write finish.
+afterAll(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 const { DurableHost, durableContext, harnessSettings, registryCaller } = await import("./durable-host.ts");
 const { createDurableBots } = await import("../bots/durable-access.ts");
 // The estimate Durable's compaction thresholds use; the package root does not export it.
@@ -117,23 +118,51 @@ async function fixture(t: TestContext, options: { contextWindow?: number; settin
 /** Resolves once the transcript satisfies `predicate`, checking now and after every event. */
 function transcriptWhere(session: DurableSession, predicate: (entries: TranscriptEntry[]) => boolean, timeoutMs = 20_000): Promise<TranscriptEntry[]> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let unsubscribe = () => {};
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      reject(new Error(`Expected transcript never arrived: ${JSON.stringify(session.transcript())}`));
+    }, timeoutMs);
     const check = () => {
+      if (settled) return;
       const entries = session.transcript();
-      if (!predicate(entries)) return false;
-      clearTimeout(timer); unsubscribe(); resolve(entries); return true;
+      if (!predicate(entries)) return;
+      settled = true;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(entries);
     };
-    const timer = setTimeout(() => { unsubscribe(); reject(new Error(`Expected transcript never arrived: ${JSON.stringify(session.transcript())}`)); }, timeoutMs);
-    const unsubscribe = session.subscribe(() => { check(); });
-    check();
+    unsubscribe = session.subscribe(() => { check(); });
+    // subscribe may have already called the listener (a leading compaction); unsubscribe now that it is assigned.
+    if (settled) unsubscribe();
+    else check();
   });
 }
 
 function nextEvent(session: DurableSession, predicate: (event: RuntimeEvent) => boolean, timeoutMs = 20_000): Promise<RuntimeEvent> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { unsubscribe(); reject(new Error("Expected runtime event timed out.")); }, timeoutMs);
-    const unsubscribe = session.subscribe((event) => {
-      if (predicate(event)) { clearTimeout(timer); unsubscribe(); resolve(event); }
-    });
+    let settled = false;
+    let unsubscribe = () => {};
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      reject(new Error("Expected runtime event timed out."));
+    }, timeoutMs);
+    const check = (event: RuntimeEvent) => {
+      if (settled) return;
+      if (!predicate(event)) return;
+      settled = true;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(event);
+    };
+    unsubscribe = session.subscribe((event) => { check(event); });
+    // subscribe may have already called the listener (a leading compaction); unsubscribe now that it is assigned.
+    if (settled) unsubscribe();
   });
 }
 
@@ -199,6 +228,20 @@ async function heldBackgroundCompaction(t: TestContext) {
   assert.equal((await f.control("/control/wait-replay-ready")).status, 200, "the background summary request is held");
   return { f, host, session, events };
 }
+
+test("a transcript wait accepts a subscription that answers before it returns", async () => {
+  const replaying = {
+    transcript: () => [{ kind: "message", role: "assistant", text: "Tool complete" }],
+    subscribe: (listener: (event: RuntimeEvent) => void) => {
+      listener({ type: "compaction_start", reason: "manual" });
+      return () => {};
+    },
+  } as unknown as DurableSession;
+  const entries = await transcriptWhere(replaying, answered("Tool complete"));
+  assert.equal(entries.length, 1);
+  const event = await nextEvent(replaying, (item) => item.type === "compaction_start");
+  assert.equal(event.type, "compaction_start");
+});
 
 test("resume references round-trip Durable's integer conversation IDs only", () => {
   const id = 42 as never;

@@ -3,7 +3,7 @@
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import { expectChatTitle } from "../sess/chat-header.ts";
-import { openHelpers } from "./run-status.ts";
+import { openHelperCard, openHelpers } from "./run-status.ts";
 
 const call = (name: string, input: Record<string, unknown>) => ({ name, input });
 const calls = (...list: { name: string; input: Record<string, unknown> }[]) =>
@@ -58,16 +58,18 @@ test("a batch whose helpers all succeed folds into one Helpers row that still op
   await expect(rows).toHaveCount(0);
 
   await helpers.getByText("2 completed").tap();
-  await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toBeVisible();
+  await expect(helpers.getByRole("button", { name: /^Quick researcher: Finished – expand$/u })).toBeVisible();
+  await expect(helpers.getByRole("button", { name: /^Slow verifier: Finished – expand$/u })).toBeVisible();
+  await expect(rows).toHaveCount(0);
   await expect(helpers.getByText("Child runs finished. Check the conversation for the final response.")).toBeVisible();
-  const quick = helpers.getByRole("button", { name: /^Open subagent Quick researcher, /u });
-  const slow = helpers.getByRole("button", { name: /^Open subagent Slow verifier, /u });
-  await expect(quick).toContainText("Subagent child result: the fixture contract is working.");
-  await expect(slow).toContainText("Slow verifier result: all checks passed.");
+  const quickCard = await openHelperCard(helpers, "Quick researcher");
+  const slowCard = await openHelperCard(helpers, "Slow verifier");
+  await expect(quickCard).toContainText("Subagent child result: the fixture contract is working.");
+  await expect(slowCard).toContainText("Slow verifier result: all checks passed.");
+  await expect(quickCard.getByText(/^Finished in /u)).toBeVisible();
 
   // A collected helper opens its own transcript the same way a spawned child does.
-  await slow.tap();
+  await slowCard.getByRole("button", { name: /^Open subagent Slow verifier, /u }).tap();
   await expectChatTitle(screen, "Slow verifier");
   await expect(screen.getByTestId("transcript").getByText("E2E_SUBAGENT_CHILD_SLOW")).toBeVisible();
   await screen.getByRole("button", { name: "Open parent" }).tap();
@@ -111,10 +113,12 @@ test("Stop on a parent waiting for its helpers cancels the wait and every helper
   const stoppedHelpers = await openHelpers(screen);
   const counts = stoppedHelpers.getByText("0 completed · 2 failed or stopped");
   await expect(counts).toBeVisible();
-  const rows = stoppedHelpers.getByRole("button", { name: /^Open subagent /u });
-  await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText("Stopped with its parent.");
-  await expect(rows.last()).toContainText("Stopped with its parent.");
+  await expect(stoppedHelpers.getByRole("button", { name: /^First helper: Cancelled – expand$/u })).toBeVisible();
+  await expect(stoppedHelpers.getByRole("button", { name: /^Second helper: Cancelled – expand$/u })).toBeVisible();
+  const firstCard = await openHelperCard(stoppedHelpers, "First helper");
+  const secondCard = await openHelperCard(stoppedHelpers, "Second helper");
+  await expect(firstCard).toContainText("Stopped with its parent.");
+  await expect(secondCard).toContainText("Stopped with its parent.");
 
   // Stop, not provider release, must cancel every helper. Releasing any remaining holds afterwards must start no
   // follow-up or completion turn and leave no running child behind.

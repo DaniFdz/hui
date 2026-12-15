@@ -23,7 +23,8 @@ import { SUBAGENT_COMPLETION_MARKER } from "../agent-tools/subagent-completion.t
 const root = await mkdtemp(join(tmpdir(), "hui-optchat-home-"));
 process.env["HOME"] = root;
 process.env["XDG_CONFIG_HOME"] = join(root, "config");
-afterAll(() => rm(root, { recursive: true, force: true }));
+// A background MCP connector-auth write can land while the temporary config is removed; the retry lets that write finish.
+afterAll(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 const { DurableHost, durableContext, modelCallable } = await import("./durable-host.ts");
 const { createDurableBots } = await import("../bots/durable-access.ts");
 const { durableReference, startDurable } = await import("./durable.ts");
@@ -216,21 +217,51 @@ async function botSession(f: Fixture, host: DurableHost, huiSessionId: string) {
 
 function transcriptWhere(session: DurableSession, predicate: (entries: TranscriptEntry[]) => boolean, timeoutMs = 20_000): Promise<TranscriptEntry[]> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let unsubscribe = () => {};
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      reject(new Error(`Expected transcript never arrived: ${JSON.stringify(session.transcript())}`));
+    }, timeoutMs);
     const check = () => {
+      if (settled) return;
       const entries = session.transcript();
       if (!predicate(entries)) return;
-      clearTimeout(timer); unsubscribe(); resolve(entries);
+      settled = true;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(entries);
     };
-    const timer = setTimeout(() => { unsubscribe(); reject(new Error(`Expected transcript never arrived: ${JSON.stringify(session.transcript())}`)); }, timeoutMs);
-    const unsubscribe = session.subscribe(() => check());
-    check();
+    unsubscribe = session.subscribe(() => check());
+    // subscribe may have already called the listener (a leading compaction); unsubscribe now that it is assigned.
+    if (settled) unsubscribe();
+    else check();
   });
 }
 
 function nextEvent(session: DurableSession, predicate: (event: RuntimeEvent) => boolean, timeoutMs = 20_000): Promise<RuntimeEvent> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { unsubscribe(); reject(new Error("Expected runtime event timed out.")); }, timeoutMs);
-    const unsubscribe = session.subscribe((event) => { if (predicate(event)) { clearTimeout(timer); unsubscribe(); resolve(event); } });
+    let settled = false;
+    let unsubscribe = () => {};
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      reject(new Error("Expected runtime event timed out."));
+    }, timeoutMs);
+    const check = (event: RuntimeEvent) => {
+      if (settled) return;
+      if (!predicate(event)) return;
+      settled = true;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(event);
+    };
+    unsubscribe = session.subscribe((event) => { check(event); });
+    // subscribe may have already called the listener (a leading compaction); unsubscribe now that it is assigned.
+    if (settled) unsubscribe();
   });
 }
 

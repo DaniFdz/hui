@@ -220,12 +220,12 @@ const cases: UseCase[] = [
   {
     id: "AGENT-022",
     title: "Watch an agent spawn a subagent",
-    behaviour: "The child appears in the sidebar nested beneath its parent, runs on its own while the parent goes on or returns to Idle, and a card above the composer titled with the child's name shows it running and then its result.",
+    behaviour: "The child appears in the sidebar nested beneath its parent, runs on its own while the parent goes on or returns to Idle, and the Helpers section of the chat header's Run status popover shows it as an Agent Monitor card: a Running pill and live clock while it works, then a Finished card reading Finished in <time> and its latest reply under its name. A batch that all succeeded stays folded into one N completed row, whose folded cards expand when pressed.",
     spec: SUBAGENTS,
     surfaces: ["tool:sessions_spawn"],
     journeys: ["subagents"],
     web: "required",
-    phone: "backlog",
+    phone: "required",
   },
   {
     id: "AGENT-023",
@@ -298,8 +298,8 @@ const cases: UseCase[] = [
   },
   {
     id: "AGENT-031",
-    title: "Follow parallel helpers in the Parallel tasks card",
-    behaviour: "When an agent spawns collected helpers and waits for them, the Run status popover in the chat header has a Helpers section reading complete of total, one dot per child, and N running · N queued · N failed or stopped; each child is listed with its status, latest summary or error and run time (a batch larger than six folds those rows behind Child details while its counts and dots stay visible), and a timed-out one reads The subagent exceeded N seconds. Helpers get no sidebar rows and no completion card, and never draw above the composer. Once all finish it reads N completed · N failed or stopped and Child runs finished. Check the conversation for the final response. (The parent is processing their results. while it still runs).",
+    title: "Follow parallel helpers as Agent Monitor cards",
+    behaviour: "When an agent spawns collected helpers and waits for them, the Run status popover in the chat header has a Helpers section reading complete of total, one dot per child, and N running · N queued · N failed or stopped; each child is an Agent Monitor card: its face (the provider mark when known, else the title initial), name, model role, cost so far when known, state pill (Queued, Running, Needs you while it waits on a question, Finished, Failed, Cancelled) and a Fold helper control over a lane naming its current step with a live clock (Reading notes.md, Thinking, Starting…), or its outcome, error or waiting question; a proportional step strip whose own name lists each step and time; its finished steps newest first with each tool's mark and a duration of 340ms, 1.7s, 12s and so on (three rows visible, the rest scroll); an opened step's details dialog with Started, Took, Share and State facts plus the path or command it touched and its output preview, closed by Escape back to its row, and a running step opens its details from its lane button by pointer or keyboard, closed by Escape back to that button; and a footer with its step count and Open subagent, which closes the popover and opens the child. Every card starts as a compact folded bar — the name, its running clock or state, up to four distinct tool marks and a state pill — and expands when its bar is pressed, whether the batch holds one helper or more than six. A timed-out helper reads The subagent exceeded N seconds. in its Failed card. A batch larger than six folds its cards behind Child details while counts and dots stay visible; every card still starts as a folded bar when that disclosure opens; one that all succeeded folds into one N completed row whose cards also start as folded bars. Helpers get no sidebar rows and no completion card, and never draw above the composer. Once all finish it reads N completed · N failed or stopped and Child runs finished. Check the conversation for the final response. (The parent is processing their results. while it still runs).",
     spec: SUBAGENTS,
     surfaces: ["tool:sessions_spawn", "tool:agents_wait"],
     journeys: ["swarm", "subagents"],
@@ -319,7 +319,7 @@ const cases: UseCase[] = [
   {
     id: "AGENT-033",
     title: "Stop a parent and its helpers together",
-    behaviour: "Stop on a parent waiting for its helpers cancels the wait and every queued and running helper: the Helpers section of the Run status popover reads 0 completed · N failed or stopped, each child Stopped with its parent., and no completion event follows.",
+    behaviour: "Stop on a parent waiting for its helpers cancels the wait and every queued and running helper: the Helpers section of the Run status popover reads 0 completed · N failed or stopped, each helper's Agent Monitor card reads Cancelled and Stopped with its parent., and no completion event follows.",
     spec: SUBAGENTS,
     surfaces: ["route:POST /__hui/sessions/:id/abort", "tool:agents_wait"],
     journeys: ["swarm"],
@@ -329,7 +329,7 @@ const cases: UseCase[] = [
   {
     id: "AGENT-034",
     title: "See a fully successful batch fold into one row",
-    behaviour: "When every helper succeeds, the Helpers section folds into a single ✓ Helpers · N completed row that still opens each child's row.",
+    behaviour: "When every helper succeeds, the Helpers section folds into a single ✓ Helpers · N completed row that still opens each child's folded bar, which expands to its Agent Monitor card showing Finished in <time> and its result.",
     spec: SUBAGENTS,
     surfaces: ["tool:agents_wait"],
     journeys: ["swarm"],

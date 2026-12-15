@@ -3,7 +3,7 @@
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { expectChatTitle } from "../sess/chat-header.ts";
-import { openHelpers } from "./run-status.ts";
+import { openHelperCard, openHelpers } from "./run-status.ts";
 
 const spawn = (input: Record<string, unknown>) =>
   `E2E_CALL:${Buffer.from(JSON.stringify({ name: "sessions_spawn", input })).toString("base64url")}`;
@@ -39,9 +39,9 @@ test("a spawned child nests under its parent in the sidebar and runs on while th
   const completedHelpers = await openHelpers(screen);
   await expect(completedHelpers.getByText("1 completed")).toBeVisible();
   await completedHelpers.getByText("1 completed").tap();
-  const row = completedHelpers.getByRole("button", { name: /^Open subagent Slow verifier, .+$/u });
-  await expect(row).toBeVisible();
-  await expect(row).toContainText("Slow verifier result: all checks passed.");
+  const card = await openHelperCard(completedHelpers, "Slow verifier");
+  await expect(card).toContainText("Slow verifier result: all checks passed.");
+  await expect(completedHelpers.getByRole("button", { name: /^Open subagent Slow verifier, .+$/u })).toBeVisible();
 });
 
 test("a child's card opens its own transcript, which names the parent session, and Open parent goes back", { tags: ["AGENT-023"] }, async ({ screen, hui }) => {
@@ -52,7 +52,8 @@ test("a child's card opens its own transcript, which names the parent session, a
 
   const helpers = await openHelpers(screen);
   await expect.poll(async () => hui.textOf(helpers)).toContain(SLOW.label);
-  const row = helpers.getByRole("button", { name: /^Open subagent Slow verifier(, .+)?$/u });
+  const card = await openHelperCard(helpers, "Slow verifier");
+  const row = card.getByRole("button", { name: /^Open subagent Slow verifier(, .+)?$/u });
   await expect(row).toBeVisible();
   await row.tap();
 
