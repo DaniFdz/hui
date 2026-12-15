@@ -119,7 +119,9 @@ function installDocumentCodeBlockScan(): void {
         resizeObserver?.observe(node);
       }
     }
-    updateCodeBlockWidthOverflow(wrapper);
+    // A ResizeObserver delivers an initial observation after layout; reading widths here would force layout on every
+    // MutationObserver record (streaming transcript frames included).
+    if (!resizeObserver) updateCodeBlockWidthOverflow(wrapper);
   };
   const wrappersIn = (node: Node): HTMLElement[] => {
     if (!(node instanceof Element)) return [];

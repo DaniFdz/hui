@@ -428,11 +428,12 @@
 
 /* The pinned reference sheet strips a message bubble's fence back to the body face
  * (`openclaw-reference/chat/text.css`: `.chat-group.user .chat-text :where(pre)` and
- * `.chat-group.user .chat-text :where(pre code, pre code *)`), and openclaw-chat.css does the same for the operator's
- * own prompt with selectors of four and six classes. A bot's or a session's message carries `chat-group user` too, so
- * every fence in a bubble would lose its card, gutter, tokens and fold to those rules. Restating the code block under
- * `.chat-text.chat-text .code-block-wrapper.code-block-wrapper` outranks both sheets while this file loads after
- * them, keeping the same 12.5px face, 20px line and 12px pre padding so the seven-line fold geometry still holds. */
+ * `.chat-group.user .chat-text :where(pre code, pre code *)`), and openclaw-chat.css restyles the operator's own
+ * prompt with a 12px/1.55 monospace face and `overflow: auto`. A bot's or a session's message carries
+ * `chat-group user` too, so every fence in a bubble would lose its card, gutter, tokens and fold to those rules.
+ * Restating the code block under `.chat-text.chat-text .code-block-wrapper.code-block-wrapper` outranks both sheets
+ * while this file loads after them, keeping the same 12.5px face, 20px line, 12px pre padding and 16px horizontal
+ * inset so the seven-line fold geometry still holds. */
 
 .chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre {
   margin: 0;
