@@ -13,6 +13,8 @@ test("the shared terminal fits the Work pane and follows its resize", { tags: ["
   await screen.getByRole("button", { name: /^New terminal/u }).tap();
   const input = screen.getByLabel("Shared terminal input");
   await expect(input).toBeVisible();
+  // The terminal takes focus once its font is ready; wait for it before resizing from the keyboard.
+  await expect(screen.getByText("Shared · Connected", { exact: true })).toBeVisible();
 
   const paneBox = (await pane.boundingBox())!;
   const before = (await input.boundingBox())!.width;

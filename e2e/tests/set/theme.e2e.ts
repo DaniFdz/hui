@@ -34,7 +34,7 @@ test("a theme card recolours the app at once in dark and light mode, stays chose
   await expect(card("Miami")).toBeVisible();
   expect((await hui.look(title)).background).toEqual(MIAMI_DARK);
   await hui.settingsPages();
-  await screen.getByRole("button", "Exit Settings").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
   await hui.sessionList();
   expect((await hui.look(home)).background).not.toEqual(clawHome.background);
   await hui.open("/settings/appearance");

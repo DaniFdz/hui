@@ -931,7 +931,7 @@ function renderResizer(props: BotPanelProps) {
     panel.classList.remove("bot-panel--resizing");
     if (moved) props.onResize(clampBotPanelWidth(panel.getBoundingClientRect().width, available));
   };
-  return html`<div class="bot-panel__resizer" role="separator" aria-orientation="vertical" aria-label="Resize the bot panel" tabindex="0"
+  return html`<div class="bot-panel__resizer hui-side-panel__resizer" role="separator" aria-orientation="vertical" aria-label="Resize the bot panel" tabindex="0"
     aria-valuenow=${props.width} aria-valuemin=${BOT_PANEL_MIN_WIDTH}
     @focus=${(event: FocusEvent) => {
       // The room the chat leaves changes with the window: what a screen reader announces is measured when it lands here.
@@ -967,20 +967,20 @@ function renderResizer(props: BotPanelProps) {
     }}></div>`;
 }
 
-/** The overview's header holds only Expand and Close: its profile names the bot. A page's adds the way back and its
- * title. */
+/** The shared side-panel header: Overview names the overview, a page adds the way back and its title, and the same
+ * Expand and Close controls sit at the trailing edge. */
 function renderPanelHeader(props: BotPanelProps) {
   const view = props.view;
   const expanded = props.expanded;
-  return html`<header class="bot-panel__header">
-    ${view === "overview" ? html`<span class="bot-panel__spacer"></span>` : html`
-      <button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-panel__back" aria-label=${`Back to ${props.bot.name}`} title="Back"
+  return html`<header class="hui-side-panel__header bot-panel__header" data-testid="side-panel-header">
+    ${view === "overview" ? html`<h2 class="hui-side-panel__title bot-panel__title" data-testid="side-panel-title">Overview</h2>` : html`
+      <button type="button" class="btn btn--ghost btn--icon chat-icon-btn hui-side-panel__icon-btn bot-panel__back" aria-label=${`Back to ${props.bot.name}`} title="Back"
         @click=${() => props.onView("overview")}>${icons.arrowLeft}</button>
-      <h2 class="bot-panel__title">${VIEW_TITLES[view]}</h2>`}
-    ${props.expandable ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-panel__expand"
+      <h2 class="hui-side-panel__title bot-panel__title" data-testid="side-panel-title">${VIEW_TITLES[view]}</h2>`}
+    ${props.expandable ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn hui-side-panel__icon-btn bot-panel__expand"
       aria-label=${expanded ? "Show the chat beside the panel" : "Expand the panel"} title=${expanded ? "Show the chat (Esc)" : "Expand"}
       @click=${() => props.onExpand(!expanded)}>${expanded ? restoreIcon : expandIcon}</button>` : nothing}
-    <button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-panel__close" aria-label="Close the bot panel" title="Close" @click=${props.onClose}>${icons.close}</button>
+    <button type="button" class="btn btn--ghost btn--icon chat-icon-btn hui-side-panel__icon-btn bot-panel__close" aria-label="Close the bot panel" title="Close" @click=${props.onClose}>${icons.close}</button>
   </header>`;
 }
 
@@ -988,7 +988,7 @@ function renderPanelHeader(props: BotPanelProps) {
  * resizes it and Expand makes it fill the bot's view; on narrow screens it is a sheet over the chat. */
 export function renderBotPanel(props: BotPanelProps) {
   return html`${props.sheet ? html`<button type="button" class="bot-panel__backdrop" tabindex="-1" aria-label="Close the bot panel" @click=${props.onClose}></button>` : nothing}
-    <aside class="bot-panel ${props.sheet ? "bot-panel--sheet" : ""}" id=${props.id}
+    <aside class="hui-side-panel bot-panel ${props.sheet ? "bot-panel--sheet" : ""}" id=${props.id}
       aria-label=${`${props.bot.name}: bot panel`} data-view=${props.view} style=${`--bot-panel-width: ${props.width}px`}
       @keydown=${(event: KeyboardEvent) => {
         // A popup inside (a menu, a picker) or a field taking back its text has its own Escape first.

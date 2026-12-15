@@ -81,8 +81,8 @@ test("a gateway that cannot be reached offers the other gateways and opens the o
   await code.deliver();
   await expect.poll(() => hui.url()).toMatch(/^http:\/\/localhost:\d+\//u);
   await hui.sessionList();
-  const arrived = screen.getByTestId("sidebar-gateway");
-  await expect(arrived).toContainText(name);
+  const arrived = screen.getByTestId("rail-gateway");
+  await expect(arrived).toHaveAttribute("aria-label", `Gateway: ${name}`);
   await expect(arrived).toHaveAttribute("aria-label", `Gateway: ${name}`);
 
   // Back on the checkout's own origin, where this device saved that second gateway.
@@ -114,8 +114,8 @@ test("a gateway that cannot be reached offers the other gateways and opens the o
   await expect.poll(() => hui.url()).toMatch(/^http:\/\/localhost:\d+\//u);
   await secondCode.deliver();
   await hui.sessionList();
-  const opened = screen.getByTestId("sidebar-gateway");
-  await expect(opened).toContainText(name);
+  const opened = screen.getByTestId("rail-gateway");
+  await expect(opened).toHaveAttribute("aria-label", `Gateway: ${name}`);
   await expect(opened).toHaveAttribute("aria-label", `Gateway: ${name}`);
   // The gateway it left is one tap away: the switch carried this device's rows, and this page adopted them. The address
   // this page is on is named by its own health route, never by the row the card saved for it, so "Studio" is the row the

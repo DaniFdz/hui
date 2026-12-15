@@ -209,6 +209,22 @@ export class SelectPicker<
   }
 
   /** The library starts the download when the picker is first seen, and the fallback stays until it is registered. */
+  /** Waits out a press in flight: swapping the trigger between pointerdown and click would drop the click. */
+  private async whenReleased(): Promise<void> {
+    const trigger = this.querySelector<HTMLElement>(".picker-select__trigger");
+    if (!trigger?.matches(":active")) return;
+    await new Promise<void>((resolve) => {
+      const released = () => {
+        window.removeEventListener("pointerup", released, true);
+        window.removeEventListener("pointercancel", released, true);
+        // Let the click after this release reach the button before the template swaps it away.
+        setTimeout(resolve, 0);
+      };
+      window.addEventListener("pointerup", released, true);
+      window.addEventListener("pointercancel", released, true);
+    });
+  }
+
   private async upgrade() {
     if (!this.connected || this.starting || this.upgraded) return;
     this.starting = true;
@@ -221,6 +237,8 @@ export class SelectPicker<
       this.starting = false;
     }
     if (!this.connected) return;
+    await this.whenReleased();
+    if (!this.connected || this.upgraded) return;
     // Read at the swap, not when the download started: an operator can press the fallback while the entry is still on its
     // way (a slow link), and the list they opened under the pointer must not disappear with the button.
     const hadFocus = this.matches(":focus-within");

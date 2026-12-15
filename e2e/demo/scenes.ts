@@ -342,7 +342,7 @@ async function botWorkQueue(d: Director) {
     // A bot's panel docks beside its own chat: the roster row opens both. The camera comes back to the wide page first,
     // or the tab is outside the stage the click lands on.
     await d.zoom();
-    await d.click({ css: "#sidebar-tab-bots" });
+    await d.click({ label: "Bots" });
     await d.click({ css: ".bot-row__name", text: storefrontChief.name });
     await d.waitFor({ css: ".cm-content[aria-label='Message'], textarea[aria-label='Message']" }, 60_000);
     if (!(await d.find({ css: panel })) && (await d.find({ label: "Show the bot panel" }))) await d.click({ label: "Show the bot panel" });
@@ -380,7 +380,7 @@ async function botWorkQueue(d: Director) {
   // The roster's badge counts what the bot has in flight, at the bot's own row in the sidebar.
   await d.zoom();
   await d.pause(400);
-  await d.click({ css: "#sidebar-tab-bots" });
+  await d.click({ label: "Bots" });
   await scrollIn(d, 'span.bot-row__inflight[data-testid="bot-row-inflight"]');
   const badge = await d.waitFor({ css: 'span.bot-row__inflight[data-testid="bot-row-inflight"]' }, 10_000);
   const flights = await textOf(d, 'span.bot-row__inflight[data-testid="bot-row-inflight"]');
@@ -1091,7 +1091,7 @@ export const scenes: Scene[] = [
     },
     async run({ director: d }) {
       // The roster the line names is on screen before it speaks: the tab and the list are the click on the loaded app.
-      await d.click({ css: "#sidebar-tab-bots" });
+      await d.click({ label: "Bots" });
       await d.waitFor("Owl");
       await d.zoom({ css: ".bot-roster" }, 1.8);
       await d.caption("Bots are agents that stay");
@@ -1130,7 +1130,7 @@ export const scenes: Scene[] = [
       // Open one from the run: its header names the bot that started it, and its group's header carries that bot's face.
       await d.click({ css: ".chat-run-status__session", nth: 0 });
       await d.waitFor({ css: "[data-testid='chat-pane-creator']" }, 30_000);
-      await d.click({ css: "#sidebar-tab-sessions" });
+      await d.click({ label: "Agents" });
       await d.waitFor({ css: "[data-testid='session-group-chief']" }, 15_000);
       await d.caption("Started by a bot, with its brief");
       await d.zoom({ css: "[data-testid='chat-pane-creator']" }, 1.9);
@@ -1145,7 +1145,7 @@ export const scenes: Scene[] = [
 
       // Scout's chat with the routine already set up is the picture the line names: the request and its answer are a cut.
       await d.cut(async () => {
-        await d.click({ css: "#sidebar-tab-bots" });
+        await d.click({ label: "Bots" });
         await d.click({ css: ".bot-row__name", text: "Scout" });
         await send(d, "Every weekday at 9, post a digest of open PRs and today's rollouts");
         await d.waitFor({ contains: "runs every weekday at 9:00" }, 30_000);
@@ -1175,7 +1175,7 @@ export const scenes: Scene[] = [
       // Sending the tagged message, the handoff row it writes and Scout's answer are the wait: the line starts on the
       // handoff card, not on a composer still being typed into.
       await d.cut(async () => {
-        await d.click({ css: "#sidebar-tab-sessions" });
+        await d.click({ label: "Agents" });
         await d.click({ css: "a", contains: "Apple Pay at checkout" });
         await d.waitFor({ contains: "merchant validation endpoint next" });
         await send(d, "@scout make sure Apple Pay is on Monday's rollout");
@@ -1237,7 +1237,7 @@ export const scenes: Scene[] = [
     async run({ director: d, api }) {
       // The roster the line names is on screen before it speaks: the tabs and the roster are the cut before the first line.
       await d.cut(async () => {
-        await d.click({ css: "#sidebar-tab-bots" });
+        await d.click({ label: "Bots" });
         await d.waitFor({ css: ".bot-row__name", text: "Pixel" });
         await d.zoom({ css: ".bot-roster" }, 1.8);
       });
@@ -1248,7 +1248,7 @@ export const scenes: Scene[] = [
       await d.zoom();
 
       await d.cut(async () => {
-        await d.click({ css: "#sidebar-tab-sessions" });
+        await d.click({ label: "Agents" });
         // The sidebar lists the group it scrolled to last; searching brings the session to the top, where the click is
         // reliable while the list re-renders.
         await d.click({ placeholder: "Search sessions" });
@@ -1304,7 +1304,7 @@ export const scenes: Scene[] = [
 
       // Owl's trigger is what the line names, so the navigation to it comes first.
       await d.cut(async () => {
-        await d.click({ css: "#sidebar-tab-bots" });
+        await d.click({ label: "Bots" });
         await d.click({ css: ".bot-row__name", text: "Owl" });
         await d.waitFor({ css: "section[aria-labelledby$='overview-triggers']", contains: "Pages" });
         await d.zoom({ css: "section[aria-labelledby$='overview-triggers']" }, 1.6);
@@ -1740,8 +1740,7 @@ export const scenes: Scene[] = [
       await d.caption("Its panel docks beside the chat");
       await d.pause(1_500);
       // Settings' own Open panel needs a conversation to open beside, so the clip goes through one.
-      await d.click({ css: "button.settings-sidebar__back" });
-      await d.click({ css: "#sidebar-tab-sessions" });
+      await d.click({ label: "Agents" });
       await d.click({ css: "a", contains: "Apple Pay at checkout" });
       await d.waitFor({ contains: "Add Apple Pay to checkout" }, 30_000);
       if (await d.find({ label: "Show Work pane" })) await d.click({ label: "Show Work pane" });

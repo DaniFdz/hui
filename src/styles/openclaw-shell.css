@@ -11,6 +11,7 @@
 @import "./openclaw-reference/sidebar-session.css";
 
 .app-shell {
+  --shell-rail-width: 56px;
   --shell-nav-expanded-width: var(--hui-sidebar-width, 258px);
   --shell-nav-width: var(--shell-nav-expanded-width);
   /* The floating restore control mirrors the in-sidebar collapse control:
@@ -30,11 +31,11 @@
   --shell-focus-duration: 200ms;
   --shell-focus-ease: var(--ease-out);
   display: grid;
-  grid-template-columns: var(--shell-nav-width) minmax(0, 1fr);
+  grid-template-columns: var(--shell-rail-width) var(--shell-nav-width) minmax(0, 1fr);
   grid-template-rows: var(--shell-topbar-height) minmax(0, 1fr);
   grid-template-areas:
-    "nav topbar"
-    "nav content";
+    "rail nav topbar"
+    "rail nav content";
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -51,10 +52,129 @@
      HUI currently mounts one 32px restore control, plus the 10px inset and
      8px of breathing room before the session identity. */
   --shell-chrome-safe-area-left: calc(
-    var(--shell-chrome-controls-inset) + var(--shell-chrome-control-size) + 8px
+    var(--shell-rail-width) + var(--shell-chrome-controls-inset) + var(--shell-chrome-control-size) + 8px
   );
-  grid-template-columns: 0 minmax(0, 1fr);
+  grid-template-columns: var(--shell-rail-width) 0 minmax(0, 1fr);
 }
+
+/* A destination without an auxiliary sidebar keeps the rail and gives the content the rest. */
+.app-shell.shell--no-nav {
+  --shell-nav-width: 0px;
+}
+.app-shell.shell--no-nav .shell-nav,
+.app-shell.shell--no-nav .shell-chrome-controls,
+.app-shell.shell--no-nav .sidebar-resize-handle {
+  display: none;
+}
+
+.app-shell .shell-rail {
+  grid-area: rail;
+  position: relative;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-inline-end: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
+  background: color-mix(in srgb, var(--bg) 96%, var(--bg-elevated) 4%);
+  scrollbar-width: none;
+}
+.app-shell .shell-rail::-webkit-scrollbar { width: 0; }
+
+.app-shell .rail-brand {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-md);
+  transition: background var(--duration-fast) var(--ease-out);
+}
+.app-shell .rail-brand:hover { background: color-mix(in srgb, var(--bg-hover) 84%, transparent); }
+.app-shell .rail-brand:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.app-shell .rail-brand img { display: block; width: 28px; height: 28px; border-radius: var(--radius-md); }
+
+.app-shell .rail-item {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.app-shell .rail-item > svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.app-shell .rail-item:hover {
+  border-color: color-mix(in srgb, var(--border) 72%, transparent);
+  background: color-mix(in srgb, var(--bg-hover) 84%, transparent);
+  color: var(--text);
+}
+.app-shell .rail-item--active,
+.app-shell .rail-item[aria-current="page"] {
+  border-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text-strong);
+}
+.app-shell .rail-item--active > svg,
+.app-shell .rail-item[aria-current="page"] > svg { color: var(--accent); }
+.app-shell .rail-item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.app-shell .rail-item__dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+.app-shell .rail-item__count {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: var(--radius-full);
+  background: var(--warn);
+  color: var(--bg);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.app-shell .rail-gateway .sidebar-gateway__dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.app-shell .rail-gateway-menu { width: 100%; }
+.app-shell .rail-divider {
+  flex: none;
+  width: 24px;
+  height: 1px;
+  margin: 4px 0;
+  background: color-mix(in srgb, var(--border) 74%, transparent);
+}
+.app-shell .rail-spacer { flex: 1; min-height: 8px; }
 
 .app-shell .topbar {
   grid-area: topbar;
@@ -170,7 +290,7 @@
    It sits astride the column border so the pointer gets a 7px target without
    moving the border itself, and highlights that border rather than painting a
    bar over it. Both shells draw the same handle at the same width. */
-:is(.app-shell, .settings-shell) .sidebar-resize-handle {
+.app-shell .sidebar-resize-handle {
   position: absolute;
   z-index: 1;
   inset-block: 0;
@@ -414,6 +534,9 @@
   padding-right: var(--sidebar-pad-x);
   overflow-x: hidden;
   overflow-y: auto;
+  /* The list keeps its exact scroll offset while a refresh removes a row: browser scroll anchoring would move it by
+     the row's height. */
+  overflow-anchor: none;
 }
 
 .app-shell .sidebar-nav {
@@ -594,27 +717,20 @@
   flex: none;
   align-items: center;
   gap: 8px;
-  max-height: 0;
-  min-height: 0;
-  margin: -4px 8px;
+  min-height: 32px;
+  max-height: 32px;
+  margin: 2px 0 4px;
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
   color: var(--muted);
-  opacity: 0;
-  overflow: hidden;
-  pointer-events: none;
-  transition: max-height var(--duration-fast) var(--ease-out), margin var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
 
 .app-shell .sidebar-search:focus-within,
 .app-shell .sidebar-search--active {
-  max-height: 32px;
-  min-height: 32px;
-  margin-block: 2px 4px;
-  opacity: 1;
-  pointer-events: auto;
+  border-color: color-mix(in srgb, var(--accent) 54%, var(--border));
+  box-shadow: var(--focus-ring);
 }
 
 .app-shell .sidebar-search input {
@@ -1224,7 +1340,7 @@
   position: fixed;
   z-index: 45;
   top: calc(var(--shell-sidebar-pad-top) + (var(--shell-sidebar-top-row-height) - var(--shell-chrome-control-size)) / 2);
-  left: var(--shell-chrome-controls-inset);
+  left: calc(var(--shell-rail-width) + var(--shell-chrome-controls-inset));
   display: none;
   align-items: center;
   justify-content: center;
@@ -1321,7 +1437,7 @@
 
 @media (max-width: 900px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape) {
   /* The sidebar is a drawer here, at the drawer's own width. */
-  :is(.app-shell, .settings-shell) .sidebar-resize-handle {
+  .app-shell .sidebar-resize-handle {
     display: none;
   }
 
@@ -1357,9 +1473,6 @@
     gap: 10px;
   }
 
-
-
-
   .app-shell .topnav-shell__content {
     display: flex;
     justify-content: center;
@@ -1375,16 +1488,35 @@
     height: 40px;
   }
 
-  .app-shell .shell-nav,
-  .app-shell.shell--nav-collapsed .shell-nav,
-  .app-shell[data-nav-collapsed="true"] .shell-nav {
+  /* The drawer holds the rail and the auxiliary sidebar together: the rail on the left, the list beside it. */
+  .app-shell .shell-rail {
     position: fixed;
     z-index: 70;
     top: max(8px, env(safe-area-inset-top, 0px));
     bottom: max(8px, env(safe-area-inset-bottom, 0px));
     left: 0;
     display: flex;
-    width: min(86vw, 320px);
+    width: var(--shell-rail-width);
+    min-height: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+    box-shadow: 0 16px 48px color-mix(in srgb, black 30%, transparent);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateX(-110%);
+    transition: transform var(--duration-normal) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+  }
+
+  .app-shell .shell-nav {
+    position: fixed;
+    z-index: 70;
+    top: max(8px, env(safe-area-inset-top, 0px));
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    left: var(--shell-rail-width);
+    display: flex;
+    width: min(calc(100vw - var(--shell-rail-width) - 16px), 300px);
     min-height: 0;
     overflow: hidden;
     border: 0;
@@ -1393,17 +1525,31 @@
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
-    transform: translateX(-100%);
+    transform: translateX(calc(-100% - var(--shell-rail-width) - 8px));
     transition: transform var(--duration-normal) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
   }
 
-  .app-shell .shell-nav:has(.sidebar[data-open="true"]) {
+  /* A desktop collapse leaves the drawer behaviour intact on narrow screens. */
+  .app-shell.shell--nav-collapsed:not(.shell--no-nav) .shell-nav,
+  .app-shell[data-nav-collapsed="true"]:not(.shell--no-nav) .shell-nav {
+    display: flex;
+  }
+
+  /* A page destination has no auxiliary sidebar: the drawer is the rail alone. */
+  .app-shell.shell--no-nav .shell-nav {
+    display: none;
+  }
+
+  .app-shell:has(.sidebar[data-open="true"]) .shell-rail,
+  .app-shell:not(.shell--no-nav):has(.sidebar[data-open="true"]) .shell-nav {
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
     transform: translateX(0);
-    transition-duration: var(--duration-normal);
+    transition-duration: var(--duration-normal), var(--duration-fast);
   }
+
+  .app-shell .rail-spacer { flex: 1; min-height: 8px; }
 
   .app-shell .shell-nav-backdrop {
     position: fixed;
@@ -1438,6 +1584,8 @@
     user-select: none;
   }
 
+  .app-shell.shell--drawer-dragging .shell-rail,
+  .app-shell.shell--drawer-settling .shell-rail,
   .app-shell.shell--drawer-dragging .shell-nav,
   .app-shell.shell--drawer-settling .shell-nav,
   .app-shell.shell--drawer-dragging .shell-nav-backdrop,
@@ -1445,6 +1593,7 @@
     visibility: visible;
   }
 
+  .app-shell.shell--drawer-dragging .shell-rail,
   .app-shell.shell--drawer-dragging .shell-nav,
   .app-shell.shell--drawer-dragging .shell-nav-backdrop {
     transition: none;
@@ -1467,19 +1616,10 @@
   }
 
   .app-shell .sidebar-brand__collapse,
-  .app-shell .shell-chrome-controls {
+  .app-shell .shell-chrome-controls,
+  .app-shell.shell--nav-collapsed .shell-chrome-controls,
+  .app-shell[data-nav-collapsed="true"] .shell-chrome-controls {
     display: none;
-  }
-
-  /* Without the Agents | Bots tabs the top row holds only the collapse toggle,
-     which the drawer does not use. The hidden search field below it would then
-     pull the navigation up into the drawer's top padding. */
-  .app-shell .sidebar-brand:not(:has(> .sidebar-switch)) {
-    display: none;
-  }
-
-  .app-shell .sidebar-brand:not(:has(> .sidebar-switch)) + .sidebar-search {
-    margin-top: 0;
   }
 
   .app-shell .nav-item {
