@@ -71,13 +71,13 @@ test("a fresh config has nothing to migrate", async () => {
     id: "connectors",
     title: "MCP connectors",
     status: "ok",
-    summary: "no connector is left on Atlassian MCP v1",
+    summary: "no connector needs the Atlassian update",
     items: [],
     notes: [],
   });
 });
 
-test("reports an untouched v1 seed and its stale OAuth state, then --fix moves it to v2, enables it and clears the v1 state", async () => {
+test("reports an untouched v1 seed and its stale OAuth state, then --fix moves it to v2 and clears the v1 state", async () => {
   const v1Key = `atlassian\0${V1}`;
   const v2Key = `atlassian\0${V2}`;
   const githubKey = "github\0https://api.githubcopilot.com/mcp/";
@@ -99,7 +99,7 @@ test("reports an untouched v1 seed and its stale OAuth state, then --fix moves i
       id: "connector:atlassian",
       label: "Atlassian",
       status: "issue",
-      detail: `uses Atlassian MCP v1 (${V1}) and is still HUI's untouched off-by-default seed; v2 is ${V2} and enabled by default`,
+      detail: `uses Atlassian MCP v1 (${V1}); v2 is ${V2}`,
     },
     {
       id: `oauth:atlassian:${V1}`,
@@ -117,7 +117,7 @@ test("reports an untouched v1 seed and its stale OAuth state, then --fix moves i
   assert.equal(fixed.ok, true);
   const fixedResult = fixed.checks[0]!;
   assert.equal(fixedResult.status, "fixed");
-  assert.equal(fixedResult.summary, "moved 1 connector to Atlassian MCP v2 (enabled by default); removed 1 cached v1 OAuth state; sign in again on the Connectors page");
+  assert.equal(fixedResult.summary, "moved 1 connector to Atlassian MCP v2; removed 1 cached v1 OAuth state; sign in again on the Connectors page");
   assert.deepEqual(fixedResult.items.map((item) => [item.id, item.status]), [
     ["connector:atlassian", "fixed"],
     [`oauth:atlassian:${V1}`, "fixed"],
@@ -127,7 +127,7 @@ test("reports an untouched v1 seed and its stale OAuth state, then --fix moves i
   const saved = JSON.parse(await readFile(files.file, "utf8")) as { connectors: Record<string, unknown>[] };
   const atlassian = saved.connectors.find((item) => item.id === "atlassian")!;
   assert.equal(atlassian["url"], V2);
-  assert.equal(atlassian["defaultEnabled"], true);
+  assert.equal(atlassian["defaultEnabled"], false);
   assert.equal(atlassian["createdAt"], SEEDED);
   assert.notEqual(atlassian["updatedAt"], SEEDED);
   assert.equal(saved.connectors.find((item) => item.id === "figma")!["url"], "https://mcp.figma.com/mcp", "other connectors stay as they were");
@@ -141,11 +141,50 @@ test("reports an untouched v1 seed and its stale OAuth state, then --fix moves i
     id: "connectors",
     title: "MCP connectors",
     status: "ok",
-    summary: "no connector is left on Atlassian MCP v1",
+    summary: "no connector needs the Atlassian update",
     items: [],
     notes: [],
   });
   assert.equal(check.fix !== undefined, true);
+});
+
+test("turns an untouched seeded Atlassian connector back off by default, and keeps an enabled one the operator chose", async () => {
+  const { files, check, doctor } = await fixture([
+    connector({ url: V2, defaultEnabled: true }),
+    connector({ id: "work-atlassian", name: "Work Atlassian", url: V2, defaultEnabled: true, updatedAt: "2026-12-15T08:00:00.000Z" }),
+  ]);
+  const report = await doctor();
+  assert.equal(report.checks[0]!.summary, "1 untouched seeded connector still has Atlassian on by default");
+  assert.deepEqual(report.checks[0]!.items, [{
+    id: "connector:atlassian",
+    label: "Atlassian",
+    status: "issue",
+    detail: "is still HUI's untouched seeded connector on by default, which prompts for sign-in above every chat; Atlassian ships off by default",
+  }]);
+  assert.equal(JSON.parse(await readFile(files.file, "utf8")).connectors[0].defaultEnabled, true, "inspect changes nothing");
+
+  const fixed = await doctor(true);
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.checks[0]!.summary, "turned 1 untouched seeded connector off by default");
+  assert.deepEqual(fixed.checks[0]!.items, [{
+    id: "connector:atlassian",
+    label: "Atlassian",
+    status: "fixed",
+    detail: "turned off by default so new chats stop prompting for sign-in",
+  }]);
+  const saved = JSON.parse(await readFile(files.file, "utf8")) as { connectors: Record<string, unknown>[] };
+  assert.deepEqual(saved.connectors.map((item) => [item.id, item.url, item.defaultEnabled]), [
+    ["atlassian", V2, false],
+    ["work-atlassian", V2, true],
+  ]);
+  assert.deepEqual(await check.inspect(), {
+    id: "connectors",
+    title: "MCP connectors",
+    status: "ok",
+    summary: "no connector needs the Atlassian update",
+    items: [],
+    notes: [],
+  });
 });
 
 test("migrates a customized v1 connector without overruling its default toggle, and keeps ?tools=all", async () => {

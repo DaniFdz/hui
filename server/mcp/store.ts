@@ -415,7 +415,6 @@ export type ConnectorSeed = {
   description: string;
   icon: string;
   url: string;
-  defaultEnabled?: boolean;
   exposure?: ConnectorExposure;
 };
 
@@ -424,7 +423,8 @@ export const ATLASSIAN_MCP_V2_URL = "https://mcp.atlassian.com/v2/mcp";
 /** Timestamp carried by records materialized from the built-in seeds, so migrations can tell an untouched seed. */
 export const SEEDED_CONNECTOR_TIMESTAMP = "2026-12-14T00:00:00.000Z";
 
-/** Preconfigured official public Streamable HTTP MCP connectors seeded when `~/.config/hui/connectors.json` does not exist yet. */
+/** Preconfigured official public Streamable HTTP MCP connectors seeded off until the operator enables or signs in to them,
+ * when `~/.config/hui/connectors.json` does not exist yet. */
 export const DEFAULT_CONNECTOR_SEEDS: readonly ConnectorSeed[] = [
   {
     id: "github",
@@ -439,7 +439,6 @@ export const DEFAULT_CONNECTOR_SEEDS: readonly ConnectorSeed[] = [
     description: "Jira work items and Confluence pages",
     icon: "atlassian",
     url: ATLASSIAN_MCP_V2_URL,
-    defaultEnabled: true,
   },
   {
     id: "datadog",
@@ -708,7 +707,7 @@ export class ConnectorStore {
           icon: seed.icon,
           transport: "http" as const,
           url: seed.url,
-          defaultEnabled: seed.defaultEnabled ?? false,
+          defaultEnabled: false,
           exposure: seed.exposure ?? "codemode",
           toolExposure: {},
           timeout: DEFAULT_TIMEOUT_SECONDS,

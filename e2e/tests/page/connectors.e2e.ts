@@ -10,12 +10,12 @@ test("Connectors page ships preconfigured defaults, adds, filters, inspects in d
     await expect(screen.getByText(name, { exact: true })).toBeVisible();
   }
 
-  // Atlassian ships on MCP v2 and is enabled by default for new sessions.
+  // Atlassian ships on MCP v2, off by default like the other seeds.
   await screen.getByText("Atlassian", { exact: true }).tap();
   const details = screen.getByLabel("Connector details");
   await expect(details).toBeVisible();
   await expect(details.getByText("https://mcp.atlassian.com/v2/mcp", { exact: true })).toBeVisible();
-  await expect(details.getByRole("switch", "Default enabled for Atlassian")).toBeChecked();
+  await expect(details.getByRole("switch", "Default enabled for Atlassian")).not.toBeChecked();
   await screen.getByRole("button", "Close connector details").tap();
   await expect(details).toBeHidden();
 
@@ -91,10 +91,32 @@ test("Connectors page ships preconfigured defaults, adds, filters, inspects in d
   await expect(screen.getByLabel("Paste OAuth redirect URL")).toBeHidden();
   await deviceMock.stop();
 
-  // Reload to restore real gateway state, then open a normal session and toggle Docs MCP inside nested `+ → Connectors ›`.
-  await hui.reload();
+  // Both connectors need OAuth, but only the one this chat has enabled draws a sign-in card above the composer; the
+  // seeded Atlassian that ships off stays out of the chat view.
+  const cardsMock = await hui.answerAll("GET", /\/__hui\/connectors$/u, JSON.stringify({
+    connectors: [
+      {
+        id: "atlassian", name: "Atlassian", transport: "http", url: "https://mcp.atlassian.com/v2/mcp",
+        secretHeaders: [], secretEnv: [], defaultEnabled: false, exposure: "codemode", toolExposure: {},
+        timeout: 60, state: "needs-auth", authenticated: false, hasResources: false, tools: [],
+        createdAt: "2026-12-14T00:00:00.000Z", updatedAt: "2026-12-14T00:00:00.000Z",
+      },
+      {
+        id: "github", name: "GitHub", transport: "http", url: "https://api.githubcopilot.com/mcp/",
+        secretHeaders: [], secretEnv: [], defaultEnabled: true, exposure: "codemode", toolExposure: {},
+        timeout: 60, state: "needs-auth", authenticated: false, hasResources: false, tools: [],
+        createdAt: "2026-12-14T00:00:00.000Z", updatedAt: "2026-12-14T00:00:00.000Z",
+      },
+    ],
+  }));
   const session = await hui.createSession({ title: "Connector toggle chat" });
   await hui.open(`/sessions/${session.id}`);
+  await expect(screen.getByLabel("Sign in to GitHub")).toBeVisible();
+  await expect(screen.getByLabel("Sign in to Atlassian")).toBeHidden();
+  await cardsMock.stop();
+
+  // Reload to restore real gateway state, then toggle Docs MCP inside nested `+ → Connectors ›`.
+  await hui.reload();
   const attach = screen.getByLabel("Add attachment").first();
   await expect(attach).toBeEnabled();
   await attach.tap();

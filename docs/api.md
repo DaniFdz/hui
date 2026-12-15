@@ -7585,8 +7585,9 @@ never returned to the browser) and OAuth 2.1 tokens in `~/.config/hui/connectors
 Each `DurableHost` (on the gateway and on synced remote workers) owns one shared MCP connection pool.
 Effective enablement for normal chats resolves `Global default → Group default → Chat + toggle`;
 bot chats configure connectors exclusively through **Bot → Tools**. New configs seed GitHub, Atlassian
-(`https://mcp.atlassian.com/v2/mcp`, enabled by default), Datadog and Figma; `hui doctor --fix` moves saved
-Atlassian v1 connectors to v2 and clears cached v1 OAuth state for a fresh sign-in.
+(`https://mcp.atlassian.com/v2/mcp`), Datadog and Figma, all off by default; `hui doctor --fix` moves saved
+Atlassian v1 connectors to v2, turns an untouched seeded Atlassian off by default and clears cached v1 OAuth state
+for a fresh sign-in.
 
 ### `GET /__hui/connectors`
 
