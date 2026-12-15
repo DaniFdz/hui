@@ -850,6 +850,29 @@ test("a parent's snapshot shows each child's card, not its whole task and report
   assert.equal(state.records()[1]?.subagent?.summary, report, "the record keeps the whole report");
 });
 
+test("a child's card summary clipped at its cap never splits a surrogate pair", async (t) => {
+  const wellFormed = (value: string) => (value as unknown as { isWellFormed(): boolean }).isWellFormed();
+  const cardSummary = async (summary: string): Promise<string> => {
+    const state = harness([record("parent"), pendingChild("done", { subagent: { ...pendingChild().subagent!, summary } })]);
+    t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
+    await state.service.initialize();
+    const [card] = state.service.snapshot("parent");
+    return card?.summary ?? "";
+  };
+
+  // A pair whose high surrogate sits on the cut moves the cut one unit earlier and stays whole.
+  const straddling = await cardSummary(`${`s`.repeat(278)}😀tail`);
+  assert.equal(straddling, `${`s`.repeat(278)}…`);
+  assert.equal(wellFormed(straddling), true, "the clipped summary is a well-formed string");
+  assert.ok(straddling.length <= 280);
+
+  // A pair that ends exactly at the cut is kept, filling the cap to its 280 characters.
+  const fitting = await cardSummary(`${`s`.repeat(277)}😀${`t`.repeat(10)}`);
+  assert.equal(fitting, `${`s`.repeat(277)}😀…`);
+  assert.equal(fitting.length, 280);
+  assert.equal(wellFormed(fitting), true);
+});
+
 test("a parent's snapshot carries its child's live steps, model, cost and waiting", async (t) => {
   const parent = record("parent", { title: "Parent", model: "gateway/child-model" });
   const state = harness([parent], { manual: (id) => id === "child-1", ids: ["task-1", "child-1"] });

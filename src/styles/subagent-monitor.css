@@ -19,6 +19,15 @@ hui-subagent-monitor {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
+  /* How much of a CLI's brand tint its mark keeps; the rest is the theme's text (set again for light mode below). */
+  --tool-mark-ink: 60%;
+}
+
+/* A brand tint is a dark-card colour: on the cream card bun reads 1.0:1 and gh 1.05:1 on their own, and on the dark card
+   jest 2.42:1. Mixing each mark toward the theme's own text buys the 3:1 a glyph needs in both: 60% keeps every mark
+   in CLI_MARKS at 3.3:1 or better on the dark card, 45% keeps them at 3.5:1 or better on the light one. */
+:root:where([data-theme-mode="light"]) hui-subagent-monitor {
+  --tool-mark-ink: 45%;
 }
 
 .hui-subagent-monitor {
@@ -175,6 +184,7 @@ hui-subagent-monitor {
 .hui-subagent-monitor__details-close:focus-visible,
 .hui-subagent-monitor__open:focus-visible,
 .hui-subagent-monitor__step-btn:focus-visible,
+.hui-subagent-monitor__well-btn:focus-visible,
 .hui-subagent-monitor__bar:focus-visible,
 .hui-subagent-monitor__steps:focus-visible {
   outline: 2px solid var(--ring);
@@ -220,7 +230,7 @@ hui-subagent-monitor {
   height: 20px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--text) 7%, transparent);
-  color: var(--tool-mark, var(--muted));
+  color: color-mix(in srgb, var(--tool-mark, var(--muted)) var(--tool-mark-ink), var(--text));
 }
 
 .hui-subagent-monitor__tile svg {
@@ -242,6 +252,26 @@ hui-subagent-monitor {
 .hui-subagent-monitor__well[data-tile="cancelled"] .hui-subagent-monitor__tile {
   background: color-mix(in srgb, var(--danger) 16%, transparent);
   color: var(--danger);
+}
+
+/* A running step's lane is a control of its own: the tile and the label are one button with no chrome, so the lane's
+   layout and its clock stay exactly where they were. */
+.hui-subagent-monitor__well-btn {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
 .hui-subagent-monitor__well-copy {
@@ -279,46 +309,68 @@ hui-subagent-monitor {
   white-space: nowrap;
 }
 
+.hui-subagent-monitor__well[data-status="waiting"] .hui-subagent-monitor__clock {
+  /* The waiting lane's own warm tint lifts the surface: the muted clock lands at 4.42:1 there. */
+  color: color-mix(in srgb, var(--muted) 60%, var(--text));
+}
+
 /* ── Time strip ───────────────────────────────────────────────────────────── */
 
+/* The strip is a row of finger-sized 24px targets whose ink is an 8px bar: each segment paints its bar into its own
+   content box, and the padding above and below it is only the hit area. */
 .hui-subagent-monitor__strip {
   display: flex;
+  align-items: center;
   gap: 1px;
-  height: 8px;
+  height: 24px;
   min-width: 0;
 }
 
 .hui-subagent-monitor__seg {
+  position: relative;
   flex: 1 1 0;
+  box-sizing: border-box;
   min-inline-size: 6px;
+  height: 24px;
+  padding: 8px 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--text) 20%, transparent);
+  background-color: color-mix(in srgb, var(--text) 20%, transparent);
+  background-clip: content-box;
+  background-origin: content-box;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
 .hui-subagent-monitor__seg[data-state="running"] {
-  background: linear-gradient(90deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 45%, transparent) 50%, var(--accent) 100%);
+  background-color: transparent;
+  background-image: linear-gradient(90deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 75%, transparent) 50%, var(--accent) 100%);
   background-size: 220% 100%;
   animation: hui-subagent-monitor-sheen 1.4s linear infinite;
 }
 
 .hui-subagent-monitor__seg[data-state="failed"] {
-  background: repeating-linear-gradient(
+  background-color: transparent;
+  background-image: repeating-linear-gradient(
     135deg,
-    color-mix(in srgb, var(--danger) 72%, transparent) 0 3px,
-    color-mix(in srgb, var(--danger) 26%, transparent) 3px 6px
+    var(--danger) 0 3px,
+    color-mix(in srgb, var(--danger) 65%, transparent) 3px 6px
   );
 }
 
 .hui-subagent-monitor__strip[data-child="finished"] .hui-subagent-monitor__seg:not([data-state="failed"]) {
-  background: color-mix(in srgb, var(--ok) 58%, transparent);
+  background-color: color-mix(in srgb, var(--ok) 70%, transparent);
+  background-image: none;
   animation: none;
 }
 
-.hui-subagent-monitor__seg[data-hot="true"] {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
+/* The ring a pointed-at segment shares with its row hugs the 8px bar, never the 24px hit box. */
+.hui-subagent-monitor__seg[data-hot="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 5px -3px;
+  border: 2px solid var(--ring);
+  border-radius: 999px;
+  pointer-events: none;
 }
 
 @keyframes hui-subagent-monitor-sheen {
@@ -413,7 +465,9 @@ hui-subagent-monitor {
   min-width: 0;
 }
 
+/* The step's own tool keeps a width it can be read at: the label gives way, never the tool. */
 .hui-subagent-monitor__details-label {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--text-strong);
@@ -424,7 +478,8 @@ hui-subagent-monitor {
 }
 
 .hui-subagent-monitor__details-tool {
-  min-width: 0;
+  flex: 0 0 auto;
+  max-width: 96px;
   overflow: hidden;
   color: var(--muted);
   font-family: var(--mono);
@@ -560,6 +615,11 @@ hui-subagent-monitor {
   background: var(--bg-hover);
 }
 
+.hui-subagent-monitor__bar:hover .hui-subagent-monitor__pill[data-status="running"] {
+  /* On the hovered bar the accent lands at 4.08:1 on light; a step toward the text clears 4.5:1 in both themes. */
+  color: color-mix(in srgb, var(--accent) 80%, var(--text));
+}
+
 .hui-subagent-monitor__bar .hui-subagent-monitor__face {
   width: 24px;
   height: 24px;
@@ -568,26 +628,32 @@ hui-subagent-monitor {
 }
 
 .hui-subagent-monitor__bar .hui-subagent-monitor__name {
+  /* The name keeps room to read at 264px: the marks cluster gives way before a name is squeezed to a glyph. */
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 64px;
 }
 
 .hui-subagent-monitor__marks {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: center;
   gap: 3px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .hui-subagent-monitor__mark {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   justify-content: center;
   width: 16px;
+  min-width: 0;
   height: 16px;
+  overflow: hidden;
   border-radius: 5px;
   background: color-mix(in srgb, var(--text) 8%, transparent);
-  color: var(--tool-mark, var(--muted));
+  color: color-mix(in srgb, var(--tool-mark, var(--muted)) var(--tool-mark-ink), var(--text));
 }
 
 .hui-subagent-monitor__mark svg {
@@ -610,13 +676,14 @@ hui-subagent-monitor {
 
 /* ── Live ink ─────────────────────────────────────────────────────────────── */
 
-/* A live line shimmers in place: the card is doing this right now, and the lane is where the eye is. */
+/* A live line shimmers in place: the card is doing this right now, and the lane is where the eye is. The low stops keep
+   75% of --text so the dimmest part of the sweep still clears 4.5:1 on the lane's own background. */
 .hui-subagent-monitor__well-label[data-live="true"] {
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--text) 70%, transparent) 0%,
+    color-mix(in srgb, var(--text) 75%, transparent) 0%,
     var(--text-strong) 45%,
-    color-mix(in srgb, var(--text) 70%, transparent) 90%
+    color-mix(in srgb, var(--text) 75%, transparent) 90%
   );
   background-size: 220% 100%;
   -webkit-background-clip: text;
@@ -673,9 +740,10 @@ hui-subagent-monitor {
     font-size: 10px;
   }
 
-  /* A folded bar keeps its name readable: the marks tighten before the name is squeezed away. */
+  /* A folded bar keeps its name readable: the marks tighten before the name is squeezed away, and their gaps can
+     shrink to a single pixel so the cluster never overflows its remaining sliver. */
   .hui-subagent-monitor__marks {
-    gap: 2px;
+    gap: 1px;
   }
 
   .hui-subagent-monitor__mark {
@@ -685,7 +753,9 @@ hui-subagent-monitor {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* The running segment's own rule is (0,2,0): the reset has to match it to win the cascade. */
   .hui-subagent-monitor__seg,
+  .hui-subagent-monitor__seg[data-state],
   .hui-subagent-monitor__well-label[data-live="true"],
   .hui-subagent-monitor__cost[data-live="true"] {
     animation: none;

@@ -96,11 +96,14 @@ function finite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-/** One line, at most `max` characters including its ellipsis. */
+/** One line, at most `max` characters including its ellipsis. A surrogate pair at the cut stays whole, as the step
+ * projection's own clip keeps it. */
 function clipText(value: string, max: number): string {
   const line = value.replace(/\s+/gu, " ").trim();
   if (line.length <= max) return line;
-  return `${line.slice(0, max - 1).trimEnd()}…`;
+  const cut = max - 1;
+  const end = /[\uD800-\uDBFF]/.test(line[cut - 1] ?? "") && /[\uDC00-\uDFFF]/.test(line[cut] ?? "") ? cut - 1 : cut;
+  return `${line.slice(0, end).trimEnd()}…`;
 }
 
 /** The model a runtime reports, as a card names it: its name when it has one, else `provider/id`. */
@@ -193,7 +196,8 @@ export class SubagentMonitor {
     child.finished = true;
     child.finishedAt = this.#deps.now();
     this.#unsubscribe(child);
-    this.#prune();
+    // The child that just settled is kept for its card: eviction past the cap waits for the next watch or finish.
+    this.#prune(child.sessionId);
   }
 
   /** Drop the facts of deleted sessions and of the children of a deleted parent. */
@@ -420,8 +424,9 @@ export class SubagentMonitor {
   }
 
   /** Keeps the map small: a finished child past its hour goes, and past the cap the oldest finished child goes. An
-   * active child is never evicted for a finished one. */
-  #prune(): void {
+   * active child is never evicted for a finished one, and `protectedId` names the child a `finish()` just settled,
+   * which cap eviction leaves alone so the card it was settled for keeps its facts. */
+  #prune(protectedId?: string): void {
     const now = this.#deps.now();
     for (const [sessionId, child] of [...this.#children]) {
       if (child.finished && child.finishedAt !== undefined && now - child.finishedAt > FINISHED_MONITOR_TTL_MS) {
@@ -431,7 +436,7 @@ export class SubagentMonitor {
     while (this.#children.size > MAX_MONITORED_CHILDREN) {
       let oldest: MonitoredChild | undefined;
       for (const child of this.#children.values()) {
-        if (!child.finished) continue;
+        if (!child.finished || child.sessionId === protectedId) continue;
         if (!oldest || (child.finishedAt ?? 0) < (oldest.finishedAt ?? 0)) oldest = child;
       }
       if (!oldest) return;

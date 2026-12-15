@@ -3,8 +3,10 @@
  * tile, name, role line, cost and state pill over a lane that says what the child is doing now (or how it ended), a
  * proportional strip of its tool calls, its finished steps newest first, an inline details panel for the step the
  * operator opened, and Open as the one way into the child's own transcript. Folding leaves a bar of the name, its
- * distinct marks and its state. Every value comes from `lib/subagent-monitor.ts`; the card owns only what the operator
- * opened, and `renderSubagentMonitor` is pure so the markup can be read without a DOM.
+ * distinct marks and its state. A finished step opens from its row and a running one from the lane itself, so the
+ * card's every step is reachable from the keyboard as well as from the strip. Every value comes from
+ * `lib/subagent-monitor.ts`; the card owns only what the operator opened, and `renderSubagentMonitor` is pure so the
+ * markup can be read without a DOM.
  */
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -73,15 +75,28 @@ function markStyle(glyph: { color?: string }): string | typeof nothing {
   return glyph.color ? `--tool-mark:${glyph.color}` : nothing;
 }
 
-/** The lane under the header: what the child is doing, what it just finished, or why it stopped. */
-function renderWell(model: SubagentMonitorModel): TemplateResult {
+/** The lane under the header: what the child is doing, what it just finished, or why it stopped. A running step's
+ * tile and label are one button, so the step the strip opens on a press also opens on Enter or Space. */
+function renderWell(model: SubagentMonitorModel, view: SubagentMonitorState, handlers: SubagentMonitorHandlers): TemplateResult {
   const well = model.well;
-  return html`<div class="hui-subagent-monitor__well" data-tile=${well.tile} data-status=${model.state} data-live=${String(well.live)}>
-    <span class="hui-subagent-monitor__tile hui-subagent-monitor__tile--well" aria-hidden="true" style=${well.tile === "step" && well.step ? markStyle(well.step.glyph) : nothing}>${renderLaneTile(well)}</span>
-    <span class="hui-subagent-monitor__well-copy">
+  const step = well.tile === "step" ? well.step : undefined;
+  const open = step !== undefined && view.openStepId === step.id;
+  const tile = html`<span class="hui-subagent-monitor__tile hui-subagent-monitor__tile--well" aria-hidden="true" style=${step ? markStyle(step.glyph) : nothing}>${renderLaneTile(well)}</span>`;
+  const copy = html`<span class="hui-subagent-monitor__well-copy">
       <span class="hui-subagent-monitor__well-label" data-live=${String(well.live)}>${well.label}</span>
       ${well.note ? html`<span class="hui-subagent-monitor__well-note">${well.note}</span>` : nothing}
-    </span>
+    </span>`;
+  return html`<div class="hui-subagent-monitor__well" data-tile=${well.tile} data-status=${model.state} data-live=${String(well.live)}>
+    ${step
+      ? html`<button
+          type="button"
+          class="hui-subagent-monitor__well-btn"
+          data-step-id=${step.id}
+          aria-label=${step.rowLabel}
+          aria-expanded=${String(open)}
+          @click=${() => handlers.onStepToggle(open ? undefined : step.id)}
+        >${tile}${copy}</button>`
+      : html`${tile}${copy}`}
     ${well.clock ? html`<span class="hui-subagent-monitor__clock">${well.clock}</span>` : nothing}
   </div>`;
 }
@@ -179,7 +194,7 @@ function renderExpanded(model: SubagentMonitorModel, view: SubagentMonitorState,
       <span class="hui-subagent-monitor__pill" data-status=${model.state}><span class="hui-subagent-monitor__pill-dot" aria-hidden="true"></span>${model.stateLabel}</span>
       <button type="button" class="hui-subagent-monitor__fold" aria-label=${`Fold helper ${model.title}`} aria-expanded="true" @click=${() => handlers.onFold(true)}>${icons.chevronUp}</button>
     </header>
-    ${renderWell(model)}
+    ${renderWell(model, view, handlers)}
     ${renderStrip(model, view, handlers)}
     ${renderRows(model, view, handlers)}
     ${openStep ? renderDetails(openStep, handlers) : nothing}
@@ -233,18 +248,23 @@ export class HuiSubagentMonitor extends HuiElement {
   @state() private hotId: string | undefined;
   /** The selector of the control the next update puts the focus on. */
   #focusSelector: string | undefined;
-  /** The step whose own control the next update gives the focus back to: its row first, its strip segment else. */
+  /** The step whose own control the next update gives the focus back to: its row first, its lane button else. */
   #focusStepId: string | undefined;
+  /** The timer and pointer-up listener that hand an outside press's focus back once the browser's own press default has run. */
+  #focusTimer: number | undefined;
+  #focusOnPressUp: ((event: Event) => void) | undefined;
   #outsideListening = false;
 
   protected override willUpdate(changed: PropertyValues<this>) {
     if (!changed.has("task")) return;
     const previous = changed.get("task") as SubagentTaskView | undefined;
     if (previous && previous.sessionId === this.task?.sessionId) {
-      // A step the server dropped past its cap cannot keep its details open.
-      if (this.openStepId !== undefined && !(this.task.steps ?? []).some((step) => step.id === this.openStepId)) {
+      // A step the server dropped past its cap cannot keep its details open. Read the model's own ids: duplicates
+      // get stable suffixes there, and the panel keys off those.
+      if (this.openStepId !== undefined && !(this.task ? subagentMonitor(this.task, this.now).steps : []).some((step) => step.id === this.openStepId)) {
         this.openStepId = undefined;
         this.#focusStepId = undefined;
+        this.#cancelFocusRestore();
       }
       return;
     }
@@ -254,6 +274,7 @@ export class HuiSubagentMonitor extends HuiElement {
     this.hotId = undefined;
     this.#focusSelector = undefined;
     this.#focusStepId = undefined;
+    this.#cancelFocusRestore();
   }
 
   protected override updated(): void {
@@ -262,13 +283,19 @@ export class HuiSubagentMonitor extends HuiElement {
     this.#focusSelector = undefined;
     this.#focusStepId = undefined;
     if (selector) this.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
-    else if (stepId) {
-      const escaped = this.#escape(stepId);
-      // A running step has no row: its control is the fold button, the card's first keyboard stop.
-      (this.querySelector<HTMLElement>(`[data-step-row="${escaped}"]`) ?? this.querySelector<HTMLElement>(".hui-subagent-monitor__fold"))?.focus({ preventScroll: true });
-    }
+    else if (stepId) this.#focusStepControl(stepId);
     this.#syncOutsideListener();
     this.#syncClock();
+  }
+
+  /** Gives the keyboard back to the control that owns the step that was open: its finished row when it has one, the
+   * lane button while it is still running, and the fold button for a step the card no longer draws. */
+  #focusStepControl(stepId: string): void {
+    const escaped = this.#escape(stepId);
+    const target = this.querySelector<HTMLElement>(`[data-step-row="${escaped}"]`)
+      ?? this.querySelector<HTMLElement>(`.hui-subagent-monitor__well-btn[data-step-id="${escaped}"]`)
+      ?? this.querySelector<HTMLElement>(".hui-subagent-monitor__fold");
+    target?.focus({ preventScroll: true });
   }
 
   override connectedCallback() {
@@ -281,14 +308,25 @@ export class HuiSubagentMonitor extends HuiElement {
       document.removeEventListener("pointerdown", this.#onOutsidePointer, true);
       this.#outsideListening = false;
     }
+    this.#cancelFocusRestore();
     syncCardClock(this, false);
     super.disconnectedCallback();
   }
 
   /** One tick of the shared clock: a live card re-reads the moment it draws its clocks at. A card behind a closed
-   * disclosure or overlaid popover draws nothing, so it skips the redraw until it is on screen again. */
+   * disclosure, under `display: none` or overlaid by a closed popover draws nothing, so it skips the redraw until it
+   * is on screen again. */
   tick(): void {
-    if (this.isConnected && this.offsetParent !== null) this.now = Date.now();
+    if (this.isConnected && this.#drawn()) this.now = Date.now();
+  }
+
+  /** Whether the card is on screen at all. Chromium answers BODY as the offsetParent of a card inside a closed
+   * `<details>`, so the disclosure is checked first; `checkVisibility` then covers a hidden ancestor and an offscreen
+   * `content-visibility: auto` box, where the browser has it. */
+  #drawn(): boolean {
+    if (this.closest("details:not([open])") !== null) return false;
+    if (typeof this.checkVisibility === "function" && !this.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true })) return false;
+    return this.offsetParent !== null;
   }
 
   /** Only a running or waiting child has a clock to tick; a queued or settled card holds no timer. */
@@ -306,7 +344,9 @@ export class HuiSubagentMonitor extends HuiElement {
     else document.removeEventListener("pointerdown", this.#onOutsidePointer, true);
   }
 
-  /** A press outside the panel and outside any step's own control closes the details without moving the focus. */
+  /** A press outside the panel and outside any step's own control closes the details. The browser's own press default
+   * moves the focus (to the control pressed, or to the page body), so a focus inside the panel comes back to its
+   * step's control only after that default ran, and only when it fell to the body itself. */
   #onOutsidePointer = (event: Event): void => {
     const path = event.composedPath();
     for (const node of path.length > 0 ? path : [event.target]) {
@@ -315,15 +355,48 @@ export class HuiSubagentMonitor extends HuiElement {
       if (node.hasAttribute("data-step-id")) return;
     }
     // A focus inside the panel returns to its step's own control rather than falling to the page body.
+    const id = this.openStepId;
     const hadFocus = this.querySelector(".hui-subagent-monitor__details")?.contains(document.activeElement) === true;
-    this.#closeDetails(hadFocus);
+    this.#closeDetails(false);
+    if (id !== undefined && hadFocus) this.#returnFocusAfterPress(id);
   };
+
+  /** Hands the focus back once the press's own default has run, and never pulls it off a control the press reached.
+   * Pointer-up runs before the press's click finishes, so the focus is already back when a click is read; a zero
+   * timer covers a press whose pointer never comes up, and either way the listener is removed once it has run. */
+  #returnFocusAfterPress(stepId: string): void {
+    this.#cancelFocusRestore();
+    const restore = () => {
+      this.#cancelFocusRestore();
+      if (!this.isConnected || this.openStepId !== undefined) return;
+      const active = document.activeElement;
+      if (active !== null && active !== document.body && active !== document.documentElement) return;
+      this.#focusStepControl(stepId);
+    };
+    this.#focusOnPressUp = restore;
+    window.addEventListener("pointerup", restore, true);
+    window.addEventListener("pointercancel", restore, true);
+    this.#focusTimer = window.setTimeout(restore, 0);
+  }
+
+  #cancelFocusRestore(): void {
+    if (this.#focusTimer !== undefined) {
+      window.clearTimeout(this.#focusTimer);
+      this.#focusTimer = undefined;
+    }
+    if (this.#focusOnPressUp !== undefined) {
+      window.removeEventListener("pointerup", this.#focusOnPressUp, true);
+      window.removeEventListener("pointercancel", this.#focusOnPressUp, true);
+      this.#focusOnPressUp = undefined;
+    }
+  }
 
   #escape(id: string): string {
     return typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(id) : id;
   }
 
   #fold(folded: boolean): void {
+    this.#cancelFocusRestore();
     this.folded = folded;
     if (folded) {
       this.openStepId = undefined;
@@ -336,6 +409,7 @@ export class HuiSubagentMonitor extends HuiElement {
   #closeDetails(returnFocus: boolean): void {
     const id = this.openStepId;
     if (id === undefined) return;
+    this.#cancelFocusRestore();
     this.openStepId = undefined;
     if (returnFocus) this.#focusStepId = id;
   }
@@ -345,6 +419,7 @@ export class HuiSubagentMonitor extends HuiElement {
       this.#closeDetails(true);
       return;
     }
+    this.#cancelFocusRestore();
     this.openStepId = stepId;
     // The open panel takes the focus at its close control, so Escape and Tab start inside what was opened.
     this.#focusSelector = ".hui-subagent-monitor__details-close";

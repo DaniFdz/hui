@@ -1,7 +1,9 @@
 /**
  * The Agent Monitor's model: what one helper's card inside the Run status popover says and how it reads — its state
  * word and pill, its role line and cost, the lane it is doing now, the proportional step strip, the finished steps
- * newest first with their facts, and the distinct tool marks a folded bar shows. Presentation belongs to
+ * newest first with their facts, and the distinct tool marks a folded bar shows. A card reads at most the newest
+ * `MAX_MONITOR_STEPS` steps, keyed by ids that are unique within the card, so a malformed payload can never grow the
+ * rows, the strip or its DOM past the contract the server caps at. Presentation belongs to
  * `components/subagent-monitor.ts`, which draws these values; nothing here reads the DOM or a clock, `now` is passed in.
  */
 import type { SubagentStep, SubagentTaskView } from "../api/schema/session-events.ts";
@@ -20,8 +22,15 @@ const STATE_LABELS: Record<MonitorState, string> = {
   cancelled: "Cancelled",
 };
 
-/** A step's own state word, as the details panel's facts print it. */
+/** How many steps one card reads, matching the server's `MAX_SUBAGENT_STEPS`: the contract caps the payload, and a
+ * card that is handed more keeps only the newest, so the rows, the strip and their DOM stay bounded. */
+export const MAX_MONITOR_STEPS = 8;
+
+/** A step's own state word, as the details panel's facts print it; an unknown state reads as `Unknown`. */
 const STEP_STATE_TEXT: Record<MonitorStepState, string> = { running: "Running", done: "Done", failed: "Failed" };
+
+/** What a card calls a helper whose title is blank: the name, its labels and its fold control need a word. */
+const FALLBACK_TITLE = "Helper";
 
 export type MonitorStepState = "running" | "done" | "failed";
 
@@ -45,7 +54,7 @@ export type MonitorStep = {
   weight: number;
   /** The step's share of the strip, in whole percent. */
   sharePercent: number;
-  /** `+m:ss` from the child's start, or an em dash when either time is unknown. */
+  /** `+m:ss` from the child's start, or an em dash when either time is unknown or the call predates the child. */
   started: string;
   /** Its duration, `Failed` or an em dash. */
   took: string;
@@ -95,7 +104,7 @@ export type MonitorWell = {
 
 export type SubagentMonitorModel = {
   title: string;
-  /** The face tile's letter: the title's first character, uppercased. */
+  /** The face tile's letter: the title's first grapheme, uppercased, or `?` for a title with no letter. */
   initial: string;
   /** `Subagent · <short model>`, or `Subagent` when no model is known. */
   role: string;
@@ -141,13 +150,25 @@ export function monitorStateLabel(state: MonitorState): string {
   return STATE_LABELS[state];
 }
 
-/** A cost in USD: `$0.00` at zero, below a tenth of a cent reads `<$0.001`, three decimals under a dollar and two above. */
+/** A number in fixed-point with `decimals` places and never an exponent: `toFixed` switches to exponent form at
+ * 1e21, and every finite double that large is a whole number. */
+function fixedDecimal(value: number, decimals: number): string {
+  if (value < 1e21) return value.toFixed(decimals);
+  return `${BigInt(value).toString()}.${"0".repeat(decimals)}`;
+}
+
+/** A cost in USD: `$0.00` at zero, below a tenth of a cent reads `<$0.001`, three decimals under a dollar and two
+ * above; a negative cost is not a price and reads as unknown. */
 export function monitorCost(cost: number | undefined): string | undefined {
-  if (typeof cost !== "number" || !Number.isFinite(cost)) return undefined;
-  if (cost <= 0) return "$0.00";
+  if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) return undefined;
+  if (cost === 0) return "$0.00";
   if (cost < 0.001) return "<$0.001";
-  if (cost < 1) return `$${cost.toFixed(3)}`;
-  return `$${cost.toFixed(2)}`;
+  if (cost < 1) {
+    // A mill that rounds up to the whole dollar reads as dollars, never as `$1.000`.
+    const mills = Number(cost.toFixed(3));
+    return mills >= 1 ? `$${fixedDecimal(mills, 2)}` : `$${cost.toFixed(3)}`;
+  }
+  return `$${fixedDecimal(cost, 2)}`;
 }
 
 /** The role line under the name: the child's model, shortened to its last path segment. */
@@ -156,10 +177,59 @@ export function monitorRole(model: string | undefined): string {
   return name ? `Subagent · ${name}` : "Subagent";
 }
 
-/** The face tile's letter. */
+const GRAPHEMES = typeof Intl === "undefined" || typeof Intl.Segmenter !== "function"
+  ? undefined
+  : new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** A string with each unpaired surrogate replaced by U+FFFD, as `String.prototype.toWellFormed` does (the declared
+ * lib is ES2023, which does not type that method). */
+function wellFormed(text: string): string {
+  let out = "";
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const low = text.charCodeAt(index + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        out += text.slice(index, index + 2);
+        index += 1;
+      } else {
+        out += "\uFFFD";
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      out += "\uFFFD";
+    } else {
+      out += text[index];
+    }
+  }
+  return out;
+}
+
+/** The first grapheme cluster of a string, or nothing for an empty one: a surrogate pair, a combining mark or a
+ * joined emoji stays whole. */
+function firstGrapheme(text: string): string {
+  if (!text) return "";
+  if (GRAPHEMES) {
+    for (const part of GRAPHEMES.segment(text)) return part.segment;
+    return "";
+  }
+  // Without Intl.Segmenter: the first code point, keeping a variation selector or combining marks attached to it.
+  const code = text.codePointAt(0);
+  if (code === undefined) return "";
+  const base = String.fromCodePoint(code);
+  const rest = text.slice(base.length);
+  return base + (/^(?:\p{M}|[\uFE0E\uFE0F])*/u.exec(rest)?.[0] ?? "");
+}
+
+/** The face tile's letter: the title's first grapheme, uppercased and kept to one grapheme (`ß` reads `S`, not `SS`),
+ * never a lone surrogate, and `?` when the title has no letter at all. */
 export function monitorInitial(title: string): string {
-  const first = [...title.trim()][0] ?? "?";
-  return first.toUpperCase();
+  const first = firstGrapheme(wellFormed(title.trim()));
+  return firstGrapheme(first.toUpperCase()) || "?";
+}
+
+/** The name a card and its labels carry: the title, or the fallback word when the title is blank or whitespace. */
+function monitorTitle(title: string): string {
+  return title.trim() || FALLBACK_TITLE;
 }
 
 /** A ticking clock: `m:ss`, and `h:mm:ss` once it has run an hour. */
@@ -183,7 +253,8 @@ export function formatStepDuration(ms: number): string {
     const tenths = Math.round(ms / 100);
     return tenths >= 100 ? "10s" : `${(tenths / 10).toFixed(1)}s`;
   }
-  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
+  // Under a minute, whole seconds that never round up to a minute of their own.
+  if (ms < 60_000) return `${Math.min(59, Math.round(ms / 1000))}s`;
   const total = Math.round(ms / 1000);
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
@@ -210,23 +281,30 @@ export function monitorElapsedMs(task: SubagentTiming, now: number): number | un
   return Math.max(0, end - start);
 }
 
-/** One line, capped so a long summary cannot grow the card's DOM; CSS ellipsizes what the cap keeps. */
+/** One line, capped so a long summary cannot grow the card's DOM; CSS ellipsizes what the cap keeps. A surrogate pair
+ * at the cut stays whole, as the server's own clip does. */
 function oneLine(text: string | undefined, max = 280): string | undefined {
   const line = (text ?? "").replace(/\s+/gu, " ").trim();
   if (!line) return undefined;
-  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+  if (line.length <= max) return line;
+  const cut = max - 1;
+  const end = /[\uD800-\uDBFF]/.test(line[cut - 1] ?? "") && /[\uDC00-\uDFFF]/.test(line[cut] ?? "") ? cut - 1 : cut;
+  return `${line.slice(0, end).trimEnd()}…`;
 }
 
-/** The mark a step's tile draws: a command's CLI mark, else the glyph of the kind of call it is. */
+/** The mark a step's tile draws: a command's CLI mark, else the glyph of the kind of call it is. Both maps are
+ * plain objects, so a name that is an Object.prototype member (`__proto__`, `constructor`, …) is not a mark: it falls
+ * back to the run glyph or to `other`, never to an inherited value. */
 function stepGlyph(step: SubagentStep): { key: string; glyph: ToolMark; label: string } {
   const name = (step.mark ?? "").trim().toLowerCase() || step.tool.trim().toLowerCase();
   if (step.kind === "run") {
-    const cli = CLI_MARKS[name];
+    const cli = Object.hasOwn(CLI_MARKS, name) ? CLI_MARKS[name] : undefined;
     if (cli) return { key: `cli:${name === "gh" ? "git" : name}`, glyph: cli, label: name };
     return { key: "run", glyph: { glyph: KIND_GLYPHS.run }, label: name || "command" };
   }
   const kind: ToolMarkKind = step.kind === "think" ? "other" : step.kind;
-  return { key: kind, glyph: { glyph: KIND_GLYPHS[kind] }, label: name || step.tool };
+  const glyph = Object.hasOwn(KIND_GLYPHS, kind) ? KIND_GLYPHS[kind] : KIND_GLYPHS.other;
+  return { key: kind, glyph: { glyph }, label: name || step.tool };
 }
 
 /** The child's start as epoch ms, when it parses. */
@@ -235,8 +313,28 @@ function startedMs(task: SubagentTiming): number | undefined {
   return Number.isFinite(start) ? start : undefined;
 }
 
+/** The newest steps a task carries: a payload past the cap keeps only its newest ones, in the order they ran. */
+function boundedSteps(steps: readonly SubagentStep[] | undefined): SubagentStep[] {
+  return (steps ?? []).slice(-MAX_MONITOR_STEPS);
+}
+
+/** One id per step, unique within the card: of a repeated id the newest step keeps it and each earlier duplicate
+ * takes a stable `#2`, `#3` … suffix, so a row, a strip segment and an open step all address one call. */
+function stepIds(steps: readonly SubagentStep[]): string[] {
+  const taken = new Set<string>();
+  const ids: string[] = new Array(steps.length);
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const raw = steps[index]!.id;
+    let id = raw;
+    for (let copy = 2; taken.has(id); copy += 1) id = `${raw}#${copy}`;
+    taken.add(id);
+    ids[index] = id;
+  }
+  return ids;
+}
+
 /** Every step, read into the values the strip, the rows and the details panel print. */
-function readSteps(task: SubagentTaskView, steps: readonly SubagentStep[], now: number): MonitorStep[] {
+function readSteps(task: SubagentTaskView, steps: readonly SubagentStep[], ids: readonly string[], now: number): MonitorStep[] {
   const taskStart = startedMs(task);
   const durations = steps.map((step) => stepDurationMs(step, now));
   const weights = durations.map((ms) => Math.max(ms ?? 0, 1));
@@ -249,13 +347,15 @@ function readSteps(task: SubagentTaskView, steps: readonly SubagentStep[], now: 
     const timeText = state === "failed" ? "Failed" : duration !== undefined ? formatStepDuration(duration) : "—";
     // A running call has taken nothing yet: its duration is only what the strip and the share count so far.
     const took = state === "failed" ? "Failed" : state === "running" || duration === undefined ? "—" : formatStepDuration(duration);
-    const started = typeof step.startedAt === "number" && taskStart !== undefined && Number.isFinite(step.startedAt)
-      ? `+${monitorClock(step.startedAt - taskStart)}`
-      : "—";
+    // A call that started before its child reads an em dash rather than a clamped zero offset.
+    const offset = typeof step.startedAt === "number" && Number.isFinite(step.startedAt) && taskStart !== undefined
+      ? step.startedAt - taskStart
+      : undefined;
+    const started = offset !== undefined && offset >= 0 ? `+${monitorClock(offset)}` : "—";
     const sharePercent = total > 0 ? Math.round((weight / total) * 100) : 0;
-    const stateText = STEP_STATE_TEXT[state];
+    const stateText = Object.hasOwn(STEP_STATE_TEXT, state) ? STEP_STATE_TEXT[state] : "Unknown";
     return {
-      id: step.id,
+      id: ids[index]!,
       tool: step.tool,
       kind: step.kind,
       mark: step.mark,
@@ -319,9 +419,11 @@ function readMarks(steps: readonly MonitorStep[]): { marks: MonitorMark[]; extra
 
 /** The whole card's model for one helper at one moment. The task is only read, never written or reordered. */
 export function subagentMonitor(task: SubagentTaskView, now: number): SubagentMonitorModel {
+  const title = monitorTitle(task.title);
   const state = monitorState(task);
   const stateLabel = monitorStateLabel(state);
-  const steps = readSteps(task, task.steps ?? [], now);
+  const bounded = boundedSteps(task.steps);
+  const steps = readSteps(task, bounded, stepIds(bounded), now);
   const el = monitorElapsedMs(task, now);
   const active = state === "running" || state === "waiting" || state === "queued";
   // A queued child has not started running yet: only a child doing the work carries a ticking clock.
@@ -331,7 +433,7 @@ export function subagentMonitor(task: SubagentTaskView, now: number): SubagentMo
   const rows = steps.filter((step) => step.state !== "running").toReversed();
   const { marks, extraMarks } = readMarks(steps);
   const current = active ? well.label : undefined;
-  const regionLabel = `${task.title}: ${stateLabel}${current ? ` – ${current}` : ""}`;
+  const regionLabel = `${title}: ${stateLabel}${current ? ` – ${current}` : ""}`;
   const strip: MonitorStrip | undefined = steps.length > 0
     ? {
       label: `Steps: ${steps.map((step) => `${step.label} ${step.timeText}`).join(", ")}`,
@@ -339,7 +441,7 @@ export function subagentMonitor(task: SubagentTaskView, now: number): SubagentMo
     }
     : undefined;
   return {
-    title: task.title,
+    title,
     initial: monitorInitial(task.title),
     role: monitorRole(task.model),
     state,
@@ -350,7 +452,7 @@ export function subagentMonitor(task: SubagentTaskView, now: number): SubagentMo
     current,
     regionLabel,
     foldedLabel: `${regionLabel} – expand`,
-    openLabel: `Open subagent ${task.title}${elapsed ? `, ${elapsed}` : ""}`,
+    openLabel: `Open subagent ${title}${elapsed ? `, ${elapsed}` : ""}`,
     well,
     steps,
     rows,

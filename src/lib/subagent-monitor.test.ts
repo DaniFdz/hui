@@ -8,14 +8,21 @@ import { test } from "vitest";
 import type { SubagentStep, SubagentTaskView } from "../api/schema/session-events.ts";
 import {
   formatStepDuration,
+  MAX_MONITOR_STEPS,
   monitorClock,
   monitorCost,
+  monitorInitial,
   monitorRole,
   monitorState,
   monitorStateLabel,
   subagentMonitor,
   type MonitorStep,
 } from "./subagent-monitor.ts";
+import { CLI_MARKS, KIND_GLYPHS } from "./tool-marks.ts";
+
+const wellFormed = (value: string) => (value as unknown as { isWellFormed(): boolean }).isWellFormed();
+const graphemes = (value: string) => [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)];
+const EMOJI = "😀🚀";
 
 const T0 = Date.parse("2026-10-02T10:00:00.000Z");
 /** A task at the shared contract, built by hand: the generated schema carries these fields from the server worker. */
@@ -311,4 +318,151 @@ test("the face tile is the title's first letter, uppercased, and the labels carr
   const model = subagentMonitor(task({ title: "check the build" }), T0);
   assert.equal(model.initial, "C");
   assert.equal(subagentMonitor(task({ title: "  " }), T0).initial, "?");
+});
+
+test("a capped line never cuts a surrogate pair in half", () => {
+  const longWait = subagentMonitor(task({ status: "running", waiting: EMOJI.repeat(120) }), T0 + 1_000);
+  assert.ok(longWait.well.label.length <= 120, `waiting label is ${longWait.well.label.length} units`);
+  assert.equal(wellFormed(longWait.well.label), true, "a waiting question keeps its emoji whole");
+  assert.ok(wellFormed(longWait.regionLabel));
+  const summary = subagentMonitor(task({ status: "completed", endedAt: new Date(T0 + 1_000).toISOString(), summary: EMOJI.repeat(300) }), T0 + 5_000);
+  assert.ok((summary.well.note?.length ?? 0) <= 280);
+  assert.equal(wellFormed(summary.well.note ?? ""), true, "a summary keeps its emoji whole");
+  const failed = subagentMonitor(task({ status: "failed", error: EMOJI.repeat(200) }), T0 + 5_000);
+  assert.ok(failed.well.label.length <= 280);
+  assert.equal(wellFormed(failed.well.label), true, "an error keeps its emoji whole");
+  const cancelled = subagentMonitor(task({ status: "cancelled", endedAt: new Date(T0 + 1_000).toISOString(), error: EMOJI.repeat(200) }), T0 + 5_000);
+  assert.ok((cancelled.well.note?.length ?? 0) <= 280);
+  assert.equal(wellFormed(cancelled.well.note ?? ""), true);
+  // An ordinary text cut still prints its full cap.
+  assert.equal(subagentMonitor(task({ waiting: "w".repeat(500) }), T0 + 1_000).well.label.length, 120);
+});
+
+test("a mark or kind named after an Object.prototype member falls back instead of drawing nothing", () => {
+  for (const mark of ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty"]) {
+    const model = subagentMonitor(task({ steps: [step({ id: "a", kind: "run", tool: "bash", mark, label: `Ran ${mark}`, tookMs: 5 })] }), T0 + 5_000);
+    const entry = find(model, "a");
+    assert.equal(entry.glyph.glyph, KIND_GLYPHS.run, `mark ${mark} falls back to the run glyph`);
+    assert.equal(entry.markLabel, mark.toLowerCase(), "the mark names the binary it ran");
+    assert.equal(entry.markKey, "run");
+  }
+  const known = subagentMonitor(task({ steps: [step({ id: "a", kind: "run", tool: "bash", mark: "git", tookMs: 5 })] }), T0 + 5_000);
+  assert.equal(find(known, "a").glyph.glyph, CLI_MARKS.git!.glyph, "a known CLI keeps its own mark");
+  for (const kind of ["__proto__", "constructor", "toString", "hasOwnProperty", "weird"]) {
+    const model = subagentMonitor(task({ steps: [step({ id: "a", kind, mark: "x", label: "Did something", tookMs: 5 })] }), T0 + 5_000);
+    const entry = find(model, "a");
+    assert.equal(entry.glyph.glyph, KIND_GLYPHS.other, `kind ${kind} falls back to the wrench`);
+  }
+});
+
+test("a duration just under a minute reads whole seconds below sixty, never 60s", () => {
+  assert.equal(formatStepDuration(59_500), "59s");
+  assert.equal(formatStepDuration(59_999), "59s");
+  assert.equal(formatStepDuration(59_499), "59s");
+  assert.equal(formatStepDuration(60_000), "1m");
+});
+
+test("a step that started before its child reads an em dash, not a clamped +0:00", () => {
+  const model = subagentMonitor(task({ steps: [step({ id: "early", startedAt: T0 - 30_000, tookMs: 500 }), step({ id: "on", startedAt: T0, tookMs: 500 })] }), T0 + 5_000);
+  const early = find(model, "early");
+  assert.equal(early.started, "—");
+  assert.deepEqual(early.facts[0], { label: "Started", value: "—" });
+  assert.equal(early.timeText, "500ms", "its duration is still its own");
+  assert.equal(find(model, "on").started, "+0:00", "a call starting with its child still reads zero");
+});
+
+test("a cost stays a plain, honest dollar amount at every edge", () => {
+  assert.equal(monitorCost(0.9996), "$1.00", "a mill that rounds up reads as dollars, not $1.000");
+  assert.equal(monitorCost(0.9994), "$0.999");
+  assert.equal(monitorCost(1e21), "$1000000000000000000000.00", "a huge cost prints no exponent");
+  assert.equal(monitorCost(999_999.999), "$1000000.00");
+  assert.equal(monitorCost(-1), undefined, "a negative cost is not a price");
+  assert.equal(monitorCost(-0.0001), undefined);
+  assert.equal(monitorCost(0), "$0.00");
+  assert.equal(monitorCost(0.0004), "<$0.001");
+  assert.equal(monitorCost(0.0123), "$0.012");
+  assert.equal(monitorCost(1.2345), "$1.23");
+});
+
+test("the face tile is one grapheme, uppercased, and never a lone surrogate", () => {
+  assert.equal(monitorInitial("ß"), "S", "one grapheme, never the two letters of SS");
+  assert.equal(graphemes(monitorInitial("ß")).length, 1);
+  assert.equal(monitorInitial("ﬁle"), "F", "one grapheme, never the two letters of FI");
+  assert.equal(monitorInitial("check the build"), "C");
+  assert.equal(monitorInitial("  "), "?");
+  assert.equal(monitorInitial(""), "?");
+  const lone = monitorInitial("\uD800abc");
+  assert.equal(wellFormed(lone), true, "a lone surrogate never reaches the tile");
+  assert.equal(graphemes(lone).length, 1);
+  const emoji = monitorInitial(`${EMOJI}job`);
+  assert.equal(emoji, "😀", "a surrogate pair is one letter");
+  assert.equal(graphemes(emoji).length, 1);
+  const combining = monitorInitial("e\u0301clair");
+  assert.equal(graphemes(combining).length, 1, "a base letter keeps its combining accent");
+  assert.equal(combining, "E\u0301");
+  const family = monitorInitial("👨‍👩‍👧‍👦crew");
+  assert.equal(graphemes(family).length, 1, "a joined emoji stays one grapheme");
+});
+
+test("a blank or whitespace title names the helper with the fallback word, with no stray punctuation", () => {
+  for (const title of ["", "   ", "\t\n"]) {
+    for (const status of ["running", "completed", "failed", "queued"]) {
+      const model = subagentMonitor(task({ title, status }), T0 + 5_000);
+      assert.equal(model.title, "Helper", `title ${JSON.stringify(title)} gets the fallback name`);
+      assert.doesNotMatch(model.regionLabel, /^:|:\s*:/u);
+      assert.ok(model.regionLabel.startsWith("Helper: "), model.regionLabel);
+      assert.doesNotMatch(model.openLabel, /subagent\s*,/u);
+      assert.ok(model.openLabel.startsWith("Open subagent Helper"), model.openLabel);
+      assert.ok(model.foldedLabel.startsWith("Helper: ") && model.foldedLabel.endsWith(" – expand") && !model.foldedLabel.includes("  "), model.foldedLabel);
+    }
+  }
+  assert.equal(subagentMonitor(task({ title: "  Padded title  " }), T0).title, "Padded title", "a title is trimmed");
+});
+
+test("duplicate step ids are made unique so one row, one segment and one panel address one call", () => {
+  const steps = [step({ id: "dup", label: "First", tookMs: 100 }), step({ id: "dup", label: "Second", tookMs: 200 })];
+  const model = subagentMonitor(task({ steps }), T0 + 5_000);
+  assert.deepEqual(model.steps.map((entry) => entry.id), ["dup#2", "dup"], "the newest call keeps the plain id and the older one is suffixed");
+  assert.equal(new Set(model.steps.map((entry) => entry.id)).size, 2);
+  assert.deepEqual(model.rows.map((entry) => entry.id), ["dup", "dup#2"], "the newest row leads and is the one `dup` addresses");
+  assert.equal(find(model, "dup").label, "Second");
+  assert.deepEqual(model.strip?.segments.map((segment) => segment.id), ["dup#2", "dup"]);
+  assert.equal(new Set(model.strip?.segments.map((segment) => segment.id)).size, 2, "the strip tells the two calls apart");
+  assert.equal(model.rows.filter((entry) => entry.id === "dup").length, 1);
+  // Unique ids stay untouched, and an id that already looks suffixed still becomes unique.
+  const mixed = subagentMonitor(task({ steps: [step({ id: "a", tookMs: 1 }), step({ id: "b", tookMs: 2 }), step({ id: "a", tookMs: 3 }), step({ id: "a#2", tookMs: 4 })] }), T0 + 5_000);
+  assert.deepEqual(mixed.steps.map((entry) => entry.id), ["a#3", "b", "a", "a#2"]);
+  assert.equal(new Set(mixed.steps.map((entry) => entry.id)).size, 4);
+  const three = subagentMonitor(task({ steps: [step({ id: "dup", tookMs: 1 }), step({ id: "dup", tookMs: 2 }), step({ id: "dup", tookMs: 3 })] }), T0 + 5_000);
+  assert.deepEqual(three.steps.map((entry) => entry.id), ["dup#3", "dup#2", "dup"]);
+});
+
+test("an unknown step state still names a state word in its facts", () => {
+  for (const state of ["weird", "__proto__", "toString"]) {
+    const model = subagentMonitor(task({ steps: [step({ id: "a", state, tookMs: 5 })] }), T0 + 5_000);
+    const entry = find(model, "a");
+    assert.equal(entry.stateText, "Unknown");
+    assert.deepEqual(entry.facts[3], { label: "State", value: "Unknown" });
+  }
+  assert.equal(find(subagentMonitor(task({ steps: [step({ id: "a", state: "done", tookMs: 5 })] }), T0 + 5_000), "a").stateText, "Done");
+});
+
+test("a card reads at most the newest eight steps, however many a payload carries", () => {
+  assert.equal(MAX_MONITOR_STEPS, 8);
+  const many = Array.from({ length: 15 }, (_, index) => step({ id: `s${index}`, label: `Read file ${index}`, tookMs: 100 * (index + 1) }));
+  const model = subagentMonitor(task({ steps: many }), T0 + 50_000);
+  assert.deepEqual(model.steps.map((entry) => entry.id), ["s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14"], "the newest eight, in the order they ran");
+  assert.equal(model.rows.length, 8);
+  assert.equal(model.strip?.segments.length, 8);
+  assert.equal(model.stepCount, "8/8");
+  assert.equal(model.stepsScroll, true);
+  assert.equal(many.length, 15, "the task's own list is untouched");
+  // The weights and shares count the eight the card reads, not the ones it dropped.
+  const shares = model.steps.reduce((sum, entry) => sum + entry.sharePercent, 0);
+  assert.ok(shares >= 99 && shares <= 101, `shares sum to ${shares}`);
+  assert.equal(model.steps[0]?.weight, 800, "the oldest kept call is weighted by its own duration");
+  // A normal payload within the cap reads exactly as before.
+  const within = Array.from({ length: 3 }, (_, index) => step({ id: `w${index}`, tookMs: 100 }));
+  assert.deepEqual(subagentMonitor(task({ steps: within }), T0 + 5_000).steps.map((entry) => entry.id), ["w0", "w1", "w2"]);
+  assert.equal(subagentMonitor(task({ steps: within }), T0 + 5_000).stepCount, "3/3");
 });

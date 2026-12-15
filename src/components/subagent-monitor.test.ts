@@ -43,6 +43,26 @@ function bound(value: unknown, part: string, found: unknown[] = []): unknown[] {
   return found;
 }
 
+/** Every `@click=` binding with the markup just before it, so a press can be picked by the control it sits on. */
+function presses(value: unknown, found: { at: string; handler: () => void }[] = []): { at: string; handler: () => void }[] {
+  if (Array.isArray(value)) {
+    for (const child of value) presses(child, found);
+    return found;
+  }
+  if (typeof value !== "object" || value === null) return found;
+  const template = value as { strings?: readonly string[]; values?: readonly unknown[] };
+  if (template.strings && template.values) {
+    template.strings.forEach((text, index) => {
+      const handler = template.values?.[index];
+      if (text.endsWith("@click=") && typeof handler === "function") {
+        found.push({ at: (template.strings ?? []).slice(0, index).join("").slice(-200), handler: handler as () => void });
+      }
+    });
+    for (const child of template.values) presses(child, found);
+  }
+  return found;
+}
+
 function task(overrides: Record<string, unknown> = {}): SubagentTaskView {
   return {
     taskId: "t1",
@@ -237,6 +257,29 @@ test("a folded card is one bar of the name, its distinct marks and its state, an
   assert.deepEqual(log, ["fold:false"], "activating the bar expands the card");
 });
 
+test("a running step's lane is a keyboard control of its own, drawn as the lane and toggling its details", () => {
+  const steps = [
+    step({ id: "a", label: "Read foo.ts", tookMs: 1_700 }),
+    step({ id: "b", label: "Run the test suite", tool: "bash", kind: "run", mark: "gh", state: "running", startedAt: T0 + 30_000, tookMs: undefined }),
+  ];
+  const closed = drawn({ startedAt: new Date(NOW - 42_000).toISOString(), steps });
+  assert.match(closed.html, /<button type="button" class="hui-subagent-monitor__well-btn" data-step-id=b aria-label=Run the test suite – details aria-expanded=false/u, "the running step's tile and label are one named button");
+  assert.match(closed.html, /<div class="hui-subagent-monitor__well" data-tile=step data-status=running data-live=true> <button type="button" class="hui-subagent-monitor__well-btn"/u, "the lane keeps its own wrapper and the button sits inside it");
+  assert.match(closed.html, /class="hui-subagent-monitor__well-btn"[^]*?<span class="hui-subagent-monitor__tile hui-subagent-monitor__tile--well" aria-hidden="true" style=--tool-mark:#e6edf3>/u, "the lane's own tile and mark ink stay as they were");
+  assert.match(closed.html, /<\/button> <span class="hui-subagent-monitor__clock">0:42<\/span>/u, "the clock sits beside the button, not inside it");
+  const lanePress = presses(closed.template).find((press) => press.at.includes("hui-subagent-monitor__well-btn"));
+  assert.ok(lanePress, "the lane button is bound");
+  lanePress.handler();
+  assert.deepEqual(closed.log, ["step:b"], "pressing the lane opens the running step's details");
+
+  const open = drawn({ startedAt: new Date(NOW - 42_000).toISOString(), steps }, { openStepId: "b" });
+  assert.match(open.html, /class="hui-subagent-monitor__well-btn" data-step-id=b aria-label=Run the test suite – details aria-expanded=true/u, "an open running step reads as expanded");
+  const laneAgain = presses(open.template).find((press) => press.at.includes("hui-subagent-monitor__well-btn"));
+  assert.ok(laneAgain, "the lane stays the control that closes its own details");
+  laneAgain.handler();
+  assert.deepEqual(open.log, ["step:undefined"], "pressing it again closes them");
+});
+
 test("a card's presses are bound: fold, strip segments, rows, the step's close control and Open", () => {
   const steps = [step({ id: "a", label: "Read foo.ts", tookMs: 1_700 }), step({ id: "b", state: "failed", label: "Ran gh pr list", tool: "bash", kind: "run", mark: "gh", tookMs: 340 })];
   const { template, log } = drawn({ steps }, { openStepId: "a" });
@@ -251,13 +294,16 @@ test("the element owns only what the operator opened, and its interactions keep 
   // Another helper in the same slot starts over; a redraw of the same child never folds the card back.
   const update = source.slice(source.indexOf("protected override willUpdate"), source.indexOf("protected override updated"));
   assert.match(update, /if \(previous && previous\.sessionId === this\.task\?\.sessionId\) \{/u);
-  assert.match(update, /if \(this\.openStepId !== undefined && !\(this\.task\.steps \?\? \[\]\)\.some\(\(step\) => step\.id === this\.openStepId\)\)/u, "a step past its cap cannot keep its details open");
+  assert.match(update, /if \(this\.openStepId !== undefined && !\(this\.task \? subagentMonitor\(this\.task, this\.now\)\.steps : \[\]\)\.some\(\(step\) => step\.id === this\.openStepId\)\)/u, "a step past its cap cannot keep its details open");
   assert.match(update, /this\.folded = this\.startFolded;/u);
   assert.match(update, /this\.openStepId = undefined;/u);
   // Opening a step moves the focus to its close control, and closing gives it back to the row that opened it.
   assert.match(source, /this\.#focusSelector = "\.hui-subagent-monitor__details-close";/u);
   assert.match(source, /if \(returnFocus\) this\.#focusStepId = id;/u);
   assert.match(source, /\[data-step-row="\$\{escaped\}"\]/u);
+  // A running step has no finished row: its lane button takes the focus, and only a step with neither falls to fold.
+  assert.match(source, /\.hui-subagent-monitor__well-btn\[data-step-id="\$\{escaped\}"\]/u);
+  assert.match(source, /\?\? this\.querySelector<HTMLElement>\("\.hui-subagent-monitor__fold"\);\s*\n\s*target\?\.focus\(\{ preventScroll: true \}\);/u, "the fold button is the last resort, never the first");
   // Escape closes the details panel and not the popover around it, wherever the focus sits inside the card.
   assert.match(source, /@keydown=\$\{\(event: KeyboardEvent\) => \{\s*if \(event\.key !== "Escape" \|\| view\.openStepId === undefined\) return;\s*event\.preventDefault\(\);\s*\/\/ The popover closes on Escape too[^\n]*\n\s*event\.stopPropagation\(\);/u);
   // A press outside the panel, and outside any step's own control, closes it.
@@ -271,8 +317,18 @@ test("the element owns only what the operator opened, and its interactions keep 
   assert.match(source, /liveClock = window\.setInterval\(\(\) => \{ for \(const each of liveCards\) each\.tick\(\); \}, 1000\);/u);
   assert.match(source, /window\.clearInterval\(liveClock\);/u);
   assert.match(source, /syncCardClock\(this, false\);/u);
-  assert.match(source, /if \(this\.isConnected && this\.offsetParent !== null\) this\.now = Date\.now\(\);/u, "a hidden card draws no ticking clock");
+  assert.match(source, /if \(this\.isConnected && this\.#drawn\(\)\) this\.now = Date\.now\(\);/u, "a hidden card draws no ticking clock");
+  assert.match(source, /#drawn\(\): boolean \{\s*if \(this\.closest\("details:not\(\[open\]\)"\) !== null\) return false;/u, "a closed disclosure hides its cards from the shared clock");
+  assert.match(source, /this\.checkVisibility\(\{ contentVisibilityAuto: true, visibilityProperty: true \}\)/u, "and the browser is asked about a hidden ancestor");
   assert.match(source, /const hadFocus = this\.querySelector\("\.hui-subagent-monitor__details"\)\?\.contains\(document\.activeElement\) === true;/u, "an outside press keeps the focus off the body");
+  // The press's own default lands the focus after the handler ran: the restore waits for it and never steals it.
+  assert.match(source, /if \(id !== undefined && hadFocus\) this\.#returnFocusAfterPress\(id\);/u);
+  assert.match(source, /this\.#focusTimer = window\.setTimeout\(restore, 0\);/u);
+  assert.match(source, /window\.addEventListener\("pointerup", restore, true\);/u, "pointer-up runs before a click is read");
+  assert.match(source, /window\.removeEventListener\("pointerup", this\.#focusOnPressUp, true\);/u, "the one-shot listener is always removed");
+  assert.match(source, /if \(active !== null && active !== document\.body && active !== document\.documentElement\) return;/u, "a press on another control keeps that control's focus");
+  assert.match(source, /window\.clearTimeout\(this\.#focusTimer\);/u, "no one-shot restore outlives its use");
+  assert.match(source, /this\.#cancelFocusRestore\(\);\s*\n\s*syncCardClock\(this, false\);/u, "nor the card it belonged to");
   // Open hides the popover it sits in and hands the child to the app.
   assert.match(source, /\.closest\("wa-popover"\) as \(Element & \{ hide\?: \(\) => void \}\) \| null\)\?\.hide\?\.\(\);/u);
   assert.match(source, /this\.onOpen\?\.\(task\.sessionId\);/u);
@@ -301,4 +357,22 @@ test("the card's stylesheet blurs nothing, stops its motion, and fits the popove
   assert.match(styles, /\.chat-run-status__monitors \{[^}]*display: grid;[^}]*gap: 8px;/su, "the Helpers section spaces its cards");
   assert.match(styles, /\.hui-subagent-monitor__well \{[^}]*min-height: 44px;/su, "the lane is 44px tall");
   assert.match(styles, /\.hui-subagent-monitor__face \{[^}]*width: 30px;[^}]*height: 30px;/su, "the face tile is 30px");
+  // The details head gives its room to the step label, never to the tool.
+  assert.match(styles, /\.hui-subagent-monitor__details-label \{[^}]*flex: 1 1 auto;[^}]*min-width: 0;/su, "the step label absorbs the shrink");
+  assert.match(styles, /\.hui-subagent-monitor__details-tool \{[^}]*flex: 0 0 auto;[^}]*max-width: 96px;/su, "the tool keeps a width it can be read at");
+  // The folded bar keeps its name readable: the marks cluster gives way first.
+  assert.match(styles, /\.hui-subagent-monitor__bar \.hui-subagent-monitor__name \{[^}]*flex: 1 1 auto;[^}]*min-width: 64px;/su);
+  assert.match(styles, /\.hui-subagent-monitor__marks \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;/su, "the marks yield before the name");
+  assert.match(styles, /\.hui-subagent-monitor__mark \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;/su, "each mark shrinks inside its own box");
+  // Each strip segment is a 24px target whose ink is the 8px bar it painted before.
+  assert.match(styles, /\.hui-subagent-monitor__strip \{[^}]*align-items: center;[^}]*height: 24px;/su);
+  assert.match(styles, /\.hui-subagent-monitor__seg \{[^}]*height: 24px;[^}]*padding: 8px 0;[^}]*background-clip: content-box;[^}]*background-origin: content-box;/su, "the ink stays the 8px bar");
+  assert.match(styles, /\.hui-subagent-monitor__seg\[data-hot="true"\]::after \{[^}]*inset: 5px -3px;/su, "the hot ring hugs the bar, not the hit box");
+  // A CLI mark mixes its brand tint toward the theme's text so every mark in the palette clears 3:1 in both themes.
+  assert.match(styles, /hui-subagent-monitor \{[^}]*--tool-mark-ink: 60%;/su);
+  assert.match(styles, /:root:where\(\[data-theme-mode="light"\]\) hui-subagent-monitor \{[^}]*--tool-mark-ink: 45%;/su);
+  assert.match(styles, /\.hui-subagent-monitor__tile \{[^}]*color: color-mix\(in srgb, var\(--tool-mark, var\(--muted\)\) var\(--tool-mark-ink\), var\(--text\)\);/su);
+  assert.match(styles, /\.hui-subagent-monitor__mark \{[^}]*color: color-mix\(in srgb, var\(--tool-mark, var\(--muted\)\) var\(--tool-mark-ink\), var\(--text\)\);/su);
+  // A running or failed segment's own rule outranks the bare segment in the reduced-motion reset unless it matches.
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.hui-subagent-monitor__seg\[data-state\]/su, "the segment's state rule loses to the reset");
 });

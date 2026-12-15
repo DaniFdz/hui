@@ -818,7 +818,7 @@ export function renderRunStatusSections(props: RunStatusProps) {
   if (!model.goal && !model.plan && !model.helpers && !props.watchers?.watchers.length) return nothing;
   return html`<div class="bot-run-status" data-testid="bot-run-status">
     ${renderGoal(props, model, props.id, true)}
-    ${renderPlan(props, model, props.id)}
+    ${renderPlan(props, model)}
     ${renderHelpers(props, model, props.id, now)}
     ${renderWatchers(props)}
   </div>`;
@@ -900,8 +900,8 @@ export function renderRunStatus(props: RunStatusProps) {
         </header>
         <div class="chat-run-status__body">
           ${renderGoal(props, model, panelId)}
-          ${renderPlan(props, model, props.id)}
-          ${renderHelpers(props, model, panelId)}
+          ${renderPlan(props, model)}
+          ${renderHelpers(props, model, panelId, now)}
           ${renderChildSessions(props, model)}
           ${renderWatchers(props)}
         </div>

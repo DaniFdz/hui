@@ -72,6 +72,7 @@ function harness(initial: SessionSnapshot = snapshot()) {
 }
 
 const model: RuntimeModel = { provider: "gateway", id: "opus", name: "Opus" };
+const wellFormed = (value: string) => (value as unknown as { isWellFormed(): boolean }).isWellFormed();
 
 test("a child's tool call becomes a running step and its end closes it with the time it took", () => {
   const state = harness();
@@ -385,6 +386,69 @@ test("finished children age out after an hour and the oldest finished child goes
   assert.equal(capped.monitor.facts("child-1"), undefined);
   assert.ok(capped.monitor.facts("active"));
   assert.ok(capped.monitor.facts("child-999"));
+});
+
+test("a waiting title clipped at its cap never splits a surrogate pair", () => {
+  const state = harness();
+  state.monitor.watch({ id: "child-1", parentId: "parent-1" });
+  const question = (id: string, title: string) =>
+    state.child.emit({ kind: "event", event: { type: "question", question: { id, method: "input", title } } });
+  const waiting = () => state.monitor.facts("child-1")?.waiting ?? "";
+
+  // A pair whose high surrogate sits on the cut moves the cut one unit earlier and stays whole.
+  question("q1", `${"a".repeat(118)}😀tail`);
+  assert.equal(waiting(), `${"a".repeat(118)}…`);
+  assert.ok(waiting().length <= 120);
+  assert.equal(wellFormed(waiting()), true, "the clipped question is a well-formed string");
+
+  // A pair that ends exactly at the cut is kept, filling the cap to its 120 characters.
+  question("q2", `${"a".repeat(117)}😀${"x".repeat(10)}`);
+  assert.equal(waiting(), `${"a".repeat(117)}😀…`);
+  assert.equal(waiting().length, 120);
+  assert.equal(wellFormed(waiting()), true);
+
+  // The same guard holds for a question a snapshot seeds.
+  state.child.emit({
+    kind: "snapshot",
+    snapshot: snapshot({ status: "waiting", questions: [{ id: "q3", method: "input", title: `${"b".repeat(118)}🚀${"y".repeat(10)}` }] }),
+  });
+  assert.equal(waiting(), `${"b".repeat(118)}…`);
+  assert.equal(wellFormed(waiting()), true);
+});
+
+test("a child that finishes while the monitor is full keeps its card's facts until the next watch", () => {
+  const state = harness();
+  const active = Array.from({ length: MAX_MONITORED_CHILDREN }, (_, index) => `active-${index}`);
+  for (const id of active) state.monitor.watch({ id, parentId: "parent-1" });
+  state.monitor.watch({ id: "extra", parentId: "parent-1" });
+  state.child.emit({ kind: "event", event: { type: "tool_start", id: "t1", name: "bash", args: { command: "npm test" } } });
+  state.clock.advance(10);
+  state.monitor.finish("extra", "completed");
+  const facts = state.monitor.facts("extra");
+  assert.ok(facts, "finishing one child while the cap is full still keeps its own facts");
+  assert.equal(facts.steps?.length, 1, "its closed step is still on its card");
+  assert.equal(facts.steps?.[0]?.state, "done");
+  assert.ok(state.monitor.facts("active-0"), "an active child is never evicted for a finished one");
+
+  // The next watch evicts the finished child the finish kept: the protection lasts for that finish alone.
+  state.monitor.watch({ id: "late", parentId: "parent-1" });
+  assert.equal(state.monitor.facts("extra"), undefined);
+  assert.ok(state.monitor.facts("late"));
+  assert.ok(state.monitor.facts("active-0"));
+});
+
+test("finishing many active children keeps the newest 128 finished cards", () => {
+  const state = harness();
+  const ids = Array.from({ length: MAX_MONITORED_CHILDREN + 72 }, (_, index) => `active-${index}`);
+  for (const id of ids) state.monitor.watch({ id, parentId: "parent-1" });
+  for (let index = 0; index < ids.length; index += 1) {
+    state.clock.advance(1);
+    state.monitor.finish(ids[index]!, index % 2 ? "failed" : "completed");
+  }
+  const kept = ids.filter((id) => state.monitor.facts(id) !== undefined);
+  assert.equal(kept.length, MAX_MONITORED_CHILDREN, "the cap holds once the children settle");
+  assert.equal(kept[0], "active-72", "the newest 128 finished children are the ones kept");
+  assert.equal(kept.at(-1), "active-199");
 });
 
 test("forget and dispose drop the facts and their subscriptions", () => {

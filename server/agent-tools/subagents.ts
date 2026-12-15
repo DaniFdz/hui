@@ -141,8 +141,12 @@ function taskView(record: SessionRecord): SubagentTaskView | undefined {
   };
 }
 
+/** A card's text at most `maximum` characters including its ellipsis, never cutting a surrogate pair in half. */
 function truncate(value: string, maximum: number): string {
-  return value.length <= maximum ? value : `${value.slice(0, maximum - 1)}…`;
+  if (value.length <= maximum) return value;
+  const cut = maximum - 1;
+  const end = /[\uD800-\uDBFF]/.test(value[cut - 1] ?? "") && /[\uDC00-\uDFFF]/.test(value[cut] ?? "") ? cut - 1 : cut;
+  return `${value.slice(0, end)}…`;
 }
 
 /** What a child's run left: its status, the error that explains a failure, and the error its runtime reported during

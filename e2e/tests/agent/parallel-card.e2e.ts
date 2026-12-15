@@ -52,6 +52,16 @@ test("helpers wait as Agent Monitor cards with their current step, clock, steps 
   await expect(first.getByText("0/1", { exact: true })).toBeVisible();
   await expect(first.getByRole("img", { name: /^Steps: Reading notes\.md /u })).toBeVisible();
   await expect(first.getByRole("button", { name: /^Open subagent First helper, /u })).toBeVisible();
+  // A running step opens its details from its own lane button, by keyboard too, and Escape returns focus to it.
+  const runningStep = first.getByRole("button", { name: "Reading notes.md – details" });
+  await expect(runningStep).toBeVisible();
+  await runningStep.focus();
+  await runningStep.press("Enter");
+  const runningDetails = first.getByRole("dialog", { name: "Reading notes.md" });
+  await expect(runningDetails).toBeVisible();
+  await runningDetails.press("Escape");
+  await expect(runningDetails).toBeHidden();
+  await expect(runningStep).toBeFocused();
   const second = helpers.getByRole("region", { name: /^Second helper: Running/u });
   await expect(second).toBeVisible();
   await expect.poll(async () => hui.textOf(second), { timeout: 60_000 }).toContain("Using fixture echo");
