@@ -109,7 +109,7 @@ function controlledMedia(initialMatches = true) {
 }
 
 test("the primary sidebar lists work destinations, ending with Settings, above the gateway footer", () => {
-  assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["dashboard", "sessions", "usage"]);
+  assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["dashboard", "sessions", "connectors", "usage"]);
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   const navStart = source.indexOf('<nav class="sidebar-nav"');
   const nav = source.slice(navStart, source.indexOf("</nav>", navStart));

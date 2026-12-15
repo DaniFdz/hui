@@ -32,6 +32,7 @@ import {
   renameSession,
   resumeSession,
   subscribeSession,
+  setSessionConnectors,
   updateSessionGroup,
   type Attachment,
   type AutonomousMode,
@@ -68,6 +69,8 @@ import { BotUsageController } from "./controllers/bot-usage-controller.ts";
 import { BotToolsController } from "./controllers/bot-tools-controller.ts";
 import { BotTriggersController } from "./controllers/bot-triggers-controller.ts";
 import { renderBotArchiveDialog, renderBotDeleteDialog, renderBotPanel, renderBotPlaceholder } from "./views/bots.ts";
+import type { RunStatusProps } from "./views/chat/run-status.ts";
+import { runStatus, runStatusIndicator } from "./lib/chat/run-status.ts";
 import { renderBotExportDialog, renderBotImportDialog } from "./views/bot-import.ts";
 import { BotImportController } from "./controllers/bot-import-controller.ts";
 import { renderUpdateDialog } from "./views/update-dialog.ts";
@@ -97,6 +100,10 @@ import {
 import { closeModal, ensureModal } from "./lib/modal-dialog.ts";
 import { documentTitle } from "./lib/document-title.ts";
 import { DashboardController, GATEWAY_MACHINE } from "./controllers/dashboard-controller.ts";
+import { ConnectorsController } from "./controllers/connectors-controller.ts";
+import type { ConnectorInput, ConnectorLogin, ConnectorToolExposure, ConnectorView } from "./api/connectors.ts";
+import { nextSessionConnectorOverrides } from "./lib/connectors.ts";
+import { connectorDraftFromView, emptyConnectorDraft, type ConnectorFilter, type ConnectorFormDraft, type ConnectorsPageProps } from "./views/connectors.ts";
 import { AutomationController } from "./controllers/automation-controller.ts";
 import { SettingsController } from "./controllers/settings-controller.ts";
 import { UpdateController } from "./controllers/update-controller.ts";
@@ -187,6 +194,14 @@ type PaneCall = { botId: string; inCall: boolean };
  * pane callback). Compared by value: the parent rebuilds it on every render. */
 type PaneBot = Omit<HomeBot, "onTogglePanel">;
 const paneBotProperty = { attribute: false, hasChanged: (value: unknown, old: unknown) => JSON.stringify(value) !== JSON.stringify(old) };
+
+/** The inputs a pane's reported Run status reads: only a changed one sends a report, never a rebuilt props object. */
+function paneRunStatusInputs(props: RunStatusProps): readonly unknown[] {
+  return [
+    props.session, props.subagents, props.watchers?.watchers, props.watchers?.pendingId, props.watchers?.log, props.watchers?.expanded,
+    props.loading, props.streaming, props.waiting, props.sending, props.connectionLive, props.goalPanel, props.progressRefresh,
+  ];
+}
 
 /** The shell's bots in a pane: Lit stores each new list, but only a change of what its chat shows of them (name, face)
  * renders it again, not a bot's status or latest message. */
@@ -316,6 +331,7 @@ export class HuiApp extends HuiElement {
   @state() private groupDefaultMode: "branch" | "worktree" = "branch";
   @state() private groupDefaultRef = "";
   @state() private groupDefaultWorker = "";
+  @state() private groupDefaultConnectors: Record<string, boolean> = {};
   /** The mode the group's own sessions start in, and `""` while it inherits Settings' Autonomous default. */
   @state() private groupDefaultAutonomousMode: AutonomousMode | "" = "";
   /** The group's own supervisor setting, and `""` while it inherits Settings → Tools. */
@@ -328,6 +344,13 @@ export class HuiApp extends HuiElement {
   @state() private groupCheckoutError = "";
   private groupCheckoutRequest = 0;
   private groupCheckoutDirectory = "";
+  private readonly connectors = new ConnectorsController(this, () => !this.embeddedPane);
+  @state() private connectorQuery = "";
+  @state() private connectorFilter: ConnectorFilter = "all";
+  @state() private selectedConnectorId = "";
+  @state() private connectorRedirectDraft = "";
+  @state() private connectorConfirmDeleteId = "";
+  @state() private connectorDialog: ConnectorFormDraft | undefined;
   private readonly launcher = new LaunchController(this);
   private readonly automation = new AutomationController(this);
   private readonly dashboard = new DashboardController(this, () => this.view === "surface" && this.activePage?.id === "dashboard" && !this.settingsOpen, () => this.listedGroups);
@@ -400,6 +423,8 @@ export class HuiApp extends HuiElement {
   private botUsage = new BotUsageController(this);
   /** The bot's triggers, read while its overview or Triggers page shows. */
   private botTriggers = new BotTriggersController(this, { visible: () => this.botTriggersVisible() });
+  /** The open bot chat's Run status, reported by its pane: the bot panel draws it under Work. */
+  @state() private botPaneRunStatus: RunStatusProps | undefined;
   private botRosterTick = 0;
   private transcriptClockTick = 0;
   /** Set on the bot route's embedded pane: header identity and panel state. */
@@ -407,6 +432,11 @@ export class HuiApp extends HuiElement {
   /** What that pane's bot has cost, so its chat's meter can say it: the shell app reads it. */
   @property(paneBotCostProperty) paneBotCost: HomeProps["botCost"];
   @property(paneCallback) onPaneBotPanel: (() => void) | undefined;
+  /** A bot pane's Run status sections: the pane builds them for its own conversation and the shell's bot panel draws
+   * them under Work. The pane reports only a changed state, so an idle conversation never re-renders the shell. */
+  @property(paneCallback) onPaneRunStatus: ((state: RunStatusProps | undefined) => void) | undefined;
+  /** The last state this pane reported, compared field by field before the next report goes out. */
+  #reportedPaneRunStatus: RunStatusProps | undefined;
   private readonly work = new WorkLayoutController(this, {
     followedSession: () => this.workSessionId(),
     showSession: (id) => this.showSession(id),
@@ -455,6 +485,16 @@ export class HuiApp extends HuiElement {
   @property(paneBotsProperty) paneBots: readonly BotView[] | undefined;
   /** Opens a bot's chat in the shell, from its name on a message. */
   @property(paneCallback) onPaneOpenBot: ((botId: string) => void) | undefined;
+  @property({ attribute: false }) paneConnectors: readonly ConnectorView[] | undefined;
+  @property({ attribute: false }) paneConnectorLogin: ConnectorLogin | undefined;
+  @property({ attribute: false }) paneConnectorRedirectDraft: string | undefined;
+  @property(paneCallback) onPaneToggleSessionConnector: ((session: SessionView, connectorId: string, enabled: boolean) => void) | undefined;
+  @property(paneCallback) onPaneResetSessionConnectors: ((session: SessionView) => void) | undefined;
+  @property(paneCallback) onPaneOpenConnectorsPage: (() => void) | undefined;
+  @property(paneCallback) onPaneStartConnectorOAuth: ((connectorId: string) => void) | undefined;
+  @property(paneCallback) onPaneConnectorRedirectDraft: ((value: string) => void) | undefined;
+  @property(paneCallback) onPaneSubmitConnectorRedirect: ((loginId: string, url: string) => void) | undefined;
+  @property(paneCallback) onPaneCancelConnectorOAuth: ((loginId: string) => void) | undefined;
   /** The app's calls (top-level only): the one live session, with a bot's chat or with a plain conversation, on
    * GPT-Live. A bot's call delegates to the bot; a conversation's call delegates to the conversation itself. */
   private readonly voice = new VoiceController(this, {
@@ -976,11 +1016,13 @@ export class HuiApp extends HuiElement {
       else focus();
     }
     const groupDialog = this.groupAction ? this.renderRoot.querySelector?.(".group-action-dialog") : null;
+    const connectorDialog = this.connectorDialog ? this.renderRoot.querySelector?.(".connector-dialog") : null;
     const updateDialog = this.updates.open ? this.renderRoot.querySelector?.(".hui-update-dialog") : null;
     if (updateDialog instanceof HTMLDialogElement) ensureModal(updateDialog);
     const gatewayDialog = this.gateways.dialog ? this.renderRoot.querySelector?.(".gateway-dialog") : null;
     if (gatewayDialog instanceof HTMLDialogElement) ensureModal(gatewayDialog);
     if (groupDialog instanceof HTMLDialogElement) ensureModal(groupDialog);
+    if (connectorDialog instanceof HTMLDialogElement) ensureModal(connectorDialog);
     const resourceReader = this.control.piResourceReader ? this.renderRoot.querySelector?.(".pi-resource-reader-modal") : null;
     if (resourceReader instanceof HTMLDialogElement) ensureModal(resourceReader);
     const commandPalette = this.commandPaletteOpen ? this.renderRoot.querySelector?.(".command-palette-dialog") : null;
@@ -1121,6 +1163,8 @@ export class HuiApp extends HuiElement {
       this.activePage = undefined;
       if (this.view !== "bot" || this.activeBotId !== target.id) {
         this.bots.resetPanel();
+        // A previous bot's run state never leaks into another bot's panel or its toggle's dot.
+        this.botPaneRunStatus = undefined;
         this.botTools.reset(target.id);
         this.botTriggers.reset(target.id);
         this.botFacts.reset(target.id);
@@ -2431,6 +2475,26 @@ export class HuiApp extends HuiElement {
     return this.botWork().get(botId) ?? EMPTY_WORK_QUEUE;
   }
 
+  /**
+   * The dot a bot's closed panel toggle carries: a question first, then a failure, then work under way, read from the
+   * same run its Run status sections print and the same queue its Work section draws, so the dot cannot name a state the
+   * panel has stopped showing.
+   */
+  private botPanelIndicator(queue: WorkQueue, run: RunStatusProps | undefined): HomeBot["indicator"] {
+    const model = runStatus({
+      goal: run?.session.goal,
+      progress: run?.session.progress,
+      subagents: run?.subagents ?? [],
+      childSessions: queue.rows.map((row) => row.session),
+      watchers: run?.watchers?.watchers,
+      streaming: run?.streaming ?? false,
+      waiting: run?.waiting ?? false,
+    });
+    // A child the sections leave out of their live count — one starting, reconnecting or in the background — is still
+    // work under way for the bot's own queue.
+    return runStatusIndicator(model) ?? (queue.counts.working ? "running" : undefined);
+  }
+
   /** Session lists never show bot chats; the Bots tab lists their bots. The
    * unfiltered registry stays in `groups` so a bot pane can open its chat. */
   private listedGroupsSource: readonly SessionGroup[] | undefined;
@@ -2732,6 +2796,10 @@ export class HuiApp extends HuiElement {
     const panelOpen = sheet ? this.bots.sheetOpen : this.bots.panel.open;
     const panelId = `bot-panel-${bot.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
     if (panelOpen) this.syncActivity();
+    const queue = this.botWorkQueue(bot.id);
+    // The panel's Run status belongs to the conversation it was reported for: another bot never inherits it.
+    const botRunStatus = this.botPaneRunStatus?.session.id === bot.sessionId ? this.botPaneRunStatus : undefined;
+    const indicator = this.botPanelIndicator(queue, botRunStatus);
     const paneBot: PaneBot = {
       bot: {
         id: bot.id, name: bot.name, ...(bot.title ? { title: bot.title } : {}), ...(bot.avatar ? { avatar: bot.avatar } : {}),
@@ -2739,6 +2807,7 @@ export class HuiApp extends HuiElement {
       },
       panelOpen,
       panelId,
+      ...(indicator ? { indicator } : {}),
     };
     const call = this.voice.call?.bot.id === bot.id ? this.voice.call : undefined;
     const settingsCall = this.bots.settingsCall();
@@ -2764,6 +2833,7 @@ export class HuiApp extends HuiElement {
           .paneBot=${paneBot}
           .paneBotCost=${this.botCost()}
           .onPaneBotPanel=${this.toggleBotPanel}
+          .onPaneRunStatus=${(state: RunStatusProps | undefined) => { this.botPaneRunStatus = state; }}
           .onPaneNavigate=${(id: string) => {
             const target = this.listedSession(id);
             if (target && id !== bot.sessionId) this.selectSession(target);
@@ -2788,13 +2858,14 @@ export class HuiApp extends HuiElement {
         width: this.bots.panel.width,
         timezone: localTimezone(),
         work: {
-          queue: this.botWorkQueue(bot.id),
+          queue,
           expanded: this.bots.panelWorkExpanded,
           onToggle: this.bots.togglePanelWork,
           tree: sessionAgentTree(this.sessions.groups, bot.sessionId, this.dashboard.board),
           mode: this.bots.panelWorkMode,
           onMode: this.bots.setPanelWorkMode,
         },
+        ...(botRunStatus ? { runStatus: botRunStatus } : {}),
         onOpenSession: this.openWorkSession,
         ...(paneCall ? { call: renderCallButton({ botName: bot.name, inCall: paneCall.inCall, onCall: this.paneCallAction(bot) }) } : {}),
         onView: this.selectBotPanelView,
@@ -3074,7 +3145,7 @@ export class HuiApp extends HuiElement {
     });
   };
 
-  private openPageById(id: "new-session" | "sessions") {
+  private openPageById(id: "new-session" | "sessions" | "connectors") {
     const page = HUI_PAGES.find((candidate) => candidate.id === id);
     if (page) this.openPage(page);
   }
@@ -3119,6 +3190,7 @@ export class HuiApp extends HuiElement {
       // A checkout read from a dialog opened earlier must not land in this one.
       this.groupCheckoutRequest += 1;
       this.groupCreateChief = false;
+      this.groupDefaultConnectors = {};
       this.launcher.loadWorkers();
     }
     if (next.action === "defaults") {
@@ -3126,6 +3198,7 @@ export class HuiApp extends HuiElement {
       this.groupDefaultMode = next.group.workspaceMode ?? "branch";
       this.groupDefaultRef = next.group.baseRef ?? "";
       this.groupDefaultWorker = next.group.worker ?? "";
+      this.groupDefaultConnectors = { ...(next.group.connectors ?? {}) };
       this.groupDefaultAutonomousMode = next.group.autonomousMode ?? "";
       this.groupDefaultSupervisorMode = next.group.supervisorMode ?? "";
       // Only a group without a chief offers to create one, so the checkbox starts cleared.
@@ -3258,6 +3331,7 @@ export class HuiApp extends HuiElement {
         : state.action === "defaults"
           ? updateSessionGroup(state.group.label, { cwd: directory, worker: this.groupDefaultWorker,
               workspaceMode: git ? this.groupDefaultMode : "", baseRef: git ? this.groupDefaultRef : "",
+              connectors: this.groupDefaultConnectors,
               autonomousMode: autonomy, supervisorMode: supervisor })
           : deleteSessionGroup(state.group.label);
     void operation
@@ -3404,6 +3478,37 @@ export class HuiApp extends HuiElement {
           <div class="exec-approval-sub">Choose where sessions created from this group start.</div>
           ${this.renderGroupTargetFields()}
           ${this.renderGroupChiefFields(state.group.label)}
+          ${this.connectors.connectors.length ? html`
+            <div class="field input-dialog__field">
+              <span>Default connectors</span>
+              <div class="group-connectors-list">
+                ${this.connectors.connectors.map((connector) => {
+                  const override = Object.hasOwn(this.groupDefaultConnectors, connector.id)
+                    ? (this.groupDefaultConnectors[connector.id] ? "on" : "off")
+                    : "inherit";
+                  return html`<div class="group-connectors-row">
+                    <span>${connector.name}</span>
+                    ${renderPicker({
+                      label: `Default connector ${connector.name} for group`,
+                      value: override,
+                      disabled: this.groupMutationPending,
+                      options: [
+                        { value: "inherit", label: `Global (${connector.defaultEnabled ? "On" : "Off"})` },
+                        { value: "on", label: "On" },
+                        { value: "off", label: "Off" },
+                      ],
+                      onChange: (choice) => {
+                        const next = { ...this.groupDefaultConnectors };
+                        if (choice === "inherit") delete next[connector.id];
+                        else next[connector.id] = choice === "on";
+                        this.groupDefaultConnectors = next;
+                      },
+                    })}
+                  </div>`;
+                })}
+              </div>
+            </div>
+          ` : null}
         ` : state.action === "new" ? html`
           <label class="field input-dialog__field"><span>Group name</span><input class="settings-input" name="name" type="text" required maxlength="200" /></label>
           ${this.renderGroupTargetFields()}
@@ -3447,6 +3552,44 @@ export class HuiApp extends HuiElement {
     };
   }
 
+  /**
+   * A bot pane's Run status, built from its own conversation: the pane owns its goal editor, its plan refresh and its
+   * watchers, so the shell cannot build it. Only a changed input goes out, and never inside the render that found it.
+   */
+  private reportPaneRunStatus(props: HomeProps): void {
+    const session = props.session;
+    if (!this.embeddedPane || !this.paneBot || !this.onPaneRunStatus || !session) return;
+    const next: RunStatusProps = {
+      id: `${this.paneId}-bot-run-status`,
+      session,
+      subagents: props.subagents,
+      // The bot panel's Work section already lists what the bot started; these four sections are what it adds.
+      childSessions: [],
+      // The sidebar is the panel: its rows and its goal's attempts are drawn, with nothing folded behind a popover.
+      panelOpen: true,
+      onPanelOpenChange: () => {},
+      ...(props.watchers ? { watchers: props.watchers } : {}),
+      loading: props.opening || session.status === "starting",
+      streaming: props.streaming,
+      waiting: Boolean(props.question),
+      sending: props.sending,
+      connectionLive: props.connection === "live",
+      goalPanel: props.goalPanel,
+      progressRefresh: props.progressRefresh,
+      onRecomputeProgress: props.onRecomputeProgress,
+      onGoalChange: props.onGoalChange,
+      onGoalEdit: props.onGoalEdit,
+      onGoalSave: props.onGoalSave,
+      onGoalCancelEdit: props.onGoalCancelEdit,
+      onSelectSubagent: props.onSelectSubagent,
+    };
+    const previous = this.#reportedPaneRunStatus && paneRunStatusInputs(this.#reportedPaneRunStatus);
+    const inputs = paneRunStatusInputs(next);
+    if (previous && previous.every((input, index) => input === inputs[index])) return;
+    this.#reportedPaneRunStatus = next;
+    queueMicrotask(() => this.onPaneRunStatus?.(next));
+  }
+
   private homeProps(): HomeProps {
     const sessionId = this.conversation.selected?.id;
     if (!this.embeddedPane) this.syncActivity();
@@ -3469,7 +3612,7 @@ export class HuiApp extends HuiElement {
       this.launcher.model,
       `${this.control.pi?.model.defaultProvider}/${this.control.pi?.model.defaultModel}`,
     );
-    return {
+    const props: HomeProps = {
       session: this.conversation.selected,
       // File references open in the Work pane, which only multiplexed chat panes have (not a bot's chat).
       fileLinks: this.embeddedPane && this.paneCanAccessFiles(),
@@ -3575,6 +3718,41 @@ export class HuiApp extends HuiElement {
       onDismissRunError: this.dismissRunError,
       ...this.composerProps(),
       dictation: this.dictationProps(),
+      connectors: this.embeddedPane ? this.paneConnectors : this.connectors.connectors,
+      connectorLogin: this.embeddedPane ? this.paneConnectorLogin : this.connectors.login,
+      connectorRedirectDraft: this.embeddedPane ? this.paneConnectorRedirectDraft : this.connectorRedirectDraft,
+      onToggleSessionConnector: (connectorId, enabled) => {
+        const current = this.conversation.selected;
+        if (!current) return;
+        if (this.embeddedPane) this.onPaneToggleSessionConnector?.(current, connectorId, enabled);
+        else void this.toggleSessionConnector(current, connectorId, enabled);
+      },
+      onResetSessionConnectors: () => {
+        const current = this.conversation.selected;
+        if (!current) return;
+        if (this.embeddedPane) this.onPaneResetSessionConnectors?.(current);
+        else void this.resetSessionConnectors(current);
+      },
+      onOpenConnectorsPage: () => {
+        if (this.embeddedPane) this.onPaneOpenConnectorsPage?.();
+        else this.openPageById("connectors");
+      },
+      onStartConnectorOAuth: (connectorId) => {
+        if (this.embeddedPane) this.onPaneStartConnectorOAuth?.(connectorId);
+        else void this.connectors.startOAuth(connectorId);
+      },
+      onConnectorRedirectDraft: (value) => {
+        if (this.embeddedPane) this.onPaneConnectorRedirectDraft?.(value);
+        else this.connectorRedirectDraft = value;
+      },
+      onSubmitConnectorRedirect: (loginId, url) => {
+        if (this.embeddedPane) this.onPaneSubmitConnectorRedirect?.(loginId, url);
+        else void this.submitConnectorRedirect(loginId, url);
+      },
+      onCancelConnectorOAuth: (loginId) => {
+        if (this.embeddedPane) this.onPaneCancelConnectorOAuth?.(loginId);
+        else void this.connectors.cancelOAuth(loginId);
+      },
       onContinue: this.continueRun,
       onCopy: this.conversation.copy,
       onActivityExpanded: this.setActivityExpanded,
@@ -3599,6 +3777,108 @@ export class HuiApp extends HuiElement {
       worktreeProgress: this.paneCreating,
       worktreeError: this.paneCreationError,
       onOpenBranchPrefixSettings: () => requestOpenSettings(this, { page: "worktrees", section: "branch-prefix" }),
+    };
+    this.reportPaneRunStatus(props);
+    return props;
+  }
+
+  private toggleSessionConnector = async (session: SessionView, connectorId: string, enabled: boolean) => {
+    const connector = this.connectors.connectors.find((item) => item.id === connectorId);
+    if (!connector) return;
+    const groupOverrides = this.listedGroups.find((group) => group.label === session.group)?.connectors;
+    const overrides = nextSessionConnectorOverrides(connector, enabled, groupOverrides, session.connectors);
+    try {
+      const updated = await setSessionConnectors(session.id, overrides);
+      if (this.conversation.selected?.id === updated.id) this.conversation.select(updated);
+      await this.refreshSessions(true);
+    } catch (error) {
+      this.note = error instanceof Error ? error.message : "Could not update session connectors.";
+      this.noteLevel = "error";
+    }
+  };
+
+  private resetSessionConnectors = async (session: SessionView) => {
+    try {
+      const updated = await setSessionConnectors(session.id, {});
+      if (this.conversation.selected?.id === updated.id) this.conversation.select(updated);
+      await this.refreshSessions(true);
+    } catch (error) {
+      this.note = error instanceof Error ? error.message : "Could not reset session connectors.";
+      this.noteLevel = "error";
+    }
+  };
+
+  private submitConnectorRedirect = async (loginId: string, url: string) => {
+    const result = await this.connectors.submitOAuthRedirect(loginId, url);
+    if (result?.phase === "complete") this.connectorRedirectDraft = "";
+  };
+
+  private connectorsPageProps(): ConnectorsPageProps {
+    return {
+      connectors: this.connectors.connectors,
+      login: this.connectors.login,
+      loading: this.connectors.loading,
+      busyIds: this.connectors.busyIds,
+      error: this.connectors.error,
+      notice: this.connectors.notice,
+      query: this.connectorQuery,
+      filter: this.connectorFilter,
+      selectedId: this.selectedConnectorId,
+      redirectDraft: this.connectorRedirectDraft,
+      confirmDeleteId: this.connectorConfirmDeleteId,
+      dialog: this.connectorDialog,
+      onRefresh: () => void this.connectors.load(),
+      onQuery: (query) => { this.connectorQuery = query; },
+      onFilter: (filter) => { this.connectorFilter = filter; },
+      onSelect: (id) => {
+        this.selectedConnectorId = id;
+        this.connectorConfirmDeleteId = "";
+      },
+      onOpenAdd: () => { this.connectorDialog = emptyConnectorDraft(); },
+      onOpenEdit: (connector) => { this.connectorDialog = connectorDraftFromView(connector); },
+      onCloseDialog: () => {
+        const dialog = this.renderRoot.querySelector?.(".connector-dialog");
+        if (dialog instanceof HTMLDialogElement) closeModal(dialog);
+        this.connectorDialog = undefined;
+      },
+      onChangeDialog: (patch) => {
+        if (this.connectorDialog) this.connectorDialog = { ...this.connectorDialog, ...patch, error: "" };
+      },
+      onSubmitDialog: (input: ConnectorInput, editingId?: string) => {
+        if (!this.connectorDialog) return;
+        this.connectorDialog = { ...this.connectorDialog, saving: true, error: "" };
+        const op = editingId ? this.connectors.update(editingId, input) : this.connectors.create(input);
+        void op.then((saved) => {
+          if (saved) {
+            const dialog = this.renderRoot.querySelector?.(".connector-dialog");
+            if (dialog instanceof HTMLDialogElement) closeModal(dialog);
+            this.connectorDialog = undefined;
+          } else if (this.connectorDialog) {
+            this.connectorDialog = { ...this.connectorDialog, saving: false, error: this.connectors.error || "Could not save connector." };
+          }
+        });
+      },
+      onToggleDefault: (connector, enabled) => void this.connectors.update(connector.id, { defaultEnabled: enabled }),
+      onChangeExposure: (connector, exposure) => void this.connectors.update(connector.id, { exposure }),
+      onChangeToolExposure: (connector, toolName, mode: ConnectorToolExposure | "default") => {
+        const next = { ...connector.toolExposure };
+        if (mode === "default") delete next[toolName];
+        else next[toolName] = mode;
+        void this.connectors.update(connector.id, { toolExposure: next });
+      },
+      onProbe: (id) => void this.connectors.probe(id),
+      onStartOAuth: (id) => void this.connectors.startOAuth(id),
+      onRedirectDraft: (value) => { this.connectorRedirectDraft = value; },
+      onSubmitRedirect: (loginId, url) => void this.submitConnectorRedirect(loginId, url),
+      onCancelOAuth: (loginId) => void this.connectors.cancelOAuth(loginId),
+      onSignOutOAuth: (id) => void this.connectors.signOutOAuth(id),
+      onRequestDelete: (id) => { this.connectorConfirmDeleteId = id; },
+      onCancelDelete: () => { this.connectorConfirmDeleteId = ""; },
+      onConfirmDelete: (id) => {
+        this.connectorConfirmDeleteId = "";
+        if (this.selectedConnectorId === id) this.selectedConnectorId = "";
+        void this.connectors.remove(id);
+      },
     };
   }
 
@@ -3645,6 +3925,16 @@ export class HuiApp extends HuiElement {
       // At most one split pane draws the sleep notice, and the shell hands it so panes never read the power state.
       powerNotice: pane.id === this.work.layout?.activePaneId ? this.powerNoticeState() : undefined,
       bots: this.mentionable(),
+      connectors: this.connectors.connectors,
+      connectorLogin: this.connectors.login,
+      connectorRedirectDraft: this.connectorRedirectDraft,
+      onToggleSessionConnector: (session, connectorId, enabled) => void this.toggleSessionConnector(session, connectorId, enabled),
+      onResetSessionConnectors: (session) => void this.resetSessionConnectors(session),
+      onOpenConnectorsPage: () => this.openPageById("connectors"),
+      onStartConnectorOAuth: (connectorId) => void this.connectors.startOAuth(connectorId),
+      onConnectorRedirectDraft: (value) => { this.connectorRedirectDraft = value; },
+      onSubmitConnectorRedirect: (loginId, url) => void this.submitConnectorRedirect(loginId, url),
+      onCancelConnectorOAuth: (loginId) => void this.connectors.cancelOAuth(loginId),
       toast: this.toast,
       onClose: controls.close,
       onBrowser: () => this.work.openBrowser(pane),
@@ -3799,6 +4089,7 @@ export class HuiApp extends HuiElement {
         filters: this.dashboard.filters,
         busy: this.dashboard.busy,
         busyAskIds: this.dashboard.busyAskIds,
+        resolvingAskIds: this.dashboard.resolvingAskIds,
         actionError: this.dashboard.actionError,
         now: Date.now(),
         onTab: this.dashboard.setTab,
@@ -3823,6 +4114,7 @@ export class HuiApp extends HuiElement {
           this.openPageById("sessions");
         },
       }),
+      connectors: () => this.connectorsPageProps(),
       onOpenSession: (id) => this.navigate({ kind: "session", id }),
       onOpenStartedSession: this.openStartedSession,
     };

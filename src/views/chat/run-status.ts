@@ -16,19 +16,21 @@
  * title with its first frame and painting the pill once that close has landed. Escape and an
  * outside click close it too, and so does the phone header's session-list control, whose tap the
  * panel would otherwise take; the header's model chip and context ring are the same lane, so a
- * press on either closes the panel and a press on the pill closes them.
+ * press on either closes the panel and a press on the pill closes them. The same sections are drawn on their own by
+ * `renderRunStatusSections`, under a bot's right sidebar, where that sidebar is the surface and the chat draws no pill.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { ref } from "lit/directives/ref.js";
 import { keyed } from "lit/directives/keyed.js";
 import type { SessionGoal, SessionView, SubagentTaskView } from "../../api/sessions.ts";
-import { sessionStatusLabel } from "../../lib/session/labels.ts";
-import { runStatusChildRows } from "../../lib/session/sidebar-sessions.ts";
+import { compactRelativeTime } from "../../lib/bots/roster.ts";
+import { prefersReducedMotion } from "../../lib/motion.ts";
 import { mountEditorAtEnd } from "../../lib/composer/textarea.ts";
 import { markdownBlocks } from "../../lib/markdown/blocks.ts";
 import { formatChangePercent, formatMetricValue, formatSignedValue, goalMeasure } from "../../lib/goal-attempts.ts";
 import {
   goalSectionStatus,
+  goalStatusLabel,
   runStatus,
   runStatusHeadCopyTiming,
   runStatusMorphBoxes,
@@ -36,12 +38,14 @@ import {
   runStatusMorphTiming,
   runStatusPanelChosen,
   runStatusPanelOpen,
+  runStatusSessions,
   runStatusTriggerPainted,
   type RunStatusModel,
   type RunStatusMorphBox,
   type RunStatusMorphPhase,
   type RunStatusMorphRect,
   type RunStatusPanelState,
+  type RunStatusSessionRow,
   type RunStatusTone,
 } from "../../lib/chat/run-status.ts";
 import { renderMarkdown } from "../../lib/markdown/markdown.ts";
@@ -192,22 +196,62 @@ function renderHelpers(props: RunStatusProps, model: RunStatusModel, id: string)
   </section>`;
 }
 
+function renderSessionIcon(item: RunStatusSessionRow) {
+  if (item.kind === "waiting") return icons.messageSquare;
+  if (item.kind === "failed" || item.kind === "away") return icons.alertTriangle;
+  if (item.kind === "running") return html`<span class="session-run-spinner" aria-hidden="true"></span>`;
+  if (item.kind === "unread") return html`<span class="chat-run-status__session-unread-dot" aria-hidden="true"></span>`;
+  return icons.circle;
+}
+
+function sessionRow(props: RunStatusProps, item: RunStatusSessionRow) {
+  const age = compactRelativeTime(Date.parse(item.session.updatedAt));
+  return html`<button
+    type="button" class="chat-run-status__helper chat-run-status__session"
+    data-child-session-id=${item.session.id} data-session-kind=${item.kind} data-lane=${item.lane}
+    aria-label=${`Open session ${item.session.title}, ${item.stateLabel}${item.detail ? `, ${item.detail}` : ""}${age ? `, ${age}` : ""}`}
+    @click=${(event: Event) => {
+      ((event.currentTarget as Element).closest("wa-popover") as RunStatusPopover | null)?.hide();
+      props.onSelectSubagent(item.session.id);
+    }}>
+    <span class="chat-run-status__helper-icon chat-run-status__session-icon" data-kind=${item.kind}>${renderSessionIcon(item)}</span>
+    <span class="chat-run-status__helper-copy">
+      <span class="chat-run-status__helper-title">${item.session.title}</span>
+      <span class="chat-run-status__helper-snippet chat-run-status__session-sub"><span class="chat-run-status__session-state" data-tone=${item.tone}>${item.stateLabel}</span>${item.detail ? html`<span class="chat-run-status__session-detail"> · ${item.detail}</span>` : nothing}</span>
+    </span>
+    ${age ? html`<span class="chat-run-status__helper-time">${age}</span>` : nothing}
+  </button>`;
+}
+
+/**
+ * The Sessions section, built only while the popover is open: a child that needs the operator first, then the ones
+ * working, each with its state and the one line that says what it asks or how far it got. Idle children fold away
+ * behind one quiet disclosure, and a section of nothing but idle children still draws a few before folding the rest.
+ */
 function renderChildSessions(props: RunStatusProps, model: RunStatusModel) {
   if (!props.panelOpen || !model.childSessions.length) return nothing;
-  const { rows, more } = runStatusChildRows(model.childSessions);
+  const sessions = runStatusSessions(model.childSessions);
+  const chevron = html`<span class="chat-run-status__chevron" aria-hidden="true">${icons.chevronDown}</span>`;
+  const unread = sessions.foldedIdleUnread ? ` · ${sessions.foldedIdleUnread} unread` : "";
+  const folded = sessions.foldedIdle.length + sessions.moreIdle;
   return html`<section class="chat-run-status__section" aria-label="Sessions">
-    <div class="chat-run-status__section-head"><span class="chat-run-status__section-title">Sessions</span></div>
-    <div class="chat-run-status__helpers-list">${rows.map((session) => html`<button
-      type="button" class="chat-run-status__helper chat-run-status__session" data-child-session-id=${session.id}
-      aria-label=${`Open session ${session.title}`}
-      @click=${(event: Event) => {
-        ((event.currentTarget as Element).closest("wa-popover") as RunStatusPopover | null)?.hide();
-        props.onSelectSubagent(session.id);
-      }}>
-      <span class="chat-run-status__helper-copy"><span class="chat-run-status__helper-title">${session.title}</span></span>
-      <span class="chat-run-status__meta">${sessionStatusLabel(session)}</span>
-    </button>`)}</div>
-    ${more ? html`<p class="chat-run-status__note">+${more} more</p>` : nothing}
+    <div class="chat-run-status__section-head">
+      <span class="chat-run-status__section-title">Sessions</span>
+      ${sessions.header.status
+        ? html`<span class="chat-run-status__meta" data-status=${sessions.header.status}>${sessions.header.label}</span>`
+        : html`<span class="chat-run-status__meta">${sessions.header.label}</span>`}
+    </div>
+    <div class="chat-run-status__helpers-list">${sessions.visible.map((item) => sessionRow(props, item))}</div>
+    ${sessions.foldedActive.length ? html`<details class="chat-run-status__children chat-run-status__sessions-fold" data-testid="run-status-sessions-active-fold">
+      <summary><span class="chat-run-status__sessions-fold-label">${sessions.foldedActive.length + sessions.moreActive} more active</span>${chevron}</summary>
+      <div class="chat-run-status__helpers-list">${sessions.foldedActive.map((item) => sessionRow(props, item))}</div>
+      ${sessions.moreActive ? html`<p class="chat-run-status__sessions-more">+${sessions.moreActive} more</p>` : nothing}
+    </details>` : nothing}
+    ${sessions.foldedIdle.length ? html`<details class="chat-run-status__children chat-run-status__sessions-fold" data-testid="run-status-sessions-idle-fold">
+      <summary>${sessions.foldedIdleUnread ? html`<span class="chat-run-status__sessions-fold-dot" aria-hidden="true"></span>` : nothing}<span class="chat-run-status__sessions-fold-label">${folded} ${sessions.active ? "idle" : "more idle"}${unread}</span>${chevron}</summary>
+      <div class="chat-run-status__helpers-list">${sessions.foldedIdle.map((item) => sessionRow(props, item))}</div>
+      ${sessions.moreIdle ? html`<p class="chat-run-status__sessions-more">+${sessions.moreIdle} more</p>` : nothing}
+    </details>` : nothing}
   </section>`;
 }
 
@@ -293,13 +337,14 @@ function renderWatchers(props: RunStatusProps) {
   </section>`;
 }
 
-function renderGoal(props: RunStatusProps, model: RunStatusModel, id: string) {
+function renderGoal(props: RunStatusProps, model: RunStatusModel, id: string, namesOwnState = false) {
   const goal = model.goal;
   if (!goal) return nothing;
   const continuations = goal.continuations === 1 ? "1 automatic turn" : `${goal.continuations} automatic turns`;
   // One state word per box: the head already names the goal's state whenever its word is that state, so the section head
-  // prints the title alone then and carries the state only when the head says something else.
-  const status = goalSectionStatus(model, goal);
+  // prints the title alone then and carries the state only when the head says something else. A bot's panel draws these
+  // sections with no head above them, so its Goal section names the state itself, whatever the run says.
+  const status = namesOwnState ? goalStatusLabel(goal.status) : goalSectionStatus(model, goal);
   return html`<section class="chat-run-status__section" aria-labelledby=${`${id}-goal-title`}>
     <div class="chat-run-status__section-head">
       <span class="chat-run-status__section-title" id=${`${id}-goal-title`}>Goal</span>
@@ -439,11 +484,6 @@ function pinRunStatusPanel(popover: RunStatusPopover, trigger: HTMLElement): voi
   if (height > 0) popover.distance = -height;
   const actionsGroup = trigger.closest(".chat-pane__header-actions");
   popover.skidding = actionsGroup ? actionsGroup.getBoundingClientRect().right - trigger.getBoundingClientRect().right : 0;
-}
-
-/** Whether this window asked for no motion; a morph then never starts and the panel opens and closes at once. */
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 /** The shell's own timing for the morph, read from the panel it animates so the CSS and the animation cannot drift. */
@@ -801,18 +841,40 @@ function closeHeaderPickers(trigger: HTMLElement): void {
     .forEach((picker) => { picker.open = false; });
 }
 
-/** The Run status trigger and its popover, or nothing when this conversation has no goal, plan or recent batch. */
-export function renderRunStatus(props: RunStatusProps) {
+/**
+ * The Run status sections on their own, for a surface the chat does not own: a bot's right sidebar draws the same Goal,
+ * Plan, Helpers and Watchers under its Work section, so the bot's own chat keeps one place for them. The bot's started
+ * sessions are left out — Work already lists them — and a conversation holding none of the four draws nothing at all.
+ */
+export function renderRunStatusSections(props: RunStatusProps) {
   if (props.loading) return nothing;
-  const model = runStatus({
+  const model = runStatusModel(props, []);
+  if (!model.goal && !model.plan && !model.helpers && !props.watchers?.watchers.length) return nothing;
+  return html`<div class="bot-run-status" data-testid="bot-run-status">
+    ${renderGoal(props, model, props.id, true)}
+    ${renderPlan(props, model, props.id)}
+    ${renderHelpers(props, model, props.id)}
+    ${renderWatchers(props)}
+  </div>`;
+}
+
+/** The model both surfaces print, from one place, so the pill, the popover and a bot's sidebar cannot disagree. */
+function runStatusModel(props: RunStatusProps, childSessions: readonly SessionView[]): RunStatusModel {
+  return runStatus({
     goal: props.session.goal,
     progress: props.session.progress,
     subagents: props.subagents,
-    childSessions: props.childSessions,
+    childSessions,
     ...(props.watchers ? { watchers: props.watchers.watchers } : {}),
     streaming: props.streaming,
     waiting: props.waiting,
   });
+}
+
+/** The Run status trigger and its popover, or nothing when this conversation has no goal, plan or recent batch. */
+export function renderRunStatus(props: RunStatusProps) {
+  if (props.loading) return nothing;
+  const model = runStatusModel(props, props.childSessions);
   if (!model.visible) return nothing;
   const triggerId = `${props.id}-trigger`;
   const panelId = `${props.id}-panel`;

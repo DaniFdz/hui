@@ -13,7 +13,7 @@ const cases: UseCase[] = [
     id: "SHELL-001",
     title: "Open Home",
     behaviour:
-      "Loading `/` shows the sidebar and, in the main area, the new-session form with no session selected. **Primary navigation** lists Dashboard, Sessions, Usage and Settings in that order, with no Home entry, for the Agents and the Bots lists alike. The sidebar header holds only **Collapse sidebar** beside the Agents and Bots tabs, and the footer below both lists is this page's gateway.",
+      "Loading `/` shows the sidebar and, in the main area, the new-session form with no session selected. **Primary navigation** lists Dashboard, Sessions, Connectors, Usage and Settings in that order, with no Home entry, for the Agents and the Bots lists alike. The sidebar header holds only **Collapse sidebar** beside the Agents and Bots tabs, and the footer below both lists is this page's gateway.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:home"],
     journeys: ["shell-navigation", "sidebar-toolbar"],

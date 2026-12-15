@@ -783,8 +783,8 @@ const cases: UseCase[] = [
   {
     id: "SESS-082",
     title: "A bot's chat lists the sessions it started",
-    behaviour: "Opening a Chief of Staff's own chat and its Run status popover shows a Sessions section listing every session it started with create_session, the same section and row shape a parent's own spawned children draw in (one row per session, capped at eight with a \"+N more\" note, newest and live work first). A started session's row reads its live status (such as Running) while it runs, and tapping the row opens that session, landing on /sessions/<id>.",
-    spec: ["SPEC.md#a-bots-chat-lists-the-sessions-it-started-2026-11-22", "docs/api.md#shapes"],
+    behaviour: "Opening a Chief of Staff's own chat draws no Run status pill and no Run status popover, whatever the conversation holds: the panel beside that chat is where its run is read, docked open by default on a wide window and opened as a sheet on a phone. Its Work section lists every session the bot started with create_session in three lanes — Needs you above Working above Recent — with each row two lines: the session's title, then its state word and the one line saying what it needs. A child holding a question reads Waiting for your answer with the question on that line and sits above a child still running, which reads Running with a spinner; a finished child sits under Recent. The panel follows the run without being reopened: once the running child settles, Working is gone and its row is in Recent. Tapping a row opens that session, landing on /sessions/<id>.",
+    spec: ["SPEC.md#a-bots-chat-lists-the-sessions-it-started-2026-11-22", "SPEC.md#a-bots-panel-shows-the-work-it-started-2026-11-25", "SPEC.md#a-bots-panel-shows-the-run-its-chat-carries-2026-12-14", "docs/api.md#shapes"],
     surfaces: ["nav:bot", "nav:session"],
     journeys: ["bots"],
     web: "required",

@@ -19,7 +19,7 @@
 .agent-chat__input .agent-chat__input-btn--recording {
   background: var(--accent-subtle);
   color: var(--accent);
-  animation: chat-dictate-pulse 1.4s ease-out infinite;
+  animation: chat-dictate-pulse 1.4s var(--ease-out) infinite;
 }
 
 .agent-chat__input-btn--dictate[data-state="transcribing"] {

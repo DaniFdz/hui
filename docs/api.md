@@ -7514,3 +7514,63 @@ PI transcript is changed. Existing clients can ignore the additive metadata.
 Reply is browser-owned: it appends a Markdown blockquote to the existing draft
 and focuses the editor. The ordinary prompt/queue route sends that text only
 when the user submits; there is no new reply transport or thread identity.
+
+---
+
+## MCP Connectors
+
+HUI manages its own Model Context Protocol (MCP) connectors in `~/.config/hui/connectors.json`,
+with literal header/env secrets stored in `~/.config/hui/connectors-secrets.json` (mode `0600`,
+never returned to the browser) and OAuth 2.1 tokens in `~/.config/hui/connectors-auth.json` (mode `0600`).
+Each `DurableHost` (on the gateway and on synced remote workers) owns one shared MCP connection pool.
+Effective enablement for normal chats resolves `Global default → Group default → Chat + toggle`;
+bot chats configure connectors exclusively through **Bot → Tools**.
+
+### `GET /__hui/connectors`
+
+Returns `{ connectors: ConnectorView[], login?: ConnectorLogin }` with each connector's masked configuration,
+live connection state (`idle`, `connecting`, `connected`, `needs-auth`, `failed`, `disconnected`), OAuth status,
+and cached tools.
+
+### `POST /__hui/connectors`
+
+Creates a new HTTP or stdio connector (`ConnectorInput`) and returns `201` `{ connector: ConnectorView }`.
+
+### `PATCH /__hui/connectors/:id`
+
+Updates an existing connector's configuration, `defaultEnabled`, `exposure`, `toolExposure`, or secret patches
+(`{ value }` to set, `{ keep: true }` to retain, omit to clear) and returns `{ connector: ConnectorView }`.
+
+### `DELETE /__hui/connectors/:id`
+
+Removes a connector, deletes its stored secrets and OAuth tokens, closes its live connection, and returns `{ ok: true }`.
+
+### `POST /__hui/connectors/:id/probe`
+
+Connects or reconnects the connector immediately (clearing failure backoff), refreshes its tools and resources,
+and returns `{ connector: ConnectorView }`.
+
+### `POST /__hui/connectors/:id/oauth/start`
+
+Starts an OAuth 2.1 PKCE sign-in flow for an HTTP connector with a loopback callback listener and returns
+`ConnectorLogin` carrying the authorization `url` (and `redirectUrl` for remote/phone paste fallback).
+
+### `POST /__hui/connectors/oauth/:loginId/redirect`
+
+Submits a pasted redirect URL (`{ redirectUrl }`) to finish an active OAuth sign-in when the operator's browser
+cannot reach the gateway's loopback callback, returning the settled `ConnectorLogin`.
+
+### `POST /__hui/connectors/oauth/:loginId/cancel`
+
+Cancels an active OAuth sign-in and closes its loopback listener, returning `{ ok: true }`.
+
+### `DELETE /__hui/connectors/:id/oauth`
+
+Clears stored OAuth tokens for a connector, disconnects it, and returns `{ connector: ConnectorView }`.
+
+### `POST /__hui/sessions/:id/connectors`
+
+Sets per-session MCP connector overrides (`{ connectors: Record<string, boolean> }`) for a normal chat,
+applies them to the live runtime from the next turn, and returns `{ session: SessionView }`.
+Refused with `409` for a bot's forever chat.
+

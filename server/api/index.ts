@@ -5,6 +5,7 @@ import * as host from "./host.ts";
 import * as github from "./github.ts";
 import * as datadog from "./datadog.ts";
 import * as jira from "./jira.ts";
+import * as connectors from "./connectors.ts";
 import * as sessions from "./sessions.ts";
 import * as sessionEvents from "./session-events.ts";
 import * as bots from "./bots.ts";
@@ -51,7 +52,7 @@ export type RouteSchema = {
   events?: TSchema;
 };
 
-export const apiAreas = { "api-schema": apiSchema, app, power, host, github, datadog, jira, settings, pi, providers, "local-providers": localProviders, "model-metrics": modelMetrics, tools, sessions, "session-events": sessionEvents, automation, updates, workers, terminals, files, diff, browser, bots, "bot-triggers": botTriggers, "task-suggestions": taskSuggestions, worktrees, watchers, "bot-templates": botTemplates, vscode, calls, "sessions-live": sessionsLive, diagnostics, "local-paths": localPaths, themes, staff, extensions, notifications, transcriptions, screen, prompt, coordination };
+export const apiAreas = { "api-schema": apiSchema, app, power, host, github, datadog, jira, connectors, settings, pi, providers, "local-providers": localProviders, "model-metrics": modelMetrics, tools, sessions, "session-events": sessionEvents, automation, updates, workers, terminals, files, diff, browser, bots, "bot-triggers": botTriggers, "task-suggestions": taskSuggestions, worktrees, watchers, "bot-templates": botTemplates, vscode, calls, "sessions-live": sessionsLive, diagnostics, "local-paths": localPaths, themes, staff, extensions, notifications, transcriptions, screen, prompt, coordination };
 
 export function buildApiSchema(version: string) {
   const definitions = new Map<string, unknown>();

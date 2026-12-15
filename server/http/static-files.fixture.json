@@ -4,6 +4,7 @@
     "/about",
     "/activity",
     "/config",
+    "/connectors",
     "/connection",
     "/cron",
     "/dashboard",

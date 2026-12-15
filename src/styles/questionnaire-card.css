@@ -1,0 +1,41 @@
+/*
+ * The answered questionnaire card's one confirmed row: the mark, that the answer was sent or cancelled, and what was
+ * recorded beside it. The card's own styling is the reviewed panel in `openclaw-reference/chat/question-card.css` and
+ * HUI's overrides in `openclaw-chat.css`; this sheet only holds the state that card never had. The card's one collapse
+ * to this row is measured in `questionnaire-card.ts`.
+ */
+
+.questionnaire-card__resolved {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--control-ui-text-sm);
+}
+
+.questionnaire-card__resolved-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--ok);
+}
+
+.questionnaire-card__resolved-mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+.questionnaire-card__resolved-label {
+  flex: none;
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.questionnaire-card__resolved-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

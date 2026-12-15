@@ -23,7 +23,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
-const GROUPS: readonly BotToolGroup[] = ["files", "shell", "hui", "extension", "bots"];
+const GROUPS: readonly BotToolGroup[] = ["files", "shell", "hui", "connector", "extension", "bots"];
 
 function parseSkillRef(value: unknown): BotSkillRef | undefined {
   return isRecord(value) && str(value["name"]) && str(value["path"]) ? { name: str(value["name"]), path: str(value["path"]) } : undefined;
@@ -62,20 +62,21 @@ export function parseBotCatalog(body: unknown): BotCatalog {
 
 export type BotToolsGroup = { key: string; title: string; source?: string; tools: BotCatalogTool[] };
 
-const GROUP_TITLES: Record<Exclude<BotToolGroup, "extension">, string> = { files: "Files", shell: "Shell", hui: "HUI", bots: "Bots" };
+const GROUP_TITLES: Record<Exclude<BotToolGroup, "extension" | "connector">, string> = { files: "Files", shell: "Shell", hui: "HUI", bots: "Bots" };
 
-/** Files, Shell, HUI, one group per extension source, then Bots; tools keep their offer order inside each. */
+/** Files, Shell, HUI, one group per MCP connector, one group per extension source, then Bots; tools keep their offer order inside each. */
 export function groupBotTools(tools: readonly BotCatalogTool[]): BotToolsGroup[] {
   const groups: BotToolsGroup[] = [];
   for (const group of GROUPS) {
-    if (group !== "extension") {
+    if (group !== "extension" && group !== "connector") {
       const members = tools.filter((tool) => tool.group === group);
       if (members.length) groups.push({ key: group, title: GROUP_TITLES[group], tools: members });
       continue;
     }
-    const sources = [...new Set(tools.filter((tool) => tool.group === "extension").map((tool) => tool.source))];
+    const sources = [...new Set(tools.filter((tool) => tool.group === group).map((tool) => tool.source))];
+    const title = group === "connector" ? "Connector" : "Extension";
     for (const source of sources) {
-      groups.push({ key: `extension:${source}`, title: "Extension", source, tools: tools.filter((tool) => tool.group === "extension" && tool.source === source) });
+      groups.push({ key: `${group}:${source}`, title, source, tools: tools.filter((tool) => tool.group === group && tool.source === source) });
     }
   }
   return groups;

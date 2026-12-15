@@ -59,6 +59,7 @@ const dashboardIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentC
 export const PRIMARY_NAV = [
   { id: "dashboard", label: "Dashboard", icon: dashboardIcon },
   { id: "sessions", label: "Sessions", icon: icons.messageSquare },
+  { id: "connectors", label: "Connectors", icon: icons.plug },
   { id: "usage", label: "Usage", icon: usageIcon },
 ] as const;
 
