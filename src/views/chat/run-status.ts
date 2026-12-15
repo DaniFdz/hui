@@ -26,6 +26,7 @@ import type { SessionGoal, SessionView, SubagentTaskView } from "../../api/sessi
 import { compactRelativeTime } from "../../lib/bots/roster.ts";
 import { prefersReducedMotion } from "../../lib/motion.ts";
 import { mountEditorAtEnd } from "../../lib/composer/textarea.ts";
+import { markdownBlocks } from "../../lib/markdown/blocks.ts";
 import { formatChangePercent, formatMetricValue, formatSignedValue, goalMeasure } from "../../lib/goal-attempts.ts";
 import {
   goalSectionStatus,
@@ -262,7 +263,7 @@ function renderPlan(props: RunStatusProps, model: RunStatusModel, id: string) {
       <span class="chat-run-status__step-mark" aria-hidden="true">${step.status === "completed" ? icons.check : step.status === "in_progress" ? html`<span class="session-run-spinner"></span>` : icons.circle}</span>
       <span>${step.step}</span>
     </li>`)}</ol></div>` : nothing}
-    ${plan.markdown ? html`<div class="chat-run-status__plan-note">${renderMarkdown(plan.markdown)}</div>` : nothing}`;
+    ${plan.markdown ? html`<div class="chat-run-status__plan-note" ${markdownBlocks()}>${renderMarkdown(plan.markdown)}</div>` : nothing}`;
   return html`<section class="chat-run-status__section chat-run-status__plan" data-testid="task-progress" aria-label="Task progress">
     <div class="chat-run-status__section-head">
       <span class="chat-run-status__section-title" id=${`${id}-plan-title`}>Plan</span>

@@ -512,6 +512,16 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "RICH-061",
+    title: "Format a code block from its fence attributes",
+    behaviour: "Attributes after a fence's language shape the block: `filename=\"agents/reviewer.ts\"` shows that filename in the header instead of the language, `showLineNumbers` numbers every line, `highlightLines=\"8-9\"` marks those lines, and TypeScript/JavaScript, JSON, Bash and Python are coloured while any other language stays plain text. `wrap` starts the block word-wrapped, `maxHeight` limits the block's height and scrolls a long block inside itself instead of offering **Show N hidden lines**, and `copyable=false` hides **Copy code**. **Copy code** copies the bare code with no line numbers and no trailing newline, and an attribute HUI does not know never breaks the fence.",
+    spec: ["docs/api.md#rich-markdown-embeds"],
+    surfaces: [],
+    journeys: ["markdown-formatting"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;
