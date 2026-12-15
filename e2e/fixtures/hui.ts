@@ -1060,7 +1060,11 @@ function huiTest(offline: boolean) {
         const row = fixtures.screen.getByTestId("session-row").filter({ hasText: title });
         const actions = row.getByRole("button", `Actions for ${title}`);
         const finePointer = await browser().evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches);
-        if (finePointer) await row.hover();
+        if (finePointer) {
+          await row.hover();
+          // Hover survives a re-render that drops focus; focus keeps the action reachable if the drawer was still moving
+          await actions.focus();
+        }
         await actions.tap();
         return row;
       },
