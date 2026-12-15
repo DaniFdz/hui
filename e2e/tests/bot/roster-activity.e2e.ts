@@ -71,6 +71,7 @@ test("the roster reads sleeping, done with the Bots tab marked, working, waiting
   await hui.provider.release();
   await expect.poll(async () => (await read(hui, busy)).unread).toBe(true);
   await hui.open("/");
+  await hui.sessionList();
   const rail = screen.getByLabel("Primary navigation");
   await expect(rail.getByLabel(/^Agents$/u)).toHaveAttribute("aria-current", "page");
   await expect(rail.getByLabel(/^Bots, unread$/u)).toBeVisible();
@@ -89,5 +90,6 @@ test("the roster reads sleeping, done with the Bots tab marked, working, waiting
   await hui.reload();
   await expect(screen.getByLabel("Busy, idle")).toBeVisible();
   await expect(screen.getByLabel(/^Busy, done/u)).toHaveCount(0);
+  await hui.sessionList();
   await expect(screen.getByLabel("Primary navigation").getByLabel(/^Bots$/u)).toBeVisible();
 });
