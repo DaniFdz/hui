@@ -1,7 +1,6 @@
 /**
  * What the Reasoning Summary card's model decides: each step's kind, clock, running mark and model attribution, the
- * kind totals, each model's effort, role, time, tokens and cost, the failed count, the deduplicated sources and the
- * live bar's remainder.
+ * kind totals, each model's effort, role, time, tokens and cost, the failed count, and the deduplicated sources.
  */
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
@@ -284,20 +283,6 @@ test("a running step that a settled step follows keeps counting live time, from 
   ], { streaming: true, now: 10_000, turnStartedAt: 0 });
   assert.equal(settledLive.steps[0]?.ms, 3_000, "a running call that already reported its completion invents no live clock");
   assert.equal(settledLive.ms, 5_000);
-});
-
-test("a live bar reserves its remaining track, and a settled one has none", () => {
-  assert.equal(reasoningSummary([], { streaming: false, now: 10_000 }).remainingMs, 0);
-  assert.equal(reasoningSummary([], { streaming: true, now: 10_000 }).remainingMs, 1);
-  assert.equal(reasoningSummary([], { streaming: true, now: 10_000, turnStartedAt: 10_000 }).remainingMs, 1);
-
-  const measured = reasoningSummary([thinking({ metrics: { durationMs: 8_200 } })], { streaming: true, now: 9_000 });
-  assert.equal(measured.ms, 8_200);
-  assert.equal(measured.live, true);
-  assert.ok(Math.abs(measured.remainingMs - 1_800) < 1e-6);
-
-  const tiny = reasoningSummary([thinking({ metrics: { durationMs: 0.5 } })], { streaming: true, now: 1_000 });
-  assert.equal(tiny.remainingMs, 1, "the remaining track is never shorter than one millisecond");
 });
 
 test("kind totals keep first appearance order, sum only defined ms, and list their models in order", () => {
@@ -611,7 +596,6 @@ test("a settled summary is deterministic, ignoring now and the wall clock", () =
     const second = reasoningSummary(items, { streaming: false, now: 9_999_999 });
     assert.deepEqual(first, second);
     assert.equal(first.ms, 4_000);
-    assert.equal(first.remainingMs, 0);
     assert.equal(first.runningModel, undefined);
     assert.deepEqual(first.steps.map((step) => step.running), [false, false, false]);
     assert.equal(spy.mock.calls.length, 0);
@@ -622,9 +606,9 @@ test("a settled summary is deterministic, ignoring now and the wall clock", () =
 
 test("an empty trail is a quiet empty summary", () => {
   assert.deepEqual(reasoningSummary([], { streaming: false }), {
-    steps: [], kinds: [], models: [], sources: [], failed: 0, live: false, remainingMs: 0,
+    steps: [], kinds: [], models: [], sources: [], failed: 0, live: false,
   });
   assert.deepEqual(reasoningSummary([], { streaming: true, now: 1_000 }), {
-    steps: [], kinds: [], models: [], sources: [], failed: 0, live: true, remainingMs: 1,
+    steps: [], kinds: [], models: [], sources: [], failed: 0, live: true,
   });
 });

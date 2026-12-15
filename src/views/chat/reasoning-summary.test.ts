@@ -1,6 +1,6 @@
 /**
- * What the Reasoning Summary card draws and how its helpers behave: the header mark, label, clock and failed badge;
- * the kind bar with one segment per kind and a live remainder; the kinds and models with effort, role, details and
+ * What the Reasoning Summary card draws and how its helpers behave: the header mark or live spinner, label, clock and
+ * failed badge; the kind status bar with equal segments per kind; the kinds and models with effort, role, details and
  * keyboard movement; the sources stack and capped list; the Steps toggle and list that opens the transcript's own
  * reasoning and tool bodies; hover/focus highlight; and Escape closing the innermost open details.
  */
@@ -86,6 +86,7 @@ test("a settled card draws the label, its measured clock, one bar segment per ki
   ];
   const html = card(items);
   assert.match(html, /<section class="chat-reasoning-summary" aria-label="Reasoning summary" data-testid="reasoning-summary"/u);
+  assert.match(html, /class="chat-reasoning-summary__mark" aria-hidden="true">/u);
   assert.match(html, /class="chat-reasoning-summary__label">Reasoned for<\/span>/u);
   assert.match(html, /class="chat-reasoning-summary__total">7\.4s<\/span>/u);
   assert.equal(html.split('class="chat-reasoning-summary__segment"').length - 1, 3, "one segment per kind, never one per call");
@@ -98,7 +99,7 @@ test("a settled card draws the label, its measured clock, one bar segment per ki
   assert.match(html, /chat-reasoning-summary__kind-label">Reasoning<\/span> <span class="chat-reasoning-summary__kind-time">2\.0s<\/span>/u);
   assert.match(html, /chat-reasoning-summary__kind-label">Read<\/span> <span class="chat-reasoning-summary__kind-time">4\.2s<\/span>/u);
   assert.match(html, /chat-reasoning-summary__kind-label">Run<\/span> <span class="chat-reasoning-summary__kind-time">1\.2s<\/span>/u);
-  assert.doesNotMatch(html, /data-rs-rest/u, "a settled bar keeps no remainder track");
+  assert.doesNotMatch(html, /--rs-grow|segment--rest/u, "the kind bar draws equal status segments, never time-width percentages");
   assert.doesNotMatch(html, /chat-reasoning-summary__step-toggle/u, "the closed card draws no step rows");
   assert.doesNotMatch(html, /chat-reasoning-summary__steps"/u, "and no step scroll region");
   assert.doesNotMatch(html, /chat-reasoning-summary__model-details/u);
@@ -123,18 +124,21 @@ test("an unmeasured stretch keeps no clock, says Reasoned and draws no invented 
     /role="status" aria-live="polite">Reasoned for 2\.0s, 2 steps<\/span>/u);
 });
 
-test("a live card names the running call, shimmers, marks running kinds and keeps a grey remainder segment", () => {
+test("a live card names the running call, shimmers, shows a loading spinner and marks running kinds with equal segments", () => {
   const items = [
     call("read", { id: "r1", args: { path: "a.ts" }, status: "succeeded", metrics: { durationMs: 2_000 } }),
     call("bash", { id: "b1", args: { command: "npm test" }, status: "running", metrics: { timestamp: 6_000 } }),
   ];
   const live = card(items, { currentCall: "Running npm test" }, { streaming: true, now: 10_000 });
   assert.match(live, /class="chat-reasoning-summary__label chat-reasoning-summary__label--live">Running npm test<\/span>/u);
-  assert.match(live, /class="chat-reasoning-summary__mark" data-busy="" aria-hidden="true"/u);
+  assert.match(live, /class="chat-reasoning-summary__spinner" aria-hidden="true"><\/span>/u, "the live header shows a loading spinner");
+  assert.doesNotMatch(live, /chat-reasoning-summary__mark/u, "the deterministic mark waits for the settled card");
   assert.match(live, /class="chat-reasoning-summary__total">6\.0s<\/span>/u);
-  assert.match(live, /data-kind="run" data-rs-models="" data-running="" style="--rs-grow:4000"/u);
-  assert.match(live, /class="chat-reasoning-summary__segment chat-reasoning-summary__segment--rest" data-rs-rest style="--rs-grow:1317\./u, "the grey remainder reserves the rest of the live track");
+  assert.match(live, /data-rs-kind-seg data-kind="run" data-rs-models="" data-running=""><\/span>/u);
+  assert.doesNotMatch(live, /data-rs-rest|segment--rest|style="--rs-grow/u, "the live bar has no remainder or swinging widths");
   assert.match(live, /role="status" aria-live="polite"><\/span>/u, "a live card announces nothing");
+  const thinkingLive = card([thinking({ id: "th", text: "plan" })], { expandedIds: new Set([reasoningStepsKey("s:t1")]) }, { streaming: true, now: 10_000, turnStartedAt: 9_000 });
+  assert.match(thinkingLive, /class="chat-reasoning-summary__step-time chat-reasoning-summary__step-time--live">1\.0s<\/span> <span class="chat-reasoning-summary__step-status chat-reasoning-summary__step-status--running" aria-hidden="true"><\/span>/u, "a running reasoning row carries its own spinner");
   const unnamed = card(items, {}, { streaming: true, now: 10_000 });
   assert.match(unnamed, /chat-reasoning-summary__label--live">Reasoning<\/span>/u, "a live card with no running call keeps the plain label");
   const newestSettled = card([

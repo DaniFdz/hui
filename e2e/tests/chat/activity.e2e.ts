@@ -137,11 +137,13 @@ test("each stretch of activity is one Reasoning Summary card that opens its step
   const liveCard = cards.nth(1);
   await expect(liveCard).toHaveAttribute("data-live", "");
   await expect(liveCard.getByText("Using fixture echo", { exact: true })).toBeVisible();
+  expect(await hui.drawn(".chat-reasoning-summary__spinner")).toBe(true);
   expect(await thinking.getAttribute("data-live")).toBeNull();
   await expect(thinking.getByText(/^Reasoned(?: for)?$/u)).toBeVisible();
   await hui.provider.release();
   await expect(idle).toBeVisible();
   expect(await liveCard.getAttribute("data-live")).toBeNull();
+  expect(await hui.drawn(".chat-reasoning-summary__spinner")).toBe(false);
   await expect(liveCard.getByText(/^Reasoned for$/u)).toBeVisible();
   await expect(liveCard.getByRole("status")).toHaveText(/^Reasoned for \d+(?:\.\d+)?s, 1 step$/u);
 

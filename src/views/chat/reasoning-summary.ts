@@ -1,7 +1,7 @@
 /**
  * The Reasoning Summary card: one always-visible card per stretch of activity between messages. It draws the header
- * mark, label, failed badge and clock; the kind time bar; the kinds and models that took part; the sources its calls
- * proved; and the Steps list that opens the transcript's own reasoning and tool card bodies. It reads the pure
+ * mark or live spinner, label, failed badge and clock; the kind status bar; the kinds and models that took part; the
+ * sources its calls proved; and the Steps list that opens the transcript's own reasoning and tool card bodies. It reads the pure
  * summary `lib/reasoning-summary.ts` decides, and owns the card's DOM helpers: hover and focus highlight, list arrow
  * keys and Escape close. Presentation only: `views/home.ts` places the card and owns the open keys and callbacks.
  */
@@ -265,9 +265,9 @@ function scrollStepsToEnd(element?: Element) {
 
 type CardContext = { summary: ReasoningSummary; options: ReasoningSummaryCardOptions; idBase: string };
 
-function barSegment(kind: ReasoningKind, ms: number | undefined, models: readonly string[], running: boolean): TemplateResult {
+function barSegment(kind: ReasoningKind, models: readonly string[], running: boolean): TemplateResult {
   return html`<span class="chat-reasoning-summary__segment" data-rs-kind-seg data-kind=${kind}
-    data-rs-models=${models.join(" ")} data-running=${running ? "" : nothing} style=${`--rs-grow:${growFor(ms)}`}></span>`;
+    data-rs-models=${models.join(" ")} data-running=${running ? "" : nothing}></span>`;
 }
 
 function modelProviderMark(model: ReasoningModel): TemplateResult | typeof nothing {
@@ -348,15 +348,20 @@ function stepBody(context: CardContext, step: ReasoningStep): unknown {
   return html`${renderToolBody(item, context.options.onCopy)}`;
 }
 
-function stepStatusMark(item: TrailItem): TemplateResult | typeof nothing {
-  if (item.kind !== "tool") return nothing;
-  if (item.failed === true || item.status === "failed") {
-    return html`<span class="chat-reasoning-summary__step-status chat-reasoning-summary__step-status--failed" role="img" aria-label="Failed">${icons.alertTriangle}</span>`;
+function stepStatusMark(step: ReasoningStep): TemplateResult | typeof nothing {
+  const item = step.item;
+  if (item.kind === "tool") {
+    if (item.failed === true || item.status === "failed") {
+      return html`<span class="chat-reasoning-summary__step-status chat-reasoning-summary__step-status--failed" role="img" aria-label="Failed">${icons.alertTriangle}</span>`;
+    }
+    if ((item.status ?? "running") === "running") {
+      return html`<span class="chat-reasoning-summary__step-status chat-reasoning-summary__step-status--running" aria-hidden="true"></span>`;
+    }
+    return html`<span class="chat-reasoning-summary__step-status chat-reasoning-summary__step-status--done" role="img" aria-label="Done">${icons.check}</span>`;
   }
-  if ((item.status ?? "running") === "running") {
-    return html`<span class="chat-reasoning-summary__step-status chat-reasoning-summary__step-status--running" aria-hidden="true"></span>`;
-  }
-  return html`<span class="chat-reasoning-summary__step-status chat-reasoning-summary__step-status--done" role="img" aria-label="Done">${icons.check}</span>`;
+  return step.running
+    ? html`<span class="chat-reasoning-summary__step-status chat-reasoning-summary__step-status--running" aria-hidden="true"></span>`
+    : nothing;
 }
 
 function renderStepRow(context: CardContext, step: ReasoningStep, index: number): TemplateResult {
@@ -374,7 +379,7 @@ function renderStepRow(context: CardContext, step: ReasoningStep, index: number)
       ${meta ? html`<span class="chat-reasoning-summary__step-meta">${meta}</span>` : nothing}
       ${step.model ? stepModelMark(context, step.model) : nothing}
       <span class=${step.running ? "chat-reasoning-summary__step-time chat-reasoning-summary__step-time--live" : "chat-reasoning-summary__step-time"}>${time}</span>
-      ${stepStatusMark(step.item)}
+      ${stepStatusMark(step)}
     </button>
     ${open ? html`<div class="chat-reasoning-summary__step-body" id=${bodyId}>${stepBody(context, step)}</div>` : nothing}
   </li>`;
@@ -505,7 +510,9 @@ export function renderReasoningSummary(summary: ReasoningSummary, options: Reaso
     @focusout=${focusOutFromEvent}
     @keydown=${(event: KeyboardEvent) => keyDownOnCard(event, context)}>
     <header class="chat-reasoning-summary__head">
-      <span class="chat-reasoning-summary__mark" data-busy=${live ? "" : nothing} aria-hidden="true">${pixels.map((on) => html`<i data-on=${on ? "" : nothing}></i>`)}</span>
+      ${live
+        ? html`<span class="chat-reasoning-summary__spinner" aria-hidden="true"></span>`
+        : html`<span class="chat-reasoning-summary__mark" aria-hidden="true">${pixels.map((on) => html`<i data-on=${on ? "" : nothing}></i>`)}</span>`}
       <span class=${live ? "chat-reasoning-summary__label chat-reasoning-summary__label--live" : "chat-reasoning-summary__label"}>${label}</span>
       ${summary.failed
         ? html`<span class="chat-reasoning-summary__failed"><span class="chat-reasoning-summary__failed-mark" aria-hidden="true">${icons.alertTriangle}</span>${summary.failed === 1 ? "failed" : `${summary.failed} failed`}</span>`
@@ -513,10 +520,7 @@ export function renderReasoningSummary(summary: ReasoningSummary, options: Reaso
       ${time !== undefined ? html`<span class="chat-reasoning-summary__total">${time}</span>` : nothing}
     </header>
     <div class="chat-reasoning-summary__bar" role="img" aria-label=${reasoningBarLabel(summary.kinds)}>
-      ${summary.kinds.slice(0, BAR_SEGMENT_LIMIT).map((total) => barSegment(total.kind, total.ms, total.models, total.running))}
-      ${live
-        ? html`<span class="chat-reasoning-summary__segment chat-reasoning-summary__segment--rest" data-rs-rest style=${`--rs-grow:${summary.remainingMs}`}></span>`
-        : nothing}
+      ${summary.kinds.slice(0, BAR_SEGMENT_LIMIT).map((total) => barSegment(total.kind, total.models, total.running))}
     </div>
     ${summary.kinds.length
       ? html`<ul class="chat-reasoning-summary__kinds" aria-label="Time per kind">

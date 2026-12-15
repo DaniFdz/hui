@@ -57,7 +57,6 @@ export type ReasoningSummary = {
   ms?: number;
   live: boolean;
   runningModel?: string;
-  remainingMs: number;
 };
 
 export type ReasoningSummaryOptions = {
@@ -428,10 +427,6 @@ export function reasoningSummary(items: readonly TrailItem[], options: Reasoning
     }
   }
 
-  const remainingMs = live
-    ? Math.max(1, Math.max(1, (totalMs ?? 0) / 0.82) - (totalMs ?? 0))
-    : 0;
-
   return {
     steps,
     kinds,
@@ -441,6 +436,5 @@ export function reasoningSummary(items: readonly TrailItem[], options: Reasoning
     ...(totalMs !== undefined ? { ms: totalMs } : {}),
     live,
     ...(runningModel !== undefined ? { runningModel } : {}),
-    remainingMs,
   };
 }

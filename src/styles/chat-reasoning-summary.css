@@ -1,5 +1,5 @@
 /* One Reasoning Summary card per stretch of activity (src/views/chat/reasoning-summary.ts over
-src/lib/reasoning-summary.ts): the header mark, label, failed badge and clock; the kind time bar; the kinds and models
+src/lib/reasoning-summary.ts): the header mark or live spinner, label, failed badge and clock; the kind status bar; the kinds and models
 that took part; the sources its calls proved; and the Steps list that opens the transcript's own reasoning and tool
 card bodies. Compact card proportions on HUI's tokens, every kind colored by its own palette variable, no blur behind
 anything, and reduced motion turns every sheen and transition off. */
@@ -42,7 +42,8 @@ anything, and reduced motion turns every sheen and transition off. */
 .chat-reasoning-summary [data-kind="other"] { --rs-kind-color: var(--rs-kind-other); }
 .chat-reasoning-summary [data-kind="error"] { --rs-kind-color: var(--rs-kind-error); }
 
-/* Header: the row's deterministic 3×3 mark, the label, the failed badge and the bold clock at the right. */
+/* Header: the live loading spinner or the row's deterministic 3×3 mark once settled, the label, the failed badge and the
+bold clock at the right. */
 .chat-reasoning-summary__head {
   display: flex;
   align-items: center;
@@ -68,7 +69,17 @@ anything, and reduced motion turns every sheen and transition off. */
 }
 
 .chat-reasoning-summary__mark i[data-on] { background: currentColor; }
-.chat-reasoning-summary__mark[data-busy] { color: var(--accent); }
+
+.chat-reasoning-summary__spinner {
+  box-sizing: border-box;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  border-radius: var(--radius-full);
+  animation: chat-reasoning-summary-spin 800ms linear infinite;
+}
 
 .chat-reasoning-summary__label {
   flex: 1 1 0;
@@ -99,8 +110,8 @@ anything, and reduced motion turns every sheen and transition off. */
   white-space: nowrap;
 }
 
-/* The kind bar: one segment per kind family in first-appearance order, a live remainder track while the stretch
-runs, and no segment per call. */
+/* The kind status bar: one equal-width segment per kind family in first-appearance order, at most nine, and no
+segment per call. A running kind shimmers; widths never pretend to be live percentages that swing while work lands. */
 .chat-reasoning-summary__bar {
   display: flex;
   gap: 2px;
@@ -111,14 +122,10 @@ runs, and no segment per call. */
 }
 
 .chat-reasoning-summary__segment {
-  flex: var(--rs-grow, 1) 1 0;
+  flex: 1 1 0;
   min-width: 6px;
   border-radius: var(--radius-full);
   background: var(--rs-kind-color, var(--muted));
-}
-
-.chat-reasoning-summary__segment--rest {
-  background: color-mix(in srgb, var(--muted) 28%, transparent);
 }
 
 /* Kinds: two columns of buttons whose icon tile, label and time carry their kind's color. */
@@ -695,7 +702,7 @@ order. Only an open list draws rows; a closed card draws none. */
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 
-/* The live label, a running kind segment, the busy header mark and a running step's spinner carry the card's motion. */
+/* The live label, a running kind segment, the header spinner and a running step's spinner carry the card's motion. */
 @media (prefers-reduced-motion: no-preference) {
   .chat-reasoning-summary__label--live,
   .chat-reasoning-summary__role--live {
@@ -713,9 +720,6 @@ order. Only an open list draws rows; a closed card draws none. */
     animation: chat-reasoning-summary-sheen 1.5s linear infinite;
   }
 
-  .chat-reasoning-summary__mark[data-busy] {
-    animation: chat-reasoning-summary-busy 1.4s var(--ease-in-out) infinite;
-  }
 }
 
 @keyframes chat-reasoning-summary-spin {
@@ -732,11 +736,6 @@ order. Only an open list draws rows; a closed card draws none. */
   to { background-position: -60% 0; }
 }
 
-@keyframes chat-reasoning-summary-busy {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .55; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .chat-reasoning-summary [data-dim] { transition: none; }
   .chat-reasoning-summary__label--live,
@@ -751,7 +750,7 @@ order. Only an open list draws rows; a closed card draws none. */
     background-image: none;
     animation: none;
   }
-  .chat-reasoning-summary__mark[data-busy] { animation: none; }
+  .chat-reasoning-summary__spinner { animation: none; }
   .chat-reasoning-summary__step-status--running { animation: none; }
 }
 

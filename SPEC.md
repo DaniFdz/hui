@@ -541,9 +541,10 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   Summary card draws its steps only when its Steps toggle opens it. This keeps a
   long session or a bot's chat quick to open on a phone.
 - The activity between two messages is one always-visible **Reasoning Summary**
-  card, never a fold of its own and never two. Its header carries a
-  deterministic 3×3 pixel mark (busy while live), a label, a failed badge and
-  the bold total time at the right; a failed call or error marks it with a
+  card, never a fold of its own and never two. Its header shows a loading
+  spinner before the label while live and a deterministic 3×3 pixel mark once
+  settled, then the label, a failed badge and the bold total time at the right;
+  a failed call or error marks it with a
   danger mark and **failed** (or **N failed**), so a failure is never hidden.
   While a stretch is live the label is the newest running call's own phrase
   (or **Reasoning** when no call is running); once it settles it reads
@@ -559,11 +560,11 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   two parallel calls never double it. An
   earlier stretch stays a settled receipt while a later one runs, and a turn's
   start is only known when this page watched it begin. Under the
-  header one bar segment per kind family, in first-appearance order and at most
-  nine, takes its width from that kind's measured time; the bar names its kinds
-  and times (**Reading 3.8s, Running 1.2s**) or says **No steps yet**, a running
-  kind shimmers unless reduced motion is asked for, and a live bar keeps one
-  grey remainder track. Under it, a two-column list of kinds shows each kind's
+  header one equal-width bar segment per kind family, in first-appearance order
+  and at most nine, is a stable status strip rather than live percentages that
+  swing as work lands; the bar names its kinds and times (**Reading 3.8s,
+  Running 1.2s**) or says **No steps yet**, and a running kind shimmers unless
+  reduced motion is asked for. Under it, a two-column list of kinds shows each kind's
   mark, label and time (**—** when unmeasured), and a list of the models the
   stretch worked on — only from the model and thinking level the transcript's
   own rows attributed, never a fallback to the page's current selection — gives

@@ -396,8 +396,6 @@ test("the primary chat uses the OpenClaw transcript and composer hierarchy", () 
   // Summary card's step bodies draw; the chat view itself only places the card.
   const toolCard = readFileSync(new URL("./chat/tool-call-group.ts", import.meta.url), "utf8");
   assert.match(toolCard, /class="chat-tool-card__header"/);
-  const toolCard = readFileSync(new URL("./chat/tool-call-group.ts", import.meta.url), "utf8");
-  assert.match(toolCard, /class="chat-tool-card__header"/);
   assert.match(toolCard, /class="chat-tool-card__block-header"/);
   assert.match(toolCard, /<hui-tool-code /);
   assert.doesNotMatch(toolCard, /class="chat-tool-card__block-content"/, "the generic body draws its blocks through the shared code element");
