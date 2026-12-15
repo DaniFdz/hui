@@ -169,29 +169,6 @@ test("blocks remote images, permits inline data images and drops local image sou
   assert.match(html, / local<\/p>/);
 });
 
-const ARTIFACT = "/__hui/media/12345678-1234-4123-8123-123456789abc";
-
-test("renders HUI media artifacts from Markdown images and links as their media kinds", () => {
-  const html = markdownToHtml([
-    `![Desktop shot](${ARTIFACT}/desktop.png)`,
-    `[Recorded clip](${ARTIFACT}/clip.mp4)`,
-    `[Voice note](${ARTIFACT}/voice.mp3)`,
-    `[Log bundle](${ARTIFACT}/trace.zip)`,
-  ].join("\n\n"));
-  assert.match(html, /<button type="button" class="markdown-image-button" data-media-viewer data-media-name="desktop\.png" aria-label="Open image: Desktop shot"><img src="\/__hui\/media\/12345678-1234-4123-8123-123456789abc\/desktop\.png" alt="Desktop shot" loading="lazy" decoding="async"><\/button>/);
-  assert.match(html, /<video class="markdown-media-artifact markdown-media-artifact--video" controls preload="metadata" src="\/__hui\/media\/12345678-1234-4123-8123-123456789abc\/clip\.mp4" aria-label="Recorded clip">Recorded clip<\/video>/);
-  assert.match(html, /<audio class="markdown-media-artifact markdown-media-artifact--audio" controls preload="metadata" src="\/__hui\/media\/12345678-1234-4123-8123-123456789abc\/voice\.mp3" aria-label="Voice note">Voice note<\/audio>/);
-  assert.match(html, /<a class="markdown-media-artifact markdown-media-artifact--file" href="\/__hui\/media\/12345678-1234-4123-8123-123456789abc\/trace\.zip" download="trace\.zip">Log bundle<\/a>/);
-  assert.match(markdownToHtml(`![Clip](${ARTIFACT}/clip.mp4)`), /<video /);
-});
-
-test("keeps artifact links in agent replies and rejects lookalike local paths", () => {
-  const agent = agentMarkdownToHtml(`See [Desktop](${ARTIFACT}/desktop.png) and [missing](/__hui/media/0/desktop.png).`);
-  assert.match(agent, /<button type="button" class="markdown-image-button" data-media-viewer data-media-name="desktop\.png" aria-label="Open image: Desktop">/);
-  assert.doesNotMatch(agent, /hui-file-ref[^>]*12345678-1234-4123-8123-123456789abc/u);
-  assert.doesNotMatch(markdownToHtml(`![x](${ARTIFACT}/bad%2Fname.png)`), /<img|<video|<audio|<a class="markdown-media-artifact/u);
-});
-
 test("renders Mermaid fences as isolated lazy diagram elements", () => {
   const html = markdownToHtml("```mermaid\nflowchart LR\n  A[Idea] --> B[Model]\n```");
   assert.match(html, /^<hui-mermaid class="markdown-mermaid" role="figure" aria-label="Mermaid diagram" tabindex="0">/);

@@ -143,7 +143,7 @@ only. Stop the owned fixture with its receipt after the run.
 
 Run doctor again before capture. Final PR captures must come from a clean,
 committed HEAD and show both desktop and mobile. Keep captures and receipts
-outside Git; publish the captures with `present_media` and link their HUI
-artifact URLs in the PR description and conversation. Record the commit,
-viewport, fixture type, observations and any limitation in the PR. Clean up with
-the receipt and close only the owned Browser tab.
+outside Git; publish the captures in a pull request artifact linked from the PR
+and share them in the conversation. Record the commit, viewport, fixture type,
+observations and any limitation in the PR. Clean up with the receipt and close
+only the owned Browser tab.

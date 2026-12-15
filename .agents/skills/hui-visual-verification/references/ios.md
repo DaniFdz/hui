@@ -14,9 +14,9 @@ build, no job and no artifact, so an iPhone claim has no evidence behind it and 
    find `ios-smoke` in the Mobile workflow. Once it lands, a push to a `mobile/**` package branch runs it too, and its
    path filter is `mobile/**`, `capacitor.config.ts` and its own workflow, plus nightly (plan, section 7).
 2. **The screenshots.** The `ios-smoke` job's uploaded artifacts are the captures of the app on an iOS simulator: the
-   Connect page, the session list against the launcher's gateway and one streamed chat. Download them, publish them with
-   `present_media`, and link those `/__hui/media/<id>/<name>` artifacts in the PR description as they are; do not crop a
-   simulator frame to look like a device screenshot.
+   Connect page, the session list against the launcher's gateway and one streamed chat. Download them, add them to the
+   PR's **Visual evidence** pull request artifact as they are, and link that artifact from the PR description; do not
+   crop a simulator frame to look like a device screenshot.
 3. **The job log** for the Xcode build, the simulator boot and the launch. A build that never reaches the app is a
    log failure, not a missing screenshot.
 

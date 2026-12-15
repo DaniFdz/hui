@@ -2091,16 +2091,6 @@ isolated from collapsed run details and rendered as ordinary assistant media.
 The tool description and turn-time guidelines are part of the effective system
 prompt, including supported image/audio/video extensions, codec uncertainty,
 remote-image behavior and the prohibition on publishing unrelated private data.
-The model-facing tool text lists each item's `/__hui/media/<id>/<name>` URL and
-says that a Markdown link or image to it renders as the artifact in HUI, for
-example in a pull request description.
-
-Any HUI Markdown surface, including the pull request description hovercard,
-renders a Markdown image or link targeting `/__hui/media/<id>/<name>` as that
-artifact by its file extension: images become the viewer button, videos and
-audio become native players with controls, and other files become download
-links. The link label or alt text is its accessible name. Links to other local
-paths stay text, and remote images stay click-to-open placeholders.
 
 `GET|HEAD /__hui/media/:id/:name` serves the immutable artifact. Native media
 elements cannot add the `x-hui` header, so the random id is the read capability;

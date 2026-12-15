@@ -7,9 +7,9 @@ parts no Browser check drives. Only the model provider is mocked
 (`e2e/fixtures/pi-provider-fixture.mjs`); HUI, the gateway, Pi Durable, the
 cookie file and HUI's own managed headless Chromium are real. The cookie's value
 is a `randomUUID()` written at run time, so no operator login, cookie, browser
-profile or credential was used. Keep fresh captures outside Git, publish them
-with `present_media`, and link their HUI artifact URLs in the PR description and
-the conversation.
+profile or credential was used. Keep fresh screenshots outside Git, publish them
+in a pull request artifact linked from the PR description, and share them in the
+conversation.
 
 The procedure below is the same journey by hand. It is kept for the settings
 row's looks at both widths and for the report a stopped browser gives, which the
@@ -70,8 +70,8 @@ shared test does not drive; `manager.test.ts` proves the parking itself.
 
 - The shared test drives the row at the `web` target's own viewport. No by-hand
   pass at 390×844 is recorded here yet, so the row's stacking on a phone and its
-  captures are still to be taken; they belong in the PR description as HUI
-  artifact links, never in this directory.
+  captures are still to be taken; they belong in the PR's visual evidence
+  artifact, never in this directory.
 - The report of an import that waits for the next start (the extra
   "They apply when the managed browser next starts." line) is shown by the gateway
   and proven by `server/routes/browser.test.ts`; the shared test proves the live

@@ -17,11 +17,10 @@ unverified; browser images are not screenshots of an Electron/macOS window.
 5. Resize to 390×844 and inspect the same transcript and usable composer without
    horizontal overflow. Inspect actual desktop/mobile rendered screenshots.
 6. Both page-error and console-error inventories are empty. Publish fresh captures
-   with `present_media` and include their HUI artifact links in the PR description
-   following the
-   [visual verification skill](../.agents/skills/hui-visual-verification/SKILL.md);
-   never commit or upload the images. Close the labeled tab and stop only the fixture
-   gateway/provider.
+   in a pull request artifact using the
+   [visual verification skill](../.agents/skills/hui-visual-verification/SKILL.md)
+   and link it from the PR description; never commit or embed the images. Close
+   the labeled tab and stop only the fixture gateway/provider.
 
 Earlier pre-integration checks also verified npm's script policy: for a local
 archive, `--allow-scripts` must name its absolute tarball path, not `hui`. An

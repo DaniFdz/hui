@@ -2,8 +2,8 @@
 
 Verified on 2026-10-09 with the real PI SDK runtime, the deterministic provider
 fixture and HUI's isolated visual-verification launcher. No operator files,
-sessions or credentials were used. Keep captures outside Git, publish them with
-`present_media`, and link their HUI artifact URLs in the PR description.
+sessions or credentials were used. Keep captures outside Git, publish them in a
+pull request artifact, and link it from the PR description.
 
 The Files view is a Work view, opened from the Work pane's **+** menu (**Files**,
 Ctrl+Alt+Shift+F / ⌥⇧⌘F; Ctrl+Alt+F when this was first recorded). The results below were first recorded before it was

@@ -44,8 +44,8 @@ fixed endpoints, response bounds and failure redaction), and
    This proves the custom provider still works alongside HUI's built-in selections.
 8. Inspect Browser page/console errors. Run doctor before capture. Capture the
    affected provider view at 1440×900 and 390×844, outside Git, from the committed
-   PR HEAD; publish the captures with `present_media` and deliver their HUI
-   artifact links in the PR description and chat.
+   PR HEAD; publish them in a pull request artifact linked from the PR description
+   and share them in chat.
 
 ## Collapsible provider configuration
 

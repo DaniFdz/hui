@@ -24,8 +24,8 @@ provider), at the clean committed branch HEAD, never the operator's state.
    confirmation and panel scrolling. Repeat a relevant add/edit or pin action
    on mobile. Check keyboard labels/focus, document width and browser errors.
 8. Run doctor, capture and inspect fresh desktop/mobile images outside Git,
-   publish them with `present_media`, link their HUI artifact URLs in the PR body
-   and conversation, then cleanup the owned instance.
+   publish them in a pull request artifact linked from the PR body and share them
+   in the conversation, then cleanup the owned instance.
 
 Saving explicit knowledge never runs a model. Existing OptChat conversation
 memory is retained separately; manual corrections affect future knowledge,

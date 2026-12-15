@@ -1,9 +1,8 @@
 /**
- * HUI's Markdown parser: markdown-it with HUI's extensions (details, math, alerts, task lists, rich embeds, media
- * artifacts, Mermaid and chart fences) and its safety rules: raw HTML is escaped, links are limited to safe schemes and
- * remote images are never loaded. HUI media artifacts (`/__hui/media/<id>/<name>`) render as their image, video, audio
- * or download form, including inside a pull request description. The web renders its HTML (`markdown.ts`); a client
- * that draws Markdown itself takes its tokens (`markdownTokens`), so every client reads Markdown the same way.
+ * HUI's Markdown parser: markdown-it with HUI's extensions (details, math, alerts, task lists, rich embeds, Mermaid and
+ * chart fences) and its safety rules: raw HTML is escaped, links are limited to safe schemes and remote images are
+ * never loaded. The web renders its HTML (`markdown.ts`); a client that draws Markdown itself takes its tokens
+ * (`markdownTokens`), so every client reads Markdown the same way.
  *
  * With `fileReferences` it also wraps file references (inline code spans and link targets shaped like paths,
  * `../files/references.ts`) in `<hui-file-ref>`, for the agent's own replies; a link that targets one of HUI's own
@@ -20,7 +19,6 @@ import { parseSlackLink } from "./slack-link.ts";
 import { parseFileLinkTarget, parseFileReference, type FileReference } from "../files/references.ts";
 import { inAppLinkTarget } from "../in-app-links.ts";
 import { parseSessionQuery } from "../session/session-reference-store.ts";
-import { presentedMediaUrl } from "../presented-media.ts";
 
 const DISALLOWED_LINK_SCHEME_RE = /^(?!(?:https?|mailto):)[a-z][a-z0-9+.-]*:/i;
 const INLINE_DATA_IMAGE_RE = /^data:image\/[a-z0-9.+-]+;base64,/i;
@@ -407,61 +405,6 @@ function fileReferenceTag(state: StateCore, reference: FileReference | undefined
   return token;
 }
 
-/** Renders one HUI media artifact URL as the element its kind uses: an image button that opens the viewer, a native
- * video or audio player, or a download link. `label` is the Markdown alt text or link label. */
-function mediaArtifactHtml(src: string, label: string): string | undefined {
-  const media = presentedMediaUrl(src);
-  if (!media) return undefined;
-  const safeSrc = escapeHtml(src);
-  const safeName = escapeHtml(media.name);
-  const text = escapeHtml(label.trim() || media.name || "media");
-  if (media.kind === "image") {
-    return `<button type="button" class="markdown-image-button" data-media-viewer data-media-name="${safeName}" aria-label="Open image: ${text}"><img src="${safeSrc}" alt="${text}" loading="lazy" decoding="async"></button>`;
-  }
-  if (media.kind === "video") {
-    return `<video class="markdown-media-artifact markdown-media-artifact--video" controls preload="metadata" src="${safeSrc}" aria-label="${text}">${text}</video>`;
-  }
-  if (media.kind === "audio") {
-    return `<audio class="markdown-media-artifact markdown-media-artifact--audio" controls preload="metadata" src="${safeSrc}" aria-label="${text}">${text}</audio>`;
-  }
-  return `<a class="markdown-media-artifact markdown-media-artifact--file" href="${safeSrc}" download="${safeName}">${text}</a>`;
-}
-
-/** Upgrades a Markdown link whose target is a HUI media artifact to that artifact's media element. A plain link stays
- * readable on GitHub (where the relative URL is inert), while HUI shows the image or player. */
-function installMediaArtifacts(parser: MarkdownItParser): void {
-  parser.core.ruler.after("hui_safe_links", "hui_media_artifacts", (state) => {
-    for (const block of state.tokens) {
-      if (block.type !== "inline" || !block.children) continue;
-      const children = block.children;
-      for (let index = 0; index < children.length; index += 1) {
-        const open = children[index];
-        if (open?.type !== "link_open") continue;
-        const href = String(open.attrGet("href") ?? "");
-        if (!presentedMediaUrl(href)) continue;
-        let end = index + 1;
-        let simple = true;
-        const parts: string[] = [];
-        for (; end < children.length; end += 1) {
-          const token = children[end];
-          if (!token) break;
-          if (token.type === "link_close") break;
-          if (token.type === "text" || token.type === "code_inline") parts.push(token.content);
-          else if (token.type === "softbreak" || token.type === "hardbreak") parts.push(" ");
-          else simple = false;
-        }
-        if (!simple || children[end]?.type !== "link_close") continue;
-        const html = mediaArtifactHtml(href, parts.join(""));
-        if (!html) continue;
-        const artifact = new state.Token("html_inline", "", 0);
-        artifact.content = html;
-        artifact.meta = { richEmbed: true };
-        children.splice(index, end - index + 1, artifact);
-      }
-    }
-  });
-}
-
 /** Wraps path-shaped inline code spans and link targets in `<hui-file-ref>`. A link's label is wrapped whole and its
  * own code spans are left alone; web, mail and in-app links stay links. */
 function installFileReferences(parser: MarkdownItParser): void {
@@ -475,8 +418,8 @@ function installFileReferences(parser: MarkdownItParser): void {
         if (!token) continue;
         if (token.type === "link_open") {
           const href = String(token.attrGet("href") ?? "");
-          if (inAppLinkTarget(href) || presentedMediaUrl(href)) {
-            // An app route navigates the app, and a media artifact renders as its media: neither is a file the chat could open.
+          if (inAppLinkTarget(href)) {
+            // A link into the app navigates it: its label is the link, not a file the chat could open.
             links.push(false);
             continue;
           }
@@ -617,7 +560,6 @@ export function createMarkdownParser(options: MarkdownParserOptions = {}): Markd
   installLinkRules(parser);
   if (options.fileReferences) installFileReferences(parser);
   if (options.sessionReferences) installSessionReferences(parser);
-  installMediaArtifacts(parser);
   installRichEmbeds(parser);
   if (options.linkCards === false) parser.core.ruler.disable("hui_rich_url_embeds");
   installAlerts(parser);
@@ -650,8 +592,6 @@ export function createMarkdownParser(options: MarkdownParserOptions = {}): Markd
     if (!token) return "";
     const src = String(token.attrGet("src") ?? "");
     const alt = token.content.trim() || "image";
-    const artifact = mediaArtifactHtml(src, alt);
-    if (artifact) return artifact;
     if (INLINE_DATA_IMAGE_RE.test(src)) {
       return `<button type="button" class="markdown-image-button" data-media-viewer aria-label="Open image: ${escapeHtml(alt)}"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"></button>`;
     }

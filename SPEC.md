@@ -196,11 +196,9 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   keeps the other half, and the mouse wheel (or a swipe on touch) scrolls through every PR.
   It returns to the newest mark once pointer and focus leave. Hover or keyboard focus
   opens a card directly below the mark (above it near the viewport bottom) with
-  `owner/repo#number`, the state, title and the Markdown description, where a
-  link or image to a HUI media artifact shows that artifact's image, video or
-  audio player. The pointer can move from the mark onto the card and scroll a
-  long description without it closing; activating the mark opens the PR on
-  GitHub in a new tab. PRs are
+  `owner/repo#number`, the state, title and the Markdown description. The
+  pointer can move from the mark onto the card and scroll a long description
+  without it closing; activating the mark opens the PR on GitHub in a new tab. PRs are
   detected only from a `gh pr create` (or create-pull-request tool) result in
   the live transcript; state and text come from the shared GitHub previews (`gh api graphql`), cached
   in memory and never persisted. Unconfirmed PRs render neutral, never guessed.
@@ -483,13 +481,8 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   read-only checkbox controls; inline code and fenced code remain literal. The
   transcript renderer follows OpenClaw's `markdown-it` stack for CommonMark
   nesting, block quotes, strikethrough, pipe tables and disclosure blocks. Raw
-  author HTML is escaped, remote images remain click-to-open placeholders, and
-  inline data images render directly. A Markdown image or link whose target is a
-  HUI media artifact URL (`/__hui/media/<id>/<name>`) renders as that artifact in
-  every Markdown surface, including a PR description hovercard: an image button
-  that opens the media viewer, a native video or audio player, or a download
-  link for any other file. Artifact links stay links where the media is not
-  rendered, such as on GitHub, and are never wrapped as file references.
+  author HTML is escaped, remote images remain click-to-open placeholders and
+  inline data images are the only image sources rendered directly.
 - Fenced `mermaid` blocks render as isolated diagrams through a lazy-loaded
   parser configured with strict security. Fenced `chart` blocks render bounded,
   self-contained Vega-Lite JSON with inline data only; external URL/href fields
@@ -2117,10 +2110,7 @@ the card renders, a conversation on a remote worker and a bot's chat, which has
 no Files view, keep only Download. The active
 tool's prompt guidance states this exact matrix and the
 rule that a local path alone is not an attachment. Remote Markdown images remain
-click-to-open placeholders. The tool text returned to the model lists each
-artifact's `/__hui/media/<id>/<name>` URL, and Markdown links or images to those
-URLs render as the artifact wherever HUI shows Markdown, including a PR
-description.
+click-to-open placeholders.
 
 HUI's turn-time presentation guidance is generated from one compact capability
 catalog. It advertises Mermaid, self-contained Vega-Lite charts, KaTeX math,

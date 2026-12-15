@@ -1,6 +1,6 @@
 ---
 name: hui-visual-verification
-description: "Verify HUI UI changes and prepare PR artifacts: launch the exact checkout with isolated PI fixtures, drive the real browser, inspect desktop/mobile output, and link fresh screenshots and videos as HUI media artifacts in the PR description."
+description: "Verify HUI UI changes and prepare PR artifacts: launch the exact checkout with isolated PI fixtures, drive the real browser, inspect desktop/mobile output, and publish fresh screenshots or videos as a GitHub pull request artifact linked from the PR description."
 ---
 
 # HUI visual verification
@@ -78,12 +78,9 @@ error a pass. Separate known fixture/development warnings from new failures.
 Run doctor again. Capture the real rendered affected state to the tool's media
 storage or the run directory, **outside the repository**. Open and inspect each
 image or video; reject blanks, loading gates, stale states or unrelated screens.
-Publish each inspected capture with HUI's `present_media` tool so it becomes a
-HUI media artifact and appears in the conversation; keep the `/__hui/media/<id>/<name>`
-artifact URLs from its result. Record viewport, scenario, commit, fixture type and
-limitations alongside the artifacts. Screenshots prove appearance, not streaming,
-persistence or backend correctness; retain the assertions that demonstrate those
-behaviors.
+Record viewport, scenario, commit, fixture type and limitations alongside the
+captures. Screenshots prove appearance, not streaming, persistence or backend
+correctness; retain the assertions that demonstrate those behaviors.
 
 Also run the shared tests of the use cases the change touches with
 `npm run e2e -- --tag <ID>`. Screenshots the tests write under `.e2e/results/`
@@ -105,24 +102,22 @@ app's proof.
 
 Follow [the evidence handoff](references/pr-evidence.md). Run relevant tests and
 required checks, review the diff and commit/push the feature branch. Open/update
-the PR using `.github/pull_request_template.md`. Put fresh desktop/mobile
-artifacts **in the PR description** as Markdown links to their
-`/__hui/media/<id>/<name>` URLs (not only in comments or chat). HUI renders
-those artifact links as images or video players, including in the PR description
-hovercard; GitHub shows the link label. Use `gh pr create/edit --body-file ...`
-to preserve Markdown without a browser login; never upload screenshots or videos
-with `--attach`. Never put screenshots, videos, base64 payloads or local media
-paths in Git.
+the PR using `.github/pull_request_template.md`. Publish fresh desktop/mobile
+screenshots and videos as a GitHub pull request artifact in the **Artifacts**
+tab, tied to the verified HEAD, and link that artifact from the PR description's
+Visual evidence section instead of embedding captures in the description.
+Never put screenshots, videos, base64 payloads or local media paths in Git.
 
-Share the same artifacts directly in the conversation. If `present_media` or
-artifact delivery is unavailable, keep the PR draft, mark the missing artifact
-explicitly and provide the captures in chat; do not invent URLs or claim complete
-delivery. Non-UI-only PRs may explain why artifacts are not applicable; changes
-to this verification workflow must still run its desktop/mobile smoke as a
-dogfood test.
+Share the same captures directly in the conversation. If pull request artifact
+publishing is unavailable, keep the PR draft, mark the missing artifact
+explicitly and provide the captures in chat; do not invent URLs or claim
+complete delivery. Non-UI-only PRs may explain why captures are not applicable;
+changes to this verification workflow must still run its desktop/mobile smoke
+as a dogfood test.
 
-**Done:** PR body links the captured artifacts for its HEAD, or clearly identifies
-an artifact blocker and remains draft. Claims match the actual proof scope.
+**Done:** the PR links a pull request artifact with the captured evidence for its
+HEAD, or clearly identifies an artifact blocker and remains draft. Claims match
+the actual proof scope.
 
 ## 6. Clean up and maintain
 

@@ -12,48 +12,67 @@ Keep a Markdown/JSON record **outside Git** next to the captures containing:
 
 Do not upload the full runner receipt, provider logs, profiles, local paths or
 transcripts to GitHub. Its local identity/cleanup token belongs to the run.
-The PR needs the commit, proof scope, assertions and artifacts, not host metadata.
+The PR needs the commit, proof scope, assertions and published artifact, not host metadata.
 
-## HUI media artifacts
+## Pull request artifacts
 
-Screenshots and videos belong in the PR description as **HUI media artifacts**,
-not as GitHub image/video attachments.
+Screenshots and videos belong in a **GitHub pull request artifact** in the pull
+request's **Artifacts** tab, not embedded or uploaded in the PR description.
+Pull request artifacts are a GitHub public preview: enable **Pull Request
+Artifacts** in the account's **Feature preview** menu first. The GitHub CLI
+needs the `gh-pr-artifact` extension (`gh extension install github/gh-pr-artifact`
+when missing; check with `gh pr-artifact --help`).
 
-1. Keep captures **outside the repository** and inspect each one. Publish the
-   inspected screenshots and videos with HUI's `present_media` tool; each item
-   in its result is a `/__hui/media/<id>/<name>` URL that renders in HUI. Never
-   commit an image or video, paste base64 or a local media path, or upload it
-   with `gh pr create/edit --attach`.
-2. Place each artifact beneath a meaningful scenario/viewport heading as a
-   Markdown link, for example `[Desktop — scenario, 1440×900](/__hui/media/<id>/desktop.png)`
-   and `[Video — scenario, 390×844](/__hui/media/<id>/mobile.mp4)`. HUI renders
-   those links as images (opening the media viewer) or native video/audio
-   players wherever it shows Markdown, including the PR description hovercard;
-   GitHub keeps the link label readable. Label a deterministic fixture as such.
-   A before/after comparison must name both SHAs; final-state media alone must
-   not pretend to be before/after evidence.
-3. Save and inspect the rendered description in HUI. Check that each artifact
-   renders, corresponds to the claimed HEAD and contains only
-   synthetic/appropriate data. Preserve unrelated PR description sections with
-   `--body-file`; `--body-file` alone is the whole update, with no attachments.
-4. Share the same artifacts in the conversation. The `present_media` call that
-   published them shows them in its conversation; make sure the operator sees
-   them there as well.
+1. **Write the report.** Keep it outside the repository beside the captures.
+   Put each capture beneath a meaningful scenario/viewport heading in Markdown:
+   screenshots as `![Desktop — scenario, 1440×900](./desktop.png)`, a video as
+   `![](./clip.mp4)` alone in its paragraph (or attach it without a reference
+   and it is appended as a player). Label a deterministic fixture as such. A
+   before/after comparison must name both SHAs; final-state media alone must not
+   pretend to be before/after evidence. Include the verified commit, fixture
+   type, assertions and limitations in the report.
+2. **Publish it tied to the verified commit.** Use the pull request number or
+   URL and full lowercase head commit OID:
 
-For example, from the temporary evidence directory **outside the repository**,
-publish `desktop.png`, `mobile.png`, `android.png` and `clip.mp4` with
-`present_media`, then put their returned links under their headings in `body.md`.
-Preserve the existing description's other sections when preparing that file, then:
+   ```sh
+   gh pr-artifact publish <pr-number|pr-url> --repo <owner/repo> \
+     --name "Visual evidence" --body-file ./evidence.md \
+     --attach ./desktop.png --attach ./mobile.png --attach ./clip.mp4 \
+     --commit "$(git rev-parse HEAD)"
+   ```
 
-```sh
-gh pr edit <pr-number> --repo <owner/repo> --body-file body.md
-```
+   Relative Markdown destinations resolve from the body file's directory first,
+   then the working directory; every attached file must be referenced or, for
+   the single report artifact, is appended. Repeat `--attach` for each file
+   (images PNG/JPG/JPEG/GIF/WebP/SVG ≤10 MiB, videos MP4/MOV/WebM ≤100 MiB, up
+   to 50 attachments). Publishing the same name updates your artifact to a new
+   version. In non-interactive output `publish` prints
+   `status <TAB> number <TAB> name <TAB> source <TAB> reason`; only `created` or
+   `updated` with an empty reason and exit status zero is full success. A
+   nonzero exit can mean partial success: inspect the saved artifact and report
+   the gap rather than retrying blindly.
+3. **Link the artifact from the PR description.** Do not embed screenshots or
+   videos in the description and do not upload them with `gh pr create/edit
+   --attach`. Read the artifact's URL and put it in the template's **Visual
+   evidence** section:
 
-A `/tmp/…` path, local file path, base64 payload, GitHub `--attach` upload or
-another image host is not a substitute. Do not create a release, public gist or
-third-party upload to work around unavailable artifacts. If `present_media` is
-unavailable or artifact delivery fails, state the gap in the PR, keep it draft,
-and deliver the files in chat until they can be published as artifacts.
+   ```sh
+   gh pr-artifact view <pr-number> <artifact-number> --json url --jq .url
+   ```
+
+   Preserve the existing description's other sections with
+   `gh pr edit <pr-number> --repo <owner/repo> --body-file body.md`. Check the
+   rendered artifact in its Artifacts tab: its images and videos load, it
+   matches the claimed HEAD and contains only synthetic/appropriate data.
+4. **Share the captures in the conversation.** Conversation attachments are
+   separate from the PR artifact and do not satisfy the PR requirement by themselves.
+
+A local file path, `/tmp/…` path, base64 payload, committed capture or GitHub
+description attachment is not a substitute for the published artifact. Do not
+create a release, public gist or third-party upload to work around unavailable
+artifact publishing. If the preview is not enabled, the extension is missing or
+artifact publishing fails, state the gap in the PR, keep it draft, and deliver
+the captures in chat until they can be published.
 
 ## PR body outline
 
@@ -68,18 +87,29 @@ and deliver the files in chat until they can be published as artifacts.
 - Checks: <exact commands/results>.
 
 ## Visual evidence
-### Desktop — <scenario>, 1440×900
-[HUI media artifact Markdown](/__hui/media/<id>/<name>)
+- Artifact: [Visual evidence](<artifact URL from gh pr-artifact view>) — commit <full SHA>.
 
-### Mobile — <scenario>, 390×844
-[HUI media artifact Markdown](/__hui/media/<id>/<name>)
-
-### Phone — Android, 432×960
-[HUI media artifact Markdown from the emulator (references/android.md)](/__hui/media/<id>/<name>)
-
-### Phone — iOS, from CI
-[The ios-smoke artifact for this HEAD as a HUI media artifact, when mobile/ios/** changed (references/ios.md)](/__hui/media/<id>/<name>)
-
-## Proof gaps
+## Limits
 - <What this does not prove; any blocked checks or artifact gap>.
+```
+
+The artifact's Markdown report carries the viewport headings and captures, for example:
+
+```markdown
+# Visual evidence
+
+- Commit: <full SHA>; clean checkout.
+- Fixture: real PI SDK + deterministic local provider.
+
+## Desktop — <scenario>, 1440×900
+![Desktop — <scenario>, 1440×900](./desktop.png)
+
+## Mobile — <scenario>, 390×844
+![Mobile — <scenario>, 390×844](./mobile.png)
+
+## Phone — Android, 432×960
+![Phone — Android, 432×960](./android.png)
+
+## Video — <scenario>
+![](./clip.mp4)
 ```

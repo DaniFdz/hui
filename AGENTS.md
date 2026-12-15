@@ -51,7 +51,7 @@ details in the owning directory guide.
 - Type safety: `npm run typecheck`. Production bundle: `npm run build`.
 - Package/lifecycle changes: `npm run test:package` installs and exercises a real
   archive using temporary prefixes and isolated HUI/PI state.
-- For UI verification and PR artifacts, follow
+- For UI verification and pull request artifacts, follow
   [hui-visual-verification](.agents/skills/hui-visual-verification/SKILL.md).
   The repository-owned skill is the shared procedure, independent of editor.
 - The shipped [create-verification-skill](skills/create-verification-skill/SKILL.md)
@@ -139,8 +139,7 @@ writes is the one the pinned `openclaw-reference/settings.css` documents.
   use cases follows `e2e/AGENTS.md`, which has the catalogue and test rules.
 - A user-visible change passes the phone targets too: `android`, the shared suite in the app's WebView, and
   `webkit-phone`, the suite in mobile WebKit. A use case's phone requirement is part of its catalogue entry.
-  A change under `mobile/` carries emulator captures published as HUI media
-  artifacts through the
+  A change under `mobile/` carries emulator screenshots captured through the
   [visual-verification skill](.agents/skills/hui-visual-verification/SKILL.md) and runs the iOS smoke job.
 - Do not add dependencies, alter persisted formats, or delete PI/HUI user data
   without explicit approval. Tests use temporary directories and isolated processes.
@@ -153,11 +152,12 @@ writes is the one the pinned `openclaw-reference/settings.css` documents.
   broader checks, and state exactly what ran. Never claim an unrun check passed.
 - Finish each iteration by committing the validated HUI changes, pushing the
   branch and opening or updating its pull request. Never commit screenshots or
-  videos to a working branch or `main`; publish them as HUI media artifacts with
-  `present_media` and reference those `/__hui/media/...` URLs in the PR description
-  instead of uploading them to GitHub. If artifact delivery fails, keep the PR
-  draft and report the proof gap rather than storing media in the source tree.
-  Keep unrelated changes and personal workspace files out of commits.
+  videos to a working branch or `main`; publish them as a GitHub pull request
+  artifact with `gh pr-artifact` and link that artifact from the PR description
+  instead of embedding captures in the description or uploading them with
+  `gh pr --attach`. If artifact publishing fails, keep the PR draft and report the
+  proof gap rather than storing media in the source tree. Keep unrelated changes
+  and personal workspace files out of commits.
 - This repository is public. Keep Datadog-internal material out of commits, PRs,
   issues and comments: internal tools, infrastructure, hostnames, repositories,
   services, people, channels and workflows that only work inside Datadog. They
@@ -181,7 +181,7 @@ writes is the one the pinned `openclaw-reference/settings.css` documents.
   `chore: release vX.Y.Z`. The Pull request checks workflow enforces the title,
   the template's sections and a Checks section that names a command.
 - The PR description follows the template: what changed, why, the exact checks
-  that ran, media artifacts for visible UI changes and any proof gap.
+  that ran, a link to the pull request artifact for visible UI changes and any proof gap.
 - The owner reviews every PR. Merge only after the owner explicitly approves that
   PR and its checks are green; address review feedback with new commits on the
   same branch.

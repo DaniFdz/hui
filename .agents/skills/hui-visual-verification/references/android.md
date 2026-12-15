@@ -45,8 +45,8 @@ behaviour is what changed.
    no agent-device session is wanted. Open each image and reject blank, loading, stale or scrolled-past screens, and
    record the commit, the fixture and what each image shows.
 
-5. **Deliver.** Publish the inspected captures with `present_media` and put their `/__hui/media/<id>/<name>` artifact links
-   in the PR description under **Phone — Android** beside Desktop and Mobile, and in the conversation
+5. **Deliver.** Publish the images in the PR's **Visual evidence** pull request artifact under **Phone — Android**
+   beside Desktop and Mobile, link that artifact from the PR description, and share the captures in the conversation
    ([the evidence handoff](pr-evidence.md)). Stop the emulator (`npm run mobile -- stop`) only if this run started it,
    and leave the launcher's gateway cleanup to its own `cleanup` command.
 

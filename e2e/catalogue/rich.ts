@@ -305,7 +305,7 @@ const cases: UseCase[] = [
   {
     id: "RICH-031",
     title: "Read a pull request's description from its card",
-    behaviour: "Hovering or keyboard-focusing a pull request card opens the same hovercard as the session PR badges, with the state and the full Markdown description, including headings the card snippet leaves out and HUI media artifact links rendered as their images, video or audio players.",
+    behaviour: "Hovering or keyboard-focusing a pull request card opens the same hovercard as the session PR badges, with the state and the full Markdown description, including headings the card snippet leaves out.",
     spec: ["docs/api.md#github-link-previews"],
     surfaces: ["route:GET /__hui/github/previews"],
     journeys: ["github-embeds"],

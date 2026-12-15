@@ -8,7 +8,7 @@ screenshots were captured again on `d79d693` (which only changes which launchers
 the narrow selector lists), repeating the empty state, terminal and browser
 views, **+** menu, collapsed rail and 390×844 steps. Both runs had a clean tree
 and `doctor` passed before and after; this file was written afterwards.
-Captures stay outside Git, are published with `present_media`, and go into the PR description as HUI artifact links.
+Captures stay outside Git and are published in a pull request artifact linked from the PR description.
 
 ## Reproduction
 

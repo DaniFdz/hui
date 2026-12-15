@@ -34,35 +34,19 @@ Unchanged behaviour:
 
 ## Visual evidence
 
-<!-- UI changes require fresh inspected captures of this PR HEAD as HUI media
-artifacts in THIS DESCRIPTION (not only comments/chat). Publish each screenshot or
-video with `present_media`, then link its returned `/__hui/media/<id>/<name>` URL
-here as `[label](url)`; HUI renders it as an image or player, including in this PR
-description. Never upload screenshots or videos to GitHub, commit them, or paste
-local paths/base64. Keep the PR draft if artifacts are blocked. For non-UI changes
-explain why not applicable; verification-workflow changes still require the
-desktop/mobile smoke. -->
+<!-- UI changes require fresh inspected screenshots and/or videos of this PR
+HEAD published as a pull request artifact in the Artifacts tab, tied to the
+verified commit. Publish a Markdown report with `gh pr-artifact publish <pr>
+--name "Visual evidence" --body-file report.md --attach desktop.png --attach
+mobile.png --commit <full-head-sha>`, then link that artifact here; do not embed
+screenshots/videos in this description or upload them with `gh pr --attach`.
+Never commit captures or paste local paths/base64. Keep the PR draft if artifact
+publishing is blocked. For non-UI changes explain why not applicable;
+verification-workflow changes still require the desktop/mobile smoke. -->
 
-### Desktop — 1440×900
-
-<!-- Link the affected rendered state's artifact here. -->
-
-### Mobile — 390×844
-
-<!-- Link the affected rendered state's artifact here; include landscape when relevant. -->
-
-### Phone — Android, 432×960
-
-<!-- Changes under mobile/: the affected screens from the emulator, light and dark,
-as artifact links (.agents/skills/hui-visual-verification/references/android.md). -->
-
-### Phone — iOS, from CI
-
-<!-- When mobile/ios/** changed: the ios-smoke job's artifacts for this HEAD as HUI
-artifact links, and what they do not show
-(.agents/skills/hui-visual-verification/references/ios.md). -->
+Artifact: <link the published artifact here, or explain why not applicable>
 
 ## Proof gaps
 
-<!-- Anything not verified, fixture limitations, known errors or artifact delivery
-gap; otherwise "None". -->
+<!-- Anything not verified, fixture limitations, known errors or artifact gap;
+otherwise "None". -->
